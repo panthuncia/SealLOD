@@ -7,14 +7,17 @@
 
 struct TechniqueDescriptor {
 	std::unordered_set<RenderPhase> passes; // Which render passes (those that do per-object work) this technique participates in.
-	MaterialCompileFlags compileFlags = static_cast<MaterialCompileFlags>(0); // Any difference here requires a separate material eval PSO.
+	bool alphaBlend = false; // Blended (OIT): draws in the transparent phases.
+	bool alphaTest = false;  // Masked: alpha-tested in every raster.
 	MaterialRasterFlags rasterFlags = MaterialRasterFlagsNone; // Any difference here requires a separate raster PSO.
+	// alphaBlend and alphaTest packed (DrawWorkloadKey::BlendBits), for logs.
+	uint32_t BlendBits() const noexcept { return (alphaBlend ? 1u : 0u) | (alphaTest ? 2u : 0u); }
 	struct Hasher {
 		size_t operator()(TechniqueDescriptor const& td) const noexcept {
-			return std::hash<uint64_t>()(static_cast<uint64_t>(td.compileFlags));
+			return std::hash<uint64_t>()((uint64_t{ td.rasterFlags } << 2) | (td.alphaBlend ? 1u : 0u) | (td.alphaTest ? 2u : 0u));
 		}
 	};
 	bool operator==(TechniqueDescriptor const& o) const noexcept {
-		return (compileFlags == o.compileFlags);
+		return alphaBlend == o.alphaBlend && alphaTest == o.alphaTest && rasterFlags == o.rasterFlags;
 	}
 };

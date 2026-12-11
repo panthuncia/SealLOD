@@ -1051,13 +1051,10 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/RenderPhase.h"
     ]
   },
-  "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialEvalVariants.h": {
+  "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h": {
     "category": "supported-public",
     "owner": "API/Pipeline",
-    "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/DrawWorkload.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Scene/VertexFlags.h"
-    ]
+    "dependencies": []
   },
   "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MeshDrawWorkload.h": {
     "category": "supported-public",
@@ -1067,8 +1064,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Geometry/Mesh.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Material.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/TechniqueDescriptor.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/TerrainRvtTelemetry.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialEvalVariants.h"
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/DrawWorkload.h"
     ]
   },
   "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/PipelineDesc.h": {
@@ -1122,7 +1118,7 @@
     "dependencies": [
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/TechniqueDescriptor.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialEvalVariants.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/RasterBucketFlags.h"
     ]
   },
@@ -1402,9 +1398,8 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Geometry/Mesh.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Material.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/RenderableAsset.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/TerrainRvtTelemetry.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/CLodOptions.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialEvalVariants.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MeshDrawWorkload.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/ShaderVariantRequestService.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Scene/Animation/Skeleton.h",
@@ -3788,11 +3783,11 @@
     "dependencies": [
       "BasicRenderer/BasicRenderer/generated/BuiltinResources.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/OutputTypes.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/TerrainRvtTelemetry.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/IndirectCommand.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodHost.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialEvalVariants.h",
       "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/visUtilRootConstants.h",
       "BasicRenderer/BasicRenderer/src/Integrations/BrModuleShaderRoots.h",
       "BasicRenderer/BasicRenderer/src/Integrations/CLod/BrCLodBindings.h",
@@ -3809,15 +3804,15 @@
     "category": "private",
     "owner": "Integrations/Materials",
     "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/DrawWorkload.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
     ]
   },
-  "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h": {
+  "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/MaterialBinRegistry.h": {
     "category": "private",
     "owner": "Integrations/Materials",
     "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/TechniqueDescriptor.h"
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h"
     ]
   },
   "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h": {
@@ -3881,7 +3876,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialProgramBinding.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/MaterialProgramStats.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/DrawWorkload.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h",
       "BasicRenderer/OpenRenderGraph/include/Interfaces/IResourceProvider.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h"
     ]
@@ -3954,7 +3949,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/MaterialRequests.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/VersionedGpuBuffer.h",
       "BasicRenderer/BasicRenderer/src/Assets/Textures/Streaming/ITextureStreamingFeedbackService.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h",
+      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/MaterialBinRegistry.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Programs/BrMaterialPrograms.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialStateArtifacts.h",
       "BasicRenderer/OpenRenderGraph/include/Interfaces/IResourceProvider.h"
@@ -3984,6 +3979,7 @@
     "dependencies": [
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/TechniqueDescriptor.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/ShaderBuffers.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/RasterBucketFlags.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/ArtifactTypes.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/MaterialRequests.h",
@@ -6915,6 +6911,17 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/TexturePipeline.h"
     ]
   },
+  "BasicRenderer/BasicRenderer/tests/MaterialBinTests.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/DrawWorkload.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/RasterBucketFlags.h",
+      "BasicRenderer/BasicRenderer/src/Integrations/CLod/BrCLodRasterBuckets.h",
+      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/MaterialBinRegistry.h"
+    ]
+  },
   "BasicRenderer/BasicRenderer/tests/MaterialDescriptionGraphTests.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -6922,17 +6929,6 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Material.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialDescription.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionGraph.h"
-    ]
-  },
-  "BasicRenderer/BasicRenderer/tests/MaterialEvalVariantTests.cpp": {
-    "category": "dependency",
-    "owner": "consumer-or-dependency",
-    "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MeshDrawWorkload.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/RasterBucketFlags.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Scene/VertexFlags.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/CLod/BrCLodRasterBuckets.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h"
     ]
   },
   "BasicRenderer/BasicRenderer/tests/MaterialOwnershipGuardTests.cpp": {
@@ -7912,11 +7908,11 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/DrawWorkload.h"
     ]
   },
-  "BasicRenderer/BasicRenderer/tests/PublicHeaders/Pipeline_MaterialEvalVariants.cpp": {
+  "BasicRenderer/BasicRenderer/tests/PublicHeaders/Pipeline_MaterialBinKeys.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialEvalVariants.h"
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h"
     ]
   },
   "BasicRenderer/BasicRenderer/tests/PublicHeaders/Pipeline_MeshDrawWorkload.cpp": {
@@ -25445,7 +25441,6 @@
     "dependencies": [
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/TerrainRvtTelemetry.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/CLodOptions.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialEvalVariants.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MeshDrawWorkload.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/ShaderVariantRequestService.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Scene/VertexFlags.h",

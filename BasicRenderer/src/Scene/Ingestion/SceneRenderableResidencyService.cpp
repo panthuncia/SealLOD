@@ -55,18 +55,6 @@ void SceneRenderableResidencyService::MergeReyesUvDensity(
     }
 }
 
-unsigned int SceneRenderableResidencyService::AcquireCompileFlags(
-    MaterialCompileFlags flags, unsigned int count) const {
-    return Storage(m_materials, "Renderable residency material storage is unavailable")
-        .AcquireCompileFlagsSlot(flags, count);
-}
-
-bool SceneRenderableResidencyService::ReleaseCompileFlags(
-    MaterialCompileFlags flags, unsigned int count) const {
-    return Storage(m_materials, "Renderable residency material storage is unavailable")
-        .ReleaseCompileFlagsSlot(flags, count);
-}
-
 unsigned int SceneRenderableResidencyService::AcquireRasterBucket(
     MaterialRasterFlags flags, unsigned int count) const {
     return Storage(m_materials, "Renderable residency material storage is unavailable")

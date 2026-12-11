@@ -25,13 +25,6 @@ namespace br::render { struct PublishedRendererState; }
 
 struct RenderPhase; // forward
 
-// Hash for MaterialCompileFlags
-struct MaterialCompileFlagsHash {
-    size_t operator()(MaterialCompileFlags f) const noexcept {
-        return std::hash<uint64_t>()(static_cast<uint64_t>(f));
-    }
-};
-
 class IndirectCommandBufferManager {
 public:
     ~IndirectCommandBufferManager();

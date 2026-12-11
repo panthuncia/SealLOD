@@ -129,7 +129,7 @@ namespace br::staticimport
 		std::ostringstream key;
 		key << "shader:"
 			<< static_cast<std::uint32_t>(normalized.kind)
-			<< ":mc=" << static_cast<std::uint64_t>(normalized.materialCompileFlags)
+			<< ":mb=" << normalized.materialBinKey
 			<< ":mr=" << static_cast<std::uint32_t>(normalized.materialRasterFlags)
 			<< ":ro=" << static_cast<std::uint32_t>(normalized.rasterOutputKind)
 			<< ":wf=" << (normalized.wireframe ? 1 : 0)

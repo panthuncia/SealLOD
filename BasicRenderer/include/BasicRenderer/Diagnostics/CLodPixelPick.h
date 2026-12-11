@@ -19,8 +19,6 @@ namespace br::diagnostics {
 
 	struct CLodPickPaletteEntry {
 		std::uint32_t materialDataIndex = 0;
-		std::uint32_t materialEvalCompileFlagsID = 0;
-		std::uint32_t materialReyesEvalCompileFlagsID = 0;
 		std::uint32_t rasterBucketIndex = 0;
 	};
 
@@ -61,7 +59,6 @@ namespace br::diagnostics {
 		std::uint32_t perMesh = kCLodPickInvalid;
 		std::uint32_t paletteBase = 0, paletteCount = 0;
 		std::uint32_t perMeshMaterialDataIndex = kCLodPickInvalid;  // the draw mesh's own material (slot 0 of a palette)
-		std::uint32_t perMeshReyesEvalCompileFlagsID = 0;
 
 		// Mesh metadata: the draw's mesh, and the part owning the cluster's group (the same unless a portal reached it).
 		std::uint32_t drawMetadata = kCLodPickInvalid;

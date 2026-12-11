@@ -198,7 +198,6 @@ namespace br::diagnostics {
 		PerMeshCB perMesh{};
 		if (Row(frame.perMeshes, pick.perMesh, perMesh)) {
 			pick.perMeshMaterialDataIndex = perMesh.materialDataIndex;
-			pick.perMeshReyesEvalCompileFlagsID = perMesh.materialReyesEvalCompileFlagsID;
 		}
 
 		const clod::CLodClusterMeshDescription meshes = clod::DescribeCLodClusterMeshes(draw.meshTemplateIndex, pick.globalGroup, tables);
@@ -215,7 +214,7 @@ namespace br::diagnostics {
 		pick.paletteIndexUsed = resolve.paletteIndexUsed;
 		pick.resolvedMaterialDataIndex = resolve.resolvedMaterialDataIndex;
 		for (const auto& entry : resolve.palette) {
-			pick.palette.push_back({ entry.materialDataIndex, entry.materialEvalCompileFlagsID, entry.materialReyesEvalCompileFlagsID, entry.rasterBucketIndex });
+			pick.palette.push_back({ entry.materialDataIndex, entry.rasterBucketIndex });
 		}
 
 		FillSource(pick.drawMeshIdentity, pick.drawMeshName, pick.drawCacheSource, pick.drawCachePrimPath, pick.drawCacheSubset, pick.drawMesh);
@@ -302,8 +301,7 @@ namespace br::diagnostics {
 			pick.hasRecord && pick.recordMaterialTableIndex != pick.resolvedMaterialDataIndex ? "  ** differs from the surface record **" : "");
 		for (std::size_t slot = 0; slot < pick.palette.size(); ++slot) {
 			const auto& entry = pick.palette[slot];
-			out << std::format("  palette[{}]: materialData {} eval {} reyesEval {} bucket {}\n", slot, entry.materialDataIndex,
-				entry.materialEvalCompileFlagsID, entry.materialReyesEvalCompileFlagsID, entry.rasterBucketIndex);
+			out << std::format("  palette[{}]: materialData {} bucket {}\n", slot, entry.materialDataIndex, entry.rasterBucketIndex);
 		}
 		const auto describeMesh = [&](const char* label, const std::shared_ptr<Mesh>& mesh) {
 			if (!mesh) {

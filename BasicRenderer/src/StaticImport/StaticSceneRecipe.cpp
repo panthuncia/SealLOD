@@ -260,7 +260,7 @@ namespace br::staticimport::recipe
 					const auto workloadCount = static_cast<std::uint64_t>(meshTemplate.workloadKeys.size());
 					AppendPod(bytes, workloadCount);
 					for (const auto& workload : meshTemplate.workloadKeys) {
-						AppendPod(bytes, workload.compileFlags);
+						AppendPod(bytes, workload.blendBits);
 						AppendString(bytes, workload.renderPhase);
 						const std::uint8_t clodOnly = workload.clodOnly ? 1u : 0u;
 						AppendPod(bytes, clodOnly);
@@ -333,7 +333,7 @@ namespace br::staticimport::recipe
 					meshTemplate.workloadKeys.resize(static_cast<std::size_t>(count));
 					for (auto& workload : meshTemplate.workloadKeys) {
 						std::uint8_t clodOnly = 0;
-						if (!reader.Pod(workload.compileFlags) || !reader.String(workload.renderPhase) || !reader.Pod(clodOnly)) {
+						if (!reader.Pod(workload.blendBits) || !reader.String(workload.renderPhase) || !reader.Pod(clodOnly)) {
 							reason = "truncated workload key"; return std::nullopt;
 						}
 						workload.clodOnly = clodOnly != 0;
@@ -410,7 +410,7 @@ namespace br::staticimport::recipe
 					meshTemplate.workloadKeys = { workloads.size(), sourceTemplate.workloadKeys.size() };
 					for (const auto& sourceWorkload : sourceTemplate.workloadKeys) {
 						MappedWorkloadKey workload;
-						workload.compileFlags = sourceWorkload.compileFlags;
+						workload.blendBits = sourceWorkload.blendBits;
 						workload.renderPhase = addString(sourceWorkload.renderPhase);
 						workload.clodOnly = sourceWorkload.clodOnly ? 1u : 0u;
 						workloads.push_back(workload);
@@ -964,7 +964,7 @@ namespace br::staticimport::recipe
 			for (const auto& sourceTemplate : view.Templates().subspan(source.templates.first, source.templates.count)) {
 				auto& target = part.templates.emplace_back(); target.partIndex = sourceTemplate.partIndex; target.meshIndex = sourceTemplate.meshIndex;
 				for (const auto& workload : view.Workloads().subspan(sourceTemplate.workloadKeys.first, sourceTemplate.workloadKeys.count)) {
-					target.workloadKeys.push_back({ workload.compileFlags, copyString(workload.renderPhase), workload.clodOnly != 0 });
+					target.workloadKeys.push_back({ workload.blendBits, copyString(workload.renderPhase), workload.clodOnly != 0 });
 				}
 			}
 		}

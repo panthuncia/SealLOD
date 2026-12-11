@@ -262,7 +262,7 @@ namespace br::render {
 	} // namespace
 
 	struct BrMaterialProgramTable::Program {
-		uint64_t key = 0;     // the bin's compile-flag key
+		uint64_t key = 0;     // the bin's key (MaterialBinKeys.h)
 		uint32_t recordWords = 0;
 		uint32_t closures = 0; // after the high preset's fit
 		uint32_t bin = UINT32_MAX;
@@ -1159,8 +1159,8 @@ namespace br::render {
 		return stats;
 	}
 
-	void BrMaterialProgramTable::Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot,
-		const std::function<void(MaterialCompileFlags)>& releaseSlot, const std::function<bool(MaterialCompileFlags)>& published,
+	void BrMaterialProgramTable::Commit(const std::function<unsigned(MaterialBinKey)>& acquireSlot,
+		const std::function<void(MaterialBinKey)>& releaseSlot, const std::function<bool(MaterialBinKey)>& published,
 		const RasterBuckets& buckets) {
 		// Programs with no instance for RetireIdleCommits() commits: their bin goes back to the registry and their pipeline is
 		// dropped. A later binding of the same program makes a new entry (new index, new key), so no key is ever reused.
@@ -1175,13 +1175,13 @@ namespace br::render {
 			}
 			if (++program->idleCommits < RetireIdleCommits()) continue;
 			if (program->bin != UINT32_MAX) {
-				releaseSlot(static_cast<MaterialCompileFlags>(program->key));
+				releaseSlot(program->key);
 				if (program->bin < m_binRecordWords.size()) m_binRecordWords[program->bin] = 0u;
 				m_dirty = true;
 			}
 			for (auto& variant : program->geometryVariants) {
 				if (variant.bin != UINT32_MAX) {
-					releaseSlot(static_cast<MaterialCompileFlags>(program->key | variant.flag));
+					releaseSlot(program->key | variant.flag);
 					if (variant.bin < m_binRecordWords.size()) m_binRecordWords[variant.bin] = 0u;
 					m_dirty = true;
 				}
@@ -1206,7 +1206,7 @@ namespace br::render {
 		// New programs: their bins, their records' size, their pipelines.
 		for (auto& program : m_programs) {
 			if (program->retired) continue;
-			const auto flags = static_cast<MaterialCompileFlags>(program->key);
+			const auto flags = program->key;
 			if (program->bin == UINT32_MAX) {
 				program->bin = acquireSlot(flags);
 				if (program->bin >= m_binRecordWords.size()) {
@@ -1222,7 +1222,7 @@ namespace br::render {
 			}
 			// The ray hit variant (stage 7), made with the program, not on demand; it runs in the program's bin index.
 			if (!program->rayHit)
-				program->rayHit = RequestBrMaterialEvaluationProgram(static_cast<MaterialCompileFlags>(program->key | kMaterialProgramRayHitGeometry));
+				program->rayHit = RequestBrMaterialEvaluationProgram(program->key | kMaterialProgramRayHitGeometry);
 			if (!program->rayHitLive && program->rayHit.Ready()) {
 				program->rayHitLive = true;
 				m_dirty = true;
@@ -1250,7 +1250,7 @@ namespace br::render {
 			if (program->retired) continue;
 			for (auto& variant : program->geometryVariants) {
 				if (!variant.wanted) continue;
-				const auto flags = static_cast<MaterialCompileFlags>(program->key | variant.flag);
+				const auto flags = program->key | variant.flag;
 				if (variant.bin == UINT32_MAX) {
 					variant.bin = acquireSlot(flags);
 					if (variant.bin >= m_binRecordWords.size()) {
@@ -1273,7 +1273,7 @@ namespace br::render {
 		// proxy once it is built and published (stage 5c).
 		if (m_proxyProgram != UINT32_MAX && !m_rowProxies.empty()) {
 			Program& proxy = *m_programs[m_proxyProgram];
-			const bool proxyReady = proxy.pipeline.Ready() && published(static_cast<MaterialCompileFlags>(proxy.key));
+			const bool proxyReady = proxy.pipeline.Ready() && published(proxy.key);
 			{
 				uint32_t made = 0;
 				uint32_t onParents = 0;
@@ -1325,7 +1325,7 @@ namespace br::render {
 		}();
 		for (auto it = m_pending.begin(); it != m_pending.end();) {
 			const Program& program = *m_programs[it->program];
-			if (it->program == m_proxyProgram || !program.pipeline.Ready() || !published(static_cast<MaterialCompileFlags>(program.key))
+			if (it->program == m_proxyProgram || !program.pipeline.Ready() || !published(program.key)
 				|| it->commits++ < liveDelay) {
 				++it;
 				continue;
@@ -1723,19 +1723,13 @@ namespace br::render {
 			g_lastPixelCounts = counts;
 		}
 		const auto pixelsOf = [&](uint32_t bin) { return bin < counts.size() ? counts[bin] : 0u; };
-		// Old-path bin pixels (stage 14a): every active bin that is not a program's, by its geometry, terrain apart.
-		if (m_activeBins) {
-			m_oldPath.mainPixels = m_oldPath.voxelPixels = m_oldPath.reyesPixels = m_oldPath.terrainPixels = 0u;
-			for (const auto& [bin, key] : m_activeBins()) {
-				if ((key & kMaterialProgramBinFlag) != 0u) continue;
-				const uint32_t pixels = pixelsOf(bin);
-				if ((key & MaterialCompileTerrain) != 0u) m_oldPath.terrainPixels += pixels;
-				else if ((key & MaterialCompileVoxel) != 0u) m_oldPath.voxelPixels += pixels;
-				else if ((key & MaterialCompileClodReyesPatch) != 0u) m_oldPath.reyesPixels += pixels;
-				else m_oldPath.mainPixels += pixels;
-			}
-			NoteOldPathPeak();
-		}
+		// Old-path bin pixels (stage 14a): the host bins (MaterialBinKeys.h). Content without a live program lists under the
+		// none bin or a fallback, terrain under its own.
+		m_oldPath.mainPixels = pixelsOf(kMaterialBinNone);
+		m_oldPath.voxelPixels = pixelsOf(kMaterialBinVoxelFallback);
+		m_oldPath.reyesPixels = pixelsOf(kMaterialBinReyesFallback);
+		m_oldPath.terrainPixels = pixelsOf(kMaterialBinTerrain) + pixelsOf(kMaterialBinTerrainReyes);
+		NoteOldPathPeak();
 		// A program's pixels: its bin's and its geometry variants'.
 		uint32_t programBinsWithPixels = 0;
 		for (auto& program : m_programs) {

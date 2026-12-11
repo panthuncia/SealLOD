@@ -19,7 +19,6 @@
 #endif
 #define CLOD_RESOLVE_RAY_HIT 1
 #define VISUTIL_COLOR_ONLY_GBUFFER_EVAL 1
-#define PSO_NORMAL_MAP 1
 
 static uint4 g_clodRtPackedCluster;
 // The hit's assembly transform (a part portal occurrence), from its TLAS row; sentinel for a root's own clusters.

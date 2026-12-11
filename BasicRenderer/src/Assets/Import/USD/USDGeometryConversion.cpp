@@ -504,11 +504,11 @@ namespace USDLoader {
 		if (resolvedDesc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
 			const auto materialData = runtimeMaterial->GetData();
 			spdlog::info(
-				"Object Reyes atlas material created name='{}' height='{}' flags=0x{:x} compileFlags=0x{:x} rasterFlags=0x{:x} geomEnabled={} heightUv={} heightSourcePathOnly={}.",
+				"Object Reyes atlas material created name='{}' height='{}' flags=0x{:x} blend={} rasterFlags=0x{:x} geomEnabled={} heightUv={} heightSourcePathOnly={}.",
 				resolvedDesc.name,
 				resolvedDesc.heightMap.sourcePath,
 				materialData.materialFlags,
-				static_cast<std::uint64_t>(runtimeMaterial->Technique().compileFlags),
+				runtimeMaterial->Technique().BlendBits(),
 				static_cast<std::uint32_t>(runtimeMaterial->Technique().rasterFlags),
 				materialData.geometricDisplacementEnabled,
 				materialData.heightUvSetIndex,

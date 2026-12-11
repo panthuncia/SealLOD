@@ -102,9 +102,6 @@ public:
 	void UnregisterTextureBinding(uint64_t bindingID);
 	void UnregisterTextureBindings(const std::vector<uint64_t>& bindingIDs);
 
-	// The streamed textures a material row names (MaterialManager::JournalMaterialRow): the textures a material's feedback
-	// word reaches. Empty clears the slot. Any thread.
-	void SetMaterialFeedbackTextures(uint32_t materialSlot, std::span<const uint32_t> streamingTextureIDs);
 	// Footprints a client measured per streamed texture, (streaming texture id, log2 UV per pixel): the compiled material
 	// programs' footprint feedback (BrMaterialPrograms.h). They join the next policy tick's demand as a material's footprint
 	// does. Any thread.
@@ -242,18 +239,9 @@ private:
 	mutable std::mutex m_activeFeedbackMutex;
 	mutable std::mutex m_textureStreamingFeedbackMutex;
 	std::vector<std::pair<uint32_t, uint32_t>> m_pendingTextureStreamingFeedback;
-	std::vector<std::pair<uint32_t, uint32_t>> m_pendingMaterialStreamingFeedback;  // (material slot, encoded footprint)
 	std::vector<std::pair<uint32_t, float>> m_pendingTextureFootprints;             // (streaming texture id, footprint)
 
-	// Material slot -> streamed textures, written by MaterialManager, copied by the worker when its revision moves.
-	std::mutex m_materialFeedbackSlotsMutex;
-	std::vector<std::vector<uint32_t>> m_materialFeedbackSlots;
-	uint64_t m_materialFeedbackSlotsRevision = 0;
-	std::atomic<uint32_t> m_materialFeedbackSlotCount{ 0 };
-	// Worker drain only: the policy's view of the slots, and what feedback reported since the last tick.
-	std::vector<std::vector<uint32_t>> m_policyMaterialSlots;
-	uint64_t m_policyMaterialSlotsRevision = ~0ull;
-	std::vector<float> m_materialFootprintSinceTick;
+	// Worker drain only: what feedback reported since the last tick.
 	std::unordered_map<uint32_t, uint32_t> m_textureTopSinceTick;
 	std::unordered_map<uint32_t, float> m_textureFootprintSinceTick; // ReportTextureFootprints since the last tick
 	// Readiness (Materials_Cutover.md D12). Each windowed texture's demand as the last tick saw it; the textures a report since
@@ -330,7 +318,6 @@ private:
 	struct ReadbackSlot {
 		std::shared_ptr<org::Buffer> staging;
 		std::vector<uint32_t> activeStreamingTextureIDs;
-		uint32_t materialSlotCount = 0;
 		uint64_t capacityBytes = 0;
 		uint64_t copyBytes = 0;
 		uint64_t fenceValue = 0;

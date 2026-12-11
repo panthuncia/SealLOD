@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
-#include <BasicRenderer/Pipeline/MaterialEvalVariants.h>
+#include <BasicRenderer/Pipeline/MaterialBinKeys.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 
@@ -23,7 +23,9 @@ enum class ShaderVariantKind : std::uint8_t {
 
 struct ShaderVariantRequest {
 	ShaderVariantKind kind{ ShaderVariantKind::MaterialEvaluation };
-	MaterialCompileFlags materialCompileFlags{ MaterialCompileNone };
+	// MaterialEvaluation: the terrain evaluation key (MaterialBinKeys.h kMaterialTerrainEvaluationKeys); programs warm through
+	// the program registry.
+	br::render::MaterialBinKey materialBinKey{ 0 };
 	MaterialRasterFlags materialRasterFlags{ MaterialRasterFlagsNone };
 	CLodRasterOutputKind rasterOutputKind{ CLodRasterOutputKind::VisibilityBuffer };
 	bool wireframe{ false };
@@ -35,14 +37,13 @@ struct ShaderVariantRequest {
 inline ShaderVariantRequest NormalizeShaderVariantRequest(ShaderVariantRequest request)
 {
 	if (request.kind == ShaderVariantKind::MaterialEvaluation) {
-		request.materialCompileFlags = GetMaterialEvaluationShaderKey(request.materialCompileFlags);
 		request.materialRasterFlags = MaterialRasterFlagsNone;
 		request.rasterOutputKind = CLodRasterOutputKind::VisibilityBuffer;
 		request.wireframe = false;
 		request.singleView = false;
-	} else if (request.kind != ShaderVariantKind::ClusterLODSoftwareRaster) {
-		request.materialCompileFlags = MaterialCompileNone;
-		request.rasterOutputKind = CLodRasterOutputKind::VisibilityBuffer;
+	} else {
+		request.materialBinKey = 0;
+		if (request.kind != ShaderVariantKind::ClusterLODSoftwareRaster) request.rasterOutputKind = CLodRasterOutputKind::VisibilityBuffer;
 	}
 	if (request.kind != ShaderVariantKind::ClusterLODRaster) {
 		request.singleView = false;

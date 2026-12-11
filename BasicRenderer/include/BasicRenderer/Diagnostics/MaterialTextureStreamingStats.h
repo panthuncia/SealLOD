@@ -43,7 +43,7 @@ struct TextureStreamingBudgetStats {
 	uint32_t visibleTextures = 0;
 	uint32_t heldTextures = 0;
 	uint64_t upgrades = 0, downgrades = 0, pressureDowngrades = 0;  // since the start
-	uint64_t materialReports = 0, textureReports = 0;                // since the start
+	uint64_t textureReports = 0;                                      // since the start
 };
 
 struct MaterialTextureStreamingStats {

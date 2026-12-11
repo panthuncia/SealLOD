@@ -24,8 +24,6 @@ public:
     unsigned int AcquireMaterial(Material& material, unsigned int count = 1u) const;
     void ReleaseMaterial(const Material& material) const;
     void MergeReyesUvDensity(Mesh& mesh, Material& material) const;
-    unsigned int AcquireCompileFlags(MaterialCompileFlags flags, unsigned int count = 1u) const;
-    bool ReleaseCompileFlags(MaterialCompileFlags flags, unsigned int count = 1u) const;
     unsigned int AcquireRasterBucket(MaterialRasterFlags flags, unsigned int count = 1u) const;
     void ReleaseRasterBucket(MaterialRasterFlags flags) const;
 

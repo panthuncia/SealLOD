@@ -258,16 +258,6 @@ namespace br::staticimport
 										request.material->GetData().objectSurfaceSamplingMode);
 								}
 							}
-							const auto materialEvalVariants =
-								ComposeMaterialEvalVariantSet(*request.mesh, *request.material);
-							const auto materialEvalCompileFlagsID =
-								materialManager->AcquireCompileFlagsSlot(materialEvalVariants.regular);
-							request.mesh->SetMaterialEvalCompileFlagsID(materialEvalCompileFlagsID);
-							const auto materialReyesEvalCompileFlagsID =
-								materialEvalVariants.hasDistinctReyes
-									? materialManager->AcquireCompileFlagsSlot(materialEvalVariants.reyes)
-									: materialEvalCompileFlagsID;
-							request.mesh->SetMaterialReyesEvalCompileFlagsID(materialReyesEvalCompileFlagsID);
 						}
 					}
 					{
@@ -291,13 +281,8 @@ namespace br::staticimport
 						palette.reserve(paletteMaterials.size());
 						for (std::size_t entry = 0; entry < paletteMaterials.size(); ++entry) {
 							const auto& paletteMaterial = *paletteMaterials[entry];
-							const auto variants = ComposeMaterialEvalVariantSet(*request.mesh, paletteMaterial);
 							CLodMaterialPaletteEntry row{};
 							row.materialDataIndex = request.paletteMaterialDataIndices[entry];
-							row.materialEvalCompileFlagsID = materialManager->AcquireCompileFlagsSlot(variants.regular);
-							row.materialReyesEvalCompileFlagsID = variants.hasDistinctReyes
-								? materialManager->AcquireCompileFlagsSlot(variants.reyes)
-								: row.materialEvalCompileFlagsID;
 							row.rasterBucketIndex = materialManager->AcquireRasterBucket(
 								ComposeDirectStaticRasterFlags(*request.mesh, paletteMaterial));
 							palette.push_back(row);
@@ -346,20 +331,11 @@ namespace br::staticimport
 							if (i < templateSourceRequests.size()) {
 								const auto& pendingRequest = templateSourceRequests[i];
 								if (pendingRequest.mesh && pendingRequest.material) {
-									const auto materialEvalVariants =
-										ComposeMaterialEvalVariantSet(*pendingRequest.mesh, *pendingRequest.material);
-									materialManager->ReleaseCompileFlagsSlot(materialEvalVariants.regular);
-									if (materialEvalVariants.hasDistinctReyes) {
-										materialManager->ReleaseCompileFlagsSlot(materialEvalVariants.reyes);
-									}
 									materialManager->ReleaseRasterBucket(ComposeDirectStaticRasterFlags(*pendingRequest.mesh, *pendingRequest.material));
 									const auto& paletteMaterials = pendingRequest.mesh->GetMaterialPalette();
 									if (paletteMaterials.size() > 1u && i < templateRequests.size() &&
 										templateRequests[i].palette.size() == paletteMaterials.size()) {
 										for (const auto& paletteMaterial : paletteMaterials) {
-											const auto variants = ComposeMaterialEvalVariantSet(*pendingRequest.mesh, *paletteMaterial);
-											materialManager->ReleaseCompileFlagsSlot(variants.regular);
-											if (variants.hasDistinctReyes) materialManager->ReleaseCompileFlagsSlot(variants.reyes);
 											materialManager->ReleaseRasterBucket(
 												ComposeDirectStaticRasterFlags(*pendingRequest.mesh, *paletteMaterial));
 										}

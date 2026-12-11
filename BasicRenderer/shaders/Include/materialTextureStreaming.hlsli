@@ -55,19 +55,11 @@ uint ComputeTextureStreamingRequestedTopMip(TextureStreamingGPUInfo streamingInf
 }
 
 
-// Texture streaming feedback (TextureStreamingManager). One buffer holds two kinds of word, interleaved so neither needs
-// its own resource: a streamed texture's requested top mip + 1 at word 2 * streamingTextureID, and a material's
-// footprint at word 2 * materialSlot + 1. Both keep the finest (smallest) value since the worker last reset them;
-// 0xFFFFFFFF is no request. Zero is what a newly grown backing holds before its reset lands, so neither encoding uses it.
-//
-// Material evaluation writes ONE word per material: the footprint, log2 of the UV one pixel covers, which needs no
-// texture's size (the worker turns it into each of the material's textures' mips). Samples taken inside a material
-// evaluation write nothing of their own. Samplers outside one (terrain layers, RVT pages, displacement, ray tracing's
-// alpha) still write their texture's word.
-static const float kMaterialStreamingFootprintOffset = 32.0f;
-static const float kMaterialStreamingFootprintScale = 256.0f;
-static uint g_materialStreamingFeedbackDepth = 0u;
-
+// Texture streaming feedback (TextureStreamingManager): a streamed texture's requested top mip + 1 at word
+// 2 * streamingTextureID, the finest (smallest) since the worker last reset it; 0xFFFFFFFF is no request. Zero is what a
+// newly grown backing holds before its reset lands, so the encoding never uses it. The odd words held per-material
+// footprints until stage 14f (docs/material/Materials_Cutover.md): compiled programs report per-UV-set footprints instead
+// (BrMaterialPrograms.h, TextureStreamingManager::ReportTextureFootprints).
 void RecordStreamingFeedbackWord(uint word, uint value)
 {
 #if defined(CLOD_RESOLVE_PATH_HIT)
@@ -146,18 +138,13 @@ void RecordTextureStreamingFeedbackRequestedTopMip(
     RecordStreamingFeedbackWord(streamingTextureID * 2u, requestedTopMip + 1u);
 }
 
-bool InMaterialStreamingFeedbackScope()
-{
-    return g_materialStreamingFeedbackDepth != 0u;
-}
-
 void RecordTextureStreamingFeedback(
     TextureStreamingGPUInfo streamingInfo,
     uint streamingTextureID,
     float2 texelDdx,
     float2 texelDdy)
 {
-    if (streamingTextureID == 0u || InMaterialStreamingFeedbackScope()) {
+    if (streamingTextureID == 0u) {
         return;
     }
 
@@ -169,27 +156,6 @@ void RecordTextureStreamingFeedback(
     RecordTextureStreamingFeedbackRequestedTopMip(streamingInfo, streamingTextureID, requestedTopMip);
 }
 
-
-// The finest footprint a material evaluation saw, written once to the material's word.
-void RecordMaterialStreamingFootprint(uint streamingFeedbackSlot, float footprintLog2)
-{
-    if (streamingFeedbackSlot == 0u) {
-        return;
-    }
-#if defined(CLOD_RESOLVE_PATH_HIT)
-    if (!g_clodPathHitIsPrimary) {
-        return;
-    }
-#endif
-    const uint value = max(1u, (uint)(max(footprintLog2 + kMaterialStreamingFootprintOffset, 0.0f) * kMaterialStreamingFootprintScale));
-    RecordStreamingFeedbackWord((streamingFeedbackSlot - 1u) * 2u + 1u, value);
-}
-
-// Ends a scope opened by one of the BeginMaterialStreamingFeedback overloads below.
-void EndMaterialStreamingFeedback()
-{
-    g_materialStreamingFeedbackDepth = g_materialStreamingFeedbackDepth > 0u ? g_materialStreamingFeedbackDepth - 1u : 0u;
-}
 
 float4 Sample2DGrad(Texture2D<float4> tex, SamplerState samp, float2 uv, float2 dUVdx, float2 dUVdy)
 {
@@ -551,8 +517,7 @@ void RecordObjectSurfaceTriplanarTextureAccess(
     if (hasStreamingInfo)
     {
         streamingInfo = LoadTextureStreamingInfo(streamingTextureID);
-        if ((streamingInfo.flags & kTextureStreamingFlagEnabled) != 0u && streamingInfo.totalMipCount > 1u &&
-            !InMaterialStreamingFeedbackScope())
+        if ((streamingInfo.flags & kTextureStreamingFlagEnabled) != 0u && streamingInfo.totalMipCount > 1u)
         {
             const float2 texelScale = ResolveTextureStreamingTexelScale(streamingInfo, width, height);
             const uint requestedTopMip = ComputeObjectSurfaceTriplanarRequestedTopMip(
@@ -603,8 +568,7 @@ void RecordObjectSurfaceTriplanarTextureAccess(
     if (hasStreamingInfo)
     {
         streamingInfo = LoadTextureStreamingInfo(streamingTextureID);
-        if ((streamingInfo.flags & kTextureStreamingFlagEnabled) != 0u && streamingInfo.totalMipCount > 1u &&
-            !InMaterialStreamingFeedbackScope())
+        if ((streamingInfo.flags & kTextureStreamingFlagEnabled) != 0u && streamingInfo.totalMipCount > 1u)
         {
             const float2 texelScale = ResolveTextureStreamingTexelScale(streamingInfo, width, height);
             const uint requestedTopMip = ComputeObjectSurfaceTriplanarRequestedTopMip(

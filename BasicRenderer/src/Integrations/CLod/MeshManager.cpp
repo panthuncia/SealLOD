@@ -432,8 +432,6 @@ void MeshManager::PrepareStaticMeshTemplateResources(const std::vector<br::rende
 // A palette row is a material record: palettes take consecutive rows of the mesh record table.
 static_assert(sizeof(CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
 static_assert(offsetof(CLodMaterialPaletteEntry, materialDataIndex) == offsetof(PerMeshCB, materialDataIndex));
-static_assert(offsetof(CLodMaterialPaletteEntry, materialEvalCompileFlagsID) == offsetof(PerMeshCB, materialEvalCompileFlagsID));
-static_assert(offsetof(CLodMaterialPaletteEntry, materialReyesEvalCompileFlagsID) == offsetof(PerMeshCB, materialReyesEvalCompileFlagsID));
 static_assert(offsetof(CLodMaterialPaletteEntry, rasterBucketIndex) == offsetof(PerMeshCB, rasterBucketIndex));
 
 // Palette rows are immutable and keyed by content, so every root with the same materials shares one range. Like

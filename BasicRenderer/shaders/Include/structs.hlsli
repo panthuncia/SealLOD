@@ -213,8 +213,6 @@ struct PerObjectBuffer {
 // A mesh's material record (PerMeshCB).
 struct PerMeshBuffer {
     uint materialDataIndex;
-    uint materialEvalCompileFlagsID;
-    uint materialReyesEvalCompileFlagsID;
     uint rasterBucketIndex;
 };
 

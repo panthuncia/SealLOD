@@ -9,15 +9,17 @@ Status and results are in [Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.m
 
 ## 1. Program bins
 
-A program bin is a compile-flag slot of the MaterialManager's registry under a synthetic key:
+A program bin is a slot of the MaterialManager's bin registry (`MaterialBinRegistry.h`) under a program key:
 `kMaterialProgramBinFlag` (bit 63) with the program's index in the program table in the low bits
-(`src/Integrations/Materials/Programs/BrMaterialPrograms.h`). The slot is published with the other slots
+(`include/BasicRenderer/Pipeline/MaterialBinKeys.h`). The slot is published with the other slots
 (`PublishedMaterialState`). The module's classification therefore sizes, scans and lists program bins like any other bin.
+Since stage 14f the only other bins are fixed: none (0), terrain (1), terrain Reyes (2), and the voxel and Reyes fallbacks
+(3, 4), which are never evaluated.
 
 - **Defines.** The Evaluate pass builds a program bin with the base defines plus
   `materials::evaluation::ProgramBinDefines` (`MATERIALS_EVALUATE_PROGRAM`, `MATERIAL_PROGRAM_FILE`, `MATERIAL_PROGRAM`,
   `MATERIALS_KERNEL_FIT`). `BrMaterialEvaluationProgramDefines` picks them by key.
-- **Terrain.** Program keys are never terrain keys (`IsTerrainMaterialFlags` is false with bit 63 set). The terrain region
+- **Terrain.** Program keys are never terrain keys (`IsMaterialTerrainBinKey`, bit 59). The terrain region
   evaluation consumes them like other keys. Before this fix, program bins were skipped whenever terrain region evaluation
   was on.
 - **Classification.** A pixel reaches a program bin only through a binding. `Materials::Programs::Bindings` holds one

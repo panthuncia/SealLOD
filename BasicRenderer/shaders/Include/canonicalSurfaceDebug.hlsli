@@ -238,11 +238,8 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
         case OUTPUT_MATERIAL_EVAL_FEATURES:
         {
             const float runtimeBaseColorTexture = (sample.materialDebugFlags & MATERIAL_BASE_COLOR_TEXTURE) != 0u ? 1.0f : 0.0f;
-#if defined(PSO_BASE_COLOR_TEXTURE)
-            const float compiledBaseColorTexture = 1.0f;
-#else
+            // Green was the compiled base colour texture variant; evaluation variants are programs since stage 14f.
             const float compiledBaseColorTexture = 0.0f;
-#endif
 #if defined(PSO_CLOD_REYES_PATCH)
             const float reyesPatchVariant = 1.0f;
 #else

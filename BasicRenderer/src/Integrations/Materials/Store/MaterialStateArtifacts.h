@@ -13,6 +13,7 @@
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
+#include "BasicRenderer/Pipeline/MaterialBinKeys.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 
 class MaterialManager;
@@ -35,10 +36,11 @@ inline constexpr std::uint64_t kMaterialBaseTableVariant = 1;
 // Variants 2-5 named the evaluation, OpenPBR, slab and binding span tables, deleted in stage 14e.
 inline constexpr std::uint64_t kMaterialCoverageTableVariant = 6;
 
-struct MaterialCompileFlagEntryDTO {
-    MaterialCompileFlags flags{};
+// A material evaluation bin (MaterialBinKeys.h) and its slot.
+struct MaterialBinEntryDTO {
+    MaterialBinKey key = 0;
     std::uint32_t slot = 0;
-    auto operator<=>(const MaterialCompileFlagEntryDTO&) const = default;
+    auto operator<=>(const MaterialBinEntryDTO&) const = default;
 };
 
 
@@ -47,7 +49,7 @@ struct MaterialStateBuildInput {
     std::uint64_t materialRowsRevision = 0;
     std::uint64_t materialRowCount = 0;
     std::uint32_t slotsUsed = 0;
-    std::vector<MaterialCompileFlagEntryDTO> activeCompileFlags;
+    std::vector<MaterialBinEntryDTO> activeBinKeys;
     // Dense shader-visible raster-bucket table. Index is the stable bucket ID;
     // unused/released entries retain MaterialRasterFlagsNone until a successor
     // publication assigns them again.
@@ -58,21 +60,21 @@ struct MaterialStateBuildInput {
 
 struct PublishedMaterialState {
     std::uint64_t sourceFingerprint = 0;
-    std::uint32_t compileFlagSlotsUsed = 0;
-    std::vector<MaterialCompileFlags> activeCompileFlags;
-    std::vector<std::uint32_t> activeCompileFlagSlots;
+    std::uint32_t binsUsed = 0;
+    std::vector<MaterialBinKey> activeBinKeys;
+    std::vector<std::uint32_t> activeBins;
     std::vector<MaterialRasterFlags> rasterBucketFlags;
     std::shared_ptr<const PublishedGpuBufferVersion> baseTable;
     std::shared_ptr<const PublishedGpuBufferVersion> coverageTable;
     // The rows revision both per-slot tables were captured at.
     std::uint64_t materialRowsRevision = 0;
 
-    [[nodiscard]] bool TryGetCompileFlagsSlot(
-        MaterialCompileFlags flags, std::uint32_t& slot) const noexcept {
-        for (std::size_t index = 0; index < activeCompileFlags.size(); ++index) {
-            if (activeCompileFlags[index] == flags) {
-                if (index >= activeCompileFlagSlots.size()) return false;
-                slot = activeCompileFlagSlots[index];
+    [[nodiscard]] bool TryGetBin(
+        MaterialBinKey key, std::uint32_t& slot) const noexcept {
+        for (std::size_t index = 0; index < activeBinKeys.size(); ++index) {
+            if (activeBinKeys[index] == key) {
+                if (index >= activeBins.size()) return false;
+                slot = activeBins[index];
                 return true;
             }
         }

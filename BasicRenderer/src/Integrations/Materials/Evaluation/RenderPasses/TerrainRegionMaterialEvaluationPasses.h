@@ -28,12 +28,6 @@ namespace TerrainRegionMaterialEval
     static constexpr uint32_t PrefixBlockSize = 1024u;
     static constexpr uint32_t TerrainSetIndexV1 = 0u;
 
-    inline bool IsTerrainMaterialFlags(MaterialCompileFlags flags)
-    {
-        // A compiled program's bin (bit 63, BrMaterialPrograms.h) carries an index, not flags.
-        if ((static_cast<uint64_t>(flags) >> 63) != 0u) return false;
-        return (flags & MaterialCompileFlags::MaterialCompileTerrain) != 0;
-    }
 
     struct PipelineBindings {
         br::PipelineState pipeline;
@@ -87,16 +81,15 @@ public:
             ? ctx.publishedRendererState->materials.payload.Get<br::render::PublishedMaterialState>()
             : nullptr;
         if (!materialState) return frame;
-        for (std::size_t activeIndex = 0; activeIndex < materialState->activeCompileFlags.size(); ++activeIndex) {
-            const MaterialCompileFlags flags = materialState->activeCompileFlags[activeIndex];
-            if (!TerrainRegionMaterialEval::IsTerrainMaterialFlags(flags)) {
+        for (std::size_t activeIndex = 0; activeIndex < materialState->activeBinKeys.size(); ++activeIndex) {
+            if (!br::render::IsMaterialTerrainBinKey(materialState->activeBinKeys[activeIndex])) {
                 continue;
             }
-            if (activeIndex >= materialState->activeCompileFlagSlots.size()) {
+            if (activeIndex >= materialState->activeBins.size()) {
                 continue;
             }
-            const uint32_t slot = materialState->activeCompileFlagSlots[activeIndex];
-            if (slot >= materialState->compileFlagSlotsUsed) continue;
+            const uint32_t slot = materialState->activeBins[activeIndex];
+            if (slot >= materialState->binsUsed) continue;
             frame.argumentOffsets.push_back(static_cast<uint64_t>(slot) * stride);
         }
         return frame;

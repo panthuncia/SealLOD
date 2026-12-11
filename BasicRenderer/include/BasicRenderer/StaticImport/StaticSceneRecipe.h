@@ -28,7 +28,7 @@
 namespace br::staticimport::recipe
 {
 	struct StoreState;
-	inline constexpr std::uint32_t kSchemaVersion = 8;
+	inline constexpr std::uint32_t kSchemaVersion = 9; // 9: workload keys carry blend bits (DrawWorkloadKey::BlendBits), not compile flags
 	inline constexpr std::uint32_t kMaterialTextureSlots = 14;
 
 	// The host's key of a recipe batch, opaque to the store but for two rules: the
@@ -103,7 +103,7 @@ namespace br::staticimport::recipe
 
 	struct WorkloadKey
 	{
-		std::uint64_t compileFlags{ 0 };
+		std::uint64_t blendBits{ 0 }; // DrawWorkloadKey::BlendBits
 		std::string renderPhase;
 		bool clodOnly{ false };
 	};
@@ -211,7 +211,7 @@ namespace br::staticimport::recipe
 
 	struct MappedWorkloadKey
 	{
-		std::uint64_t compileFlags{ 0 };
+		std::uint64_t blendBits{ 0 };
 		RecipeStringRef renderPhase;
 		std::uint8_t clodOnly{ 0 };
 		std::array<std::uint8_t, 7> reserved{};

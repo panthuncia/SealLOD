@@ -703,17 +703,16 @@ void TestInvalidRecipes()
 
 void TestPixelListRecording()
 {
-    // The publication lookup BasicRenderer's pixel-list frame turns into the voxel bin.
+    // The publication's bin lookup (a program bin's slot, as the program table reads it).
     br::render::PublishedMaterialState material;
-    material.activeCompileFlags = {MaterialCompileFlags::MaterialCompileNone, MaterialCompileFlags::MaterialCompileVoxel};
-    material.activeCompileFlagSlots = {3, 7};
+    const br::render::MaterialBinKey program = br::render::kMaterialProgramBinFlag | 4u;
+    material.activeBinKeys = {br::render::kMaterialTerrainKey, program};
+    material.activeBins = {br::render::kMaterialBinTerrain, 7};
     uint32_t bin = UINT32_MAX;
-    Require(material.TryGetCompileFlagsSlot(MaterialCompileFlags::MaterialCompileVoxel, bin) && bin == 7,
-        "pixel-list voxel material bin lookup");
-    material.activeCompileFlagSlots.pop_back();
+    Require(material.TryGetBin(program, bin) && bin == 7, "published program bin lookup");
+    material.activeBins.pop_back();
     bin = UINT32_MAX;
-    Require(!material.TryGetCompileFlagsSlot(MaterialCompileFlags::MaterialCompileVoxel, bin) && bin == UINT32_MAX,
-        "pixel-list absent material slot must keep the sentinel");
+    Require(!material.TryGetBin(program, bin) && bin == UINT32_MAX, "an absent bin must keep the sentinel");
 
     using materials::evaluation::Frame;
     using materials::evaluation::Pass;
@@ -773,29 +772,32 @@ void TestPixelListRecording()
 void TestMaterialCommandSelection()
 {
     br::render::PublishedMaterialState materials;
-    // Content compile-flag slots (None, AlphaTest) have no evaluation variant since stage 14d: their pixels list under their
-    // programs' bins. Only terrain's slots are dispatched, and not by the terrain region pass, which evaluates terrain itself.
-    const auto terrainNormalMap = static_cast<MaterialCompileFlags>(MaterialCompileTerrain | MaterialCompileNormalMap);
-    materials.activeCompileFlags = {MaterialCompileNone,MaterialCompileTerrain,terrainNormalMap,MaterialCompileAlphaTest};
-    materials.activeCompileFlagSlots = {3,1,7,2};
-    materials.compileFlagSlotsUsed = 8;
-    struct Entry { MaterialCompileFlags key; uint32_t slot; };
+    // Program bins dispatch as their own keys; terrain's two bins (stage 14f) take the colour-only dimension under the colour
+    // output, and are left to the terrain region pass when it evaluates terrain itself.
+    using namespace br::render;
+    const MaterialBinKey program = kMaterialProgramBinFlag | 2u;
+    materials.activeBinKeys = {kMaterialTerrainKey, program, kMaterialTerrainReyesKey};
+    materials.activeBins = {kMaterialBinTerrain, 6, kMaterialBinTerrainReyes};
+    materials.binsUsed = 8;
+    struct Entry { MaterialBinKey key; uint32_t slot; };
     const auto select = [&](bool terrain, OutputType output) {
         std::vector<Entry> entries;
-        br::render::VisitMaterialEvaluationPrograms(materials,terrain,output,
-            [&](MaterialCompileFlags,MaterialCompileFlags key,uint32_t slot) { entries.push_back({key,slot}); });
+        VisitMaterialEvaluationPrograms(materials,terrain,output,
+            [&](MaterialBinKey,MaterialBinKey key,uint32_t slot) { entries.push_back({key,slot}); });
         return entries;
     };
-    Require(select(true,OutputType::COLOR).empty(), "the terrain region pass selected a material evaluation bin");
+    const auto regionSelected = select(true,OutputType::COLOR);
+    Require(regionSelected.size() == 1 && regionSelected[0].key == program,
+        "with the terrain region pass, only the program bin is dispatched");
     auto selected = select(false,OutputType::COLOR);
-    Require(selected.size() == 2 && selected[0].slot == 1 && selected[1].slot == 7,
-        "material command selection changed active order or dispatched a content compile-flag slot");
-    Require((selected[1].key & MaterialCompileMaterialEvalColorOnly) != 0, "material selection lost the color program variant");
+    Require(selected.size() == 3 && selected[0].slot == kMaterialBinTerrain && selected[1].slot == 6 &&
+            selected[2].slot == kMaterialBinTerrainReyes, "material command selection changed active order");
+    Require(selected[0].key == (kMaterialTerrainKey | kMaterialEvalColorOnly) && selected[1].key == program,
+        "the colour output selects terrain's colour-only program and leaves the program key alone");
     auto all = select(false,OutputType::NORMAL);
-    Require(all.size() == 2 && all[0].slot == 1 && (all[0].key & MaterialCompileMaterialEvalColorOnly) == 0,
-        "material non-color selection used color-only program or dropped a slot");
-    materials.compileFlagSlotsUsed = 3;
-    materials.activeCompileFlagSlots.pop_back();
+    Require(all.size() == 3 && all[2].key == kMaterialTerrainReyesKey, "the non-colour output used a colour-only program");
+    materials.binsUsed = 3;
+    materials.activeBins.pop_back();
     Require(select(false,OutputType::NORMAL).size() == 1, "material selection accepted an unavailable or unused slot");
 }
 

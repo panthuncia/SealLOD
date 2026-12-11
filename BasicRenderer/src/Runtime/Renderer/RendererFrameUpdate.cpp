@@ -1404,14 +1404,14 @@ void Renderer::Update(float elapsedSeconds) {
                             metadata << "lease_sequence=" << lease->sequence << '\n';
                             metadata << "lease_frame_slot=" << lease->frameSlot << '\n';
                             metadata << "revision=" << published->materials.revision << '\n';
-                            metadata << "compile_flag_slots=" << materialState->compileFlagSlotsUsed << '\n';
-                            metadata << "active_compile_flags=" << materialState->activeCompileFlags.size() << '\n';
+                            metadata << "bins=" << materialState->binsUsed << '\n';
+                            metadata << "active_bins=" << materialState->activeBinKeys.size() << '\n';
                             for (std::size_t index = 0;
-                                index < materialState->activeCompileFlags.size() &&
-                                index < materialState->activeCompileFlagSlots.size(); ++index) {
-                                metadata << "active[" << index << "].flags="
-                                    << static_cast<std::uint64_t>(materialState->activeCompileFlags[index])
-                                    << " slot=" << materialState->activeCompileFlagSlots[index] << '\n';
+                                index < materialState->activeBinKeys.size() &&
+                                index < materialState->activeBins.size(); ++index) {
+                                metadata << "active[" << index << "].key=0x" << std::hex
+                                    << materialState->activeBinKeys[index] << std::dec
+                                    << " slot=" << materialState->activeBins[index] << '\n';
                             }
                         }
                         const auto requestTable = [readbackService, &path, published](

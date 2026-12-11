@@ -19,8 +19,6 @@ public:
     std::shared_ptr<const MaterialUsageReservation> ReserveMaterialUsage(
         const std::vector<MaterialUsageCapture>& captures) const;
     void DecrementMaterialUsageCount(const Material& material) const;
-    unsigned int AcquireCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count = 1u) const;
-    bool ReleaseCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count = 1u) const;
     unsigned int AcquireRasterBucket(MaterialRasterFlags flags, unsigned int count = 1u) const;
     void ReleaseRasterBucket(MaterialRasterFlags flags) const;
 private:

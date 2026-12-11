@@ -33,125 +33,28 @@ const char* MaterialSourceFamilyName(MaterialSourceFamily family) {
 
 TechniqueDescriptor PickTechnique(const MaterialDescription& d) { // TODO: The alpha-test/double-sided logic is wrong here
     TechniqueDescriptor tech{};
-    tech.rasterFlags = WithForwardGlint(tech.rasterFlags, d.glintEnabled);
-    tech.rasterFlags = WithForwardCoat(tech.rasterFlags,
-        d.openPBR.coatWeight > 0.0f ||
-        HasMaterialTextureBinding(d.openPBRTextures.coatColor) ||
-        HasMaterialTextureBinding(d.openPBRTextures.coatWeight) ||
-        HasMaterialTextureBinding(d.openPBRTextures.coatRoughness));
-    tech.rasterFlags = WithForwardFuzz(tech.rasterFlags,
-        d.openPBR.fuzzWeight > 0.0f ||
-        HasMaterialTextureBinding(d.openPBRTextures.fuzzColor) ||
-        HasMaterialTextureBinding(d.openPBRTextures.fuzzWeight) ||
-        HasMaterialTextureBinding(d.openPBRTextures.fuzzRoughness));
-    const OpenPBRMaterialParameters canonicalOpenPBR = BuildCanonicalOpenPBRMaterial(d);
-    tech.rasterFlags = WithForwardDiffuseRoughness(
-        tech.rasterFlags,
-        canonicalOpenPBR.baseDiffuseRoughness > 0.0f);
-    tech.rasterFlags = WithForwardEmission(
-        tech.rasterFlags,
-        canonicalOpenPBR.emissionLuminance > 0.0f || HasMaterialTextureBinding(d.emissive));
     const auto transparency = PickTransparency(d);
 	tech.passes.insert(Engine::Primary::ShadowMapsPass); // All materials cast shadows
     if (transparency.isTransparent && !transparency.masked) { // OIT transparency
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileBlend;
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileDoubleSided;
+		tech.alphaBlend = true;
         tech.passes.insert(Engine::Primary::OITAccumulationPass);
     }
     else {
         if (transparency.isTransparent) {
-			tech.compileFlags |= MaterialCompileFlags::MaterialCompileAlphaTest;
-			tech.compileFlags |= MaterialCompileFlags::MaterialCompileDoubleSided;
+			tech.alphaTest = true;
 			tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsAlphaTest;
 			tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsDoubleSided;
 		}
 		tech.passes.insert(Engine::Primary::GBufferPass);
     }
     if (PickDescriptionDoubleSided(d)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileDoubleSided;
 		tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsDoubleSided;
 	}
-	if (HasMaterialTextureBinding(d.baseColor)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileBaseColorTexture;
-	}
-	if (HasMaterialTextureBinding(d.normal)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileNormalMap;
-	}
-	if (HasMaterialTextureBinding(d.aoMap)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileAOTexture;
-	}
-    if (HasMaterialTextureBinding(d.metallic)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileMetallicTexture;
-    }
-    if (HasMaterialTextureBinding(d.roughness)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileRoughnessTexture;
-	}
-	if (HasMaterialTextureBinding(d.emissive)) {
-		tech.compileFlags |= MaterialCompileFlags::MaterialCompileEmissiveTexture;
-	}
-    if (HasMaterialTextureBinding(d.opacity)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpacityTexture;
-    }
 	if (HasMaterialHeightBinding(d) || (d.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(d.baseColor))) {
-		if (d.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(d.baseColor)) {
-            tech.compileFlags |= MaterialCompileFlags::MaterialCompileHeightFromBaseAlpha;
-        }
         if (SupportsObjectReyesGeometricDisplacement(d)) {
-            tech.compileFlags |= MaterialCompileFlags::MaterialCompileGeometricDisplacement;
             tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement;
         }
-        else {
-            tech.compileFlags |= MaterialCompileFlags::MaterialCompileParallax;
-        }
 	}
-    if (UsesObjectTriplanarStochastic(d)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileObjectTriplanar;
-    }
-    if (SamplesMultipleUvSets(d)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileMultipleUvSets;
-    }
-    if (UsesObjectSpaceNormalMap(d)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileObjectSpaceNormalMap;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.coatColor)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRCoatColorTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.coatWeight)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRCoatWeightTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.coatRoughness)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRCoatRoughnessTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.fuzzColor)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRFuzzColorTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.fuzzWeight)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRFuzzWeightTexture;
-    }
-    if (HasMaterialTextureBinding(d.openPBRTextures.fuzzRoughness)) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileOpenPBRFuzzRoughnessTexture;
-    }
-    if (IsMaterialTextureStreamingEnabledSetting() &&
-        (HasMaterialTextureBinding(d.baseColor) ||
-         HasMaterialTextureBinding(d.normal) ||
-         HasMaterialTextureBinding(d.aoMap) ||
-         HasMaterialTextureBinding(d.heightMap) ||
-         (d.heightMapFromBaseColorAlpha && HasMaterialTextureBinding(d.baseColor)) ||
-         HasMaterialTextureBinding(d.metallic) ||
-         HasMaterialTextureBinding(d.roughness) ||
-         HasMaterialTextureBinding(d.emissive) ||
-         HasMaterialTextureBinding(d.opacity) ||
-         HasMaterialTextureBinding(d.openPBRTextures.coatColor) ||
-         HasMaterialTextureBinding(d.openPBRTextures.coatWeight) ||
-         HasMaterialTextureBinding(d.openPBRTextures.coatRoughness) ||
-         HasMaterialTextureBinding(d.openPBRTextures.fuzzColor) ||
-         HasMaterialTextureBinding(d.openPBRTextures.fuzzWeight) ||
-         HasMaterialTextureBinding(d.openPBRTextures.fuzzRoughness))) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileTextureStreaming;
-    }
-    if (d.forceVoxelMaterial) {
-        tech.compileFlags |= MaterialCompileFlags::MaterialCompileVoxel;
-    }
 
     return tech;
 }
@@ -560,10 +463,6 @@ void Material::SetHeightmapScale(float scale) {
     m_materialData.heightMapScale = scale;
 }
 
-void Material::SetCompileFlagsID(uint32_t id) {
-    m_materialData.compileFlagsID = id;
-}
-
 void Material::MergeReyesUvDensity(DirectX::XMFLOAT2 density) {
     if (std::isfinite(density.x) && density.x > 0.0f) {
         m_materialData.reyesUvDensity.x = std::max(m_materialData.reyesUvDensity.x, density.x);
@@ -575,26 +474,17 @@ void Material::MergeReyesUvDensity(DirectX::XMFLOAT2 density) {
 
 void Material::SetTerrainSetIndex(uint32_t index, bool terrainParallaxCapable) {
     m_materialData.materialFlags |= MaterialFlags::MATERIAL_TERRAIN;
-    m_technique.compileFlags |= MaterialCompileFlags::MaterialCompileTerrain;
     m_materialData.terrainSetIndex = index;
     m_materialData.reyesUvDensity.x = std::max(m_materialData.reyesUvDensity.x, 1.0f);
     m_materialData.reyesUvDensity.y = std::max(m_materialData.reyesUvDensity.y, 1.0f);
     if (m_materialData.geometricDisplacementEnabled != 0u) {
         m_materialData.materialFlags &= ~MaterialFlags::MATERIAL_PARALLAX;
         m_materialData.materialFlags |= MaterialFlags::MATERIAL_GEOMETRIC_DISPLACEMENT;
-        m_technique.compileFlags |= MaterialCompileFlags::MaterialCompileGeometricDisplacement;
-        m_technique.compileFlags = static_cast<MaterialCompileFlags>(
-            static_cast<uint64_t>(m_technique.compileFlags) &
-            ~static_cast<uint64_t>(MaterialCompileFlags::MaterialCompileParallax));
         m_technique.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement;
     }
     else if (terrainParallaxCapable) {
         m_materialData.materialFlags |= MaterialFlags::MATERIAL_PARALLAX | MaterialFlags::MATERIAL_TEXTURED;
         m_materialData.materialFlags &= ~MaterialFlags::MATERIAL_GEOMETRIC_DISPLACEMENT;
-        m_technique.compileFlags |= MaterialCompileFlags::MaterialCompileParallax;
-        m_technique.compileFlags = static_cast<MaterialCompileFlags>(
-            static_cast<uint64_t>(m_technique.compileFlags) &
-            ~static_cast<uint64_t>(MaterialCompileFlags::MaterialCompileGeometricDisplacement));
         m_technique.rasterFlags = static_cast<MaterialRasterFlags>(
             static_cast<uint32_t>(m_technique.rasterFlags) &
             ~static_cast<uint32_t>(MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement));

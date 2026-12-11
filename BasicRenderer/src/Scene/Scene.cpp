@@ -392,31 +392,6 @@ void Scene::ActivateRenderable(flecs::entity& entity) {
 				*meshInstance->GetMesh(),
 				*effectiveMaterial);
 			m_sceneIngestionServices.renderables->NoteVoxelMaterialRow(*meshInstance->GetMesh(), materialDataIndex);
-			const auto materialEvalVariants =
-				ComposeMaterialEvalVariantSet(*meshInstance->GetMesh(), *effectiveMaterial);
-			auto acquireCompileFlags = [&](MaterialCompileFlags flags) {
-				if (!m_renderableActivationBatchActive) {
-					return m_sceneIngestionServices.renderables->AcquireCompileFlags(flags);
-				}
-				const auto key = static_cast<uint64_t>(flags);
-				auto usageIt = m_batchedCompileFlagsUsages.find(key);
-				if (usageIt == m_batchedCompileFlagsUsages.end()) {
-					const auto slot =
-						m_sceneIngestionServices.renderables->AcquireCompileFlags(flags);
-					m_batchedCompileFlagsUsages.emplace(
-						key,
-						BatchedCompileFlagsUsage{ flags, slot, 0u });
-					return slot;
-				}
-				++usageIt->second.deferredCount;
-				return usageIt->second.slot;
-			};
-			const auto materialEvalCompileFlagsID =
-				acquireCompileFlags(materialEvalVariants.regular);
-			const auto materialReyesEvalCompileFlagsID =
-				materialEvalVariants.hasDistinctReyes
-				? acquireCompileFlags(materialEvalVariants.reyes)
-				: materialEvalCompileFlagsID;
 			const MaterialRasterFlags runtimeRasterFlags = ComposeRuntimeRasterFlags(*meshInstance->GetMesh(), *effectiveMaterial);
 			unsigned int rasterBucketIndex = 0;
 			if (m_renderableActivationBatchActive) {
@@ -437,14 +412,10 @@ void Scene::ActivateRenderable(flecs::entity& entity) {
 			if (meshInstance->HasMaterialOverride()) {
 				auto meshData = meshInstance->GetMesh()->GetPerMeshCBData();
 				meshData.materialDataIndex = materialDataIndex;
-				meshData.materialEvalCompileFlagsID = materialEvalCompileFlagsID;
-				meshData.materialReyesEvalCompileFlagsID = materialReyesEvalCompileFlagsID;
 				meshData.rasterBucketIndex = rasterBucketIndex;
 				meshInstance->SetPerMeshOverrideBufferView(m_sceneIngestionServices.renderables->AllocateMeshOverride(meshData));
 			} else {
 				meshInstance->GetMesh()->SetMaterialDataIndex(materialDataIndex);
-				meshInstance->GetMesh()->SetMaterialEvalCompileFlagsID(materialEvalCompileFlagsID);
-				meshInstance->GetMesh()->SetMaterialReyesEvalCompileFlagsID(materialReyesEvalCompileFlagsID);
 				meshInstance->GetMesh()->SetRasterBucketIndex(rasterBucketIndex);
 			}
 			m_renderableActivationMaterialUs += ElapsedUs(materialBegin);
@@ -526,7 +497,6 @@ void Scene::BeginRenderableActivationBatch() {
 	m_batchedActivationWorkloads.clear();
 	m_batchedMaterialUsages.clear();
 	m_batchedRasterBucketUsages.clear();
-	m_batchedCompileFlagsUsages.clear();
 }
 
 void Scene::EndRenderableActivationBatch() {
@@ -547,16 +517,10 @@ void Scene::EndRenderableActivationBatch() {
 				residency->AcquireRasterBucket(usage.flags, usage.deferredCount);
 			}
 		}
-		for (const auto& [_, usage] : m_batchedCompileFlagsUsages) {
-			if (usage.deferredCount > 0u) {
-				residency->AcquireCompileFlags(usage.flags, usage.deferredCount);
-			}
-		}
 	}
 	m_renderableActivationMaterialUs += ElapsedUs(materialFlushBegin);
 	m_batchedMaterialUsages.clear();
 	m_batchedRasterBucketUsages.clear();
-	m_batchedCompileFlagsUsages.clear();
 
 	if (!m_sceneIngestionServices.workloadRequests
 		|| !m_sceneIngestionServices.workloadRequests->Available()
@@ -816,11 +780,6 @@ bool Scene::SetMeshInstanceMaterialOverride(flecs::entity entity, std::size_t me
 		&& m_sceneIngestionServices.renderables->Available();
 
 	if (active && oldMaterial) {
-		const auto oldVariants = ComposeMaterialEvalVariantSet(*mesh, *oldMaterial);
-		m_sceneIngestionServices.renderables->ReleaseCompileFlags(oldVariants.regular);
-		if (oldVariants.hasDistinctReyes) {
-			m_sceneIngestionServices.renderables->ReleaseCompileFlags(oldVariants.reyes);
-		}
 		m_sceneIngestionServices.renderables->ReleaseRasterBucket(ComposeRuntimeRasterFlags(*mesh, *oldMaterial));
 		m_sceneIngestionServices.renderables->ReleaseMaterial(*oldMaterial);
 	}
@@ -852,17 +811,8 @@ bool Scene::SetMeshInstanceMaterialOverride(flecs::entity entity, std::size_t me
 			*mesh,
 			*material);
 		m_sceneIngestionServices.renderables->NoteVoxelMaterialRow(*mesh, materialDataIndex);
-		const auto materialEvalVariants = ComposeMaterialEvalVariantSet(*mesh, *material);
-		const auto materialEvalCompileFlagsID =
-			m_sceneIngestionServices.renderables->AcquireCompileFlags(materialEvalVariants.regular);
-		const auto materialReyesEvalCompileFlagsID =
-			materialEvalVariants.hasDistinctReyes
-				? m_sceneIngestionServices.renderables->AcquireCompileFlags(materialEvalVariants.reyes)
-				: materialEvalCompileFlagsID;
 		auto meshData = mesh->GetPerMeshCBData();
 		meshData.materialDataIndex = materialDataIndex;
-		meshData.materialEvalCompileFlagsID = materialEvalCompileFlagsID;
-		meshData.materialReyesEvalCompileFlagsID = materialReyesEvalCompileFlagsID;
 		meshData.rasterBucketIndex = m_sceneIngestionServices.renderables->AcquireRasterBucket(ComposeRuntimeRasterFlags(*mesh, *material));
 
 		if (material != mesh->material) {
@@ -1132,11 +1082,6 @@ void Scene::MakeNonResident() {
 				material = mesh->material;
 			}
 			if (material) {
-				const auto variants = ComposeMaterialEvalVariantSet(*mesh, *material);
-				m_sceneIngestionServices.renderables->ReleaseCompileFlags(variants.regular);
-				if (variants.hasDistinctReyes) {
-					m_sceneIngestionServices.renderables->ReleaseCompileFlags(variants.reyes);
-				}
 				m_sceneIngestionServices.renderables->ReleaseRasterBucket(ComposeRuntimeRasterFlags(*mesh, *material));
 				m_sceneIngestionServices.renderables->ReleaseMaterial(*material);
 			}

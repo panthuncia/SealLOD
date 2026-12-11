@@ -98,39 +98,16 @@ inline bool SupportsObjectReyesGeometricDisplacement(const MaterialDescription& 
         (d.heightMap.channels.empty() || d.heightMap.channels[0] == 0u);
 }
 
-// Object triplanar stochastic sampling: the runtime flag (MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC) and the compile flag
-// (MaterialCompileObjectTriplanar) both come from here, since material evaluation compiles only the one sampling path.
+// Object triplanar stochastic sampling: the runtime flag (MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC) and the description graph's
+// sampling node both come from here.
 inline bool UsesObjectTriplanarStochastic(const MaterialDescription& d) {
     return d.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::TriplanarStochastic ||
         (d.objectSurfaceUseTriplanarProjection && d.objectSurfaceUseTripleTapStochastic);
 }
 
-// Model-space normal maps: the runtime flag (MATERIAL_OBJECT_SPACE_NORMAL_MAP) and the compile flag
-// (MaterialCompileObjectSpaceNormalMap) both come from here.
+// Model-space normal maps: the runtime flag (MATERIAL_OBJECT_SPACE_NORMAL_MAP) comes from here.
 inline bool UsesObjectSpaceNormalMap(const MaterialDescription& d) {
     return d.normal.texture != nullptr && d.brniflyModelSpaceNormals;
-}
-
-// True when the material's bound textures sample more than one UV set. Material evaluation compiles a one-UV-set path for
-// the rest (MaterialCompileMultipleUvSets clear -> MATERIAL_EVAL_SINGLE_UV_SET), which reads its UV cache with constant
-// indices. The slots match the eval shader's: the core textures, the height map (base colour's set when it is base alpha)
-// and the OpenPBR coat and fuzz textures.
-inline bool SamplesMultipleUvSets(const MaterialDescription& d) {
-    bool any = false;
-    uint32_t first = 0;
-    bool multiple = false;
-    const auto visit = [&](bool bound, uint32_t uvSetIndex) {
-        if (!bound) return;
-        if (!any) { any = true; first = uvSetIndex; }
-        else if (uvSetIndex != first) multiple = true;
-    };
-    for (const TextureAndConstant* binding : { &d.baseColor, &d.normal, &d.metallic, &d.roughness, &d.aoMap, &d.emissive, &d.opacity,
-             &d.openPBRTextures.coatColor, &d.openPBRTextures.coatWeight, &d.openPBRTextures.coatRoughness,
-             &d.openPBRTextures.fuzzColor, &d.openPBRTextures.fuzzWeight, &d.openPBRTextures.fuzzRoughness }) {
-        visit(HasMaterialTextureBinding(*binding), binding->uvSetIndex);
-    }
-    visit(HasMaterialHeightBinding(d), d.heightMap.uvSetIndex);
-    return multiple;
 }
 
 // The technique a description renders with: passes, raster flags and compile flags. Defined in Material.cpp.
@@ -308,7 +285,6 @@ public:
     void SetHeightmap(std::shared_ptr<TextureAsset> heightmap);
     void SetTextureScale(float scale);
     void SetHeightmapScale(float scale);
-    void SetCompileFlagsID(uint32_t id);
     void MergeReyesUvDensity(DirectX::XMFLOAT2 density);
     DirectX::XMFLOAT2 GetReyesUvDensity() const { return m_materialData.reyesUvDensity; }
     void SetTerrainSetIndex(uint32_t index, bool terrainParallaxCapable = false);

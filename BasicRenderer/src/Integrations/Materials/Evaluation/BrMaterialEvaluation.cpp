@@ -11,8 +11,8 @@
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
+#include <BasicRenderer/Diagnostics/TerrainRvtTelemetry.h>
 #include <BasicRenderer/Extensions/IndirectCommand.h>
-#include <BasicRenderer/Pipeline/MaterialEvalVariants.h>
 #include <Materials/Materials.h>
 #include <Materials/SurfaceContract.h>
 
@@ -165,8 +165,8 @@ namespace br::render {
             switch (stage) {
             case Stage::Histogram:
             case Stage::PixelList: {
-                uint32_t voxelBin = UINT32_MAX;
-                if (materials) (void)materials->TryGetCompileFlagsSlot(MaterialCompileFlags::MaterialCompileVoxel, voxelBin);
+                // Voxel content without a live program lists under the fixed voxel fallback bin (MaterialBinKeys.h).
+                const uint32_t voxelBin = kMaterialBinVoxelFallback;
                 frame.width = resolution.x;
                 frame.height = resolution.y;
                 frame.constants.emplace_back(VISBUF_VOXEL_MATERIAL_BIN_INDEX, voxelBin);
@@ -177,7 +177,7 @@ namespace br::render {
                 // Evaluation takes its programs from an update's publication only.
                 if (!update || !materials) return false;
                 VisitMaterialEvaluationPrograms(*materials, terrainRegion, update->outputType,
-                    [&](MaterialCompileFlags, MaterialCompileFlags shaderKey, uint32_t slot) {
+                    [&](MaterialBinKey, MaterialBinKey shaderKey, uint32_t slot) {
                         // Test switch (P1): steps of bins empty at the last pixel count readback are left out. Not safe: a bin
                         // that gains pixels before the next readback is not evaluated.
                         static const bool skipEmpty = [] {
@@ -188,7 +188,7 @@ namespace br::render {
                             return set;
                         }();
                         if (skipEmpty && BrMaterialBinWasEmpty(slot)) return;
-                        frame.programs.push_back({ static_cast<uint64_t>(shaderKey), slot });
+                        frame.programs.push_back({ shaderKey, slot });
                     });
                 {
                     // The step count (one pipeline and one indirect dispatch each, empty or not; Materials_Cutover.md P1), on change.
@@ -208,7 +208,7 @@ namespace br::render {
                 return true;
             }
             default:
-                frame.bins = materials ? materials->compileFlagSlotsUsed : 0u;
+                frame.bins = materials ? materials->binsUsed : 0u;
                 return true;
             }
         }
@@ -268,14 +268,13 @@ namespace br::render {
                 // (RayHitBins goes live with the variant).
                 if (!context.update || !materials) return false;
                 VisitMaterialEvaluationPrograms(*materials, false, context.update->outputType,
-                    [&](MaterialCompileFlags, MaterialCompileFlags shaderKey, uint32_t slot) {
-                        const uint64_t key = static_cast<uint64_t>(shaderKey);
+                    [&](MaterialBinKey, MaterialBinKey key, uint32_t slot) {
                         if (!IsMaterialProgramBinKey(key) || (key & (kMaterialProgramReyesPatchGeometry | kMaterialProgramVoxelGeometry)) != 0u) return;
                         frame.programs.push_back({ key | kMaterialProgramRayHitGeometry, slot });
                     });
                 return true;
             default:
-                frame.bins = materials ? materials->compileFlagSlotsUsed : 0u;
+                frame.bins = materials ? materials->binsUsed : 0u;
                 return true;
             }
         }
@@ -306,7 +305,7 @@ namespace br::render {
             }
         };
         options.frame = [](const org::IHostExecutionData* hostData, Stage stage, Frame& frame) { return MakeHitFrame(hostData, stage, frame); };
-        options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(static_cast<MaterialCompileFlags>(key)); };
+        options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(key); };
         options.resourceName = [](std::string_view name) { return BrRayHitResourceName(name); };
         options.classifyDefines = { { L"MATERIALS_HOST_RAY_HITS", L"1" } };
         options.label = ".RayHits";
@@ -315,46 +314,45 @@ namespace br::render {
     }
 
     void VisitMaterialEvaluationPrograms(const PublishedMaterialState& materials, bool terrainEvaluation, uint32_t outputType,
-        const std::function<void(MaterialCompileFlags, MaterialCompileFlags, uint32_t)>& consume) {
-        for (std::size_t index = 0; index < materials.activeCompileFlags.size(); ++index) {
-            const auto flags = materials.activeCompileFlags[index];
-            if (index >= materials.activeCompileFlagSlots.size()) continue;
-            const uint32_t slot = materials.activeCompileFlagSlots[index];
-            if (slot >= materials.compileFlagSlotsUsed) continue;
-            // A compiled program's bin is its own key (BrMaterialPrograms.h): no variant bits to fold, and never terrain's.
-            if (IsMaterialProgramBinKey(static_cast<uint64_t>(flags))) {
-                consume(flags, flags, slot);
+        const std::function<void(MaterialBinKey, MaterialBinKey, uint32_t)>& consume) {
+        for (std::size_t index = 0; index < materials.activeBinKeys.size(); ++index) {
+            const MaterialBinKey binKey = materials.activeBinKeys[index];
+            if (index >= materials.activeBins.size()) continue;
+            const uint32_t slot = materials.activeBins[index];
+            if (slot >= materials.binsUsed) continue;
+            // A compiled program's bin is its own key (BrMaterialPrograms.h): no dimensions to fold.
+            if (IsMaterialProgramBinKey(binKey)) {
+                consume(binKey, binKey, slot);
                 continue;
             }
-            // Every other bin is terrain's (stage 14d): a content compile-flag slot's pixels list under its program's bin, so its
-            // own bin stays empty (the old-path counters) and has no evaluation variant to dispatch.
-            if ((flags & MaterialCompileFlags::MaterialCompileTerrain) == 0) continue;
-            if (terrainEvaluation) continue;
-            auto key = GetMaterialEvaluationShaderKey(flags);
-            if (outputType == OutputType::COLOR) key |= MaterialCompileFlags::MaterialCompileMaterialEvalColorOnly;
-            consume(flags, key, slot);
+            // Terrain's two bins (stage 14f), unless the terrain region passes shade them; the evaluation dimensions are the
+            // renderer's (the colour output, the RVT telemetry debug switch).
+            if (!IsMaterialTerrainBinKey(binKey) || terrainEvaluation) continue;
+            MaterialBinKey key = binKey;
+            if (outputType == OutputType::COLOR) key |= kMaterialEvalColorOnly;
+            if (IsTerrainRvtTelemetryDebugEnabled()) key |= kMaterialEvalTerrainRvtTelemetry;
+            consume(binKey, key, slot);
         }
     }
 
-    std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialCompileFlags shaderKey) {
+    std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialBinKey shaderKey) {
         std::vector<org::modules::PipelineShaderDefine> defines;
-        if (IsMaterialProgramBinKey(static_cast<uint64_t>(shaderKey))) {
+        for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0))
+            defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
+        if (IsMaterialProgramBinKey(shaderKey)) {
             // A compiled program's bin: the renderer's base defines and the program's (materials::evaluation::ProgramBinDefines).
-            for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
-                defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
-            for (auto& define : BrMaterialProgramDefines(static_cast<uint64_t>(shaderKey))) defines.push_back(std::move(define));
+            for (auto& define : BrMaterialProgramDefines(shaderKey)) defines.push_back(std::move(define));
             return defines;
         }
-        for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, shaderKey))
-            defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
-        // The resolve's configuration for the terrain bins (clodResolveCommon.hlsli).
+        // A terrain key: the terrain resolve (clodResolveCommon.hlsli) in its configuration.
+        defines.push_back({ L"PSO_TERRAIN", L"1" });
+        if ((shaderKey & kMaterialProgramReyesPatchGeometry) != 0u) defines.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
+        if ((shaderKey & kMaterialEvalColorOnly) != 0u) defines.push_back({ L"VISUTIL_COLOR_ONLY_GBUFFER_EVAL", L"1" });
+        if ((shaderKey & kMaterialEvalTerrainRvtTelemetry) != 0u) defines.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
         defines.push_back({ L"VISUTIL_SPECIALIZED_MATERIAL_EVAL", L"1" });
         defines.push_back({ L"VISUTIL_USE_CACHED_VIS_KEY", L"1" });
         defines.push_back({ L"MATERIAL_EVAL_COMPILED_UV_REQUIREMENTS", L"1" });
         defines.push_back({ L"VSM_RECEIVER_SCREEN_TRACE", L"1" });
-        if (shaderKey & MaterialCompileFlags::MaterialCompileDoubleSided) defines.push_back({ L"VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE", L"1" });
-        if ((shaderKey & MaterialCompileFlags::MaterialCompileMultipleUvSets) == 0)
-            defines.push_back({ L"MATERIAL_EVAL_SINGLE_UV_SET", L"1" }); // MaterialUvCacheAt
         return defines;
     }
 
@@ -379,14 +377,14 @@ namespace br::render {
         options.frame = [terrainRegionInGraph](const org::IHostExecutionData* hostData, Stage stage, Frame& frame) {
             return MakeFrame(hostData, stage, frame, terrainRegionInGraph);
         };
-        options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(static_cast<MaterialCompileFlags>(key)); };
+        options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(key); };
         return options;
     }
 
-    org::modules::ModulePipeline RequestBrMaterialEvaluationProgram(MaterialCompileFlags shaderKey) {
+    org::modules::ModulePipeline RequestBrMaterialEvaluationProgram(MaterialBinKey shaderKey) {
         materials::evaluation::Options options;
         options.host = &ModuleHost();
-        options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(static_cast<MaterialCompileFlags>(key)); };
-        return materials::evaluation::SharedProgramCache(options)->Request(static_cast<uint64_t>(shaderKey));
+        options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(key); };
+        return materials::evaluation::SharedProgramCache(options)->Request(shaderKey);
     }
 } // namespace br::render

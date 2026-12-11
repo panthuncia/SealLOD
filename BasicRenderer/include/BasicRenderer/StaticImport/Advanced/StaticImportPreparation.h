@@ -16,9 +16,8 @@
 
 #include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Assets/RenderableAsset.h>
-#include <BasicRenderer/Diagnostics/TerrainRvtTelemetry.h>
 #include <BasicRenderer/Pipeline/CLodOptions.h>
-#include <BasicRenderer/Pipeline/MaterialEvalVariants.h>
+#include <BasicRenderer/Pipeline/MaterialBinKeys.h>
 #include <BasicRenderer/Pipeline/MeshDrawWorkload.h>
 #include <BasicRenderer/Pipeline/ShaderVariantRequestService.h>
 #include <BasicRenderer/Scene/VertexFlags.h>
@@ -72,37 +71,14 @@ inline std::vector<ShaderVariantRequest> CollectDirectStaticShaderVariantRequest
 			if (!meshTemplate.mesh || !meshTemplate.material) continue;
 			auto& mesh = *meshTemplate.mesh;
 			const auto& material = *meshTemplate.material;
-			const auto& materialData = material.GetData();
-			const auto eval = ComposeMaterialEvalVariantSet(
-				material.Technique().compileFlags,
-				mesh.GetGeometryInfo().vertexFlags,
-				mesh.IsCLodMesh(),
-				materialData.geometricDisplacementEnabled != 0u,
-				materialData.geometricDisplacementMin,
-				materialData.geometricDisplacementMax,
-				IsTerrainRvtTelemetryDebugEnabled());
-			const auto addMaterialEvaluationVariants = [&](MaterialCompileFlags flags) {
-				// Only terrain evaluates outside a compiled program (stage 14d, Materials_Cutover.md C5): a content material's
-				// evaluation is its program's bin, which the program registry warms (PrecompileRecordedShaderArtifacts).
-				if ((flags & MaterialCompileTerrain) == 0u) return;
-				AddUniqueDirectStaticShaderRequest(requests, {
-					.kind = ShaderVariantKind::MaterialEvaluation,
-					.materialCompileFlags = flags });
-				// EvaluateMaterialGroupsPass selects a color-only specialization for
-				// visibility-only cohorts. This is a renderer-added dimension and is
-				// therefore absent from the source material technique key. Prewarm the
-				// paired specialization alongside every scene-derived evaluation key.
-				AddUniqueDirectStaticShaderRequest(requests, {
-					.kind = ShaderVariantKind::MaterialEvaluation,
-					.materialCompileFlags = static_cast<MaterialCompileFlags>(
-						static_cast<std::uint64_t>(flags) |
-						static_cast<std::uint64_t>(MaterialCompileMaterialEvalColorOnly)) });
-			};
-			addMaterialEvaluationVariants(eval.regular);
-			if (!mesh.IsCLodMesh()) continue;
-			if (eval.hasDistinctReyes) {
-				addMaterialEvaluationVariants(eval.reyes);
+			// Only terrain evaluates outside a compiled program (stage 14d, Materials_Cutover.md C5): a content material's
+			// evaluation is its program's bin, which the program registry warms (PrecompileRecordedShaderArtifacts). Terrain's
+			// pipelines are a fixed list (MaterialBinKeys.h), every one a launch can dispatch with its debug options off.
+			if ((material.GetData().materialFlags & MaterialFlags::MATERIAL_TERRAIN) != 0u) {
+				for (const auto key : br::render::kMaterialTerrainEvaluationKeys)
+					AddUniqueDirectStaticShaderRequest(requests, { .kind = ShaderVariantKind::MaterialEvaluation, .materialBinKey = key });
 			}
+			if (!mesh.IsCLodMesh()) continue;
 			const auto rasterFlags = ComposeDirectStaticRasterFlags(mesh, material);
 			AddUniqueDirectStaticShaderRequest(requests, {
 				.kind = ShaderVariantKind::ClusterLODRaster,
@@ -125,19 +101,8 @@ inline std::vector<ShaderVariantRequest> CollectDirectStaticShaderVariantRequest
 						.rasterOutputKind = CLodRasterOutputKind::VirtualShadow });
 				}
 			}
-			if (options.transparencyMode == CLodTransparencyMode::LinkedListDeepVisibility) {
-				AddUniqueDirectStaticShaderRequest(requests, {
-					.kind = ShaderVariantKind::ClusterLODDeepVisibilityRaster,
-					.materialRasterFlags = rasterFlags });
-			} else if (options.transparencyMode == CLodTransparencyMode::AVBOIT) {
-				for (const auto kind : { ShaderVariantKind::ClusterLODAVBOITOccupancy,
-						 ShaderVariantKind::ClusterLODAVBOITRaster,
-						 ShaderVariantKind::ClusterLODAVBOITShade }) {
-					AddUniqueDirectStaticShaderRequest(requests, {
-						.kind = kind,
-						.materialRasterFlags = rasterFlags });
-				}
-			}
+			// No transparent raster variants: a material's own bucket is skipped by AVBOIT and deep visibility (stage 14f); a
+			// blended program's forward bucket's pipelines are warmed with its program (PrecompileContentMaterialPrograms).
 		}
 	}
 	return requests;
@@ -243,7 +208,7 @@ inline PreparedStaticRecipeGroup PrepareStaticRecipeGroupFromReadyParts(
 			meshTemplate.meshIndex = meshOrdinals[i];
 			for (const auto& workload : prepared.meshTemplates[i].workloadKeys) {
 				meshTemplate.workloadKeys.push_back({
-					static_cast<std::uint64_t>(workload.compileFlags), workload.renderPhase.ToString(), workload.clodOnly });
+					workload.BlendBits(), workload.renderPhase.ToString(), workload.clodOnly });
 			}
 			cached.templates.push_back(std::move(meshTemplate));
 		}

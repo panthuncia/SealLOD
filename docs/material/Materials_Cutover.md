@@ -95,7 +95,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 14c | Delete the fixed forward, RT and PT consumers and `SlabSurface` lighting | The fixed branches of `clodHostShade.hlsli` and `clodHostResolve.hlsli`, the RT all-features shade pipeline, `PathTraceGeneralClosestHit` and the general hit in `pathTracingHit.hlsli`, `FillFragmentInfoDirect`. The terrain reflection shade moves to `FormSurface`. `slabLighting.hlsli`'s `BuildSlab*Surface` and the `SlabSurface` lighting overloads. | T3 fixtures in forward, RT and PT against 14b; terrain reflections unchanged. | Done 2026-12-11 (§5) |
 | 14d | Delete `MaterialInputs` and the fixed writer | `materialInputs.hlsli`, `materialSurfaceWrite.hlsli`, `materialSurfaceTree.hlsli`, the `MaterialInputs` branches of the CLod resolve and voxel files, the object height atlas in `reyesPatchCommon.hlsli`. First: terrain's write takes its pieces from a module header, `utilities.hlsli` stops including the material evaluation. | Build, ctest, demo scenes and SaveLab images against 14c; terrain unchanged. || Done 2026-12-11 (§5) |
 | 14e | Rows and templates | `MaterialEvalInfo` (with `materialTextureResolve.hlsl` and its pass), `OpenPBRMaterialInfo` (the program pixel's coat and fuzz flags come from metadata), the slab row's template fields, `SlabProgramRegistry`, the SlabGraph lowering, the template bits in the compile flags. `MaterialInfo` shrinks to a host row (textures, raster flags, OMM identity; every evaluation field goes, §4); it cannot go, since the program host, CLod's raster and displacement hosts and SARP read it. SlabCore's `ProgramTemplate` goes here too (§4). | Build, ctest, images equal to 14d. || Done 2026-12-11 (§5) |
-| 14f | Program slots; `MaterialCompileFlags` goes | The compile-flag slot registry becomes (program, geometry variant) slots plus a terrain key. Mesh and palette records lose the compile-flag ids. `MaterialEvalVariants.h` and the material `PSO_*` defines go (`PSO_TERRAIN` and the CLod geometry defines stay). `DrawWorkloadKey` is keyed by blend, alpha test and phase (recipe cache version bump). The preprocess warms programs and a fixed terrain list. SARP's `AssetBridge` compile-flag evaluation (dead today) goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against PT; T4 SaveLab green with the performance gates; warm load compiles nothing. | |
+| 14f | Program slots; `MaterialCompileFlags` goes | The compile-flag slot registry becomes (program, geometry variant) slots plus a terrain key. Mesh and palette records lose the compile-flag ids. `MaterialEvalVariants.h` and the material `PSO_*` defines go (`PSO_TERRAIN` and the CLod geometry defines stay). `DrawWorkloadKey` is keyed by blend, alpha test and phase (recipe cache version bump). The preprocess warms programs and a fixed terrain list. SARP's `AssetBridge` compile-flag evaluation (dead today) goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against PT; T4 SaveLab green with the performance gates; warm load compiles nothing. || Done 2026-12-11 (§5) |
 
 ## 4. Owner decisions (decided 2026-12-09)
 
@@ -3600,6 +3600,100 @@ payload and USD manifest caches rebuilt (the converter fingerprint covers `Mater
 gone). `renderer-header-inventory.json` regenerated; `generated/BuiltinResources.h` regenerated without
 `PerMaterialOpenPBRDataBuffer`.
 
+### Stage 14f: program slots; `MaterialCompileFlags` goes (done 2026-12-11)
+
+After 14e no evaluation read a compile flag: content evaluates in its program's bin and terrain in its own resolve. 14f
+deletes the flags and keys every bin by what it evaluates.
+
+**Bins.** `MaterialBinKeys.h` (public, `br::render`) names the keys and `MaterialBinRegistry.h` replaces
+`MaterialCompileFlagsSlotRegistry.h`. A program key is bit 63 with the program index, plus a host geometry variant (Reyes
+bit 62, voxel bit 61, ray hit bit 60). A terrain key is bit 59, with Reyes. Bits 58 (colour only) and 57 (RVT telemetry) are
+evaluation dimensions the renderer adds; they never name a slot. Fixed slots: none 0, terrain 1, terrain Reyes 2, voxel
+fallback 3, Reyes fallback 4, programs from 5 (reclaimed and reused as before). Both terrain bins are acquired with the
+first terrain material row. The preprocess warms four terrain keys (each with and without colour only). Bins 0, 3 and 4
+are never evaluated: a pixel lists there only while its material has no live program, which the old-path counters report.
+
+**Records.** Mesh records (`PerMeshCB`, `PerMeshBuffer`) and CLod palette entries (`CLodMaterialPaletteEntry`, 8 bytes)
+are `{materialDataIndex, rasterBucketIndex}`. `ClodHostMaterialBin` reads the material's `MATERIAL_TERRAIN` flag for an
+unbound pixel: terrain lists under a terrain bin, anything else under none or the Reyes fallback. The eval-slot plumbing is
+gone from `Scene`, `SceneRenderableResidencyService`, scene ingestion, the static import pump, `Mesh` and
+`StaticMaterialRequestService`.
+
+**Deleted.** `MaterialEvalVariants.h`, `MaterialCompileFlagsSlotRegistry.h`, `MaterialEvalVariantTests.cpp` (now
+`MaterialBinTests.cpp`), the material blocks of `PSOManager::GetShaderDefines` and `GetBlendDesc`, the material `PSO_*`
+defines in `pathTracingHit.hlsli`, `canonicalSurfaceDebug.hlsli` and the reflection terrain shade, `Material`'s
+compile flags (`SetCompileFlagsID`, `SamplesMultipleUvSets`, `MaterialData.compileFlagsID`), `NifLoader`'s compile flags,
+`MaterialCompileFlagsHash`, the forward-lobe raster flags (glint, coat, fuzz, diffuse roughness, emission; bits 4-21 of
+`MaterialRasterFlags` are free) with the `CLOD_FORWARD_*` defines, and SARP's `EvaluateStaticMaterialCompileFlagsFromMetadata`
+(`AssetBridge`; the row named only that evaluation, so the rest of `AssetBridge` stays). Terrain loses the double-sided
+resolve variant, `MATERIAL_EVAL_SINGLE_UV_SET` (no shader read it) and `PSO_CLOD_VERTEX_COLOR` (the page mask covers it).
+`PSO_TERRAIN` and the CLod geometry defines stay.
+
+**Workloads.** `DrawWorkloadKey` is `{alphaBlend, alphaTest, renderPhase, clodOnly, skinnedShadowCaster}` (`BlendBits()`
+for logs and the recipe). Recipe schema 8 to 9 (`blendBits`). `MaterialRequests` carries `alphaTest`.
+
+**Stub forward buckets.** A raster bucket without a forward program carries the new CLod trait
+`CLodRasterBucketTraitNoTransparentSurface` (bit 5). `ClusterRasterizationPass` skips such buckets in AVBOIT occupancy,
+AVBOIT, AVBOIT shading and deep visibility: a row held before its program's bucket is published is not drawn transparent
+instead of being drawn by a placeholder pipeline. `BrCLodRasterBucketDefines` gives such buckets no forward defines. The
+`ClodNoSurface` stub is gone: `clodHostResolve.hlsli` and `clodHostShade.hlsli` require `BR_MATERIALS_FORWARD_PROGRAM`
+(`#error`). The deep visibility resolve includes `clodFetch.hlsli` and no longer reads the light grid (it composites nodes
+shaded at capture). The preprocess no longer warms fixed transparent raster pipelines.
+
+**Feedback hooks deleted.** `MaterialsHostEnterMaterialFeedback`, `MaterialsHostRecordMaterialFootprint`, the
+per-material feedback words and their decode (`SetMaterialFeedbackTextures`, `MaterialFeedbackWord`, `DecodeFootprint`,
+`materialReports`) had no caller: streaming is per-UV-set footprint feedback (3e). Texture feedback words stay.
+
+**Gate (demo, `MaterialBaselines.cs`, against the off baselines).** Raster captures without RT reflections (the off set has
+none), repeat 2; path traced 64 spp, repeat 1. tile_max 14f against off / off against off:
+
+| Scene | Deferred VSM | Stochastic | Path traced |
+|---|---|---|---|
+| fixtures | 0.029 / 0.016 | 0.023 / 0.021 | 0.035 / 0.0018 |
+| gltfext | 0.074 / 0.014 | 0.041 / 0.029 | 0.0079 / 0 |
+| glint | 0.41 / 0.46 | 0.105 / 0.60 | 0.0072 / 0.0072 |
+| kinds | 0.0169 / 0.0119 | 0.0200 / 0.0216 | 0.00003 / 0.0002 |
+| gltfcoat | 0.0099 / 0.0110 | 0.0198 / 0.0150 | 0.060 / 0.0024 |
+
+Every value is at the 14b row except two, both explained. gltfcoat path traced repeat 1 is one firefly pixel (13.5) in one
+tile; repeat 2 is 0.0006. gltfext deferred is the sun glint on the coat over the bumpy base, about 6 pixels at radiance
+about 100, 4% apart in both repeats and in stochastic too (14b noted the same highlight). Mean ratios are 0.99986 to 1.0001
+in every cell.
+
+Raster against path tracer (T3), mean luminance PT / raster, 14f (off): fixtures 1.08115 (1.08100) deferred, 1.0796
+(1.07964) stochastic; gltfext 1.05611 (1.05609), 1.0549 (1.05495); glint 1.1921 (1.19198), 1.18743 (1.18726); kinds 1.05511
+(1.0551), 1.05182 (1.05182); gltfcoat 1.04261 (1.04257), 1.04114 (1.04115). Unchanged.
+
+Consumers: AVBOIT forward (fixtures, 2 forward rows) and RT reflections in deferred and stochastic, deep visibility with
+reflections, path traced. Every run's `old_path_peak` is empty. Deep visibility in deferred matches AVBOIT (mean_abs 7e-5).
+In stochastic it loses its transparent panels: D16, a graph ordering defect not from this stage. Displaced panel
+(`objectReyesDisplacementScale` 1): displaced, no rods, 1 row live. The demo still compiles its own programs on first use
+(2-4 per scene, 26 for the panel's Reyes set): the preprocess warms SARP's set, not the demo's (as in 14e).
+
+**Terrain and T4 (SaveLab census pose, radius 20, after the preprocess).**
+- Stochastic with RT reflections. Ready 2.1 s after the pipe opened. 0 compiled (218 store hits). 14 programs, 3,817 rows,
+  1 gap (terrain). Old-path content counters 0, with no first-work warning. Terrain bin pixels 602,579 per frame, and
+  reflection terrain hits about 1.19 million per 8 frames.
+- Path traced. Ready 6.1 s after the pipe opened. 0 compiled. General hits 0; terrain hits about 2.77 million per 8 frames.
+- Timings (statistical profiler). `EvaluateMaterialGroupsPass` 1.064 ms [1.053, 1.074], against 1.004 to 1.22 ms over
+  stages 4d to 5d (P1). `PathTracePass` 9.25 ms [9.19, 9.31].
+- Terrain bin pixels are larger than 14b-14e's 139,777 because the terrain count now covers all terrain pixels. Program bin
+  pixels (736,327) plus terrain (602,579) equal the visibility buffer's covered pixels (1,338,506). The old count summed
+  only the active compile-flag slots with the terrain bit, which left out about 460,000 terrain pixels. The image is
+  unchanged in kind, and the evaluation time is in range.
+
+The path traced launch re-preprocessed 14 store records whose dependency `materialTextureStreaming.hlsli` changed. It
+compiled nothing: all 14 were absorbed as unchanged artifacts. The preprocess's warm-up does not touch those records (the
+path tracer's program hit groups), so the first path traced launch after a shader edit pays the preprocessing. This
+probably accounts for the longer readiness.
+
+**Build and tests.** `build.cmd 16 all` with deploy (first build clean). Preprocess exit 0: the import converter
+fingerprint covers `Material.cpp` and recipe schema 9 rejects old recipes, so the caches rebuilt; the shader store showed 790
+compiled, 0 failed. ctest (`-E "[Hh]air|Vulkan"`, -j16, 172 tests): `BasicTelemetryTests` and
+`OpenRenderGraphCopyQueueUploadTests` failed under the parallel preprocess load and passed when rerun.
+`RendererBuildInputAudit` fails only because the four new files are untracked. `Audit-RendererBoundaries.py` reports 0
+violations, and `renderer-header-inventory.json` is regenerated.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -3684,3 +3778,4 @@ Open for stage 2:
 | D13 | A displaced surface dices from its height's bootstrap mip for about 0.6 s after its program goes live, until the first footprint loads the window. | Fixed in 14a (2026-12-11) | Visible as a pop when displaced content appears. Fix: when a row with displacement binds and when it goes live, the program table reports the textures of its displacement slice's roles at the finest footprint (`BrMaterialProgramTable::ReportDisplacementTextures`). The roles come from the program's static slice metadata, so no texture is special-cased. The readback's footprints take over at the next ticks, and the window comes down after streaming's 5 s downgrade wait. Measured on the displaced panel: the height's mip 0 is resident 0.43 s before the row goes live, where it arrived 0.6 s after before. |
 | D14 | Every frame graph rebuild in deep visibility failed: "Publication snapshot shape disagrees with admission" for the head pointer texture in `DeepVisibilityResolvePass`. Mode changes and the first capture both rebuild, so deep visibility could not be switched or captured. | Fixed in 14b (2026-12-11) | It was there before 14b (checked with the port reverted). The pass rebound a recreated head pointer texture in place (`RebindsConcreteResources`), and the texture a graph build makes for itself had no admitted layout. The pass now declares it again, as the capture raster does. |
 | D15 | The displaced test panel (`displaced_panel.usda`, `BR_TEST_REYES_ANY_HEIGHT=1`) showed long rods once its program displacement went live: 3.4% mean difference against the off baseline. | Closed, not a defect (2026-12-11) | A test setup error. The 14b check did not set `objectReyesDisplacementScale`, so it ran at the renderer default of 500 (Skyrim units; 4c2's gate set 1). At 500 the panel's [0, 0.25] range lifts it by up to 125 units, out of view. Only corners whose height is 0 (bumps.png has texels at exactly 0) stay on the plane, and they draw as rods between the plane and the lifted surface. The fixed atlas path does the same: a temporary build with the fixed path forced for content showed identical rods (0.16% relative against the program path). The earlier claim that the value is clamped to the range was wrong: `EvaluateDisplacement` returns `mix(min, max, saturate(h))`, and dropping values outside [min, max] changed nothing. At scale 1, whole-frame HDR in 4c2's metrics (relative abs difference, luminance ratio, pixels over 5%): program against program (noise) 0.60%, 0.9999, 0.07%; program against fixed 0.64% and 0.69%, 1.0000, 0.18-0.21%; program against flat (Reyes off) 22.55%, 0.9838, 65.7%. 4c2 measured 22.88% and 65.4% for that last pair. The surface is visibly displaced, with no rods. |
+| D16 | Deep visibility in stochastic lighting drops its transparent surfaces: `CLodAlpha::DeepVisibilityResolvePass` is scheduled before `DeferredShadingPass` in the stochastic graph (one batch with the stochastic passes), and deferred shading then writes the HDR target over the composite. Deferred VSM orders deferred shading first and is correct. AVBOIT is correct in both. | Found in 14f (§5) | Not from 14f: the stage changed no pass declarations or graph setup. The resolve needs an ordering after the lighting that writes HDR. |

@@ -11,8 +11,6 @@ void StaticMaterialRequestService::RegisterMaterialSource(const std::shared_ptr<
 MaterialUsageCapture StaticMaterialRequestService::CaptureMaterialUsage(Material& material, unsigned int count, bool refresh) const { return Storage(m_materials).CaptureMaterialUsage(material, count, refresh); }
 std::shared_ptr<const MaterialUsageReservation> StaticMaterialRequestService::ReserveMaterialUsage(const std::vector<MaterialUsageCapture>& captures) const { return Storage(m_materials).ReserveMaterialUsage(captures); }
 void StaticMaterialRequestService::DecrementMaterialUsageCount(const Material& material) const { Storage(m_materials).DecrementMaterialUsageCount(material); }
-unsigned int StaticMaterialRequestService::AcquireCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count) const { return Storage(m_materials).AcquireCompileFlagsSlot(flags, count); }
-bool StaticMaterialRequestService::ReleaseCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count) const { return Storage(m_materials).ReleaseCompileFlagsSlot(flags, count); }
 unsigned int StaticMaterialRequestService::AcquireRasterBucket(MaterialRasterFlags flags, unsigned int count) const { return Storage(m_materials).AcquireRasterBucket(flags, count); }
 void StaticMaterialRequestService::ReleaseRasterBucket(MaterialRasterFlags flags) const { Storage(m_materials).ReleaseRasterBucket(flags); }
 }

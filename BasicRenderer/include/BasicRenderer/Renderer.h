@@ -1011,10 +1011,7 @@ private:
     std::unordered_map<uint64_t, PendingSceneExplorerEdit> m_pendingSceneExplorerEdits;
     struct ExternalMeshRegistration {
         std::shared_ptr<Material> material;
-        MaterialCompileFlags regularEvalFlags = MaterialCompileNone;
-        MaterialCompileFlags reyesEvalFlags = MaterialCompileNone;
         MaterialRasterFlags rasterFlags = MaterialRasterFlagsNone;
-        bool hasDistinctReyes = false;
     };
     std::unordered_map<uint64_t, ExternalMeshRegistration> m_externalMeshRegistrations;
     std::unordered_set<uint64_t> m_externalRegisteredMeshes;

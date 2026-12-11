@@ -17,7 +17,7 @@ struct ShaderVariantRequestHash {
 		};
 
 		combine(static_cast<std::uint8_t>(request.kind));
-		combine(static_cast<std::uint64_t>(request.materialCompileFlags));
+		combine(request.materialBinKey);
 		combine(static_cast<std::uint64_t>(request.materialRasterFlags));
 		combine(static_cast<std::uint32_t>(request.rasterOutputKind));
 		combine(request.wireframe ? 1u : 0u);
@@ -33,7 +33,7 @@ bool ShaderVariantRequestService::RequestShaderVariant(const ShaderVariantReques
 	const ShaderVariantRequest normalized = NormalizeShaderVariantRequest(request);
 	switch (normalized.kind) {
 	case ShaderVariantKind::MaterialEvaluation:
-		return br::render::RequestBrMaterialEvaluationProgram(normalized.materialCompileFlags).Ready();
+		return br::render::RequestBrMaterialEvaluationProgram(normalized.materialBinKey).Ready();
 	case ShaderVariantKind::ClusterLODSoftwareRaster:
 		return clod::CLodRequestSoftwareRasterPipeline(normalized.materialRasterFlags, normalized.rasterOutputKind).Ready();
 	default:

@@ -6,17 +6,17 @@
 // what a slot names in BR.
 //
 // In BR a slot is a row of Builtin::PerMeshBuffer, the material record table: a mesh's own record, a material override's or a
-// hierarchy root's palette row, each four words (PerMeshCB and CLodMaterialPaletteEntry in ShaderBuffers.h):
+// hierarchy root's palette row, each two words (PerMeshCB and CLodMaterialPaletteEntry in ShaderBuffers.h):
 // - materialDataIndex: the PerMaterialDataBuffer row;
-// - the material evaluation bins, the MaterialManager compile-flag slots for ordinary and Reyes patch pixels;
 // - the raster bucket, a MaterialManager raster bucket whose MaterialRasterFlags pick the raster PSO.
-// BR interns the record per drawing mesh and material when it registers the mesh (ComposeMaterialEvalVariantSet,
-// ComposeRuntimeRasterFlags, ComposeDirectStaticRasterFlags), so the mesh's geometry variant (skinning, vertex colours) is
-// already folded into the bins and the bucket. The per-pixel geometry bits come in through featureMask.
+// BR interns the record per drawing mesh and material when it registers the mesh (ComposeRuntimeRasterFlags,
+// ComposeDirectStaticRasterFlags), so the mesh's geometry variant (skinning, vertex colours) is already folded into the bucket.
+// The per-pixel geometry bits come in through featureMask.
 
 #include "Common/defines.h"
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
+#include "include/materialFlags.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
 #include "PerPassRootConstants/visUtilRootConstants.h"
 
@@ -24,8 +24,6 @@
 struct ClodHostMaterialRecord
 {
     uint materialDataIndex;
-    uint evalBin;
-    uint reyesEvalBin;
     uint rasterBucket;
 };
 
@@ -35,16 +33,29 @@ ClodHostMaterialRecord ClodHostLoadMaterialRecord(uint materialSlot)
     return records[materialSlot];
 }
 
-// The material evaluation bin a visibility pixel is histogrammed and listed under (VisUtil.hlsl). Every voxel shares the
-// voxel evaluation variant's bin, which the binning passes pass as VISBUF_VOXEL_MATERIAL_BIN_INDEX; a voxel needs no slot.
+// The host bins' fixed slots (BasicRenderer/Pipeline/MaterialBinKeys.h; docs/material/Materials_Cutover.md stage 14f).
+#define BR_MATERIAL_BIN_NONE 0u
+#define BR_MATERIAL_BIN_TERRAIN 1u
+#define BR_MATERIAL_BIN_TERRAIN_REYES 2u
+#define BR_MATERIAL_BIN_REYES_FALLBACK 4u
+
+// The material evaluation bin a visibility pixel lists under when its material is not bound to a compiled program
+// (materials_classify.hlsli tries the binding first): terrain's bins, or the fixed bins that are never evaluated. Every voxel
+// shares the voxel fallback bin, which the binning passes pass as VISBUF_VOXEL_MATERIAL_BIN_INDEX; a voxel needs no slot.
 uint ClodHostMaterialBin(uint materialSlot, uint featureMask)
 {
     if ((featureMask & CLOD_GEOMETRY_FEATURE_VOXEL) != 0u)
     {
         return VISBUF_VOXEL_MATERIAL_BIN_INDEX;
     }
+    const bool reyesPatch = (featureMask & CLOD_GEOMETRY_FEATURE_REYES_PATCH) != 0u;
     const ClodHostMaterialRecord record = ClodHostLoadMaterialRecord(materialSlot);
-    return (featureMask & CLOD_GEOMETRY_FEATURE_REYES_PATCH) != 0u ? record.reyesEvalBin : record.evalBin;
+    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
+    if ((materials[record.materialDataIndex].materialFlags & MATERIAL_TERRAIN) != 0u)
+    {
+        return reyesPatch ? BR_MATERIAL_BIN_TERRAIN_REYES : BR_MATERIAL_BIN_TERRAIN;
+    }
+    return reyesPatch ? BR_MATERIAL_BIN_REYES_FALLBACK : BR_MATERIAL_BIN_NONE;
 }
 
 // The raster bucket a cluster is sorted into. The bucket's raster flags (published with the buckets) choose its PSO. A material

@@ -77,8 +77,8 @@ void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)
 	const ShaderVariantRequest normalized = NormalizeShaderVariantRequest(request);
 	if (normalized.kind == ShaderVariantKind::MaterialEvaluation) {
 		// The materials module's evaluation program for the key, with BasicRenderer's defines (BrMaterialEvaluation.h).
-		const auto key = normalized.materialCompileFlags;
-		const auto desc = ::materials::evaluation::ProgramPipelineDesc(static_cast<uint64_t>(key), br::render::BrMaterialEvaluationProgramDefines(key));
+		const auto key = normalized.materialBinKey;
+		const auto desc = ::materials::evaluation::ProgramPipelineDesc(key, br::render::BrMaterialEvaluationProgramDefines(key));
 		ShaderInfoBundle info;
 		info.computeShader = ToShaderInfo(desc.shader);
 		PrecompileDescription(desc, info);
@@ -243,7 +243,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			continue;
 		}
 		std::vector<org::modules::PipelineShaderDefine> all;
-		for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
+		for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0))
 			all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
 		for (const auto& define : programDefines) all.push_back(define);
 		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h), as BrMaterialProgramDefines
@@ -294,7 +294,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			spdlog::warn("Content material programs: the proxy program not written: {}", error);
 		} else {
 			std::vector<org::modules::PipelineShaderDefine> all;
-			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0, MaterialCompileFlags::MaterialCompileNone))
+			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0))
 				all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
 			pathTraceDefines.push_back(programDefines);
 			pathTraceProxy.push_back(true);

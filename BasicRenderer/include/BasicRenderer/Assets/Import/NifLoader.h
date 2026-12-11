@@ -57,7 +57,6 @@ struct LoadTimingStats {
 struct PreprocessResult {
 	struct MaterialMetadata {
 		MaterialDescription description;
-		std::uint64_t compileFlags = 0;
 		std::string partName;
 		std::uint32_t skinnedShapeIndex = static_cast<std::uint32_t>(-1);
 	};
@@ -77,7 +76,6 @@ struct PreprocessResult {
 	std::uint64_t clodBuildMs = 0;
 	std::uint64_t clodSaveMs = 0;
 	std::uint64_t clodReloadMs = 0;
-	std::vector<std::uint64_t> materialCompileFlags;
 	std::vector<MaterialMetadata> materials;
 };
 

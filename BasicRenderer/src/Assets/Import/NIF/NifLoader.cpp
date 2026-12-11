@@ -2639,12 +2639,12 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
             if (desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
                 const auto materialData = material->GetData();
                 spdlog::info(
-                    "nif_meta_cache=atlas_material game='{}' material='{}' height='{}' flags=0x{:x} compileFlags=0x{:x} rasterFlags=0x{:x} geomEnabled={} heightUv={} heightSourcePathOnly={}",
+                    "nif_meta_cache=atlas_material game='{}' material='{}' height='{}' flags=0x{:x} blend={} rasterFlags=0x{:x} geomEnabled={} heightUv={} heightSourcePathOnly={}",
                     normalizedCacheKey,
                     desc.name,
                     desc.heightMap.sourcePath,
                     materialData.materialFlags,
-                    static_cast<std::uint64_t>(material->Technique().compileFlags),
+                    material->Technique().BlendBits(),
                     static_cast<std::uint32_t>(material->Technique().rasterFlags),
                     materialData.geometricDisplacementEnabled,
                     materialData.heightUvSetIndex,
@@ -3085,24 +3085,13 @@ PreprocessResult PreprocessNifWithCacheKey(std::string filePath, std::string cac
     }
 
     result.submeshes = payload->meshes.size();
-    std::unordered_set<std::uint64_t> materialCompileFlags;
-    const auto collectMaterialFlags = [&materialCompileFlags](const std::shared_ptr<Mesh>& mesh) {
-        if (mesh && mesh->material) {
-            materialCompileFlags.insert(static_cast<std::uint64_t>(mesh->material->Technique().compileFlags));
-        }
-    };
-    for (const auto& mesh : payload->meshes) {
-        collectMaterialFlags(mesh);
-    }
     for (const auto& part : payload->parts) {
         for (const auto& mesh : part.meshes) {
-            collectMaterialFlags(mesh);
 			if (!mesh || !mesh->material) {
 				continue;
 			}
 			PreprocessResult::MaterialMetadata metadata;
 			metadata.description = mesh->material->ToCacheDescription();
-			metadata.compileFlags = static_cast<std::uint64_t>(mesh->material->Technique().compileFlags);
 			metadata.partName = part.name;
 			metadata.skinnedShapeIndex = part.skinnedShapeIndex;
 			auto clearTexture = [](TextureAndConstant& binding) {
@@ -3125,7 +3114,6 @@ PreprocessResult PreprocessNifWithCacheKey(std::string filePath, std::string cac
 			result.materials.push_back(std::move(metadata));
         }
     }
-    result.materialCompileFlags.assign(materialCompileFlags.begin(), materialCompileFlags.end());
     result.success = true;
     return result;
 }

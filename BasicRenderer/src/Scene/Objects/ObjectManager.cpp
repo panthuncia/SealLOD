@@ -1434,7 +1434,7 @@ std::shared_ptr<SortedUnsignedIntBuffer> ObjectManager::EnsureActiveDrawSetIndic
 	}
 
 	auto debugName =
-		"activeDrawSetIndices(flags=" + std::to_string(static_cast<uint64_t>(workloadKey.compileFlags))
+		"activeDrawSetIndices(blend=" + std::to_string(workloadKey.BlendBits())
 		+ ", phase=" + std::to_string(workloadKey.renderPhase.hash)
 		+ ", clodOnly=" + std::to_string(workloadKey.clodOnly ? 1 : 0) + ")";
 	const auto capacity = (std::max<std::uint64_t>)(1u, static_cast<std::uint64_t>(initialCapacity));
@@ -4033,9 +4033,9 @@ br::render::StaticObjectRemovalResult ObjectManager::RemoveStaticObjectsBulk(
 		auto activeDrawSetIt = m_activeDrawSetIndices.find(workloadKey);
 		if (activeDrawSetIt == m_activeDrawSetIndices.end() || !activeDrawSetIt->second) {
 			spdlog::warn(
-				"ObjectManager::RemoveObjectsBulk: missing active draw set while removing {} indices flags={} phase={} clodOnly={}",
+				"ObjectManager::RemoveObjectsBulk: missing active draw set while removing {} indices blend={} phase={} clodOnly={}",
 				removeCount,
-				static_cast<std::uint64_t>(workloadKey.compileFlags),
+				workloadKey.BlendBits(),
 				workloadKey.renderPhase.hash,
 				workloadKey.clodOnly);
 			continue;

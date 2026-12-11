@@ -147,15 +147,6 @@ void Renderer::RegisterExternalSnapshotMeshes(const br::render::SceneFrameSnapsh
                 }
                 const auto materialDataIndex = m_pMaterialManager->GetMaterialSlot(material->GetMaterialID());
                 mesh->SetMaterialDataIndex(materialDataIndex);
-                const auto materialEvalVariants = ComposeMaterialEvalVariantSet(*mesh, *material);
-                const auto materialEvalCompileFlagsID =
-                    m_pMaterialManager->AcquireCompileFlagsSlot(materialEvalVariants.regular);
-                mesh->SetMaterialEvalCompileFlagsID(materialEvalCompileFlagsID);
-                const auto materialReyesEvalCompileFlagsID =
-                    materialEvalVariants.hasDistinctReyes
-                        ? m_pMaterialManager->AcquireCompileFlagsSlot(materialEvalVariants.reyes)
-                        : materialEvalCompileFlagsID;
-                mesh->SetMaterialReyesEvalCompileFlagsID(materialReyesEvalCompileFlagsID);
 
                 auto rasterFlags = material->Technique().rasterFlags;
                 if ((mesh->GetGeometryInfo().vertexFlags & VERTEX_SKINNED) != 0u) {
@@ -166,10 +157,6 @@ void Renderer::RegisterExternalSnapshotMeshes(const br::render::SceneFrameSnapsh
 
                 if (!m_pMeshManager->AddMesh(mesh, useMeshletReorderedVertices)) {
                     m_pMaterialManager->ReleaseRasterBucket(rasterFlags);
-                    m_pMaterialManager->ReleaseCompileFlagsSlot(materialEvalVariants.regular);
-                    if (materialEvalVariants.hasDistinctReyes) {
-                        m_pMaterialManager->ReleaseCompileFlagsSlot(materialEvalVariants.reyes);
-                    }
                     if (!externalMeshKnown) {
                         m_pMaterialManager->DecrementMaterialUsageCount(*material);
                     }
@@ -179,10 +166,7 @@ void Renderer::RegisterExternalSnapshotMeshes(const br::render::SceneFrameSnapsh
                 m_externalRegisteredMeshes.insert(mesh->GetGlobalID());
                 m_externalMeshRegistrations[mesh->GetGlobalID()] = ExternalMeshRegistration{
                     .material = material,
-                    .regularEvalFlags = materialEvalVariants.regular,
-                    .reyesEvalFlags = materialEvalVariants.reyes,
                     .rasterFlags = rasterFlags,
-                    .hasDistinctReyes = materialEvalVariants.hasDistinctReyes,
                 };
 
                 ForEachMeshDrawWorkload(*mesh, *material, [&](const DrawWorkloadKey& workload) {
@@ -204,10 +188,6 @@ void Renderer::RegisterExternalSnapshotMeshes(const br::render::SceneFrameSnapsh
 void Renderer::ClearExternalSnapshotMeshRegistrations() {
     if (m_pMaterialManager) {
         for (const auto& [_, registration] : m_externalMeshRegistrations) {
-            m_pMaterialManager->ReleaseCompileFlagsSlot(registration.regularEvalFlags);
-            if (registration.hasDistinctReyes) {
-                m_pMaterialManager->ReleaseCompileFlagsSlot(registration.reyesEvalFlags);
-            }
             m_pMaterialManager->ReleaseRasterBucket(registration.rasterFlags);
             if (registration.material) {
                 m_pMaterialManager->DecrementMaterialUsageCount(*registration.material);

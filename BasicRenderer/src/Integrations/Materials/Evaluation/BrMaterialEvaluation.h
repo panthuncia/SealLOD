@@ -1,8 +1,8 @@
 #pragma once
 // BasicRenderer's half of the materials module's classification and evaluation passes (materials::evaluation,
 // Plugins/Materials/include/Materials/MaterialEvaluation.h; docs/material/Materials_Module_Plan.md stage 8): the bins are the
-// published material state's compile-flag slots, a program key is a material evaluation shader key (MaterialEvalVariants.h),
-// and a pixel's geometry comes from CLod's visibility fetch (shaders/host/materials/).
+// published material state's bins (MaterialBinKeys.h: a compiled program's, or terrain's), a program key is a bin key with the
+// evaluation dimensions the renderer adds, and a pixel's geometry comes from CLod's visibility fetch (shaders/host/materials/).
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -12,7 +12,7 @@
 
 #include <Materials/MaterialEvaluation.h>
 
-#include "BasicRenderer/Pipeline/DrawWorkload.h"
+#include "BasicRenderer/Pipeline/MaterialBinKeys.h"
 #include "BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h"
 
 namespace org {
@@ -40,15 +40,16 @@ namespace br::render {
     // the bins' record words are shared: their own names).
     std::string BrRayHitResourceName(std::string_view moduleName);
 
-    // The defines of the evaluation program for a shader key (the material's compile flags, GetMaterialEvaluationShaderKey).
-    std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialCompileFlags shaderKey);
+    // The defines of the evaluation program for a shader key: a program bin's key (BrMaterialProgramDefines), or a terrain key
+    // with its colour-only and RVT telemetry bits (kMaterialTerrainEvaluationKeys lists the ones the preprocess warms).
+    std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialBinKey shaderKey);
 
     // The program for a shader key, requested from the renderer's program cache (the one the Evaluate pass uses). Ready once built.
-    org::modules::ModulePipeline RequestBrMaterialEvaluationProgram(MaterialCompileFlags shaderKey);
+    org::modules::ModulePipeline RequestBrMaterialEvaluationProgram(MaterialBinKey shaderKey);
 
-    // The evaluation programs of a published material state, in publication order: each program bin, and each terrain
-    // compile-flag slot below the slots in use as its shader key (color-only under the colour output) unless terrain region
-    // evaluation shades them. Other compile-flag slots have no evaluation variant (stage 14d). `consume(flags, shaderKey, slot)`.
+    // The evaluation programs of a published material state, in publication order: each program bin, and each terrain bin below
+    // the slots in use (colour-only under the colour output, RVT telemetry under its debug switch) unless terrain region
+    // evaluation shades them. `consume(binKey, shaderKey, slot)`.
     void VisitMaterialEvaluationPrograms(const PublishedMaterialState& materials, bool terrainEvaluation, uint32_t outputType,
-        const std::function<void(MaterialCompileFlags, MaterialCompileFlags, uint32_t)>& consume);
+        const std::function<void(MaterialBinKey, MaterialBinKey, uint32_t)>& consume);
 } // namespace br::render

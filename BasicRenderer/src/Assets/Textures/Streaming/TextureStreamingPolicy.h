@@ -8,17 +8,10 @@
 // its policy tick; nothing here touches a texture, the GPU or a lock.
 //
 // Demand is a footprint: log2 of the UV one screen pixel covers. It needs no texture's size, so a material reports one
-// value however many textures it samples, and each texture turns it into its own mip: top = log2(largest side) + footprint.
+// value per UV set however many textures it samples (BrMaterialPrograms.h), and each texture turns it into its own mip: top = log2(largest side) + footprint.
 namespace br::texturestreaming {
 
 	inline constexpr std::uint32_t kNoWindow = ~0u;
-
-	// Shader encoding of a material's footprint (utilities.hlsli, RecordMaterialStreamingFootprint).
-	inline constexpr float kFootprintOffset = 32.0f;
-	inline constexpr float kFootprintScale = 256.0f;
-	inline float DecodeFootprint(std::uint32_t value) {
-		return static_cast<float>(value) / kFootprintScale - kFootprintOffset;
-	}
 
 	/**
 	 * @brief The window top a footprint asks for: the mip with one texel per pixel, rounded to the finer mip, never coarser

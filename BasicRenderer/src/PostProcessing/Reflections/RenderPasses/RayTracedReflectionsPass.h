@@ -127,10 +127,8 @@ public:
         }
         builder.ShaderResource(br::render::program_res::RayHitBins);
         builder.UnorderedAccess(br::render::program_res::OldPathCounters); // the terrain shade's count (stage 14a)
-        // The terrain shade's defines: the terrain resolve, with the material texture switches its shared resolve code reads.
+        // The terrain shade's defines: the terrain resolve.
         const std::vector<br::PipelineShaderDefine> terrainDefines = {
-            { L"PSO_BASE_COLOR_TEXTURE", L"1" }, { L"PSO_NORMAL_MAP", L"1" }, { L"PSO_ROUGHNESS_TEXTURE", L"1" },
-            { L"PSO_METALLIC_TEXTURE", L"1" }, { L"PSO_AO_TEXTURE", L"1" }, { L"PSO_EMISSIVE_TEXTURE", L"1" }, { L"PSO_OPACITY_TEXTURE", L"1" },
             { L"PSO_IMAGE_BASED_LIGHTING", L"1" }, { L"PSO_DEFERRED", L"1" }, { L"VISUTIL_COLOR_ONLY_GBUFFER_EVAL", L"1" }, { L"PSO_TERRAIN", L"1" },
         };
         bindings.shadeTerrainPipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflectionShade.hlsl",

@@ -190,9 +190,6 @@ public:
 		}
 		return buffer;
 	}
-	std::shared_ptr<SortedUnsignedIntBuffer> GetActiveDrawSetIndices(MaterialCompileFlags flags, const RenderPhase& renderPhase, bool clodOnly = false) {
-        return GetActiveDrawSetIndices(DrawWorkloadKey { flags, renderPhase, clodOnly });
-    }
     uint64_t GetDrawSetDeclarationRevision() const { return m_drawSetDeclarationRevision; }
 	br::render::ObjectStorageStats GetStats() const;
 

@@ -516,10 +516,10 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
                 break;
             }
             spdlog::info(
-                "SARP CLOD active-set CPU workload[{}]: frame={} flags={} phase={} clodOnly={} span={} live={} tombstone_est={} cpu_match={} cpu_stale={} cpu_oob={}",
+                "SARP CLOD active-set CPU workload[{}]: frame={} blend={} phase={} clodOnly={} span={} live={} tombstone_est={} cpu_match={} cpu_stale={} cpu_oob={}",
                 i,
                 requestedFrame,
-                static_cast<std::uint64_t>(row.workloadKey.compileFlags),
+                row.workloadKey.BlendBits(),
                 row.workloadKey.renderPhase.hash,
                 row.workloadKey.clodOnly ? 1 : 0,
                 row.span,

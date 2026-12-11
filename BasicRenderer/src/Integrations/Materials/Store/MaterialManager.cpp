@@ -325,16 +325,16 @@ MaterialManager::MaterialManager() {
 	// GPU-written frame scratch is not authored scene data. Allocate the bounded
 	// compile-flag domain up front so async material admission never replaces a
 	// backing resource while a frame snapshot is recording against it.
-	constexpr uint32_t initialCompileFlagCapacity = 256u;
-    m_materialPixelCountBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialCompileFlagCapacity, "VisUtil::MaterialPixelCountBuffer", true);
-    m_materialOffsetBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialCompileFlagCapacity, "VisUtil::MaterialOffsetBuffer", true);
-	m_materialWriteCursorBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialCompileFlagCapacity, "VisUtil::MaterialWriteCursorBuffer", true);
+	constexpr uint32_t initialBinCapacity = 256u;
+    m_materialPixelCountBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialBinCapacity, "VisUtil::MaterialPixelCountBuffer", true);
+    m_materialOffsetBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialBinCapacity, "VisUtil::MaterialOffsetBuffer", true);
+	m_materialWriteCursorBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialBinCapacity, "VisUtil::MaterialWriteCursorBuffer", true);
 	org::memory::SetResourceUsageHint(*m_materialPixelCountBuffer, "Material evaluation buffers");
 	org::memory::SetResourceUsageHint(*m_materialOffsetBuffer, "Material evaluation buffers");
 	org::memory::SetResourceUsageHint(*m_materialWriteCursorBuffer, "Material evaluation buffers");
 
 	// Per-block arrays for hierarchical scan
-	const uint32_t numBlocks = (initialCompileFlagCapacity + kScanBlockSize - 1u) / kScanBlockSize;
+	const uint32_t numBlocks = (initialBinCapacity + kScanBlockSize - 1u) / kScanBlockSize;
 	// Two sums per block: the pixel counts', then the program bins' record words' (materialClassify.hlsl).
 	m_blockSumsBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(std::max(1u, 2u * numBlocks), "VisUtil::BlockSumsBuffer", true);
 	m_scannedBlockSumsBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(std::max(1u, 2u * numBlocks), "VisUtil::ScannedBlockSumsBuffer", true);
@@ -342,7 +342,7 @@ MaterialManager::MaterialManager() {
 	org::memory::SetResourceUsageHint(*m_scannedBlockSumsBuffer, "Material evaluation buffers");
 
 	// Indirect command buffer for material evaluation
-	m_materialEvaluationCommandBuffer = DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>::CreateShared(initialCompileFlagCapacity, "IndirectCommandBuffers::MaterialEvaluationCommandBuffer", true);
+	m_materialEvaluationCommandBuffer = DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>::CreateShared(initialBinCapacity, "IndirectCommandBuffers::MaterialEvaluationCommandBuffer", true);
 	org::memory::SetResourceUsageHint(*m_materialEvaluationCommandBuffer, "Indirect command buffers");
 
 	m_resources[materials::evaluation::res::PixelCounts] = m_materialPixelCountBuffer;
@@ -359,13 +359,13 @@ MaterialManager::MaterialManager() {
 			m_resources[org::ResourceIdentifier{ br::render::BrRayHitResourceName(name) }] = buffer;
 			return buffer;
 		};
-		m_hitBins.pixelCounts = make(materials::evaluation::res::PixelCounts, initialCompileFlagCapacity);
-		m_hitBins.offsets = make(materials::evaluation::res::Offsets, initialCompileFlagCapacity);
-		m_hitBins.writeCursors = make(materials::evaluation::res::WriteCursors, initialCompileFlagCapacity);
-		m_hitBins.recordBases = make(materials::evaluation::res::RecordBases, initialCompileFlagCapacity);
+		m_hitBins.pixelCounts = make(materials::evaluation::res::PixelCounts, initialBinCapacity);
+		m_hitBins.offsets = make(materials::evaluation::res::Offsets, initialBinCapacity);
+		m_hitBins.writeCursors = make(materials::evaluation::res::WriteCursors, initialBinCapacity);
+		m_hitBins.recordBases = make(materials::evaluation::res::RecordBases, initialBinCapacity);
 		m_hitBins.blockSums = make(materials::evaluation::res::BlockSums, std::max(1u, 2u * numBlocks));
 		m_hitBins.scannedBlockSums = make(materials::evaluation::res::ScannedBlockSums, std::max(1u, 2u * numBlocks));
-		m_hitBins.commands = DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>::CreateShared(initialCompileFlagCapacity,
+		m_hitBins.commands = DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>::CreateShared(initialBinCapacity,
 			"ReflectionHits::MaterialEvaluationCommandBuffer", true);
 		org::memory::SetResourceUsageHint(*m_hitBins.commands, "Indirect command buffers");
 		m_resources[org::ResourceIdentifier{ br::render::BrRayHitResourceName(materials::evaluation::res::Commands) }] = m_hitBins.commands;
@@ -377,16 +377,6 @@ MaterialManager::MaterialManager() {
 	// Texture streaming is the programs' footprint feedback's client (Materials_Cutover.md stage 3e).
 	m_programTable->SetFootprintSink([streaming = m_textureStreamingManager.get()](std::span<const std::pair<uint32_t, float>> footprints) {
 		if (streaming) streaming->ReportTextureFootprints(footprints);
-	});
-	// The old-path counts of fixed variant bins (Materials_Cutover.md stage 14a) need each active bin's key.
-	m_programTable->SetActiveBinsSource([this] {
-		RegistryLock registryLock(m_registryMutex);
-		const auto& slots = m_compileFlagsRegistry.GetActiveSlots();
-		const auto& flags = m_compileFlagsRegistry.GetActiveFlags();
-		std::vector<std::pair<uint32_t, uint64_t>> bins;
-		bins.reserve(slots.size());
-		for (size_t i = 0; i < slots.size() && i < flags.size(); ++i) bins.emplace_back(slots[i], static_cast<uint64_t>(flags[i]));
-		return bins;
 	});
 	m_materialStartupFallbacks = {
 		std::shared_ptr<org::Resource>(startupBase),
@@ -410,9 +400,7 @@ MaterialManager::MaterialManager() {
 	m_resolvers[Builtin::PerMaterialDataBuffer] = m_materialTableResolvers[0];
 	m_resolvers[kPerMaterialCoverageBuffer] = m_materialTableResolvers[1];
 
-	// Reserve built-in material bins up front so render-graph material evaluation buffers are
-	// fully sized before passes/materialization/upload steps touch them.
-	AcquireCompileFlagsSlot(MaterialCompileFlags::MaterialCompileVoxel);
+	// The host bins' fixed slots size the evaluation buffers before passes, materialization or uploads touch them.
 	CommitGpuVisibleSnapshot();
 }
 
@@ -1183,7 +1171,7 @@ void MaterialManager::CreateTextureFallbacks(TextureFactory& textureFactory) {
 
 void MaterialManager::AppendTextureDisplayRequirements(
 	const Material& material, std::vector<br::render::ArtifactRequirement>& requirements) {
-	const auto quality = (material.Technique().compileFlags & MaterialCompileFlags::MaterialCompileAlphaTest) != 0u
+	const auto quality = material.Technique().alphaTest
 		? br::render::TextureDisplayQuality::AlphaCoverage
 		: br::render::TextureDisplayQuality::AnyImage;
 	for (const auto& texture : CollectMaterialTextureAssets(material)) {
@@ -1221,7 +1209,7 @@ br::render::MaterialUsageCapture MaterialManager::CaptureMaterialUsage(
 	entry.count = count;
 	entry.base = CaptureMaterialData(material);
 	entry.bindings = BuildMaterialBindingEntries(material, *m_descriptorService, fallbacks);
-	entry.compileFlags = material.Technique().compileFlags;
+	entry.alphaTest = material.Technique().alphaTest;
 	entry.programSource = material.GetProgramSource();
 	entry.name = material.GetName();
 	capture.textureServiceInputs = CollectMaterialTextureAssets(material);
@@ -1295,7 +1283,7 @@ MaterialManager::ReserveMaterialUsage(
 				continue;
 			}
 			const bool alphaTested =
-				(entry.compileFlags & MaterialCompileFlags::MaterialCompileAlphaTest) != 0u;
+				entry.alphaTest;
 			for (const auto& texture : capture.textureServiceInputs) {
 				if (!texture || texture->GetStreamingTextureID() == 0u) continue;
 				const auto bindingID = m_textureStreamingManager->RegisterTextureBinding(
@@ -1448,6 +1436,13 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	signature.materialData = row.base;
 	signature.bindings = row.bindings;
 	signature.valid = true;
+	// Terrain's two bins (MaterialBinKeys.h) are active from its first row on, both geometries: terrain evaluates outside
+	// programs until OP7. An empty bin's evaluation dispatches nothing (indirect).
+	if ((row.base.materialFlags & MaterialFlags::MATERIAL_TERRAIN) != 0u) {
+		unsigned int terrainBin = 0;
+		for (const auto key : { br::render::kMaterialTerrainKey, br::render::kMaterialTerrainReyesKey })
+			if (!m_binRegistry.TryGet(key, terrainBin)) m_binRegistry.Acquire(key);
+	}
 	JournalMaterialRow(row.materialSlot);
 	m_rowsApplied.fetch_add(1, std::memory_order_relaxed);
 	OfferRowToContentPrograms(row);
@@ -1495,7 +1490,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		{
 			ZoneScopedN("MaterialManager::FlushDirtyMaterial::TrackTextureBindings");
 			TrackMaterialTextureAssets(material.GetMaterialID(), textureAssets,
-				(material.Technique().compileFlags & MaterialCompileFlags::MaterialCompileAlphaTest) != 0u,
+				material.Technique().alphaTest,
 				1);
 		}
 	}
@@ -1590,7 +1585,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		};
 		spdlog::info(
 			"SARP material texture trace: materialID={} slot={} name='{}' dataChanged={} refreshedTextures={} "
-			"flags=0x{:x} compileFlags=0x{:x} baseFactor=({},{},{},{}) baseChannels=({},{},{},{}) "
+			"flags=0x{:x} blend={} baseFactor=({},{},{},{}) baseChannels=({},{},{},{}) "
 			"baseUv={} normalUv={} basePath='{}' baseCB=(descriptor={},sampler={},streamingID={}) baseState=[{}] "
 			"normalPath='{}' normalCB=(descriptor={},streamingID={}) normalState=[{}]",
 			material.GetMaterialID(),
@@ -1599,7 +1594,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 			dataChanged,
 			refreshedTextures,
 			materialData.materialFlags,
-			static_cast<std::uint64_t>(material.Technique().compileFlags),
+			material.Technique().BlendBits(),
 			materialData.baseColorFactor.x,
 			materialData.baseColorFactor.y,
 			materialData.baseColorFactor.z,
@@ -1760,7 +1755,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		if (logIndex < 4096u) {
 			const auto* heightTexture = descForAtlasDebug.heightMap.texture.get();
 			spdlog::info(
-				"SARP Object Reyes atlas material publication: id={} slot={} name='{}' base='{}' atlas='{}' dataChanged={} refreshedTextures={} heightIndex={} heightSampler={} heightUv={} heightScale={} geom=[{},{}] geometric={} fallbackHeight={} usableHeight={} objectSurfaceMode={} flags=0x{:x} compileFlags=0x{:x} rasterFlags=0x{:x}.",
+				"SARP Object Reyes atlas material publication: id={} slot={} name='{}' base='{}' atlas='{}' dataChanged={} refreshedTextures={} heightIndex={} heightSampler={} heightUv={} heightScale={} geom=[{},{}] geometric={} fallbackHeight={} usableHeight={} objectSurfaceMode={} flags=0x{:x} blend={} rasterFlags=0x{:x}.",
 				material.GetMaterialID(),
 				materialSlot,
 				descForAtlasDebug.name,
@@ -1779,7 +1774,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 				heightTexture ? heightTexture->HasUsableImage() : false,
 				materialData.objectSurfaceSamplingMode,
 				materialData.materialFlags,
-				static_cast<std::uint64_t>(material.Technique().compileFlags),
+				material.Technique().BlendBits(),
 				static_cast<std::uint32_t>(material.Technique().rasterFlags));
 		}
 	}
@@ -1795,14 +1790,14 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 			if (logIndex < 128u || forceAtlasHeightLog) {
 				const auto* heightTexture = desc.heightMap.texture.get();
 				spdlog::info(
-					"SARP material upload: non-terrain geometric material id={} slot={} name='{}' base='{}' height='{}' flags=0x{:x} compileFlags=0x{:x} rasterFlags=0x{:x} baseIndex={} baseSampler={} normalIndex={} mrIndex=({}, {}) aoIndex={} heightIndex={} heightSampler={} heightUv={} heightChannel={} heightScale={} geomMin={} geomMax={} fallbackHeight={} usableHeight={} reyesUvDensity=({}, {}) objectSurfaceMode={} objectSurfaceDensity={}",
+					"SARP material upload: non-terrain geometric material id={} slot={} name='{}' base='{}' height='{}' flags=0x{:x} blend={} rasterFlags=0x{:x} baseIndex={} baseSampler={} normalIndex={} mrIndex=({}, {}) aoIndex={} heightIndex={} heightSampler={} heightUv={} heightChannel={} heightScale={} geomMin={} geomMax={} fallbackHeight={} usableHeight={} reyesUvDensity=({}, {}) objectSurfaceMode={} objectSurfaceDensity={}",
 					material.GetMaterialID(),
 					materialSlot,
 					desc.name,
 					desc.baseColor.sourcePath,
 					desc.heightMap.sourcePath,
 					materialData.materialFlags,
-					static_cast<std::uint64_t>(material.Technique().compileFlags),
+					material.Technique().BlendBits(),
 					static_cast<std::uint32_t>(material.Technique().rasterFlags),
 					materialData.baseColorTextureIndex,
 					materialData.baseColorSamplerIndex,
@@ -1972,7 +1967,7 @@ void MaterialManager::UntrackMaterialTextureAssets(std::uint32_t materialID) {
 void MaterialManager::TrackMaterialTextureAssets(const Material& material, int delta) {
 	TrackMaterialTextureAssets(material.GetMaterialID(),
 		CollectMaterialTextureAssets(material),
-		(material.Technique().compileFlags & MaterialCompileFlags::MaterialCompileAlphaTest) != 0u,
+		material.Technique().alphaTest,
 		delta);
 }
 
@@ -2162,18 +2157,6 @@ void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {
 	const auto valid = materialSlot < m_materialUploadSignatures.size() &&
 		m_materialUploadSignatures[materialSlot].valid;
 	const MaterialData base = valid ? m_materialUploadSignatures[materialSlot].materialData : MaterialData{};
-	// Texture streaming's feedback: the textures the row names, the host row's and its bindings' (the OpenPBR coat and fuzz
-	// textures, then the program textures, P3.3).
-	if (m_textureStreamingManager) {
-		std::vector<std::uint32_t> feedbackIDs{
-			base.baseColorStreamingTextureID, base.normalStreamingTextureID, base.metallicStreamingTextureID,
-			base.roughnessStreamingTextureID, base.emissiveStreamingTextureID, base.aoStreamingTextureID,
-			base.heightStreamingTextureID, base.opacityStreamingTextureID };
-		if (valid) {
-			for (const auto& binding : m_materialUploadSignatures[materialSlot].bindings) feedbackIDs.push_back(binding.streamingTextureID);
-		}
-		m_textureStreamingManager->SetMaterialFeedbackTextures(materialSlot, valid ? std::span<const std::uint32_t>(feedbackIDs) : std::span<const std::uint32_t>{});
-	}
 	const auto capacity = (std::max<unsigned int>)(m_materialBufferCapacity, 1u);
 	m_materialBaseJournal.RequestCapacity(capacity);
 	m_materialCoverageJournal.RequestCapacity(capacity);
@@ -2286,22 +2269,22 @@ void MaterialManager::EnsureMaterialBufferCapacity(unsigned int requiredSlots) {
 	m_materialBufferCapacity.store(newCapacity, std::memory_order_release);
 }
 
-void MaterialManager::EnsureCompileFlagsBufferCapacity(unsigned int requiredSlots) {
-	ZoneScopedN("MaterialManager::EnsureCompileFlagsBufferCapacity");
+void MaterialManager::EnsureBinBufferCapacity(unsigned int requiredSlots) {
+	ZoneScopedN("MaterialManager::EnsureBinBufferCapacity");
 	ZoneValue(requiredSlots);
 	const auto currentCapacity = m_materialPixelCountBuffer ? m_materialPixelCountBuffer->Capacity() : 0u;
 	if (requiredSlots <= currentCapacity) {
-		TracyPlot("MaterialManager.CompileFlagsBufferGrow", int64_t{ 0 });
+		TracyPlot("MaterialManager.BinBufferGrow", int64_t{ 0 });
 		return;
 	}
-	TracyPlot("MaterialManager.CompileFlagsBufferGrow", int64_t{ 1 });
+	TracyPlot("MaterialManager.BinBufferGrow", int64_t{ 1 });
 
 	unsigned int newCapacity = std::max(1u, currentCapacity);
 	while (newCapacity < requiredSlots) {
 		newCapacity *= 2u;
 	}
-	TracyPlot("MaterialManager.CompileFlagsBufferOldCapacity", static_cast<int64_t>(currentCapacity));
-	TracyPlot("MaterialManager.CompileFlagsBufferNewCapacity", static_cast<int64_t>(newCapacity));
+	TracyPlot("MaterialManager.BinBufferOldCapacity", static_cast<int64_t>(currentCapacity));
+	TracyPlot("MaterialManager.BinBufferNewCapacity", static_cast<int64_t>(newCapacity));
 
 	spdlog::info("MaterialManager: growing compile-flags buffers oldCapacity={} newCapacity={} requiredSlots={}",
 		currentCapacity,
@@ -2309,7 +2292,7 @@ void MaterialManager::EnsureCompileFlagsBufferCapacity(unsigned int requiredSlot
 		requiredSlots);
 
 	{
-		ZoneScopedN("MaterialManager::EnsureCompileFlagsBufferCapacity::ResizeSlotBuffers");
+		ZoneScopedN("MaterialManager::EnsureBinBufferCapacity::ResizeSlotBuffers");
 		m_materialPixelCountBuffer->Resize(newCapacity);
 		m_materialOffsetBuffer->Resize(newCapacity);
 		m_materialWriteCursorBuffer->Resize(newCapacity);
@@ -2318,7 +2301,7 @@ void MaterialManager::EnsureCompileFlagsBufferCapacity(unsigned int requiredSlot
 		m_hitBins.commands->Resize(newCapacity);
 	}
 	{
-		ZoneScopedN("MaterialManager::EnsureCompileFlagsBufferCapacity::ResizeBlockBuffers");
+		ZoneScopedN("MaterialManager::EnsureBinBufferCapacity::ResizeBlockBuffers");
 		const uint32_t numBlocks = (newCapacity + kScanBlockSize - 1u) / kScanBlockSize;
 		// Two sums per block: the pixel counts', then the program bins' record words' (materialClassify.hlsl).
 		m_blockSumsBuffer->Resize(std::max(1u, 2u * numBlocks));
@@ -2329,9 +2312,9 @@ void MaterialManager::EnsureCompileFlagsBufferCapacity(unsigned int requiredSlot
 	if (m_programTable) m_programTable->EnsureBinCapacity(newCapacity);
 }
 
-bool MaterialManager::TryGetCompileFlagsSlot(MaterialCompileFlags flags, unsigned int& slot) const {
+bool MaterialManager::TryGetBin(br::render::MaterialBinKey key, unsigned int& slot) const {
 	RegistryLock registryLock(m_registryMutex);
-	return m_compileFlagsRegistry.TryGet(flags, slot);
+	return m_binRegistry.TryGet(key, slot);
 }
 
 bool MaterialManager::RequestExternalMaterialTextureReadback(
@@ -2369,17 +2352,17 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 		if (const auto source = br::render::PublishedStateSource::ProcessSource()) published = source->Load();
 		const auto materialState = published ? published->materials.payload.Get<br::render::PublishedMaterialState>() : nullptr;
 		m_programTable->Commit(
-			[this](MaterialCompileFlags flags) { return AcquireCompileFlagsSlot(flags); },
-			[this](MaterialCompileFlags flags) {
+			[this](br::render::MaterialBinKey key) { return AcquireBin(key); },
+			[this](br::render::MaterialBinKey key) {
 				// The bin's last use, then its slot back to the registry for the next program bin.
 				RegistryLock registryLock(m_registryMutex);
-				if (!m_compileFlagsRegistry.Release(flags, 1u) || !m_compileFlagsRegistry.Reclaim(flags)) {
-					spdlog::error("Material programs: bin 0x{:X} could not be reclaimed", static_cast<uint64_t>(flags));
+				if (!m_binRegistry.Release(key, 1u) || !m_binRegistry.Reclaim(key)) {
+					spdlog::error("Material programs: bin 0x{:X} could not be reclaimed", key);
 				}
 			},
-			[materialState](MaterialCompileFlags flags) {
+			[materialState](br::render::MaterialBinKey key) {
 				std::uint32_t slot = 0;
-				return materialState != nullptr && materialState->TryGetCompileFlagsSlot(flags, slot);
+				return materialState != nullptr && materialState->TryGetBin(key, slot);
 			},
 			// Blended programs' forward buckets (Materials_Cutover.md stage 6).
 			br::render::BrMaterialProgramTable::RasterBuckets{
@@ -2392,14 +2375,14 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			});
 		LogContentProgramStats(false);
 	}
-	unsigned int compileFlagsSlotsUsed = 0;
+	unsigned int binsUsed = 0;
 	{
 		RegistryLock registryLock(m_registryMutex);
-		compileFlagsSlotsUsed = m_compileFlagsRegistry.GetSlotsUsed();
+		binsUsed = m_binRegistry.GetSlotsUsed();
 	}
-	if (m_materialPixelCountBuffer && compileFlagsSlotsUsed > m_materialPixelCountBuffer->Capacity()) {
-		BT_ZONE_SCOPE("MaterialManager::CommitGpuVisibleSnapshot::EnsureCompileFlagsBufferCapacity");
-		EnsureCompileFlagsBufferCapacity(compileFlagsSlotsUsed);
+	if (m_materialPixelCountBuffer && binsUsed > m_materialPixelCountBuffer->Capacity()) {
+		BT_ZONE_SCOPE("MaterialManager::CommitGpuVisibleSnapshot::EnsureBinBufferCapacity");
+		EnsureBinBufferCapacity(binsUsed);
 	}
 	const auto slotResidentCapacity = static_cast<unsigned int>((std::min<uint64_t>)(
 		(std::min<uint64_t>)(m_materialPixelCountBuffer ? m_materialPixelCountBuffer->ResidentCapacity() : 0u,
@@ -2415,33 +2398,30 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 		m_scannedBlockSumsBuffer ? m_scannedBlockSumsBuffer->ResidentCapacity() : 0u));
 	const auto scanCoveredSlots = blockResidentCapacity * kScanBlockSize;
 	const auto publishedSlots = (std::min<unsigned int>)(
-		compileFlagsSlotsUsed,
+		binsUsed,
 		(std::min<unsigned int>)((std::min<unsigned int>)(slotResidentCapacity, static_cast<unsigned int>(hitResidentCapacity)), scanCoveredSlots));
 
-	std::vector<br::render::MaterialCompileFlagEntryDTO> activeCompileFlags;
+	std::vector<br::render::MaterialBinEntryDTO> activeBinKeys;
 	std::vector<MaterialRasterFlags> rasterBucketFlags;
 	{
 		BT_ZONE_SCOPE("MaterialManager::CommitGpuVisibleSnapshot::PublishActiveFlags");
-		// Registry state: import workers acquire and release compile-flag slots
-		// and raster buckets concurrently with this publication.
+		// Registry state: row acceptance acquires terrain's bins, and import workers raster buckets, concurrently with this
+		// publication.
 		RegistryLock registryLock(m_registryMutex);
-		const auto& registryActiveFlags = m_compileFlagsRegistry.GetActiveFlags();
-		const auto& registryActiveSlots = m_compileFlagsRegistry.GetActiveSlots();
-		::std::vector<br::render::MaterialCompileFlagEntryDTO> captured;
+		const auto& registryActiveFlags = m_binRegistry.GetActiveKeys();
+		const auto& registryActiveSlots = m_binRegistry.GetActiveSlots();
+		::std::vector<br::render::MaterialBinEntryDTO> captured;
 		captured.reserve(registryActiveFlags.size());
-		// A slot beyond publishedSlots is silently dropped below. Material
-		// evaluation then never dispatches for that compile-flag variant, so
-		// geometry that rasterized correctly is never shaded. Reyes variants are
-		// acquired after their regular counterpart and therefore hold the highest
-		// slots, which makes them the first casualties of this clamp.
-		if (publishedSlots < compileFlagsSlotsUsed) {
-			static std::atomic<std::uint32_t> loggedCompileFlagClamps{ 0 };
-			if (loggedCompileFlagClamps.fetch_add(1, std::memory_order_relaxed) < 32u) {
+		// A slot beyond publishedSlots is dropped below: material evaluation then never dispatches that bin, so geometry that
+		// rasterized correctly is never shaded.
+		if (publishedSlots < binsUsed) {
+			static std::atomic<std::uint32_t> loggedBinClamps{ 0 };
+			if (loggedBinClamps.fetch_add(1, std::memory_order_relaxed) < 32u) {
 				spdlog::warn(
-					"MaterialManager: compile-flag table clamped; slotsUsed={} published={} dropped={} "
+					"MaterialManager: material bin table clamped; slotsUsed={} published={} dropped={} "
 					"slotResidentCapacity={} scanCoveredSlots={}",
-					compileFlagsSlotsUsed, publishedSlots,
-					compileFlagsSlotsUsed - publishedSlots,
+					binsUsed, publishedSlots,
+					binsUsed - publishedSlots,
 					slotResidentCapacity, scanCoveredSlots);
 			}
 		}
@@ -2453,7 +2433,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			}
 			captured.push_back({ registryActiveFlags[i], slot });
 		}
-		activeCompileFlags = std::move(captured);
+		activeBinKeys = std::move(captured);
 	}
 	{
 		BT_ZONE_SCOPE("MaterialManager::CommitGpuVisibleSnapshot::PublishRasterBuckets");
@@ -2498,8 +2478,8 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 		const auto mix = [&fingerprint](std::uint64_t value) {
 			fingerprint ^= value + 0x9e3779b97f4a7c15ull + (fingerprint << 6u) + (fingerprint >> 2u);
 		};
-		for (const auto& entry : activeCompileFlags) {
-			mix(static_cast<std::uint64_t>(entry.flags));
+		for (const auto& entry : activeBinKeys) {
+			mix(entry.key);
 			mix(entry.slot);
 		}
 		for (const auto flags : rasterBucketFlags) mix(static_cast<std::uint64_t>(flags));
@@ -2614,7 +2594,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			// bindings and remain stable while streaming upgrades their contents. Do not
 			// make table publication wait for every texture's asynchronous graph state.
 			input->slotsUsed = publishedSlots;
-			input->activeCompileFlags = activeCompileFlags;
+			input->activeBinKeys = activeBinKeys;
 			input->rasterBucketFlags = rasterBucketFlags;
 			input->baseTableKey = m_materialBufferFamilies[0]->Configuration().address;
 			input->coverageTableKey = m_materialBufferFamilies[1]->Configuration().address;
@@ -2735,26 +2715,26 @@ bool MaterialManager::TryActivatePublishedMaterialState(
 	return true;
 }
 
-unsigned int MaterialManager::AcquireCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count) {
-	ZoneScopedN("MaterialManager::AcquireCompileFlagsSlot");
+unsigned int MaterialManager::AcquireBin(br::render::MaterialBinKey key, unsigned int count) {
+	ZoneScopedN("MaterialManager::AcquireBin");
 	if (count == 0u) {
-		throw std::invalid_argument("AcquireCompileFlagsSlot requires a non-zero count");
+		throw std::invalid_argument("AcquireBin requires a non-zero count");
 	}
 	RegistryLock registryLock(m_registryMutex);
-	const auto result = m_compileFlagsRegistry.Acquire(flags, count);
+	const auto result = m_binRegistry.Acquire(key, count);
 	// This is an authoring mutation only. GPU scratch capacity is reconciled by
 	// CommitGpuVisibleSnapshot, which publishes the matching material revision;
 	// resizing a live scratch buffer from an import worker races frame recording.
 	return result.slot;
 }
 
-bool MaterialManager::ReleaseCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count) {
-	ZoneScopedN("MaterialManager::ReleaseCompileFlagsSlot");
+bool MaterialManager::ReleaseBin(br::render::MaterialBinKey key, unsigned int count) {
+	ZoneScopedN("MaterialManager::ReleaseBin");
 	RegistryLock registryLock(m_registryMutex);
-	if (!m_compileFlagsRegistry.Release(flags, count)) {
+	if (!m_binRegistry.Release(key, count)) {
 		spdlog::error(
-			"MaterialManager::ReleaseCompileFlagsSlot rejected flags=0x{:X} count={}",
-			static_cast<uint64_t>(flags),
+			"MaterialManager::ReleaseBin rejected key=0x{:X} count={}",
+			key,
 			count);
 		return false;
 	}

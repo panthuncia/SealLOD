@@ -166,8 +166,6 @@ struct PerObjectCB {
 // Mesh geometry lives in the mesh's CLod metadata (MeshGeometryInfo on the CPU).
 struct PerMeshCB {
     unsigned int materialDataIndex;
-    unsigned int materialEvalCompileFlagsID;
-    unsigned int materialReyesEvalCompileFlagsID;
     unsigned int rasterBucketIndex;
 };
 
@@ -236,7 +234,6 @@ struct MaterialData {
     DirectX::XMUINT4 baseColorChannels;
 
     DirectX::XMUINT3 normalChannels;
-    unsigned int compileFlagsID;
 
 	unsigned int aoChannel;
     unsigned int heightChannel;

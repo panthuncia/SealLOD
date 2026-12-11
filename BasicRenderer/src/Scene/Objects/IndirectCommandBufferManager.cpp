@@ -561,7 +561,7 @@ bool IndirectCommandBufferManager::BuildDesiredState(DesiredSnapshot snapshot) {
 			activeInput->capacity = activeCapture.capacity;
             activeInput->tag = br::render::MakeVersionedBufferTag(br::render::PublishedFragmentKind::ActiveDrawLists,
                 br::render::PublishedResourceUsage::ActiveDrawList,
-                static_cast<std::uint64_t>(key.compileFlags) |
+                static_cast<std::uint64_t>(key.BlendBits()) |
                 (static_cast<std::uint64_t>(key.skinnedShadowCaster) << 62u) |
                 (static_cast<std::uint64_t>(key.clodOnly) << 63u));
 			activeInput->previous = activeCapture.previous;
@@ -625,7 +625,7 @@ bool IndirectCommandBufferManager::BuildDesiredState(DesiredSnapshot snapshot) {
                     argumentInput->tag = br::render::MakeVersionedBufferTag(
                         br::render::PublishedFragmentKind::IndirectWorkloads,
                         br::render::PublishedResourceUsage::IndirectArguments,
-                        static_cast<std::uint64_t>(key.compileFlags) |
+                        static_cast<std::uint64_t>(key.BlendBits()) |
                         (static_cast<std::uint64_t>(key.skinnedShadowCaster) << 62u) |
                         (static_cast<std::uint64_t>(key.clodOnly) << 63u));
                     // Each argument version is GPU-written whole into a backing of its own pool.

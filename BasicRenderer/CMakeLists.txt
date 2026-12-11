@@ -766,7 +766,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Pipeline_PSOFlags.cpp"
     "tests/PublicHeaders/Pipeline_RenderPhase.cpp"
     "tests/PublicHeaders/Pipeline_DrawWorkload.cpp"
-    "tests/PublicHeaders/Pipeline_MaterialEvalVariants.cpp"
+    "tests/PublicHeaders/Pipeline_MaterialBinKeys.cpp"
     "tests/PublicHeaders/Pipeline_MeshDrawWorkload.cpp"
     "tests/PublicHeaders/Pipeline_RendererSettings.cpp"
     "tests/PublicHeaders/Pipeline_CLodOptions.cpp"
@@ -917,7 +917,7 @@ add_executable(SkeletonArtifactCacheTests "tests/SkeletonArtifactCacheTests.cpp"
 set(BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR "$<TARGET_PROPERTY:CLodRuntime,SOURCE_DIR>/src/Runtime")
 add_executable(PipelineRecipeTests "tests/PipelineRecipeTests.cpp")
 add_executable(RendererShaderStoreTests "tests/RendererShaderStoreTests.cpp")
-add_executable(MaterialEvalVariantTests "tests/MaterialEvalVariantTests.cpp")
+add_executable(MaterialBinTests "tests/MaterialBinTests.cpp")
 add_executable(MaterialOwnershipGuardTests "tests/MaterialOwnershipGuardTests.cpp")
 add_executable(MaterialDescriptionGraphTests "tests/MaterialDescriptionGraphTests.cpp")
 add_executable(VirtualShadowBudgetTests "tests/VirtualShadowBudgetTests.cpp")
@@ -2056,8 +2056,8 @@ target_link_libraries(RendererShaderStoreTests PRIVATE ${PROJECT_NAME})
 target_include_directories(RendererShaderStoreTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(RendererShaderStoreTests PRIVATE cxx_std_23)
 target_include_directories(PipelineRecipeTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src" "${BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR}")
-target_link_libraries(MaterialEvalVariantTests PRIVATE ${PROJECT_NAME})
-target_include_directories(MaterialEvalVariantTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
+target_link_libraries(MaterialBinTests PRIVATE ${PROJECT_NAME})
+target_include_directories(MaterialBinTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_link_libraries(MaterialOwnershipGuardTests PRIVATE ${PROJECT_NAME})
 target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} SlabCore SlabTablesBaked ORGExampleMaterialKinds::ExampleMaterialKinds)
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
@@ -2070,10 +2070,10 @@ target_include_directories(VirtualShadowBudgetTests PRIVATE "${BASICRENDERER_SOU
 if(MSVC)
     target_compile_options(SkeletonArtifactCacheTests PRIVATE /std:c++latest)
     target_compile_options(PipelineRecipeTests PRIVATE /std:c++latest)
-    target_compile_options(MaterialEvalVariantTests PRIVATE /std:c++latest)
+    target_compile_options(MaterialBinTests PRIVATE /std:c++latest)
     target_compile_options(VirtualShadowBudgetTests PRIVATE /std:c++latest)
 else()
-    set_target_properties(SkeletonArtifactCacheTests PipelineRecipeTests MaterialEvalVariantTests VirtualShadowBudgetTests
+    set_target_properties(SkeletonArtifactCacheTests PipelineRecipeTests MaterialBinTests VirtualShadowBudgetTests
         PROPERTIES CXX_STANDARD 26)
 endif()
 
@@ -2113,7 +2113,7 @@ add_test(NAME ShaderPreprocessTests COMMAND ShaderPreprocessTests)
 add_test(NAME SkeletonArtifactCacheTests COMMAND SkeletonArtifactCacheTests)
 add_test(NAME PipelineRecipeTests COMMAND PipelineRecipeTests)
 add_test(NAME RendererShaderStoreTests COMMAND RendererShaderStoreTests)
-add_test(NAME MaterialEvalVariantTests COMMAND MaterialEvalVariantTests)
+add_test(NAME MaterialBinTests COMMAND MaterialBinTests)
 add_test(NAME MaterialDescriptionGraphTests COMMAND MaterialDescriptionGraphTests)
 add_test(NAME MaterialOwnershipGuardTests COMMAND MaterialOwnershipGuardTests)
 add_test(NAME VirtualShadowBudgetTests COMMAND VirtualShadowBudgetTests)
@@ -2144,7 +2144,7 @@ if(WIN32)
         SkeletonArtifactCacheTests
         PipelineRecipeTests
         RendererShaderStoreTests
-        MaterialEvalVariantTests
+        MaterialBinTests
         MaterialDescriptionGraphTests
         SlabGpuTests
         SlabComposeGpuTests

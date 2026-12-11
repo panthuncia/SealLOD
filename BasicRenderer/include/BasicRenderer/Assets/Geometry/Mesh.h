@@ -130,8 +130,6 @@ public:
 	float GetSkinnedTraversalBoundsScale() const { return m_skinnedTraversalBoundsScale; }
 
 	void SetMaterialDataIndex(unsigned int index);
-	void SetMaterialEvalCompileFlagsID(unsigned int index);
-	void SetMaterialReyesEvalCompileFlagsID(unsigned int index);
 	void SetRasterBucketIndex(unsigned int index);
 
 	// The sum of the CLod groups' meshlets, set once the asset is registered (it is counted before the store releases them).

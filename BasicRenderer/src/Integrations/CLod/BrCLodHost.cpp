@@ -40,7 +40,7 @@ namespace br::render {
 		// BasicRenderer's lighting defines, as its own deferred and forward pipelines take them (no material features).
 		std::vector<modules::PipelineShaderDefine> BrShadingDefines(uint32_t hostPipelineFlags) {
 			std::vector<modules::PipelineShaderDefine> out;
-			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(hostPipelineFlags, MaterialCompileNone))
+			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(hostPipelineFlags))
 				out.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
 			return out;
 		}

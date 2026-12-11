@@ -162,7 +162,7 @@ ArtifactBuildResult BuildIndirectState(const ArtifactBuildContext& context) {
                 root->catalogEntries.emplace_back(PublishedResourceKey{
                     PublishedFragmentKind::IndirectWorkloads, PublishedResourceUsage::IndirectArguments,
                     workload.key.renderPhase.hash, viewID,
-                    static_cast<std::uint64_t>(workload.key.compileFlags) |
+                    static_cast<std::uint64_t>(workload.key.BlendBits()) |
                         (static_cast<std::uint64_t>(workload.key.skinnedShadowCaster) << 62u) |
                         (static_cast<std::uint64_t>(workload.key.clodOnly) << 63u) }, argsResources);
             }
@@ -174,7 +174,7 @@ ArtifactBuildResult BuildIndirectState(const ArtifactBuildContext& context) {
             root->catalogEntries.emplace_back(PublishedResourceKey{
                 PublishedFragmentKind::ActiveDrawLists, PublishedResourceUsage::ActiveDrawList,
                 workload.key.renderPhase.hash, 0,
-                static_cast<std::uint64_t>(workload.key.compileFlags) |
+                static_cast<std::uint64_t>(workload.key.BlendBits()) |
                     (static_cast<std::uint64_t>(workload.key.skinnedShadowCaster) << 62u) |
                     (static_cast<std::uint64_t>(workload.key.clodOnly) << 63u) }, activeResources);
         }

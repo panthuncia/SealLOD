@@ -33,10 +33,6 @@ namespace {
 					"FootprintForTop round trip side=" + std::to_string(side) + " top=" + std::to_string(top));
 			}
 		}
-		// The shader's encoding.
-		const float footprint = -9.25f;
-		const auto value = static_cast<std::uint32_t>((footprint + ts::kFootprintOffset) * ts::kFootprintScale);
-		Expect(std::abs(ts::DecodeFootprint(value) - footprint) < 1.0f / ts::kFootprintScale, "footprint encoding round trip");
 	}
 
 	void DecideCases() {

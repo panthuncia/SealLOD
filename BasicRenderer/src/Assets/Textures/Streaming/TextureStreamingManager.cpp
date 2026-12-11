@@ -43,10 +43,9 @@ namespace {
 	constexpr uint32_t kTextureStreamingFlagEligible = 1u << 0;
 	constexpr uint32_t kTextureStreamingFlagEnabled = 1u << 1;
 	constexpr uint32_t kTextureStreamingFeedbackUnused = 0xffffffffu;
-	// The feedback buffer interleaves two kinds of word (utilities.hlsli): a texture's requested top mip + 1, and a
-	// material slot's encoded footprint.
+	// A texture's feedback word (utilities.hlsli): its requested top mip + 1. The odd words held per-material footprints until
+	// stage 14f (Materials_Cutover.md); streaming takes per-UV-set footprints from the programs instead (ReportTextureFootprints).
 	constexpr uint64_t TextureFeedbackWord(uint32_t streamingTextureID) { return uint64_t{ streamingTextureID } * 2u; }
-	constexpr uint64_t MaterialFeedbackWord(uint32_t materialSlot) { return uint64_t{ materialSlot } * 2u + 1u; }
 
 	uint32_t SettingUint(const char* name) {
 		return SettingsManager::GetInstance().getSettingGetter<uint32_t>(name)();
@@ -425,7 +424,6 @@ void TextureStreamingManager::PollCompletedReadbackSlots(uint64_t& lastProcessed
 		uint64_t copyBytes = 0;
 		std::shared_ptr<org::Buffer> staging;
 		std::vector<uint32_t> activeIDs;
-		uint32_t materialSlotCount = 0;
 	};
 	std::vector<CompletedSlot> completedSlots;
 	{
@@ -438,8 +436,7 @@ void TextureStreamingManager::PollCompletedReadbackSlots(uint64_t& lastProcessed
 				.fenceValue = slot.fenceValue,
 				.copyBytes = slot.copyBytes,
 				.staging = slot.staging,
-				.activeIDs = slot.activeStreamingTextureIDs,
-				.materialSlotCount = slot.materialSlotCount});
+				.activeIDs = slot.activeStreamingTextureIDs});
 		}
 	}
 	for (auto& completedSlot : completedSlots) {
@@ -449,14 +446,6 @@ void TextureStreamingManager::PollCompletedReadbackSlots(uint64_t& lastProcessed
 			std::lock_guard feedbackLock(m_textureStreamingFeedbackMutex);
 			const size_t wordCount = static_cast<size_t>(completedSlot.copyBytes / sizeof(uint32_t));
 			const auto* words = static_cast<const uint32_t*>(mapped);
-			for (uint32_t materialSlot = 0; materialSlot < completedSlot.materialSlotCount; ++materialSlot) {
-				const uint64_t word = MaterialFeedbackWord(materialSlot);
-				if (word >= wordCount) break;
-				const uint32_t value = words[word];
-				// Zero: a word no reset has reached yet (see below).
-				if (value != kTextureStreamingFeedbackUnused && value != 0u)
-					m_pendingMaterialStreamingFeedback.emplace_back(materialSlot, value);
-			}
 			for (uint32_t streamingTextureID : completedSlot.activeIDs) {
 				const uint64_t word = TextureFeedbackWord(streamingTextureID);
 				if (word >= wordCount) continue;
@@ -801,24 +790,6 @@ void TextureStreamingManager::ReportTextureFootprints(std::span<const std::pair<
 	}
 }
 
-void TextureStreamingManager::SetMaterialFeedbackTextures(uint32_t materialSlot, std::span<const uint32_t> streamingTextureIDs)
-{
-	std::vector<uint32_t> ids;
-	ids.reserve(streamingTextureIDs.size());
-	for (const uint32_t id : streamingTextureIDs) {
-		if (id != 0u && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
-	}
-	std::lock_guard lock(m_materialFeedbackSlotsMutex);
-	if (materialSlot >= m_materialFeedbackSlots.size()) {
-		if (ids.empty()) return;
-		m_materialFeedbackSlots.resize(static_cast<size_t>(materialSlot) + 1u);
-	}
-	if (m_materialFeedbackSlots[materialSlot] == ids) return;
-	m_materialFeedbackSlots[materialSlot] = std::move(ids);
-	++m_materialFeedbackSlotsRevision;
-	m_materialFeedbackSlotCount.store(static_cast<uint32_t>(m_materialFeedbackSlots.size()), std::memory_order_release);
-}
-
 uint32_t TextureStreamingManager::CoarsestAllowedTopMip(uint32_t streamingTextureID, const TextureAsset& texture, uint32_t totalMipCount) const
 {
 	uint32_t top = totalMipCount - 1u;
@@ -899,14 +870,12 @@ void TextureStreamingManager::BeginTextureStreamingFeedbackFrame(uint64_t frameI
 		return;
 	}
 
-	// Fold the readbacks that landed since the last frame into what the next policy tick reads: the finest each
-	// material slot and each texture asked for.
+	// Fold the readbacks that landed since the last frame into what the next policy tick reads: the finest each texture
+	// asked for.
 	std::vector<std::pair<uint32_t, uint32_t>> textureFeedback;
-	std::vector<std::pair<uint32_t, uint32_t>> materialFeedback;
 	{
 		std::lock_guard lock(m_textureStreamingFeedbackMutex);
 		textureFeedback.swap(m_pendingTextureStreamingFeedback);
-		materialFeedback.swap(m_pendingMaterialStreamingFeedback);
 		for (const auto& [streamingTextureID, footprint] : m_pendingTextureFootprints) {
 			auto [it, inserted] = m_textureFootprintSinceTick.try_emplace(streamingTextureID, footprint);
 			if (!inserted) it->second = (std::min)(it->second, footprint);
@@ -916,13 +885,6 @@ void TextureStreamingManager::BeginTextureStreamingFeedbackFrame(uint64_t frameI
 	for (const auto& [streamingTextureID, requestedTopMip] : textureFeedback) {
 		auto [it, inserted] = m_textureTopSinceTick.try_emplace(streamingTextureID, requestedTopMip);
 		if (!inserted) it->second = (std::min)(it->second, requestedTopMip);
-	}
-	for (const auto& [materialSlot, value] : materialFeedback) {
-		if (materialSlot >= m_materialFootprintSinceTick.size()) {
-			m_materialFootprintSinceTick.resize(static_cast<size_t>(materialSlot) + 1u, std::numeric_limits<float>::infinity());
-		}
-		auto& footprint = m_materialFootprintSinceTick[materialSlot];
-		footprint = (std::min)(footprint, br::texturestreaming::DecodeFootprint(value));
 	}
 
 	const auto now = std::chrono::steady_clock::now();
@@ -936,13 +898,9 @@ void TextureStreamingManager::BeginTextureStreamingFeedbackFrame(uint64_t frameI
 		std::lock_guard feedbackIDsLock(m_activeFeedbackMutex);
 		activeFeedbackIDs = m_activeTextureStreamingFeedbackIDs;
 	}
-	const uint32_t materialSlotCount = m_materialFeedbackSlotCount.load(std::memory_order_acquire);
 	uint64_t lastWord = 0u;
 	if (!activeFeedbackIDs.empty()) {
 		lastWord = TextureFeedbackWord(*std::max_element(activeFeedbackIDs.begin(), activeFeedbackIDs.end()));
-	}
-	if (materialSlotCount != 0u) {
-		lastWord = (std::max)(lastWord, MaterialFeedbackWord(materialSlotCount - 1u));
 	}
 	if (lastWord != 0u) {
 		// Reset one dense range instead of staging one four-byte upload per active
@@ -959,28 +917,8 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 	namespace ts = br::texturestreaming;
 	ZoneScopedN("TextureStreamingManager::RunResidencyPolicyTick");
 
-	{
-		std::lock_guard lock(m_materialFeedbackSlotsMutex);
-		if (m_policyMaterialSlotsRevision != m_materialFeedbackSlotsRevision) {
-			m_policyMaterialSlots = m_materialFeedbackSlots;
-			m_policyMaterialSlotsRevision = m_materialFeedbackSlotsRevision;
-		}
-	}
-	// This tick's reports as footprints: a material's reaches every texture its row names.
+	// This tick's reports as footprints: those clients measured per texture (ReportTextureFootprints).
 	std::unordered_map<uint32_t, float> reported;
-	for (uint32_t slot = 0; slot < m_materialFootprintSinceTick.size(); ++slot) {
-		float& footprint = m_materialFootprintSinceTick[slot];
-		if (!std::isfinite(footprint)) continue;
-		++m_budgetStats.materialReports;
-		if (slot < m_policyMaterialSlots.size()) {
-			for (const uint32_t id : m_policyMaterialSlots[slot]) {
-				auto [it, inserted] = reported.try_emplace(id, footprint);
-				if (!inserted) it->second = (std::min)(it->second, footprint);
-			}
-		}
-		footprint = std::numeric_limits<float>::infinity();
-	}
-	// Footprints clients measured per texture (ReportTextureFootprints).
 	{
 		std::lock_guard lock(m_textureStreamingFeedbackMutex);
 		for (const auto& [id, footprint] : m_textureFootprintSinceTick) {
@@ -1279,8 +1217,7 @@ void TextureStreamingManager::SubmitTextureStreamingFeedbackReadback(org::Extern
 		std::lock_guard lock(m_activeFeedbackMutex);
 		activeIDs = m_activeTextureStreamingFeedbackIDs;
 	}
-	const uint32_t materialSlotCount = m_materialFeedbackSlotCount.load(std::memory_order_acquire);
-	if (activeIDs.empty() && materialSlotCount == 0u) return;
+	if (activeIDs.empty()) return;
 
 	uint64_t bytes = 0;
 	if (!m_textureStreamingFeedbackBuffer->TryGetBufferByteSize(bytes) || bytes == 0) return;
@@ -1307,7 +1244,6 @@ void TextureStreamingManager::SubmitTextureStreamingFeedbackReadback(org::Extern
 			slot.capacityBytes = bytes;
 		}
 		slot.activeStreamingTextureIDs = std::move(activeIDs);
-		slot.materialSlotCount = materialSlotCount;
 		slot.inFlight = true;
 		slot.copyBytes = bytes;
 		slot.fenceValue = 0;

@@ -32,7 +32,7 @@ struct MaterialUsageBatchEntry {
     MaterialData base{}; // with its program record flags (MaterialManager::CaptureMaterialData)
     // The binding entries, unsorted (P3.3): the OpenPBR coat/fuzz textures and the program textures.
     std::vector<::materials::MaterialBindingSpanEntry> bindings;
-    MaterialCompileFlags compileFlags{};
+    bool alphaTest = false; // the technique's: coverage keeps its alpha-tested textures' mips
     std::vector<std::shared_ptr<org::Resource>> retainedTextureResources;
     std::vector<MaterialTextureBindingDependencyDTO> textureBindings;
     // What the row offers to content programs when it lands (Materials_Cutover.md stage 2c): the material's description and

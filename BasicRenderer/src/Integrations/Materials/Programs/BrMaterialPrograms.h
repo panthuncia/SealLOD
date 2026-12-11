@@ -2,7 +2,7 @@
 // Compiled material programs in BasicRenderer (docs/material/Materials_Program_Bins.md): the program table, the bins keyed by
 // compiled program, and the content-sized record pool.
 //
-// A program bin is a compile-flag slot of the MaterialManager's registry under a synthetic key, kMaterialProgramBinFlag with
+// A program bin is a slot of the MaterialManager's bin registry (MaterialBinRegistry) under a program key, kMaterialProgramBinFlag with
 // the program's index in this table in the low bits. It is published with the other slots (PublishedMaterialState), so the
 // module's classification sizes, scans and lists it, and the Evaluate pass runs it with the program's defines
 // (BrMaterialProgramDefines: materials::evaluation::ProgramBinDefines). Pixels reach the bin through a binding: a material table
@@ -36,7 +36,7 @@
 //   Materials::Programs::RayHitBins  uint per material table row: the bin its reflection ray hits list under while the row is
 //                                   live on a program whose ray hit variant is built (stage 7, below); ~0: the fixed hit shade
 //   Materials::Programs::ProxyRows  uint per material table row: its proxy instance row + 1, or 0 (stage 9, below)
-//   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the compile-flag slots)
+//   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the registry's slots)
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
 //                                   words frames ask for (the cursor read back after the graph), never shrinks.
 //
@@ -136,20 +136,11 @@
 #include <SlabCore/MaterialProgram.h>
 #include <SlabCore/MaterialProviders.h>
 
-#include "BasicRenderer/Pipeline/DrawWorkload.h"
+#include "BasicRenderer/Pipeline/MaterialBinKeys.h"
 #include "Interfaces/IResourceProvider.h"
 
 namespace br::render {
 
-	// The compile-flag bit of a program bin's key; the low 32 bits are the program's index in the table.
-	inline constexpr uint64_t kMaterialProgramBinFlag = 1ull << 63;
-	// A program bin key's host geometry variant bits (stage 3f): its Reyes patch and voxel variants.
-	inline constexpr uint64_t kMaterialProgramReyesPatchGeometry = 1ull << 62;
-	inline constexpr uint64_t kMaterialProgramVoxelGeometry = 1ull << 61;
-	// A program's ray hit variant (stage 7): the program's evaluation over reflection ray hits (PSO_CLOD_RAY_HIT). It runs in the
-	// hit classification's bins, which reuse the program's bin index, so it has no bin of its own.
-	inline constexpr uint64_t kMaterialProgramRayHitGeometry = 1ull << 60;
-	inline bool IsMaterialProgramBinKey(uint64_t key) { return (key & kMaterialProgramBinFlag) != 0u; }
 	// The root constant the classification reads the binding table's rows from (materials_classify.hlsli, UintRootConstant18).
 	inline constexpr uint32_t kProgramBindingRowsConstant = 18;
 	// The root constant the hit classification and the ray hit variants read the hit buffer's descriptor from (stage 7;
@@ -274,7 +265,7 @@ namespace br::render {
 
 		// Registers the table's buffers (above) under their names.
 		void AddResources(ResourceMap& resources) const;
-		// The per-bin buffers hold `bins` bins (the compile-flag buffers' capacity).
+		// The per-bin buffers hold `bins` bins (the bin buffers' capacity).
 		void EnsureBinCapacity(uint32_t bins);
 
 		// Acceptance domain. Binds the material table rows to an instance of the binding's program: the program's file is written
@@ -316,16 +307,13 @@ namespace br::render {
 		// live has not shown it, and two such readbacks have not passed without it (a row off screen). Readiness waits for them,
 		// since until then a streamed texture holds only its bootstrap mip (Materials_Cutover.md D12).
 		uint32_t AwaitingFootprintRows() const { return m_awaitingFootprintCount.load(std::memory_order_acquire); }
-		// The registry's active bins as (slot, compile-flag key), for the old-path counts of fixed variant bins (stage 14a).
-		using ActiveBinsSource = std::function<std::vector<std::pair<uint32_t, uint64_t>>()>;
-		void SetActiveBinsSource(ActiveBinsSource source) { m_activeBins = std::move(source); }
 		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts), read back for coalescing.
 		void SetPixelCountBuffer(std::shared_ptr<DynamicStructuredBuffer<uint32_t>> counts) { m_pixelCounts = std::move(counts); }
 
 		using Stats = BrMaterialProgramTableStats;
 		Stats GetStats() const;
 
-		// Acceptance domain, each snapshot commit, before the compile-flag slots are counted: acquires new programs' bins,
+		// Acceptance domain, each snapshot commit, before the bins are counted: acquires new programs' bins,
 		// requests their pipelines, makes bindings live whose program is built and whose bin `published` names, uploads what
 		// changed, grows the pool from the last demand read back and asks for the next.
 		// A program with no instance for 600 commits (BR_MATERIAL_PROGRAM_RETIRE_COMMITS) is retired: its bin goes back through `releaseSlot`.
@@ -336,8 +324,8 @@ namespace br::render {
 			std::function<void(uint32_t)> releaseBucket;
 			std::span<const uint32_t> publishedBuckets;
 		};
-		void Commit(const std::function<unsigned(MaterialCompileFlags)>& acquireSlot, const std::function<void(MaterialCompileFlags)>& releaseSlot,
-			const std::function<bool(MaterialCompileFlags)>& published, const RasterBuckets& buckets);
+		void Commit(const std::function<unsigned(MaterialBinKey)>& acquireSlot, const std::function<void(MaterialBinKey)>& releaseSlot,
+			const std::function<bool(MaterialBinKey)>& published, const RasterBuckets& buckets);
 
 	private:
 		struct Program;
@@ -462,7 +450,6 @@ namespace br::render {
 		std::shared_ptr<WordsReadback> m_oldPathReadback;
 		uint32_t m_commitsSinceOldPathReadback = 0;
 		uint32_t m_commitsInOldPathWindow = 0;
-		ActiveBinsSource m_activeBins;
 		br::diagnostics::MaterialOldPathCounts m_oldPath;
 		br::diagnostics::MaterialOldPathCounts m_loggedOldPath;
 		br::diagnostics::MaterialOldPathCounts m_oldPathPeak;

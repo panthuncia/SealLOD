@@ -2,7 +2,7 @@
 
 A streamed material texture keeps only the mips its surfaces need, within a VRAM budget. Each texture holds a window,
 mips `[top, last]`, loaded whole by its residency job (`TextureStreamingManager::RequestPipelineResidency`). The
-residency policy decides `top`: one footprint per material, a 4 Hz policy tick with settle and slack rules, and a
+residency policy decides `top`: one footprint per texture coordinate base, a 4 Hz policy tick with settle and slack rules, and a
 budget controller that pulls demand back before anything overflows. It uses the same model as the Community Shaders
 DXVK texture streamer (`external_refs/cs-dxvk-org`, `docs/development/texture-streaming.md` there).
 
@@ -11,23 +11,13 @@ Measurements on Zorah are in [performance/texture-streaming-results.md](performa
 ## Feedback
 
 All demand is a **footprint**: log2 of the UV one screen pixel covers. It needs no texture's size, so one value serves
-every texture of a material: `top = log2(largest side) + footprint`, rounded to the finer mip.
+every texture sampled through the same coordinates: `top = log2(largest side) + footprint`, rounded to the finer mip.
 
-The feedback buffer (`Builtin::Material::TextureStreamingFeedbackBuffer`) interleaves two kinds of word, so neither
-needs its own resource or pass declarations:
-
-| Word | Holds | Written by |
-| --- | --- | --- |
-| `2 * materialSlot + 1` | the material's finest footprint, `(footprint + 32) * 256` | material evaluation, once per evaluation |
-| `2 * streamingTextureID` | the texture's requested top mip + 1 | samplers outside a material evaluation |
-
-Both keep the minimum (finest) value through a wave-reduced `InterlockedMin`, and the worker resets them every frame.
-
-**Material evaluation** (`SampleMaterialFromUvCache`, `SampleMaterialEvalFromUvCache`,
-`SampleMaterialFromUvCacheRuntime`, `SampleObjectTriplanarStochasticMaterial` and the vertex-tangent wrappers in
-`utilities.hlsli`) opens a feedback scope: it writes the finest footprint over the material's UV sets (or its three
-triplanar planes) to the slot its row names (`MaterialInfo::streamingFeedbackSlot`, the row's slot + 1, stamped by
-`MaterialManager::JournalMaterialRow`). Samples inside the scope write nothing of their own.
+The feedback buffer (`Builtin::Material::TextureStreamingFeedbackBuffer`) holds one word per streamed texture, at
+`2 * streamingTextureID`: the texture's requested top mip + 1, written by samplers outside a material program. It keeps
+the minimum (finest) value through a wave-reduced `InterlockedMin`, and the worker resets it every frame. The odd words
+held a material's footprint until stage 14f of the materials cutover (`material/Materials_Cutover.md`), which deleted the
+per-material path: materials report per coordinate base, as below.
 
 **Material programs** write one footprint per (instance row, coordinate base) to their own
 buffer (`Materials::Programs::Footprints`, contract in `Plugins/Materials/shaders/include/materialFootprint.hlsli`).
@@ -35,21 +25,18 @@ Their samples write nothing. `BrMaterialProgramTable` reads the buffer back ever
 base footprint plus its static log2 offset (SlabCore `AnalyzeFeedback`) into a footprint for the role's texture, and
 hands those to `ReportTextureFootprints`, which joins them to the next policy tick.
 
-`JournalMaterialRow` also tells the streaming manager which streamed textures each slot names
-(`SetMaterialFeedbackTextures`), so the worker can turn a slot's footprint into each texture's mip.
-
-**Samplers outside a material evaluation** keep writing their texture's word: terrain layers and RVT page generation,
+**Samplers outside a material program** keep writing their texture's word: terrain layers and RVT page generation,
 Reyes displacement, ray tracing's alpha (`ClodHostRtSampleAlpha`, `Include/materials/clodHostRayMaterial.hlsli`) and the OMM bake's test mip. Their requested mips join the
 same demand, converted to a footprint (`FootprintForTop`).
 
 **Alpha tests write nothing.** Depth, shadow and visibility raster include overdraw and shadow texels; what is seen asks
-through its material evaluation, and alpha-tested textures keep their minimum resident size
+through its material program, and alpha-tested textures keep their minimum resident size
 (`AlphaTestedMaterialTextureMaxResidentTopMip`) whatever the budget.
 
 ## The policy tick
 
 `RunResidencyPolicyTick` runs on the streaming worker every 250 ms (`TextureStreamingPolicy.h` holds the pure parts).
-Readbacks that land between ticks fold into the finest report per slot and texture.
+Readbacks that land between ticks fold into the finest report per texture.
 
 Each texture holds its last report:
 

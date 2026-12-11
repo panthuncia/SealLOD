@@ -73,23 +73,6 @@ uint MaterialsHostResolveTextureDescriptor(uint descriptor, uint streamingId)
     return ResolveMaterialTextureDescriptor(descriptor, streamingId);
 }
 
-bool MaterialsHostEnterMaterialFeedback()
-{
-    const uint depth = g_materialStreamingFeedbackDepth;
-    g_materialStreamingFeedbackDepth = depth + 1u;
-    return depth == 0u;
-}
-
-void MaterialsHostRecordMaterialFootprint(uint feedbackSlot, float footprintLog2)
-{
-    RecordMaterialStreamingFootprint(feedbackSlot, footprintLog2);
-}
-
-void MaterialsHostLeaveMaterialFeedback()
-{
-    EndMaterialStreamingFeedback();
-}
-
 bool MaterialsHostSamplesFeedStreaming()
 {
 #if defined(CLOD_RESOLVE_PATH_HIT)

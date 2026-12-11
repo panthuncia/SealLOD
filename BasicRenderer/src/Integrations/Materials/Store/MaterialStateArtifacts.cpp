@@ -44,14 +44,14 @@ ArtifactBuildResult BuildMaterialState(const ArtifactBuildContext& context) {
 
     auto state = std::make_shared<PublishedMaterialState>();
     state->sourceFingerprint = input->sourceFingerprint;
-    state->compileFlagSlotsUsed = input->slotsUsed;
-    state->activeCompileFlags.reserve(input->activeCompileFlags.size());
-    state->activeCompileFlagSlots.reserve(input->activeCompileFlags.size());
+    state->binsUsed = input->slotsUsed;
+    state->activeBinKeys.reserve(input->activeBinKeys.size());
+    state->activeBins.reserve(input->activeBinKeys.size());
     state->rasterBucketFlags = input->rasterBucketFlags;
-    for (const auto& entry : input->activeCompileFlags) {
+    for (const auto& entry : input->activeBinKeys) {
         if (entry.slot >= input->slotsUsed) continue;
-        state->activeCompileFlags.push_back(entry.flags);
-        state->activeCompileFlagSlots.push_back(entry.slot);
+        state->activeBinKeys.push_back(entry.key);
+        state->activeBins.push_back(entry.slot);
 	}
 
     const auto resolveTable = [&](const ArtifactKey& key, std::uint32_t expectedStride,

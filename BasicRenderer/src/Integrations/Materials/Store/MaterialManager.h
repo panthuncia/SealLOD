@@ -21,7 +21,7 @@
 #include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include "Assets/Textures/Streaming/ITextureStreamingFeedbackService.h"
-#include "Integrations/Materials/Evaluation/MaterialCompileFlagsSlotRegistry.h"
+#include "Integrations/Materials/Evaluation/MaterialBinRegistry.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include <Materials/MaterialBindingSpans.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
@@ -41,16 +41,17 @@ class TextureFactory;
 class TextureStreamingManager;
 namespace org { class CopyPass; }
 
-// Manages buffers for per-material-compile-flag work (e.g., visibility buffer per-material)
+// The material store: the material rows and their tables, the material evaluation bins and raster buckets, and texture streaming.
 class MaterialManager : public org::IResourceProvider, public ITextureStreamingFeedbackService {
 public:
 	~MaterialManager();
 	static std::unique_ptr<MaterialManager> CreateUnique() {
 		return std::unique_ptr<MaterialManager>(new MaterialManager());
 	}
-	unsigned int AcquireCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count = 1u);
-	bool ReleaseCompileFlagsSlot(MaterialCompileFlags flags, unsigned int count = 1u);
-	bool TryGetCompileFlagsSlot(MaterialCompileFlags flags, unsigned int& slot) const;
+	// Material evaluation bins (MaterialBinKeys.h): program bins, and terrain's, which rows acquire as they land.
+	unsigned int AcquireBin(br::render::MaterialBinKey key, unsigned int count = 1u);
+	bool ReleaseBin(br::render::MaterialBinKey key, unsigned int count = 1u);
+	bool TryGetBin(br::render::MaterialBinKey key, unsigned int& slot) const;
 	unsigned int GetMaterialSlot(unsigned int materialID, std::optional<MaterialData> data = std::nullopt);
 	unsigned int AcquireRasterBucket(MaterialRasterFlags rasterFlags, unsigned int count = 1u);
 	void ReleaseRasterBucket(MaterialRasterFlags rasterFlags);
@@ -204,7 +205,7 @@ private:
 	std::atomic<uint32_t> m_contentCompileWorkers{ 0 };
 	void LogContentProgramStats(bool force);
 	void EnsureMaterialBufferCapacity(unsigned int requiredSlots);
-	void EnsureCompileFlagsBufferCapacity(unsigned int requiredSlots);
+	void EnsureBinBufferCapacity(unsigned int requiredSlots);
 	std::vector<std::shared_ptr<org::Resource>> CollectActiveMaterialTextureResources() const;
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher> m_resources;
 	// Compiled program bins, their instances and the record pool (acceptance domain).
@@ -251,7 +252,7 @@ private:
 	std::unordered_map<uint32_t, std::uint64_t> m_materialRowSourceRevisions;
 	std::shared_ptr<void> m_reservationLifetime = std::make_shared<int>(0);
 	bool m_textureStreamingFeedbackSuppressed = false;
-	MaterialCompileFlagsSlotRegistry m_compileFlagsRegistry;
+	MaterialBinRegistry m_binRegistry;
 
 	// Two ownership domains, not one lock.
 	//

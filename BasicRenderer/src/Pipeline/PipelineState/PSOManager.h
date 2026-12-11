@@ -154,7 +154,7 @@ public:
 	void DrainRetiredLivePipelinesAfterDeviceIdle();
     uint64_t GetPipelineEpoch() const;
     br::diagnostics::PipelineGenerationSnapshot GetPipelineGenerationSnapshot() const;
-    std::vector<DxcDefine> GetShaderDefines(UINT psoFlags, MaterialCompileFlags materialFlags);
+    std::vector<DxcDefine> GetShaderDefines(UINT psoFlags);
 	ShaderBundle CompileShaders(const ShaderInfoBundle& shaderInfoBundle);
 	ShaderBundle CompileShaders(const ShaderInfoBundle& shaderInfoBundle, org::BackendInstanceId backendInstance);
 	// For org::PipelineLibrary's builds. A reload reads the source files again before asking the shader store.
@@ -412,7 +412,6 @@ private:
 	ShaderLibraryBundle CompileShaderLibraryForBackend(const ShaderLibraryInfo& libraryInfo, const std::vector<DxcDefine>& defines, rhi::Backend backend);
 
     void createRootSignature();
-    rhi::BlendState GetBlendDesc(MaterialCompileFlags materialCompileFlags);
 
     std::vector<LPCWSTR> BuildArguments(
         const ShaderCompileOptions& opts,
