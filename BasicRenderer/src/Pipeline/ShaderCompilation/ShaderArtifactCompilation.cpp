@@ -326,14 +326,19 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			}
 		});
 
-	// Blended programs' forward AVBOIT pipelines (stage 6): occupancy, capture, and shading for each switchable host flag set
+	// Blended programs' forward AVBOIT and deep visibility pipelines (stages 6, 14b): occupancy, capture, and shading for each
+	// switchable host flag set
 	// (the same list as the switchable variants above), as the program table requests them for the bucket (stage 6b: all at
 	// the first commit).
 	if (!forwardFlags.empty()) {
 		InitializeShaderArtifactCompiler();
 		std::vector<std::pair<CLodRasterOutputKind, uint32_t>> kinds{ { CLodRasterOutputKind::AVBOITOccupancy, 0u },
 			{ CLodRasterOutputKind::AVBOIT, 0u } };
-		for (const uint32_t flags : br::render::BrSwitchableHostPipelineFlagSets()) kinds.emplace_back(CLodRasterOutputKind::AVBOITShading, flags);
+		for (const uint32_t flags : br::render::BrSwitchableHostPipelineFlagSets()) {
+			kinds.emplace_back(CLodRasterOutputKind::AVBOITShading, flags);
+			// Deep visibility's capture shades with the same kernel (stage 14b, DeepVisibilityOutput.hlsl).
+			kinds.emplace_back(CLodRasterOutputKind::DeepVisibility, flags);
+		}
 		std::vector<std::pair<uint32_t, std::pair<CLodRasterOutputKind, uint32_t>>> work;
 		for (const auto& [rasterFlags, name] : forwardFlags) {
 			for (const auto& kind : kinds) work.emplace_back(rasterFlags, kind);

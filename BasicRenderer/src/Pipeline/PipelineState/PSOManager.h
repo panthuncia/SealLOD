@@ -263,6 +263,10 @@ private:
     std::unordered_map<uint64_t, br::PipelineState> m_onDemandComputePSOCache;
 
     std::unordered_set<uint64_t> m_pendingRayTracingPSOs;
+    // Ray tracing collections of material programs' closest hits, by bytecode and pipeline configuration: a state object with
+    // more hit groups links them instead of compiling every closest hit again (Materials_Cutover.md stage 14b).
+    std::mutex m_rayTracingCollectionMutex;
+    std::unordered_map<uint64_t, std::shared_ptr<rhi::PipelinePtr>> m_rayTracingCollections;
     std::unordered_set<uint64_t> m_pendingOnDemandComputePSOs;
 
 

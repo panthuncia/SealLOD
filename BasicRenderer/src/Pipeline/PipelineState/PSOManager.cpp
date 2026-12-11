@@ -1136,6 +1136,115 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
     }
 
     const rhi::PipelineLayoutHandle layout = GetComputeRootSignature().GetHandle();
+
+    // Each further library's closest hits and hit groups as a collection, compiled once and in parallel: the driver compiles a
+    // collection's shaders when it is created, so a state object that adds a program links the others. Any collection the
+    // device refuses leaves every library in the state object, as before.
+    std::vector<std::shared_ptr<rhi::PipelinePtr>> collections;
+    std::vector<rhi::PipelineHandle> collectionHandles;
+    if (!recipe.libraries.empty()) {
+        collections.resize(recipe.libraries.size());
+        std::vector<uint64_t> keys(recipe.libraries.size());
+        std::vector<size_t> missing;
+        {
+            std::scoped_lock lock(m_rayTracingCollectionMutex);
+            for (size_t index = 0; index < recipe.libraries.size(); ++index) {
+                uint64_t key = HashBytesStable(extraLibraries[index].libraryBlob->GetBufferPointer(), extraLibraries[index].libraryBlob->GetBufferSize());
+                util::hash_combine_u64(key, recipe.maxPayloadBytes);
+                util::hash_combine_u64(key, recipe.maxAttributeBytes);
+                util::hash_combine_u64(key, recipe.maxRecursionDepth);
+                util::hash_combine_u64(key, static_cast<uint64_t>(recipe.flags));
+                util::hash_combine_u64(key, layout.index);
+                util::hash_combine_u64(key, layout.generation);
+                keys[index] = key;
+                if (const auto found = m_rayTracingCollections.find(key); found != m_rayTracingCollections.end()) collections[index] = found->second;
+                else missing.push_back(index);
+            }
+        }
+        std::atomic<bool> refused{ false };
+        std::atomic<int> refusedCode{ 0 };
+        TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::RayTracingCollections", missing.size(), [&](std::size_t work) {
+            const size_t index = missing[work];
+            const auto& extra = recipe.libraries[index];
+            const rhi::ShaderBinary extraBytecode = rhi::DXIL(extraLibraries[index].libraryBlob.Get());
+            std::vector<rhi::SubobjShader> collectionShaders;
+            std::vector<rhi::RayTracingShaderGroupDesc> collectionGroups;
+            for (const auto& shader : extra.shaders) {
+                collectionShaders.push_back({ shader.stage, extraBytecode, shader.exportName });
+                if (IsRayTracingGeneralStage(shader.stage)) {
+                    collectionGroups.push_back({ .type = rhi::RayTracingShaderGroupType::General, .name = shader.exportName.c_str(),
+                        .generalShader = shader.exportName.c_str() });
+                }
+                for (const auto& group : recipe.hitGroups) {
+                    if (group.closestHit != shader.exportName) continue;
+                    collectionGroups.push_back({ .type = rhi::RayTracingShaderGroupType::TrianglesHitGroup, .name = group.name.c_str(),
+                        .closestHitShader = group.closestHit.c_str(), .anyHitShader = group.anyHit.empty() ? nullptr : group.anyHit.c_str() });
+                }
+            }
+            rhi::SubobjRayTracingPipeline collection{};
+            collection.globalLayout = layout;
+            collection.shaders = { collectionShaders.data(), static_cast<uint32_t>(collectionShaders.size()) };
+            collection.shaderGroups = { collectionGroups.data(), static_cast<uint32_t>(collectionGroups.size()) };
+            collection.shaderConfig.maxPayloadSizeInBytes = recipe.maxPayloadBytes;
+            collection.shaderConfig.maxAttributeSizeInBytes = recipe.maxAttributeBytes;
+            collection.pipelineConfig.maxTraceRecursionDepth = recipe.maxRecursionDepth;
+            collection.flags = recipe.flags;
+            collection.library = true;
+            const rhi::PipelineStreamItem collectionItems[] = { rhi::Make(collection) };
+            rhi::PipelinePtr made;
+            const auto result = collectionGroups.empty() ? rhi::Result::InvalidArgument : DeviceManager::GetInstance().GetDevice().CreatePipeline(collectionItems, 1u, made);
+            if (Failed(result)) {
+                refusedCode.store(static_cast<int>(result), std::memory_order_relaxed);
+                refused.store(true, std::memory_order_relaxed);
+                return;
+            }
+            collections[index] = std::make_shared<rhi::PipelinePtr>(std::move(made));
+        });
+        if (refused.load()) {
+            static std::atomic<bool> warned{ false };
+            if (!warned.exchange(true)) spdlog::warn("Ray tracing pipeline '{}': the device refused a closest hit collection (result {}); building without collections", recipe.debugName, refusedCode.load());
+            collections.clear();
+        } else {
+            std::scoped_lock lock(m_rayTracingCollectionMutex);
+            for (const size_t index : missing) m_rayTracingCollections.emplace(keys[index], collections[index]);
+            for (const auto& collection : collections) collectionHandles.push_back((*collection)->GetHandle());
+        }
+    }
+    if (!collectionHandles.empty()) {
+        // The collections define the further libraries' shaders and the hit groups of their closest hits.
+        std::unordered_set<std::string> inCollections;
+        for (const auto& extra : recipe.libraries) {
+            for (const auto& shader : extra.shaders) inCollections.insert(shader.exportName);
+        }
+        std::vector<std::string> order;
+        std::vector<std::string> collectionOrder;
+        for (const auto& group : groups) {
+            const bool collected = inCollections.contains(group.generalShader ? group.generalShader : "")
+                || inCollections.contains(group.closestHitShader ? group.closestHitShader : "");
+            (collected ? collectionOrder : order).push_back(group.name);
+        }
+        // The handles are read in the recipe's group order (GroupNames): the state object's own groups, then the collections'.
+        // Collections' groups are ordered by library, so they must also come last in the recipe.
+        order.insert(order.end(), collectionOrder.begin(), collectionOrder.end());
+        std::vector<std::string> byLibrary;
+        for (const auto& extra : recipe.libraries) {
+            for (const auto& shader : extra.shaders) {
+                if (IsRayTracingGeneralStage(shader.stage)) byLibrary.push_back(shader.exportName);
+                for (const auto& group : recipe.hitGroups) {
+                    if (group.closestHit == shader.exportName) byLibrary.push_back(group.name);
+                }
+            }
+        }
+        if (order == recipe.GroupNames() && std::ranges::equal(collectionOrder, byLibrary)) {
+            std::erase_if(shaders, [&](const rhi::SubobjShader& shader) { return inCollections.contains(shader.entryPoint); });
+            std::erase_if(groups, [&](const rhi::RayTracingShaderGroupDesc& group) {
+                return inCollections.contains(group.generalShader ? group.generalShader : "") || inCollections.contains(group.closestHitShader ? group.closestHitShader : "");
+            });
+        } else {
+            collectionHandles.clear();
+        }
+    }
+
     rhi::SubobjRayTracingPipeline description{};
     description.globalLayout = layout;
     description.shaders = { shaders.data(), static_cast<uint32_t>(shaders.size()) };
@@ -1144,6 +1253,7 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
     description.shaderConfig.maxAttributeSizeInBytes = recipe.maxAttributeBytes;
     description.pipelineConfig.maxTraceRecursionDepth = recipe.maxRecursionDepth;
     description.flags = recipe.flags;
+    description.libraries = { collectionHandles.data(), static_cast<uint32_t>(collectionHandles.size()) };
     const rhi::PipelineStreamItem items[] = { rhi::Make(description) };
 
     rhi::PipelinePtr pso;

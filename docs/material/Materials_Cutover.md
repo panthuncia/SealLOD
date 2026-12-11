@@ -91,7 +91,7 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | Done 2026-12-10 (§5). Equal to stage 12 within launch noise; region pass 3.22 to 3.10 ms. |
 | 14 | Delete the old path | Delete `materialInputs.hlsli` and `MaterialInputs`, `materialSurfaceWrite.hlsli`, `MaterialInfo`/`OpenPBRMaterialInfo`/`MaterialEvalInfo` rows, `MaterialCompileFlags` and `PSO_*` material defines, templates (`ProgramTemplate`, `slabTemplates.hlsli`, `SlabProgramRegistry`), the SlabGraph lowering, `slabLighting.hlsli`'s `SlabSurface`. Compile-flag slots become program slots. SARP's `AssetBridge` compile-flag evaluation goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against path tracer; T4 (SARP SaveLab, main session) green with the performance gates; warm load compiles nothing. | Split into 14a-14f below (2026-12-11) |
 | 14a | Isolated deletions and counters | Delete `slabTemplates.hlsli` and its test batch, CLod's Reyes atlas debug telemetry (`CLOD_REYES_PATCH_RASTER_ATLAS_DEBUG_TELEMETRY`, which reads BR's `MaterialInfo`), the `BR_MATERIAL_PROGRAMS_SKIP_TRIPLANAR` and `_ALLOW_GAPS` switches. Settle the `extension_kind` and `additional_textures` gaps (0 rows). Count old-path pixels or hits per consumer: main bins, voxel, Reyes, forward, deep visibility, RT, PT. | Build and ctest; counters reported on the demo scenes and SaveLab. | Done 2026-12-11 (§5) |
-| 14b | No content row reaches the old path | The proxy takes rows with no description, failed rows and gap rows, geometry variants not yet live, non-static voxels, pending forward buckets, RT hits not yet live, and the PT base table. Reyes displaces only through programs. Deep-visibility transparency is ported to programs through `oit.fragment.v3` (§4). Material debug views are rebuilt from the encoded surface (§4). D12 is fixed first. Off baselines are stored, then `BR_MATERIAL_PROGRAMS=0` goes. | 14a's counters at 0 except terrain, on the demo scenes and SaveLab. | |
+| 14b | No content row reaches the old path | The proxy takes rows with no description, failed rows and gap rows, geometry variants not yet live, non-static voxels, pending forward buckets, RT hits not yet live, and the PT base table. Reyes displaces only through programs. Deep-visibility transparency is ported to programs through `oit.fragment.v3` (§4). Material debug views are rebuilt from the encoded surface (§4). D12 is fixed first. Off baselines are stored, then `BR_MATERIAL_PROGRAMS=0` goes. | 14a's counters at 0 except terrain, on the demo scenes and SaveLab. | In progress: path tracer load and deep visibility done 2026-12-11 (§5) |
 | 14c | Delete the fixed forward, RT and PT consumers and `SlabSurface` lighting | The fixed branches of `clodHostShade.hlsli` and `clodHostResolve.hlsli`, the RT all-features shade pipeline, `PathTraceGeneralClosestHit` and the general hit in `pathTracingHit.hlsli`, `FillFragmentInfoDirect`. The terrain reflection shade moves to `FormSurface`. `slabLighting.hlsli`'s `BuildSlab*Surface` and the `SlabSurface` lighting overloads. | T3 fixtures in forward, RT and PT against 14b; terrain reflections unchanged. | |
 | 14d | Delete `MaterialInputs` and the fixed writer | `materialInputs.hlsli`, `materialSurfaceWrite.hlsli`, `materialSurfaceTree.hlsli`, the `MaterialInputs` branches of the CLod resolve and voxel files, the object height atlas in `reyesPatchCommon.hlsli`. First: terrain's write takes its pieces from a module header, `utilities.hlsli` stops including the material evaluation. | Build, ctest, demo scenes and SaveLab images against 14c; terrain unchanged. | |
 | 14e | Rows and templates | `MaterialEvalInfo` (with `materialTextureResolve.hlsl` and its pass), `OpenPBRMaterialInfo` (the program pixel's coat and fuzz flags come from metadata), the slab row's template fields, `SlabProgramRegistry`, the SlabGraph lowering, the template bits in the compile flags. `MaterialInfo` shrinks to a host row (textures, raster flags, OMM identity; every evaluation field goes, §4); it cannot go, since the program host, CLod's raster and displacement hosts and SARP read it. SlabCore's `ProgramTemplate` goes here too (§4). | Build, ctest, images equal to 14d. | |
@@ -3258,6 +3258,57 @@ displaced panel through Reyes, AVBOIT and deep visibility. SaveLab: census pose,
 **Gate.** `build.cmd 16 all` with deploy, ctest 174 of 174 passed. Preprocess exit 0. Store after it on SaveLab: 0
 compiled.
 
+### Stage 14b, part 1: path tracer hit groups at load, deep visibility on programs, D14 (2026-12-11)
+
+**Path tracer program hit groups at load.** On SaveLab the path tracer waited 13-16 s after launch for its program hit
+groups, and readiness waited with it. Temporary timers showed where the time went. Each program's closest hit library
+came from the store in 10-20 ms. The time went into state objects. Every finished closest hit changed the selection, so
+the pass built a new state object for each one: about 0.6-1.5 s each in the driver, in a chain (9 on SaveLab), each
+compiling every closest hit again. Two changes:
+- `PathTracePrograms::Select` keeps the last settled selection while any closest hit still compiles, or the proxy alone
+  before there is one. A state object is built once per settled set. Rows whose program is not in the table shade
+  through their proxy row (`PathTraceProgramGroup`).
+- `PSOManager::BuildRayTracingPipeline` puts each further library's closest hit and hit group in a ray tracing
+  collection. Collections are created in parallel and cached by bytecode and pipeline configuration, so a state object
+  that adds a program links the cached ones. BasicRHI now gives collections the pipeline configuration (the device
+  refused them without it). An executable state object reads its group handles as its own groups, then each
+  collection's. If the group order does not allow that, or the device refuses a collection, the state object is built
+  as before.
+
+SaveLab census pose, path traced, time from the pipe opening to ready:
+
+| | First launch after the preprocess | Warm launch |
+|---|---|---|
+| Before | 13.3 s | 6.0 s |
+| After | 5.8 s | 2.5 s |
+
+The proxy table now comes about 1 s after the base table, and the full table 0.5-1 s after that. Until the proxy table
+exists, the path tracer still shades through the general hit: 0 to 20,000 hits in one launch's first second.
+
+**Deep visibility on programs** (§4 decision). The capture raster shades each fragment through the host's
+`clod.material.shade.v2`, as AVBOIT's shading raster does. The node stores the two oit.fragment.v3 values: the radiance
+premultiplied by coverage, and the throughput Q, each as three halves. `CLodDeepVisibilityNode` is now 32 bytes, with
+the flag `CLOD_DEEP_VISIBILITY_NODE_SHADED`. The resolve sorts the nodes and composites the stored values.
+- A program's forward bucket draws deep visibility with its own kernel: `CLodRasterBucketTraitShadingVariant` now
+  applies to deep visibility too. The program table requests the deep visibility pipeline for every host flag set beside
+  AVBOIT's, and the preprocess compiles them.
+- Reyes patches' nodes are not shaded at capture (their raster is compute). The resolve still shades them through the
+  fixed path, and they count as deep visibility in the old-path counters. No demo or SaveLab scene has them.
+- Before the port, deep visibility drew program glass grey: the resolve's fixed path read the material inputs of rows
+  that live on programs. Now the glass matches AVBOIT (1.1% mean difference over the glass, different frames).
+- Demo old-path counter for deep visibility (glass, masked card, spheres): 0. It was 240,000 fragments per frame.
+- SaveLab does not use CLod transparency (`clodTransparencyMode` stays Disabled), so it has no deep visibility work.
+
+**D14 fixed** (§7): every frame graph rebuild in deep visibility failed.
+
+**Gate.** `build.cmd 16 all` with deploy, ctest 174 of 174 passed, preprocess exit 0. SaveLab counters after the change:
+path traced, general hits 0 once the table is in; stochastic with RT reflections, terrain only (bin pixels about
+75,000 per frame, reflection terrain hits about 150,000 per frame).
+
+Not done yet in 14b: the proxy for rows with no description, failed rows and gap rows, geometry variants not yet live,
+non-static voxels and pending forward buckets; debug views from the encoded surface; the off baselines and removing
+`BR_MATERIAL_PROGRAMS=0`.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -3340,3 +3391,4 @@ Open for stage 2:
 | C8 | `OpenRenderGraphCopyQueueUploadTests` fails intermittently: `WaitTicket(ticket, Submitted)` (`CopyQueueUploadServiceTests.cpp`:119). | Open, not investigated | Seen 2026-12-11: once in a full ctest at -j8 and once in 4 runs alone. It passed in the earlier suites that day. Not touched by the materials stages. |
 | C9 | An after-graph readback capture (`ReadbackCaptureService::RequestReadbackCaptureAfterGraph`) asked for just before a graph rebuild can wait seconds for its answer, and then answers with old contents. | Open, not investigated | Seen once in four launches of the displaced panel (D12): the program table's three requests made at model-ready were answered together 4.5 s later, when the next request was. The likely cause is a submission on the client of a graph that the rebuild replaced. Callers that need prompt answers retry; the program table does after 16 commits. |
 | D13 | A displaced surface dices from its height's bootstrap mip for about 0.6 s after its program goes live, until the first footprint loads the window. | Fixed in 14a (2026-12-11) | Visible as a pop when displaced content appears. Fix: when a row with displacement binds and when it goes live, the program table reports the textures of its displacement slice's roles at the finest footprint (`BrMaterialProgramTable::ReportDisplacementTextures`). The roles come from the program's static slice metadata, so no texture is special-cased. The readback's footprints take over at the next ticks, and the window comes down after streaming's 5 s downgrade wait. Measured on the displaced panel: the height's mip 0 is resident 0.43 s before the row goes live, where it arrived 0.6 s after before. |
+| D14 | Every frame graph rebuild in deep visibility failed: "Publication snapshot shape disagrees with admission" for the head pointer texture in `DeepVisibilityResolvePass`. Mode changes and the first capture both rebuild, so deep visibility could not be switched or captured. | Fixed in 14b (2026-12-11) | It was there before 14b (checked with the port reverted). The pass rebound a recreated head pointer texture in place (`RebindsConcreteResources`), and the texture a graph build makes for itself had no admitted layout. The pass now declares it again, as the capture raster does. |

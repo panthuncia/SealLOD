@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
+#include <unordered_set>
 
 #include <spdlog/spdlog.h>
 
@@ -131,6 +132,9 @@ namespace br::render {
 		enum class State { Compiling, Ready, Failed };
 		std::mutex mutex;
 		std::unordered_map<uint64_t, State> libraries; // by LibraryKey
+		// The programs of the last selection made with no closest hit compiling, by main library key. While any compiles, a
+		// selection keeps to these (and the proxy), so the state object is built once per settled set, not once per closest hit.
+		std::unordered_map<uint64_t, std::unordered_set<uint32_t>> settled;
 		std::atomic<uint64_t> finished{ 0 };           // compiles that ended, either way
 	};
 
@@ -161,6 +165,7 @@ namespace br::render {
 			PathTraceProgramLibrary library;
 		};
 		std::vector<Ready> ready;
+		bool compiling = false;
 		{
 			std::scoped_lock lock(m_shared->mutex);
 			// A test switch: only the proxy gets a hit group, so every program row shades through it.
@@ -191,9 +196,22 @@ namespace br::render {
 							}
 							shared->finished.fetch_add(1, std::memory_order_acq_rel);
 						});
+					compiling = true;
 					continue;
 				}
+				if (found->second == Shared::State::Compiling) compiling = true;
 				if (found->second == Shared::State::Ready) ready.push_back({ program.index, program.proxy, std::move(library) });
+			}
+			// Each set of hit groups is its own state object, about 1 s in the driver with a dozen programs. Taking every closest
+			// hit as it finished built one per hit group in a chain (13-16 s on SaveLab, Materials_Cutover.md stage 14b). While
+			// any compiles, the selection is the last settled one, or the proxy alone before there is one: rows bound to a
+			// program not in the table shade through their proxy row (PathTraceProgramGroup).
+			auto& settled = m_shared->settled[mainKey];
+			if (compiling) {
+				std::erase_if(ready, [&](const Ready& program) { return !program.proxy && !settled.contains(program.index); });
+			} else {
+				settled.clear();
+				for (const Ready& program : ready) settled.insert(program.index);
 			}
 		}
 		std::ranges::sort(ready, {}, &Ready::index);

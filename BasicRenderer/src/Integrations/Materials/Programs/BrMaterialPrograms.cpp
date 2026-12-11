@@ -302,6 +302,8 @@ namespace br::render {
 			org::modules::ModulePipeline occupancy, capture;
 			// The shading pipeline for each host flag set (BrSwitchableHostPipelineFlagSets' order), all requested at acquisition.
 			std::array<org::modules::ModulePipeline, 8> shading;
+			// Deep visibility's capture for each set: it shades with the same kernel (stage 14b, DeepVisibilityOutput.hlsl).
+			std::array<org::modules::ModulePipeline, 8> deepVisibility;
 		};
 		struct Forward {
 			bool eligible = false;                // blended, no displacement, a slot in the raster flags
@@ -1482,10 +1484,14 @@ namespace br::render {
 					if (!forward.shading[set]) {
 						forward.shading[set] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITShading, forward.flags, false, false, sets[set]);
 					}
+					if (!forward.deepVisibility[set]) {
+						forward.deepVisibility[set] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::DeepVisibility, forward.flags, false, false, sets[set]);
+					}
 					if (sets[set] == shadingFlags) current = set;
 				}
 				uint32_t bucket = UINT32_MAX;
-				if (forward.occupancy.Ready() && forward.capture.Ready() && current < sets.size() && forward.shading[current].Ready()) {
+				if (forward.occupancy.Ready() && forward.capture.Ready() && current < sets.size() && forward.shading[current].Ready()
+					&& forward.deepVisibility[current].Ready()) {
 					const auto found = std::ranges::find(m_publishedBucketFlags, forward.flags);
 					if (found != m_publishedBucketFlags.end()) bucket = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
 				}
