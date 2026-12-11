@@ -157,7 +157,13 @@ namespace slab::mg::library {
 						coverage = Mul(BaseType::Float, coverage, Channel(baseTexel, tBaseColor.channels[3]));
 					}
 					coverage = Mul(BaseType::Float, coverage, Channel(Image("opacity_file", tOpacity), tOpacity.channels[0]));
-					surface = B::Out(fb.Weight(surface, coverage, "coverage"));
+					// Blend weighs the surface by its coverage. Mask does not: a pixel that passes the alpha test is opaque, so the
+					// surface keeps weight 1 and the coverage is its own output, which the alpha tests read.
+					if (a.alphaMode == AlphaMode::Blend) {
+						surface = B::Out(fb.Weight(surface, coverage, "coverage"));
+					} else {
+						unmarchedCoverage = coverage;
+					}
 					// Parallax is a surface-stage node: the coverage slice (alpha tests, shadows) reads the textures at the unmarched
 					// coordinate, as rasterisation does, so the coverage is its own output.
 					if (m_parallax) {
@@ -735,7 +741,8 @@ namespace slab::mg::library {
 		}
 		o.alphaMode = a.alphaMode;
 		if (a.alphaMode != AlphaMode::Opaque) {
-			o.alphaCutoff = b.Float(a.alphaCutoff);
+			o.alphaCutoff = a.alphaCutoffInput.empty() ? b.Float(a.alphaCutoff)
+				: B::Out(b.External(a.alphaCutoffInput, { BaseType::Float, Space::None }, Value::Float(a.alphaCutoff)));
 		}
 		o.twoSided = a.twoSided;
 		MaterialGraph graph = b.Build();

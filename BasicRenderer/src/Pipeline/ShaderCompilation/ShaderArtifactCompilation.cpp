@@ -118,16 +118,7 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 	result.failed = replay.failed;
 
 	// The switchable variants (the header). Global PSO flags: image-based lighting, clustered lighting, reflections, any set.
-	static constexpr std::array<UINT, 3> kFlagBits{ PSOFlags::PSO_IMAGE_BASED_LIGHTING, PSOFlags::PSO_CLUSTERED_LIGHTING,
-		PSOFlags::PSO_SCREENSPACE_REFLECTIONS };
-	std::vector<UINT> flagSets;
-	for (uint32_t mask = 0; mask < (1u << kFlagBits.size()); ++mask) {
-		UINT flags = 0;
-		for (size_t bit = 0; bit < kFlagBits.size(); ++bit) {
-			if (mask & (1u << bit)) flags |= kFlagBits[bit];
-		}
-		flagSets.push_back(flags);
-	}
+	const auto flagSets = br::render::BrSwitchableHostPipelineFlagSets();
 	struct Switchable {
 		std::wstring path, entry, target;
 		std::vector<std::pair<std::wstring, std::wstring>> defines;
@@ -336,20 +327,13 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		});
 
 	// Blended programs' forward AVBOIT pipelines (stage 6): occupancy, capture, and shading for each switchable host flag set
-	// (image-based lighting, clustered lighting, reflections), as CLod's AVBOIT passes request them for the bucket.
+	// (the same list as the switchable variants above), as the program table requests them for the bucket (stage 6b: all at
+	// the first commit).
 	if (!forwardFlags.empty()) {
 		InitializeShaderArtifactCompiler();
-		static constexpr std::array<UINT, 3> kFlagBits{ PSOFlags::PSO_IMAGE_BASED_LIGHTING, PSOFlags::PSO_CLUSTERED_LIGHTING,
-			PSOFlags::PSO_SCREENSPACE_REFLECTIONS };
 		std::vector<std::pair<CLodRasterOutputKind, uint32_t>> kinds{ { CLodRasterOutputKind::AVBOITOccupancy, 0u },
 			{ CLodRasterOutputKind::AVBOIT, 0u } };
-		for (uint32_t mask = 0; mask < (1u << kFlagBits.size()); ++mask) {
-			UINT flags = 0;
-			for (size_t bit = 0; bit < kFlagBits.size(); ++bit) {
-				if (mask & (1u << bit)) flags |= kFlagBits[bit];
-			}
-			kinds.emplace_back(CLodRasterOutputKind::AVBOITShading, flags);
-		}
+		for (const uint32_t flags : br::render::BrSwitchableHostPipelineFlagSets()) kinds.emplace_back(CLodRasterOutputKind::AVBOITShading, flags);
 		std::vector<std::pair<uint32_t, std::pair<CLodRasterOutputKind, uint32_t>>> work;
 		for (const auto& [rasterFlags, name] : forwardFlags) {
 			for (const auto& kind : kinds) work.emplace_back(rasterFlags, kind);

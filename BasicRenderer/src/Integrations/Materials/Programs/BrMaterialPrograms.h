@@ -197,6 +197,10 @@ namespace br::render {
 	// The host pipeline flags the frame's AVBOIT shading runs with (the CLod frame source sets them each frame): a forward bucket
 	// goes live once its shading pipeline for them is built. Thread-safe.
 	void SetBrMaterialForwardShadingFlags(uint32_t hostPipelineFlags);
+	// Every host pipeline flag set a frame can run with (image-based lighting, clustered lighting, reflections: the eight
+	// combinations), in a fixed order. The preprocess compiles each switchable variant for each (stage 5b), and a forward bucket
+	// requests its shading pipeline for each at its first commit (stage 6b), so a settings change never waits on a build.
+	std::span<const uint32_t> BrSwitchableHostPipelineFlagSets();
 	// The preprocess (stage 6): a forward slot for a blended program, from its bin defines (WriteContentProgramSource's), so the
 	// AVBOIT pipelines of the slot's bucket compile ahead of a runtime (their keys hold the program, not the slot). The slots are
 	// this process's own; a process with a program table does not call it. Thread-safe.

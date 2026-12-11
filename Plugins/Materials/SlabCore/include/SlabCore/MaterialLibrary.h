@@ -72,8 +72,9 @@ namespace slab::mg::library {
 	inline constexpr const char* kOpenPBRSurfaceNode = "br_openpbr_surface";
 	// Bumped with any change to the function's body: it enters FamilySpec and the inlined-function list (CompileResult::functions).
 	// 2: OP5 stage 4b (the height slot, parallax). 3: OP5 stage 4c (the displacement output). 4: OP5 stage 4d (object triplanar).
-	// 5: OP5 stage 4e (a registered closure kind as the base).
-	inline constexpr uint32_t kOpenPBRSurfaceVersion = 5;
+	// 5: OP5 stage 4e (a registered closure kind as the base). 6: Mask does not weigh the surface by its coverage (the coverage
+	// is its own output; Materials_Cutover.md §7 C3).
+	inline constexpr uint32_t kOpenPBRSurfaceVersion = 6;
 
 	// br_parallax_uv (Materials_Cutover.md stage 4b, decision C9): parallax occlusion mapping as a custom node, HLSL in the
 	// materials module (MaterialsShaders/include/materialParallax.hlsli BrParallaxUv), ParallaxUvTwin its CPU twin. Inputs, in
@@ -194,6 +195,9 @@ namespace slab::mg::library {
 		bool coverageFromBaseAlpha = false; // the base colour texture's alpha (channels[3]) multiplies the coverage
 		TextureSlot opacityTexture;         // channels[0] multiplies the coverage
 		double alphaCutoff = 0.5;
+		// A host-named value for the cutoff (a br_external declaration, default alphaCutoff), e.g. "instance.alpha_cutoff" for
+		// one per instance; empty: the constant alphaCutoff.
+		std::string alphaCutoffInput;
 		bool twoSided = false;
 
 		UvTransform uvTransform;

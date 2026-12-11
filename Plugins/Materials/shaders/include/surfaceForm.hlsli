@@ -41,12 +41,19 @@ struct MaterialsForm
     uint closureCount;
     uint nodeCount;
     int root; // MATERIALS_FORM_NONE: no closures
+    // The surface's transmission at normal incidence (SlabCompose.h CoverageStatistics): coverage C and occupied transmittance
+    // U = C T. Closure weights carry C only for a blended program; a masked surface that passed its alpha test has C = 1
+    // (Materials_Cutover.md §7 C3). MaterialsThroughput gives Q = (1 - C) + U, what forward transparency passes on.
     float coverage;  // C, BaseColorOpacity.a (deferred pixels are opaque: 1)
-    float3 occupied; // U = C T, the occupied transmittance at normal incidence (forward transparency; storage keeps none)
+    float3 occupied; // U = C T (forward transparency; storage keeps none)
     float occlusion;
     float3 emission; // the folded root emission (N8): set by MaterialsFormFoldEmission, what storage writes
     bool overlay;    // composed at run time (header bit 14)
 };
+
+// Q = (1 - C) + U per channel: the share of light that passes the surface straight through (SlabCompose.h Throughput).
+float3 MaterialsThroughput(float coverage, float3 occupied) { return saturate((1.0f - saturate(coverage)).xxx + occupied); }
+float3 MaterialsFormThroughput(MaterialsForm f) { return MaterialsThroughput(f.coverage, f.occupied); }
 
 MaterialsForm MaterialsFormEmpty()
 {
@@ -324,11 +331,14 @@ struct MaterialsTree
     MaterialsClosure closures[MATERIALS_TREE_CLOSURES];
     uint4 glintWords[MATERIALS_TREE_CLOSURES];
     float glintStrength[MATERIALS_TREE_CLOSURES];
-    float coverage;
+    float coverage;  // C (MaterialsForm)
+    float3 occupied; // U = C T (MaterialsForm)
     float occlusion;
     float3 emission;
     bool overlay;
 };
+
+float3 MaterialsTreeThroughput(MaterialsTree t) { return MaterialsThroughput(t.coverage, t.occupied); }
 
 // The slot of range [lo, hi] (lo <= hi < MATERIALS_TREE_CLOSURES): closure lo when lo == hi. A constant for constant arguments.
 uint MaterialsTreeSlot(uint lo, uint hi)
@@ -519,6 +529,7 @@ MaterialsTree MaterialsTreeFromForm(MaterialsForm f)
 {
     MaterialsTree t = MaterialsTreeEmpty();
     t.coverage = f.coverage;
+    t.occupied = f.occupied;
     t.occlusion = f.occlusion;
     t.emission = f.emission;
     t.overlay = f.overlay;
@@ -627,6 +638,7 @@ MaterialsForm MaterialsFormFromTree(MaterialsTree t)
 {
     MaterialsForm f = MaterialsFormEmpty();
     f.coverage = t.coverage;
+    f.occupied = t.occupied;
     f.occlusion = t.occlusion;
     f.emission = t.emission;
     f.overlay = t.overlay;

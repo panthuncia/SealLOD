@@ -92,8 +92,23 @@ MaterialsForm MaterialsComposeOverlay(MaterialsForm program, MaterialsForm sourc
     result.weight[c] = 1.0f;
     result.alive[c] = true;
     result.overlay = true;
-    result.coverage = 1.0f;
     const float w = saturate(weight);
+    // Transmission (C, U) by slabCompose.hlsli's rules: Mix lerps both; a Layer of top t (the source, weighted w) over bottom b
+    // has C = Ct + Cb (1 - Ct) and U = Ut (1 - Cb) + Ub (1 - Ct) + Ut Ub.
+    if (op == MATERIALS_OVERLAY_MIX_OVER)
+    {
+        result.coverage = lerp(program.coverage, source.coverage, w);
+        result.occupied = lerp(program.occupied, source.occupied, w);
+    }
+    else
+    {
+        const float ct = source.coverage * w;
+        const float3 ut = source.occupied * w;
+        const float cb = program.coverage;
+        const float3 ub = program.occupied;
+        result.coverage = ct + cb * (1.0f - ct);
+        result.occupied = ut * (1.0f - cb) + ub * (1.0f - ct) + ut * ub;
+    }
     if (op == MATERIALS_OVERLAY_MIX_OVER)
     {
         result.occlusion = program.occlusion * (1.0f - w) + source.occlusion * w;

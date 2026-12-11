@@ -80,12 +80,14 @@ Gates use the plan's tiers (§10). "Image check" means the material baseline sce
 | 5c | Proxy program | The always-compiled constant-slab proxy replaces "old variant bin until ready". | Cold start: no frame waits on a compile; proxies visible, then replaced. | Done 2026-12-10 (§5). One built-in program, a constant OpenPBR surface from 7 instance values per material; compiled by the preprocess in its 3 variants. SaveLab: 3,815 rows on the proxy until their programs go live, 0 compiles, proxies visible then replaced. |
 | 5d | Coalescing | Coalescing by family (maximal program, 8,192-pixel threshold, layouts nesting); fused triplanar branches across slots (P2). | Coalesced against uncoalesced images equal where neutral inputs are exact identities; bin count before and after on SaveLab-like content; P1 explained or removed. | Done 2026-12-10 (§5). Bistro: coalesced and uncoalesced surfaces equal within launch noise; 6 bins with pixels to 5 at a 20,000-pixel threshold, none at 8,192. SaveLab: 15 programs in 12 families, no member with pixels has a family mate, so no bin goes away. P1: empty steps 0.05 ms, the rest is the programs' per-pixel cost (open, OP6). P2: equal branches fused, 108 to 36 branches for 7 slots. |
 | 6 | Forward / AVBOIT | Blended programs' kernels in forward raster pipelines (C6), register output, lit by `FormSurface` lighting; AVBOIT transmittance from the root's U. | T3 transparent fixtures in forward against deferred of the same surface; AVBOIT scenes image check; forward pass timing. | Done 2026-12-10 (§5). Program forward against fixed forward: 0.1% mean; shade pass 0.63 ms against 0.26 ms. |
+| 6b | OIT contract | The OIT fragment contract takes per-channel throughput Q and premultiplied radiance; the module derives opacity. Transmission (C, U) is first-class in the library and kept through composition. Mask surfaces that pass their test have C = 1 (§7 C3). Grass passes its real alpha cutoff per instance. The preprocess compiles every reachable forward shading flag set. | Stage 6 fixtures program against fixed (both spheres, sheets); an overlaid blended surface stays transparent (GPU test); SaveLab grass against the fixed grass path; MaterialBaselines' masked card in deferred; AVBOIT pass timing. | Done 2026-12-10 (§5). Program forward against fixed forward: 0.0004% mean, sheets bit-identical; an overlaid blended surface keeps C and U; SaveLab grass within noise; shade 0.375 ms against 0.164 ms. |
+| 6c | Forward buckets by geometry and program | Key forward buckets by (geometry flags, program), with the skinned bit from the shared constant. Reyes patch support in the fetch variant. Collapse the three surface paths to the fetch path and delete the interpolant forward path. | Skinned, Reyes and voxel blended content on program buckets; forward images against stage 6b; forward pass timing. | Before stage 14 |
 | 7 | Ray-traced reflections | Hit records go through classification into program bins (ray-cone gradients), store layout 7 in a hit-surface buffer, and are lit by `FormSurface`. | Reflections of the fixture spheres against the old shade within tolerance; reflection pass timings. | Done 2026-12-10 (§5). Program against fixed reflection term: mirror sphere 2.2% mean, 0.39% median per pixel. Shade 3.08 ms against 3.38 ms; the hit chain adds evaluation (0.25 ms) and classification. |
 | 8 | Path tracer sampling | Normal-form BSDF evaluation and sampling (C7) in the path tracer, fed from the existing all-features hit converted to a form. | Furnace and reciprocity tests on WARP; path tracer against raster on the fixtures (T3); PT accumulation over two runs. | Done 2026-12-10 (§5). Sampled against quadrature within 0.40 of the bound; pdf integral 0.999 to 1.003; PT against the old PT within 4e-5 of the mean; PathTracePass 10.74 ms against 11.13 ms. |
 | 9 | Path tracer programs | Hit group per program, `HitObject::SetShaderTableIndex` after the cluster's program lookup, `MaybeReorderThread` on the program, proxy hit group; state object rebuilt in the background when programs change (findings item 16). | `SetShaderTableIndex` on hardware; all fixtures in PT against raster; PT frame time against stage 8. | Done 2026-12-10 (§5). Program hit groups shade every program pixel on hardware; PT against the stage 8 PT within 1e-5 of the mean; PathTracePass 6.23 ms against 10.74 ms. |
 | 10 | Coverage and variant keys from programs | Inline ray alpha tests and raster alpha tests read a per-material coverage row derived from the program (classes 0 and 1; others take the class 1 projection until OP6, counted). Raster and geometry variant keys (UV sets, vertex colour, alpha test, two-sided) from program metadata. Streaming requests from spans. | Shadows, stochastic visibility and RT visibility on alpha-tested content unchanged (image check); no consumer reads `MaterialInfo` for coverage. | Done 2026-12-10 (§5). Alpha tests and CLod raster flags read a coverage row per slot; programs write it (classes 0 and 1 exact, others projected and counted). UV set and vertex colour keys counted, not applied. No span requests: 3e covers streaming. Fixtures within noise in deferred VSM, stochastic and PT. |
 | 11 | Contributors | Grass registers a program and calls the kernel with its own fetch (plan §5.3). | Grass images within tolerance; grass pass timing. | Done 2026-12-10 (§5). Grass resolve through the program with its own host; surface targets bit-identical, lit grass within 0.01% of the mean; resolve 0.13 ms either way. |
-| 12 | Hair contributor | Hair's surface write through the kernel. | Hair scene within tolerance. Needs the hair session's files (see §4). | |
+| 12 | Hair contributor | Hair's surface write through the kernel. | Hair scene within tolerance. Needs the hair session's files (see §4). | Done 2026-12-10 (§5). Hair's resolve writes through a program with its own host; the groom's values are inputs, one program for every groom. Surfaces identical where runs show the same strand; resolve 0.33 ms either way. |
 | 13 | Terrain off `MaterialInputs` | C5: a terrain-private surface struct written through the encoder; no `MaterialInputs`. | Terrain region on/off images equal to stage 12; region pass timing. | |
 | 14 | Delete the old path | Delete `materialInputs.hlsli` and `MaterialInputs`, `materialSurfaceWrite.hlsli`, `MaterialInfo`/`OpenPBRMaterialInfo`/`MaterialEvalInfo` rows, `MaterialCompileFlags` and `PSO_*` material defines, templates (`ProgramTemplate`, `slabTemplates.hlsli`, `SlabProgramRegistry`), the SlabGraph lowering, `slabLighting.hlsli`'s `SlabSurface`. Compile-flag slots become program slots. SARP's `AssetBridge` compile-flag evaluation goes in the same commit. | The OP5 gate: T3 all fixtures in all consumers; raster against path tracer; T4 (SARP SaveLab, main session) green with the performance gates; warm load compiles nothing. | |
 
@@ -2906,6 +2908,123 @@ header and its smoke unit are not yet tracked; it passes once they are committed
 **Notes.**
 - The first preprocess after the build failed with D8. The rerun passed.
 
+### Stage 12: hair contributor (done 2026-12-10)
+
+Hair's surface path writes its pixel through a material program's kernel. The sample's values are the program's inputs, so
+one program serves every groom.
+
+**Registration.** `RegisterBrHairShaderInterfaces` (`BrHairShaderInterfaces.cpp`) registers one surface with
+`RegisterContributorProgram` and puts its defines on `hair.surface.write`. Only the resolve declares that interface, so only
+the resolve gets them. The interface also lists the four slab tables. Key `6361574f0da836e7`.
+- The surface: base colour 1 times vertex colour, roughness 1 times role `br.hair.surface` channel 0, occlusion from the same
+  role's channel 1, emission 1 times role `br.hair.emission`, F0 0.04, opaque, one-sided.
+- `BR_HAIR_MATERIAL_PROGRAM=0` in the environment turns it off. The resolve then writes the sample's values as before.
+
+**The host.** `shaders/host/hair/hairProgramHost.hlsli`, named by `MATERIALS_PROGRAM_HOST_FILE`.
+- COLOR0 is the groom's base colour. The surface role returns (roughness, occlusion, 0, 1); the emission role returns the
+  emission.
+- Nworld is the resolve's shading normal. Tworld is the strand direction made orthogonal to it; Bworld completes the frame.
+  Pworld and Vworld come from the hit and the camera. UV 0 is the origin; the roles ignore it.
+- Constants come from the block in a static array. No dynamic rows, no footprint feedback, no glints.
+
+**Hair module.** `HairSurfaceSample` (`interfaces/hairSurfaceWrite.hlsli`) gains `position` and `tangent`, and the resolve fills
+them. The fallback host ignores them. The probe pass includes the same file without the defines and keeps the old write.
+
+**Not carried.** The program's F0 is the constant 0.04, as the resolve's placeholder. `HairSurfaceSample.specularColor` and
+`opacity` are not read on the program path (the resolve sets 0.04 and 1).
+
+**Gate (demo, scratch scenario: two static procedural grooms on two spheres, one with its own colour and roughness; raster
+deferred, sun, deterministic mode).** About 294,000 hair pixels. Hair pixels do not repeat between launches: two program runs
+differ per pixel as much as program against fixed. So the surfaces are compared where both runs show the same strand at the
+same depth (about 80,000 pixels).
+
+| Program against fixed | Value | Program against program |
+|---|---|---|
+| base-color-opacity, specular-ao, emissive | identical | identical |
+| normal-roughness | 3 pixels (0.004%) differ in the normal, roughness identical | identical |
+| lit hair, mean ratio (all hair pixels) | 0.99865 | 0.99785 |
+| whole frame, mean ratio | 1.00128 | 1.00100 |
+
+**Timing (statistical profiler, `Hair::Resolve`).** Program 0.331 and 0.337 ms; fixed 0.330 ms. The first launch compiled the
+two changed hair pipelines; later launches compiled nothing. The demo compiles hair's shaders at run time, as before this stage.
+
+**ctest** (`-E "[Hh]air|Vulkan" --timeout 120 -j8`): 173 of 174 pass. `OpenRenderGraphCopyQueueUploadTests` failed once under
+`-j8` and passed alone. The hair tests (`-R "[Hh]air" -E Vulkan`, 25) pass on their own.
+
+**Hair traps.** The gate ran with VSM shadows on, hair among the two shadow casters, and no binding errors (the shadow scope
+trap). It does not use the debug overlay (its open crash). The change touches neither the shadow passes nor the overlay.
+
+### Stage 6b: OIT contract (done 2026-12-10)
+
+Fixes audit findings 1, 2, 3 and 9 and the Mask defect (§7 C3, C4, C5).
+
+**OIT contract.** A transparent fragment is two values (`oitFragment.hlsli` header):
+- `through`: the per-channel throughput Q, the share of the light behind the fragment that passes straight through.
+- `premultipliedRadiance`: the light the fragment sends, already weighted by its coverage.
+
+`OitCaptureExtinction(lowPixel, depth, through, share)` and `OitShadeOutputs(through, premultipliedRadiance, transmittance, ...)`
+take them. The module derives the optical depth (-ln Q per channel, `OitOpticalDepth`) and the weights. One fragment alone
+composites to its premultiplied radiance plus Q times the background. The divide by opacity, the exp-mean opacity and the two
+clamps (1e-3 and 1e-4) are gone. The deep visibility resolve keeps a per-channel throughput front to back.
+- The fixed path passes Q = (1 - a) and a L.
+- The program path passes Q = (1 - C) + U and the lighting of a form whose closures carry C.
+
+**Transmission in the library.** `MaterialsTree` carries `occupied` (U) beside `coverage` (C). `MaterialsThroughput` gives Q.
+`MaterialsComposeOverlay` keeps C and U by slabCompose's rules (§7 C4). Closure weights carry C only in Blend.
+
+**Mask.** A masked surface keeps its coverage as its own output, which the alpha test reads. The surface itself has C = 1
+(§7 C3). `kOpenPBRSurfaceVersion` 6, so every content program has a new key.
+
+**Grass.** The library takes the alpha cutoff from an input (`alphaCutoffInput`). Grass names
+`instance.sarp_grass_alpha_cutoff`, and its host returns the material's cutoff for that per-instance slot.
+`RegisterContributorProgram` now reports the program's per-instance slots (`instanceSlots`). The 1/1024 coverage floor is
+gone; the roles return raw alpha.
+
+**Preprocess.** `BrSwitchableHostPipelineFlagSets` lists the 8 IBL, clustered and SSR combinations. The preprocess compiles
+the switchable deferred variants and the forward shading pipelines from it. Each forward bucket requests all 8 at its first
+commit (§7 C5).
+
+**Gates.**
+
+| Check | Result |
+|---|---|
+| Stage 6 pair scene, alpha 1 sphere, program against fixed | 0.0004% mean (stage 6: 0.115%), worst pixel 2.5% |
+| Same, alpha 0.5 sphere | 0.0003% mean (stage 6: 0.069%), worst pixel 0.6% |
+| Sheets scene (AVBOIT, overlapping), program against fixed | bit-identical (stage 6: 0.101%) |
+| Overlaid blended surface (`MaterialsSurfaceGpuTests.compose`, 8 cases, Mix and Layer) | C and U match the formulas within 1e-5; no case opaque |
+| MaterialBaselines, deferred VSM, worst 64-pixel tile | program against fixed 0.28%; program against program 0.36%; before 6b against fixed 0.35% |
+| SaveLab grass (terrain pose, stochastic, frame 1500), program against fixed grass | lit grass ratio of means 1.00022, 1.70% of pixels over 5% |
+| Same, program against program (noise) | 1.00025, 1.28% |
+
+- The stage 6 differences were the opacity encoding. Both paths now share it, so only the lighting can differ, and for these
+  constant surfaces it matches.
+- The masked card's texture alpha is 0 or 1, so the C3 change does not show on it. Grass has partial alpha. On the program
+  path its base-color-opacity alpha is now 1 (C = 1); the fixed grass path writes the texel alpha. Lit grass is equal within noise.
+- SaveLab grass needs `SARP_DISABLE_GRASS=0`: the scene benchmark script turns grass off by default.
+
+**Timing (statistical profiler, sheets scene, ms).**
+
+| Pass | Program | Fixed |
+|---|---|---|
+| Occupancy | 0.0215 | 0.0179 |
+| Capture | 0.0156 | 0.0130 |
+| Shade | 0.375 | 0.164 |
+
+Both paths are faster than in stage 6 (0.627 and 0.262 ms shade). That is mostly session state: the fixed path changed only
+in its opacity math. The program shade still costs about 2.3 times the fixed one (§7 A4).
+
+**Preprocess.** Two SaveLab preprocesses after the change exited 0 (no D8).
+
+**ctest** (`-E "[Hh]air|Vulkan" --timeout 120 -j16`): 173 of 174 pass. `BasicTelemetryTests` crashed (0xc0000409) under `-j16`
+and passed alone. Before that run, `MaterialsSurfaceGpuTests` record, fit, compose and emission hung the device: their
+DXIL cache entry (`%TEMP%\br_gpu_tests_dxil`) held a binary that did not match the test's form layout. With
+`BR_GPU_TESTS_DXIL_CACHE=off` they passed, and they still pass with the rebuilt entry. Which write made the bad entry was not
+found. Its key is the arguments only (with content hashes of the sources), and parallel test processes write the same entry.
+
+**Left for 6c and later.** §3 row 6c: forward buckets keyed by (geometry flags, program), with the skinned bit from the
+shared constant; Reyes patches in the fetch variant; the three surface paths collapsed to the fetch path, and the interpolant
+forward path deleted. Unscheduled: §7 A2-A5.
+
 ## 6. Stage 1 detail
 
 Decisions taken in stage 1:
@@ -2967,7 +3086,14 @@ Open for stage 2:
 | P3 | A lone program compile takes about 6.3 s at runtime (stage 4f), and the host kernel dominates it, not the program (programs are 165-955 lines). It bounds cold binds and preprocess time. | Partly done in stage 5b (§5) | Embedded debug info was a third of each host kernel compile (DXC alone: 3.57-3.73 s with it, 2.37-2.40 s without). Program bins now compile without it (`BR_SHADER_OMIT_DEBUG_INFO`; `BR_PROGRAM_SHADER_DEBUG_INFO=1` keeps it). Validation costs nothing measurable. Not done: shared precompiled host parts (needs DXIL libraries and linking) and a smaller include set. |
 | D7 | Two-sided foliage: programs and the fixed path write opposite normals on back faces. SaveLab census pose (stage 5a): 21,012 pixels (1.6%) with median normal dot -0.999; pine and driftwood branches, a merged cliff part. Roughness, specular-AO and emissive are equal. It is most of the lit difference outside triplanar (1.07% against 0.15% noise). | Fixed in stage 5b (§5) | The fixed path was right: a two-sided back face shades with the normal facing the viewer. The program resolve now flips it too (`materials_program_pixel.hlsli`). Opposite normals outside triplanar: 21,012 pixels to 397. The two rock tables were triplanar: the pick report named palette slot 0, not the slot the pixel used (it now prints `resolved material:`). |
 | A1 | General asynchronous pipeline replacement. Today a variant switch either rebuilds the graph (settings, stage 5b) or has its own code. | Future, not scheduled | One mechanism: a variant key per consumer, the old pipeline serves while the new one builds, switching grouped so one frame never mixes old and new. First users: 4c2's `CLodDisplacementVariants` switching, ray-tracing state objects (`MakeRayTracingPipeline`, synchronous), work graphs, and `PipelineState::Bound()` waits for undeclared pipelines. |
+| A2 | A forward bucket service separate from the program table. Today the program table acquires, publishes and retires forward buckets. | Future, not scheduled | Noted in stage 6b. |
+| A3 | A coverage-only kernel for AVBOIT occupancy and capture. Today all three passes run the full kernel. | Future, not scheduled | Noted in stage 6b. Occupancy and capture need only C and U. |
+| A4 | Profile the program shade pass: it costs about 2.4 times the fixed path (stage 6). | Future, not scheduled | Noted in stage 6b. Stage 6 put the cost in the fetch and kernel, not the lighting. |
+| A5 | Bucket forward programs by program shape, so programs of one shape share a pipeline. | Future, not scheduled | Noted in stage 6b. |
 | M1 | The normal-form material model is not reciprocal: swapping the light and view directions changes the result. Measured in stage 8 (`MaterialsSurfaceGpuTests.sampling`, CPU model): 0.36 relative difference with fuzz, 0.046 without. The GPU matches the CPU model (0.0006), so the model itself is the cause. | Future, owner wants it fixed; not scheduled | Path tracer estimates are biased where the asymmetry is large (fuzz layers first). Find which terms break symmetry (fuzz layering and albedo-scaled transmission are the first suspects), then make the reciprocity check a gate with a limit instead of a report. |
 | C1 | A normal run logs thousands of "DXN GetCompletedValue called with a stale timeline handle" errors (seen in stage DT). Not chased. | Later cleanup | The flood hides real errors in the log. Find the caller that keeps a retired timeline handle. |
 | C2 | `SlabComposeGpuTests` fails on the hardware GPU without the debug layer: device removed (0x887a0005) at a fence or buffer wait, every run since stage 10's ctest. It passes on WARP and with the debug layer. | Open; not stage 10 | Checked after stage 10: the test compiles `tests/data/slab_compose_test.hlsl`, which includes only `slabTemplates.hlsli`, `slabTemplateIds.hlsli`, `slabCompose.hlsli`, `slabTables.hlsli` and `slab_gpu_test_count.hlsli`. None includes `structs.hlsli` or another stage 10 file, and none of the test's sources changed since stage 8 (SlabCore only gained `MaterialCoverage.cpp`, which the test does not call). So the stage 9 binary is the same program; it was not rebuilt. Two more hardware runs failed in 0.4 s after the tables step, one with `BR_GPU_TESTS_GUARD=1` (not an input overrun). `SlabGpuTests`, `SlabSurfaceGpuTests` and `SlabKindGenericGpuTests` pass on the same device. `SlabGpuTests` also runs batches on several threads, so concurrency alone does not explain it. It passed in the stage 11 ctest, so it is intermittent. Next: serialize the hardware dispatches once to see whether it passes, then DRED for the faulting batch. |
+| C3 | Masked surfaces lost light by their alpha. The library weighted the surface by its coverage for Mask as for Blend, so a pixel that passed the alpha test was dimmed by alpha (grass by its texel alpha; a floor of 1/1024 hid the zero case). | Fixed in stage 6b (§5) | Mask now keeps coverage as its own output, which the alpha test reads, and the surface has C = 1. Only Blend weights closures by C. `kOpenPBRSurfaceVersion` 6. Grass's resolve reads its real cutoff per instance; the floor is gone. |
+| C4 | Composition made an overlaid blended surface opaque: `MaterialsComposeOverlay` set coverage to 1 and dropped `occupied` (audit finding 3). | Fixed in stage 6b (§5) | Composition now carries C and U by slabCompose's rules: Mix lerps both; Layer takes C = Ct + Cb (1 - Ct) and U = Ut (1 - Cb) + Ub (1 - Ct) + Ut Ub. `MaterialsSurfaceGpuTests.compose` checks 8 cases. |
+| C5 | Forward shading pipelines compiled at first use: a host flag change (IBL, clustered, SSR) requested a new shading pipeline, and the bucket fell back to the fixed path until it was built (audit finding 9). | Fixed in stage 6b (§5) | Each forward bucket requests all 8 shading flag sets at its first commit, from `BrSwitchableHostPipelineFlagSets`. The preprocess compiles the same list. |
 | D8 | One preprocess run (after the stage 9 build) failed with "mesh preprocessing artifact failed: bad function call", before the program step. The rerun passed. Not seen in the stage 10 preprocess. Seen again in stage 11: the first preprocess after a shader-changing build, at the mesh artifact wait just after the grass shaders. The rerun passed. Both times it was the first preprocess after a build. | Open, not investigated | "bad function call" is `std::bad_function_call`: an empty `std::function` invoked in the mesh artifact step. Find which callback can be unset there, likely on a path that depends on timing. |

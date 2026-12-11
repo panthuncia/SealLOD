@@ -30,6 +30,7 @@
 #include <SlabCore/MaterialProviders.h>
 
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
+#include "BasicRenderer/Pipeline/PSOFlags.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
@@ -298,8 +299,9 @@ namespace br::render {
 			uint32_t flags = 0;    // WithForwardProgram(two-sided?, index + 1)
 			bool acquired = false;
 			uint32_t bucket = UINT32_MAX; // its index in the published buckets once live
-			org::modules::ModulePipeline occupancy, capture, shading;
-			uint32_t shadingFlags = UINT32_MAX; // the host flags `shading` was requested for
+			org::modules::ModulePipeline occupancy, capture;
+			// The shading pipeline for each host flag set (BrSwitchableHostPipelineFlagSets' order), all requested at the first commit.
+			std::array<org::modules::ModulePipeline, 8> shading;
 		} forward;
 		// Ray-traced reflections (stage 7): the ray hit variant, requested at the first commit; live once built.
 		org::modules::ModulePipeline rayHit;
@@ -417,6 +419,21 @@ namespace br::render {
 
 	void SetBrMaterialForwardShadingFlags(uint32_t hostPipelineFlags) { g_forwardShadingFlags.store(hostPipelineFlags, std::memory_order_release); }
 
+	std::span<const uint32_t> BrSwitchableHostPipelineFlagSets() {
+		static const std::array<uint32_t, 8> sets = [] {
+			static constexpr std::array<uint32_t, 3> kBits{ PSOFlags::PSO_IMAGE_BASED_LIGHTING, PSOFlags::PSO_CLUSTERED_LIGHTING,
+				PSOFlags::PSO_SCREENSPACE_REFLECTIONS };
+			std::array<uint32_t, 8> out{};
+			for (uint32_t mask = 0; mask < out.size(); ++mask) {
+				for (size_t bit = 0; bit < kBits.size(); ++bit) {
+					if (mask & (1u << bit)) out[mask] |= kBits[bit];
+				}
+			}
+			return out;
+		}();
+		return sets;
+	}
+
 	size_t RestoreArchivedMaterialProgramSources() {
 		const std::filesystem::path from = ArchivedSources().Directory();
 		const std::filesystem::path to = Sources().Directory();
@@ -522,6 +539,9 @@ namespace br::render {
 		result.block.assign((block.size() + 15u) / 16u * 4u, 0u);
 		if (!block.empty()) std::memcpy(result.block.data(), block.data(), block.size());
 		for (const auto& binding : compiled.instance.bindings) result.roles.push_back(binding.file);
+		for (const auto& slot : compiled.program->Constants(slab::mg::ConstantClass::PerInstance).slots) {
+			result.instanceSlots.push_back({ slot.name, slot.offset });
+		}
 		result.ok = true;
 		return result;
 	}
@@ -1327,12 +1347,18 @@ namespace br::render {
 			}
 			if (!forward.occupancy) forward.occupancy = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITOccupancy, forward.flags, false, false);
 			if (!forward.capture) forward.capture = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOIT, forward.flags, false, false);
-			if (!forward.shading || forward.shadingFlags != shadingFlags) {
-				forward.shading = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITShading, forward.flags, false, false, shadingFlags);
-				forward.shadingFlags = shadingFlags;
+			// Every flag set's shading pipeline at once (the preprocess compiled them all), so a settings change finds its pipeline
+			// built and the bucket stays on the program.
+			const auto sets = BrSwitchableHostPipelineFlagSets();
+			size_t current = sets.size();
+			for (size_t set = 0; set < sets.size(); ++set) {
+				if (!forward.shading[set]) {
+					forward.shading[set] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITShading, forward.flags, false, false, sets[set]);
+				}
+				if (sets[set] == shadingFlags) current = set;
 			}
 			uint32_t bucket = UINT32_MAX;
-			if (forward.occupancy.Ready() && forward.capture.Ready() && forward.shading.Ready()) {
+			if (forward.occupancy.Ready() && forward.capture.Ready() && current < sets.size() && forward.shading[current].Ready()) {
 				const auto found = std::ranges::find(m_publishedBucketFlags, forward.flags);
 				if (found != m_publishedBucketFlags.end()) bucket = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
 			}

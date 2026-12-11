@@ -2,11 +2,11 @@
 // importer-shaped corpus and of a seeded random sweep converts, compiles, evaluates as its source (CheckEquivalence) and
 // generates HLSL; its f64 reference agrees with the old lowering's normal form (LowerMaterialDescription, FlattenSurface)
 // closure by closure: parameters, area weights (coverage included), media crossings and splits. The differences the cutover
-// takes on purpose are checked against their own formulas: occlusion strength (glTF's mix), and the base colour alpha the
-// coverage reads (the texel's alpha, where the old lowering read the slot's first channel). Normals are not in the normal
-// form; MaterialLibraryTests checks their decode. Parallax descriptions (stage 4b) convert to a height slot: with no view
-// direction in the sample the march leaves the coordinate alone, so they agree with the old lowering too; MaterialLibraryTests
-// checks the march. Registered kinds (stage 4e) use the example module's EXTERNAL_DIFFUSE: the kind and its record must equal
+// takes on purpose are checked against their own formulas: occlusion strength (glTF's mix), Mask weights without the coverage
+// (§7 C3), and the base colour alpha the coverage reads (the texel's alpha, where the old lowering read the slot's first
+// channel). Normals are not in the normal form; MaterialLibraryTests checks their decode. Parallax descriptions (stage 4b)
+// convert to a height slot: with no view direction in the sample the march leaves the coordinate alone, so they agree with
+// the old lowering too; MaterialLibraryTests checks the march. Registered kinds (stage 4e) use the example module's EXTERNAL_DIFFUSE: the kind and its record must equal
 // the lowering's. Textures are bound by source path only, so no GPU or asset is needed.
 
 #include <algorithm>
@@ -185,13 +185,16 @@ namespace {
 
 		Require(now.form.closures.size() == old.closures.size(), label + ": " + std::to_string(now.form.closures.size()) + " closures, old " +
 			std::to_string(old.closures.size()));
+		// Mask does not weigh the surface by its coverage (Materials_Cutover.md §7 C3); the old lowering did, so its weights are
+		// the new ones times the coverage.
+		const double maskCoverage = now.alphaMode == slab::mg::AlphaMode::Mask ? now.coverage : 1.0;
 		for (size_t i = 0; i < old.closures.size(); ++i) {
 			const slab::NormalFormClosure& a = now.form.closures[i];
 			const slab::NormalFormClosure& b = old.closures[i];
 			const std::string c = label + ": closure " + std::to_string(i) + " ";
 			Require(a.parameters.kind == b.parameters.kind, c + "kind");
 			Require(a.parameters.kindRecord == b.parameters.kindRecord, c + "kind record");
-			Compare(a.weight, b.weight, c + "weight");
+			Compare(a.weight * maskCoverage, b.weight, c + "weight");
 			Compare(a.crossing, b.crossing, c + "crossing");
 			Compare(a.parameters.diffuseAlbedo, b.parameters.diffuseAlbedo, c + "diffuse albedo");
 			Compare(a.parameters.f0, b.parameters.f0, c + "f0");
@@ -212,7 +215,10 @@ namespace {
 		Require(now.form.splits.size() == old.splits.size(), label + ": split count");
 		for (size_t i = 0; i < old.splits.size(); ++i) {
 			Require(now.form.splits[i].kind == old.splits[i].kind, label + ": split " + std::to_string(i) + " kind");
-			Compare(now.form.splits[i].weight, old.splits[i].weight, label + ": split " + std::to_string(i) + " weight");
+			// Under Mask the old root split carries the coverage as well.
+			const double weight = now.form.splits[i].weight;
+			Compare(Near(weight * maskCoverage, old.splits[i].weight) ? weight * maskCoverage : weight, old.splits[i].weight,
+				label + ": split " + std::to_string(i) + " weight");
 		}
 		Require(std::any_of(now.closures.begin(), now.closures.end(), [](const slab::mg::ReferenceClosure& c) { return c.glint; }) == desc.glintEnabled,
 			label + ": glint");

@@ -5,9 +5,9 @@
 // AVBOIT pipelines are compiled with one program (MATERIAL_PROGRAM_FILE and MATERIAL_PROGRAM: BrMaterialProgramForwardDefines).
 // The surface is that program's fitted tree at the fragment, in registers: the kernel the program's bin runs
 // (materialKernel.hlsli, preset 0) on the triangle CLod fetched for the fragment (CLOD_AVBOIT_SURFACE_FETCH), through the
-// program host's sample (materials_program_host.hlsli) and the row's binding (Materials::Programs::Bindings). The coverage C
-// and the occupied transmittance U come with it. The shade host (clodHostShade.hlsli) turns them into AVBOIT's opacity and
-// tint, and lights the tree as a FormSurface.
+// program host's sample (materials_program_host.hlsli) and the row's binding (Materials::Programs::Bindings). The tree carries
+// the coverage C and the occupied transmittance U; the shade host (clodHostShade.hlsli) gives AVBOIT its throughput
+// (MaterialsTreeThroughput) and lights the tree as a FormSurface.
 //
 // The two-sided flip is the bin's (materials_program_pixel.hlsli): a two-sided program seen from behind shades the side facing
 // the viewer. CLod fetched a back face with corners 1 and 2 swapped, which turns the derivatives' winding too, so the face
@@ -21,8 +21,7 @@
 
 struct ClodProgramSurface
 {
-    MaterialsTree tree;   // the fitted tree (preset 0), normals as the program made them
-    float3 occupied;      // U = C T at normal incidence
+    MaterialsTree tree;   // the fitted tree (preset 0), normals as the program made them; C and U = C T at normal incidence
     float linearDepth;
     float3 positionWS;
     float3 positionVS;
@@ -57,7 +56,6 @@ bool ClodHostEvaluateSurface(inout ClodGeometrySample geo, ClodCamera cam, out C
     const float3 v = normalize(cam.positionWorldSpace.xyz - geo.positionWS);
     const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], v, 0u);
     surface.tree = MaterialsTreeFromForm(form);
-    surface.occupied = form.occupied;
     surface.linearDepth = geo.linearDepth;
     surface.positionWS = geo.positionWS;
     surface.positionVS = geo.positionVS;

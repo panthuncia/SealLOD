@@ -55,7 +55,7 @@ static uint g_poolBase = 0u;
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
 #include "MaterialsShaders/include/surfaceSampling.hlsli"
 
-#define FORM_HEAD 9u
+#define FORM_HEAD 12u // closure count, nodes, root, overlay, coverage, occlusion, emission (3), occupied (3)
 #define FORM_NODE 7u
 #define FORM_CLOSURE 38u
 #define FORM_WORDS (FORM_HEAD + FORM_NODE * MATERIALS_FORM_MAX_NODES + FORM_CLOSURE * MATERIALS_FORM_MAX_CLOSURES)
@@ -74,6 +74,7 @@ MaterialsForm ReadForm(StructuredBuffer<uint> b, uint at)
     f.coverage = asfloat(b[at + 4u]);
     f.occlusion = asfloat(b[at + 5u]);
     f.emission = ReadFloat3(b, at + 6u);
+    f.occupied = ReadFloat3(b, at + 9u);
     [unroll]
     for (uint n = 0; n < MATERIALS_FORM_MAX_NODES; ++n)
     {
@@ -134,6 +135,7 @@ void WriteForm(uint at, MaterialsForm f)
     results[at + 4u] = asuint(f.coverage);
     results[at + 5u] = asuint(f.occlusion);
     Write3(at + 6u, f.emission);
+    Write3(at + 9u, f.occupied);
     [unroll]
     for (uint n = 0; n < MATERIALS_FORM_MAX_NODES; ++n)
     {

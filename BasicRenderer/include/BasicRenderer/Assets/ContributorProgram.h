@@ -21,6 +21,13 @@ namespace br::render {
 		std::vector<org::modules::PipelineShaderDefine> defines; // MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM, MATERIALS_KERNEL_FIT=1
 		std::vector<uint32_t> block;                       // the instance's constant block, as 32-bit words, padded to 16 bytes
 		std::vector<std::string> roles;                    // per binding role, its texture file (the arguments' slot files)
+		// The per-instance values the program reads ("instance.*" inputs, e.g. alphaCutoffInput): name and byte offset in the
+		// per-instance record. The host's MaterialsHostLoadDynamicRow returns the 16 bytes holding each.
+		struct InstanceSlot {
+			std::string name;
+			uint32_t offset = 0;
+		};
+		std::vector<InstanceSlot> instanceSlots;
 	};
 	// Builds br_openpbr_surface for the arguments, compiles it with the content providers and options, and writes its file as
 	// WriteContentProgramSource does. Deterministic: the same arguments give the same key, defines and block. Thread-safe.

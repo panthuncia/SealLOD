@@ -64,7 +64,7 @@ namespace {
 	constexpr uint32_t kMaxClosures = 8;
 	constexpr uint32_t kMaxSinks = 4;
 	constexpr uint32_t kMaxNodes = 2 * kMaxClosures - 1 + kMaxSinks;
-	constexpr uint32_t kFormHead = 9, kFormNode = 7, kFormClosure = 38;
+	constexpr uint32_t kFormHead = 12, kFormNode = 7, kFormClosure = 38; // head: ..., emission (6-8), occupied (9-11)
 	constexpr uint32_t kFormWords = kFormHead + kFormNode * kMaxNodes + kFormClosure * kMaxClosures;
 	constexpr uint32_t kStoredWords = 18; // header, 16 guide floats, record offset / record words
 	constexpr uint32_t kRecordCap = 64;
@@ -1225,6 +1225,85 @@ namespace {
 		}
 	}
 
+	// Transmission through composition (Materials_Cutover.md stage 6b, §7 C4): a blended program's coverage C and occupied
+	// transmittance U survive MaterialsComposeOverlay by slabCompose's rules, so an overlaid blended surface is not opaque. Mix
+	// lerps C and U; a Layer of top t (the source, weighted w) over bottom b has C = Ct + Cb (1 - Ct) and
+	// U = Ut (1 - Cb) + Ub (1 - Ct) + Ut Ub (SlabCompose.h CoverageStatistics).
+	void TestComposeTransmission(const std::vector<Fixture> &fixtures) {
+		const Fixture *base = nullptr;
+		for (const Fixture &f : fixtures) {
+			if (!f.registered && f.form.closures.size() + 1 <= kMaxClosures) {
+				base = &f;
+				break;
+			}
+		}
+		if (!base) {
+			Fail("compose transmission: no fixture");
+			return;
+		}
+		struct Case {
+			double programC;
+			Vec3 programU;
+			double sourceC;
+			Vec3 sourceU;
+			OverlayOperator op;
+			double weight;
+		};
+		std::vector<Case> cases;
+		for (const OverlayOperator op : {OverlayOperator::MixOver, OverlayOperator::LayerOver}) {
+			for (const double w : {0.25, 0.5}) {
+				cases.push_back({0.5, {0.1, 0.2, 0.3}, 1.0, Splat(0.0), op, w});  // an opaque overlay on a blended surface
+				cases.push_back({0.4, Splat(0.0), 0.6, {0.3, 0.2, 0.1}, op, w}); // a tinted overlay on a plain blended surface
+			}
+		}
+		std::vector<uint32_t> programs, sources, aux;
+		const auto put = [](std::vector<uint32_t> &words, size_t at, double c, Vec3 u) {
+			words[at + 4] = F(c);
+			words[at + 9] = F(u.x), words[at + 10] = F(u.y), words[at + 11] = F(u.z);
+		};
+		for (const Case &c : cases) {
+			const size_t at = programs.size();
+			PutForm(programs, AsSurface(base->form));
+			put(programs, at, c.programC, c.programU);
+			PutForm(sources, OverlaySource(false));
+			put(sources, at, c.sourceC, c.sourceU);
+			aux.push_back(static_cast<uint32_t>(c.op));
+			aux.push_back(F(c.weight));
+			aux.push_back(F(0.3));
+			PutOps(aux, FitPlan{});
+			PutOps(aux, FitPlan{});
+		}
+		const uint32_t n = static_cast<uint32_t>(cases.size());
+		const std::vector<uint32_t> out = Run(Shader(kCompose), programs, aux, sources, n * kFormWords, n);
+		double worst = 0.0, mostCovered = 0.0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const Case &c = cases[i];
+			double C;
+			Vec3 U;
+			if (c.op == OverlayOperator::MixOver) {
+				C = c.programC * (1.0 - c.weight) + c.sourceC * c.weight;
+				U = c.programU * (1.0 - c.weight) + c.sourceU * c.weight;
+			} else {
+				const double ct = c.sourceC * c.weight, cb = c.programC;
+				const Vec3 ut = c.sourceU * c.weight, ub = c.programU;
+				C = ct + cb * (1.0 - ct);
+				U = ut * (1.0 - cb) + ub * (1.0 - ct) + Vec3{ut.x * ub.x, ut.y * ub.y, ut.z * ub.z};
+			}
+			const uint32_t *w = out.data() + i * kFormWords;
+			const double gotC = D(w[4]);
+			const Vec3 gotU{D(w[9]), D(w[10]), D(w[11])};
+			worst = (std::max)({worst, std::abs(gotC - C), std::abs(gotU.x - U.x), std::abs(gotU.y - U.y), std::abs(gotU.z - U.z)});
+			mostCovered = (std::max)(mostCovered, gotC);
+		}
+		std::printf("compose transmission: %u cases, C and U within %.3g of slabCompose's rules, coverage at most %.3f\n", n, worst, mostCovered);
+		if (worst > 1.0e-5) {
+			Fail(std::format("compose transmission: C or U differs by {:.3g}", worst));
+		}
+		if (mostCovered >= 1.0) {
+			Fail("compose transmission: an overlaid blended surface came out opaque");
+		}
+	}
+
 	// --- Lighting ----------------------------------------------------------------------------------------------------------
 
 	void TestLighting(const std::vector<Fixture> &fixtures) {
@@ -1587,6 +1666,7 @@ int main(int argc, char **argv) {
 			TestPendingMerge();
 		}
 		if (run("compose")) TestCompose(fixtures);
+		if (run("compose")) TestComposeTransmission(fixtures);
 		if (run("lighting")) TestLighting(fixtures);
 		if (run("sampling")) TestSampling(fixtures);
 		if (run("emission")) TestEmission();
