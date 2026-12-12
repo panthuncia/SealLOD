@@ -49,11 +49,16 @@
 //             OP6.2b: the demo bakes its coverage into a mask before the bind, written to <SLAB_BASELINE_DIR>/coverage_mask.pgm)
 //             or programmable_coverage.mtlx (class 3, OP6.3b: the rasterizers run its coverage; material time held at 0).
 //             SLAB_COVERAGE_SOFTWARE=1 sends the card's clusters to the software rasterizer after the bind.
+//             SLAB_COVERAGE_LIVE=1 waits after the bind until a material row tests coverage through its program (class 3:
+//             the coverage buckets go live some frames after the bind, and the card shows its glTF coverage until then).
+//             SLAB_COVERAGE_CLOSE=1 puts the camera 0.65 m in front of the card, which then fills the view's height (the
+//             coverage cost runs, OP6.3d).
 //
 // SLAB_BASELINE_PROFILE=1 times the modes instead of capturing them (P0.4): per mode, one profile.run labelled
 // "<lighting>/<mode>" (raster modes only), waited for to the end. Needs --sampling-config config/slab_baseline_sampling.json and
 // --sampling-control-pipe <any name> (without a pipe, one experiment starts at launch and closes the demo when it ends);
-// the experiments land in that config's database.
+// the experiments land in that config's database. The path traced mode is profiled only with SLAB_BASELINE_PROFILE_PT=1 (a config
+// whose passes are all optional): it traces one sample a frame, without a sample limit.
 
 using System.IO;
 using System.Linq;
@@ -209,6 +214,7 @@ public sealed class MaterialBaselines : Scenario
                         ["clodSoftwareRasterDiameterThreshold"] = 1500, ["clodVirtualShadowSoftwareRasterDiameterThreshold"] = 1500,
                     },
                 });
+            if (Environment.GetEnvironmentVariable("SLAB_COVERAGE_LIVE") == "1") await WaitForCoverageLive(ctx);
             await ctx.Frames(30);
         }
 
@@ -216,6 +222,8 @@ public sealed class MaterialBaselines : Scenario
         else if (furnace) ctx.Camera.Fov(55).LookAt(eye: (0, 6.0, 15.0), target: (0, 0.3, -0.5));
         else if (layout == "usdpreview") ctx.Camera.Fov(55).LookAt(eye: (0, 2.0, 4.2), target: (0, 0.5, -0.6));
         else if (layout is "glint" or "kinds") ctx.Camera.Fov(55).LookAt(eye: (0, 1.3, 3.2), target: (0, 0.45, 0.0));
+        else if (layout == "coverage" && Environment.GetEnvironmentVariable("SLAB_COVERAGE_CLOSE") == "1")
+            ctx.Camera.Fov(55).LookAt(eye: (0.0, 0.6, 0.65), target: (0.0, 0.6, 0.0));
         else if (layout == "coverage") ctx.Camera.Fov(55).LookAt(eye: (0.3, 1.5, 2.8), target: (-0.2, 0.4, 0.4));
         else if (layout == "gltfext") ctx.Camera.Fov(55).LookAt(eye: (0, 2.4, 5.0), target: (0, 0.4, -0.6));
         else if (layout is "layered" or "gltfcoat") ctx.Camera.Fov(55).LookAt(eye: (0, 2.0, 4.0), target: (0, 0.4, 0.0));
@@ -244,7 +252,8 @@ public sealed class MaterialBaselines : Scenario
             if ((selected.Length > 0 || mode.OnlyWhenSelected) && !selected.Contains(mode.Name)) continue;
             // The sampling config's required passes (pixel list, material evaluation) do not run when path traced, so its
             // experiment never collects a sample; path-traced material cost is inside PathTracePass and needs its own config.
-            if (profile && mode.PathTraced) continue;
+            bool profilePathTraced = Environment.GetEnvironmentVariable("SLAB_BASELINE_PROFILE_PT") == "1";
+            if (profile && mode.PathTraced && !profilePathTraced) continue;
             ctx.Settings.Set("enableShadows", mode.Shadows);
             // SLAB_BASELINE_REFLECTIONS=1: ray-traced reflections on in the raster modes.
             if (Environment.GetEnvironmentVariable("SLAB_BASELINE_REFLECTIONS") == "1") ctx.Settings.Set("enableRayTracedReflections", !mode.PathTraced);
@@ -252,7 +261,7 @@ public sealed class MaterialBaselines : Scenario
             ctx.Settings.Set("enablePathTracing", mode.PathTraced);
             ctx.Settings.Set("pathTracingAccumulate", mode.PathTraced);
             // Accumulation stops at spp, so every path-traced capture holds exactly spp samples of the same random sequence.
-            ctx.Settings.Set("pathTracingSampleLimit", mode.PathTraced ? (uint)spp : 0u);
+            ctx.Settings.Set("pathTracingSampleLimit", mode.PathTraced && !profile ? (uint)spp : 0u);
             await ctx.WaitUntilStable();
             // temporal history (TAA, stochastic accumulation) settles; the mode's settings must still hold after it.
             for (int frame = 0; frame < 120; frame++) {
@@ -351,6 +360,25 @@ public sealed class MaterialBaselines : Scenario
     {
         double angle = seconds * (2.0 * Math.PI / 40.0);
         ctx.Camera.Fov(55).LookAt(eye: (7.5 * Math.Sin(angle), 4.0, 7.5 * Math.Cos(angle)), target: (0, 0.3, 0));
+    }
+
+    // Until some material row tests its coverage through its program: material.programs' coverage_live_rows.
+    static async Task WaitForCoverageLive(ScenarioContext ctx)
+    {
+        for (int frame = 0; frame < 600; frame++) {
+            await ctx.NextFrame();
+            var programs = ctx.Commands.Invoke("material.programs");
+            // A build before OP6.3d has no such count (the gate's pre side): nothing to wait on.
+            if (!programs.TryGetProperty("coverage_live_rows", out var live)) {
+                ctx.Log("material.programs has no coverage_live_rows: not waiting for the coverage program");
+                return;
+            }
+            if (live.GetUInt32() > 0) {
+                ctx.Log($"coverage program live after {frame + 1} frames");
+                return;
+            }
+        }
+        throw new TimeoutException("no material row tests coverage through its program after 600 frames");
     }
 
     static async Task WaitForAccumulating(ScenarioContext ctx, bool accumulating)

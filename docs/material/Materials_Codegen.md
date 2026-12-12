@@ -199,6 +199,11 @@ reference does.
 
 `MaterialsEvaluateCoverageKernel` is the visibility test for masked programs: coverage ≥ cutoff.
 
+`MaterialsEvaluateThroughputKernel` (OP6.3d) is for passes that need only how much light a surface lets through (AVBOIT's
+occupancy and capture): the surface slice's C and U as `float4(U, C)`, without the form, the fit, the emission fold or footprint
+feedback. The fit and the fold keep C and U, so they equal the fitted tree's; a composing host (`MATERIALS_KERNEL_COMPOSE`)
+has no such kernel and runs the fitted one.
+
 The host implements the file `MATERIALS_PROGRAM_HOST_FILE` names (BasicRenderer's is `MaterialsHost/materials_program_host.hlsli`).
 The complete list is in `materialProgram.hlsli`'s
 header:

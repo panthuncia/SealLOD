@@ -249,6 +249,7 @@ if(TARGET MaterialXFormat)
         vertex_color_routing.mtlx
         blended_normal.mtlx
         programmable_coverage.mtlx
+        programmable_blend.mtlx
         baked_coverage.mtlx
         custom_node.mtlx
         field_surface.mtlx

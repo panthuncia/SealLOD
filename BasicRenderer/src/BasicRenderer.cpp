@@ -3015,7 +3015,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 { "displacement_live_rows", stats.displacementLiveRows }, { "displacement_dispatch", stats.displacementDispatch },
                 { "forward_programs", stats.forwardPrograms }, { "forward_buckets", stats.forwardBuckets },
                 { "forward_live_rows", stats.forwardLiveRows },
-                { "ray_hit_programs", stats.rayHitPrograms }, { "ray_hit_live_rows", stats.rayHitLiveRows },
+                { "ray_hit_programs", stats.rayHitPrograms }, { "ray_hit_live_rows", stats.rayHitLiveRows }, { "coverage_live_rows", stats.coverageLiveRows },
                 // Fixed-path work (Materials_Cutover.md stage 14a): bin pixels of one frame; fragments and hits over `frames`.
                 { "old_path", nlohmann::json{ { "main_pixels", stats.oldPath.mainPixels }, { "voxel_pixels", stats.oldPath.voxelPixels },
                     { "reyes_pixels", stats.oldPath.reyesPixels }, { "terrain_pixels", stats.oldPath.terrainPixels },

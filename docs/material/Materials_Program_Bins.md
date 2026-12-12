@@ -82,8 +82,10 @@ dominant-axis projection, as the fixed path does. Without the flag the lattice l
 
 Forward (OP5 stage 6): the table also owns the row records' forward buckets (per row, raster bucket + 1, or 0) and `BucketFlags` (the
 published bucket flags). Each blended program gets its own raster bucket, with its slot in raster flag bits 22-31.
-Its AVBOIT pipelines compile the program with `BR_MATERIALS_FORWARD_PROGRAM` (`clodHostProgramSurface.hlsli`). A row
-goes forward once its bucket is published and its three AVBOIT pipelines are ready. See
+Its AVBOIT pipelines compile the program with `BR_MATERIALS_FORWARD_PROGRAM` (`clodHostProgramSurface.hlsli`). The shading
+raster runs the fitted kernel; occupancy and capture run the throughput-only kernel (`MaterialsEvaluateThroughputKernel`,
+through CLod's `ClodHostEvaluateThroughput`; OP6.3d, Materials_Cutover.md A3). A row goes forward once its bucket is published
+and its three AVBOIT pipelines are ready. See
 [Materials_Cutover.md](Materials_Cutover.md) stage 6.
 
 Programmable coverage (OP6.3b): a masked program whose coverage is class 3 (programmable) and that does not displace gets

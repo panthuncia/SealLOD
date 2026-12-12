@@ -896,6 +896,7 @@ namespace br::render {
 		stats.forwardLiveRows = m_forwardLiveRows;
 		for (const auto& program : m_programs) stats.rayHitPrograms += !program->retired && program->rayHitLive ? 1u : 0u;
 		stats.rayHitLiveRows = m_rayHitLiveRows;
+		stats.coverageLiveRows = m_coverageLiveRows;
 		stats.oldPath = m_oldPath;
 		stats.oldPathPeak = m_oldPathPeak;
 		return stats;
