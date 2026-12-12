@@ -270,8 +270,8 @@ struct MaterialData {
     DirectX::XMFLOAT4 glintParameters = { 1.0e6f, 0.02f, 1.0f, 0.0f }; // PackMaterialGlint (MaterialDescription.h)
     unsigned int glintEnabled = 0u;
     unsigned int diagnosticReason = 0u;
-    // CLodOpacityMicromapCache.h's OpacityMicromapIdentity of an alpha-tested material, else 0: the path tracer's
-    // cluster BVH uses micromaps baked for this identity only.
+    // The opacity micromap identity of the description's coverage (MaterialCoverage.h: MaterialCoverageOmmIdentity of
+    // DescriptionMaterialCoverage), else 0: the coverage row of a material with no content program carries it.
     unsigned int ommIdentity = 0u;
     // KHR_texture_transform, encoded so zero is the identity (BuildMaterialUvTransformGpu in MaterialDescription.h).
     DirectX::XMFLOAT4 uvTransformLinearDelta = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -350,7 +350,7 @@ struct PerMaterialCoverageCB {
     float cutoff = 0.5f;
     DirectX::XMFLOAT4 uvTransformLinearDelta = { 0.0f, 0.0f, 0.0f, 0.0f }; // as MaterialData's: zero is the identity
     DirectX::XMFLOAT2 uvTransformOffset = { 0.0f, 0.0f };
-    // The opacity micromaps' identity (MaterialData::ommIdentity), 0 when the row's coverage is not the one they were baked from.
+    // The opacity micromaps baked for this row's coverage (MaterialCoverage.h's MaterialCoverageOmmIdentity), 0 for none.
     unsigned int ommIdentity = 0u;
     unsigned int source = 0u; // kMaterialCoverageSource*: diagnostics only
     DirectX::XMUINT4 read0 = { 0u, 0u, 0u, 0u }; // texture descriptor, sampler descriptor, streaming texture id, 0

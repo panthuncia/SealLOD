@@ -42,6 +42,7 @@
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Integrations/Materials/Store/MaterialCoverageRow.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "BasicRenderer/Assets/Material.h"
 
@@ -850,12 +851,11 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	coverage.row = result.coverage;
 	coverage.alphaTest = program.alphaMode == slab::mg::AlphaMode::Mask;
 	coverage.twoSided = program.twoSided;
-	for (size_t i = 0; i < coverage.row.reads.size() && i < coverage.textures.size(); ++i) {
-		const uint32_t role = coverage.row.reads[i].role;
-		if (role >= result.compiled.instance.bindings.size()) continue;
-		const auto found = result.converted.textures.find(result.compiled.instance.bindings[role].file);
-		if (found != result.converted.textures.end()) coverage.textures[i] = found->second;
-	}
+	coverage.textures = br::render::CoverageRowTextures(coverage.row, result.compiled.instance, result.converted.textures);
+	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage).
+	if (const auto row = br::render::ProgramMaterialCoverage(program, coverage.row, coverage.textures))
+		coverage.ommIdentity = br::render::MaterialCoverageOmmIdentity(*row);
+	++stats.coverageClasses[(std::min)(static_cast<size_t>(program.coverage.cls), stats.coverageClasses.size() - 1u)];
 	if (coverage.row.test) ++(coverage.row.exact ? stats.coverageExact : stats.coverageProjected);
 	if (coverage.row.test && coverage.row.uvSet != 0u) ++stats.coverageUvSet;
 	if (coverage.row.test && !coverage.row.exact)
@@ -901,9 +901,10 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
 	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
-	const std::array<uint32_t, 17> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+	const std::array<uint32_t, 21> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
 		stats.noDescription, table.retiredPrograms, table.freeInstanceRows, table.proxyRows, stats.coverageExact, stats.coverageProjected,
-		stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest, stats.keyTwoSided };
+		stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest, stats.keyTwoSided, stats.coverageClasses[0],
+		stats.coverageClasses[1], stats.coverageClasses[2], stats.coverageClasses[3] };
 	if (!force && key == m_lastContentProgramKey) return;
 	const auto now = std::chrono::steady_clock::now();
 	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
@@ -922,9 +923,10 @@ void MaterialManager::LogContentProgramStats(bool force) {
 		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.failedRows, stats.noDescription);
 	// Stage 10: alpha tests read the programs' coverage rows; the CLod raster flags come from the programs' metadata.
 	spdlog::info("Material programs (coverage): tested rows exact {}, class 1 projection {}; differ from the description {}, unresolved {}, "
-		"on a UV set other than 0 (applied) {}; variant keys differing from the material's: alpha test {}, two-sided {}",
+		"on a UV set other than 0 (applied) {}; variant keys differing from the material's: alpha test {}, two-sided {}; bound programs by "
+		"coverage class: 0 opaque {}, 1 canonical {}, 2 bakeable {}, 3 programmable {}",
 		stats.coverageExact, stats.coverageProjected, stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest,
-		stats.keyTwoSided);
+		stats.keyTwoSided, stats.coverageClasses[0], stats.coverageClasses[1], stats.coverageClasses[2], stats.coverageClasses[3]);
 }
 
 void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {
@@ -2179,13 +2181,14 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 		AddCoverageRead(row, *read, slot.row.reads[i].channel);
 	}
 	row.source = slot.row.exact ? kMaterialCoverageSourceProgram : kMaterialCoverageSourceProgramProjection;
-	// Opacity micromaps were baked from the description's coverage (on UV set 0): a row that computes another, or samples another
-	// UV set, leaves the answers to any-hit.
 	// Rows that test nothing compute no coverage, so two untested rows agree whatever their reads.
 	const bool rowTests = (row.rasterFlags & kClodRasterFlagAlphaTest) != 0u;
 	const bool descriptionTests = (description.rasterFlags & kClodRasterFlagAlphaTest) != 0u;
 	const bool same = rowTests == descriptionTests && (!rowTests || SameCoverage(row, description));
-	if (!same) row.ommIdentity = 0u;
+	// The row's opacity micromaps (OP6.2), as the preprocessor bakes them (ContentMaterialCoverage): the description's when the
+	// row computes the same coverage, so the identity does not change when the program binds and does not depend on the derived
+	// row's rounding; else the row's own, its UV set and transform included.
+	row.ommIdentity = same ? description.ommIdentity : slot.ommIdentity;
 	if (differs) *differs = !same;
 	return row;
 }

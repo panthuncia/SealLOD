@@ -936,17 +936,27 @@ void TestClusterHostWord(const fs::path& root)
 // index past its micromaps is refused rather than built from.
 void TestOpacityMicromapRoundTrip(const fs::path& root)
 {
-	CLodCache::OpacityMicromapMaterialKey key{};
-	key.baseColorTexture = "textures/trees/leaf.dds|processed";
-	key.alphaCutoff = 128.0f / 255.0f;
+	CLodCache::OpacityMicromapCoverageKey key{};
+	key.reads[0].texture = "textures/trees/leaf.dds|processed";
+	key.readCount = 1u;
+	key.cutoff = 128.0f / 255.0f;
 	const uint32_t identity = CLodCache::OpacityMicromapIdentity(key);
 	CHECK(identity != 0u);
 	CHECK(identity == CLodCache::OpacityMicromapIdentity(key));
-	CLodCache::OpacityMicromapMaterialKey other = key;
-	other.alphaCutoff = 100.0f / 255.0f;
+	CLodCache::OpacityMicromapCoverageKey other = key;
+	other.cutoff = 100.0f / 255.0f;
 	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
 	other = key;
-	other.baseColorTexture = "textures/trees/leaf2.dds|processed";
+	other.reads[0].texture = "textures/trees/leaf2.dds|processed";
+	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
+	other = key;
+	other.reads[0].channel = 0u;
+	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
+	other = key;
+	other.uvSet = 1u;
+	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
+	other = key;
+	other.transform[2] = 0.5f;
 	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
 
 	const std::wstring container = (root / "clod_0123.clodbin").wstring();

@@ -83,7 +83,7 @@ float ClodHostRtSampleAlpha(uint textureIndex, uint samplerIndex, uint streaming
 bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprintUv, bool testMip)
 {
     const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
-    // The row's UV transform. A row with one has no micromaps (Material::SetUvTransform).
+    // The row's UV transform. Its micromaps were baked with it (OP6.2).
     const float2 materialUv = ApplyMaterialUvTransformToUv(coverage.uvTransformLinearDelta, coverage.uvTransformOffset, uv);
     const float materialFootprintUv = footprintUv * MaterialUvTransformFootprintScale(coverage.uvTransformLinearDelta);
     const uint reads = coverage.reads & MATERIAL_COVERAGE_READ_COUNT_MASK;
@@ -99,8 +99,8 @@ bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprint
     return !CLodRtAlphaIsOpaque(alpha, coverage.cutoff);
 }
 
-// The identity of the opacity micromaps baked offline for the material (CLodOpacityMicromapCache.h), else 0. The coverage row
-// drops it when its coverage is not the description's the micromaps were baked from.
+// The identity of the opacity micromaps baked offline for the row's coverage (CLodOpacityMicromapCache.h; BasicRenderer's
+// MaterialCoverageOmmIdentity), else 0.
 uint ClodHostOmmIdentity(uint rasterMaterial)
 {
     return ClodHostLoadCoverage(rasterMaterial).ommIdentity;

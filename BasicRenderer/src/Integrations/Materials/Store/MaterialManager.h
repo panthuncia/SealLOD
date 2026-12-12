@@ -221,10 +221,12 @@ private:
 		uint32_t failedRows = 0;     // rows whose program did not compile or bind
 		uint32_t noDescription = 0;  // materials made without a description
 		// Coverage rows (Materials_Cutover.md stage 10), per bind: the program's coverage is exact (class 0 or 1) or the class 1
-		// projection (class 2 or 3, until OP6); it differs from the description's (the row then drops its micromaps); a read
-		// whose texture the row cannot name (the row keeps the description's); a read of a UV set other than 0 (alpha tests
-		// take UV set 0).
+		// projection (class 2 or 3); it differs from the description's (counted only: the row's micromaps are baked from the row
+		// itself since OP6.2); a read whose texture the row cannot name (the row keeps the description's); a read of a UV set
+		// other than 0.
 		uint32_t coverageExact = 0, coverageProjected = 0, coverageDiffers = 0, coverageUnresolved = 0, coverageUvSet = 0;
+		// Bound programs by coverage class (Materials_Overhaul_Plan.md §5.4): 0 opaque, 1 canonical, 2 bakeable, 3 programmable.
+		std::array<uint32_t, 4> coverageClasses{};
 		// Variant keys the program's metadata gives otherwise than the material's (alpha test, two-sided). The CLod raster flags in
 		// the coverage row take the program's; the raster bucket keeps the material's.
 		uint32_t keyAlphaTest = 0, keyTwoSided = 0;
@@ -233,7 +235,7 @@ private:
 		uint64_t compileMicroseconds = 0;
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
-	std::array<uint32_t, 17> m_lastContentProgramKey{};
+	std::array<uint32_t, 21> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 	std::array<std::shared_ptr<PublishedStateResourceResolver>, 2> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;
@@ -318,6 +320,7 @@ private:
 		std::array<std::shared_ptr<TextureAsset>, slab::mg::kMaxCoverageReads> textures;
 		bool alphaTest = false; // the program's raster flags
 		bool twoSided = false;
+		uint32_t ommIdentity = 0; // the row's opacity micromaps (MaterialCoverageOmmIdentity), 0 for none
 	};
 	std::vector<SlotCoverage> m_slotCoverage;
 	void SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage);

@@ -1,0 +1,128 @@
+#include "BasicRenderer/Assets/MaterialCoverage.h"
+
+#include "Integrations/Materials/Store/MaterialCoverageRow.h"
+
+#include "BasicRenderer/Assets/Material.h"
+#include "BasicRenderer/Assets/MaterialFlags.h"
+#include "BasicRenderer/Assets/Texture.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+
+#include <CLod/CLodOpacityMicromapCache.h>
+#include <SlabCore/MaterialCompiler.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace br::render {
+
+	uint32_t MaterialCoverageOmmIdentity(const MaterialCoverage& coverage) {
+		if (!coverage.alphaTest) return 0u;
+		CLodCache::OpacityMicromapCoverageKey key{};
+		if (coverage.reads.size() > key.reads.size()) return 0u;
+		for (size_t i = 0; i < coverage.reads.size(); ++i) {
+			const MaterialCoverageRead& read = coverage.reads[i];
+			// The bake reads processed caches only, and finds them by this key.
+			if (!read.texture || !read.texture->IsPipelineTexture()) return 0u;
+			key.reads[i].texture = read.texture->PipelineCacheKey();
+			key.reads[i].channel = read.channel;
+		}
+		key.readCount = static_cast<uint32_t>(coverage.reads.size());
+		key.uvSet = coverage.uvSet;
+		key.transform = coverage.transform;
+		key.cutoff = coverage.cutoff;
+		key.factor = coverage.factor;
+		return CLodCache::OpacityMicromapIdentity(key);
+	}
+
+	MaterialCoverage DescriptionMaterialCoverage(const Material& material) {
+		const MaterialData& data = material.GetData();
+		MaterialCoverage coverage;
+		coverage.alphaTest = (data.materialFlags & MaterialFlags::MATERIAL_ALPHA_TEST) != 0u;
+		coverage.coverageClass = coverage.alphaTest ? 1u : 0u;
+		coverage.factor = data.baseColorFactor.w;
+		coverage.cutoff = data.alphaCutoff;
+		// MaterialData's form: the linear part minus identity and the offset (BuildMaterialUvTransformGpu).
+		coverage.transform = { 1.0f + data.uvTransformLinearDelta.x, data.uvTransformLinearDelta.y, data.uvTransformOffset.x,
+			data.uvTransformLinearDelta.z, 1.0f + data.uvTransformLinearDelta.w, data.uvTransformOffset.y };
+		// The description's row stays on UV set 0 (Materials_Cutover.md §7, W7).
+		if ((data.materialFlags & MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE) != 0u) coverage.reads.push_back({ material.GetBaseColorTexture(), 3u });
+		if ((data.materialFlags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u) coverage.reads.push_back({ material.GetOpacityTexture(), 3u });
+		return coverage;
+	}
+
+	std::optional<MaterialCoverage> ProgramMaterialCoverage(const slab::mg::Program& program, const slab::mg::CoverageRow& row,
+		std::span<const std::shared_ptr<TextureAsset>> textures) {
+		MaterialCoverage coverage;
+		coverage.program = true;
+		coverage.alphaTest = program.alphaMode == slab::mg::AlphaMode::Mask;
+		coverage.coverageClass = static_cast<uint32_t>(program.coverage.cls);
+		coverage.exact = row.exact;
+		coverage.factor = static_cast<float>(row.factor);
+		coverage.cutoff = static_cast<float>(row.cutoff);
+		coverage.uvSet = row.uvSet;
+		for (size_t i = 0; i < coverage.transform.size(); ++i) coverage.transform[i] = static_cast<float>(row.transform[i]);
+		for (size_t i = 0; i < row.reads.size(); ++i) {
+			// A read that resolves to no texture makes the material table keep the description's row.
+			if (i >= textures.size() || !textures[i]) return std::nullopt;
+			coverage.reads.push_back({ textures[i], row.reads[i].channel });
+		}
+		return coverage;
+	}
+
+	MaterialCoverage ContentMaterialCoverage(const Material& material) {
+		// What MaterialManager::CompileContentProgram and ApplyContentCoverage do for a content row: convert, compile, derive the
+		// coverage row and resolve its reads; any step that fails leaves the row the description's.
+		const std::shared_ptr<const MaterialDescription> source = material.GetProgramSource();
+		if (!source) return DescriptionMaterialCoverage(material);
+		const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialDescriptionGraph(*source);
+		if (converted.gaps != 0u) return DescriptionMaterialCoverage(material);
+		const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, ContentProgramProviders(), ContentProgramOptions());
+		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) return DescriptionMaterialCoverage(material);
+		const slab::mg::CoverageRow row = slab::mg::DeriveCoverageRow(*compiled.program, compiled.instance, ContentProgramProviders());
+		const auto textures = CoverageRowTextures(row, compiled.instance, converted.textures);
+		MaterialCoverage description = DescriptionMaterialCoverage(material);
+		auto coverage = ProgramMaterialCoverage(*compiled.program, row, textures);
+		if (!coverage) return description;
+		// The program's row computes the description's coverage: the material table then keeps the description's micromap identity
+		// (MaterialManager::BuildCoverageRow), so the bake takes the description's exact values rather than the derived ones.
+		if (SameMaterialCoverage(*coverage, description)) {
+			description.program = true;
+			description.coverageClass = coverage->coverageClass;
+			description.exact = coverage->exact;
+			return description;
+		}
+		return *coverage;
+	}
+
+	bool SameMaterialCoverage(const MaterialCoverage& a, const MaterialCoverage& b) {
+		// As MaterialManager's SameCoverage compares two coverage rows: floats to 1e-5 relative, reads in either order.
+		if (a.alphaTest != b.alphaTest) return false;
+		if (!a.alphaTest) return true;
+		const auto closeTo = [](float x, float y) { return std::abs(x - y) <= 1e-5f * (std::max)({ 1.0f, std::abs(x), std::abs(y) }); };
+		if (!closeTo(a.factor, b.factor) || !closeTo(a.cutoff, b.cutoff) || a.uvSet != b.uvSet || a.reads.size() != b.reads.size()) return false;
+		for (size_t i = 0; i < a.transform.size(); ++i)
+			if (!closeTo(a.transform[i], b.transform[i])) return false;
+		// One texture: the same asset, or the same processed texture (the description's converter may hold its own assets).
+		const auto sameTexture = [](const std::shared_ptr<TextureAsset>& x, const std::shared_ptr<TextureAsset>& y) {
+			return x == y || (x && y && x->IsPipelineTexture() && y->IsPipelineTexture() && x->PipelineCacheKey() == y->PipelineCacheKey());
+		};
+		const auto read = [&](const MaterialCoverageRead& x, const MaterialCoverageRead& y) { return sameTexture(x.texture, y.texture) && x.channel == y.channel; };
+		if (a.reads.empty()) return true;
+		if (a.reads.size() == 1u) return read(a.reads[0], b.reads[0]);
+		return (read(a.reads[0], b.reads[0]) && read(a.reads[1], b.reads[1])) || (read(a.reads[0], b.reads[1]) && read(a.reads[1], b.reads[0]));
+	}
+
+	std::array<std::shared_ptr<TextureAsset>, slab::mg::kMaxCoverageReads> CoverageRowTextures(const slab::mg::CoverageRow& row,
+		const slab::mg::Instance& instance, const std::map<std::string, std::shared_ptr<TextureAsset>>& files) {
+		std::array<std::shared_ptr<TextureAsset>, slab::mg::kMaxCoverageReads> textures;
+		for (size_t i = 0; i < row.reads.size() && i < textures.size(); ++i) {
+			const uint32_t role = row.reads[i].role;
+			if (role >= instance.bindings.size()) continue;
+			const auto found = files.find(instance.bindings[role].file);
+			if (found != files.end()) textures[i] = found->second;
+		}
+		return textures;
+	}
+
+} // namespace br::render

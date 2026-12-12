@@ -13,7 +13,7 @@
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 #include "Utilities/Utilities.h"
 #include <BasicRenderer/Assets/MaterialFlags.h>
-#include <BasicRenderer/Assets/Import/CLodOpacityMicromapCache.h>
+#include <BasicRenderer/Assets/MaterialCoverage.h>
 #include "Resources/PixelBuffer.h"
 #include "Render/MemoryIntrospectionAPI.h"
 
@@ -257,22 +257,9 @@ Material::Material(const std::string& name,
     m_materialData.emissiveUvSetIndex = m_emissiveUvSetIndex;
     m_materialData.opacityUvSetIndex = m_opacityUvSetIndex;
 
-    // Which baked opacity micromaps this material's alpha test can use: the preprocessor computes the same identity from
-    // the same material (SARP's OpacityMicromapBake), so a mesh drawn with another texture or cutoff finds none.
-    if ((materialFlags & MATERIAL_ALPHA_TEST) != 0u) {
-        CLodCache::OpacityMicromapMaterialKey key{};
-        if ((materialFlags & MATERIAL_BASE_COLOR_TEXTURE) != 0u && m_baseColorTexture && m_baseColorTexture->IsPipelineTexture()) {
-            key.baseColorTexture = m_baseColorTexture->PipelineCacheKey();
-        }
-        if ((materialFlags & MATERIAL_OPACITY_TEXTURE) != 0u && m_opacityTexture && m_opacityTexture->IsPipelineTexture()) {
-            key.opacityTexture = m_opacityTexture->PipelineCacheKey();
-        }
-        key.baseColorUvSet = m_baseColorUvSetIndex;
-        key.opacityUvSet = m_opacityUvSetIndex;
-        key.alphaCutoff = alphaCutoff;
-        key.alphaFactor = baseColorFactor.w;
-        m_materialData.ommIdentity = CLodCache::OpacityMicromapIdentity(key);
-    }
+    // Which baked opacity micromaps the description's coverage row can use (the row a material keeps while it has no content
+    // program): its coverage's identity, as the preprocessor computes it (ContentMaterialCoverage).
+    m_materialData.ommIdentity = br::render::MaterialCoverageOmmIdentity(br::render::DescriptionMaterialCoverage(*this));
 }
 
 Material::~Material() = default;
@@ -287,9 +274,8 @@ void Material::SetUvTransform(const MaterialUvTransform& transform)
 {
     m_uvTransform = transform;
     BuildMaterialUvTransformGpu(transform, m_materialData.uvTransformLinearDelta, m_materialData.uvTransformOffset);
-    if (!transform.IsIdentity()) {
-        m_materialData.ommIdentity = 0u;
-    }
+    // The transform is part of the coverage the micromaps are baked from.
+    m_materialData.ommIdentity = br::render::MaterialCoverageOmmIdentity(br::render::DescriptionMaterialCoverage(*this));
 }
 
 void Material::SetBaseColor(DirectX::XMFLOAT3 color)

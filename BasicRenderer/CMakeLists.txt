@@ -334,6 +334,8 @@ set(SOURCES
     # src/Integrations/Materials (material store, slab registry; module parts until Materials_Module_Plan.md stage 5/8) and src/Assets/Textures/Streaming
     "src/Integrations/Materials/Store/Material.cpp"
     "src/Integrations/Materials/Store/MaterialManager.cpp"
+    "src/Integrations/Materials/Store/MaterialCoverage.cpp"
+    "src/Integrations/Materials/Store/MaterialCoverageRow.h"
     "src/Assets/Textures/Streaming/MaterialTextureStreaming.cpp"
     "src/Assets/Textures/Streaming/MaterialTextureTransferService.cpp"
     "src/Assets/Textures/Streaming/TextureStreamingManager.cpp"
@@ -659,6 +661,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Assets_Import_SceneCache.cpp"
     "tests/PublicHeaders/Assets_Import_SceneManifest.cpp"
     "tests/PublicHeaders/Assets_MaterialBlendState.cpp"
+    "tests/PublicHeaders/Assets_MaterialCoverage.cpp"
     "tests/PublicHeaders/Assets_MaterialTextureStreaming.cpp"
     "tests/PublicHeaders/Assets_TechniqueDescriptor.cpp"
     "tests/PublicHeaders/Assets_TextureResidency.cpp"
