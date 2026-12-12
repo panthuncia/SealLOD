@@ -36,6 +36,7 @@ class IDescriptorService;
 }
 namespace org { class DynamicGloballyIndexedResource; }
 namespace br::render { class RendererStateRequestService; }
+namespace materials { class Module; }
 
 class TextureFactory;
 class TextureStreamingManager;
@@ -136,6 +137,9 @@ public:
 	void SetRendererStateServices(br::render::RendererStateRequestService* requests,
 		std::shared_ptr<org::runtime::IUploadService> uploads);
 	void SetDescriptorService(std::shared_ptr<org::runtime::IDescriptorService> descriptors);
+	// The materials module, which makes the classification buffers (primary and ray hits) and grows them with the bins. Until it
+	// is set no bin is published.
+	void SetMaterialsModule(std::shared_ptr<::materials::Module> module);
 	// The neutral textures a material binds for a texture without a published image (see MaterialTextureFallbacks).
 	// Unset until InitializeTextureStreaming creates them.
 	MaterialTextureFallbacks TextureFallbacks() const;
@@ -326,8 +330,6 @@ private:
 	static constexpr unsigned int kBufferGrowthSize = 100;
 	static constexpr unsigned int kInitialMaterialBufferCapacity = 4096;
 
-	static constexpr unsigned int kScanBlockSize = 1024;
-
 	// Material raster flags to raster bin mapping
 	std::unordered_map<uint32_t, unsigned int> m_rasterFlagToBucketMapping;
 	std::vector<MaterialRasterFlags> m_bucketToRasterFlagMapping;
@@ -335,19 +337,11 @@ private:
 	unsigned int m_rasterBucketsUsed = 0;
 	std::vector<unsigned int> m_freeRasterBuckets;
 
-	// Visibility buffer
-	std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_materialPixelCountBuffer;
-	std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_materialOffsetBuffer;
-	std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_materialWriteCursorBuffer;
-	std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_blockSumsBuffer;
-	std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_scannedBlockSumsBuffer;
-	std::shared_ptr<DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>> m_materialEvaluationCommandBuffer;
-	// The hit classification's per-bin buffers (stage 7: BrMaterialEvaluation.h MakeBrMaterialHitEvaluationOptions), registered
-	// under BrRayHitResourceName and sized with the ones above.
-	struct HitClassificationBuffers {
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> pixelCounts, offsets, writeCursors, blockSums, scannedBlockSums, recordBases;
-		std::shared_ptr<DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>> commands;
-	} m_hitBins;
+	// The classification buffers are the materials module's (MaterialsModule.h: Published, grown by a new version). A material
+	// state names no more bins than the module's posted versions hold, and requires the module publication root that posted them
+	// (m_binCapacityRoot), so a frame that binds the state binds buffers that hold its bins.
+	std::shared_ptr<::materials::Module> m_materialsModule;
+	std::atomic<uint64_t> m_binCapacityRoot{ 0 };
 
 	std::unique_ptr<TextureStreamingManager> m_textureStreamingManager;
 	std::vector<uint32_t> m_dirtyMaterialIDs;

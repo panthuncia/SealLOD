@@ -182,7 +182,7 @@ endforeach()
 # the texture service.
 if(WIN32)
     add_executable(MaterialsModuleTests tests/MaterialsModuleTests.cpp)
-    target_link_libraries(MaterialsModuleTests PRIVATE ORGMaterials dxgi d3d12)
+    target_link_libraries(MaterialsModuleTests PRIVATE ORGMaterials ORGModuleServices::ModulePublication dxgi d3d12)
     # The D3D12 backend names the Streamline API and the PIX runtime: the stubs and the runtime, as ORG's device tests take them.
     get_target_property(_materialsTestRhi BasicRHI::BasicRHI ALIASED_TARGET)
     if(NOT _materialsTestRhi)

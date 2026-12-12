@@ -356,3 +356,39 @@ exports the record pool and cursor, and runs the stage's gate.
   that read the surfaces are spread over several epochs. An export that no pass declares is registered but never
   materialized.
 - **The hit classification's pixel list and total stay host-made** until 3b moves the classification buffers.
+
+**OP6b.3b, the classification buffers.** The module makes both classifications' buffers (`MaterialsModule.cpp`). The
+bin-sized ones are `gpuWritten` publication families: pixel counts, offsets, write cursors, record bases, block sums, scanned
+block sums and commands (`materials::BinBuffer`). The pixel list and the total are Frame exports at the build's extent.
+Their `DynamicStructuredBuffer`s and frame-boundary resizes are gone. Departures:
+
+- **One group for every classification's bin buffers** (`Materials::Classification`, 7 families per classification). A
+  growth posts them all in one `PostGroup` at the new capacity (doubling, from `ModuleOptions::initialBins`, 256), so a
+  frame never binds bin buffers of two capacities. `Module::EnsureBinCapacity` grows it; `MaterialManager` calls it where it
+  resized the buffers before (`EnsureBinBufferCapacity`).
+- **The material state requires the module root that grew the buffers.** `MaterialManager` keeps the root revision of its
+  last growth (`BrModulePublicationService::PostedRootRevision`), and the material state adds `LatestAtLeast` on
+  `{ ModulePublication }` at it. A frame whose state lists grown bins therefore binds the grown buffers. Before, record bases
+  were a program-table family posted on growth with no such requirement.
+- **Record bases moved from the program table into the module's group.** The program table keeps the record pool, the cursor
+  and the footprints. Its pixel-count readback reads the module's pixel counts through their resolver
+  (`SetPixelCountResolver`), taking the newest version when it copies.
+- **The pixel list and total are made per graph, not cached** like the surfaces. They are aliasable scratch written and read
+  within one frame, as the old per-graph registrations were. The hit classification's come from the module too; BasicRenderer
+  binds `Materials::RayHits::*` to the `br.reflection-hits/*` names its hit passes declare (`MakeBrMaterialsBindings`).
+- **Module families stand in their fallback before the first publication.** A declaration of a published resolver with no
+  published state had no member, and a scalar use needs one: `IndirectArguments` of the commands (the module's evaluation
+  and BasicRenderer's terrain region passes) threw `Resource use is not scalar`. SARP builds its first graph before any
+  publication, so its first build failed; the demo happened to build later. `PublishedStateResourceResolver::
+  UseFallbackBeforeFirstPublication` makes the declaration take the fallback, as `Resolve()` already did, and
+  `BrModulePublicationService` sets it on every family. The first publication is then a membership change, like a growth.
+  It is not the resolver's default: tried for every published resolver, ProceduralWind's view tokens taken from a fallback
+  lost their slot when the published backing replaced it (`Declared view has no lowered resource slot`).
+- **No material state before the module is set.** `CommitGpuVisibleSnapshot` drains its mutations and publishes nothing
+  until `SetMaterialsModule`, which commits. Otherwise the first state listed bins with no buffer to hold them. The module
+  and the module texture service are now created in `RendererLifecycle.cpp` right after the texture factory, not in
+  `CreateGlobalResources`.
+- **`BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY` also sets `initialBins`**, so the tests that force row growth force bin growth
+  too.
+- **Left for 3c or OP7:** the old-path counters (`Materials::Programs::OldPathCounters`, fixed size) and the startup
+  fallbacks are still `DynamicStructuredBuffer`s.

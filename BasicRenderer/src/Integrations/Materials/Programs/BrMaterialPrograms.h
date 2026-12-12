@@ -16,7 +16,7 @@
 //
 // The table owns, and registers with the MaterialManager's resolvers, every buffer below, each a family of the renderer's module
 // publication service (OP6b.2; docs/material/Module_Resource_Ownership.md §8). The group Materials::Programs holds the CPU-written
-// tables, which change together; the record bases, record pool, cursor and footprints are families of their own:
+// tables, which change together; the record pool, cursor and footprints are families of their own:
 //   Materials::Programs::Bindings   uint4 per material table row: (instance row + 1, bin, Reyes bin, voxel bin); 0 = not bound,
 //                                   ~0 = the program has no bin for that geometry yet
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
@@ -39,7 +39,6 @@
 //                                   live on a program whose ray hit variant is built (stage 7, below); ~0: the fixed hit shade
 //   Materials::Programs::ProxyRows  uint per material table row: its proxy instance row + 1, or 0 (stage 9, below)
 //   Materials::Evaluation::BinRecordWords  per bin (sized with the registry's slots), in the group
-//   Materials::Evaluation::RecordBases  per bin, GPU-written (the classification's scan), posted when the bins outgrow it
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor): the pool GPU-written, a new version when it
 //                                   grows to the words frames ask for (the cursor read back after the graph), never shrinking; the
 //                                   cursor GPU-modified, starting at zero (the classification resets and advances it)
@@ -249,6 +248,10 @@ namespace br::render {
 	bool BrMaterialProgramsHaveFourClosures();
 	// Whether a bin had no pixels at the last pixel count readback (the evaluate pass's test switch BR_TEST_SKIP_EMPTY_BINS, which
 	// measures what empty steps cost; Materials_Cutover.md P1). Thread-safe.
+	// BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY: every published family of the materials starts at this capacity instead of its own
+	// (the program table's, and the materials module's classification buffers, in bins), so content grows them (a test of growth
+	// under load). 0: unset.
+	uint64_t BrMaterialTableMinCapacity();
 	bool BrMaterialBinWasEmpty(uint32_t bin);
 
 	// The proxy program (stage 5c, above): its compiled program, sentinel instance and generated source; null when it does not
@@ -325,8 +328,9 @@ namespace br::render {
 		// live has not shown it, and two such readbacks have not passed without it (a row off screen). Readiness waits for them,
 		// since until then a streamed texture holds only its bootstrap mip (Materials_Cutover.md D12).
 		uint32_t AwaitingFootprintRows() const { return m_footprintFeedback.AwaitingRows(); }
-		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts), read back for coalescing.
-		void SetPixelCountBuffer(std::shared_ptr<DynamicStructuredBuffer<uint32_t>> counts) { m_pixelCounts = std::move(counts); }
+		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts, the materials module's), read back
+		// for coalescing through the family's resolver (the newest published version).
+		void SetPixelCountResolver(std::shared_ptr<org::IResourceResolver> counts) { m_pixelCounts = std::move(counts); }
 
 		using Stats = BrMaterialProgramTableStats;
 		Stats GetStats() const;
@@ -422,10 +426,9 @@ namespace br::render {
 			kRayHitBins, kProxyRows, kBinRecordWords, kBucketFlags, kStorageFamilyCount
 		};
 		// The families outside the group: GPU-written or GPU-modified, posted when they grow (or, footprints, reset).
-		enum FeedbackFamily : uint32_t { kRecordBases, kRecordPool, kRecordCursor, kFootprints, kFeedbackFamilyCount };
+		enum FeedbackFamily : uint32_t { kRecordPool, kRecordCursor, kFootprints, kFeedbackFamilyCount };
 		std::array<org::modules::IModulePublicationService::FamilyId, kFeedbackFamilyCount> m_feedbackFamilies{};
 		std::array<std::shared_ptr<org::IResourceResolver>, kFeedbackFamilyCount> m_feedbackResolvers;
-		uint64_t m_recordBasesElements = 0; // the record bases' posted size (bins)
 		uint64_t m_recordPoolWords = 0;     // the record pool's posted capacity
 		std::shared_ptr<org::modules::IModulePublicationService> m_publication;
 		org::modules::IModulePublicationService::GroupId m_storageGroup = 0;
@@ -441,7 +444,7 @@ namespace br::render {
 			bool fresh = false;
 			std::atomic<bool> inFlight{ false };
 		};
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_pixelCounts;
+		std::shared_ptr<org::IResourceResolver> m_pixelCounts;
 		std::shared_ptr<WordsReadback> m_pixelReadback;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_oldPathCounters;
 		std::shared_ptr<WordsReadback> m_oldPathReadback;

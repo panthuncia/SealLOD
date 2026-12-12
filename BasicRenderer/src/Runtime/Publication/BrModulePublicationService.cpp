@@ -123,6 +123,9 @@ BrModulePublicationService::FamilyId BrModulePublicationService::RegisterFamily(
 		.catalogVariant = id,
 		.gpuWritten = desc.gpuWritten });
 	auto resolver = std::make_shared<PublishedStateResourceResolver>(m_config.source, CatalogKey(id), m_config.makeFallback(desc), true);
+	// A family's passes name its views by resource name, and a family's backing already changes under them as it grows. So
+	// the fallback stands in before the first publication too: a scalar use (indirect arguments) has its one member.
+	resolver->UseFallbackBeforeFirstPublication();
 	f.resolver = std::move(resolver);
 	f.desc = std::move(desc);
 	m_families.push_back(std::move(f));
@@ -320,6 +323,11 @@ void BrModulePublicationService::Shutdown() {
 		f.family.reset();
 		f.resolver.reset();
 	}
+}
+
+std::uint64_t BrModulePublicationService::PostedRootRevision() const {
+	std::scoped_lock lock(m_mutex);
+	return m_rootRevision;
 }
 
 BrModulePublicationService::Stats BrModulePublicationService::GetStats() const {

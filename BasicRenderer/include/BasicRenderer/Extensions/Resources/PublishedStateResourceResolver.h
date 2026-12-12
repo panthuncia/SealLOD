@@ -46,6 +46,12 @@ public:
     // clones the resolver.
     void MakeLateBound() noexcept { m_lateBound = true; }
     [[nodiscard]] bool LateBound() const noexcept { return m_lateBound; }
+    // Before the first publication (no published state), a declaration sees the fallback rather than no member, as
+    // Resolve() does. A pass that uses the resource as a scalar (indirect arguments) needs one member when it is declared.
+    // The first publication is then a membership change, as a later one is. Only for resources whose passes name their
+    // views by resource name: a view token taken from the fallback has no slot once the published backing replaces it.
+    // Call it before the graph clones the resolver.
+    void UseFallbackBeforeFirstPublication() noexcept { m_fallbackBeforeFirstPublication = true; }
 
     std::vector<std::shared_ptr<org::Resource>> Resolve() const override {
         if (m_lateBound) return ResolveFallback();
@@ -173,6 +179,8 @@ public:
                     for (const auto* selection : state->resourceCatalog->FindSelections(m_query))
                         if (selection) appendSelection(*selection);
                 }
+            } else if (m_fallbackBeforeFirstPublication) {
+                resources = ResolveFallback();
             }
         } else {
             resources = ResolveFallback();
@@ -318,6 +326,7 @@ private:
     bool m_exact = false;
     bool m_configured = false;
     bool m_lateBound = false;
+    bool m_fallbackBeforeFirstPublication = false;
     std::shared_ptr<FallbackState> m_fallback;
     std::shared_ptr<SelectionState> m_selection;
     std::shared_ptr<LeaseBinding> m_leaseBinding;

@@ -137,20 +137,6 @@ namespace br::render {
 			return intent;
 		}
 
-		// BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY: every published family starts at this capacity instead of its own, so content grows
-		// it (a test of growth under load). 0: unset.
-		uint64_t ForcedMinimumCapacity() {
-			static const uint64_t value = [] {
-				char* text = nullptr;
-				size_t length = 0;
-				uint64_t parsed = 0;
-				if (_dupenv_s(&text, &length, "BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY") == 0 && text) parsed = std::strtoull(text, nullptr, 10);
-				std::free(text);
-				return parsed;
-			}();
-			return value;
-		}
-
 		template <class T>
 		std::shared_ptr<DynamicStructuredBuffer<T>> MakeTable(uint32_t capacity, const char* name, bool uav = false) {
 			auto buffer = DynamicStructuredBuffer<T>::CreateShared(capacity, name, uav);
@@ -255,6 +241,18 @@ namespace br::diagnostics {
 }
 
 namespace br::render {
+	uint64_t BrMaterialTableMinCapacity() {
+		static const uint64_t value = [] {
+			char* text = nullptr;
+			size_t length = 0;
+			uint64_t parsed = 0;
+			if (_dupenv_s(&text, &length, "BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY") == 0 && text) parsed = std::strtoull(text, nullptr, 10);
+			std::free(text);
+			return parsed;
+		}();
+		return value;
+	}
+
 
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key) {
 		if (!IsMaterialProgramBinKey(key)) return {};
@@ -456,7 +454,7 @@ namespace br::render {
 				{ kBucketFlags, program_res::BucketFlags, sizeof(uint32_t), 64u },
 			};
 			m_storageGroup = m_publication->CreateGroup("Materials::Programs");
-			const uint64_t forced = ForcedMinimumCapacity();
+			const uint64_t forced = BrMaterialTableMinCapacity();
 			for (const FamilySpec& spec : specs) {
 				org::modules::BufferFamilyDesc desc;
 				desc.name = std::string(spec.name);
@@ -468,11 +466,10 @@ namespace br::render {
 			g_bindingsFamily.store(m_storageFamilies[kBindings], std::memory_order_release);
 			if (forced != 0u) spdlog::info("Material programs: published tables start at {} elements (BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY)", forced);
 			// The families the GPU writes (OP6b.2c2): each posted on its own, when it grows (footprint resets are in place, after
-			// their readback's copy). The record bases and pool are rewritten every frame; the cursor and footprints keep what the
+			// their readback's copy). The record pool is rewritten every frame; the cursor and footprints keep what the
 			// GPU writes, from the contents the version starts with.
 			struct FeedbackSpec { FeedbackFamily family; std::string_view name; uint64_t capacity; bool gpuWritten; };
 			const FeedbackSpec feedback[] = {
-				{ kRecordBases, ::materials::evaluation::res::RecordBases, 256u, true },
 				{ kRecordPool, ::materials::surface::RecordPool, ::materials::surface::kRecordPoolInitialWords, true },
 				{ kRecordCursor, ::materials::surface::RecordCursor, ::materials::surface::kRecordCursorWords, false },
 				{ kFootprints, program_res::Footprints, m_footprintFeedback.Words(), false },
@@ -487,9 +484,6 @@ namespace br::render {
 				m_feedbackFamilies[spec.family] = m_publication->RegisterFamily(std::move(desc));
 				m_feedbackResolvers[spec.family] = m_publication->Resolver(m_feedbackFamilies[spec.family]);
 			}
-			org::modules::BufferIntent bases;
-			bases.elementCount = m_recordBasesElements = 256u;
-			m_publication->Post(m_feedbackFamilies[kRecordBases], std::move(bases));
 			org::modules::BufferIntent pool;
 			pool.elementCount = pool.capacity = m_recordPoolWords = ::materials::surface::kRecordPoolInitialWords;
 			m_publication->Post(m_feedbackFamilies[kRecordPool], std::move(pool));
@@ -529,7 +523,6 @@ namespace br::render {
 		resolvers[program_res::BucketFlags] = m_storageResolvers[kBucketFlags];
 		resolvers[::materials::evaluation::res::BinRecordWords] = m_storageResolvers[kBinRecordWords];
 		resolvers[program_res::Footprints] = m_feedbackResolvers[kFootprints];
-		resolvers[::materials::evaluation::res::RecordBases] = m_feedbackResolvers[kRecordBases];
 		resolvers[::materials::surface::RecordPool] = m_feedbackResolvers[kRecordPool];
 		resolvers[::materials::surface::RecordCursor] = m_feedbackResolvers[kRecordCursor];
 		resources[program_res::OldPathCounters] = m_oldPathCounters;
@@ -1273,7 +1266,13 @@ namespace br::render {
 		if (!service || !m_pixelCounts) return;
 		if (m_pixelReadback->inFlight.exchange(true)) return;
 		m_commitsSincePixelReadback = 0;
-		service->RequestReadbackCaptureAfterGraph(m_pixelCounts.get(), {}, [readback = m_pixelReadback](ReadbackCaptureResult&& result) {
+		// The newest published version: a readback that straddles a new version reads the old one, whose counts are still per bin.
+		const auto resolved = m_pixelCounts->Resolve();
+		if (resolved.empty() || !resolved.front()) {
+			m_pixelReadback->inFlight.store(false, std::memory_order_release);
+			return;
+		}
+		service->RequestReadbackCaptureAfterGraph(resolved.front().get(), {}, [readback = m_pixelReadback, counts = resolved.front()](ReadbackCaptureResult&& result) {
 			{
 				std::scoped_lock lock(readback->mutex);
 				readback->words.resize(result.data.size() / sizeof(uint32_t));
@@ -1544,13 +1543,9 @@ namespace br::render {
 			}
 			m_runtime.BinRecordWords(bins, m_binRecordWords);
 		}
-		// The record bases cover every bin, and the footprint words every instance row (reports of the old size are dropped with
-		// the new version). Both are posted before the group, so a publication naming the group's new bins or rows names them too.
-		if (m_binRecordWords.size() > m_recordBasesElements) {
-			org::modules::BufferIntent bases;
-			bases.elementCount = m_recordBasesElements = m_binRecordWords.size();
-			m_publication->Post(m_feedbackFamilies[kRecordBases], std::move(bases));
-		}
+		// The footprint words cover every instance row (reports of the old size are dropped with the new version). They are posted
+		// before the group, so a publication naming the group's new rows names them too. (The record bases, per bin, are the materials
+		// module's classification buffers, OP6b.3b.)
 		if (m_footprintFeedback.Grow(m_runtime)) PostFootprints();
 		std::vector<uint32_t> bucketFlags(std::max<size_t>(m_publishedBucketFlags.size(), 64u), 0u);
 		std::ranges::copy(m_publishedBucketFlags, bucketFlags.begin());

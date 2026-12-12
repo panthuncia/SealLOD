@@ -289,6 +289,8 @@ namespace br::render {
     std::shared_ptr<::materials::Module> CreateBrMaterialsModule() {
         ::materials::ModuleOptions options;
         options.classifications = { std::string(kBrMaterialsMainClassification), std::string(kBrMaterialsHitClassification) };
+        if (const uint64_t forced = BrMaterialTableMinCapacity(); forced != 0u)
+            options.initialBins = static_cast<uint32_t>(std::min<uint64_t>(forced, ::materials::evaluation::kMaxBins));
         return ::materials::Module::Create(&ModuleHost(), std::move(options));
     }
 
@@ -299,6 +301,14 @@ namespace br::render {
             bindings.resources[::materials::surface::ExportName(kBrMaterialsMainClassification, true, target)] = std::string(target.name);
             bindings.resources[::materials::surface::ExportName(kBrMaterialsHitClassification, false, target)] = BrRayHitResourceName(target.name);
         }
+        // The classification buffers: the primary's by the module's names (no binding), the hit classification's by the names the
+        // hit passes declare (MakeBrMaterialHitEvaluationOptions' resourceName).
+        for (uint32_t buffer = 0; buffer < uint32_t(::materials::BinBuffer::Count); ++buffer) {
+            const auto name = ::materials::BinBufferName(::materials::BinBuffer(buffer));
+            bindings.resources[::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name)] = BrRayHitResourceName(name);
+        }
+        for (const std::string_view name : { ::materials::evaluation::res::PixelList, ::materials::evaluation::res::TotalPixelCount })
+            bindings.resources[::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name)] = BrRayHitResourceName(name);
         return bindings;
     }
 

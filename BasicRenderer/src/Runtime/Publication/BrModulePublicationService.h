@@ -103,6 +103,9 @@ public:
 	// Later posts are dropped and the families release their pools. Before the request service stops.
 	void Shutdown();
 
+	// Any thread: the revision of the newest root posted (0 before any). A state whose contents assume the versions posted so
+	// far (a material state whose bins a grown classification buffer holds) requires the root at least at this revision.
+	[[nodiscard]] std::uint64_t PostedRootRevision() const;
 	// The elements of the version a state names for a family; 0 when it names none.
 	[[nodiscard]] static std::uint64_t ElementCount(const PublishedRendererState* state, FamilyId family);
 

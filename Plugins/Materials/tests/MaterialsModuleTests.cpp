@@ -3,13 +3,19 @@
 //   host's bound names;
 // - rebuilds at one extent get the same objects (a host's epoch graphs share one surface), another extent new ones;
 // - the lookup tables come from the host's texture service once, with each table's size and contents;
-// - without an extent, a build fails naming a surface export.
+// - without an extent, a build fails naming a Frame export;
+// - each instance's classification buffers are published families: their resolvers bind versions sized for ModuleOptions'
+//   initialBins, EnsureBinCapacity grows them by doubling with one new version each, and their pixel list and total are made for
+//   each graph at the extent.
 #include <Materials/Materials.h>
 #include <Materials/MaterialsModule.h>
 #include <Materials/SurfaceContract.h>
 #include <OpenRenderGraph/GraphHost.h>
 #include <OpenRenderGraph/Runtime.h>
 #include <ORGModuleServices/Modules/DefaultModuleHost.h>
+#include <ORGModuleServices/Modules/DefaultPublicationService.h>
+#include <Materials/MaterialEvaluation.h>
+#include <Resources/Buffers/Buffer.h>
 #include <ORGModuleServices/Modules/TextureService.h>
 #include <Render/RenderGraph/ModuleBindings.h>
 #include <Render/Runtime/ITaskService.h>
@@ -81,7 +87,9 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
     RecordingTextureService textures;
     org::modules::DefaultModuleHost moduleHost;
     moduleHost.Provide<org::modules::ITextureService>(&textures);
-    auto module = materials::Module::Create(&moduleHost, { .classifications = { "Main", "RayHits" } });
+    auto& publication = moduleHost.EnablePublication({ .uploads = runtime->Uploads() });
+    auto module = materials::Module::Create(&moduleHost, { .classifications = { "Main", "RayHits" }, .initialBins = 64 });
+    CHECK(module->BinCapacity() == 64);
 
     // The tables: asked for once, each with its whole contents.
     const auto tables = materials::LookupTables();
@@ -97,6 +105,10 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
     for (const materials::surface::Target& target : materials::surface::Targets())
         if (materials::surface::IsFrameTarget(target))
             bindings.resources[module->SurfaceExport(1, target)] = "host.hits/" + std::string(target.name);
+    for (const std::string_view name : { materials::evaluation::res::PixelList, materials::evaluation::res::TotalPixelCount })
+        bindings.resources[module->ClassificationExport(1, name)] = "host.hits/" + std::string(name);
+    CHECK(module->ClassificationExport(0, materials::evaluation::res::PixelList) == materials::evaluation::res::PixelList);
+    CHECK(module->ClassificationExport(1, materials::evaluation::res::PixelList) == "Materials::RayHits::Evaluation::PixelList");
     const auto surfaceName = [&](size_t classification, const materials::surface::Target& target) {
         return classification == 0 ? module->SurfaceExport(0, target) : "host.hits/" + std::string(target.name);
     };
@@ -104,16 +116,49 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
     {
         org::GraphHost host({ .runtime = runtime });
         host.AddExtension("Materials", org::modules::facade::ExtensionFactory(module), {}, bindings);
+        uint64_t frames = 0;
         const auto frame = [&] {
+            publication.AcceptPublished();
             host.ExecuteFrame(nullptr, [](org::RenderGraph&) {});
-            return device.WaitIdle() == rhi::Result::Ok;
+            const bool idle = device.WaitIdle() == rhi::Result::Ok;
+            publication.FramesCompleted(++frames);
+            return idle;
         };
-        // No extent: the build fails naming a surface export.
+        // The bytes of the version a classification buffer's resolver binds now.
+        const auto boundBytes = [&](size_t classification, materials::BinBuffer buffer) -> size_t {
+            const auto resolver = module->BinResolver(classification, buffer);
+            const auto resolved = resolver ? resolver->Resolve() : std::vector<std::shared_ptr<org::Resource>>{};
+            const auto* bound = resolved.empty() ? nullptr : dynamic_cast<org::Buffer*>(resolved.front().get());
+            return bound ? bound->GetSize() : 0;
+        };
+        // Frames until every buffer of both instances binds a version for `bins` (versions build off the frame thread).
+        const auto bindsBins = [&](uint32_t bins) {
+            for (int attempt = 0; attempt < 200; ++attempt) {
+                bool all = true;
+                for (size_t classification = 0; classification < 2; ++classification) {
+                    for (uint32_t b = 0; b < uint32_t(materials::BinBuffer::Count); ++b) {
+                        const auto buffer = materials::BinBuffer(b);
+                        const bool blocks = buffer == materials::BinBuffer::BlockSums || buffer == materials::BinBuffer::ScannedBlockSums;
+                        const size_t stride = buffer == materials::BinBuffer::Commands ? materials::evaluation::kCommandStride : 4u;
+                        const size_t elements = blocks ? 2u * materials::evaluation::BlockCount(bins) : bins;
+                        all &= boundBytes(classification, buffer) == elements * stride;
+                    }
+                }
+                if (all) return true;
+                if (!frame()) return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return false;
+        };
+        // No extent: the build fails naming a Frame export.
         std::vector<std::string> failures;
         host.SetEpochFailedCallback([&](const org::GraphHost::EpochFailure& failure) { failures.push_back(failure.error); });
         try { (void)frame(); } catch (const std::exception&) {} // with no graph at all, the frame throws too
         host.PollEpochFailures();
-        CHECK(failures.size() == 1 && failures.front().find("Materials::Surface::") != std::string::npos);
+        // The export it names is one of the Frame exports (a surface plane, a pixel list or total), whichever the graph checks first.
+        CHECK(failures.size() == 1 && failures.front().find("is not registered") != std::string::npos
+            && (failures.front().find("::Surface::") != std::string::npos || failures.front().find("PixelList") != std::string::npos
+                || failures.front().find("TotalPixelCount") != std::string::npos));
 
         host.SetRenderExtent({ 64, 32 });
         host.RequestRebuild("materials module test");
@@ -135,6 +180,25 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
         for (const materials::LookupTable& table : tables) CHECK(Registered(host, std::string(table.name)) != nullptr);
         const auto table0 = Registered(host, std::string(tables.front().name));
 
+        // The classification buffers: versions for 64 bins, then one growth to 128 (doubling) for 100.
+        CHECK(bindsBins(64));
+        CHECK(module->EnsureBinCapacity(40) == 64);
+        CHECK(module->EnsureBinCapacity(100) == 128 && module->BinCapacity() == 128);
+        CHECK(bindsBins(128));
+        // The pixel list and total, at the extent, by the module's names and the bound ones.
+        std::shared_ptr<org::Resource> pixelLists[2];
+        for (size_t classification = 0; classification < 2; ++classification) {
+            const auto name = [&](std::string_view res) {
+                return classification == 0 ? std::string(res) : "host.hits/" + std::string(res);
+            };
+            pixelLists[classification] = Registered(host, name(materials::evaluation::res::PixelList));
+            const auto* list = dynamic_cast<org::Buffer*>(pixelLists[classification].get());
+            CHECK(list && list->GetSize() == size_t(64) * 32 * materials::evaluation::kPixelRefStride);
+            const auto* total = dynamic_cast<org::Buffer*>(Registered(host, name(materials::evaluation::res::TotalPixelCount)).get());
+            CHECK(total && total->GetSize() == sizeof(uint32_t));
+        }
+        CHECK(pixelLists[0] != pixelLists[1]);
+
         // A rebuild at the same extent: the same objects.
         host.RequestRebuild("materials module test");
         CHECK(frame());
@@ -142,6 +206,9 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
         for (size_t classification = 0; classification < 2; ++classification)
             for (const materials::surface::Target& target : materials::surface::Targets())
                 if (materials::surface::IsFrameTarget(target)) CHECK(Registered(host, surfaceName(classification, target)) == first[index++]);
+
+        // The pixel list is made for each graph.
+        CHECK(Registered(host, std::string(materials::evaluation::res::PixelList)) != pixelLists[0]);
 
         // Another extent: new planes of that size; the tables stay, made once.
         host.SetRenderExtent({ 32, 16 });

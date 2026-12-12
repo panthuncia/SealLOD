@@ -15,6 +15,7 @@
 #include <BasicRenderer/Renderer.h>
 #include <Materials/MaterialsModule.h>
 #include "Modules/BrModuleTextureService.h"
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "OpenRenderGraph/Runtime.h"
 #include "Runtime/StateGraph/AsyncStateGraph.h"
@@ -944,6 +945,11 @@ void Renderer::Initialize(
     m_pTextureFactory = TextureFactory::CreateUnique(m_orgRuntime->Uploads());
     m_textureJobs = std::make_unique<br::render::TextureJobGraph>(m_orgRuntime, *m_pTextureFactory, m_numFramesInFlight);
     m_pTextureFactory->SetJobUploadService(m_textureJobs->Uploads());
+    // The materials module, as soon as its texture service can make its lookup tables (on this thread) and before the material
+    // manager commits a bin: its classification buffers hold the bins, and a material state publishes no more than they hold.
+    br::SetModuleTextureFactory(m_pTextureFactory.get());
+    m_materialsModule = br::render::CreateBrMaterialsModule();
+    if (m_pMaterialManager) m_pMaterialManager->SetMaterialsModule(m_materialsModule);
     m_textureJobs->StartSelfTestIfRequested();
     m_clodRayTracingSystem = clod::CreateCLodRayTracingSystem();
     m_pEnvironmentManager->SetBc6hCompressor([factory = m_pTextureFactory.get()](std::shared_ptr<TextureSourceData> source,

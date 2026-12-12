@@ -3,8 +3,12 @@
 // resources it makes and exports, by lifetime class.
 //   - Frame: each classification instance's surface (SurfaceContract.h's planes but the record pool and cursor), made at the
 //     build's render extent and kept while the extent stays, so every graph of one extent (a host's epochs) shares one set.
+//     Each instance's pixel list (one PixelRef per pixel of the extent) and pixel total, made for each graph.
 //   - Persistent: the closure lookup tables (Materials.h res::Slab::*), made once through the host's texture service
 //     (org::modules::ITextureService) with their contents.
+//   - Published: each instance's bin-sized classification buffers (pixel counts, offsets, write cursors, record bases, block
+//     sums, commands), buffer families of the host's publication service (org::modules::IModulePublicationService), all in one
+//     group. They start at ModuleOptions::initialBins and grow by a new version (EnsureBinCapacity), never in place.
 // The host adds the module's extension to every graph that reads them (ExtensionFactory) and binds the export names to its
 // own, or reads them by the module's names. The module adds no passes yet: the host builds the classification and evaluation
 // passes (MaterialEvaluation.h), which declare the exports by the host's names.
@@ -17,9 +21,10 @@
 
 #include <Materials/SurfaceContract.h>
 #include <ORGModuleServices/Facade/Module.h>
+#include <ORGModuleServices/Modules/PublicationService.h>
 
 namespace org::modules { class IModuleHost; }
-namespace org { class Resource; }
+namespace org { class Resource; class IResourceResolver; }
 
 namespace materials {
 
@@ -29,7 +34,17 @@ struct ModuleOptions {
     // The classification instances the host runs, the primary first: one over the visibility buffer, and any other over its
     // own samples (BasicRenderer's reflection hits). Each has a surface of its own. A name is one segment: no "::", no dots.
     std::vector<std::string> classifications{ "Main" };
+    // The bins the classification buffers hold at first; EnsureBinCapacity grows them.
+    uint32_t initialBins = 256;
 };
+
+// A classification instance's bin-sized buffers (evaluation::res names, Materials.h).
+enum class BinBuffer : uint32_t { PixelCounts, Offsets, WriteCursors, RecordBases, BlockSums, ScannedBlockSums, Commands, Count };
+std::string_view BinBufferName(BinBuffer buffer); // its evaluation::res name
+
+// A classification's export name for one of its buffers (an evaluation::res name): the name itself for the primary,
+// "Materials::<classification>::Evaluation::<leaf>" for any other.
+std::string ClassificationExportName(std::string_view classification, bool primary, std::string_view resName);
 
 class Module final : public org::modules::facade::Module {
 public:
@@ -46,6 +61,20 @@ public:
         return surface::ExportName(m_options.classifications.at(classification), classification == 0, target);
     }
 
+    // A classification's export name for one of its buffers (ClassificationExportName).
+    std::string ClassificationExport(size_t classification, std::string_view resName) const {
+        return ClassificationExportName(m_options.classifications.at(classification), classification == 0, resName);
+    }
+
+    // The bins every posted version of the classification buffers holds. Any thread.
+    uint32_t BinCapacity() const;
+    // Any thread: grows the classification buffers of every instance to hold `bins` (doubling), each as a new version of one
+    // group post, so frames bind either all old or all new ones; contents are not kept (the GPU rewrites them each frame).
+    // Returns the capacity. Without the publication service nothing is posted and the capacity stays 0.
+    uint32_t EnsureBinCapacity(uint32_t bins);
+    // A classification buffer's resolver (the newest published version, as frames bind it); null without the service.
+    std::shared_ptr<org::IResourceResolver> BinResolver(size_t classification, BinBuffer buffer) const;
+
     void Describe(org::modules::facade::ManifestBuilder& manifest) override;
     void ProvideExports(org::modules::facade::ExportSetup& exports) override;
     void AddPasses(org::modules::facade::PassList&) override {}
@@ -56,7 +85,18 @@ private:
         std::vector<std::pair<std::string, std::shared_ptr<org::Resource>>> planes; // export name, plane
     };
 
+    void PostBins(uint32_t bins); // under m_binMutex
+
     ModuleOptions m_options;
+    org::modules::IModulePublicationService* m_publication = nullptr;
+    org::modules::IModulePublicationService::GroupId m_binGroup = org::modules::IModulePublicationService::kNoGroup;
+    struct BinFamilies {
+        org::modules::IModulePublicationService::FamilyId family[size_t(BinBuffer::Count)]{};
+        std::shared_ptr<org::IResourceResolver> resolver[size_t(BinBuffer::Count)];
+    };
+    std::vector<BinFamilies> m_bins; // per classification
+    mutable std::mutex m_binMutex;
+    uint32_t m_binCapacity = 0; // under m_binMutex
     std::vector<std::pair<std::string, std::shared_ptr<org::Resource>>> m_tables; // export name, table
     std::mutex m_mutex; // graphs build on the host's build threads
     std::vector<Surface> m_surfaces; // per classification

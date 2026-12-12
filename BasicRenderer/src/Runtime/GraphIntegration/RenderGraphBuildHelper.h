@@ -78,32 +78,10 @@ inline void RegisterVisUtilResources(org::RenderGraph* graph)
     auto& rm = ::ResourceManager::GetInstance();
     (void)rm;
 
-    // Total pixel count buffer (uint[1])
-    auto totalPixelCountBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        1,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    totalPixelCountBuffer->SetAllowAlias(true);
-    totalPixelCountBuffer->SetName("VisUtil::TotalPixelCountBuffer");
-    org::memory::SetResourceUsageHint(*totalPixelCountBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource(materials::evaluation::res::TotalPixelCount, totalPixelCountBuffer);
+    // The classification's pixel list and total are the materials module's (its Frame exports, at the build's extent).
 
-	// PixelRef: packed pixel coordinates followed by the cached 64-bit visibility key.
+    // PixelRef: packed pixel coordinates followed by the cached 64-bit visibility key (the terrain regions' pixel list).
     struct PixelRefPOD { uint32_t pixelXY; uint32_t visibilityKey[2]; };
-    auto pixelListBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        maxPixels,
-        sizeof(PixelRefPOD),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-	pixelListBuffer->SetAllowAlias(true);
-    pixelListBuffer->SetName("VisUtil::PixelListBuffer");
-    org::memory::SetResourceUsageHint(*pixelListBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource(materials::evaluation::res::PixelList, pixelListBuffer);
 
     constexpr uint32_t maxTerrainRegions = 65536u;
     auto terrainRegionPixelCountBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
@@ -565,19 +543,8 @@ inline void BuildRayTracedReflectionPasses(org::RenderGraph* graph, std::shared_
 
     // Trace, classify the hits by program and evaluate them into the hit surface, then shade (RayTracedReflectionsPass.h; stage 7).
     auto hits = RayTracedReflectionsPass::CreateHitBuffer();
-    // The hit surface is the materials module's (its RayHits classification's exports, bound to BrRayHitResourceName's names).
-    {
-        struct PixelRefPOD { uint32_t pixelXY; uint32_t visibilityKey[2]; };
-        auto pixelList = org::Buffer::CreateUnmaterializedStructuredBuffer(uint64_t(resolution.x) * resolution.y, sizeof(PixelRefPOD), true,
-            false, false, rhi::HeapType::DeviceLocal);
-        pixelList->SetAllowAlias(true);
-        pixelList->SetName("ReflectionHits::PixelListBuffer");
-        graph->RegisterResource(br::render::BrRayHitResourceName(materials::evaluation::res::PixelList), pixelList);
-        auto total = org::Buffer::CreateUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
-        total->SetAllowAlias(true);
-        total->SetName("ReflectionHits::TotalPixelCountBuffer");
-        graph->RegisterResource(br::render::BrRayHitResourceName(materials::evaluation::res::TotalPixelCount), total);
-    }
+    // The hit surface, pixel list and total are the materials module's (its RayHits classification's exports, bound to
+    // BrRayHitResourceName's names).
     graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Pass", RayTracedReflectionsPass::Mode::Trace, hits, slabs, terrainRvt);
     TagPassTechnique(graph, "Ray Traced Reflections Pass", "Ray Tracing::Reflections");
     {

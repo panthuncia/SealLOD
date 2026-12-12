@@ -15,6 +15,7 @@
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "Runtime/Publication/BrModulePublicationService.h"
+#include <Materials/MaterialsModule.h>
 #include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
@@ -323,59 +324,12 @@ MaterialManager::MaterialManager() {
 	org::memory::SetResourceUsageHint(*startupBase, "Material startup fallback");
 	org::memory::SetResourceUsageHint(*startupCoverage, "Material startup fallback");
 
-	// GPU-written frame scratch is not authored scene data. Allocate the bounded
-	// compile-flag domain up front so async material admission never replaces a
-	// backing resource while a frame snapshot is recording against it.
-	constexpr uint32_t initialBinCapacity = 256u;
-    m_materialPixelCountBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialBinCapacity, "VisUtil::MaterialPixelCountBuffer", true);
-    m_materialOffsetBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialBinCapacity, "VisUtil::MaterialOffsetBuffer", true);
-	m_materialWriteCursorBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(initialBinCapacity, "VisUtil::MaterialWriteCursorBuffer", true);
-	org::memory::SetResourceUsageHint(*m_materialPixelCountBuffer, "Material evaluation buffers");
-	org::memory::SetResourceUsageHint(*m_materialOffsetBuffer, "Material evaluation buffers");
-	org::memory::SetResourceUsageHint(*m_materialWriteCursorBuffer, "Material evaluation buffers");
-
-	// Per-block arrays for hierarchical scan
-	const uint32_t numBlocks = (initialBinCapacity + kScanBlockSize - 1u) / kScanBlockSize;
-	// Two sums per block: the pixel counts', then the program bins' record words' (materialClassify.hlsl).
-	m_blockSumsBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(std::max(1u, 2u * numBlocks), "VisUtil::BlockSumsBuffer", true);
-	m_scannedBlockSumsBuffer = DynamicStructuredBuffer<uint32_t>::CreateShared(std::max(1u, 2u * numBlocks), "VisUtil::ScannedBlockSumsBuffer", true);
-	org::memory::SetResourceUsageHint(*m_blockSumsBuffer, "Material evaluation buffers");
-	org::memory::SetResourceUsageHint(*m_scannedBlockSumsBuffer, "Material evaluation buffers");
-
-	// Indirect command buffer for material evaluation
-	m_materialEvaluationCommandBuffer = DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>::CreateShared(initialBinCapacity, "IndirectCommandBuffers::MaterialEvaluationCommandBuffer", true);
-	org::memory::SetResourceUsageHint(*m_materialEvaluationCommandBuffer, "Indirect command buffers");
-
-	m_resources[materials::evaluation::res::PixelCounts] = m_materialPixelCountBuffer;
-	m_resources[materials::evaluation::res::Offsets] = m_materialOffsetBuffer;
-	m_resources[materials::evaluation::res::WriteCursors] = m_materialWriteCursorBuffer;
-	m_resources[materials::evaluation::res::BlockSums] = m_blockSumsBuffer;
-	m_resources[materials::evaluation::res::ScannedBlockSums] = m_scannedBlockSumsBuffer;
-	m_resources[materials::evaluation::res::Commands] = m_materialEvaluationCommandBuffer;
-	// The hit classification's (stage 7), the same sizes.
-	{
-		const auto make = [&](std::string_view name, uint32_t count) {
-			auto buffer = DynamicStructuredBuffer<uint32_t>::CreateShared(count, "ReflectionHits::" + std::string(name), true);
-			org::memory::SetResourceUsageHint(*buffer, "Material evaluation buffers");
-			m_resources[org::ResourceIdentifier{ br::render::BrRayHitResourceName(name) }] = buffer;
-			return buffer;
-		};
-		m_hitBins.pixelCounts = make(materials::evaluation::res::PixelCounts, initialBinCapacity);
-		m_hitBins.offsets = make(materials::evaluation::res::Offsets, initialBinCapacity);
-		m_hitBins.writeCursors = make(materials::evaluation::res::WriteCursors, initialBinCapacity);
-		m_hitBins.recordBases = make(materials::evaluation::res::RecordBases, initialBinCapacity);
-		m_hitBins.blockSums = make(materials::evaluation::res::BlockSums, std::max(1u, 2u * numBlocks));
-		m_hitBins.scannedBlockSums = make(materials::evaluation::res::ScannedBlockSums, std::max(1u, 2u * numBlocks));
-		m_hitBins.commands = DynamicStructuredBuffer<MaterialEvaluationIndirectCommand>::CreateShared(initialBinCapacity,
-			"ReflectionHits::MaterialEvaluationCommandBuffer", true);
-		org::memory::SetResourceUsageHint(*m_hitBins.commands, "Indirect command buffers");
-		m_resources[org::ResourceIdentifier{ br::render::BrRayHitResourceName(materials::evaluation::res::Commands) }] = m_hitBins.commands;
-	}
-	// The program bins' tables, the per-bin record words and bases, and the record pool with its cursor.
+	// The classification buffers (pixel counts, offsets, write cursors, record bases, block sums, commands, per classification) are
+	// the materials module's (SetMaterialsModule).
+	// The program bins' tables, the per-bin record words, and the record pool with its cursor.
 	// Its published storage goes through the renderer's module publication service (made before this manager).
 	m_programTable = std::make_unique<br::render::BrMaterialProgramTable>(br::render::GetModulePublicationService());
 	m_programTable->AddResources(m_resources, m_resolvers);
-	m_programTable->SetPixelCountBuffer(m_materialPixelCountBuffer);
 	// Texture streaming is the programs' footprint feedback's client (Materials_Cutover.md stage 3e).
 	m_programTable->SetFootprintSink([streaming = m_textureStreamingManager.get()](std::span<const std::pair<uint32_t, float>> footprints) {
 		if (streaming) streaming->ReportTextureFootprints(footprints);
@@ -402,8 +356,8 @@ MaterialManager::MaterialManager() {
 	m_resolvers[Builtin::PerMaterialDataBuffer] = m_materialTableResolvers[0];
 	m_resolvers[kPerMaterialCoverageBuffer] = m_materialTableResolvers[1];
 
-	// The host bins' fixed slots size the evaluation buffers before passes, materialization or uploads touch them.
-	CommitGpuVisibleSnapshot();
+	// The first material state is committed once the materials module is set (SetMaterialsModule): its classification buffers
+	// must hold the bins a state lists.
 }
 
 MaterialManager::~MaterialManager() {
@@ -2277,44 +2231,38 @@ void MaterialManager::EnsureMaterialBufferCapacity(unsigned int requiredSlots) {
 void MaterialManager::EnsureBinBufferCapacity(unsigned int requiredSlots) {
 	ZoneScopedN("MaterialManager::EnsureBinBufferCapacity");
 	ZoneValue(requiredSlots);
-	const auto currentCapacity = m_materialPixelCountBuffer ? m_materialPixelCountBuffer->Capacity() : 0u;
-	if (requiredSlots <= currentCapacity) {
+	const auto module = std::atomic_load(&m_materialsModule);
+	const auto currentCapacity = module ? module->BinCapacity() : 0u;
+	if (!module || requiredSlots <= currentCapacity) {
 		TracyPlot("MaterialManager.BinBufferGrow", int64_t{ 0 });
 		return;
 	}
 	TracyPlot("MaterialManager.BinBufferGrow", int64_t{ 1 });
-
-	unsigned int newCapacity = std::max(1u, currentCapacity);
-	while (newCapacity < requiredSlots) {
-		newCapacity *= 2u;
-	}
+	// A new version of every classification buffer, in one group post (nothing is copied: the GPU rewrites them each frame). The
+	// material states from here on require the root that names them.
+	const auto newCapacity = module->EnsureBinCapacity(requiredSlots);
+	if (const auto publication = br::render::GetModulePublicationService()) m_binCapacityRoot.store(publication->PostedRootRevision());
 	TracyPlot("MaterialManager.BinBufferOldCapacity", static_cast<int64_t>(currentCapacity));
 	TracyPlot("MaterialManager.BinBufferNewCapacity", static_cast<int64_t>(newCapacity));
-
-	spdlog::info("MaterialManager: growing compile-flags buffers oldCapacity={} newCapacity={} requiredSlots={}",
+	spdlog::info("MaterialManager: growing the classification buffers oldCapacity={} newCapacity={} requiredSlots={}",
 		currentCapacity,
 		newCapacity,
 		requiredSlots);
-
-	{
-		ZoneScopedN("MaterialManager::EnsureBinBufferCapacity::ResizeSlotBuffers");
-		m_materialPixelCountBuffer->Resize(newCapacity);
-		m_materialOffsetBuffer->Resize(newCapacity);
-		m_materialWriteCursorBuffer->Resize(newCapacity);
-		m_materialEvaluationCommandBuffer->Resize(newCapacity);
-		for (const auto& buffer : { m_hitBins.pixelCounts, m_hitBins.offsets, m_hitBins.writeCursors, m_hitBins.recordBases }) buffer->Resize(newCapacity);
-		m_hitBins.commands->Resize(newCapacity);
-	}
-	{
-		ZoneScopedN("MaterialManager::EnsureBinBufferCapacity::ResizeBlockBuffers");
-		const uint32_t numBlocks = (newCapacity + kScanBlockSize - 1u) / kScanBlockSize;
-		// Two sums per block: the pixel counts', then the program bins' record words' (materialClassify.hlsl).
-		m_blockSumsBuffer->Resize(std::max(1u, 2u * numBlocks));
-		m_scannedBlockSumsBuffer->Resize(std::max(1u, 2u * numBlocks));
-		m_hitBins.blockSums->Resize(std::max(1u, 2u * numBlocks));
-		m_hitBins.scannedBlockSums->Resize(std::max(1u, 2u * numBlocks));
-	}
 	if (m_programTable) m_programTable->EnsureBinCapacity(newCapacity);
+}
+
+void MaterialManager::SetMaterialsModule(std::shared_ptr<::materials::Module> module) {
+	if (module) {
+		if (const auto publication = br::render::GetModulePublicationService()) m_binCapacityRoot.store(publication->PostedRootRevision());
+		if (m_programTable) {
+			m_programTable->SetPixelCountResolver(module->BinResolver(0, ::materials::BinBuffer::PixelCounts));
+			m_programTable->EnsureBinCapacity(module->BinCapacity());
+		}
+	}
+	const bool set = module != nullptr;
+	std::atomic_store(&m_materialsModule, std::move(module));
+	// The first material state (none is committed without the module).
+	if (set) ScheduleGpuVisibleSnapshotCommit(true);
 }
 
 bool MaterialManager::TryGetBin(br::render::MaterialBinKey key, unsigned int& slot) const {
@@ -2351,6 +2299,8 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 	MaterialAcceptanceScope acceptance;
 	DrainPostedMaterialMutations();
 	BT_ZONE_SCOPE("MaterialManager::CommitGpuVisibleSnapshot");
+	// No state before the materials module: no buffer would hold its bins. SetMaterialsModule commits once it is set.
+	if (!std::atomic_load(&m_materialsModule)) return 0;
 	if (m_programTable) {
 		// Program bins: acquired here, before the slots are counted; live once the published state lists them.
 		std::shared_ptr<const br::render::PublishedRendererState> published;
@@ -2385,26 +2335,13 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 		RegistryLock registryLock(m_registryMutex);
 		binsUsed = m_binRegistry.GetSlotsUsed();
 	}
-	if (m_materialPixelCountBuffer && binsUsed > m_materialPixelCountBuffer->Capacity()) {
+	const auto materialsModule = std::atomic_load(&m_materialsModule);
+	if (materialsModule && binsUsed > materialsModule->BinCapacity()) {
 		BT_ZONE_SCOPE("MaterialManager::CommitGpuVisibleSnapshot::EnsureBinBufferCapacity");
 		EnsureBinBufferCapacity(binsUsed);
 	}
-	const auto slotResidentCapacity = static_cast<unsigned int>((std::min<uint64_t>)(
-		(std::min<uint64_t>)(m_materialPixelCountBuffer ? m_materialPixelCountBuffer->ResidentCapacity() : 0u,
-			m_materialOffsetBuffer ? m_materialOffsetBuffer->ResidentCapacity() : 0u),
-		(std::min<uint64_t>)(m_materialWriteCursorBuffer ? m_materialWriteCursorBuffer->ResidentCapacity() : 0u,
-			m_materialEvaluationCommandBuffer ? m_materialEvaluationCommandBuffer->ResidentCapacity() : 0u)));
-	// The hit classification lists bins by the same slots (stage 7).
-	uint64_t hitResidentCapacity = m_hitBins.commands ? m_hitBins.commands->ResidentCapacity() : 0u;
-	for (const auto& buffer : { m_hitBins.pixelCounts, m_hitBins.offsets, m_hitBins.writeCursors, m_hitBins.recordBases })
-		hitResidentCapacity = (std::min<uint64_t>)(hitResidentCapacity, buffer ? buffer->ResidentCapacity() : 0u);
-	const auto blockResidentCapacity = static_cast<unsigned int>((std::min<uint64_t>)(
-		m_blockSumsBuffer ? m_blockSumsBuffer->ResidentCapacity() : 0u,
-		m_scannedBlockSumsBuffer ? m_scannedBlockSumsBuffer->ResidentCapacity() : 0u));
-	const auto scanCoveredSlots = blockResidentCapacity * kScanBlockSize;
-	const auto publishedSlots = (std::min<unsigned int>)(
-		binsUsed,
-		(std::min<unsigned int>)((std::min<unsigned int>)(slotResidentCapacity, static_cast<unsigned int>(hitResidentCapacity)), scanCoveredSlots));
+	// Bins past the classification buffers' posted capacity are not published (none before the module is set).
+	const auto publishedSlots = (std::min<unsigned int>)(binsUsed, materialsModule ? materialsModule->BinCapacity() : 0u);
 
 	std::vector<br::render::MaterialBinEntryDTO> activeBinKeys;
 	std::vector<MaterialRasterFlags> rasterBucketFlags;
@@ -2423,11 +2360,10 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			static std::atomic<std::uint32_t> loggedBinClamps{ 0 };
 			if (loggedBinClamps.fetch_add(1, std::memory_order_relaxed) < 32u) {
 				spdlog::warn(
-					"MaterialManager: material bin table clamped; slotsUsed={} published={} dropped={} "
-					"slotResidentCapacity={} scanCoveredSlots={}",
+					"MaterialManager: material bin table clamped; slotsUsed={} published={} dropped={} binCapacity={}",
 					binsUsed, publishedSlots,
 					binsUsed - publishedSlots,
-					slotResidentCapacity, scanCoveredSlots);
+					materialsModule ? materialsModule->BinCapacity() : 0u);
 			}
 		}
 		const auto activeCount = (std::min)(registryActiveFlags.size(), registryActiveSlots.size());
@@ -2608,6 +2544,11 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 				br::render::Exact(baseRequest.version, br::render::ArtifactReadiness::UploadSubmitted),
 				br::render::Exact(coverageRequest.version, br::render::ArtifactReadiness::UploadSubmitted)
 			};
+			// The module publication root that posted the classification buffers holding these bins: a frame binding this state
+			// binds that root or a later one, so its buffers hold every bin it lists.
+			if (const auto binRoot = m_binCapacityRoot.load(); binRoot != 0)
+				requirements.push_back(br::render::LatestAtLeast({ br::render::ArtifactKind::ModulePublication, 0, 0 }, binRoot,
+					br::render::ArtifactReadiness::CpuReady));
 			const auto materialRequest = m_rendererStateRequests->SubmitLatest({
 				{ br::render::ArtifactKind::MaterialTable, 0, 0 }, revision, requirements,
 				br::render::ArtifactPayload::Make<br::render::MaterialStateBuildInput>(std::move(input)),
