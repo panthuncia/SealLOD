@@ -16,6 +16,7 @@
 #include "include/materialUvTransform.hlsli"
 #include "include/materials/clodHostCoverage.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
+#include "CLodShaders/include/clodRasterSample.hlsli"
 
 // The per-slot raster flag table: the coverage row's, which a program row takes from the program's alpha mode and sidedness.
 uint ClodHostRasterFlags(uint rasterMaterial)
@@ -66,12 +67,14 @@ float4 SampleAlphaTestMaterialTexture2DGrad(
     return texture.SampleGrad(samplerState, uv, dUVdx, dUVdy);
 }
 
-// The hardware rasterizer's pixel alpha test (alpha-tested variants, PSO_ALPHA_TEST): discards the pixel when the row's coverage at
-// texcoords (the UV set ClodHostCoverageUvSet names) is below its cutoff. The UV gradients are the pixel's. One coverage, as the software rasterizer
+// The hardware rasterizer's coverage hook (clod.material.raster; buckets that test coverage, PSO_ALPHA_TEST): discards the pixel
+// when the row's coverage at the sample's UV (the set ClodHostCoverageUvSet names) is below its cutoff. The UV gradients are the
+// pixel's. The row asks the raster sample (CLodRasterSample) for nothing else. One coverage, as the software rasterizer
 // (ClodHostAlphaTestFailed) and ray any-hit (ClodHostRayAlphaTransparent) compute it, tested once.
-void ClodHostAlphaTest(uint rasterMaterial, float2 texcoords)
+void ClodHostRasterCoverage(CLodRasterSample sample)
 {
-    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
+    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(sample.rasterMaterial);
+    float2 texcoords = sample.uv;
     float2 dTexcoordsDx = ddx(texcoords);
     float2 dTexcoordsDy = ddy(texcoords);
     texcoords = ApplyMaterialUvTransformToUv(coverage.uvTransformLinearDelta, coverage.uvTransformOffset, texcoords);

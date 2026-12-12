@@ -17,7 +17,10 @@
 //   uint ClodHostRasterFlags(uint rasterMaterial)                     CLOD_RASTER_FLAG_* (the per-slot raster flag table)
 //   uint ClodHostCoverageUvSet(uint rasterMaterial)                   the UV set every alpha test of the material takes its uv from
 //   bool ClodHostHasMeaningfulDisplacement(uint rasterMaterial)       Reyes candidates; ray tracing leaves these to raster
-//   void ClodHostAlphaTest(uint rasterMaterial, float2 uv)            pixel shaders: discards below the cutoff (pixel derivatives)
+//   void ClodHostRasterCoverage(CLodRasterSample sample)              pixel shaders: discards the pixel the coverage rejects (pixel
+//                                                                     derivatives). The sample (CLod's clodRasterSample.hlsli) holds the
+//                                                                     coverage UV set and what the bucket's defines ask for
+//                                                                     (CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS: position, instance, UV sets)
 //   ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)                       software raster, once per cluster
 //   bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial m, float2 uv, float2 uvDx, float2 uvDy) software raster, per sample
 //
