@@ -920,16 +920,25 @@ void Renderer::SetSettings() {
             if (m_syncingPipelineTopologySettings) {
                 return;
             }
+            const auto setReyes = [&newValue](br::pipeline::PipelineRecipe& recipe) {
+                auto options = recipe.Options<br::pipeline::ClusterLodTechnique>();
+                options.reyes = newValue ? br::pipeline::ReyesMode::Disabled : br::pipeline::ReyesMode::Enabled;
+                recipe.Configure<br::pipeline::ClusterLodTechnique>(options);
+                if (recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>()) {
+                    recipe.Configure<br::pipeline::ClusterLodAlphaTechnique>(options);
+                }
+                if (recipe.Contains<br::pipeline::ClusterLodShadowTechnique>()) {
+                    recipe.Configure<br::pipeline::ClusterLodShadowTechnique>(options);
+                }
+            };
+            if (m_pathTracing) {
+                // The raster recipe waiting for raster to come back is the one that has it, as for enableShadows (BF-5): an
+                // edit of the path-traced recipe was lost when raster came back (D28).
+                if (m_rasterRecipeBeforePathTracing) setReyes(*m_rasterRecipeBeforePathTracing);
+                return;
+            }
             auto recipe = GetPipelineRecipeForMutation();
-            auto options = recipe.Options<br::pipeline::ClusterLodTechnique>();
-            options.reyes = newValue ? br::pipeline::ReyesMode::Disabled : br::pipeline::ReyesMode::Enabled;
-            recipe.Configure<br::pipeline::ClusterLodTechnique>(options);
-            if (recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>()) {
-                recipe.Configure<br::pipeline::ClusterLodAlphaTechnique>(options);
-            }
-            if (recipe.Contains<br::pipeline::ClusterLodShadowTechnique>()) {
-                recipe.Configure<br::pipeline::ClusterLodShadowTechnique>(options);
-            }
+            setReyes(recipe);
             RequestPipelineReplacement(std::move(recipe));
             }));
         m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(VsmDirectionalMaxBackingResolutionSettingName, [this](const uint32_t& newValue) {

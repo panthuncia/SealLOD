@@ -41,6 +41,12 @@
 //   hero      sparse hero: a 9 x 7 grid of the simple glTF spheres with the three layered USD spheres among them, the camera
 //             orbiting while profiled (common-case cost);
 //   stress    the fullscreen stress: stress_panel.usda (coat with a textured weight, and fuzz) filling the view (worst case);
+//   displacement  Reyes displacement through programs (OP6.4): displaced_panel.usda and displaced_checker_panel.usda (equal
+//             displacement slices, so one displacement case) upright on the floor, seen at an angle. Reyes on, the object
+//             displacement scale 1 (the default 500 is for Skyrim units), VSM raster mode Reyes. Needs BR_TEST_REYES_ANY_HEIGHT=1
+//             (a displaced USD material's own height map is its object Reyes atlas) and BR_DEMO_TERRAIN_RVT=1 (Reyes reads the
+//             terrain RVT's resources). Captures wait until both panels displace through their program (material.programs'
+//             displacement_live_rows). USD does not path trace: raster modes only;
 //   coverage  one masked card on the floor, its shadow falling in front of it (OP6.1): SLAB_COVERAGE_CARD picks the file
 //             (default masked_card_uv1.glb, coverage on UV set 1; masked_card_uv1_twin.glb is the same card with those UVs as
 //             set 0). The two must capture alike in every mode: raster, VSM shadows, stochastic and path-traced rays.
@@ -101,7 +107,7 @@ public sealed class MaterialBaselines : Scenario
         string lighting = Environment.GetEnvironmentVariable("SLAB_BASELINE_LIGHTING") is { Length: > 0 } l ? l : "sky_sun";
         if (lighting is not ("sky_sun" or "furnace" or "sun_only" or "disc")) throw new ArgumentException($"unknown SLAB_BASELINE_LIGHTING '{lighting}'");
         string layout = Environment.GetEnvironmentVariable("SLAB_BASELINE_SCENE") is { Length: > 0 } sc ? sc : "fixtures";
-        if (layout is not ("fixtures" or "layered" or "gltfcoat" or "gltfext" or "glint" or "kinds" or "usdpreview" or "sheets" or "hero" or "stress" or "coverage")) throw new ArgumentException($"unknown SLAB_BASELINE_SCENE '{layout}'");
+        if (layout is not ("fixtures" or "layered" or "gltfcoat" or "gltfext" or "glint" or "kinds" or "usdpreview" or "sheets" or "hero" or "stress" or "coverage" or "displacement")) throw new ArgumentException($"unknown SLAB_BASELINE_SCENE '{layout}'");
         root = Path.Combine(root, layout == "fixtures" ? lighting : $"{layout}_{lighting}");
         bool furnace = lighting == "furnace";
         if (furnace && layout is not ("fixtures" or "sheets")) throw new ArgumentException("the furnace has its own layout: leave SLAB_BASELINE_SCENE unset (or sheets)");
@@ -176,6 +182,15 @@ public sealed class MaterialBaselines : Scenario
         } else if (layout == "stress") {
             models.Add(scene.Instantiate("floor.glb"));
             models.Add(scene.Instantiate("stress_panel.usda", position: (0.0, 0.0, 0.0)));
+        } else if (layout == "displacement") {
+            ctx.Settings.Set("clodDisableReyesRasterization", false);
+            ctx.Settings.Set("objectReyesDisplacementScale", 1.0f);
+            // clodVsmRasterMode takes an integer through settings.set (2: Reyes); ctx.Settings.Set rejects the enum.
+            ctx.Commands.Invoke("settings.set", new { values = new Dictionary<string, object> { ["clodVsmRasterMode"] = 2 } });
+            await ctx.Frames(10);
+            models.Add(scene.Instantiate("floor.glb"));
+            models.Add(scene.Instantiate("displaced_panel.usda", position: (-0.6, 0.0, 0.0)));
+            models.Add(scene.Instantiate("displaced_checker_panel.usda", position: (0.6, 0.0, 0.0)));
         } else {
             models.Add(scene.Instantiate("floor.glb"));
             for (int i = 0; i < Roughness.Length; i++) {
@@ -230,6 +245,7 @@ public sealed class MaterialBaselines : Scenario
         else if (layout == "hero") HeroCamera(ctx, 0.0);
         // The panel is 4 x 2.5 m; from 2 m at 55 degrees the view is 2.08 m tall, so the panel overfills it.
         else if (layout == "stress") ctx.Camera.Fov(55).LookAt(eye: (0, 1.25, 2.0), target: (0, 1.25, 0.0));
+        else if (layout == "displacement") ctx.Camera.Fov(55).LookAt(eye: (1.4, 1.1, 2.0), target: (0.0, 0.45, 0.0));
         else ctx.Camera.Fov(55).LookAt(eye: (0, 4.2, 6.5), target: (0, 0.2, -1.6));
         await ctx.WaitUntilStable();
         if (lighting != "sky_sun") {
@@ -263,6 +279,14 @@ public sealed class MaterialBaselines : Scenario
             // Accumulation stops at spp, so every path-traced capture holds exactly spp samples of the same random sequence.
             ctx.Settings.Set("pathTracingSampleLimit", mode.PathTraced && !profile ? (uint)spp : 0u);
             await ctx.WaitUntilStable();
+            if (layout == "displacement" && !mode.PathTraced) {
+                // Reyes again once raster is back: a build before D28's fix lost the layout's setting, made while path traced, and
+                // the restored raster recipe put it back on (W19). A no-op with the fix.
+                ctx.Settings.Set("clodDisableReyesRasterization", false);
+                await ctx.WaitUntilStable();
+                // The demo starts path traced, where no pass displaces: wait in each raster mode for its displacing passes.
+                await WaitForDisplacementLive(ctx, 2u);
+            }
             // temporal history (TAA, stochastic accumulation) settles; the mode's settings must still hold after it.
             for (int frame = 0; frame < 120; frame++) {
                 await ctx.NextFrame();
@@ -360,6 +384,21 @@ public sealed class MaterialBaselines : Scenario
     {
         double angle = seconds * (2.0 * Math.PI / 40.0);
         ctx.Camera.Fov(55).LookAt(eye: (7.5 * Math.Sin(angle), 4.0, 7.5 * Math.Cos(angle)), target: (0, 0.3, 0));
+    }
+
+    // Until `rows` material rows displace through their program: material.programs' displacement_live_rows.
+    static async Task WaitForDisplacementLive(ScenarioContext ctx, uint rows)
+    {
+        for (int frame = 0; frame < 600; frame++) {
+            var programs = ctx.Commands.Invoke("material.programs");
+            if (programs.GetProperty("displacement_live_rows").GetUInt32() >= rows) {
+                ctx.Log($"displacement live in {programs.GetProperty("displacement_live_rows").GetUInt32()} rows after {frame} frames");
+                await ctx.Frames(30);
+                return;
+            }
+            await ctx.NextFrame();
+        }
+        throw new TimeoutException($"fewer than {rows} material rows displace through their program after 600 frames");
     }
 
     // Until some material row tests its coverage through its program: material.programs' coverage_live_rows.

@@ -47,8 +47,8 @@ namespace materials {
 	} // namespace
 
 	uint32_t DisplacementCase(const slab::mg::GeneratedProgram &source) {
-		if (!source.ok || source.displacementUvSet == slab::mg::kInvalid || source.displacementRoles.empty()) return 0u;
-		const uint32_t caseId = static_cast<uint32_t>(source.key);
+		if (!source.ok || source.displacementUvSet == slab::mg::kInvalid || source.displacementRoles.empty() || source.displacementKey == 0u) return 0u;
+		const uint32_t caseId = static_cast<uint32_t>(source.displacementKey);
 		return caseId != 0u ? caseId : 1u;
 	}
 
@@ -192,8 +192,14 @@ namespace materials {
 		size_t missing = 0;
 		for (std::string line; std::getline(in, line);) {
 			std::istringstream fields(line);
-			std::string caseText, includePath, ns;
+			std::string caseText, includePath, ns, keyText;
 			if (!(fields >> caseText >> includePath >> ns)) continue;
+			// A displacement case names its slice's key (OP6.4); a line without one is from before cases were slices: left out.
+			uint64_t key = 0;
+			if (kind == Kind::Displacement) {
+				if (!(fields >> keyText)) continue;
+				key = std::strtoull(keyText.c_str(), nullptr, 16);
+			}
 			const uint32_t caseId = static_cast<uint32_t>(std::strtoul(caseText.c_str(), nullptr, 16));
 			const std::string fileName = includePath.substr(includePath.find_last_of('/') + 1u);
 			const std::filesystem::path local = m_generated.Directory() / fileName;
@@ -205,7 +211,7 @@ namespace materials {
 					continue;
 				}
 			}
-			if (caseId != 0u) set.cases.emplace(caseId, Case{includePath, ns});
+			if (caseId != 0u) set.cases.emplace(caseId, Case{includePath, ns, key});
 		}
 		if (missing != 0u) {
 			Log(LogLevel::Warn, std::format("Material programs: {} programs of the preprocess's {} set have no file; left out", missing,
@@ -214,27 +220,29 @@ namespace materials {
 		RetargetLocked(kind);
 	}
 
-	bool ProgramSourceStore::AddCaseLocked(Kind kind, uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder) {
+	bool ProgramSourceStore::AddCaseLocked(Kind kind, uint32_t caseId, uint64_t key, const std::string &includePath, const std::string &ns,
+										   std::string *holder) {
 		SeedLocked(kind);
 		Set &set = SetOf(kind);
-		const auto [it, inserted] = set.cases.emplace(caseId, Case{includePath, ns});
+		const auto [it, inserted] = set.cases.emplace(caseId, Case{includePath, ns, key});
 		if (inserted) {
 			RetargetLocked(kind);
 			return true;
 		}
-		if (it->second.includePath == includePath) return true;
+		// The same program, or (displacement) another program whose slice has the same text: it shares the case (OP6.4).
+		if (it->second.includePath == includePath || (key != 0u && it->second.key == key)) return true;
 		if (holder) *holder = it->second.includePath;
 		return false;
 	}
 
-	bool ProgramSourceStore::AddDisplacementCase(uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder) {
+	bool ProgramSourceStore::AddDisplacementCase(uint32_t caseId, uint64_t key, const std::string &includePath, const std::string &ns, std::string *holder) {
 		std::scoped_lock lock(m_mutex);
-		return AddCaseLocked(Kind::Displacement, caseId, includePath, ns, holder);
+		return AddCaseLocked(Kind::Displacement, caseId, key, includePath, ns, holder);
 	}
 
 	bool ProgramSourceStore::AddCoverageCase(uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder) {
 		std::scoped_lock lock(m_mutex);
-		return AddCaseLocked(Kind::Coverage, caseId, includePath, ns, holder);
+		return AddCaseLocked(Kind::Coverage, caseId, 0u, includePath, ns, holder);
 	}
 
 	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::DisplacementTarget() {
@@ -270,14 +278,17 @@ namespace materials {
 			const uint32_t caseId = coverage ? (source.ok ? (static_cast<uint32_t>(source.key) != 0u ? static_cast<uint32_t>(source.key) : 1u) : 0u)
 											 : DisplacementCase(source);
 			if (caseId == 0u) continue;
-			if (const auto [it, inserted] = cases.emplace(caseId, Case{source.includePath, source.ns}); !inserted) {
-				if (it->second.includePath != source.includePath) {
+			const uint64_t key = coverage ? 0u : source.displacementKey;
+			if (const auto [it, inserted] = cases.emplace(caseId, Case{source.includePath, source.ns, key}); !inserted) {
+				// A program sharing another's displacement slice (OP6.4) is served by that program's case.
+				if (it->second.includePath != source.includePath && (key == 0u || it->second.key != key)) {
 					Log(LogLevel::Warn, std::format("Material programs: {} case {:08x} of {} is also {}'s; left out", coverage ? "coverage" : "displacement", caseId,
 													source.fileName, it->second.includePath));
 				}
 				continue;
 			}
-			set += std::format("{:08x} {} {}\n", caseId, source.includePath, source.ns);
+			set += coverage ? std::format("{:08x} {} {}\n", caseId, source.includePath, source.ns)
+							: std::format("{:08x} {} {} {:016x}\n", caseId, source.includePath, source.ns, key);
 		}
 		std::shared_ptr<const ProgramDispatch> dispatch;
 		if (!coverage || !cases.empty()) {

@@ -2876,6 +2876,8 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             binding.instance = compiled.instance;
             binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
             if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
+            // `displacement_bound`: the largest displacement of a displacing program, object units (MaterialProgramBinding).
+            binding.displacementBound = request.args.value("displacement_bound", 0.0f);
             // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the
             // reference reads through their CPU twin. `mask_size` (default 256) squared texels.
             if (compiled.program->alphaMode == slab::mg::AlphaMode::Mask && compiled.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {

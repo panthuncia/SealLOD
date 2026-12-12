@@ -65,7 +65,7 @@ namespace materials {
 		entry.includePath = written.includePath;
 		if (entry.displacementCase != 0u) {
 			std::string holder;
-			if (!store.AddDisplacementCase(entry.displacementCase, written.includePath, ns, &holder)) {
+			if (!store.AddDisplacementCase(entry.displacementCase, entry.source.source.displacementKey, written.includePath, ns, &holder)) {
 				r.notes.emplace_back(LogLevel::Warn, std::format("Material programs: displacement case {:08x} of {} is also {}'s; {} displaces by its material row",
 																 entry.displacementCase, entry.key, holder, entry.name));
 				entry.displacementCase = 0u;

@@ -2228,6 +2228,30 @@ namespace slab::mg {
 		const MaterialOutputs &o = g.outputs;
 		string functions;
 
+		// The displacement slice first (OP6.4), so its samples, inputs and matrices take the lowest ids: with the compiler's
+		// displacement-first order, two programs with the same displacement subgraph generate the same EvaluateDisplacement
+		// text. A program without displacement output generates it in place, as before.
+		uint32_t displacementComponents = 0;
+		string displacementFunction;
+		const auto generateDisplacement = [&] {
+			Fn fn(gen, Slice::Displacement, true);
+			string value = "0.0f.xxxx";
+			if (o.displacement.Valid()) {
+				const BaseType t = fn.PortType(o.displacement);
+				displacementComponents = FloatComponents(t);
+				value = Bcast(std::format("MaterialsFinite({}, {})", fn.Port(o.displacement), Zero(t)), t, BaseType::Vector4);
+			}
+			displacementFunction = Signature("float4", "EvaluateDisplacement") + fn.Text() + "\t\treturn " + value + ";\n\t}\n\n";
+			// The slice's key: its function's text, which names only the host interface, the row and literal offsets and ids, so
+			// two programs with equal text displace alike and share one displacement case.
+			if (o.displacement.Valid()) {
+				const char tag[] = "materials-displacement";
+				out.displacementKey = Fnv64(Fnv64(1469598103934665603ull, tag, sizeof(tag) - 1), displacementFunction.data(), displacementFunction.size());
+				out.displacementKey += out.displacementKey == 0u ? 1u : 0u;
+			}
+		};
+		if (o.displacement.Valid()) generateDisplacement();
+
 		// The surface slice: the normal form in registers.
 		Flattened surfaceForm;
 		{
@@ -2344,17 +2368,8 @@ namespace slab::mg {
 			const string value = o.alphaCutoff.Valid() ? Bcast(fn.Port(o.alphaCutoff), fn.PortType(o.alphaCutoff), BaseType::Float) : string("0.5f");
 			functions += Signature("float", "EvaluateAlphaCutoff") + fn.Text() + "\t\treturn " + value + ";\n\t}\n\n";
 		}
-		uint32_t displacementComponents = 0;
-		{
-			Fn fn(gen, Slice::Displacement, true);
-			string value = "0.0f.xxxx";
-			if (o.displacement.Valid()) {
-				const BaseType t = fn.PortType(o.displacement);
-				displacementComponents = FloatComponents(t);
-				value = Bcast(std::format("MaterialsFinite({}, {})", fn.Port(o.displacement), Zero(t)), t, BaseType::Vector4);
-			}
-			functions += Signature("float4", "EvaluateDisplacement") + fn.Text() + "\t\treturn " + value + ";\n\t}\n\n";
-		}
+		if (!o.displacement.Valid()) generateDisplacement();
+		functions += displacementFunction;
 		{
 			Fn fn(gen, Slice::Surface, true);
 			const string value =

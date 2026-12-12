@@ -2,19 +2,20 @@
 #define BR_CLOD_PROGRAM_DISPLACEMENT_HLSLI
 
 // Reyes displacement through a material program (docs/material/Materials_Cutover.md stage 4c2). A material row whose program has
-// a displacement output displaces by the program's EvaluateDisplacement (the description's min and max, the height map) once the
-// program table marks it live: the row record's displacement (materialRowRecord.hlsli) holds, per material row, uint2(case, instance row), case 0 the
-// fixed row. The table marks a row only while its program is in the displacement dispatch CLod's displacing passes run with
-// (MATERIALS_DISPLACEMENT_DISPATCH, a host displacement variant) and its Reyes fetch variant is live, so the dicing and the
-// program fetch (MaterialsHost/materials_program_pixel.hlsli) read the same bit and displace alike.
+// a displacement output displaces by the program's EvaluateDisplacement once the program table marks it live: the row record's
+// displacement (materialRowRecord.hlsli) holds, per material row, the case, the instance row, the UV set the slice reads and the
+// binding's bound (ClodProgramDisplacement below); case 0 the fixed row. The table marks a row only while its program is in the
+// displacement dispatch CLod's displacing passes run with (MATERIALS_DISPLACEMENT_DISPATCH, a host displacement variant) and its
+// Reyes fetch variant is live, so the dicing and the program fetch (MaterialsHost/materials_program_pixel.hlsli) read the same
+// entry and displace alike. Whether a row displaces, by how much at most and through which UV set come from that entry, that is
+// from the program's metadata and its binding, not from the material row (Materials_Overhaul_Plan.md OP6.4).
 //
 // The arithmetic is the fixed path's (reyesPatchCommon.hlsli ReyesEvaluateDisplacedPatchTriangle, which since stage 14d displaces
 // only terrain; the object height atlas path it replaced did the same): each micro-triangle corner moves along its interpolated
 // normal by the program's value times the row's renderer scale (ReyesGeometricDisplacementGlobalScale) and the distance fade
 // (CLodReyesDisplacementFade). The program evaluates at the corner as a point (materials_program_host.hlsli, Points): the
-// height's UV set at the corner, zero gradients, so the base mip. A height role with no texture displaces by 0. A row whose
-// height atlas is not resident (heightMapIndex 0) is not displaced: the atlas streams separately (HeightAtlasStreamer), and the
-// row's bounds and the dicing must agree while it is absent.
+// slice's UV set at the corner, zero gradients, so the base mip. A role with no texture displaces by 0 (the point host flags
+// it). The scale is the object one (objectReyesDisplacementScale): a program row is never terrain, whose rows keep the fixed path.
 //
 // The dicing passes include this through clodHostDisplacement.hlsli: with MATERIALS_DISPLACEMENT_DISPATCH, the host has only
 // points (MATERIALS_HOST_POINT_ONLY), and the dispatch file defines
@@ -47,14 +48,10 @@ float3 ClodProgramDisplaceCorner(float3 positionOS, float3 normalOS, float value
 #include MATERIALS_DISPLACEMENT_DISPATCH
 #endif // MATERIALS_DISPLACEMENT_DISPATCH
 
+#include "include/materials/clodProgramDisplacementEntry.hlsli"
+
 // The program table's buffers are read only where a program is (the dicing with a dispatch, the program fetch).
 #if defined(MATERIALS_MATERIAL_PROGRAM_HLSLI)
-#include "include/materials/materialRowRecord.hlsli"
-// The row's program displacement: x the dispatch case (0: the fixed row), y the instance row.
-uint2 ClodProgramDisplacementBinding(uint materialRow)
-{
-    return BrLoadMaterialRowRecord(materialRow).displacement;
-}
 
 MaterialsInstanceRow ClodProgramDisplacementRow(uint instanceRow)
 {

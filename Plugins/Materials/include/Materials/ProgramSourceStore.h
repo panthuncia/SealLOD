@@ -6,7 +6,9 @@
 //     which a host keeps beside its compile manifest so that an offline compile from another folder finds the file at the same
 //     logical path (RestoreArchived copies the archive back).
 //   - Displacement cases: a program with a displacement output (one that reads its height through one UV set:
-//     GeneratedProgram::displacementUvSet) is a case, numbered by the low 32 bits of its file's content key (DisplacementCase).
+//     GeneratedProgram::displacementUvSet) is a case, numbered by the low 32 bits of its displacement slice's key
+//     (GeneratedProgram::displacementKey, a hash of EvaluateDisplacement's text; DisplacementCase). Programs with equal slices
+//     share one case (OP6.4): the dispatch calls the first one's EvaluateDisplacement, whose text is theirs too.
 //     The dispatch is a generated file, MaterialsPrograms/d_<id>.hlsli (id a hash of its text), with one function over every
 //     case the store holds:
 //         bool MaterialsDisplacementDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out float4 displacement)
@@ -68,9 +70,10 @@ namespace materials {
 		// Copies archived program and dispatch files missing from the generated folder; returns the files copied.
 		size_t RestoreArchived();
 
-		// Adds a displacement case and, when it is new, makes the dispatch over the set the target. False when another program
-		// already holds the case (`holder`: its include path); the program then has no case.
-		bool AddDisplacementCase(uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder = nullptr);
+		// Adds a displacement case (`key`: the slice's displacementKey) and, when it is new, makes the dispatch over the set the
+		// target. A program whose slice has the same key shares the case. False when a program with another slice already holds
+		// the case number (`holder`: its include path); the program then has no case.
+		bool AddDisplacementCase(uint32_t caseId, uint64_t key, const std::string &includePath, const std::string &ns, std::string *holder = nullptr);
 		// The dispatch over every case (first use: the last offline compile's set). Null when none could be written.
 		std::shared_ptr<const ProgramDispatch> DisplacementTarget();
 		// A dispatch this store made, by id (null: not one of its own).
@@ -94,6 +97,7 @@ namespace materials {
 		struct Case {
 			std::string includePath;
 			std::string ns;
+			uint64_t key = 0; // a displacement case's slice key (0: a coverage case)
 		};
 		enum class Kind { Displacement, Coverage };
 		// One kind's cases, its target and the dispatches made for it.
@@ -108,7 +112,7 @@ namespace materials {
 		std::shared_ptr<const ProgramDispatch> MakeDispatchLocked(Kind kind, const std::map<uint32_t, Case> &cases, std::string &error);
 		void RetargetLocked(Kind kind);
 		void SeedLocked(Kind kind);
-		bool AddCaseLocked(Kind kind, uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder);
+		bool AddCaseLocked(Kind kind, uint32_t caseId, uint64_t key, const std::string &includePath, const std::string &ns, std::string *holder);
 		std::shared_ptr<const ProgramDispatch> WriteSetLocked(Kind kind, std::span<const slab::mg::GeneratedProgram> sources, std::string &error);
 		void Log(LogLevel level, const std::string &message) const {
 			if (m_log) m_log(level, message);

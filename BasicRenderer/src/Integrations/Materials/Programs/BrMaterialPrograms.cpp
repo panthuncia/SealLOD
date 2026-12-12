@@ -1,6 +1,7 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -704,6 +705,7 @@ namespace br::render {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
 				// The runtime refreshes the instance's family data with it.
 				m_runtime.ReplaceInstance(found->second.instanceRow, programIndex, binding.instance, streams, resolve);
+				SetDisplacementBound(found->second.instanceRow, binding.displacementBound);
 				// A row live on a family parent repacks its instance there too (stage 5d).
 				if (m_runtime.HasFamilyData(found->second.instanceRow) && !binding.instance.familyBlock.empty()) {
 					if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
@@ -759,7 +761,14 @@ namespace br::render {
 
 	uint32_t BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
 		const std::vector<std::string>& streams, const ::materials::ResolveProgramTexture& resolve) {
-		return m_runtime.AddInstance(programIndex, binding.instance, streams, resolve);
+		const uint32_t instanceRow = m_runtime.AddInstance(programIndex, binding.instance, streams, resolve);
+		SetDisplacementBound(instanceRow, binding.displacementBound);
+		return instanceRow;
+	}
+
+	void BrMaterialProgramTable::SetDisplacementBound(uint32_t instanceRow, float bound) {
+		if (m_displacementBounds.size() <= instanceRow) m_displacementBounds.resize(instanceRow + 1u, 0.0f);
+		m_displacementBounds[instanceRow] = std::isfinite(bound) ? std::abs(bound) : 0.0f;
 	}
 
 	void BrMaterialProgramTable::AddInstanceUse(uint32_t instanceRow) { m_runtime.Retain(instanceRow); }
@@ -1630,10 +1639,14 @@ namespace br::render {
 					if (!variants[1].live && (*proxyVariants)[1].live) entry.voxelBin = (*proxyVariants)[1].bin;
 				}
 				// Its displacement is live once the passes run a dispatch with its case and its Reyes fetch variant is live, so the
-				// dicing (clodHostDisplacement.hlsli) and the fetch (materials_program_pixel.hlsli) read the same entry.
+				// dicing (clodHostDisplacement.hlsli) and the fetch (materials_program_pixel.hlsli) read the same entry. The entry
+				// carries what the dicing needs beside the case (OP6.4): the UV set the slice reads (program metadata) and the
+				// binding's bound, so no displacing pass reads the material row for a program's displacement.
 				const uint32_t caseId = m_programs[programIndex]->DisplacementCase();
 				if (caseId != 0u && variants[0].live && std::ranges::binary_search(activeCases, caseId)) {
-					displacement[row] = { caseId, entry.instance - 1u };
+					const uint32_t instanceRow = entry.instance - 1u;
+					displacement[row] = { caseId, instanceRow, m_programs[programIndex]->rt->source.source.displacementUvSet,
+						instanceRow < m_displacementBounds.size() ? m_displacementBounds[instanceRow] : 0.0f };
 					++displacementLive;
 				}
 			}

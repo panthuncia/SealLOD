@@ -22,6 +22,10 @@ namespace br::render {
 		slab::mg::Instance instance;
 		slab::mg::GeneratedProgram source;
 		std::shared_ptr<const slab::mg::CoverageMask> coverageMask;
+		// The largest distance, in object units, the program's displacement moves a point (before the renderer's scale; OP6.4).
+		// Reyes takes a displacing row's clusters, and bounds and splits its patches, by it; 0: not displaced. The program has no
+		// bound of its own (Materials_Cutover.md W18): the caller knows its arguments (the library: DisplacementBound).
+		float displacementBound = 0.0f;
 	};
 
 } // namespace br::render

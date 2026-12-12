@@ -620,6 +620,10 @@ namespace slab::mg::library {
 		return { m[0], -m[1], m[1] + t.offset[0], -m[2], m[3], 1.0 - m[3] - t.offset[1] };
 	}
 
+	double DisplacementBound(const OpenPBRSurfaceArguments& a) {
+		return a.displacement ? std::max(std::abs(a.displacementMin), std::abs(a.displacementMax)) : 0.0;
+	}
+
 	MaterialGraph BuildOpenPBRSurface(const OpenPBRSurfaceArguments& a) {
 		Body body(a);
 		body.Build();

@@ -6,19 +6,24 @@
 // Content (every row but terrain) displaces only through its material program's displacement output, once the program table
 // marks it live (clodProgramDisplacement.hlsli; only in passes compiled with the host's displacement variant,
 // MATERIALS_DISPLACEMENT_DISPATCH). Until then it is not displaced (stage 14b). The fixed object height atlas path went in 14d.
+// A live row's switch, bound and UV set come from its program displacement entry (clodProgramDisplacementEntry.hlsli; OP6.4):
+// only the fixed path, terrain, reads the material row.
 
 #include "include/structs.hlsli"
 #include "include/reyesPatchCommon.hlsli"
 #include "include/materials/clodHostRasterMaterial.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
 #include "include/materials/clodProgramDisplacement.hlsli"
+#include "include/materials/clodProgramDisplacementEntry.hlsli"
 
 // What Reyes holds for a patch's material while it splits, dices or rasterizes. CLod passes it back without reading it.
 struct ClodHostDisplacementMaterial
 {
-    MaterialInfo info;
+    MaterialInfo info;       // the fixed path's material row (terrain); zero for a row that displaces through its program
     uint programCase;        // the displacement dispatch's case of the row's program; 0: not displaced (terrain: its heights)
     uint programInstanceRow; // the program table's instance row
+    uint programUvSet;       // the UV set the program's displacement slice reads
+    float programBound;      // the largest program displacement, object units, before the renderer's scale
 };
 
 // Distances from the camera over which displacement fades out (start: full, end: none): BR's frame settings.
@@ -34,46 +39,51 @@ float ClodHostDisplacementFadeEnd()
     return frame.heightFadeEndDistance;
 }
 
+// Every pass reads the row's program displacement entry, so the culling, splitting and dicing passes agree on it with the
+// displacing passes (only those evaluate the program, with the dispatch). Terrain rows are never bound to a program: theirs is
+// 0, and they read the material row.
 ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMaterial)
 {
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
     ClodHostDisplacementMaterial material;
-    material.info = materials[rasterMaterial];
-    material.programCase = 0u;
-    material.programInstanceRow = 0u;
-#if defined(MATERIALS_DISPLACEMENT_DISPATCH)
-    // Terrain displaces by its own heights, never through a program.
-    if ((material.info.materialFlags & MATERIAL_TERRAIN) == 0u)
+    const ClodProgramDisplacement program = ClodLoadProgramDisplacement(rasterMaterial);
+    material.programCase = program.caseId;
+    material.programInstanceRow = program.instanceRow;
+    material.programUvSet = program.uvSet;
+    material.programBound = program.bound;
+    material.info = (MaterialInfo)0;
+    if (program.caseId == 0u)
     {
-        const uint2 program = ClodProgramDisplacementBinding(rasterMaterial);
-        material.programCase = program.x;
-        material.programInstanceRow = program.y;
+        StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
+        material.info = materials[rasterMaterial];
     }
-#endif
     return material;
-}
-
-bool ClodHostDisplacementEnabled(ClodHostDisplacementMaterial material)
-{
-    return ReyesGeometricDisplacementEnabled(material.info);
-}
-
-// The largest object-space offset the material can displace a point by.
-float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial material)
-{
-    return ReyesGeometricDisplacementMagnitude(material.info);
 }
 
 // Whether the fixed path displaces the row: terrain only. Content displaces through its program (stage 14b).
 bool ClodHostDisplacesFixed(ClodHostDisplacementMaterial material)
 {
-    return (material.info.materialFlags & MATERIAL_TERRAIN) != 0u;
+    return material.programCase == 0u && (material.info.materialFlags & MATERIAL_TERRAIN) != 0u;
+}
+
+bool ClodHostDisplacementEnabled(ClodHostDisplacementMaterial material)
+{
+    return material.programCase != 0u || (ClodHostDisplacesFixed(material) && ReyesGeometricDisplacementEnabled(material.info));
+}
+
+// The largest object-space offset the material can displace a point by.
+float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial material)
+{
+    if (material.programCase != 0u)
+    {
+        return material.programBound * ClodProgramDisplacementScale();
+    }
+    return ClodHostDisplacesFixed(material) ? ReyesGeometricDisplacementMagnitude(material.info) : 0.0f;
 }
 
 // The UV set displacement samples. A patch whose page has fewer sets is not displaced.
 uint ClodHostDisplacementUvSet(ClodHostDisplacementMaterial material)
 {
-    return material.info.heightUvSetIndex;
+    return material.programCase != 0u ? material.programUvSet : material.info.heightUvSetIndex;
 }
 
 #if defined(MATERIALS_DISPLACEMENT_DISPATCH)
@@ -115,11 +125,6 @@ void ClodHostProgramDisplacePatchTriangle(
     patchPosition0 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary0);
     patchPosition1 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary1);
     patchPosition2 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary2);
-    // The height atlas is not resident (it streams separately; HeightAtlasStreamer): not displaced (clodProgramDisplacement.hlsli).
-    if (material.info.heightMapIndex == 0u)
-    {
-        return;
-    }
 
     const float3 patchNormal0 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary0));
     const float3 patchNormal1 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary1));
@@ -132,8 +137,8 @@ void ClodHostProgramDisplacePatchTriangle(
     const float3 patchPosition2WS = mul(float4(patchPosition2, 1.0f), objectModelMatrix).xyz;
 
     const MaterialsInstanceRow row = ClodProgramDisplacementRow(material.programInstanceRow);
-    const uint uvSet = material.info.heightUvSetIndex;
-    const float scale = ReyesGeometricDisplacementGlobalScale(material.info);
+    const uint uvSet = material.programUvSet;
+    const float scale = ClodProgramDisplacementScale();
     const float value0 = ClodProgramDisplacementValue(material.programCase, MaterialsHostMakePoint(material.programInstanceRow, row.program,
         patchPosition0, patchNormal0, patchPosition0WS, objectModelMatrix, uvSet, patchUv0), row);
     const float value1 = ClodProgramDisplacementValue(material.programCase, MaterialsHostMakePoint(material.programInstanceRow, row.program,

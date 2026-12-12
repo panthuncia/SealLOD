@@ -118,6 +118,17 @@ namespace {
 		arguments.displacementMax = 0.25;
 		return Make(library::BuildOpenPBRSurface(arguments), "displacing");
 	}
+	// The same displacement under another surface (a metallic, rough base): another program, an equal displacement slice.
+	materials::ProgramSource DisplacingMetal() {
+		library::OpenPBRSurfaceArguments arguments;
+		arguments.name = "runtime_displacing_metal";
+		arguments.heightTexture = Texture("height.png");
+		arguments.displacement = true;
+		arguments.displacementMax = 0.25;
+		arguments.metalness = 1.0;
+		arguments.roughnessTexture = Texture("rough.png", ColorSpace::Data, 1);
+		return Make(library::BuildOpenPBRSurface(arguments), "displacing_metal");
+	}
 
 	// A programmable coverage (class 3): coverage from time, in mask mode.
 	materials::ProgramSource Dissolving() {
@@ -287,6 +298,16 @@ namespace {
 				"the dispatch includes and calls the program");
 		Require(store.DisplacementDispatchById(target->id) == target && !store.DisplacementDispatchById(target->id + 1u), "dispatches by id");
 
+		// Another program with an equal displacement slice shares the case (OP6.4): no new dispatch.
+		const auto metal = DisplacingMetal();
+		Require(metal.source.key != displacing.source.key, "the metal program is another program");
+		Require(metal.source.displacementKey == displacing.source.displacementKey && materials::DisplacementCase(metal.source) == caseId,
+				"an equal displacement slice is the same case");
+		const auto m = runtime.Register(metal, store);
+		Require(runtime.Program(m.program).displacementCase == caseId && m.notes.empty(), "the metal program shares the case");
+		Require(store.DisplacementTarget()->id == target->id, "sharing a case keeps the dispatch");
+		Require(plain.source.displacementKey == 0u, "no displacement output, no slice key");
+
 		// A displacing instance reads its height at the finest footprint at once (D13).
 		const uint32_t row = runtime.AddInstance(1u, displacing.instance, displacing.source.streams, kStreamed);
 		runtime.Retain(row);
@@ -295,7 +316,7 @@ namespace {
 
 		// The offline compile's set seeds a new process's store: its first target already holds the case.
 		std::string error;
-		const std::vector<GeneratedProgram> sources{ plain.source, displacing.source };
+		const std::vector<GeneratedProgram> sources{ plain.source, displacing.source, metal.source };
 		const auto written = store.WriteDisplacementSet(sources, error);
 		Require(written && error.empty() && written->cases == target->cases && written->id == target->id, "the offline set");
 		materials::ProgramSourceStore next(temp.path / "generated2", temp.path / "archive");

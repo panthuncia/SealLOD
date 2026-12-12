@@ -48,6 +48,9 @@ fixture's material identity is its file name. Standard library only; the outputs
     preview_ior_one_sphere.usda   UsdPreviewSurface grey, ior 1: no reflection
     preview_transform_panel.usda  upright quad, coat_checker.png through UsdTransform2d (45 degrees, scale 2, translation (0.1, 0))
     stress_panel.usda      4 x 2.5 m upright quad, coat (textured weight) and fuzz: the fullscreen stress material
+    displaced_panel.usda   upright 1 m UsdPreviewSurface quad displaced by bumps_height.png (scale 0.25), grey (OP6.4)
+    displaced_checker_panel.usda  the same displacement under a coat_checker.png diffuse: an equal displacement slice
+    bumps_height.png       greyscale egg-crate height field in [0.1, 0.9]
 """
 
 import json
@@ -253,7 +256,8 @@ def usd_value(value):
 
 def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_open_pbr_surface_surfaceshader", transform=None):
     """One mesh bound to one OpenPBR surface (ND_open_pbr_surface_surfaceshader), metres, +Y up. `inputs` maps OpenPBR input
-    names to constants; `textured` maps input names to (png file, channel) read through UsdUVTexture on primvar st."""
+    names to constants; `textured` maps input names to (png file, channel) read through UsdUVTexture on primvar st. A textured
+    "displacement" input also connects the material's displacement output to the surface's."""
     positions, normals, uvs, indices = mesh
     kinds = {"base_color": "color3f", "coat_color": "color3f", "fuzz_color": "color3f", "specular_color": "color3f",
              "emission_color": "color3f", "diffuseColor": "color3f", "specularColor": "color3f", "emissiveColor": "color3f",
@@ -299,6 +303,9 @@ def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_op
                 float2 inputs:translation = {usd_value(translation)}
                 float2 outputs:result
             }}''')
+    displaced = "displacement" in (textured or {})
+    displacement_output = f"\n        token outputs:displacement.connect = </{name}/Material/Surface.outputs:displacement>" if displaced else ""
+    displacement_terminal = "\n            token outputs:displacement" if displaced else ""
     text = f'''#usda 1.0
 (
     defaultPrim = "{name}"
@@ -331,13 +338,13 @@ def Xform "{name}" (
 
     def Material "Material"
     {{
-        token outputs:surface.connect = </{name}/Material/Surface.outputs:surface>
+        token outputs:surface.connect = </{name}/Material/Surface.outputs:surface>{displacement_output}
 
         def Shader "Surface"
         {{
             uniform token info:id = "{shader_id}"
 {chr(10).join(shader_inputs)}
-            token outputs:surface
+            token outputs:surface{displacement_terminal}
         }}{"".join(texture_prims)}
     }}
 }}
@@ -347,6 +354,24 @@ def Xform "{name}" (
 
 def pbr(base, roughness, metallic, alpha=1.0):
     return {"pbrMetallicRoughness": {"baseColorFactor": [*base, alpha], "metallicFactor": metallic, "roughnessFactor": roughness}}
+
+
+def bumps_height_png(size=128, cells=4):
+    """Greyscale PNG: an egg-crate height field in [0.1, 0.9] (no texel at 0 or 1)."""
+    rows = []
+    k = 2.0 * math.pi * cells / size
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            h = 0.5 + 0.4 * math.sin(k * (x + 0.5)) * math.sin(k * (y + 0.5))
+            row.append(int(round(h * 255)))
+        rows.append(bytes(row))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
 def main():
@@ -456,10 +481,18 @@ def main():
         "preview_ior_one_sphere.usda": (ball, {"diffuseColor": (0.8, 0.8, 0.8), "roughness": 0.15, "ior": 1.0}, None, None),
         "preview_transform_panel.usda": (quad(1.0, 1.0), {"roughness": 0.6}, {"diffuseColor": ("coat_checker.png", "rgb")},
                                          (45.0, (2.0, 2.0), (0.1, 0.0))),
+        # Displacement (OP6.4): bumps_height.png on the displacement terminal, scale 0.25 (min 0, max 0.25 m). The second
+        # panel differs only in its surface (a checker diffuse), so its program's displacement slice equals the first's.
+        "displaced_panel.usda": (quad(1.0, 1.0), {"diffuseColor": (0.6, 0.6, 0.6), "roughness": 0.5, "scale": 0.25},
+                                 {"displacement": ("bumps_height.png", "r")}, None),
+        "displaced_checker_panel.usda": (quad(1.0, 1.0), {"roughness": 0.5, "scale": 0.25},
+                                         {"diffuseColor": ("coat_checker.png", "rgb"), "displacement": ("bumps_height.png", "r")}, None),
     }
     for file, (mesh, inputs, textured, transform) in preview.items():
         write_openpbr_usda(here / file, Path(file).stem, mesh, inputs, textured, shader_id="UsdPreviewSurface", transform=transform)
         written.append(file)
+    (here / "bumps_height.png").write_bytes(bumps_height_png())
+    written.append("bumps_height.png")
     for name, radiance in (("furnace.hdr", 1.0), ("black.hdr", 0.0)):
         write_uniform_hdr(here / name, radiance)
         written.append(name)

@@ -891,6 +891,8 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	binding.program = compiled.program;
 	binding.instance = compiled.instance;
 	binding.source = sourceIt->second;
+	// The displacement's bound comes from the library's arguments (OP6.4): the program has none of its own (W18).
+	binding.displacementBound = static_cast<float>(slab::mg::library::DisplacementBound(result.converted.arguments));
 	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve, result.proxy ? &*result.proxy : nullptr);
 	stats.compileMicroseconds += result.microseconds;
 	if (!error.empty()) {

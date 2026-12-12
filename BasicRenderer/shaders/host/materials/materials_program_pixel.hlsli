@@ -30,19 +30,17 @@ float3 MaterialsProgramDisplaceCorner(ClodGeometrySample geo, MaterialsInstanceR
     return ClodProgramDisplaceCorner(position, normal, g_materialsHostPointMissingTexture ? 0.0f : value, scale, fade);
 }
 
-void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFrameBuffer perFrame, MaterialInfo material, uint instanceRow,
+// As the dicing (clodHostDisplacement.hlsli): the row's program displacement entry names the UV set and the instance; the
+// material row is not read (OP6.4).
+void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFrameBuffer perFrame, ClodProgramDisplacement program,
     inout float3 p0, inout float3 p1, inout float3 p2)
 {
-    // As the dicing: the fixed row's switches, and no displacement while the atlas height is not resident.
-    if (!ReyesGeometricDisplacementEnabled(material) || material.heightMapIndex == 0u)
-    {
-        return;
-    }
+    const uint instanceRow = program.instanceRow;
     const ClodCullingCamera camera = ClodReyesCullingCamera(cam);
-    const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, material.heightUvSetIndex);
+    const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, program.uvSet);
     const MaterialsInstanceRow row = ClodProgramDisplacementRow(instanceRow);
-    const float scale = ReyesGeometricDisplacementGlobalScale(material);
-    const uint uvSet = material.heightUvSetIndex;
+    const float scale = ClodProgramDisplacementScale();
+    const uint uvSet = program.uvSet;
     p0 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p0, corners.normal0OS, corners.position0WS, corners.uv0);
     p1 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p1, corners.normal1OS, corners.position1WS, corners.uv1);
     p2 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p2, corners.normal2OS, corners.position2WS, corners.uv2);
@@ -50,8 +48,8 @@ void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFr
 #endif
 
 // The pixel's geometry. A Reyes patch is displaced as CLod's dicing displaced it: by this program's displacement
-// (EvaluateDisplacement) when the program table marks the row's program displacement live (the row record's displacement,
-// which the dicing reads too; docs/material/Materials_Cutover.md stage 4c2), otherwise by the fixed path's material row, through
+// (EvaluateDisplacement) when the program table marks the row's program displacement live (the row record's displacement entry,
+// which the dicing reads too, with its UV set; docs/material/Materials_Cutover.md stage 4c2, OP6.4), otherwise by the fixed path's material row, through
 // the same code as the dicing (clodReyesDisplace.hlsli). The patch shades with the micro-triangle's normal while CLod's object normal map blend is below 1. A voxel comes complete from the fetch; it has no position derivatives, so they are estimated from its UV
 // density (a pixel's object-space size), for coordinate bases that read positions.
 bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out ClodGeometrySample geo)
@@ -95,21 +93,21 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
     {
         return false;
     }
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const MaterialInfo material = materials[ClodHostMaterialDataIndex(geo.materialSlot)];
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     float3 p0, p1, p2;
     ClodFetchSurfaceCorners(geo, p0, p1, p2);
     const uint materialRow = ClodHostMaterialDataIndex(geo.materialSlot);
-    const uint2 programDisplacement = (material.materialFlags & MATERIAL_TERRAIN) == 0u ? ClodProgramDisplacementBinding(materialRow) : 0u.xx;
-    if (programDisplacement.x != 0u)
+    const ClodProgramDisplacement programDisplacement = ClodLoadProgramDisplacement(materialRow);
+    if (programDisplacement.caseId != 0u)
     {
-        MaterialsProgramDisplacePatch(geo, cam, perFrame, material, programDisplacement.y, p0, p1, p2);
+        MaterialsProgramDisplacePatch(geo, cam, perFrame, programDisplacement, p0, p1, p2);
     }
     else
     {
         // Content displaces only through its program (stage 14b): the fixed atlas path is terrain's (as the dicing,
-        // clodHostDisplacement.hlsli ClodHostDisplacesFixed).
+        // clodHostDisplacement.hlsli ClodHostDisplacesFixed), which reads the material row.
+        StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
+        const MaterialInfo material = materials[materialRow];
         ClodReyesDisplacePatch(geo, cam, perFrame,
             material.geometricDisplacementEnabled != 0u && (material.materialFlags & MATERIAL_TERRAIN) != 0u, material.heightUvSetIndex,
             material, p0, p1, p2);

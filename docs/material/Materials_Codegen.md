@@ -229,8 +229,15 @@ as one scalar, `mix(min, max, clamp(h, 0, 1))` along the normal in object units;
 
 BasicRenderer's host (stage 4c2) uses the metadata to pick displacing programs: a program displaces when it names a
 displacement UV set and at least one role. It generates a dispatch over them (`MaterialsPrograms/d_<FNV-64 of the text>.hlsli`,
-`MaterialsDisplacementDispatch`), which calls each program's `EvaluateDisplacement` by case id (the low 32 bits of the
-program key). The generator is unchanged; the dispatch is host code.
+`MaterialsDisplacementDispatch`), which calls each program's `EvaluateDisplacement` by case id. The dispatch is host code.
+
+Since OP6.4 the case id is the low 32 bits of `displacementKey`, an FNV-64 of the `EvaluateDisplacement` function's text
+(0 without a displacement output). Programs whose displacement slices are equal share one case. For equal subgraphs to give
+equal text, the compiler visits the displacement output first in its canonical post-order, so the slice's nodes, constant
+slots and texture roles take the lowest indices, and the generator emits the displacement function first, so its sample ids
+come first too. Programs without a displacement output generate the same text as before. The program has no displacement
+bound: the host supplies it per binding (`MaterialProgramBinding::displacementBound`, from the library's
+`DisplacementBound`; Materials_Cutover.md W18).
 
 The only implementation today is the T2 test host. BasicRenderer's (visibility buffer, hit shaders) is OP4. The slab
 table loaders come from the includer, as for every slab consumer.

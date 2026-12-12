@@ -1206,6 +1206,15 @@ namespace slab::mg {
 						stack.pop_back();
 					}
 				};
+				// The displacement output first (OP6.4): its slice's nodes, constant slots and texture roles take the lowest indices,
+				// so two programs with the same displacement subgraph generate the same EvaluateDisplacement text whatever their
+				// other outputs read, and share one displacement case (GeneratedProgram::displacementKey). The order of the rest
+				// is unchanged, and so is a program without displacement.
+				for (const WOut &o : f.outputs) {
+					if (o.set && o.ref.connected && o.name == "displacement") {
+						visit(o.ref.node);
+					}
+				}
 				for (const WOut &o : f.outputs) {
 					if (o.set && o.ref.connected) {
 						visit(o.ref.node);

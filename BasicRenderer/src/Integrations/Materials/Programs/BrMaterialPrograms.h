@@ -26,8 +26,10 @@
 //     proxyRow       its proxy instance row + 1, or 0 (stage 9, below)
 //     rayHitBin      the bin its reflection ray hits list under while the row is live on a program whose ray hit variant is
 //                    built (stage 7, below); ~0: the fixed hit shade
-//     displacement   uint2: (displacement case, instance row) while the row's Reyes patches displace through its program
-//                    (stage 4c2, below); (0, 0): the fixed row displaces
+//     displacement   uint4: (displacement case, instance row, UV set, bound) while the row's Reyes patches displace through its
+//                    program (stage 4c2, below): the UV set its displacement slice reads and the binding's bound in object
+//                    units (asfloat; MaterialProgramBinding::displacementBound), so the dicing reads no material row (OP6.4);
+//                    (0, 0, 0, 0): the fixed row displaces (terrain) or nothing does
 //     forwardBuckets uint2: its program's raster buckets + 1 for unskinned and skinned geometry, while the row is live on a
 //                    blended program with that forward bucket live (stages 6 and 6c, below) or on a programmable coverage's
 //                    program with that coverage bucket live (OP6.3b, below); 0: the row's own
@@ -436,6 +438,8 @@ namespace br::render {
 		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances.
 		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const std::vector<std::string>& streams,
 			const ::materials::ResolveProgramTexture& resolve);
+		// The displacement bound of an instance row's binding (OP6.4), for the row records' displacement entries.
+		void SetDisplacementBound(uint32_t instanceRow, float bound);
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
 		// variants are live where a child's are.
 		bool ProgramLive(uint32_t programIndex) const;
@@ -460,13 +464,14 @@ namespace br::render {
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
+		std::vector<float> m_displacementBounds; // per instance row: its binding's displacement bound (OP6.4)
 		std::vector<uint32_t> m_binRecordWords; // per bin (the bin buffers' capacity), from the runtime's BinRecordWords
 		bool m_dirty = false;
 
 		// One binding per material row, read as uint4: instance row + 1 (0: none), bin, Reyes bin, voxel bin (~0: none).
 		struct BindingEntry { uint32_t instance = 0, bin = 0, reyesBin = UINT32_MAX, voxelBin = UINT32_MAX; };
-		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).
-		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
+		// Per material row: (displacement case, instance row, UV set, bound) while its displacement is live (stage 4c2, OP6.4).
+		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0, uvSet = 0; float bound = 0.0f; };
 		// Per material row: its forward buckets + 1 for unskinned and skinned geometry, or 0 (stage 6c).
 		struct ForwardBucketEntry { uint32_t unskinned = 0, skinned = 0; };
 		// Per material row: its program's coverage case and the raster sample it reads, while bound to a programmable coverage
@@ -481,7 +486,7 @@ namespace br::render {
 			ForwardBucketEntry forwardBuckets;
 			CoverageEntry coverage;
 		};
-		static_assert(sizeof(RowRecord) == 48u);
+		static_assert(sizeof(RowRecord) == 56u);
 		// The table's families in the module's program storage group (above).
 		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kHostFamilyCount };
 		std::shared_ptr<org::modules::IModulePublicationService> m_publication;

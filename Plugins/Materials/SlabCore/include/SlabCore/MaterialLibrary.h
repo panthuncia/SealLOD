@@ -206,6 +206,10 @@ namespace slab::mg::library {
 	// The material: br_openpbr_surface built for these arguments' structure and called once with their values.
 	MaterialGraph BuildOpenPBRSurface(const OpenPBRSurfaceArguments& arguments);
 
+	// The largest distance the function's displacement output moves a point, in object units: mix(min, max, clamp(h, 0, 1)) is
+	// bounded by max(|min|, |max|); 0 without displacement. A host's Reyes bounds take it (Materials_Overhaul_Plan.md OP6.4).
+	double DisplacementBound(const OpenPBRSurfaceArguments& arguments);
+
 	// The function's coalescing family: the optional texture slots whose absence is an exact identity (a white texel times a
 	// factor): base colour, metalness, roughness, emission, opacity and the coat and fuzz textures.
 	FamilySpec OpenPBRSurfaceFamily();
