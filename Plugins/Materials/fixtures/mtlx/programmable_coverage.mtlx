@@ -55,5 +55,6 @@
     <input name="coverage" type="float" nodegraph="NG_dissolve" output="coverage" />
     <input name="alpha_mode" type="string" value="mask" />
     <input name="alpha_cutoff" type="float" value="0.5" />
+    <input name="two_sided" type="boolean" value="true" />
   </br_material>
 </materialx>

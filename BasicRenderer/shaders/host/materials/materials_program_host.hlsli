@@ -50,6 +50,19 @@
 // texture marks the evaluation (g_materialsHostPointMissingTexture), and the caller displaces by 0, as the fixed path does
 // without a height map. With MATERIALS_HOST_POINT_ONLY (CLod's dicing passes) the host has only points: it needs nothing of
 // CLod's visibility fetch.
+//
+// Raster samples (MATERIALS_HOST_RASTER_SAMPLE; Materials_Overhaul_Plan.md OP6.3b): a programmable coverage's raster buckets
+// (clodHostRasterMaterial.hlsli, BR_MATERIALS_COVERAGE_PROGRAM) evaluate the program's coverage at a rasterizer's sample, CLod's
+// raster sample (CLodShaders/include/clodRasterSample.hlsli), which holds only what the bucket asked for (the program's coverage
+// requirements, BrMaterialPrograms.cpp). The sample's model-space position goes to world space through the instance's model;
+// its UV sets carry their screen gradients (the pixel shader's derivatives, or the software rasterizer's steps). A raster
+// sample has no interpolated normal: the normal is the surface's geometric normal from the position gradients, toward the
+// camera. No tangent frame is offered (normal maps return the normal) and vertex colour reads as missing (Materials_Cutover.md
+// W15). Coverage reports no footprints and has no glints.
+
+#if defined(MATERIALS_HOST_RASTER_SAMPLE) && defined(MATERIALS_HOST_POINT_ONLY)
+#error materials_program_host.hlsli: a raster sample host is not a point host
+#endif
 
 #if defined(PSO_CLOD_RAY_HIT)
 // A program's ray hit variant (stage 7): CLod's fetch takes the hit's cluster and transform from these, set per sample by
@@ -63,7 +76,11 @@ static float g_clodRtConeWidth;
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
-#if !defined(MATERIALS_HOST_POINT_ONLY)
+#if defined(MATERIALS_HOST_RASTER_SAMPLE)
+#include "CLodShaders/include/clodScene.hlsli"
+#include "CLodShaders/include/clodRasterSample.hlsli"
+#include "CLodHost/clod_material.hlsli"
+#elif !defined(MATERIALS_HOST_POINT_ONLY)
 #include "PerPassRootConstants/visUtilRootConstants.h"
 #include "CLodShaders/include/clodFetch.hlsli"
 #include "CLodHost/clod_material.hlsli"
@@ -73,7 +90,7 @@ static float g_clodRtConeWidth;
 #include "MaterialsHost/materials_program_binding.hlsli"
 
 #define MATERIALS_PROGRAM_STORAGE_MODULE 1
-#if !defined(MATERIALS_HOST_POINT_ONLY)
+#if !defined(MATERIALS_HOST_POINT_ONLY) && !defined(MATERIALS_HOST_RASTER_SAMPLE)
 #define MATERIALS_PROGRAM_FOOTPRINTS 1
 #define MATERIALS_PROGRAM_GLINTS 1
 #endif
@@ -91,6 +108,16 @@ uint MaterialsHostResolveTextureDescriptor(uint descriptor, uint streamingId)
 
 // Set when a point's evaluation sampled a texture role with no texture (see Points above).
 static bool g_materialsHostPointMissingTexture = false;
+
+#if defined(MATERIALS_HOST_RASTER_SAMPLE)
+// The main camera's position (MaterialsProgramCameraPosition below), for the raster sample's normal.
+float3 MaterialsProgramCameraPositionForRaster()
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
+    return cameras[perFrame.mainCameraIndex].positionWorldSpace.xyz;
+}
+#endif
 
 // A UV set's value and screen gradients.
 struct MaterialsHostUv
@@ -143,6 +170,96 @@ MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, Materials
     s.pointUvSet = 0u;
     return s;
 }
+#elif defined(MATERIALS_HOST_RASTER_SAMPLE)
+struct MaterialsHostRasterObject
+{
+    row_major float4x4 model;
+};
+
+// What a raster sample has of a sample's geometry (see Raster samples above): the fields the inputs below read.
+struct MaterialsHostRasterGeometry
+{
+    float3 posOS;
+    float3 dpdxOS;
+    float3 dpdyOS;
+    float3 positionWS;
+    float3 dpdxWS;
+    float3 dpdyWS;
+    float3 normalOS;
+    float3 normalWS;
+    float3 vertexColor;
+    bool hasNormal; // the position and its gradients were asked for, so the geometric normal is known
+    MaterialsHostRasterObject obj;
+    uint instanceTransformIndex;
+    MaterialsHostUv uvSets[CLOD_RASTER_SAMPLE_MAX_UV_SETS];
+};
+
+struct MaterialsHostSample
+{
+    MaterialsHostRasterGeometry geo;
+    uint instanceRow; // the program table's instance row (Materials::Programs::Rows)
+    uint program;     // the instance row's program (per-instance records are keyed by it)
+    uint pointUvSet;  // MATERIALS_HOST_NOT_POINT
+    float2 pointUv;
+};
+
+struct MaterialsHostKernelInput
+{
+    MaterialsHostRasterGeometry geo;
+    uint instanceRow;
+};
+
+MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, MaterialsInstanceRow row, uint requirements)
+{
+    MaterialsHostSample s;
+    s.geo = input.geo;
+    s.instanceRow = input.instanceRow;
+    s.program = row.program;
+    s.pointUvSet = MATERIALS_HOST_NOT_POINT;
+    s.pointUv = 0.0f.xx;
+    return s;
+}
+
+// The program's view of a rasterizer's sample (see Raster samples above), from the sample's gradients: the software rasterizer
+// fills them, and the hardware rasterizer's hook (ClodHostRasterCoverage) fills them from its derivatives first.
+MaterialsHostRasterGeometry MaterialsHostRasterGeometryFromSample(CLodRasterSample sample)
+{
+    MaterialsHostRasterGeometry geo = (MaterialsHostRasterGeometry)0;
+    geo.vertexColor = 1.0f.xxx;
+    [unroll]
+    for (uint set = 0u; set < CLOD_RASTER_SAMPLE_MAX_UV_SETS; ++set)
+    {
+        geo.uvSets[set].uv = sample.uvSets[set];
+        geo.uvSets[set].dUVdx = sample.uvSetsDx[set];
+        geo.uvSets[set].dUVdy = sample.uvSetsDy[set];
+    }
+#if CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_INSTANCE)
+    geo.instanceTransformIndex = ClodHostLoadDrawRecord(sample.drawRecordIndex).instanceTransformIndex;
+    geo.obj.model = ClodComposeAssemblyModel(geo.instanceTransformIndex, sample.assemblyTransformIndex);
+#else
+    geo.obj.model = float4x4(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+#endif
+#if CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_POSITION)
+    geo.posOS = sample.position;
+    geo.dpdxOS = sample.positionDx;
+    geo.dpdyOS = sample.positionDy;
+    geo.positionWS = mul(float4(geo.posOS, 1.0f), geo.obj.model).xyz;
+    geo.dpdxWS = mul(geo.dpdxOS, (float3x3)geo.obj.model);
+    geo.dpdyWS = mul(geo.dpdyOS, (float3x3)geo.obj.model);
+    const float3 n = cross(geo.dpdyWS, geo.dpdxWS);
+    geo.hasNormal = dot(n, n) > 1.0e-30f;
+    if (geo.hasNormal)
+    {
+        geo.normalWS = normalize(n);
+        if (dot(geo.normalWS, MaterialsProgramCameraPositionForRaster() - geo.positionWS) < 0.0f)
+        {
+            geo.normalWS = -geo.normalWS;
+        }
+        geo.normalOS = normalize(mul((float3x3)geo.obj.model, geo.normalWS));
+    }
+#endif
+    return geo;
+}
 #else
 struct MaterialsHostSample
 {
@@ -188,6 +305,8 @@ void MaterialsHostTwoSidedFlip(inout ClodGeometrySample geo, uint twoSided, bool
 // (row vectors), and the UV set displacement reads with its value. The world normal is the object normal through the model's
 // upper 3x3, normalized. In the full host the point's sample starts from base, a fetched sample of the same surface, for what a
 // point does not override (it reads none of base's UVs, frames or derivatives).
+// A raster sample host makes no points.
+#if !defined(MATERIALS_HOST_RASTER_SAMPLE)
 #if defined(MATERIALS_HOST_POINT_ONLY)
 MaterialsHostSample MaterialsHostMakePoint(uint instanceRow, uint program, float3 posOS, float3 normalOS, float3 positionWS,
     row_major float4x4 model, uint uvSet, float2 uv)
@@ -216,6 +335,7 @@ MaterialsHostSample MaterialsHostMakePoint(ClodGeometrySample base, uint instanc
     s.pointUv = uv;
     return s;
 }
+#endif
 
 // The sample's instance row and program, and its object's stable scene id from its instance transform row, which every fetch
 // fills (vis keys, path hits: the path tracer's closest hit, pathTracingProgram.hlsli). CLod's ClodFetchStableSceneId reads the
@@ -225,7 +345,10 @@ bool MaterialsHostStableSceneId(MaterialsHostSample s, out uint instanceRow, out
     instanceRow = s.instanceRow;
     program = s.program;
     stableSceneId = uint2(0u, 0u);
-#if !defined(MATERIALS_HOST_POINT_ONLY)
+#if defined(MATERIALS_HOST_RASTER_SAMPLE) && !CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_INSTANCE)
+    // A raster sample without its instance (BrCoverageRasterSampleRequirements asks for it when the coverage reads one).
+    return false;
+#elif !defined(MATERIALS_HOST_POINT_ONLY)
     if (s.pointUvSet == MATERIALS_HOST_NOT_POINT)
     {
         const ClodInstanceTransform transform = ClodHostLoadInstanceTransform(s.geo.instanceTransformIndex);
@@ -251,7 +374,9 @@ MaterialsHostUv MaterialsProgramUvSet(MaterialsHostSample s, uint uvSet)
         result.uv = s.pointUv;
         return result;
     }
-#if !defined(MATERIALS_HOST_POINT_ONLY)
+#if defined(MATERIALS_HOST_RASTER_SAMPLE)
+    result = s.geo.uvSets[min(uvSet, CLOD_RASTER_SAMPLE_MAX_UV_SETS - 1u)];
+#elif !defined(MATERIALS_HOST_POINT_ONLY)
 #if defined(PSO_CLOD_VOXEL)
     const ClodUvSample uv = s.geo.voxelUv;
 #else
@@ -273,7 +398,7 @@ bool MaterialsProgramTangentFrameOffered(MaterialsHostSample s)
     {
         return false;
     }
-#if defined(PSO_CLOD_VOXEL) || defined(MATERIALS_HOST_POINT_ONLY)
+#if defined(PSO_CLOD_VOXEL) || defined(MATERIALS_HOST_POINT_ONLY) || defined(MATERIALS_HOST_RASTER_SAMPLE)
     return false;
 #elif defined(PSO_CLOD_REYES_PATCH)
     return saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT)) > 1.0e-4f;
@@ -360,10 +485,22 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         ddy = float4(s.geo.dpdyOS, 0.0f);
         return true;
     case MATERIALS_PROGRAM_INPUT_NWORLD:
+#if defined(MATERIALS_HOST_RASTER_SAMPLE)
+        if (!s.geo.hasNormal)
+        {
+            return false;
+        }
+#endif
         value = float4(normalize(s.geo.normalWS), 0.0f);
         return true;
     case MATERIALS_PROGRAM_INPUT_NOBJECT:
     case MATERIALS_PROGRAM_INPUT_NMODEL:
+#if defined(MATERIALS_HOST_RASTER_SAMPLE)
+        if (!s.geo.hasNormal)
+        {
+            return false;
+        }
+#endif
         value = float4(normalize(s.geo.normalOS), 0.0f);
         return true;
     case MATERIALS_PROGRAM_INPUT_TWORLD:
@@ -415,6 +552,9 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         return true;
     }
     case MATERIALS_PROGRAM_INPUT_COLOR0:
+#if defined(MATERIALS_HOST_RASTER_SAMPLE)
+        return false; // a raster sample has no vertex colour (Materials_Cutover.md W15)
+#endif
         if (s.pointUvSet != MATERIALS_HOST_NOT_POINT)
         {
             return false;
@@ -505,7 +645,7 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     return texture.SampleGrad(sampler, uv, ddx, ddy);
 }
 
-#if !defined(MATERIALS_HOST_POINT_ONLY)
+#if !defined(MATERIALS_HOST_POINT_ONLY) && !defined(MATERIALS_HOST_RASTER_SAMPLE)
 // A glint closure with no coordinate of its own takes UV set 0 (D3D texture space).
 void MaterialsHostDefaultGlintUv(MaterialsHostKernelInput input, out float2 uv, out float2 dUVdx, out float2 dUVdy)
 {

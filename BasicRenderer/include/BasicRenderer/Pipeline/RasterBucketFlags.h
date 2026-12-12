@@ -10,10 +10,14 @@ enum MaterialRasterFlags : uint32_t {
 	MaterialRasterFlagsDoubleSided = 1 << 1,
 	MaterialRasterFlagsGeometricDisplacement = 1 << 2,
 	MaterialRasterFlagsSkinned = 1 << 3,
-	// Bits 4-21 are free: they keyed the fixed forward path's UV sets and vertex colour (Materials_Cutover.md stage 6c), its
+	// A programmable coverage's bucket (Materials_Overhaul_Plan.md OP6.3b): with MaterialRasterFlagsAlphaTest and the program's
+	// slot below, every raster tests coverage with the program (BrMaterialProgramCoverageFlags).
+	MaterialRasterFlagsCoverageProgram = 1 << 4,
+	// Bits 5-21 are free: they keyed the fixed forward path's UV sets and vertex colour (Materials_Cutover.md stage 6c), its
 	// metal lobe (P5b.4) and its OpenPBR lobes (gone with the fixed buckets' AVBOIT pipelines, stage 14f).
-	// A blended program's forward bucket (docs/material/Materials_Cutover.md stage 6): its slot, the program table's index + 1.
-	// 0: a material's own bucket, which the transparent rasters skip (CLodRasterBucketTraitNoTransparentSurface).
+	// A program's bucket: its slot, the program table's index + 1. Without MaterialRasterFlagsCoverageProgram, a blended
+	// program's forward bucket (docs/material/Materials_Cutover.md stage 6). 0: a material's own bucket, which the transparent
+	// rasters skip (CLodRasterBucketTraitNoTransparentSurface).
 	MaterialRasterFlagsForwardProgramMask = 0x3ffu << 22,
 };
 

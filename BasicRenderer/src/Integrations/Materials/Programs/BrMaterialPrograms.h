@@ -28,8 +28,9 @@
 //                    built (stage 7, below); ~0: the fixed hit shade
 //     displacement   uint2: (displacement case, instance row) while the row's Reyes patches displace through its program
 //                    (stage 4c2, below); (0, 0): the fixed row displaces
-//     forwardBuckets uint2: its program's forward raster buckets + 1 for unskinned and skinned geometry, while the row is live
-//                    on a blended program with that bucket live (stages 6 and 6c, below); 0: the row's own
+//     forwardBuckets uint2: its program's raster buckets + 1 for unskinned and skinned geometry, while the row is live on a
+//                    blended program with that forward bucket live (stages 6 and 6c, below) or on a programmable coverage's
+//                    program with that coverage bucket live (OP6.3b, below); 0: the row's own
 //   Builtin::MaterialPrograms::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap's skinned key)
 //   Builtin::MaterialPrograms::OldPathCounters  kOldPathCounterWords uints (stage 14a), GPU-modified, set back to 0 after each
 //                                   readback's copy
@@ -97,6 +98,15 @@
 // (shading for the frame's host flags: SetBrMaterialForwardShadingFlags), each row live on the program has its clusters of that
 // geometry moved into the bucket (the row records' forwardBuckets, read by clodHostMaterial.hlsli's ClodHostRasterBucket).
 // Until then, and for rows on the proxy, the row's clusters keep their own bucket and the fixed resolve.
+//
+// Programmable coverage (class 3; Materials_Overhaul_Plan.md OP6.3b): a masked program whose coverage is programmable and that
+// does not displace gets raster buckets of its own the same way, keyed by MaterialRasterFlagsCoverageProgram, alpha test and its
+// slot (BrMaterialProgramCoverageFlags). Their pipelines, every raster's (visibility, single view and not, the virtual shadow
+// map's, and both software rasters), run the program's coverage slice in the coverage hooks (BrMaterialProgramCoverageDefines;
+// include/materials/clodHostRasterMaterial.hlsli), with the raster sample asking for what the slice reads
+// (BrCoverageRasterSampleRequirements). All are requested at the program's first commit; once all are built and the bucket is
+// published, each row live on the program moves into it (the row records' forwardBuckets). Until then the row draws in its own
+// bucket and tests its row (the description's coverage).
 //
 // Ray-traced reflections (stage 7; docs/material/Materials_Cutover.md): the table requests every program's ray hit variant
 // (kMaterialProgramRayHitGeometry, PSO_CLOD_RAY_HIT) at its first commit. The preprocess compiles it for every program and the
@@ -219,6 +229,18 @@ namespace br::render {
 	// A blended program's forward bucket's raster flags (stages 6 and 6c): its slot (program index + 1), double-sided when the
 	// program is two-sided, skinned for its skinned geometry key.
 	uint32_t BrMaterialProgramForwardFlags(bool twoSided, bool skinned, uint32_t slot);
+	// Programmable coverage (OP6.3b, above): the raster bucket defines of a coverage program's slot (program index + 1; empty for
+	// a slot the table does not know), its bucket's raster flags, and the raster sample a program's coverage slice needs
+	// (CLOD_RASTER_SAMPLE_* bits, CLodShaders/include/clodRasterSample.hlsli). Thread-safe.
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramCoverageDefines(uint32_t slot);
+	uint32_t BrMaterialProgramCoverageFlags(bool twoSided, bool skinned, uint32_t slot);
+	uint32_t BrCoverageRasterSampleRequirements(const slab::mg::Program& program);
+	// Whether a program's coverage runs in coverage buckets: masked, programmable coverage, no displacement.
+	bool BrMaterialProgramHasCoverageBuckets(const slab::mg::Program& program, uint32_t displacementCase);
+	// The preprocess: a coverage slot for a programmable coverage's program, from its bin defines, so its bucket's pipelines
+	// compile ahead of a runtime (as RegisterBrMaterialForwardPrecompileSlot).
+	uint32_t RegisterBrMaterialCoveragePrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines,
+		const slab::mg::Program& program);
 	// The preprocess (stage 6): a forward slot for a blended program, from its bin defines (WriteContentProgramSource's), so the
 	// AVBOIT pipelines of the slot's bucket compile ahead of a runtime (their keys hold the program, not the slot). The slots are
 	// this process's own; a process with a program table does not call it. Thread-safe.
@@ -368,6 +390,8 @@ namespace br::render {
 		// Forward buckets (stages 6 and 6c): acquired, requested, live or released per program and geometry key; BucketFlags kept to
 		// the published buckets.
 		void CommitForwardBuckets(const RasterBuckets& buckets);
+		// Coverage buckets (OP6.3b): acquired, requested, live or released per program and geometry key.
+		void CommitCoverageBuckets(const RasterBuckets& buckets);
 		// The programs the path tracer gives hit groups (BrMaterialPathTraceProgramSet), published when they change.
 		void PublishPathTracePrograms();
 		void Upload();
@@ -475,6 +499,7 @@ namespace br::render {
 		std::vector<uint32_t> m_publishedBucketFlags; // per published raster bucket: its flags (the group's BucketFlags)
 		uint32_t m_rayHitLiveRows = 0;                                      // rows the last upload lists for the hit classification
 		uint32_t m_forwardLiveRows = 0;                                     // rows the last upload moved to a forward bucket
+		uint32_t m_coverageLiveRows = 0;                                    // rows the last upload moved to a coverage bucket
 		uint64_t m_activeDisplacementDispatch = 0; // the dispatch the displacing passes ran at the last commit
 		uint32_t m_displacementLiveRows = 0;       // rows the last upload marked live
 		uint64_t m_loggedDisplacementDispatch = 0; // the dispatch the live-rows log last named

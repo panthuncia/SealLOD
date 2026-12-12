@@ -212,6 +212,8 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::map<uint64_t, slab::mg::GeneratedProgram> programs;
 	std::unordered_set<uint64_t> twoSided; // programs with two-sided coverage, by hash (their voxel variant, below)
 	std::unordered_set<uint64_t> blended;  // blended programs, by hash (their forward AVBOIT pipelines, below)
+	// Programmable coverage's programs, by hash (their coverage buckets' pipelines, below; OP6.3b).
+	std::map<uint64_t, std::shared_ptr<const slab::mg::Program>> coverage;
 	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size(),
 		[&](std::size_t index) {
@@ -238,6 +240,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			std::scoped_lock lock(mutex);
 			if (compiled.program->twoSided) twoSided.insert(compiled.program->hash.value);
 			if (compiled.program->alphaMode == slab::mg::AlphaMode::Blend) blended.insert(compiled.program->hash.value);
+			if (br::render::BrMaterialProgramHasCoverageBuckets(*compiled.program, 0u)) coverage.emplace(compiled.program->hash.value, compiled.program);
 			programs.emplace(compiled.program->hash.value, std::move(source));
 		});
 	result.gaps = gaps.load();
@@ -249,6 +252,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::vector<std::string> names;
 	std::vector<slab::mg::GeneratedProgram> written;
 	std::vector<std::pair<uint32_t, std::string>> forwardFlags; // blended programs' forward bucket flags (stages 6, 6c), and names
+	std::vector<std::pair<uint32_t, std::string>> coverageFlags; // programmable coverage's bucket flags (OP6.3b), and names
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> pathTraceDefines; // each program's bin defines (stage 9), and
 	std::vector<bool> pathTraceProxy;                                              // whether it is the proxy
 	for (const auto& [hash, source] : programs) {
@@ -293,6 +297,13 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			const uint32_t slot = br::render::RegisterBrMaterialForwardPrecompileSlot(programDefines);
 			for (const bool skinned : { false, true })
 				forwardFlags.emplace_back(br::render::BrMaterialProgramForwardFlags(twoSided.contains(hash), skinned, slot), source.fileName);
+		}
+		// A programmable coverage's buckets (OP6.3b: made at bind, BrMaterialPrograms.h), without displacement, as the table makes
+		// them, both geometry keys.
+		if (const auto found = coverage.find(hash); found != coverage.end() && ::materials::DisplacementCase(source) == 0u) {
+			const uint32_t slot = br::render::RegisterBrMaterialCoveragePrecompileSlot(programDefines, *found->second);
+			for (const bool skinned : { false, true })
+				coverageFlags.emplace_back(br::render::BrMaterialProgramCoverageFlags(twoSided.contains(hash), skinned, slot), source.fileName);
 		}
 		pathTraceDefines.push_back(programDefines);
 		pathTraceProxy.push_back(false);
@@ -384,6 +395,40 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		result.forwardPipelines = work.size() - forwardFailed.load();
 	}
 
+	// Programmable coverage's buckets (OP6.3b): every raster's pipeline, as the program table requests them at the first commit.
+	if (!coverageFlags.empty()) {
+		InitializeShaderArtifactCompiler();
+		std::atomic<std::size_t> coverageFailed{ 0 };
+		constexpr std::size_t kPerBucket = 5u;
+		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Coverage", coverageFlags.size() * kPerBucket,
+			[&](std::size_t index) {
+				const uint32_t rasterFlags = coverageFlags[index / kPerBucket].first;
+				const std::size_t kind = index % kPerBucket;
+				ShaderInfoBundle info;
+				try {
+					if (kind < 3u) {
+						const auto desc = kind == 2u ? clod::CLodHardwareRasterPipelineDesc(CLodRasterOutputKind::VirtualShadow, rasterFlags, false)
+							: clod::CLodHardwareRasterPipelineDesc(CLodRasterOutputKind::VisibilityBuffer, rasterFlags, false, kind == 1u);
+						if (desc.mesh) info.meshShader = ToShaderInfo(*desc.mesh);
+						if (desc.pixel) info.pixelShader = ToShaderInfo(*desc.pixel);
+						PrecompileDescription(desc, info);
+					} else {
+						const auto desc = clod::CLodSoftwareRasterPipelineDesc(rasterFlags,
+							kind == 4u ? CLodRasterOutputKind::VirtualShadow : CLodRasterOutputKind::VisibilityBuffer);
+						info.computeShader = ToShaderInfo(desc.shader);
+						PrecompileDescription(desc, info);
+					}
+				} catch (const std::exception& error) {
+					coverageFailed.fetch_add(1, std::memory_order_relaxed);
+					spdlog::error("Content material programs: a coverage bucket pipeline did not compile: {}", error.what());
+					std::scoped_lock lock(mutex);
+					result.derivedFailures.push_back(std::format("coverage pipeline (raster flags {:#x}, kind {})", rasterFlags, kind));
+				}
+			});
+		result.coveragePrograms = coverageFlags.size() / 2u;
+		result.coveragePipelines = coverageFlags.size() * kPerBucket - coverageFailed.load();
+	}
+
 	// Each program's and the proxy's path tracer closest hit (stage 9: compiled at runtime when the program appears,
 	// PathTracePrograms.h), against the path tracer's default library and against its library for each polynomial lens, which
 	// a setting turns on at runtime (stage 10).
@@ -414,10 +459,11 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 {
 	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants, {} ray hit variants); {} not "
 		"covered (gaps), {} did not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} "
-		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines; {} path tracer closest hits; {} derived "
+		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines; {} programmable coverage programs, {} "
+		"coverage bucket pipelines; {} path tracer closest hits; {} derived "
 		"shaders did not compile",
 		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, rayHitVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
-		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, pathTraceHits,
+		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, coveragePrograms, coveragePipelines, pathTraceHits,
 		derivedFailures.size());
 }
 

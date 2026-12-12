@@ -63,6 +63,8 @@ struct ContentMaterialPrograms {
 	// Blended programs (stage 6) and their forward AVBOIT pipelines compiled (occupancy, capture, shading per host flag set).
 	std::size_t forwardPrograms = 0;
 	std::size_t forwardPipelines = 0;
+	std::size_t coveragePrograms = 0;  // programmable coverage's programs (OP6.3b)
+	std::size_t coveragePipelines = 0; // their coverage buckets' pipelines
 	// Each program's and the proxy's path tracer closest hit library compiled (stage 9).
 	std::size_t pathTraceHits = 0;
 	// Shaders derived from a program that generated (its evaluation shader, geometry, ray hit and proxy variants, forward

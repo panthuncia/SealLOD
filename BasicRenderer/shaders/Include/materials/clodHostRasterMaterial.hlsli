@@ -8,6 +8,12 @@
 // and the alpha tests read the row's coverage (clodHostCoverage.hlsli; docs/material/Materials_Cutover.md stage 10): the
 // program's when the row is bound to one, else the description's. The displacement check reads the PerMaterialDataBuffer row.
 // The alpha tests ask texture streaming for nothing: what is seen asks through its material evaluation.
+//
+// A programmable coverage (class 3; Materials_Overhaul_Plan.md OP6.3b) is tested by its program: the program's coverage raster
+// buckets (BrMaterialPrograms.cpp) compile this file with BR_MATERIALS_COVERAGE_PROGRAM and the program (MATERIAL_PROGRAM_FILE),
+// and both hooks run its coverage slice (MaterialsEvaluateCoverageKernel) on the raster sample through the program host's raster
+// sample mode (materials_program_host.hlsli MATERIALS_HOST_RASTER_SAMPLE). The bucket's defines ask the sample for what the
+// coverage reads (CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS). A row in such a bucket that is not live on a program tests its row.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -17,6 +23,20 @@
 #include "include/materials/clodHostCoverage.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
 #include "CLodShaders/include/clodRasterSample.hlsli"
+#if defined(BR_MATERIALS_COVERAGE_PROGRAM)
+#define MATERIALS_HOST_RASTER_SAMPLE 1
+#include "MaterialsShaders/include/surfaceTargets.hlsli"
+// The program's file needs the slab table loaders; coverage reads no closure tables, and the raster passes declare none.
+#ifndef SLAB_TABLE_GGX
+#define SLAB_TABLE_GGX(i) (0.0f).xx
+#define SLAB_TABLE_FON(i) (0.0f)
+#define SLAB_TABLE_AVERAGE(i) (0.0f).xxxx
+#define SLAB_TABLE_FUZZ(i) (0.0f).xxxx
+#endif
+#include "MaterialsShaders/include/materialProgram.hlsli"
+#include MATERIAL_PROGRAM_FILE
+#include "MaterialsShaders/include/materialKernel.hlsli"
+#endif
 
 // The per-slot raster flag table: the coverage row's, which a program row takes from the program's alpha mode and sidedness.
 uint ClodHostRasterFlags(uint rasterMaterial)
@@ -67,12 +87,48 @@ float4 SampleAlphaTestMaterialTexture2DGrad(
     return texture.SampleGrad(samplerState, uv, dUVdx, dUVdy);
 }
 
+#if defined(BR_MATERIALS_COVERAGE_PROGRAM)
+// The program's coverage at a raster sample whose gradients are filled: whether it is below the program's cutoff. instance is
+// the row's program instance + 1 (MaterialsHostProgramInstance).
+bool ClodHostProgramCoverageFailed(uint instance, CLodRasterSample sample)
+{
+    StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
+    MaterialsHostKernelInput input = (MaterialsHostKernelInput)0;
+    input.geo = MaterialsHostRasterGeometryFromSample(sample);
+    input.instanceRow = instance - 1u;
+    return !MaterialsEvaluateCoverageKernel(input, rows[input.instanceRow]);
+}
+#endif
+
 // The hardware rasterizer's coverage hook (clod.material.raster; buckets that test coverage, PSO_ALPHA_TEST): discards the pixel
 // when the row's coverage at the sample's UV (the set ClodHostCoverageUvSet names) is below its cutoff. The UV gradients are the
 // pixel's. The row asks the raster sample (CLodRasterSample) for nothing else. One coverage, as the software rasterizer
-// (ClodHostAlphaTestFailed) and ray any-hit (ClodHostRayAlphaTransparent) compute it, tested once.
+// (ClodHostAlphaTestFailed) and ray any-hit (ClodHostRayAlphaTransparent) compute it, tested once. In a programmable coverage's
+// bucket the program decides, on the sample with the pixel's derivatives as its gradients.
 void ClodHostRasterCoverage(CLodRasterSample sample)
 {
+#if defined(BR_MATERIALS_COVERAGE_PROGRAM)
+    sample.gradients = 1u;
+    sample.uvDx = ddx(sample.uv);
+    sample.uvDy = ddy(sample.uv);
+    sample.positionDx = ddx(sample.position);
+    sample.positionDy = ddy(sample.position);
+    [unroll]
+    for (uint set = 0u; set < CLOD_RASTER_SAMPLE_MAX_UV_SETS; ++set)
+    {
+        sample.uvSetsDx[set] = ddx(sample.uvSets[set]);
+        sample.uvSetsDy[set] = ddy(sample.uvSets[set]);
+    }
+    const uint instance = MaterialsHostProgramInstance(sample.rasterMaterial);
+    if (instance != 0u)
+    {
+        if (ClodHostProgramCoverageFailed(instance, sample))
+        {
+            discard;
+        }
+        return;
+    }
+#endif
     const MaterialCoverageInfo coverage = ClodHostLoadCoverage(sample.rasterMaterial);
     float2 texcoords = sample.uv;
     float2 dTexcoordsDx = ddx(texcoords);
@@ -115,6 +171,9 @@ struct ClodHostAlphaMaterial
     uint sampler1;
     float4 uvTransformLinearDelta;
     float2 uvTransformOffset;
+#if defined(BR_MATERIALS_COVERAGE_PROGRAM)
+    uint programInstance; // MaterialsHostProgramInstance of the row: 0 tests the row
+#endif
 };
 
 ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)
@@ -130,13 +189,26 @@ ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)
     material.sampler1 = coverage.read1.y;
     material.uvTransformLinearDelta = coverage.uvTransformLinearDelta;
     material.uvTransformOffset = coverage.uvTransformOffset;
+#if defined(BR_MATERIALS_COVERAGE_PROGRAM)
+    material.programInstance = MaterialsHostProgramInstance(rasterMaterial);
+#endif
     return material;
 }
 
-// Sampled with the texel's UV gradients, as the hardware raster's alpha test samples with its
-// derivatives. Mip 0 cost a shadow texel covering many texture texels scattered, uncached samples.
-bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial material, float2 texcoords, float2 texcoordsDx, float2 texcoordsDy)
+// Sampled with the texel's UV gradients (the sample's, which the software rasterizer fills), as the hardware raster's alpha test
+// samples with its derivatives. Mip 0 cost a shadow texel covering many texture texels scattered, uncached samples. In a
+// programmable coverage's bucket the program decides.
+bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial material, CLodRasterSample sample)
 {
+#if defined(BR_MATERIALS_COVERAGE_PROGRAM)
+    if (material.programInstance != 0u)
+    {
+        return ClodHostProgramCoverageFailed(material.programInstance, sample);
+    }
+#endif
+    float2 texcoords = sample.uv;
+    float2 texcoordsDx = sample.uvDx;
+    float2 texcoordsDy = sample.uvDy;
     float alpha = material.factor;
     texcoords = ApplyMaterialUvTransformToUv(material.uvTransformLinearDelta, material.uvTransformOffset, texcoords);
     texcoordsDx = ApplyMaterialUvTransformToGradient(material.uvTransformLinearDelta, texcoordsDx);

@@ -86,6 +86,16 @@ Its AVBOIT pipelines compile the program with `BR_MATERIALS_FORWARD_PROGRAM` (`c
 goes forward once its bucket is published and its three AVBOIT pipelines are ready. See
 [Materials_Cutover.md](Materials_Cutover.md) stage 6.
 
+Programmable coverage (OP6.3b): a masked program whose coverage is class 3 (programmable) and that does not displace gets
+coverage buckets the same way, one per geometry key, flagged `MaterialRasterFlagsCoverageProgram` with its slot. The buckets
+compile the program with `BR_MATERIALS_COVERAGE_PROGRAM` (`clodHostRasterMaterial.hlsli`): the rasterizers' coverage hooks run
+its coverage slice (`MaterialsEvaluateCoverageKernel`) on CLod's raster sample, through the program host's raster mode
+(`MATERIALS_HOST_RASTER_SAMPLE`), and `CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS` asks the sample for what the slice reads
+(`BrCoverageRasterSampleRequirements`). A row moves into them, through the same row record entry, once its five pipelines
+(hardware visibility, single and multi view, and VSM; software visibility and VSM) are ready; until then it keeps the
+description's row test (Materials_Cutover.md W15). The preprocessor compiles them for content programs
+(`PrecompileContentMaterialPrograms`). Coverage buckets have no transparent surface: AVBOIT and deep visibility skip them.
+
 Ray-traced reflections (OP5 stage 7): every program, the proxy too, also compiles a ray hit variant
 (`PSO_CLOD_RAY_HIT`). It reads the hit record instead of the visibility buffer and uses the same bin. The table owns
 the row records' ray-hit bin (per material row, the program's bin, or ~0). A row's entry is set once its program's ray hit variant is

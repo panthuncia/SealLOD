@@ -22,7 +22,8 @@
 //                                                                     coverage UV set and what the bucket's defines ask for
 //                                                                     (CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS: position, instance, UV sets)
 //   ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)                       software raster, once per cluster
-//   bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial m, float2 uv, float2 uvDx, float2 uvDy) software raster, per sample
+//   bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial m, CLodRasterSample sample)            software raster, per sample (the
+//                                                                     same sample, with its gradients: gradients 1)
 //
 // CLodHost/clod_material_ray.hlsli: ray tracing any-hit, BVH build and micromap demand.
 //   uint ClodHostCoverageUvSet(uint rasterMaterial)                   as in the raster file

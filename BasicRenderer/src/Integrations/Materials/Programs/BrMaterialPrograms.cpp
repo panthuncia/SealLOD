@@ -40,6 +40,8 @@ namespace br::render {
 			std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
 			// Forward/AVBOIT (stage 6): the forward bucket defines by forward slot - 1 (the program's index); empty: no forward slot.
 			std::vector<std::vector<org::modules::PipelineShaderDefine>> forwardDefines;
+			// Programmable coverage (OP6.3b): the coverage bucket defines by coverage slot - 1 (the program's index).
+			std::vector<std::vector<org::modules::PipelineShaderDefine>> coverageDefines;
 		};
 		ProgramDefinesRegistry& Registry() {
 			static ProgramDefinesRegistry registry;
@@ -90,6 +92,16 @@ namespace br::render {
 		std::vector<org::modules::PipelineShaderDefine> ForwardDefinesFromBin(std::vector<org::modules::PipelineShaderDefine> defines) {
 			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
 			defines.push_back({ L"BR_MATERIALS_FORWARD_PROGRAM", L"1" });
+			return defines;
+		}
+
+		// A coverage bucket's defines (OP6.3b): the bin's, with the coverage host in place of the evaluation entry, and the raster
+		// sample the program's coverage slice reads.
+		std::vector<org::modules::PipelineShaderDefine> CoverageDefinesFromBin(std::vector<org::modules::PipelineShaderDefine> defines,
+			const slab::mg::Program& program) {
+			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
+			defines.push_back({ L"BR_MATERIALS_COVERAGE_PROGRAM", L"1" });
+			defines.push_back({ L"CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS", std::format(L"{:#x}u", BrCoverageRasterSampleRequirements(program)) });
 			return defines;
 		}
 
@@ -177,6 +189,22 @@ namespace br::render {
 			bool eligible = false;                // blended, no displacement, a slot in the raster flags
 			std::array<ForwardBucket, 2> buckets; // without and with MaterialRasterFlagsSkinned
 		} forward;
+		// Programmable coverage (OP6.3b): a masked program's coverage buckets, one per geometry key, and every raster's pipeline.
+		struct CoverageBucket {
+			uint32_t flags = 0; // BrMaterialProgramCoverageFlags(two-sided?, skinned?, index + 1)
+			bool acquired = false;
+			uint32_t bucket = UINT32_MAX;    // its index in the published buckets once live
+			uint32_t published = UINT32_MAX; // its index in the published buckets once acquired, live or not
+			std::array<org::modules::ModulePipeline, 2> visibility; // without and with CLOD_RASTER_SINGLE_VIEW
+			org::modules::ModulePipeline shadow, software, softwareShadow;
+			bool Ready() const {
+				return visibility[0].Ready() && visibility[1].Ready() && shadow.Ready() && software.Ready() && softwareShadow.Ready();
+			}
+		};
+		struct Coverage {
+			bool eligible = false;                 // masked, programmable coverage, no displacement, a slot in the raster flags
+			std::array<CoverageBucket, 2> buckets; // without and with MaterialRasterFlagsSkinned
+		} coverage;
 		// Ray-traced reflections (stage 7): the ray hit variant, requested at the first commit; live once built.
 		org::modules::ModulePipeline rayHit;
 		bool rayHitLive = false;
@@ -274,6 +302,61 @@ namespace br::render {
 		MaterialRasterFlags flags = twoSided ? MaterialRasterFlagsDoubleSided : MaterialRasterFlagsNone;
 		if (skinned) flags |= MaterialRasterFlagsSkinned;
 		return WithForwardProgram(flags, slot);
+	}
+
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramCoverageDefines(uint32_t slot) {
+		auto& registry = Registry();
+		std::scoped_lock lock(registry.mutex);
+		if (slot == 0u || slot - 1u >= registry.coverageDefines.size()) return {};
+		return registry.coverageDefines[slot - 1u];
+	}
+
+	uint32_t BrMaterialProgramCoverageFlags(bool twoSided, bool skinned, uint32_t slot) {
+		MaterialRasterFlags flags = MaterialRasterFlagsAlphaTest | MaterialRasterFlagsCoverageProgram;
+		if (twoSided) flags |= MaterialRasterFlagsDoubleSided;
+		if (skinned) flags |= MaterialRasterFlagsSkinned;
+		return WithForwardProgram(flags, slot);
+	}
+
+	uint32_t BrCoverageRasterSampleRequirements(const slab::mg::Program& program) {
+		// CLodShaders/include/clodRasterSample.hlsli's bits.
+		constexpr uint32_t kSamplePosition = 0x1u, kSampleInstance = 0x2u, kSampleUvSet0 = 0x10u, kSampleUvSets = 0xF0u;
+		const slab::mg::ProgramSlice* slice = program.FindSlice("coverage");
+		if (!slice || !slice->present) return 0u;
+		const uint32_t bits = slice->requirements.bits;
+		uint32_t sample = 0u;
+		// World values (position, the geometric normal, the view direction) need the instance's model.
+		if ((bits & (slab::mg::kRequirePosition | slab::mg::kRequireNormal | slab::mg::kRequireTangent | slab::mg::kRequireView |
+			slab::mg::kRequireViewTangent)) != 0u)
+			sample |= kSamplePosition | kSampleInstance;
+		if ((bits & slab::mg::kRequireInstance) != 0u) sample |= kSampleInstance;
+		// Per-instance constants are found by the instance's stable scene id (MaterialsHostStableSceneId).
+		if (!program.Constants(slab::mg::ConstantClass::PerInstance).slots.empty()) sample |= kSampleInstance;
+		if ((bits & slab::mg::kRequireTexcoord) != 0u) {
+			uint32_t sets = 0u;
+			const auto note = [&](const std::string& name) {
+				if (name.size() == 3 && name.compare(0, 2, "uv") == 0 && name[2] >= '0' && name[2] <= '3')
+					sets |= kSampleUvSet0 << (name[2] - '0');
+				if (name == "texcoord") sets |= kSampleUvSet0;
+			};
+			for (const std::string& name : slice->providers) note(name);
+			for (const std::string& name : slice->requirements.streams) note(name);
+			sample |= sets != 0u ? sets : kSampleUvSets; // a UV read the names do not place reads every set
+		}
+		return sample;
+	}
+
+	bool BrMaterialProgramHasCoverageBuckets(const slab::mg::Program& program, uint32_t displacementCase) {
+		return program.alphaMode == slab::mg::AlphaMode::Mask && program.coverage.cls == slab::mg::CoverageClass::Programmable &&
+			displacementCase == 0u;
+	}
+
+	uint32_t RegisterBrMaterialCoveragePrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines,
+		const slab::mg::Program& program) {
+		auto& registry = Registry();
+		std::scoped_lock lock(registry.mutex);
+		registry.coverageDefines.push_back(CoverageDefinesFromBin(binDefines, program));
+		return static_cast<uint32_t>(registry.coverageDefines.size());
 	}
 
 	uint32_t RegisterBrMaterialForwardPrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines) {
@@ -570,6 +653,21 @@ namespace br::render {
 			if (registry.forwardDefines.size() <= programIndex) registry.forwardDefines.resize(programIndex + 1u);
 			registry.forwardDefines[programIndex] = std::move(defines);
 		}
+		// Programmable coverage (OP6.3b): a masked program whose coverage is class 3 tests it in buckets of its own, keyed by its
+		// slot and the skinned bit, in every raster.
+		program->coverage.eligible = BrMaterialProgramHasCoverageBuckets(*binding.program, program->DisplacementCase()) &&
+			programIndex + 1u <= kMaterialRasterMaxForwardProgramSlot;
+		if (program->coverage.eligible) {
+			for (uint32_t skinned = 0; skinned < 2u; ++skinned) {
+				program->coverage.buckets[skinned].flags = BrMaterialProgramCoverageFlags(binding.program->twoSided, skinned != 0u,
+					programIndex + 1u);
+			}
+			auto defines = CoverageDefinesFromBin(HostProgramBinDefines(program->rt->includePath, binding.source.ns), *binding.program);
+			auto& registry = Registry();
+			std::scoped_lock lock(registry.mutex);
+			if (registry.coverageDefines.size() <= programIndex) registry.coverageDefines.resize(programIndex + 1u);
+			registry.coverageDefines[programIndex] = std::move(defines);
+		}
 		m_programs.push_back(std::move(program));
 		return programIndex;
 	}
@@ -814,6 +912,12 @@ namespace br::render {
 				m_dirty = true;
 			}
 			program->forward = Program::Forward{};
+			for (const auto& bucket : program->coverage.buckets) {
+				if (!bucket.acquired) continue;
+				buckets.releaseBucket(bucket.flags);
+				m_dirty = true;
+			}
+			program->coverage = Program::Coverage{};
 			program->rayHit = {};
 			program->rayHitLive = false;
 			program->bin = UINT32_MAX;
@@ -962,6 +1066,8 @@ namespace br::render {
 		Coalesce();
 		// Forward/AVBOIT (stage 6): blended programs' buckets.
 		CommitForwardBuckets(buckets);
+		// Programmable coverage (OP6.3b): masked programs' coverage buckets.
+		CommitCoverageBuckets(buckets);
 		// Whether a live program stores 4-closure pixels (the specular IBL's class 5 draw, stochastic's wide class).
 		g_fourClosures.store(m_runtime.HasFourClosures([this](uint32_t q) { return ProgramLive(q); }), std::memory_order_release);
 		PublishPathTracePrograms();
@@ -1171,6 +1277,47 @@ namespace br::render {
 					if (bucket != UINT32_MAX && forward.bucket == UINT32_MAX)
 						spdlog::info("Material programs: {} draws forward in raster bucket {}{}", program->rt->name, bucket, key == 1u ? " (skinned)" : "");
 					forward.bucket = bucket;
+					m_dirty = true;
+				}
+			}
+		}
+	}
+
+	void BrMaterialProgramTable::CommitCoverageBuckets(const RasterBuckets& buckets) {
+		// CommitForwardBuckets kept the published flags and the skinned key.
+		for (auto& program : m_programs) {
+			if (program->retired || !program->coverage.eligible) continue;
+			for (uint32_t key = 0; key < program->coverage.buckets.size(); ++key) {
+				auto& coverage = program->coverage.buckets[key];
+				// At the program's first commit (the skinned one once skinned geometry is drawn), with every raster's pipeline, so
+				// they build while the program's bin does and no raster meets the bucket without its pipeline.
+				if (!coverage.acquired) {
+					if (key == 1u && !m_skinnedGeometry) continue;
+					buckets.acquireBucket(coverage.flags);
+					coverage.acquired = true;
+				}
+				for (uint32_t singleView = 0; singleView < 2u; ++singleView) {
+					if (!coverage.visibility[singleView]) {
+						coverage.visibility[singleView] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::VisibilityBuffer,
+							coverage.flags, false, singleView != 0u);
+					}
+				}
+				if (!coverage.shadow) coverage.shadow = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::VirtualShadow, coverage.flags, false, false);
+				if (!coverage.software) coverage.software = clod::CLodRequestSoftwareRasterPipeline(coverage.flags, CLodRasterOutputKind::VisibilityBuffer);
+				if (!coverage.softwareShadow) coverage.softwareShadow = clod::CLodRequestSoftwareRasterPipeline(coverage.flags, CLodRasterOutputKind::VirtualShadow);
+				uint32_t published = UINT32_MAX;
+				if (const auto found = std::ranges::find(m_publishedBucketFlags, coverage.flags); found != m_publishedBucketFlags.end())
+					published = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
+				if (published != coverage.published) {
+					coverage.published = published;
+					m_dirty = true;
+				}
+				const uint32_t bucket = coverage.Ready() ? published : UINT32_MAX;
+				if (bucket != coverage.bucket) {
+					if (bucket != UINT32_MAX && coverage.bucket == UINT32_MAX)
+						spdlog::info("Material programs: {} tests its coverage in raster bucket {}{}", program->rt->name, bucket,
+							key == 1u ? " (skinned)" : "");
+					coverage.bucket = bucket;
 					m_dirty = true;
 				}
 			}
@@ -1388,6 +1535,7 @@ namespace br::render {
 		std::vector<uint32_t> rayHitBins(entries.size(), UINT32_MAX);
 		{
 			uint32_t forwardLive = 0;
+			uint32_t coverageLive = 0;
 			uint32_t rayHitLive = 0;
 			// The cases of the dispatch the displacing passes run (stage 4c2).
 			std::vector<uint32_t> activeCases;
@@ -1441,6 +1589,11 @@ namespace br::render {
 				if (forward[1].bucket != UINT32_MAX) forwardBuckets[row].skinned = forward[1].bucket + 1u;
 				forwardLive += forwardBuckets[row].unskinned != 0u || forwardBuckets[row].skinned != 0u ? 1u : 0u;
 				if (m_programs[programIndex]->forward.eligible) holdForward(row, programIndex);
+				// A programmable coverage's rows draw in its coverage bucket for their geometry key while that is live (OP6.3b).
+				const auto& coverage = m_programs[programIndex]->coverage.buckets;
+				if (coverage[0].bucket != UINT32_MAX) forwardBuckets[row].unskinned = coverage[0].bucket + 1u;
+				if (coverage[1].bucket != UINT32_MAX) forwardBuckets[row].skinned = coverage[1].bucket + 1u;
+				coverageLive += coverage[0].bucket != UINT32_MAX || coverage[1].bucket != UINT32_MAX ? 1u : 0u;
 				const auto& variants = m_programs[programIndex]->geometryVariants;
 				if (variants[0].live) entry.reyesBin = variants[0].bin;
 				if (variants[1].live) entry.voxelBin = variants[1].bin;
@@ -1478,6 +1631,10 @@ namespace br::render {
 			}
 			m_displacementLiveRows = displacementLive;
 			m_forwardLiveRows = forwardLive;
+			if (coverageLive != m_coverageLiveRows) {
+				spdlog::info("Material programs: {} material rows test coverage through their program", coverageLive);
+			}
+			m_coverageLiveRows = coverageLive;
 			m_rayHitLiveRows = rayHitLive;
 		}
 		uint32_t proxyRows = 1024u;

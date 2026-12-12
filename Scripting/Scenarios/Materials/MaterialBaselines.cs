@@ -46,7 +46,9 @@
 //             set 0). The two must capture alike in every mode: raster, VSM shadows, stochastic and path-traced rays.
 //             SLAB_COVERAGE_PROGRAM names a MaterialX document (a path, or a file in Plugins/Materials/fixtures/mtlx) whose
 //             first material is bound to the card through material.program after load, e.g. baked_coverage.mtlx (class 2,
-//             OP6.2b: the demo bakes its coverage into a mask before the bind, written to <SLAB_BASELINE_DIR>/coverage_mask.pgm).
+//             OP6.2b: the demo bakes its coverage into a mask before the bind, written to <SLAB_BASELINE_DIR>/coverage_mask.pgm)
+//             or programmable_coverage.mtlx (class 3, OP6.3b: the rasterizers run its coverage; material time held at 0).
+//             SLAB_COVERAGE_SOFTWARE=1 sends the card's clusters to the software rasterizer after the bind.
 //
 // SLAB_BASELINE_PROFILE=1 times the modes instead of capturing them (P0.4): per mode, one profile.run labelled
 // "<lighting>/<mode>" (raster modes only), waited for to the end. Needs --sampling-config config/slab_baseline_sampling.json and
@@ -193,6 +195,20 @@ public sealed class MaterialBaselines : Scenario
                 material = Path.GetFileNameWithoutExtension(card), file = document, mask_out = Path.GetFullPath(Path.Combine(root, "coverage_mask.pgm")),
             });
             ctx.Log($"coverage program: {bound}");
+            // A coverage that reads time (programmable_coverage.mtlx, class 3) captures at a held time: 0 puts its moving
+            // threshold mid-range, so the card is part dissolved.
+            ctx.Commands.Invoke("material.time", new { seconds = 0.0 });
+            // SLAB_COVERAGE_SOFTWARE=1: clusters up to 1500 pixels across to the software rasterizer, the visibility buffer's
+            // and the virtual shadow map's: the card's, not the floor's (all of it in software runs at a few frames a second),
+            // so the capture shows the software path's coverage.
+            if (Environment.GetEnvironmentVariable("SLAB_COVERAGE_SOFTWARE") == "1")
+                ctx.Commands.Invoke("settings.set", new
+                {
+                    values = new Dictionary<string, object>
+                    {
+                        ["clodSoftwareRasterDiameterThreshold"] = 1500, ["clodVirtualShadowSoftwareRasterDiameterThreshold"] = 1500,
+                    },
+                });
             await ctx.Frames(30);
         }
 
