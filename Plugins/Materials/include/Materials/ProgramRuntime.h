@@ -11,12 +11,20 @@
 //   - Values: per-frame dynamic values per instance (the host maps its material rows to instances and sets them), and
 //     per-instance values per object (its stable id) and slot, for every program with that slot.
 //   - Storage: the CPU images of what the kernel's load hooks read (BuildStorage), for the host to upload or publish.
+//   - Program facts (OP6b.2c): registration through the host's ProgramSourceStore (the file, its archive, the displacement
+//     case), the per-instance footprint feedback offsets, the textures a displacing instance reads, the record words per bin
+//     from the host's bins, and the stats.
+//   - Coalescing (Materials_Fit.md §9, Materials_Cutover.md stage 5d): a family program whose pixels stay under a threshold
+//     runs its instances on its smallest live superset in the family (Coalesce). An instance of a family program keeps its
+//     family data (its block in the family's maximal layout and its textures by family role), from which the host asks for an
+//     instance of the parent (AddFamilyInstance); which of its rows move is the host's.
 //
 // CPU-only and free of renderer types.
 
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -28,12 +36,20 @@
 
 #include "Materials/MaterialBindingSpans.h"
 #include "Materials/MaterialInstanceData.h"
+#include "Materials/ModuleLog.h"
+#include "SlabCore/MaterialFeedback.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialProgram.h"
 
 namespace materials {
 
 	inline constexpr uint32_t kNoProgram = UINT32_MAX;
+	// A footprint finer than any texture's top mip (log2 UV per pixel): a streaming client clamps it to mip 0 (Materials_Cutover.md D13).
+	inline constexpr float kFinestFootprint = -32.0f;
+	// A texture's footprint for a host's streaming: (the binding's streaming texture id, log2 UV per pixel).
+	using TextureFootprint = std::pair<uint32_t, float>;
+
+	class ProgramSourceStore;
 
 	// A program as a host hands it over: the compiled program, the instance it was compiled with and its generated source.
 	struct ProgramSource {
@@ -57,7 +73,22 @@ namespace materials {
 		uint32_t instances = 0;                  // instance rows of this program in use (not yet freed)
 		uint32_t idleCommits = 0;                // commits in a row with no instance
 		bool retired = false;
+		std::string includePath;                 // its file's include path (MaterialsPrograms/p_<key>.hlsli)
+		uint32_t displacementCase = 0;           // its displacement case (ProgramSourceStore.h), 0: none
+		bool proxy = false;                      // the host's proxy program (MarkProxy): never retires, never coalesces or parents
+		// Coalescing (Coalesce).
+		uint32_t pixels = 0;                     // its pixels at the last Coalesce
+		uint32_t smallReadbacks = 0;             // Coalesce calls in a row under the threshold, with pixels
+		uint32_t coalescedInto = kNoProgram;     // the family parent its rows run on
 		bool InFamily() const { return source.program && source.program->family.valid; }
+	};
+
+	struct ProgramRuntimeStats {
+		uint32_t programs = 0;          // not retired
+		uint32_t retiredPrograms = 0;
+		uint32_t coalescedPrograms = 0; // not retired, running on a family parent
+		uint32_t instanceRows = 0;      // in the pool, in use or free
+		uint32_t freeInstanceRows = 0;  // freed and not taken again
 	};
 
 	// What the kernel's load hooks read (materialProgram.hlsli and the host's MaterialsHostLoad* hooks), as 16-byte rows.
@@ -83,14 +114,37 @@ namespace materials {
 
 		// Programs.
 		uint32_t Find(std::string_view key) const;
-		// A new entry for a program not found (the caller has checked Find). Its source must have compiled and been fitted.
+		// A new entry for a program not found (the caller has checked Find). Its source must have compiled and been fitted. Its
+		// include path is its source's; its displacement case DisplacementCase's.
 		uint32_t Add(ProgramSource source);
+		// The program's entry: found by its key, else its file written through `store` (with its archive copy) and a new entry
+		// with the store's displacement case. `notes` gets what a host should log (a displacement case another program holds,
+		// texture roles with no footprint base of their own).
+		struct Registration {
+			uint32_t program = kNoProgram; // kNoProgram: `error` says why
+			bool added = false;
+			std::string error;
+			std::string archiveError; // the archive copy could not be written (a later offline compile will not warm the program)
+			std::vector<std::pair<LogLevel, std::string>> notes;
+		};
+		Registration Register(ProgramSource source, ProgramSourceStore &store);
+		// The host's proxy program (ProxyProgram.h): it never retires, never coalesces and is no family parent.
+		void MarkProxy(uint32_t program) { m_programs.at(program).proxy = true; }
 		// Entries never move: a host may keep a pointer to one.
 		const RuntimeProgram &Program(uint32_t program) const { return m_programs[program]; }
 		uint32_t ProgramCount() const { return static_cast<uint32_t>(m_programs.size()); }
-		// One commit: counts idle commits of programs with no instance (those in `keep` never idle), retires those idle for
-		// retireIdleCommits and returns them, and frees instance rows whose grace has passed.
+		// One commit: counts idle commits of programs with no instance (the proxy and those in `keep` never idle), retires those
+		// idle for retireIdleCommits and returns them, and frees instance rows whose grace has passed.
 		std::vector<uint32_t> Tick(std::span<const uint32_t> keep = {});
+		ProgramRuntimeStats Stats() const;
+		// Whether a program `live` names stores 4-closure pixels (after its fit).
+		bool HasFourClosures(const std::function<bool(uint32_t program)> &live) const;
+		// The record words of each bin the host holds (bin, program), in `words` (sized by the host: its bin capacity; other bins 0).
+		struct BinProgram {
+			uint32_t bin = 0;
+			uint32_t program = 0;
+		};
+		void BinRecordWords(std::span<const BinProgram> bins, std::vector<uint32_t> &words) const;
 
 		// Instances. AddInstance returns a row with no use: the host retains it for each handle it keeps.
 		uint32_t AddInstance(uint32_t program, const slab::mg::Instance &instance, std::span<const std::string> streams,
@@ -102,6 +156,13 @@ namespace materials {
 		// The last release frees the row (after the grace).
 		void Release(uint32_t row);
 		uint32_t ProgramOf(uint32_t row) const { return m_instances.Rows()[row].program; }
+		// The instance's per-role footprint offsets (slab::mg::FeedbackOffsets), set when it is added or replaced.
+		const std::vector<float> *FeedbackOffsets(uint32_t row) const { return row < m_feedbackOffsets.size() ? &m_feedbackOffsets[row] : nullptr; }
+		// Whether a role of the instance reads a streamed texture (a streaming texture id in its span).
+		bool ReadsStreamedTextures(uint32_t row) const;
+		// The textures a displacing instance's displacement slice reads, each at kFinestFootprint: a dicer reads the top mip of
+		// the height's resident window at once, before any footprint (Materials_Cutover.md D13). Empty for a non-displacing one.
+		std::vector<TextureFootprint> DisplacementTextures(uint32_t row) const;
 		// The row's handles (0: free, or freed after its grace).
 		uint32_t Uses(uint32_t row) const { return row < m_uses.size() ? m_uses[row] : 0u; }
 		bool IsInstance(uint32_t row) const { return row < m_instances.Rows().size(); }
@@ -117,8 +178,44 @@ namespace materials {
 		// The dynamic and per-instance records alone (dynamicOffsets, dynamic, instanceRecords of `out`).
 		void BuildValueRecords(ProgramStorage &out) const;
 
+		// Coalescing. The smallest live superset of `program` in its family (fewest extra optional inputs, then the lowest hash),
+		// or kNoProgram: in the family, not displacing, not the proxy, not retired, not itself coalesced, and live by the host's
+		// `live`. With `covers`, also covers(parent, program): the host can run the program's pixels on the parent (its
+		// geometry variants live where the program's are).
+		uint32_t FindFamilyParent(uint32_t program, const std::function<bool(uint32_t)> &live,
+								  const std::function<bool(uint32_t parent, uint32_t child)> &covers = {}) const;
+		struct CoalesceConfig {
+			uint32_t pixels = 8192u; // the threshold; 0: off
+			bool all = false;        // a test: every member with a parent coalesces, whatever its pixels
+		};
+		struct Coalescence {
+			uint32_t program = 0, parent = 0, pixels = 0, parentPixels = 0;
+		};
+		// One pixel count readback: `pixels` per program (the host sums its bins). A live family program under the threshold at
+		// two calls in a row (one with `all`) coalesces into its parent (FindFamilyParent with `covers`); larger members go first,
+		// so a smaller one finds a parent that is not itself coalesced; a parent does not coalesce. A parent that retired
+		// releases its children. Returns the new coalescences.
+		std::vector<Coalescence> Coalesce(std::span<const uint32_t> pixels, CoalesceConfig config, const std::function<bool(uint32_t)> &live,
+										  const std::function<bool(uint32_t parent, uint32_t child)> &covers);
+		// Whether the instance keeps family data (an instance of a family program added with a family block).
+		bool HasFamilyData(uint32_t row) const { return m_family.contains(row); }
+		// A new instance of `parent` from `familyRow`'s family data (the parent's slots sit at the family's offsets, so its block is
+		// the family block's first bytes; absent inputs take their neutral values). nullopt when the row has no family data or the
+		// layouts do not nest. The row has no use: the host retains it.
+		std::optional<uint32_t> AddFamilyInstance(uint32_t parent, uint32_t familyRow);
+		// Repacks `row` (an instance of `parent`) from `familyRow`'s family data; false when it cannot.
+		bool ReplaceWithFamilyInstance(uint32_t row, uint32_t parent, uint32_t familyRow);
+
 	  private:
+		struct FamilyData {
+			std::vector<uint8_t> block;
+			std::vector<slab::mg::RoleBinding> bindings;
+			std::vector<ProgramTextureBinding> textures; // by family role, resolved when the instance was added
+		};
 		void Free(uint32_t row);
+		void NoteInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance, const ResolveProgramTexture &resolve, bool replace);
+		std::optional<slab::mg::Instance> MakeFamilyInstance(uint32_t parent, const FamilyData &family) const;
+		ResolveProgramTexture FamilyResolve(uint32_t parent, const FamilyData &family) const;
 
 		Config m_config;
 		std::deque<RuntimeProgram> m_programs; // stable addresses: hosts keep pointers to entries
@@ -132,6 +229,8 @@ namespace materials {
 		std::vector<Freeing> m_freeing;
 		std::vector<std::pair<uint32_t, Values>> m_dynamicValues;
 		std::map<uint64_t, Values> m_objectValues; // ordered: stable records
+		std::vector<std::vector<float>> m_feedbackOffsets; // per instance row, per role
+		std::unordered_map<uint32_t, FamilyData> m_family; // per instance row of a family program
 	};
 
 } // namespace materials

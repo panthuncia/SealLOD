@@ -271,3 +271,22 @@ Transparency's `OitAvboitPersistentState` is the first user. Where it departs fr
   long before another instance takes it.
 - At shutdown the service drops its families and resolvers (both hold device memory) before the device goes.
 - `BrModuleHost::QueryService` answers `IModulePublicationService` with the renderer's service.
+
+**OP6b.2c1, the CPU pieces.** Departures from the split table's rows:
+
+- **Coalescing has no remap callback.** The module decides per program (`Coalesce`, from the host's pixel counts) and keeps
+  each instance row's family data (constant block, bindings, textures), so it can make the parent's family instance itself
+  (`AddFamilyInstance`). The host moves its own rows (live, pending, proxy) and supplies the coverage predicate for geometry
+  variants, since only it knows which representations a program's pipelines cover.
+- **The readback cadence is the module's; the copy is the host's.** `WordsReadback`, `FootprintFeedback` and
+  `RecordPoolGrowth` take a request function rather than naming a buffer to `IReadbackService`, because footprints and the
+  pool cursor are still the host's buffers. c2 moves them to published or lifetime-class resources and the request becomes a
+  `RequestAfterGraph` by name.
+- **Bin record words are rebuilt per upload** from the host's bin list (`BinRecordWords`); bins stay the host's.
+- **The defines split was already in place:** the module's `ProgramBinDefines` from the runtime's include path and
+  namespace; the host adds its host file, debug info, the proxy's `MATERIALS_PROGRAM_PROXY` and its variant defines.
+- **The proxy's define and binding shape stay in BasicRenderer.** The module builds the proxy's source and instances
+  (`ProxyProgram`); the host marks the entry (`MarkProxy`) and binds it like any program.
+- **Stats are split:** program, retirement, coalescing and instance-row counts from `ProgramRuntime::Stats`; bins, variants,
+  forward, ray-hit and old-path counts stay the host's.
+- **The dispatch file names the module** (`Materials/ProgramSourceStore.h`), so the displacement dispatch id changed once.

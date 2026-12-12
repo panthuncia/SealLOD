@@ -1,19 +1,11 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 #include <algorithm>
-#include <bit>
-#include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
-#include <limits>
-#include <map>
 #include <mutex>
 #include <span>
-#include <sstream>
 #include <string>
 #include <unordered_set>
 
@@ -23,8 +15,8 @@
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include <Materials/MaterialDynamicRecord.h>
 #include <Materials/MaterialEvaluation.h>
-#include <Materials/MaterialProgramSources.h>
 #include <Materials/Materials.h>
+#include <Materials/ProxyProgram.h>
 #include <Materials/SurfaceContract.h>
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
@@ -99,148 +91,23 @@ namespace br::render {
 			return defines;
 		}
 
-		// The generated program root: files go to <shader source root>/generated/MaterialsPrograms, which the renderer registers as
-		// the MaterialsPrograms/ include prefix (BrModuleShaderRoots.cpp).
-		::materials::MaterialProgramSources& Sources() {
-			static ::materials::MaterialProgramSources sources(br::shaderstore::SourceRoot() / L"generated");
-			return sources;
-		}
-
-		// The archive beside the compile manifest: <cache root>/shaders/MaterialsPrograms (RestoreArchivedMaterialProgramSources).
-		::materials::MaterialProgramSources& ArchivedSources() {
-			static ::materials::MaterialProgramSources sources(GetCacheRootPath() / L"shaders");
-			return sources;
-		}
-
-		bool ReadFileBytes(const std::filesystem::path& file, std::string& bytes) {
-			std::ifstream in(file, std::ios::binary);
-			if (!in) return false;
-			bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-			return true;
-		}
-
-		// Writes a file through a temporary and a rename, so a compile never reads a partial file. A file already holding the
-		// bytes is left alone (generated files are named by their content).
-		bool WriteFileAtomically(const std::filesystem::path& target, const std::string& bytes, std::string& error) {
-			if (std::string existing; ReadFileBytes(target, existing) && existing == bytes) return true;
-			std::error_code ec;
-			std::filesystem::create_directories(target.parent_path(), ec);
-			const std::filesystem::path temp = target.wstring() + L".tmp";
-			{
-				std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-				out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-				if (!out) {
-					error = "cannot write " + temp.string();
-					return false;
-				}
+		// The module's log lines, through the renderer's log.
+		void ModuleLog(::materials::LogLevel level, const std::string& message) {
+			switch (level) {
+			case ::materials::LogLevel::Info: spdlog::info("{}", message); break;
+			case ::materials::LogLevel::Warn: spdlog::warn("{}", message); break;
+			case ::materials::LogLevel::Error: spdlog::error("{}", message); break;
 			}
-			std::filesystem::rename(temp, target, ec);
-			if (ec) {
-				std::filesystem::remove(temp, ec);
-				error = "cannot rename onto " + target.string();
-				return false;
-			}
-			return true;
 		}
 
-		// The displacement dispatch (stage 4c2; BrMaterialPrograms.h): every case this process has bound, by case, and the dispatch
-		// files made from them.
-		struct DisplacementCase {
-			std::string includePath; // the program's file, MaterialsPrograms/p_<key>.hlsli
-			std::string ns;          // its namespace
-		};
-		struct DisplacementRegistry {
+		// Which displacement dispatch the displacing passes run (SetBrMaterialDisplacementDispatchActive).
+		struct DisplacementActive {
 			std::mutex mutex;
-			bool seeded = false;
-			std::map<uint32_t, DisplacementCase> cases;
-			std::shared_ptr<const BrMaterialDisplacementDispatch> target;
-			std::unordered_map<uint64_t, std::shared_ptr<const BrMaterialDisplacementDispatch>> made;
 			std::function<uint64_t()> active;
 		};
-		DisplacementRegistry& Displacements() {
-			static DisplacementRegistry registry;
-			return registry;
-		}
-		// The set the last preprocess wrote, beside the archived program files.
-		constexpr const char* kDisplacementSetFile = "displacement_set.txt";
-
-		// The dispatch file over `cases`, written to this process's generated folder and the archive; null with `error` set when it
-		// cannot be written. Caller holds the registry's mutex.
-		std::shared_ptr<const BrMaterialDisplacementDispatch> MakeDisplacementDispatchLocked(const std::map<uint32_t, DisplacementCase>& cases,
-			std::string& error) {
-			std::string includes, switchCases;
-			for (const auto& [caseId, entry] : cases) {
-				includes += std::format("#include \"{}\"\n", entry.includePath);
-				switchCases += std::format("    case 0x{:08x}u:\n        displacement = {}::EvaluateDisplacement(s, row);\n        return true;\n",
-					caseId, entry.ns);
-			}
-			const std::string body = includes + "\n// The program value of the case's program at s (MaterialsHostSample, a point); false: no such case.\n"
-				"bool MaterialsDisplacementDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out float4 displacement)\n"
-				"{\n    displacement = 0.0f.xxxx;\n    switch (caseId)\n    {\n" + switchCases + "    default:\n        return false;\n    }\n}\n";
-			uint64_t id = 0xcbf29ce484222325ull;
-			for (const unsigned char c : body) {
-				id ^= c;
-				id *= 0x100000001b3ull;
-			}
-			if (id == 0u) id = 1u;
-			auto dispatch = std::make_shared<BrMaterialDisplacementDispatch>();
-			dispatch->id = id;
-			const std::string fileName = std::format("d_{:016x}.hlsli", id);
-			dispatch->includePath = "MaterialsPrograms/" + fileName;
-			for (const auto& [caseId, entry] : cases) dispatch->cases.push_back(caseId);
-			dispatch->defineValue = L"\"" + std::wstring(dispatch->includePath.begin(), dispatch->includePath.end()) + L"\"";
-			const std::string text = std::format("// Generated by BasicRenderer's program table (BrMaterialPrograms.cpp): the displacement dispatch over {} "
-				"programs.\n// Named by its content; never rewritten (docs/material/Materials_Cutover.md stage 4c2).\n#ifndef MATERIALS_DISPLACEMENT_DISPATCH_{:016x}\n"
-				"#define MATERIALS_DISPLACEMENT_DISPATCH_{:016x}\n\n{}\n#endif\n", cases.size(), id, id, body);
-			if (!WriteFileAtomically(Sources().Directory() / fileName, text, error) ||
-				!WriteFileAtomically(ArchivedSources().Directory() / fileName, text, error)) {
-				return nullptr;
-			}
-			return dispatch;
-		}
-
-		// Makes the target the dispatch over every case (once per set). Caller holds the registry's mutex.
-		void RetargetDisplacementLocked(DisplacementRegistry& registry) {
-			std::string error;
-			auto dispatch = MakeDisplacementDispatchLocked(registry.cases, error);
-			if (!dispatch) {
-				spdlog::error("Material programs: cannot write the displacement dispatch over {} programs ({}); the passes keep {:016x}",
-					registry.cases.size(), error, registry.target ? registry.target->id : 0u);
-				return;
-			}
-			registry.made[dispatch->id] = dispatch;
-			if (!registry.target || registry.target->id != dispatch->id) {
-				spdlog::info("Material programs: displacement dispatch {:016x} over {} programs", dispatch->id, dispatch->cases.size());
-			}
-			registry.target = std::move(dispatch);
-		}
-
-		// The first use: the preprocess's set (its program files restored from the archive when this process's folder lacks
-		// them), else none. Caller holds the registry's mutex.
-		void SeedDisplacementsLocked(DisplacementRegistry& registry) {
-			if (registry.seeded) return;
-			registry.seeded = true;
-			std::ifstream in(ArchivedSources().Directory() / kDisplacementSetFile, std::ios::binary);
-			size_t missing = 0;
-			for (std::string line; std::getline(in, line);) {
-				std::istringstream fields(line);
-				std::string caseText, includePath, ns;
-				if (!(fields >> caseText >> includePath >> ns)) continue;
-				const uint32_t caseId = static_cast<uint32_t>(std::strtoul(caseText.c_str(), nullptr, 16));
-				const std::string fileName = includePath.substr(includePath.find_last_of('/') + 1u);
-				const std::filesystem::path local = Sources().Directory() / fileName;
-				std::error_code ec;
-				if (!std::filesystem::exists(local, ec)) {
-					std::string bytes, error;
-					if (!ReadFileBytes(ArchivedSources().Directory() / fileName, bytes) || !WriteFileAtomically(local, bytes, error)) {
-						++missing;
-						continue;
-					}
-				}
-				if (caseId != 0u) registry.cases.emplace(caseId, DisplacementCase{ includePath, ns });
-			}
-			if (missing != 0u) spdlog::warn("Material programs: {} programs of the preprocess's displacement set have no file; left out", missing);
-			RetargetDisplacementLocked(registry);
+		DisplacementActive& ActiveDisplacement() {
+			static DisplacementActive active;
+			return active;
 		}
 
 		// The procedural texture of a binding's file (materials_program_host.hlsli): MaterialsCodegenGpuTests' FileId, tagged.
@@ -254,8 +121,11 @@ namespace br::render {
 		}
 		uint32_t AddressMode(const std::string& mode) { return mode == "clamp" ? 1u : mode == "mirror" ? 2u : mode == "constant" ? 3u : 0u; }
 		constexpr uint32_t kProceduralTexture = 0x80000000u;
-		// Footprint words per instance row (materialFootprint.hlsli MATERIALS_FOOTPRINT_BASES).
-		constexpr uint32_t kFootprintBases = slab::mg::kFeedbackMaxBases;
+		std::vector<uint32_t> ReadbackWords(const ReadbackCaptureResult& result) {
+			std::vector<uint32_t> words(result.data.size() / sizeof(uint32_t));
+			if (!words.empty()) std::memcpy(words.data(), result.data.data(), words.size() * sizeof(uint32_t));
+			return words;
+		}
 
 		// An image's bytes, for a publication intent.
 		template <class T>
@@ -308,10 +178,7 @@ namespace br::render {
 			org::modules::ModulePipeline pipeline;
 		};
 		std::array<GeometryVariant, 2> geometryVariants{ { { kMaterialProgramReyesPatchGeometry }, { kMaterialProgramVoxelGeometry } } };
-		uint32_t displacementCase = 0; // its displacement case (stage 4c2), 0: it has no displacement output
-		uint32_t pixels = 0;                 // its bin's pixels at the last pixel count readback (stage 5d)
-		uint32_t smallReadbacks = 0;         // readbacks in a row under the coalescing threshold, with pixels
-		uint32_t coalescedInto = UINT32_MAX; // the family parent its live rows run on
+		uint32_t DisplacementCase() const { return rt->displacementCase; } // stage 4c2; 0: no displacement output
 		// Forward/AVBOIT (stages 6 and 6c): a blended program's forward buckets, one per geometry key (the skinned bit), their raster
 		// flags and AVBOIT pipelines.
 		struct ForwardBucket {
@@ -332,7 +199,6 @@ namespace br::render {
 		// Ray-traced reflections (stage 7): the ray hit variant, requested at the first commit; live once built.
 		org::modules::ModulePipeline rayHit;
 		bool rayHitLive = false;
-		bool InFamily() const { return rt && rt->InFamily(); }
 	};
 
 	namespace {
@@ -360,47 +226,22 @@ namespace br::render {
 		BrMaterialProgramTableStats g_lastStats;
 	}
 
-	uint32_t BrMaterialDisplacementCase(const slab::mg::GeneratedProgram& source) {
-		if (!source.ok || source.displacementUvSet == slab::mg::kInvalid || source.displacementRoles.empty()) return 0u;
-		const uint32_t caseId = static_cast<uint32_t>(source.key);
-		return caseId != 0u ? caseId : 1u;
+	::materials::ProgramSourceStore& BrMaterialProgramSources() {
+		static ::materials::ProgramSourceStore store(br::shaderstore::SourceRoot() / L"generated", GetCacheRootPath() / L"shaders", ModuleLog);
+		return store;
 	}
 
-	std::shared_ptr<const BrMaterialDisplacementDispatch> BrMaterialDisplacementDispatchTarget() {
-		auto& registry = Displacements();
-		std::scoped_lock lock(registry.mutex);
-		SeedDisplacementsLocked(registry);
-		return registry.target;
-	}
+	std::shared_ptr<const BrMaterialDisplacementDispatch> BrMaterialDisplacementDispatchTarget() { return BrMaterialProgramSources().DisplacementTarget(); }
 
 	void SetBrMaterialDisplacementDispatchActive(std::function<uint64_t()> active) {
-		auto& registry = Displacements();
+		auto& registry = ActiveDisplacement();
 		std::scoped_lock lock(registry.mutex);
 		registry.active = std::move(active);
 	}
 
 	std::shared_ptr<const BrMaterialDisplacementDispatch> WriteContentDisplacementDispatch(std::span<const slab::mg::GeneratedProgram> sources,
 		std::string& error) {
-		std::map<uint32_t, DisplacementCase> cases;
-		std::string set;
-		for (const auto& source : sources) {
-			const uint32_t caseId = BrMaterialDisplacementCase(source);
-			if (caseId == 0u) continue;
-			if (const auto [it, inserted] = cases.emplace(caseId, DisplacementCase{ source.includePath, source.ns }); !inserted) {
-				if (it->second.includePath != source.includePath) {
-					spdlog::warn("Material programs: displacement case {:08x} of {} is also {}'s; left out", caseId, source.fileName,
-						it->second.includePath);
-				}
-				continue;
-			}
-			set += std::format("{:08x} {} {}\n", caseId, source.includePath, source.ns);
-		}
-		auto& registry = Displacements();
-		std::scoped_lock lock(registry.mutex);
-		auto dispatch = MakeDisplacementDispatchLocked(cases, error);
-		if (!dispatch) return nullptr;
-		if (!WriteFileAtomically(ArchivedSources().Directory() / kDisplacementSetFile, set, error)) return nullptr;
-		return dispatch;
+		return BrMaterialProgramSources().WriteDisplacementSet(sources, error);
 	}
 
 }
@@ -466,47 +307,7 @@ namespace br::render {
 		return sets;
 	}
 
-	size_t RestoreArchivedMaterialProgramSources() {
-		const std::filesystem::path from = ArchivedSources().Directory();
-		const std::filesystem::path to = Sources().Directory();
-		std::error_code ec;
-		if (!std::filesystem::is_directory(from, ec) || std::filesystem::equivalent(from, to, ec)) return 0;
-		std::filesystem::create_directories(to, ec);
-		size_t copied = 0, differing = 0;
-		for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
-			const std::filesystem::path& file = it->path();
-			const std::wstring name = file.filename().wstring();
-			// Program files and displacement dispatches (stage 4c2).
-			if (!it->is_regular_file() || !(name.starts_with(L"p_") || name.starts_with(L"d_")) || file.extension() != L".hlsli") continue;
-			std::string bytes;
-			if (!ReadFileBytes(file, bytes)) continue;
-			// A file is named by its content key, so one already present must hold the same bytes (MaterialProgramSources).
-			const std::filesystem::path target = to / file.filename();
-			if (std::string existing; ReadFileBytes(target, existing)) {
-				differing += existing != bytes ? 1u : 0u;
-				continue;
-			}
-			// Written to a temporary and renamed, as MaterialProgramSources does: a compile never reads a partial file.
-			const std::filesystem::path temp = target.wstring() + L".restore.tmp";
-			{
-				std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-				out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-				if (!out) continue;
-			}
-			std::error_code renameError;
-			std::filesystem::rename(temp, target, renameError);
-			if (renameError) {
-				std::filesystem::remove(temp, renameError);
-				continue;
-			}
-			++copied;
-		}
-		if (copied != 0u || differing != 0u) {
-			spdlog::info("Material programs: restored {} generated program files from {} to {}{}", copied, from.string(), to.string(),
-				differing != 0u ? std::format(" ({} present with other bytes, left alone)", differing) : std::string{});
-		}
-		return copied;
-	}
+	size_t RestoreArchivedMaterialProgramSources() { return BrMaterialProgramSources().RestoreArchived(); }
 
 	slab::mg::ProviderRegistry& ContentProgramProviders() {
 		static slab::mg::ProviderRegistry registry = [] {
@@ -536,13 +337,13 @@ namespace br::render {
 	}
 
 	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error) {
-		const ::materials::MaterialProgramSources::Result written = Sources().Ensure(source);
+		const ::materials::ProgramSourceStore::Written written = BrMaterialProgramSources().Ensure(source);
 		if (!written.ok) {
 			error = "cannot write the program's file: " + written.error;
 			return {};
 		}
-		if (const auto archived = ArchivedSources().Ensure(source); !archived.ok) {
-			error = "cannot archive the program's file: " + archived.error;
+		if (!written.archiveError.empty()) {
+			error = "cannot archive the program's file: " + written.archiveError;
 			return {};
 		}
 		return HostProgramBinDefines(written.includePath, source.ns);
@@ -581,130 +382,38 @@ namespace br::render {
 	}
 
 	namespace {
-		// The proxy's arguments for one material: br_openpbr_surface with no texture, opaque, two-sided (a back face then shades
-		// as the fixed path's two-sided resolve does; a one-sided material never shows one), the vertex colour stream on. Every
-		// number is instance data, so every material reaches the same program. A texture's mean is not known on the CPU: a
-		// textured base colour takes 0.2 of its factor (a dark default: at 0.5 SaveLab's proxies were far brighter than its
-		// textures, stage 5c), another textured factor half its value, an emission texture none (glow maps are mostly black).
-		slab::mg::library::OpenPBRSurfaceArguments ProxyArguments(const slab::mg::library::OpenPBRSurfaceArguments& from) {
-			slab::mg::library::OpenPBRSurfaceArguments a;
-			a.name = "br.proxy";
-			const double baseScale = from.baseColorTexture.Present() ? 0.2 : 1.0;
-			for (int c = 0; c < 3; ++c) a.baseColor[c] = from.baseColor[c] * baseScale;
-			a.vertexColor = true;
-			a.metalness = from.metalness * (from.metalnessTexture.Present() ? 0.5 : 1.0);
-			a.roughness = from.roughness * (from.roughnessTexture.Present() ? 0.5 : 1.0);
-			a.diffuseRoughness = from.diffuseRoughness;
-			a.dielectricF0 = from.dielectricF0;
-			a.metalF0Scale = from.metalF0Scale;
-			a.emission = from.emissionTexture.Present() ? std::array<double, 3>{ 0.0, 0.0, 0.0 } : from.emission;
-			a.alphaMode = slab::mg::AlphaMode::Opaque;
-			a.twoSided = true;
-			return a;
-		}
-
-		// Distinct values the proxy program is compiled with: each finds its slot in the instance (ProxySlots).
-		slab::mg::library::OpenPBRSurfaceArguments SentinelProxyArguments() {
-			slab::mg::library::OpenPBRSurfaceArguments a = ProxyArguments({});
-			a.baseColor = { 0.1031, 0.1032, 0.1033 };
-			a.metalness = 0.1034;
-			a.roughness = 0.1035;
-			a.diffuseRoughness = 0.1036;
-			a.dielectricF0 = { 0.1037, 0.1038, 0.1039 };
-			a.metalF0Scale = 0.1041;
-			a.emission = { 0.1042, 0.1043, 0.1044 };
-			return a;
-		}
-
+		// The module's proxy program (Materials/ProxyProgram.h), compiled with the content programs' providers and options, and
+		// its binding.
 		struct ProxyProgramState {
-			bool ok = false;
-			std::string error;
-			MaterialProgramBinding binding; // the program, the sentinel instance, the generated source
-			// Per material-constant slot: which argument it holds (ProxyField), or -1.
-			std::vector<int> fields;
+			::materials::ProxyProgram program;
+			MaterialProgramBinding binding;
+			ProxyProgramState() : program(ContentProgramProviders(), ContentProgramOptions()) {
+				if (!program.Ok()) return;
+				const ::materials::ProgramSource& source = program.Source();
+				binding = { source.material, source.program, source.instance, source.source };
+				for (const std::string& argument : program.Unslotted()) {
+					spdlog::warn("Material programs: the proxy program has no slot for argument {}; it keeps the default", argument);
+				}
+			}
 		};
-		enum ProxyField : int { BaseColor, Metalness, Roughness, DiffuseRoughness, DielectricF0, MetalF0Scale, Emission, ProxyFieldCount };
-
 		const ProxyProgramState& ProxyProgram() {
-			static const ProxyProgramState state = [] {
-				ProxyProgramState s;
-				const auto sentinel = SentinelProxyArguments();
-				const auto compiled = slab::mg::CompileMaterial(slab::mg::library::BuildOpenPBRSurface(sentinel), ContentProgramProviders(),
-					ContentProgramOptions());
-				if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) {
-					s.error = slab::mg::FormatDiagnostics(compiled.diagnostics);
-					return s;
-				}
-				s.binding.material = "br.proxy";
-				s.binding.program = compiled.program;
-				s.binding.instance = compiled.instance;
-				s.binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, ContentProgramProviders());
-				if (!s.binding.source.ok) {
-					s.error = "the proxy program does not generate";
-					return s;
-				}
-				// Each slot holding a sentinel holds that argument (a colour: its three components).
-				const auto close = [](double a, double b) { return std::abs(a - b) < 1e-9; };
-				const std::array<std::array<double, 3>, ProxyFieldCount> marks{ { { 0.1031, 0.1032, 0.1033 }, { 0.1034, -1, -1 },
-					{ 0.1035, -1, -1 }, { 0.1036, -1, -1 }, { 0.1037, 0.1038, 0.1039 }, { 0.1041, -1, -1 }, { 0.1042, 0.1043, 0.1044 } } };
-				std::array<bool, ProxyFieldCount> found{};
-				s.fields.assign(compiled.instance.values.size(), -1);
-				for (size_t slot = 0; slot < compiled.instance.values.size(); ++slot) {
-					const slab::mg::Value& v = compiled.instance.values[slot];
-					for (int field = 0; field < ProxyFieldCount; ++field) {
-						const auto& m = marks[field];
-						const uint32_t components = m[1] < 0.0 ? 1u : 3u;
-						if (v.Components() < components) continue;
-						bool match = true;
-						for (uint32_t c = 0; c < components; ++c) match = match && close(v.f[c], m[c]);
-						if (!match) continue;
-						s.fields[slot] = field;
-						found[field] = true;
-						break;
-					}
-				}
-				for (int field = 0; field < ProxyFieldCount; ++field) {
-					if (!found[field]) spdlog::warn("Material programs: the proxy program has no slot for argument {}; it keeps the default", field);
-				}
-				s.ok = true;
-				return s;
-			}();
+			static const ProxyProgramState state;
 			return state;
 		}
 	} // namespace
 
 	const MaterialProgramBinding* BrMaterialProxyProgram() {
 		const ProxyProgramState& proxy = ProxyProgram();
-		if (!proxy.ok) {
+		if (!proxy.program.Ok()) {
 			static std::once_flag reported;
-			std::call_once(reported, [&] { spdlog::error("Material programs: the proxy program does not compile: {}", proxy.error); });
+			std::call_once(reported, [&] { spdlog::error("Material programs: the proxy program does not compile: {}", proxy.program.Error()); });
 			return nullptr;
 		}
 		return &proxy.binding;
 	}
 
 	std::optional<slab::mg::Instance> MakeBrMaterialProxyInstance(const slab::mg::library::OpenPBRSurfaceArguments& arguments) {
-		const ProxyProgramState& proxy = ProxyProgram();
-		if (!proxy.ok) return std::nullopt;
-		const auto a = ProxyArguments(arguments);
-		slab::mg::Instance instance = proxy.binding.instance;
-		instance.familyBlock.clear();
-		instance.familyBindings.clear();
-		for (size_t slot = 0; slot < proxy.fields.size(); ++slot) {
-			slab::mg::Value& v = instance.values[slot];
-			switch (proxy.fields[slot]) {
-			case BaseColor: for (int c = 0; c < 3; ++c) v.f[c] = a.baseColor[c]; break;
-			case Metalness: v.f[0] = a.metalness; break;
-			case Roughness: v.f[0] = a.roughness; break;
-			case DiffuseRoughness: v.f[0] = a.diffuseRoughness; break;
-			case DielectricF0: for (int c = 0; c < 3; ++c) v.f[c] = a.dielectricF0[c]; break;
-			case MetalF0Scale: v.f[0] = a.metalF0Scale; break;
-			case Emission: for (int c = 0; c < 3; ++c) v.f[c] = a.emission[c]; break;
-			default: break;
-			}
-		}
-		instance.block = slab::mg::EncodeConstantBlock(proxy.binding.program->Constants(), instance.values);
-		return instance;
+		return ProxyProgram().program.MakeInstance(arguments);
 	}
 
 	uint32_t BrMaterialProgramBindingRows(const PublishedRendererState* state) {
@@ -726,7 +435,7 @@ namespace br::render {
 	}
 
 	BrMaterialProgramTable::BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication)
-		: m_runtime(::materials::ProgramRuntime::Config{ RetireIdleCommits(), kInstanceGraceCommits }), m_publication(std::move(publication)), m_demand(std::make_shared<std::atomic<uint64_t>>(0u)), m_readbackInFlight(std::make_shared<std::atomic<bool>>(false)) {
+		: m_runtime(::materials::ProgramRuntime::Config{ RetireIdleCommits(), kInstanceGraceCommits }), m_publication(std::move(publication)) {
 		if (!m_publication) throw std::runtime_error("the material program table needs the renderer's module publication service");
 		// The published group (BrMaterialPrograms.h), at the capacities the tables started with before.
 		{
@@ -769,10 +478,8 @@ namespace br::render {
 		// words, a 16 GB pool and a failed submission (Materials_Cutover.md stage 2c).
 		m_recordCursor->ReplaceData(std::vector<uint32_t>(::materials::surface::kRecordCursorWords, 0u));
 		// No footprint reported (materialFootprint.hlsli's empty word).
-		m_footprintWords = 64u * kFootprintBases;
-		m_footprints = MakeTable<uint32_t>(m_footprintWords, program_res::Footprints, true);
-		m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
-		m_footprintReadback = std::make_shared<WordsReadback>();
+		m_footprints = MakeTable<uint32_t>(m_footprintFeedback.Words(), program_res::Footprints, true);
+		m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintFeedback.Words(), slab::mg::kFootprintNone));
 		m_pixelReadback = std::make_shared<WordsReadback>();
 		m_oldPathCounters = MakeTable<uint32_t>(kOldPathCounterWords, program_res::OldPathCounters, true);
 		m_oldPathCounters->ReplaceData(std::vector<uint32_t>(kOldPathCounterWords, 0u));
@@ -851,78 +558,50 @@ namespace br::render {
 	}
 
 	uint32_t BrMaterialProgramTable::EnsureProgram(const MaterialProgramBinding& binding, std::string& error) {
-		// One table entry per generated program.
+		// One table entry per generated program: the runtime registers it, writing its file and archive copy and joining its
+		// displacement case to the dispatch (stage 4c2); the host's side by the same index.
 		const std::string fileKey = binding.source.fileName;
 		if (const uint32_t found = m_runtime.Find(fileKey); found != ::materials::kNoProgram) return found;
-		const ::materials::MaterialProgramSources::Result written = Sources().Ensure(binding.source);
-		if (!written.ok) {
-			error = "cannot write the program's file: " + written.error;
+		const auto registration = m_runtime.Register({ binding.material, binding.program, binding.instance, binding.source }, BrMaterialProgramSources());
+		if (registration.program == ::materials::kNoProgram) {
+			error = registration.error;
 			return UINT32_MAX;
 		}
-		// The archive only lets a later preprocess warm the program; the binding does not depend on it.
-		if (const auto archived = ArchivedSources().Ensure(binding.source); !archived.ok) {
+		if (!registration.archiveError.empty()) {
+			// The archive only lets a later preprocess warm the program; the binding does not depend on it.
 			static std::once_flag reported;
 			std::call_once(reported, [&] {
 				spdlog::warn("Material programs: cannot archive '{}' beside the compile manifest ({}); a preprocess will not warm it",
-					binding.source.fileName, archived.error);
+					binding.source.fileName, registration.archiveError);
 			});
 		}
-		// The runtime's entry (its record words, closures, value layouts and feedback plan); the host's side by the same index.
-		const uint32_t programIndex = m_runtime.Add({ binding.material, binding.program, binding.instance, binding.source });
+		for (const auto& [level, message] : registration.notes) ModuleLog(level, message);
+		const uint32_t programIndex = registration.program;
 		if (programIndex != m_programs.size()) throw std::logic_error("the program table and the runtime disagree on program indices");
 		auto program = std::make_unique<Program>();
 		program->rt = &m_runtime.Program(programIndex);
 		program->key = kMaterialProgramBinFlag | programIndex;
 		{
-			// Roles that report through no base of their own take their instance's finest (ReportFootprints): say which, once.
-			uint32_t without = 0;
-			std::string reason;
-			for (const auto& role : program->rt->feedback.roles) {
-				if (role.base != slab::mg::kInvalid && role.offsetKnown) continue;
-				if (role.reason == "not sampled") continue;
-				if (reason.empty()) reason = role.reason;
-				++without;
-			}
-			if (without != 0u) {
-				spdlog::info("Material programs: {}: {} of {} texture roles report without a base or offset of their own ({}); they take "
-					"the instance's finest footprint", program->rt->name, without, program->rt->feedback.roles.size(), reason);
-			}
-		}
-		{
+			// The module's defines for the program (its file and namespace) and this host's (MATERIALS_PROGRAM_HOST_FILE, debug info).
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
 			if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
-			registry.defines[programIndex] = HostProgramBinDefines(written.includePath, binding.source.ns);
+			registry.defines[programIndex] = HostProgramBinDefines(program->rt->includePath, binding.source.ns);
 			// The proxy's bins also serve rows bound to programs whose geometry variant is not live yet: they read the row's
 			// proxy instance (materials_program_pixel.hlsli; Materials_Cutover.md stage 14b).
 			if (&binding == BrMaterialProxyProgram()) registry.defines[programIndex].push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" });
 		}
-		// A displacement case joins the dispatch the displacing passes build (stage 4c2).
-		program->displacementCase = BrMaterialDisplacementCase(binding.source);
-		if (program->displacementCase != 0u) {
-			auto& displacements = Displacements();
-			std::scoped_lock lock(displacements.mutex);
-			SeedDisplacementsLocked(displacements);
-			const auto [it, inserted] = displacements.cases.emplace(program->displacementCase, DisplacementCase{ written.includePath, binding.source.ns });
-			if (inserted) {
-				RetargetDisplacementLocked(displacements);
-			} else if (it->second.includePath != written.includePath) {
-				spdlog::warn("Material programs: displacement case {:08x} of {} is also {}'s; {} displaces by its material row",
-					program->displacementCase, fileKey, it->second.includePath, program->rt->name);
-				program->displacementCase = 0u;
-			}
-		}
 		// Forward/AVBOIT (stages 6 and 6c): a blended program without displacement runs its kernel in AVBOIT's pixel shaders, in
 		// buckets keyed by its slot and the skinned bit. The defines are the bin's, with the forward host in place of the
 		// evaluation entry.
-		program->forward.eligible = binding.program->alphaMode == slab::mg::AlphaMode::Blend && program->displacementCase == 0u &&
+		program->forward.eligible = binding.program->alphaMode == slab::mg::AlphaMode::Blend && program->DisplacementCase() == 0u &&
 			programIndex + 1u <= kMaterialRasterMaxForwardProgramSlot;
 		if (program->forward.eligible) {
 			for (uint32_t skinned = 0; skinned < 2u; ++skinned) {
 				program->forward.buckets[skinned].flags = BrMaterialProgramForwardFlags(binding.program->twoSided, skinned != 0u,
 					programIndex + 1u);
 			}
-			auto defines = ForwardDefinesFromBin(HostProgramBinDefines(written.includePath, binding.source.ns));
+			auto defines = ForwardDefinesFromBin(HostProgramBinDefines(program->rt->includePath, binding.source.ns));
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
 			if (registry.forwardDefines.size() <= programIndex) registry.forwardDefines.resize(programIndex + 1u);
@@ -943,23 +622,14 @@ namespace br::render {
 		const std::vector<std::string>& streams = binding.source.streams;
 		try {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
+				// The runtime refreshes the instance's family data with it.
 				m_runtime.ReplaceInstance(found->second.instanceRow, programIndex, binding.instance, streams, resolve);
-				SetInstanceFeedback(found->second.instanceRow, programIndex, *binding.program, binding.instance);
 				// A row live on a family parent repacks its instance there too (stage 5d).
-				if (const auto family = m_rowFamilies.find(materialRow); family != m_rowFamilies.end() && !binding.instance.familyBlock.empty()) {
-					family->second.block = binding.instance.familyBlock;
-					family->second.bindings = binding.instance.familyBindings;
-					for (uint32_t r = 0; r < family->second.bindings.size(); ++r) family->second.textures[r] = resolve(r, family->second.bindings[r]);
+				if (m_runtime.HasFamilyData(found->second.instanceRow) && !binding.instance.familyBlock.empty()) {
 					if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
-						const uint32_t liveProgram = m_runtime.Instances().Rows()[live->second].program;
-						if (liveProgram != programIndex && liveProgram != m_proxyProgram) {
-							if (const auto instance = MakeFamilyInstance(liveProgram, family->second)) {
-								const ::materials::ProgramSource& parent = m_programs[liveProgram]->rt->source;
-								m_runtime.ReplaceInstance(live->second, liveProgram, *instance, parent.source.streams,
-									FamilyResolve(liveProgram, family->second));
-								SetInstanceFeedback(live->second, liveProgram, *parent.program, *instance);
-							}
-						}
+						const uint32_t liveProgram = m_runtime.ProgramOf(live->second);
+						if (liveProgram != programIndex && liveProgram != m_proxyProgram)
+							m_runtime.ReplaceWithFamilyInstance(live->second, liveProgram, found->second.instanceRow);
 					}
 				}
 				// Its proxy instance too (the path tracer's fallback, stage 9).
@@ -968,7 +638,6 @@ namespace br::render {
 						const MaterialProgramBinding& proxyBinding = *BrMaterialProxyProgram();
 						m_runtime.ReplaceInstance(proxyRow->second, m_proxyProgram, *proxy, proxyBinding.source.streams,
 							resolve);
-						SetInstanceFeedback(proxyRow->second, m_proxyProgram, *proxyBinding.program, *proxy);
 					}
 				}
 				m_dirty = true;
@@ -983,17 +652,9 @@ namespace br::render {
 			AddInstanceUse(instanceRow);
 			AddInstanceUse(instanceRow);
 			m_pending.push_back({ programIndex, instanceRow, { materialRow } });
-			ReportDisplacementTextures(instanceRow, programIndex);
+			ReportDisplacementTextures(instanceRow);
+			// Its family data, for running on a parent (stage 5d), is the instance's: the runtime kept it, the textures resolved now.
 			if (IsVoxelGeometryRow(materialRow)) WantVoxelVariant(programIndex);
-			// Its family data, for running on a parent (stage 5d): the textures resolved now, by family role.
-			if (binding.program->family.valid && !binding.instance.familyBlock.empty()) {
-				RowFamily family{ binding.instance.familyBlock, binding.instance.familyBindings, {} };
-				family.textures.reserve(family.bindings.size());
-				for (uint32_t r = 0; r < family.bindings.size(); ++r) family.textures.push_back(resolve(r, family.bindings[r]));
-				m_rowFamilies[materialRow] = std::move(family);
-			} else {
-				m_rowFamilies.erase(materialRow);
-			}
 			// Until it goes live, a row with no live binding renders through the proxy (stage 5c); a live row keeps its program.
 			// The row keeps its proxy instance while bound: the path tracer's fallback (stage 9).
 			EnsureProxyProgram();
@@ -1018,22 +679,7 @@ namespace br::render {
 
 	uint32_t BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
 		const std::vector<std::string>& streams, const ::materials::ResolveProgramTexture& resolve) {
-		const uint32_t row = m_runtime.AddInstance(programIndex, binding.instance, streams, resolve);
-		SetInstanceFeedback(row, programIndex, *binding.program, binding.instance);
-		return row;
-	}
-
-	uint32_t BrMaterialProgramTable::AddInstance(uint32_t programIndex, const slab::mg::Instance& instance, const ::materials::ResolveProgramTexture& resolve) {
-		const ::materials::ProgramSource& source = m_programs[programIndex]->rt->source;
-		const uint32_t row = m_runtime.AddInstance(programIndex, instance, source.source.streams, resolve);
-		SetInstanceFeedback(row, programIndex, *source.program, instance);
-		return row;
-	}
-
-	void BrMaterialProgramTable::SetInstanceFeedback(uint32_t instanceRow, uint32_t programIndex, const slab::mg::Program& program,
-		const slab::mg::Instance& instance) {
-		if (instanceRow >= m_instanceFeedbackOffsets.size()) m_instanceFeedbackOffsets.resize(instanceRow + 1u);
-		m_instanceFeedbackOffsets[instanceRow] = slab::mg::FeedbackOffsets(program, instance, m_programs[programIndex]->rt->feedback);
+		return m_runtime.AddInstance(programIndex, binding.instance, streams, resolve);
 	}
 
 	void BrMaterialProgramTable::AddInstanceUse(uint32_t instanceRow) { m_runtime.Retain(instanceRow); }
@@ -1069,6 +715,8 @@ namespace br::render {
 			spdlog::error("Material programs: the proxy program has no table entry: {}", error);
 			return;
 		}
+		// It never retires, coalesces or parents a family member.
+		m_runtime.MarkProxy(m_proxyProgram);
 		// Its Reyes patch and voxel variants serve rows on those geometries too.
 		for (auto& variant : m_programs[m_proxyProgram]->geometryVariants) variant.wanted = true;
 	}
@@ -1090,7 +738,6 @@ namespace br::render {
 		if (liveOnProxy) {
 			DropPendingRow(materialRow);
 			ReleaseRowProxy(materialRow);
-			m_rowFamilies.erase(materialRow);
 			if (const auto target = m_rowInstances.find(materialRow); target != m_rowInstances.end()) {
 				ReleaseInstanceUse(target->second.instanceRow);
 				m_rowInstances.erase(target);
@@ -1112,7 +759,6 @@ namespace br::render {
 	void BrMaterialProgramTable::UnbindRow(uint32_t materialRow) {
 		DropPendingRow(materialRow);
 		ReleaseRowProxy(materialRow);
-		m_rowFamilies.erase(materialRow);
 		if (const auto target = m_rowInstances.find(materialRow); target != m_rowInstances.end()) {
 			ReleaseInstanceUse(target->second.instanceRow);
 			m_rowInstances.erase(target);
@@ -1130,9 +776,13 @@ namespace br::render {
 
 	BrMaterialProgramTable::Stats BrMaterialProgramTable::GetStats() const {
 		Stats stats;
+		const ::materials::ProgramRuntimeStats runtime = m_runtime.Stats();
+		stats.programs = runtime.programs;
+		stats.retiredPrograms = runtime.retiredPrograms;
+		stats.coalescedPrograms = runtime.coalescedPrograms;
+		stats.instanceRows = runtime.instanceRows;
+		stats.freeInstanceRows = runtime.freeInstanceRows;
 		for (const auto& program : m_programs) {
-			stats.programs += program->retired ? 0u : 1u;
-			stats.retiredPrograms += program->retired ? 1u : 0u;
 			stats.binsHeld += program->bin != UINT32_MAX ? 1u : 0u;
 			if (program->bin != UINT32_MAX) stats.binEnd = (std::max)(stats.binEnd, program->bin + 1u);
 			for (const auto& variant : program->geometryVariants) {
@@ -1142,8 +792,6 @@ namespace br::render {
 				stats.binEnd = (std::max)(stats.binEnd, variant.bin + 1u);
 			}
 		}
-		stats.instanceRows = static_cast<uint32_t>(m_runtime.Instances().Rows().size());
-		stats.freeInstanceRows = static_cast<uint32_t>(m_runtime.Instances().FreeRows());
 		for (size_t row = 0; 2u * row < m_bindingWords.size(); ++row) {
 			stats.liveRows += m_bindingWords[2u * row] != 0u ? 1u : 0u;
 		}
@@ -1156,7 +804,6 @@ namespace br::render {
 				++stats.coalescedRows;
 			}
 		}
-		for (const auto& program : m_programs) stats.coalescedPrograms += !program->retired && program->coalescedInto != UINT32_MAX ? 1u : 0u;
 		stats.displacementLiveRows = m_displacementLiveRows;
 		stats.displacementDispatch = m_activeDisplacementDispatch;
 		for (const auto& program : m_programs) {
@@ -1183,18 +830,15 @@ namespace br::render {
 		// closest hit build with the base tables, so no row waits on the fixed path for it, and the path tracer holds its output
 		// until it is in.
 		EnsureProxyProgram();
-		const uint32_t keep[] = { m_proxyProgram };
-		for (const uint32_t index : m_runtime.Tick(m_proxyProgram != UINT32_MAX ? std::span<const uint32_t>(keep) : std::span<const uint32_t>{})) {
+		for (const uint32_t index : m_runtime.Tick()) {
 			auto& program = m_programs[index];
 			if (program->bin != UINT32_MAX) {
 				releaseSlot(program->key);
-				if (program->bin < m_binRecordWords.size()) m_binRecordWords[program->bin] = 0u;
 				m_dirty = true;
 			}
 			for (auto& variant : program->geometryVariants) {
 				if (variant.bin != UINT32_MAX) {
 					releaseSlot(program->key | variant.flag);
-					if (variant.bin < m_binRecordWords.size()) m_binRecordWords[variant.bin] = 0u;
 					m_dirty = true;
 				}
 				variant = Program::GeometryVariant{ variant.flag };
@@ -1224,7 +868,6 @@ namespace br::render {
 					m_binRecordWords.resize(program->bin + 1u, 0u);
 					m_recordBases->Resize(program->bin + 1u);
 				}
-				m_binRecordWords[program->bin] = program->rt->recordWords;
 				m_dirty = true;
 			}
 			if (!program->requested || !program->pipeline) {
@@ -1241,11 +884,11 @@ namespace br::render {
 		}
 		// A displacing program's Reyes variant is made when it is bound (D1), not on demand: a displaced material is a Reyes one.
 		for (auto& program : m_programs) {
-			if (!program->retired && program->displacementCase != 0u) program->geometryVariants[0].wanted = true;
+			if (!program->retired && program->DisplacementCase() != 0u) program->geometryVariants[0].wanted = true;
 		}
 		// The dispatch the displacing passes run now: a row's displacement goes live once it has the row's case.
 		{
-			auto& displacements = Displacements();
+			auto& displacements = ActiveDisplacement();
 			std::scoped_lock lock(displacements.mutex);
 			const uint64_t active = displacements.active ? displacements.active() : 0u;
 			if (active != m_activeDisplacementDispatch) {
@@ -1268,7 +911,6 @@ namespace br::render {
 						m_binRecordWords.resize(variant.bin + 1u, 0u);
 						m_recordBases->Resize(variant.bin + 1u);
 					}
-					m_binRecordWords[variant.bin] = program->rt->recordWords;
 					m_dirty = true;
 				}
 				if (!variant.pipeline) variant.pipeline = RequestBrMaterialEvaluationProgram(flags);
@@ -1291,11 +933,11 @@ namespace br::render {
 				for (const auto& [row, proxyRow] : m_rowProxies) {
 					if (m_liveRows.contains(row)) continue;
 					const auto target = m_rowInstances.find(row);
-					const auto family = m_rowFamilies.find(row);
-					if (target != m_rowInstances.end() && family != m_rowFamilies.end()) {
-						if (const uint32_t parent = FindFamilyParent(target->second.program, false); parent != UINT32_MAX) {
-							if (const auto instance = MakeFamilyInstance(parent, family->second)) {
-								MoveLiveRow(row, AddInstance(parent, *instance, FamilyResolve(parent, family->second)), parent);
+					if (target != m_rowInstances.end() && m_runtime.HasFamilyData(target->second.instanceRow)) {
+						const uint32_t parent = m_runtime.FindFamilyParent(target->second.program, [this](uint32_t q) { return ProgramLive(q); });
+						if (parent != ::materials::kNoProgram) {
+							if (const auto instanceRow = m_runtime.AddFamilyInstance(parent, target->second.instanceRow)) {
+								MoveLiveRow(row, *instanceRow, parent);
 								++onParents;
 								continue;
 							}
@@ -1353,20 +995,8 @@ namespace br::render {
 			if (!program.live) spdlog::info("Material programs: {} live in bin {}", program.rt->name, program.bin);
 			m_programs[it->program]->live = true;
 			// Its streamed textures hold their bootstrap mip until a footprint reaches streaming: readiness waits for it (D12).
-			if (it->instanceRow < m_runtime.Instances().Rows().size()) {
-				const auto& instance = m_runtime.Instances().Rows()[it->instanceRow];
-				const auto& spans = m_runtime.Instances().Spans();
-				bool streamed = false;
-				for (size_t role = 0; role < program.rt->feedback.roles.size(); ++role) {
-					const size_t span = size_t{ instance.spanOffset } + role;
-					streamed |= span < spans.size() && spans[span].streamingTextureID != 0u;
-				}
-				if (streamed) {
-					m_awaitingFootprint[it->instanceRow] = { m_footprintRequestSequence + 1u, 0u };
-					m_awaitingFootprintCount.store(static_cast<uint32_t>(m_awaitingFootprint.size()), std::memory_order_release);
-				}
-			}
-			ReportDisplacementTextures(it->instanceRow, it->program);
+			m_footprintFeedback.NoteLive(it->instanceRow, m_runtime);
+			ReportDisplacementTextures(it->instanceRow);
 			ReleaseInstanceUse(it->instanceRow); // the pending binding's
 			it = m_pending.erase(it);
 			m_dirty = true;
@@ -1376,9 +1006,7 @@ namespace br::render {
 		// Forward/AVBOIT (stage 6): blended programs' buckets.
 		CommitForwardBuckets(buckets);
 		// Whether a live program stores 4-closure pixels (the specular IBL's class 5 draw, stochastic's wide class).
-		bool fourClosures = false;
-		for (const auto& program : m_programs) fourClosures |= !program->retired && program->live && program->rt->closures > 3u;
-		g_fourClosures.store(fourClosures, std::memory_order_release);
+		g_fourClosures.store(m_runtime.HasFourClosures([this](uint32_t q) { return ProgramLive(q); }), std::memory_order_release);
 		PublishPathTracePrograms();
 		{
 			const Stats stats = GetStats();
@@ -1387,41 +1015,30 @@ namespace br::render {
 		}
 		Upload();
 
-		// The pool: grown to the demand of the last frame read back.
-		const uint64_t demand = m_demand->load(std::memory_order_acquire);
-		const uint32_t capacity = m_recordPool->Capacity();
-		// A frame asks for at most a high-preset record per pixel: under 2^30 words (4 GiB) even at 3840x2160 with the largest
-		// records. A larger demand is not a frame's; it is refused and reported rather than allocated.
-		constexpr uint64_t kMaxPlausibleDemand = uint64_t{ 1 } << 30u;
-		if (demand > kMaxPlausibleDemand) {
-			if (!m_reportedBadDemand) {
-				spdlog::error("Material programs: record cursor read back {} words (0x{:x}), more than any frame asks for; the pool "
-					"is not grown", demand, demand);
-				m_reportedBadDemand = true;
-			}
-		} else if (demand > capacity) {
-			const uint32_t words = ::materials::surface::RecordPoolWordsFor(demand);
-			m_recordPool->Resize(words);
-			spdlog::info("Material programs: record pool grown to {} words ({:.2f} MB) for a demand of {} words", words,
-				words * 4.0 / (1024.0 * 1024.0), demand);
+		// The pool: grown to the demand of the last frame read back (the module's policy: Materials/ProgramFeedback.h).
+		if (const auto step = m_recordPoolGrowth.Commit(m_recordPool->Capacity()); step.implausible) {
+			spdlog::error("Material programs: record cursor read back {} words (0x{:x}), more than any frame asks for; the pool "
+				"is not grown", step.demand, step.demand);
+		} else if (step.growTo != 0u) {
+			m_recordPool->Resize(step.growTo);
+			spdlog::info("Material programs: record pool grown to {} words ({:.2f} MB) for a demand of {} words", step.growTo,
+				step.growTo * 4.0 / (1024.0 * 1024.0), step.demand);
 		}
 		// One readback at a time, every 8 commits; one not answered in 16 is asked again (see the footprints below).
-		++m_commitsSinceReadback;
-		if (m_commitsSinceReadback >= 16u) m_readbackInFlight->store(false, std::memory_order_release);
-		if (m_commitsSinceReadback >= 8u) RequestDemandReadback();
+		m_recordPoolGrowth.Tick(ReadbackRequest(m_recordCursor));
 
 		// Coalescing (stage 5d): the next pixel count readback is 8 commits on.
 		++m_commitsSincePixelReadback;
 		if (m_commitsSincePixelReadback >= 16u) m_pixelReadback->inFlight.store(false, std::memory_order_release);
 		if (m_commitsSincePixelReadback >= 8u) RequestPixelCountReadback();
 
-		// Footprint feedback: what the last readback found goes to the sink; the next readback is 8 commits on. One not answered
-		// in 16 commits is asked again (an answer normally takes 3 or 4): the first request after a graph rebuild can wait seconds
-		// for its answer, and new rows' textures stay at their bootstrap mip until one comes (D12). A late answer is still used.
-		ReportFootprints();
-		++m_commitsSinceFootprintReadback;
-		if (m_commitsSinceFootprintReadback >= 16u) m_footprintReadback->inFlight.store(false, std::memory_order_release);
-		if (m_commitsSinceFootprintReadback >= 8u) RequestFootprintReadback();
+		// Footprint feedback: what the last readback found goes to the sink, and the words go back to empty, so the next readback
+		// holds only what was evaluated after this; the next readback is 8 commits on. One not answered in 16 commits is asked
+		// again (an answer normally takes 3 or 4): the first request after a graph rebuild can wait seconds for its answer, and new
+		// rows' textures stay at their bootstrap mip until one comes (D12). A late answer is still used.
+		if (m_footprintFeedback.Take(m_runtime, m_footprintSink))
+			m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintFeedback.Words(), slab::mg::kFootprintNone));
+		m_footprintFeedback.Tick(m_footprintSink ? ReadbackRequest(m_footprints) : ::materials::WordsReadback::Request{});
 
 		// Old-path counters (stage 14a): the same cadence.
 		TakeOldPathCounters();
@@ -1431,26 +1048,25 @@ namespace br::render {
 		if (m_commitsSinceOldPathReadback >= 8u) RequestOldPathReadback();
 	}
 
-	void BrMaterialProgramTable::ReportDisplacementTextures(uint32_t instanceRow, uint32_t programIndex) {
+	void BrMaterialProgramTable::ReportDisplacementTextures(uint32_t instanceRow) {
 		// The dicer evaluates displacement at points with zero gradients (clodProgramDisplacement.hlsli), so it reads the top mip of
 		// the height's resident window. Until a footprint arrives that window is the bootstrap mip, and the surface dices flat
-		// (Materials_Cutover.md D13). The program's static metadata says which roles its displacement slice reads; their
-		// textures are asked for at their finest now. The readback's footprints take over at the next policy ticks, and the
-		// window comes down to the screen's demand after streaming's downgrade wait.
-		if (!m_footprintSink || programIndex >= m_programs.size() || instanceRow >= m_runtime.Instances().Rows().size()) return;
-		const Program& program = *m_programs[programIndex];
-		if (program.displacementCase == 0u || !program.rt->source.program) return;
-		const auto& spans = m_runtime.Instances().Spans();
-		const uint32_t spanOffset = m_runtime.Instances().Rows()[instanceRow].spanOffset;
-		std::vector<std::pair<uint32_t, float>> reports;
-		for (const slab::mg::ProgramSlice& slice : program.rt->source.program->slices) {
-			if (slice.output != slab::mg::SliceOutput::Displacement || !slice.present) continue;
-			for (const uint32_t role : slice.roles) {
-				const size_t span = size_t{ spanOffset } + role;
-				if (span < spans.size() && spans[span].streamingTextureID != 0u) reports.emplace_back(spans[span].streamingTextureID, kFinestFootprint);
-			}
-		}
-		if (!reports.empty()) m_footprintSink(reports);
+		// (Materials_Cutover.md D13). The program's displacement slice's textures are asked for at their finest now. The readback's
+		// footprints take over at the next policy ticks, and the window comes down to the screen's demand after streaming's
+		// downgrade wait.
+		if (!m_footprintSink) return;
+		if (const auto reports = m_runtime.DisplacementTextures(instanceRow); !reports.empty()) m_footprintSink(reports);
+	}
+
+	::materials::WordsReadback::Request BrMaterialProgramTable::ReadbackRequest(const std::shared_ptr<DynamicStructuredBuffer<uint32_t>>& buffer) const {
+		return [buffer](::materials::WordsReadback::Answer answer) {
+			auto* service = br::GetReadbackCaptureService();
+			if (!service) return false;
+			service->RequestReadbackCaptureAfterGraph(buffer.get(), {}, [answer = std::move(answer)](ReadbackCaptureResult&& result) {
+				answer(ReadbackWords(result));
+			});
+			return true;
+		};
 	}
 
 	void BrMaterialProgramTable::RequestOldPathReadback() {
@@ -1603,60 +1219,15 @@ namespace br::render {
 		m_programs[programIndex]->geometryVariants[1].wanted = true;
 	}
 
-	uint32_t BrMaterialProgramTable::FindFamilyParent(uint32_t programIndex, bool live) const {
-		if (programIndex >= m_programs.size()) return UINT32_MAX;
-		const Program& child = *m_programs[programIndex];
-		if (!child.InFamily() || child.displacementCase != 0u) return UINT32_MAX;
-		const slab::mg::ProgramFamily& family = child.rt->source.program->family;
-		uint32_t best = UINT32_MAX;
-		int bestExtra = 0;
-		uint64_t bestHash = 0;
-		for (uint32_t q = 0; q < m_programs.size(); ++q) {
-			const Program& parent = *m_programs[q];
-			if (q == programIndex || q == m_proxyProgram || parent.retired || !parent.live || parent.coalescedInto != UINT32_MAX) continue;
-			if (!parent.InFamily() || parent.displacementCase != 0u) continue;
-			const slab::mg::ProgramFamily& parentFamily = parent.rt->source.program->family;
-			if (parentFamily.id != family.id || (family.presentMask & ~parentFamily.presentMask) != 0u) continue;
-			bool covered = true;
-			for (size_t v = 0; v < child.geometryVariants.size() && live; ++v) covered &= !child.geometryVariants[v].live || parent.geometryVariants[v].live;
-			if (!covered) continue;
-			const int extra = std::popcount(parentFamily.presentMask & ~family.presentMask);
-			const uint64_t hash = parent.rt->source.program->hash.value;
-			if (best == UINT32_MAX || extra < bestExtra || (extra == bestExtra && hash < bestHash)) {
-				best = q;
-				bestExtra = extra;
-				bestHash = hash;
-			}
-		}
-		return best;
-	}
+	bool BrMaterialProgramTable::ProgramLive(uint32_t programIndex) const { return programIndex < m_programs.size() && m_programs[programIndex]->live; }
 
-	std::optional<slab::mg::Instance> BrMaterialProgramTable::MakeFamilyInstance(uint32_t parent, const RowFamily& family) const {
-		const slab::mg::Program& program = *m_programs[parent]->rt->source.program;
-		const slab::mg::ConstantLayout& layout = program.Constants();
-		// The layouts nest (Materials_Fit.md §9): the parent's slots sit at the family's offsets, so its block is the family
-		// block's first bytes.
-		if (family.block.size() < layout.size) return std::nullopt;
-		slab::mg::Instance instance;
-		instance.program = program.hash;
-		instance.block.assign(family.block.begin(), family.block.begin() + layout.size);
-		instance.values = slab::mg::DecodeConstantBlock(layout, instance.block);
-		instance.bindings.reserve(program.roles.size());
-		for (const slab::mg::BindingRole& role : program.roles) {
-			if (role.familyRole >= family.bindings.size()) return std::nullopt;
-			instance.bindings.push_back(family.bindings[role.familyRole]);
+	bool BrMaterialProgramTable::CoversVariants(uint32_t parent, uint32_t child) const {
+		const Program& p = *m_programs[parent];
+		const Program& c = *m_programs[child];
+		for (size_t v = 0; v < c.geometryVariants.size(); ++v) {
+			if (c.geometryVariants[v].live && !p.geometryVariants[v].live) return false;
 		}
-		return instance;
-	}
-
-	::materials::ResolveProgramTexture BrMaterialProgramTable::FamilyResolve(uint32_t parent, const RowFamily& family) const {
-		std::vector<::materials::ProgramTextureBinding> textures;
-		for (const slab::mg::BindingRole& role : m_programs[parent]->rt->source.program->roles) {
-			textures.push_back(role.familyRole < family.textures.size() ? family.textures[role.familyRole] : ::materials::ProgramTextureBinding{});
-		}
-		return [textures = std::move(textures)](uint32_t role, const slab::mg::RoleBinding&) {
-			return role < textures.size() ? textures[role] : ::materials::ProgramTextureBinding{};
-		};
+		return true;
 	}
 
 	void BrMaterialProgramTable::MoveLiveRow(uint32_t materialRow, uint32_t instanceRow, uint32_t program) {
@@ -1743,62 +1314,40 @@ namespace br::render {
 		NoteOldPathPeak();
 		// A program's pixels: its bin's and its geometry variants'.
 		uint32_t programBinsWithPixels = 0;
-		for (auto& program : m_programs) {
-			if (program->retired) continue;
-			program->pixels = pixelsOf(program->bin);
-			programBinsWithPixels += program->pixels != 0u ? 1u : 0u;
-			for (const auto& variant : program->geometryVariants) {
+		std::vector<uint32_t> programPixels(m_programs.size(), 0u);
+		for (uint32_t p = 0; p < m_programs.size(); ++p) {
+			const Program& program = *m_programs[p];
+			if (program.retired) continue;
+			programPixels[p] = pixelsOf(program.bin);
+			programBinsWithPixels += programPixels[p] != 0u ? 1u : 0u;
+			for (const auto& variant : program.geometryVariants) {
 				const uint32_t pixels = pixelsOf(variant.bin);
-				program->pixels += variant.bin != UINT32_MAX ? pixels : 0u;
+				programPixels[p] += variant.bin != UINT32_MAX ? pixels : 0u;
 				programBinsWithPixels += variant.bin != UINT32_MAX && pixels != 0u ? 1u : 0u;
 			}
-			// A parent retired (its last instance gone): the child's rows stay on their own program.
-			if (program->coalescedInto != UINT32_MAX && m_programs[program->coalescedInto]->retired) program->coalescedInto = UINT32_MAX;
 		}
-		const uint32_t threshold = CoalescePixels();
-		const bool all = CoalesceAllForTest();
-		if (threshold != 0u || all) {
-			// Larger members first, so a smaller one finds a parent that is not itself coalesced.
-			std::vector<uint32_t> order;
-			std::vector<bool> isParent(m_programs.size(), false);
-			for (uint32_t p = 0; p < m_programs.size(); ++p) {
-				const Program& program = *m_programs[p];
-				if (program.coalescedInto != UINT32_MAX) isParent[program.coalescedInto] = true;
-				if (p == m_proxyProgram || program.retired || !program.live || !program.InFamily() || program.displacementCase != 0u) continue;
-				if (program.coalescedInto == UINT32_MAX) order.push_back(p);
-			}
-			std::ranges::stable_sort(order, [&](uint32_t a, uint32_t b) {
-				return std::popcount(m_programs[a]->rt->source.program->family.presentMask) > std::popcount(m_programs[b]->rt->source.program->family.presentMask);
-			});
-			for (const uint32_t p : order) {
-				Program& program = *m_programs[p];
-				const bool under = all || (program.pixels != 0u && program.pixels < threshold);
-				program.smallReadbacks = under ? program.smallReadbacks + 1u : 0u;
-				if (program.smallReadbacks < (all ? 1u : 2u) || isParent[p]) continue;
-				const uint32_t parent = FindFamilyParent(p, true);
-				if (parent == UINT32_MAX) continue;
-				program.coalescedInto = parent;
-				isParent[parent] = true;
-				spdlog::info("Material programs: {} ({} pixels) coalesced into {} ({} pixels)", program.rt->name, program.pixels,
-					m_programs[parent]->rt->name, m_programs[parent]->pixels);
-			}
+		// The runtime decides (ProgramRuntime::Coalesce); here a parent must have its geometry variants live where the child's are.
+		const auto made = m_runtime.Coalesce(programPixels, { .pixels = CoalescePixels(), .all = CoalesceAllForTest() },
+			[this](uint32_t q) { return ProgramLive(q); }, [this](uint32_t parent, uint32_t child) { return CoversVariants(parent, child); });
+		for (const auto& c : made) {
+			spdlog::info("Material programs: {} ({} pixels) coalesced into {} ({} pixels)", m_programs[c.program]->rt->name, c.pixels,
+				m_programs[c.parent]->rt->name, c.parentPixels);
 		}
-		// The live rows of coalesced programs move to their parents.
+		// The live rows of coalesced programs move to their parents, each on an instance from its target's family data.
 		std::vector<uint32_t> rows;
 		for (const auto& [row, instanceRow] : m_liveRows) {
-			const uint32_t program = m_runtime.Instances().Rows()[instanceRow].program;
-			if (program < m_programs.size() && m_programs[program]->coalescedInto != UINT32_MAX) rows.push_back(row);
+			const uint32_t program = m_runtime.ProgramOf(instanceRow);
+			if (program < m_programs.size() && m_programs[program]->rt->coalescedInto != ::materials::kNoProgram) rows.push_back(row);
 		}
 		uint32_t moved = 0;
 		for (const uint32_t row : rows) {
-			const uint32_t program = m_runtime.Instances().Rows()[m_liveRows[row]].program;
-			const auto family = m_rowFamilies.find(row);
+			const uint32_t program = m_runtime.ProgramOf(m_liveRows[row]);
 			const auto target = m_rowInstances.find(row);
-			if (family == m_rowFamilies.end() || target == m_rowInstances.end() || target->second.program != program) continue;
-			const uint32_t parent = m_programs[program]->coalescedInto;
-			const auto instance = MakeFamilyInstance(parent, family->second);
-			if (!instance) continue;
-			MoveLiveRow(row, AddInstance(parent, *instance, FamilyResolve(parent, family->second)), parent);
+			if (target == m_rowInstances.end() || target->second.program != program) continue;
+			const uint32_t parent = m_programs[program]->rt->coalescedInto;
+			const auto instanceRow = m_runtime.AddFamilyInstance(parent, target->second.instanceRow);
+			if (!instanceRow) continue;
+			MoveLiveRow(row, *instanceRow, parent);
 			++moved;
 		}
 		// What the bins hold (P1): bins with pixels, program bins among them, near-empty ones; logged on change.
@@ -1808,8 +1357,7 @@ namespace br::render {
 			binsWithPixels += pixels != 0u ? 1u : 0u;
 			nearEmpty += pixels != 0u && pixels < 64u ? 1u : 0u;
 		}
-		uint32_t coalesced = 0;
-		for (const auto& program : m_programs) coalesced += !program->retired && program->coalescedInto != UINT32_MAX ? 1u : 0u;
+		const uint32_t coalesced = m_runtime.Stats().coalescedPrograms;
 		const std::array<uint32_t, 4> key{ binsWithPixels, programBinsWithPixels, nearEmpty, coalesced };
 		if (key != m_loggedPixelKey || moved != 0u) {
 			m_loggedPixelKey = key;
@@ -1820,93 +1368,11 @@ namespace br::render {
 				const Program& program = *m_programs[p];
 				if (program.retired || !program.live || p == m_proxyProgram) continue;
 				const auto& family = program.rt->source.program->family;
-				spdlog::info("Material programs:   {} family {:016x} mask {:03x} pixels {}{}", program.rt->name, program.InFamily() ? family.id : 0u,
-					program.InFamily() ? family.presentMask : 0u, program.pixels,
-					program.coalescedInto != UINT32_MAX ? " -> " + m_programs[program.coalescedInto]->rt->name : std::string());
+				spdlog::info("Material programs:   {} family {:016x} mask {:03x} pixels {}{}", program.rt->name, program.rt->InFamily() ? family.id : 0u,
+					program.rt->InFamily() ? family.presentMask : 0u, program.rt->pixels,
+					program.rt->coalescedInto != ::materials::kNoProgram ? " -> " + m_programs[program.rt->coalescedInto]->rt->name : std::string());
 			}
 		}
-	}
-
-	void BrMaterialProgramTable::RequestFootprintReadback() {
-		auto* service = br::GetReadbackCaptureService();
-		if (!service || !m_footprintSink) return;
-		if (m_footprintReadback->inFlight.exchange(true)) return;
-		m_commitsSinceFootprintReadback = 0;
-		const uint64_t sequence = ++m_footprintRequestSequence;
-		service->RequestReadbackCaptureAfterGraph(m_footprints.get(), {}, [readback = m_footprintReadback, sequence](ReadbackCaptureResult&& result) {
-			{
-				std::scoped_lock lock(readback->mutex);
-				readback->answeredSequence = sequence;
-				readback->words.resize(result.data.size() / sizeof(uint32_t));
-				if (!readback->words.empty()) std::memcpy(readback->words.data(), result.data.data(), readback->words.size() * sizeof(uint32_t));
-				readback->fresh = true;
-			}
-			readback->inFlight.store(false, std::memory_order_release);
-		});
-	}
-
-	void BrMaterialProgramTable::ReportFootprints() {
-		std::vector<uint32_t> words;
-		uint64_t answered = 0;
-		{
-			std::scoped_lock lock(m_footprintReadback->mutex);
-			if (!m_footprintReadback->fresh) return;
-			m_footprintReadback->fresh = false;
-			words.swap(m_footprintReadback->words);
-			answered = m_footprintReadback->answeredSequence;
-		}
-		// Rows waiting for their first footprint (AwaitingFootprintRows): settled once the sink has the reports. A row is done when
-		// an answer to a request made after it went live shows it, after two such answers without it, or when it is unused.
-		std::vector<uint32_t> reportedRows;
-		const auto settleAwaiting = [&] {
-			for (auto it = m_awaitingFootprint.begin(); it != m_awaitingFootprint.end();) {
-				const uint32_t row = it->first;
-				const bool unused = m_runtime.Uses(row) == 0u;
-				const bool counts = answered >= it->second.firstSequence;
-				const bool seen = counts && std::ranges::find(reportedRows, row) != reportedRows.end();
-				if (counts && !seen) ++it->second.misses;
-				if (unused || seen || it->second.misses >= 2u) it = m_awaitingFootprint.erase(it);
-				else ++it;
-			}
-			m_awaitingFootprintCount.store(static_cast<uint32_t>(m_awaitingFootprint.size()), std::memory_order_release);
-		};
-		// The words go back to empty: the next readback holds only what was evaluated after this.
-		m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
-		if (!m_footprintSink) {
-			settleAwaiting();
-			return;
-		}
-		std::vector<std::pair<uint32_t, float>> reports;
-		const auto& rows = m_runtime.Instances().Rows();
-		const auto& spans = m_runtime.Instances().Spans();
-		const uint32_t instanceRows = static_cast<uint32_t>(std::min<size_t>(rows.size(), words.size() / kFootprintBases));
-		for (uint32_t r = 0; r < instanceRows; ++r) {
-			if (m_runtime.Uses(r) == 0u) continue;
-			const uint32_t* base = words.data() + size_t{ r } * kFootprintBases;
-			float finest = std::numeric_limits<float>::infinity();
-			for (uint32_t b = 0; b < kFootprintBases; ++b) {
-				if (base[b] != slab::mg::kFootprintNone && base[b] != 0u) finest = std::min(finest, slab::mg::DecodeFootprint(base[b]));
-			}
-			if (!std::isfinite(finest)) continue;
-			reportedRows.push_back(r);
-			const uint32_t programIndex = rows[r].program;
-			if (programIndex >= m_programs.size()) continue;
-			const slab::mg::FeedbackPlan& plan = m_programs[programIndex]->rt->feedback;
-			const std::vector<float>* offsets = r < m_instanceFeedbackOffsets.size() ? &m_instanceFeedbackOffsets[r] : nullptr;
-			for (uint32_t role = 0; role < plan.roles.size(); ++role) {
-				const size_t span = size_t{ rows[r].spanOffset } + role;
-				if (span >= spans.size() || spans[span].streamingTextureID == 0u) continue;
-				const slab::mg::RoleFeedback& f = plan.roles[role];
-				float footprint = finest;
-				if (f.base < kFootprintBases && base[f.base] != slab::mg::kFootprintNone && base[f.base] != 0u) {
-					footprint = slab::mg::DecodeFootprint(base[f.base]);
-					if (offsets && role < offsets->size()) footprint += (*offsets)[role];
-				}
-				reports.emplace_back(spans[span].streamingTextureID, footprint);
-			}
-		}
-		if (!reports.empty()) m_footprintSink(reports);
-		settleAwaiting();
 	}
 
 	void BrMaterialProgramTable::PublishPathTracePrograms() {
@@ -1945,10 +1411,7 @@ namespace br::render {
 			// The cases of the dispatch the displacing passes run (stage 4c2).
 			std::vector<uint32_t> activeCases;
 			{
-				auto& displacements = Displacements();
-				std::scoped_lock lock(displacements.mutex);
-				if (const auto found = displacements.made.find(m_activeDisplacementDispatch); found != displacements.made.end())
-					activeCases = found->second->cases;
+				if (const auto dispatch = BrMaterialProgramSources().DisplacementDispatchById(m_activeDisplacementDispatch)) activeCases = dispatch->cases;
 			}
 			// Held (stage 14b): a blended row whose program's forward bucket is not live for it yet (the row waits for the program,
 			// or the bucket's pipelines build) does not draw. Its entry names the bucket once published, with kForwardBucketHeld:
@@ -2008,7 +1471,7 @@ namespace br::render {
 				}
 				// Its displacement is live once the passes run a dispatch with its case and its Reyes fetch variant is live, so the
 				// dicing (clodHostDisplacement.hlsli) and the fetch (materials_program_pixel.hlsli) read the same entry.
-				const uint32_t caseId = m_programs[programIndex]->displacementCase;
+				const uint32_t caseId = m_programs[programIndex]->DisplacementCase();
 				if (caseId != 0u && variants[0].live && std::ranges::binary_search(activeCases, caseId)) {
 					displacement[row] = { caseId, entry.instance - 1u };
 					++displacementLive;
@@ -2040,12 +1503,24 @@ namespace br::render {
 		for (const auto& [row, proxyRow] : m_rowProxies) proxyRows = (std::max)(proxyRows, row + 1u);
 		std::vector<uint32_t> proxies(proxyRows, 0u);
 		for (const auto& [row, proxyRow] : m_rowProxies) proxies[row] = proxyRow + 1u;
+		// The record words of the bins this table holds (the runtime's, from program metadata).
+		{
+			std::vector<::materials::ProgramRuntime::BinProgram> bins;
+			for (uint32_t index = 0; index < m_programs.size(); ++index) {
+				const Program& program = *m_programs[index];
+				if (program.retired) continue;
+				if (program.bin != UINT32_MAX) bins.push_back({ program.bin, index });
+				for (const auto& variant : program.geometryVariants) {
+					if (variant.bin != UINT32_MAX) bins.push_back({ variant.bin, index });
+				}
+			}
+			m_runtime.BinRecordWords(bins, m_binRecordWords);
+		}
 		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
 		// The footprint words cover every instance row (reports of the old size are dropped with the resize).
-		if (const uint32_t words = static_cast<uint32_t>(m_runtime.Instances().Rows().size()) * kFootprintBases; words > m_footprintWords) {
-			m_footprintWords = std::max(words, m_footprintWords * 2u);
-			m_footprints->Resize(m_footprintWords);
-			m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
+		if (m_footprintFeedback.Grow(m_runtime)) {
+			m_footprints->Resize(m_footprintFeedback.Words());
+			m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintFeedback.Words(), slab::mg::kFootprintNone));
 		}
 		// The runtime's storage; a table without entries keeps one zeroed element (the instance records' header alone: capacity 0).
 		GiveDynamicValues();
@@ -2109,22 +1584,6 @@ namespace br::render {
 			}
 		}
 		m_runtime.SetDynamicValues(std::move(values));
-	}
-
-	void BrMaterialProgramTable::RequestDemandReadback() {
-		auto* service = br::GetReadbackCaptureService();
-		if (!service) return;
-		if (m_readbackInFlight->exchange(true)) return;
-		m_commitsSinceReadback = 0;
-		service->RequestReadbackCaptureAfterGraph(m_recordCursor.get(), {},
-			[demand = m_demand, inFlight = m_readbackInFlight](ReadbackCaptureResult&& result) {
-				if (result.data.size() >= sizeof(uint32_t)) {
-					uint32_t words = 0;  // cursor[0]: the words the frame's program pixels asked for
-					std::memcpy(&words, result.data.data(), sizeof(words));
-					demand->store(words, std::memory_order_release);
-				}
-				inFlight->store(false, std::memory_order_release);
-			});
 	}
 
 } // namespace br::render

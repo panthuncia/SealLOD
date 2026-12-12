@@ -262,7 +262,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		std::vector<org::modules::PipelineShaderDefine> all = programDefines;
 		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h), as BrMaterialProgramDefines
 		// adds it.
-		if (br::render::BrMaterialDisplacementCase(source) != 0u) {
+		if (::materials::DisplacementCase(source) != 0u) {
 			auto reyes = all;
 			reyes.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
 			defines.push_back(std::move(reyes));
@@ -289,7 +289,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		}
 		// A blended program's forward buckets (stages 6 and 6c: made at bind, BrMaterialPrograms.h), without displacement, as the
 		// table makes them. The preprocess does not see meshes, so it compiles the skinned geometry key for every blended program.
-		if (blended.contains(hash) && br::render::BrMaterialDisplacementCase(source) == 0u) {
+		if (blended.contains(hash) && ::materials::DisplacementCase(source) == 0u) {
 			const uint32_t slot = br::render::RegisterBrMaterialForwardPrecompileSlot(programDefines);
 			for (const bool skinned : { false, true })
 				forwardFlags.emplace_back(br::render::BrMaterialProgramForwardFlags(twoSided.contains(hash), skinned, slot), source.fileName);

@@ -54,12 +54,11 @@
 // pixels keep their fixed-path variant's bin. The preprocess compiles the voxel variant of every two-sided program (CLod forks
 // voxels for double-sided parts), so a warm launch finds them in the shader store.
 //
-// Reyes displacement (stage 4c2; docs/material/Materials_Cutover.md): a program with a displacement output (one that reads its
-// height through one UV set: GeneratedProgram::displacementUvSet) is a displacement case, numbered by the low 32 bits of its
-// file's content key. The table keeps the displacement dispatch: a generated file (MaterialsPrograms/d_<id>.hlsli, id a hash of
-// its text) over every case this process has bound, which the host's displacing passes compile with
-// (MATERIALS_DISPLACEMENT_DISPATCH; clodProgramDisplacement.hlsli). The set only grows in a process, and starts from the set the
-// last preprocess wrote (WriteContentDisplacementDispatch), so a warm launch starts with the dispatch the preprocess compiled.
+// Reyes displacement (stage 4c2; docs/material/Materials_Cutover.md): a program with a displacement output is a displacement case,
+// and the module's program sources (Materials/ProgramSourceStore.h, one store per process here) keep the displacement dispatch over
+// every case this process has bound, which the host's displacing passes compile with (MATERIALS_DISPLACEMENT_DISPATCH;
+// clodProgramDisplacement.hlsli). The set starts from the one the last preprocess wrote (WriteContentDisplacementDispatch), so a
+// warm launch starts with the dispatch the preprocess compiled.
 // The passes build a new dispatch in the background and report which one they run (SetBrMaterialDisplacementDispatchActive);
 // the table marks a row's displacement live (Materials::Programs::Displacement) only while the active dispatch has its case and
 // the program's Reyes variant is live, so the dicing and the program's Reyes fetch switch together. A displacing program's
@@ -67,11 +66,12 @@
 // displaces content only through programs (stage 14b; terrain by its own heights).
 //
 // Coalescing (stage 5d; docs/material/Materials_Fit.md §9): every 8 commits the table reads the per-bin pixel counts back
-// (Materials::Evaluation::PixelCounts). A live content program of a coalescing family whose bin had 1 to 8,191 pixels at two
-// readbacks in a row (BR_MATERIAL_COALESCE_PIXELS; 0 turns coalescing off) moves its live rows to its smallest live superset
-// in the family: fewest extra optional inputs, then the lowest hash, its geometry variants live where the child's are, neither
-// displacing. A moved row gets an instance of the parent built from its family block and bindings (the neutral values in the
-// absent inputs), so the child's bin runs empty. The child keeps its instances and its bin; the coalescing stays until the
+// (Materials::Evaluation::PixelCounts) and gives the runtime each program's pixels (its bin's and its geometry variants'). The
+// runtime (ProgramRuntime::Coalesce) decides: a live content program of a coalescing family whose pixels were 1 to 8,191 at two
+// readbacks in a row (BR_MATERIAL_COALESCE_PIXELS; 0 turns coalescing off) runs on its smallest live superset in the family:
+// fewest extra optional inputs, then the lowest hash, neither displacing, and here its geometry variants live where the child's
+// are. The table moves the child's live rows: each gets an instance of the parent from its target instance's family data
+// (ProgramRuntime::AddFamilyInstance; the neutral values in the absent inputs), so the child's bin runs empty. The child keeps its instances and its bin; the coalescing stays until the
 // row rebinds (a coalesced bin's pixels are not counted apart). A program that is a parent does not coalesce, and a coalesced one
 // is no parent. A row waiting for its program also renders through such a parent, before the constant proxy. Test switch:
 // BR_TEST_COALESCE_ALL=1 coalesces every family member with a parent, whatever its pixels (the image check).
@@ -100,15 +100,16 @@
 // keeps its proxy instance after its binding goes live (Materials::Programs::ProxyRows): the path tracer shades the row through
 // the proxy's hit group while its own program has no hit group in the state object yet.
 //
-// Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back, resets
-// them, and turns each (instance row, base) into its textures' footprints with the program's feedback plan (SlabCore
-// MaterialFeedback.h: per role, its base and log2 offset, the offsets evaluated per instance when bound). A role with no base
-// takes the finest of its instance's bases. The footprint sink (MaterialManager: TextureStreamingManager::ReportTextureFootprints)
-// receives them as (streaming texture id, footprint).
+// Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back for the
+// module (Materials/ProgramFeedback.h, FootprintFeedback), which turns each (instance row, base) into its textures' footprints
+// with the program's feedback plan, and resets them. The footprint sink (MaterialManager:
+// TextureStreamingManager::ReportTextureFootprints) receives them as (streaming texture id, footprint).
 //
 // The module's program runtime (::materials::ProgramRuntime; Materials_Overhaul_Plan.md §11.1, OP6b.2) holds the programs by
-// content key, their instance rows and reference counts, retirement, and the dynamic and per-instance values; the table keeps
-// what depends on material rows, geometry variants and consumers' pipelines, indexed by the runtime's program index.
+// content key, their instance rows and reference counts, retirement, the dynamic and per-instance values, the program files
+// (through the process's ProgramSourceStore), coalescing, the footprint feedback and the record pool's growth (OP6b.2c); the
+// table keeps what depends on material rows, geometry variants and consumers' pipelines, indexed by the runtime's program index,
+// reads the module's buffers back and uploads them.
 //
 // Publication (OP6b.2b): the binding table, the runtime's storage (rows, constant blocks, spans, value records) and the row
 // records that name instance rows (Displacement, ForwardBuckets, RayHitBins, ProxyRows) are one group of the renderer's module
@@ -143,7 +144,9 @@
 #include <ORGModuleServices/Modules/PublicationService.h>
 #include <Materials/MaterialBindingSpans.h>
 #include <Materials/MaterialInstanceData.h>
+#include <Materials/ProgramFeedback.h>
 #include <Materials/ProgramRuntime.h>
+#include <Materials/ProgramSourceStore.h>
 #include <SlabCore/MaterialCompiler.h>
 #include <SlabCore/MaterialHlsl.h>
 #include <SlabCore/MaterialLibrary.h>
@@ -175,19 +178,14 @@ namespace br::render {
 		inline constexpr const char* OldPathCounters = "Materials::Programs::OldPathCounters";
 	} // namespace program_res
 	inline constexpr uint32_t kOldPathCounterWords = 8u;
-	// A footprint finer than any texture's top mip (log2 UV per pixel): streaming clamps it to mip 0 (D13).
-	inline constexpr float kFinestFootprint = -32.0f;
 
-	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases.
-	struct BrMaterialDisplacementDispatch {
-		uint64_t id = 0;                    // a hash of the file's text, never 0
-		std::string includePath;            // "MaterialsPrograms/d_<id>.hlsli"
-		std::vector<uint32_t> cases;        // sorted
-		std::wstring defineValue;           // the quoted include path, MATERIALS_DISPLACEMENT_DISPATCH's value
-	};
+	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases; its define value is
+	// MATERIALS_DISPLACEMENT_DISPATCH's.
+	using BrMaterialDisplacementDispatch = ::materials::DisplacementDispatch;
 	inline constexpr const wchar_t* kMaterialDisplacementDispatchDefine = L"MATERIALS_DISPLACEMENT_DISPATCH";
-	// Whether a generated program is a displacement case, and its case (0: not one).
-	uint32_t BrMaterialDisplacementCase(const slab::mg::GeneratedProgram& source);
+	// The process's program sources: files under <shader source root>/generated/MaterialsPrograms (the MaterialsPrograms/ include
+	// prefix, BrModuleShaderRoots.cpp), archived beside the compile manifest (<cache root>/shaders/MaterialsPrograms).
+	::materials::ProgramSourceStore& BrMaterialProgramSources();
 	// The dispatch over every case this process has bound (or the last preprocess's set), which the displacing passes should
 	// build. Thread-safe; the first call reads the preprocess's set.
 	std::shared_ptr<const BrMaterialDisplacementDispatch> BrMaterialDisplacementDispatchTarget();
@@ -321,7 +319,7 @@ namespace br::render {
 		// Any thread. Live rows whose textures have not had their first footprint yet: a readback asked for after the row went
 		// live has not shown it, and two such readbacks have not passed without it (a row off screen). Readiness waits for them,
 		// since until then a streamed texture holds only its bootstrap mip (Materials_Cutover.md D12).
-		uint32_t AwaitingFootprintRows() const { return m_awaitingFootprintCount.load(std::memory_order_acquire); }
+		uint32_t AwaitingFootprintRows() const { return m_footprintFeedback.AwaitingRows(); }
 		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts), read back for coalescing.
 		void SetPixelCountBuffer(std::shared_ptr<DynamicStructuredBuffer<uint32_t>> counts) { m_pixelCounts = std::move(counts); }
 
@@ -361,42 +359,28 @@ namespace br::render {
 		void Upload();
 		// Gives each instance row the dynamic values of the material row that binds it (the runtime packs the records).
 		void GiveDynamicValues();
-		void RequestDemandReadback();
-		void RequestFootprintReadback();
+		// A module readback request (Materials/ProgramFeedback.h) copying `buffer` after the graph; empty without the service.
+		::materials::WordsReadback::Request ReadbackRequest(const std::shared_ptr<DynamicStructuredBuffer<uint32_t>>& buffer) const;
 		// The old-path counters (stage 14a): the last readback taken and logged when it changed, then the next asked for.
 		void TakeOldPathCounters();
 		// Folds m_oldPath into the peaks; the first non-terrain work is logged at once, not rate limited (stage 14b's gate).
 		void NoteOldPathPeak();
 		// D13: a displacing row's height textures asked for at once, at bind and when it goes live, rather than after a readback.
-		void ReportDisplacementTextures(uint32_t instanceRow, uint32_t programIndex);
+		void ReportDisplacementTextures(uint32_t instanceRow);
 		void RequestOldPathReadback();
 		// Rows noted with voxel geometry since the last commit: the programs bound to them want their voxel variant.
 		void TakeVoxelGeometryRows();
 		void WantVoxelVariant(uint32_t programIndex);
-		// The last footprints read back as textures' footprints for the sink, then a reset of the words.
-		void ReportFootprints();
-		// The instance's per-role feedback offsets (FeedbackOffsets), kept for ReportFootprints.
-		void SetInstanceFeedback(uint32_t instanceRow, uint32_t programIndex, const slab::mg::Program& program, const slab::mg::Instance& instance);
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
 		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
 		// Instance rows are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
 		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances.
 		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const std::vector<std::string>& streams,
 			const ::materials::ResolveProgramTexture& resolve);
-		uint32_t AddInstance(uint32_t programIndex, const slab::mg::Instance& instance, const ::materials::ResolveProgramTexture& resolve);
-		// Coalescing (stage 5d, above). A row's family data: its instance in the family's maximal layout and its textures by
-		// family role, resolved at bind.
-		struct RowFamily {
-			std::vector<uint8_t> block;
-			std::vector<slab::mg::RoleBinding> bindings;
-			std::vector<::materials::ProgramTextureBinding> textures;
-		};
-		// The smallest live superset of the program in its family, or UINT32_MAX. `live`: the child is live, so the parent's
-		// geometry variants must be live where the child's are.
-		uint32_t FindFamilyParent(uint32_t programIndex, bool live) const;
-		// The row's instance on `parent`, from its family data; nullopt when the layouts do not nest.
-		std::optional<slab::mg::Instance> MakeFamilyInstance(uint32_t parent, const RowFamily& family) const;
-		::materials::ResolveProgramTexture FamilyResolve(uint32_t parent, const RowFamily& family) const;
+		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
+		// variants are live where a child's are.
+		bool ProgramLive(uint32_t programIndex) const;
+		bool CoversVariants(uint32_t parent, uint32_t child) const;
 		// Moves a row's live binding to a new instance row of program `program` in its bin.
 		void MoveLiveRow(uint32_t materialRow, uint32_t instanceRow, uint32_t program);
 		void RequestPixelCountReadback();
@@ -413,12 +397,11 @@ namespace br::render {
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
 		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
 		std::unordered_map<uint32_t, uint32_t> m_rowProxies;     // material row -> its proxy instance row, while it is bound
-		std::unordered_map<uint32_t, RowFamily> m_rowFamilies;   // material row -> its family data (content rows of a family)
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
-		std::vector<uint32_t> m_binRecordWords;
+		std::vector<uint32_t> m_binRecordWords; // per bin (the bin buffers' capacity), from the runtime's BinRecordWords
 		bool m_dirty = false;
 
 		struct Row16 { uint32_t v[4]; };
@@ -439,27 +422,15 @@ namespace br::render {
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordPool;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordCursor;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_footprints;
-		uint32_t m_footprintWords = 0; // the buffer's words: MATERIALS_FOOTPRINT_BASES per instance row
-		std::vector<std::vector<float>> m_instanceFeedbackOffsets; // per instance row, per role
+		::materials::FootprintFeedback m_footprintFeedback; // the buffer's words, its readback, the rows awaiting a footprint
+		::materials::RecordPoolGrowth m_recordPoolGrowth;   // the cursor's readback and the pool's next size
 		FootprintSink m_footprintSink;
 		struct WordsReadback {
 			std::mutex mutex;
 			std::vector<uint32_t> words;
 			bool fresh = false;
 			std::atomic<bool> inFlight{ false };
-			uint64_t answeredSequence = 0; // the request the words answer (footprints only)
 		};
-		std::shared_ptr<WordsReadback> m_footprintReadback;
-		uint32_t m_commitsSinceFootprintReadback = 0;
-		uint64_t m_footprintRequestSequence = 0;
-		// Instance rows waiting for their first footprint (AwaitingFootprintRows): the first request that can show it, and the
-		// answers since that did not.
-		struct AwaitingFootprint {
-			uint64_t firstSequence = 0;
-			uint32_t misses = 0;
-		};
-		std::unordered_map<uint32_t, AwaitingFootprint> m_awaitingFootprint;
-		std::atomic<uint32_t> m_awaitingFootprintCount{ 0 };
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_pixelCounts;
 		std::shared_ptr<WordsReadback> m_pixelReadback;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_oldPathCounters;
@@ -489,12 +460,6 @@ namespace br::render {
 		uint64_t m_activeDisplacementDispatch = 0; // the dispatch the displacing passes ran at the last commit
 		uint32_t m_displacementLiveRows = 0;       // rows the last upload marked live
 		uint64_t m_loggedDisplacementDispatch = 0; // the dispatch the live-rows log last named
-
-		// The record words the last frame read back asked for, and whether a readback is in flight.
-		std::shared_ptr<std::atomic<uint64_t>> m_demand;
-		std::shared_ptr<std::atomic<bool>> m_readbackInFlight;
-		uint32_t m_commitsSinceReadback = 0;
-		bool m_reportedBadDemand = false; // an implausible demand was read back and logged (once)
 	};
 
 } // namespace br::render

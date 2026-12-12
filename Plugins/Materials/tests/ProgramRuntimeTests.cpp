@@ -1,14 +1,26 @@
 // The program runtime with no host (Materials_Overhaul_Plan.md §11.1, OP6b.2): programs registered by content key, instances
-// bound, released, reused after their grace, dynamic and per-instance values packed, programs retired.
+// bound, released, reused after their grace, dynamic and per-instance values packed, programs retired. OP6b.2c: program files and
+// their archive, the displacement dispatch, the proxy program, coalescing, footprint feedback, the record pool's growth and the
+// record words per bin.
 
 #include <cstdio>
+#include <cmath>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "Materials/MaterialDynamicRecord.h"
+#include "Materials/ProgramFeedback.h"
 #include "Materials/ProgramRuntime.h"
+#include "Materials/ProgramSourceStore.h"
+#include "Materials/ProxyProgram.h"
+#include "Materials/SurfaceContract.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialHlsl.h"
@@ -32,8 +44,8 @@ namespace {
 		return registry;
 	}
 
-	materials::ProgramSource Make(const MaterialGraph &graph, const std::string &material) {
-		CompileResult compiled = CompileMaterial(graph, Host());
+	materials::ProgramSource Make(const MaterialGraph &graph, const std::string &material, const CompileOptions &options = {}) {
+		CompileResult compiled = CompileMaterial(graph, Host(), options);
 		Require(compiled.Ok() && !HasErrors(compiled.diagnostics), material + " does not compile:\n" + FormatDiagnostics(compiled.diagnostics));
 		Require(compiled.program->fitted && !compiled.program->fits.empty(), material + " has no fit plans");
 		materials::ProgramSource source;
@@ -63,6 +75,57 @@ namespace {
 		arguments.baseColor = { 0.7, 0.2, 0.1 };
 		return Make(library::BuildOpenPBRSurface(arguments), "plain");
 	}
+
+	const CompileOptions &FamilyOptions() {
+		static const CompileOptions options = [] {
+			CompileOptions o;
+			o.families.push_back(library::OpenPBRSurfaceFamily());
+			return o;
+		}();
+		return options;
+	}
+
+	// A texture read as the family's canonical slot reads (MaterialLibrary.cpp: colour slots sRGB, roughness from green), so
+	// members differ only in which slots are bound.
+	library::TextureSlot Texture(const std::string &file, ColorSpace space = ColorSpace::SrgbRec709, uint8_t channel = 0) {
+		library::TextureSlot slot;
+		slot.file = file;
+		slot.colorSpace = space;
+		slot.channels = { channel, 1, 2, 3 };
+		return slot;
+	}
+
+	// Members of the OpenPBR family: a textured base colour (the child), and textured base colour and roughness (its parent).
+	materials::ProgramSource FamilyChild() {
+		library::OpenPBRSurfaceArguments arguments;
+		arguments.name = "runtime_family";
+		arguments.baseColorTexture = Texture("child_base.png");
+		return Make(library::BuildOpenPBRSurface(arguments), "child", FamilyOptions());
+	}
+	materials::ProgramSource FamilyParent() {
+		library::OpenPBRSurfaceArguments arguments;
+		arguments.name = "runtime_family";
+		arguments.baseColorTexture = Texture("parent_base.png");
+		arguments.roughnessTexture = Texture("parent_rough.png", ColorSpace::Data, 1);
+		return Make(library::BuildOpenPBRSurface(arguments), "parent", FamilyOptions());
+	}
+	// A displacing program: its height texture drives the displacement output.
+	materials::ProgramSource Displacing() {
+		library::OpenPBRSurfaceArguments arguments;
+		arguments.name = "runtime_displacing";
+		arguments.heightTexture = Texture("height.png");
+		arguments.displacement = true;
+		arguments.displacementMax = 0.25;
+		return Make(library::BuildOpenPBRSurface(arguments), "displacing");
+	}
+
+	// Every texture is streamed, its streaming id 100 + its role.
+	const materials::ResolveProgramTexture kStreamed = [](uint32_t role, const RoleBinding &) {
+		materials::ProgramTextureBinding t;
+		t.descriptorIndex = role;
+		t.streamingTextureID = 100u + role;
+		return t;
+	};
 
 	const materials::ResolveProgramTexture kResolve = [](uint32_t, const RoleBinding &) { return materials::ProgramTextureBinding{}; };
 
@@ -163,6 +226,199 @@ namespace {
 		Require(runtime.Program(a).instances == 1u && !runtime.Program(a).retired, "a row retained in its grace is kept");
 	}
 
+	struct TempDir {
+		std::filesystem::path path;
+		TempDir() {
+			path = std::filesystem::temp_directory_path() / ("ProgramRuntimeTests_" + std::to_string(std::hash<std::filesystem::path>{}(std::filesystem::current_path()) ^
+																						   static_cast<size_t>(std::time(nullptr))));
+			std::filesystem::remove_all(path);
+			std::filesystem::create_directories(path);
+		}
+		~TempDir() {
+			std::error_code ec;
+			std::filesystem::remove_all(path, ec);
+		}
+	};
+
+	std::string ReadText(const std::filesystem::path &file) {
+		std::ifstream in(file, std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	}
+
+	void TestSourcesAndDisplacement() {
+		TempDir temp;
+		std::vector<std::string> logs;
+		materials::ProgramSourceStore store(temp.path / "generated", temp.path / "archive", [&](materials::LogLevel, const std::string &m) { logs.push_back(m); });
+		materials::ProgramRuntime runtime;
+		const auto plain = Plain();
+		const auto first = runtime.Register(plain, store);
+		Require(first.program == 0u && first.added && first.error.empty(), "a program registers");
+		Require(runtime.Register(plain, store).program == 0u && !runtime.Register(plain, store).added, "registered again: the same entry");
+		const std::string fileName = plain.source.fileName;
+		Require(runtime.Program(0).includePath == std::string(materials::kProgramsShaderPrefix) + fileName, "the include path");
+		Require(ReadText(store.GeneratedDirectory() / fileName) == plain.source.source && ReadText(store.ArchiveDirectory() / fileName) == plain.source.source,
+				"the file and its archive copy");
+		Require(runtime.Program(0).displacementCase == 0u && materials::DisplacementCase(plain.source) == 0u, "a plain program is no displacement case");
+
+		// The displacement case joins the dispatch, whose file names the program's.
+		const auto displacing = Displacing();
+		const uint32_t caseId = materials::DisplacementCase(displacing.source);
+		Require(caseId != 0u, "a displacing program is a case");
+		const auto d = runtime.Register(displacing, store);
+		Require(d.program == 1u && runtime.Program(1).displacementCase == caseId, "the registered case");
+		const auto target = store.DisplacementTarget();
+		Require(target && target->cases == std::vector<uint32_t>{ caseId }, "the dispatch over the case");
+		const std::string dispatchFile = target->includePath.substr(target->includePath.find_last_of('/') + 1u);
+		const std::string dispatch = ReadText(store.GeneratedDirectory() / dispatchFile);
+		Require(dispatch.find(displacing.source.includePath) != std::string::npos && dispatch.find(displacing.source.ns + "::EvaluateDisplacement") != std::string::npos,
+				"the dispatch includes and calls the program");
+		Require(store.DisplacementDispatchById(target->id) == target && !store.DisplacementDispatchById(target->id + 1u), "dispatches by id");
+
+		// A displacing instance reads its height at the finest footprint at once (D13).
+		const uint32_t row = runtime.AddInstance(1u, displacing.instance, displacing.source.streams, kStreamed);
+		runtime.Retain(row);
+		const auto heights = runtime.DisplacementTextures(row);
+		Require(!heights.empty() && heights.front().second == materials::kFinestFootprint && heights.front().first >= 100u, "the height's textures at the finest footprint");
+
+		// The offline compile's set seeds a new process's store: its first target already holds the case.
+		std::string error;
+		const std::vector<GeneratedProgram> sources{ plain.source, displacing.source };
+		const auto written = store.WriteDisplacementSet(sources, error);
+		Require(written && error.empty() && written->cases == target->cases && written->id == target->id, "the offline set");
+		materials::ProgramSourceStore next(temp.path / "generated2", temp.path / "archive");
+		const auto seeded = next.DisplacementTarget();
+		Require(seeded && seeded->id == target->id && std::filesystem::exists(next.GeneratedDirectory() / dispatchFile), "a new store starts from the set");
+		// RestoreArchived copies the archive's programs into another generated folder.
+		Require(next.RestoreArchived() >= 1u && ReadText(next.GeneratedDirectory() / fileName) == plain.source.source, "archived files restored");
+	}
+
+	void TestProxy() {
+		const materials::ProxyProgram proxy(Host(), FamilyOptions());
+		Require(proxy.Ok(), "the proxy compiles: " + proxy.Error());
+		Require(proxy.Unslotted().empty(), "every proxy argument has a slot");
+		Require(proxy.Source().material == "br.proxy" && proxy.Source().source.ok, "the proxy's source");
+		library::OpenPBRSurfaceArguments material;
+		material.baseColor = { 0.5, 0.25, 1.0 };
+		material.baseColorTexture = Texture("base.png");
+		material.metalness = 0.6;
+		const auto instance = proxy.MakeInstance(material);
+		Require(instance && instance->familyBlock.empty() && instance->block.size() == proxy.Source().instance.block.size(), "a proxy instance");
+		bool base = false, metal = false;
+		for (const Value &v : instance->values) {
+			base |= v.Components() >= 3u && std::abs(v.f[0] - 0.1) < 1e-9 && std::abs(v.f[1] - 0.05) < 1e-9 && std::abs(v.f[2] - 0.2) < 1e-9;
+			metal |= std::abs(v.f[0] - 0.6) < 1e-9;
+		}
+		Require(base && metal, "a textured base colour at 0.2 of its factor; an untextured metalness as given");
+	}
+
+	void TestCoalescing() {
+		materials::ProgramRuntime runtime;
+		const uint32_t child = runtime.Add(FamilyChild());
+		const uint32_t parent = runtime.Add(FamilyParent());
+		Require(runtime.Program(child).InFamily() && runtime.Program(parent).InFamily(), "family members");
+		const auto &childSource = runtime.Program(child).source;
+		Require(!childSource.instance.familyBlock.empty(), "the child's instance has a family block");
+		const uint32_t childRow = runtime.AddInstance(child, childSource.instance, childSource.source.streams, kStreamed);
+		runtime.Retain(childRow);
+		Require(runtime.HasFamilyData(childRow), "the child's instance keeps its family data");
+		const auto all = [](uint32_t) { return true; };
+		const auto &cf = runtime.Program(child).source.program->family;
+		const auto &pf = runtime.Program(parent).source.program->family;
+		Require(runtime.FindFamilyParent(child, all) == parent && runtime.FindFamilyParent(parent, all) == materials::kNoProgram,
+				std::format("the parent is a superset (child family {:x} mask {:x}, parent family {:x} mask {:x}; found {} and {})", cf.id, cf.presentMask, pf.id,
+							pf.presentMask, runtime.FindFamilyParent(child, all), runtime.FindFamilyParent(parent, all)));
+		Require(runtime.FindFamilyParent(child, [&](uint32_t p) { return p != parent; }) == materials::kNoProgram, "a parent must be live");
+		Require(runtime.FindFamilyParent(child, all, [](uint32_t, uint32_t) { return false; }) == materials::kNoProgram, "nor one that cannot run the child");
+		runtime.MarkProxy(parent);
+		Require(runtime.FindFamilyParent(child, all) == materials::kNoProgram, "the proxy parents nothing");
+		materials::ProgramRuntime fresh;
+		const uint32_t c = fresh.Add(FamilyChild());
+		const uint32_t p = fresh.Add(FamilyParent());
+		const uint32_t cRow = fresh.AddInstance(c, fresh.Program(c).source.instance, fresh.Program(c).source.source.streams, kStreamed);
+		fresh.Retain(cRow);
+		const materials::ProgramRuntime::CoalesceConfig config{ .pixels = 100u };
+		std::vector<uint32_t> pixels{ 50u, 5000u };
+		Require(fresh.Coalesce(pixels, config, all, {}).empty(), "one readback under the threshold is not enough");
+		const auto made = fresh.Coalesce(pixels, config, all, {});
+		Require(made.size() == 1u && made[0].program == c && made[0].parent == p && made[0].pixels == 50u && fresh.Program(c).coalescedInto == p,
+				"two readbacks under it coalesce the child");
+		Require(fresh.Stats().coalescedPrograms == 1u, "the stats count it");
+		// The parent's instance from the child's family data: the parent's block is the family block's first bytes; the child's
+		// textures by family role.
+		const auto parentRow = fresh.AddFamilyInstance(p, cRow);
+		Require(parentRow && fresh.ProgramOf(*parentRow) == p, "an instance of the parent");
+		const auto &rows = fresh.Instances().Rows();
+		const auto &constants = fresh.Instances().Constants();
+		const auto &familyBlock = fresh.Program(c).source.instance.familyBlock;
+		const size_t parentBytes = fresh.Program(p).source.program->Constants().size;
+		Require(parentBytes <= familyBlock.size() && std::memcmp(constants.data() + rows[*parentRow].constantOffset, familyBlock.data(), parentBytes) == 0,
+				"the parent's block from the family block");
+		Require(!fresh.AddFamilyInstance(p, *parentRow), "a parent's instance has no family data");
+	}
+
+	void TestFeedbackAndPool() {
+		materials::ProgramRuntime runtime({ .instanceGraceCommits = 0u });
+		const uint32_t child = runtime.Add(FamilyChild());
+		const auto &source = runtime.Program(child).source;
+		const uint32_t row = runtime.AddInstance(child, source.instance, source.source.streams, kStreamed);
+		runtime.Retain(row);
+		Require(runtime.ReadsStreamedTextures(row) && runtime.FeedbackOffsets(row) != nullptr, "a streamed instance with its offsets");
+
+		// A host readback that answers at once with the words `next` holds.
+		std::vector<uint32_t> next;
+		uint32_t asked = 0;
+		const materials::WordsReadback::Request request = [&](materials::WordsReadback::Answer answer) {
+			++asked;
+			answer(next);
+			return true;
+		};
+		materials::FootprintFeedback feedback;
+		Require(!feedback.Grow(runtime) && feedback.Words() == materials::FootprintFeedback::kInitialRows * materials::FootprintFeedback::kBases, "the initial words");
+		feedback.NoteLive(row, runtime);
+		Require(feedback.AwaitingRows() == 1u, "a live streamed instance awaits its first footprint");
+		next.assign(feedback.Words(), kFootprintNone);
+		const auto &plan = runtime.Program(child).feedback;
+		Require(!plan.bases.empty(), "the child reports through a base");
+		const uint32_t encoded = static_cast<uint32_t>((-6.0f + kFootprintOffset) * kFootprintScale); // log2 footprint -6
+		next[size_t{ row } * materials::FootprintFeedback::kBases] = encoded;
+		for (int commit = 0; commit < 7; ++commit) feedback.Tick(request);
+		std::vector<materials::TextureFootprint> reports;
+		uint32_t awaitingAtSink = 0;
+		const materials::FootprintFeedback::Sink sink = [&](std::span<const materials::TextureFootprint> r) {
+			reports.assign(r.begin(), r.end());
+			awaitingAtSink = feedback.AwaitingRows();
+		};
+		Require(asked == 0u && !feedback.Take(runtime, sink), "no readback before 8 commits");
+		// A request the host cannot make keeps the cadence: the next commit asks.
+		feedback.Tick([](materials::WordsReadback::Answer) { return false; });
+		Require(asked == 0u && !feedback.Take(runtime, sink), "a refused request");
+		feedback.Tick(request);
+		Require(asked == 1u, "asked at the next commit");
+		Require(feedback.Take(runtime, sink) && !reports.empty(), "the footprints");
+		// The base's footprint plus the role's offset (0 for a texture read at the plain UV).
+		for (const auto &[texture, value] : reports) Require(texture >= 100u && std::abs(value + 6.0f) < 1e-3f, "a texture's footprint");
+		Require(awaitingAtSink == 1u && feedback.AwaitingRows() == 0u, "the row awaits until the sink has its footprint");
+		Require(!feedback.Take(runtime, sink), "an answer is taken once");
+
+		// The record pool grows to RecordPoolWordsFor the demand read back; an implausible demand is refused, once reported.
+		materials::RecordPoolGrowth pool;
+		next = { 100000u, 0u, 0u, 0u };
+		for (int commit = 0; commit < 8; ++commit) pool.Tick(request);
+		const auto step = pool.Commit(materials::surface::kRecordPoolInitialWords);
+		Require(step.demand == 100000u && step.growTo == materials::surface::RecordPoolWordsFor(100000u), "the pool grows to the demand");
+		Require(pool.Commit(step.growTo).growTo == 0u, "a pool that holds the demand stays");
+		next = { 0xE0000000u };
+		for (int commit = 0; commit < 8; ++commit) pool.Tick(request);
+		const auto bad = pool.Commit(step.growTo);
+		Require(bad.growTo == 0u && bad.implausible && !pool.Commit(step.growTo).implausible, "an implausible demand is refused and reported once");
+
+		// Record words per bin, from the host's bins.
+		std::vector<uint32_t> words(8u, 7u);
+		const materials::ProgramRuntime::BinProgram bins[] = { { 3u, child }, { 9u, child } };
+		runtime.BinRecordWords(bins, words);
+		Require(words[3] == runtime.Program(child).recordWords && words[0] == 0u && words[7] == 0u, "bin record words");
+	}
+
 } // namespace
 
 int main() {
@@ -170,6 +426,10 @@ int main() {
 		TestProgramsAndInstances();
 		TestValues();
 		TestGraceAndRetirement();
+		TestSourcesAndDisplacement();
+		TestProxy();
+		TestCoalescing();
+		TestFeedbackAndPool();
 	} catch (const std::exception &e) {
 		std::fprintf(stderr, "FAIL: %s\n", e.what());
 		return 1;

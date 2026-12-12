@@ -11,7 +11,10 @@
 // disc inside the environment map), SLAB_BASELINE_MODES (comma list, default all of deferred_noshadow, deferred_vsm,
 // stochastic, pathtraced), SLAB_BASELINE_PT_SPP (default 256), SLAB_BASELINE_REFLECTIONS=1 (ray-traced reflections in the raster
 // modes), SLAB_BASELINE_EXACT=1 (raster captures in renderer.deterministic at a named frame, so launches of one build give equal
-// images: the bit-identity gates), and SLAB_BR_REVISION / SLAB_SARP_REVISION, copied into
+// images: the bit-identity gates), SLAB_BASELINE_EXACT_ALIGN (default 64: the named frame is the next multiple of it at least 30
+// frames on; the AVBOIT fit and temporal effects depend on how many frames ran, so launches compared against each other should
+// capture at equal frames: 1024 puts launches whose load times differ by a few hundred frames on the same frame, which each
+// capture's sidecar records), and SLAB_BR_REVISION / SLAB_SARP_REVISION, copied into
 // every capture's sidecar. Per mode and repeat N the directory gets <lighting>/<mode>/<N>/{raw_sarp.surface.*.bin, hdr.bin}
 // (pathtraced: accumulation.dds) and a .capture.json sidecar. The furnace and black environments are copied from
 // make_fixtures.py's output into the renderer's textures/environment folder.
@@ -80,6 +83,7 @@ public sealed class MaterialBaselines : Scenario
         int spp = int.TryParse(Environment.GetEnvironmentVariable("SLAB_BASELINE_PT_SPP"), out var n) ? n : 256;
         bool profile = Environment.GetEnvironmentVariable("SLAB_BASELINE_PROFILE") == "1";
         bool exact = Environment.GetEnvironmentVariable("SLAB_BASELINE_EXACT") == "1";
+        ulong exactAlign = ulong.TryParse(Environment.GetEnvironmentVariable("SLAB_BASELINE_EXACT_ALIGN"), out var align) && align > 0 ? align : 64;
         // The profiler's readiness counts the overlapped scene update as pending work, and with overlap on it is in flight
         // whenever readiness is sampled; scene updates are CPU work, so the GPU timings do not change without it.
         if (profile) ctx.Settings.Set("enableSceneRenderOverlap", false);
@@ -252,10 +256,11 @@ public sealed class MaterialBaselines : Scenario
                     string path = Path.GetFullPath(Path.Combine(directory, "{target}.bin"));
                     if (exact) {
                         // Time held, jitter off, streaming frozen (docs/determinism.md), and a frame named ahead of the request. The
-                        // frame is a multiple of 64: per-frame noise indices (frame mod 16..64) still differ between frames, and
-                        // launches that capture at different phases differ in sharp highlights.
+                        // frame is a multiple of 64 (or SLAB_BASELINE_EXACT_ALIGN): per-frame noise indices (frame mod 16..64) still
+                        // differ between frames, and launches that capture at different phases differ in sharp highlights.
                         var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
-                        ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
+                        ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + exactAlign - 1) / exactAlign * exactAlign;
+                        ctx.Log($"{mode.Name} {repeat}: capturing at frame {atFrame}");
                         await ctx.Commands.RunJob("capture.hdr", new { path, targets, meta, at_frame = atFrame, timeout_seconds = 20.0 });
                     } else {
                         await ctx.Commands.RunJob("capture.hdr", new { path, targets, meta });
