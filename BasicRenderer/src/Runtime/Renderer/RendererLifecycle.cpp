@@ -18,6 +18,7 @@
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 #include <spdlog/spdlog.h>
 #include <rhi_debug.h>
+#include <rhi_interop.h>
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "Runtime/Resources/ResourceManager.h"
@@ -1034,6 +1035,9 @@ void Renderer::WaitForFrame(uint8_t currentFrameIndex) {
                             static_cast<uint32_t>(queues.GetKind(index)), static_cast<uint32_t>(static_cast<uint8_t>(queues.GetBackendInstance(index))),
                             next ? next - 1 : 0, queues.GetFence(index).GetCompletedValue());
                     }
+                    // What each queue waits on: every timeline's recent signals and waits, and each queue's last submissions
+                    // (those need BASICRHI_DX12_SUBMIT_LOG=1).
+                    rhi::dx12::DumpTimelineHistories(device);
                 }
             }
         }
