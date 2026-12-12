@@ -392,3 +392,35 @@ Their `DynamicStructuredBuffer`s and frame-boundary resizes are gone. Departures
   too.
 - **Left for 3c or OP7:** the old-path counters (`Materials::Programs::OldPathCounters`, fixed size) and the startup
   fallbacks are still `DynamicStructuredBuffer`s.
+
+**OP6b.3c, the host row table, the record pool and cursor.** The module owns the program storage group
+(`Materials::Programs`): the runtime's rows, constant blocks, spans, dynamic offsets, dynamic and per-instance records, and
+the bin record words, exported as Published under their `Materials::Programs::*` names (`materials::ProgramBuffer`,
+`Module::ProgramResolver`). The record pool (`gpuWritten`), its cursor and the footprint words (`gpuModified`) are module
+families too, each posted on its own; the pool and cursor are exported as `Materials::Surface::RecordPool` and
+`RecordCursor`, which BasicRenderer binds to its existing host names. The module shaders read the surface planes and the
+cursor by export name (`ResourceDescriptorIndex(Materials::Surface::<plane>)`); `MaterialsHostSurfaceTarget`,
+`MaterialsHostSurfaceRecordCursor` and the `MATERIAL_SURFACE_TARGET_*` indices are gone. BasicRenderer registers no
+`Materials::` name, and no materials buffer is a `DynamicStructuredBuffer`. Departures:
+
+- **The row records join the module's program group, not the material state.** The plan put the merged table beside
+  `PublishedMaterialState`. Its rows name instance rows of the program storage, so they must change in the same post as
+  the storage; the material state publishes on its own debounce and acknowledgement schedule, and instance rows are reused
+  8 commits after release. So `BrMaterialProgramTable` registers its families into the module's group
+  (`Module::RegisterProgramHostFamily`) and the module posts them with its own (`PostProgramStorage`, the host's intents
+  beside the storage). The program runtime and its upload stay in the host's table.
+- **One row record per material row, bucket flags apart.** `Builtin::MaterialPrograms::RowRecords` (40 bytes:
+  binding, proxy row, ray-hit bin, displacement, forward buckets; `materialRowRecord.hlsli`, `BrLoadMaterialRowRecord`)
+  replaces the binding table and the four per-row tables. `Builtin::MaterialPrograms::BucketFlags` stays its own family,
+  since it is indexed by forward bucket, not by row.
+- **Surfaces resolve through the graph's slot aliases, and the hit classification renames.** Passes declare the host
+  name (`sarp.surface.*`), and the binding makes the module's export name a slot alias of it in every graph. The module's
+  shaders name the primary's exports for any classification, so `materials::evaluation::Pass` makes each surface plane it
+  declares under another classification's host name (`br.reflection-hits/*`) answer to the primary's export name too
+  (`NameUse`). Cutover §7 W11.
+- **The program table is created when the module is set** (`MaterialManager::SetMaterialsModule`), since its families
+  join the module's group. Nothing reads it earlier: no material state is published before the module is set (3b).
+- **Old-path counters are a host family.** `Builtin::MaterialPrograms::OldPathCounters` is a `gpuModified` family of
+  BasicRenderer's (8 words), reset in place after each readback (`RequestReadbackAndFillAfterGraph`), until OP7 deletes it.
+- **The startup fallbacks are one-element indexed buffers** (`CreateIndexedStructuredBuffer`), not
+  `DynamicStructuredBuffer`s. Their contents are unspecified, as before; nothing reads them once a state is published.

@@ -254,8 +254,8 @@ namespace br::render {
 	}
 
 	void PathTracePrograms::Declare(org::PassBuilder& builder) {
-		builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
-			program_res::Dynamic, program_res::InstanceRecords, program_res::ProxyRows);
+		builder.ShaderResource(program_res::RowRecords, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
+			program_res::Dynamic, program_res::InstanceRecords);
 		builder.UnorderedAccess(program_res::Footprints);
 		builder.UnorderedAccess(program_res::OldPathCounters); // the fixed hits' count (stage 14a)
 	}

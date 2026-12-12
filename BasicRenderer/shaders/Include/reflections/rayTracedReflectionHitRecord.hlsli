@@ -1,6 +1,8 @@
 #ifndef RAY_TRACED_REFLECTION_HIT_RECORD_HLSLI
 #define RAY_TRACED_REFLECTION_HIT_RECORD_HLSLI
 
+#include "include/materials/materialRowRecord.hlsli"
+
 // A reflection ray's hit, one per pixel: rayTracedReflections.hlsl writes it, the hit classification
 // (MaterialsHost/materials_classify.hlsli under MATERIALS_HOST_RAY_HITS), the programs' ray hit variants
 // (materials_program_pixel.hlsli under PSO_CLOD_RAY_HIT) and the hit shades read it. 80 bytes (RayTracedReflectionsPass.h).
@@ -23,15 +25,11 @@ struct CLodRtReflectionHit
     float pad;
 };
 
-// The bin a hit lists under in the hit classification (Materials::Programs::RayHitBins: its row is live on a program whose ray
+// The bin a hit lists under in the hit classification (the row record's rayHitBin: its row is live on a program whose ray
 // hit variant is built); ~0: the fixed hit shade lights it.
 uint CLodRtReflectionHitBin(CLodRtReflectionHit hit)
 {
-    StructuredBuffer<uint> bins = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::RayHitBins)];
-    uint rows;
-    uint stride;
-    bins.GetDimensions(rows, stride);
-    return hit.materialRow < rows ? bins[hit.materialRow] : 0xFFFFFFFFu;
+    return hit.materialRow < BrMaterialRowRecordCount() ? BrLoadMaterialRowRecord(hit.materialRow).rayHitBin : 0xFFFFFFFFu;
 }
 
 #endif // RAY_TRACED_REFLECTION_HIT_RECORD_HLSLI

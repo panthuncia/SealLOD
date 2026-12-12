@@ -22,8 +22,9 @@ Since stage 14f the only other bins are fixed: none (0), terrain (1), terrain Re
 - **Terrain.** Program keys are never terrain keys (`IsMaterialTerrainBinKey`, bit 59). The terrain region
   evaluation consumes them like other keys. Before this fix, program bins were skipped whenever terrain region evaluation
   was on.
-- **Classification.** A pixel reaches a program bin only through a binding. `Materials::Programs::Bindings` holds one
-  `(instance row + 1, bin, Reyes bin, voxel bin)` per material table row (0 = not bound; ~0 = no bin for that
+- **Classification.** A pixel reaches a program bin only through a binding: each material table row's record
+  (`Builtin::MaterialPrograms::RowRecords`, `BrLoadMaterialRowRecord`) holds
+  `(instance row + 1, bin, Reyes bin, voxel bin)` (0 = not bound; ~0 = no bin for that
   geometry yet). `materials_classify.hlsli` reads it for rows below `UintRootConstant18`, the bound row count. Unbound rows
   classify as before.
 - **Host geometry variants (OP5 stage 3f).** Geometry representations (triangles, Reyes patches, voxels) belong to
@@ -36,7 +37,7 @@ Since stage 14f the only other bins are fixed: none (0), terrain (1), terrain Re
   a program bound to a material row whose CLod geometry has voxels; the preprocess compiles the voxel variant of every
   two-sided program; since stage 14b the voxel rows of scene mesh instances are noted too. A Reyes or voxel pixel of a
   bound material whose program has no such bin yet lists under the proxy's variant bin, which reads the row's proxy
-  instance (`MATERIALS_PROGRAM_PROXY`, `Materials::Programs::ProxyRows`).
+  instance (`MATERIALS_PROGRAM_PROXY`, the row record's `proxyRow`).
   Once built and published, every binding into the program names it.
   The voxel's material is the side band's palette entry, as `ClodFetchVoxel` resolves it.
 - **Evaluation.** `materialProgramEvaluation.hlsli` (module) evaluates the program and runs the kernel's fit, compose and
@@ -59,9 +60,11 @@ Since stage 14f the only other bins are fixed: none (0), terrain (1), terrain Re
 
 ### The program table and its host file
 
-`BrMaterialProgramTable` owns the bindings, the instance rows, the constant pool and the binding spans
-(`Materials::Programs::Rows`, `Constants`, `Spans`). It also owns the bins' record words (`BinRecordWords`) and record
-bases (`RecordBases`), the record pool and its cursor.
+`BrMaterialProgramTable` drives the program runtime (the instance rows, the constant pool and the binding spans) and owns
+the per material row records (`Builtin::MaterialPrograms::RowRecords`: binding, proxy row, ray-hit bin, displacement,
+forward buckets) and the bucket flags. Since OP6b.3 the module publishes the storage (`Materials::Programs::Rows`,
+`Constants`, `Spans`, the bins' record words `BinRecordWords`, and the rest of `materials::ProgramBuffer`) with the table's
+families in one group, and makes the record pool and its cursor (`Materials::Surface::RecordPool`, `RecordCursor`).
 
 Generated files go to `<shader source root>/generated/MaterialsPrograms/`. `BrModuleShaderRoots.cpp` registers that folder
 as the `MaterialsPrograms/` include prefix at startup, empty or not, so the prefix table is fixed.
@@ -75,7 +78,7 @@ glint lattice at its `glintUv`, with `glintGrad` as the footprint. The host flip
 `br_openpbr_surface` feeds `glint_texcoord` the base colour's UV set under the UV transform, or object triplanar's
 dominant-axis projection, as the fixed path does. Without the flag the lattice lies in UV set 0.
 
-Forward (OP5 stage 6): the table also owns `ForwardBuckets` (per row, raster bucket + 1, or 0) and `BucketFlags` (the
+Forward (OP5 stage 6): the table also owns the row records' forward buckets (per row, raster bucket + 1, or 0) and `BucketFlags` (the
 published bucket flags). Each blended program gets its own raster bucket, with its slot in raster flag bits 22-31.
 Its AVBOIT pipelines compile the program with `BR_MATERIALS_FORWARD_PROGRAM` (`clodHostProgramSurface.hlsli`). A row
 goes forward once its bucket is published and its three AVBOIT pipelines are ready. See
@@ -83,7 +86,7 @@ goes forward once its bucket is published and its three AVBOIT pipelines are rea
 
 Ray-traced reflections (OP5 stage 7): every program, the proxy too, also compiles a ray hit variant
 (`PSO_CLOD_RAY_HIT`). It reads the hit record instead of the visibility buffer and uses the same bin. The table owns
-`RayHitBins` (per material row, the program's bin, or ~0). A row's entry is set once its program's ray hit variant is
+the row records' ray-hit bin (per material row, the program's bin, or ~0). A row's entry is set once its program's ray hit variant is
 ready. Reflection hits classify against it into their own bins, and the hit chain appends its records after the
 primary chain's in the same pool. See [Materials_Cutover.md](Materials_Cutover.md) stage 7. Since stage 14c the shade pass
 has no fixed material shade: terrain hits get the terrain shade (its tree lit as a `FormSurface`), program hits the program
@@ -124,7 +127,7 @@ gradients) and its outputs. Where a representation cannot supply an input, the h
 interface (`MaterialsHostInput` reports the input missing, or the host fills it). No representation-specific capability
 was needed:
 - A Reyes patch is displaced where CLod's dicing put it. Since stage 4c2 the dicing calls the program's displacement
-  (`EvaluateDisplacement`) for a row whose entry in `Materials::Programs::Displacement` (case, instance row) is set; since
+  (`EvaluateDisplacement`) for a row whose row record's `displacement` (case, instance row) is set; since
   stage 14b any other content row is not displaced (the fixed material row displaces terrain only). The fetch reads the
   same entry and displaces the same way (`MaterialsProgramDisplacePatch`; terrain through
   `include/materials/clodReyesDisplace.hlsli`), so the two never disagree. The dicer reaches programs through a generated dispatch, `MaterialsPrograms/d_<content hash>.hlsli`, a switch

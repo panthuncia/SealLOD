@@ -125,7 +125,7 @@ public:
             }
             builder.NameUse(org::ResourceIdentifier{ plane }, builder.ShaderResource(std::string_view{ host }));
         }
-        builder.ShaderResource(br::render::program_res::RayHitBins);
+        builder.ShaderResource(br::render::program_res::RowRecords);
         builder.UnorderedAccess(br::render::program_res::OldPathCounters); // the terrain shade's count (stage 14a)
         // The terrain shade's defines: the terrain resolve.
         const std::vector<br::PipelineShaderDefine> terrainDefines = {

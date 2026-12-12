@@ -126,21 +126,18 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     PassBindings bindings;
     bindings.stage = m_stage;
     bindings.appendRecords = m_options.appendRecords;
-    // A module name, or the host's stand-in for it named under the module's name (Options::resourceName).
+    // A module name, or the host's stand-in for it named under the module's name (Options::resourceName). A surface target is
+    // also named under the primary classification's export name, which the module's shaders read (surfaceTargets.hlsli); a host
+    // that binds the primary's export to the declared name gets that name as an alias anyway, another classification's does not.
     const auto use = [&](std::string_view name, bool write) {
-        if (!m_options.resourceName) {
-            if (write) builder.UnorderedAccess(name);
-            else builder.ShaderResource(name);
-            return;
-        }
-        const std::string host = m_options.resourceName(name);
-        if (host == name) {
-            if (write) builder.UnorderedAccess(name);
-            else builder.ShaderResource(name);
-            return;
-        }
+        const std::string host = m_options.resourceName ? m_options.resourceName(name) : std::string(name);
         const auto declared = write ? builder.UnorderedAccess(std::string_view{ host }) : builder.ShaderResource(std::string_view{ host });
-        builder.NameUse(org::ResourceIdentifier{ name }, declared);
+        if (host != name) builder.NameUse(org::ResourceIdentifier{ name }, declared);
+        for (const surface::Target& target : surface::Targets()) {
+            if (target.name != name) continue;
+            builder.NameUse(org::ResourceIdentifier{ surface::ExportName({}, true, target) }, declared);
+            break;
+        }
     };
     const auto read = [&](std::initializer_list<std::string_view> names) { for (const auto name : names) use(name, false); };
     const auto write = [&](std::initializer_list<std::string_view> names) { for (const auto name : names) use(name, true); };

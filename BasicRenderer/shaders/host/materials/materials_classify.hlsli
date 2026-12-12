@@ -19,7 +19,7 @@
 #include "CLodHost/clod_material.hlsli"
 #include "MaterialsHost/materials_program_binding.hlsli"
 
-// The program binding of a material table row (Materials::Programs::Bindings): instance row + 1 (0: not bound), the program's
+// The program binding of a material table row (its row record's binding, materialRowRecord.hlsli): instance row + 1 (0: not bound), the program's
 // bin, its Reyes bin and its voxel bin (~0: none yet).
 bool MaterialsHostProgramBinding(uint materialSlot, out uint4 binding)
 {
@@ -100,7 +100,7 @@ uint MaterialsHostClusterBin(uint clusterIndex)
 
 // The hit classification (stage 7; docs/material/Materials_Cutover.md): with MATERIALS_HOST_RAY_HITS a sample is a reflection
 // ray's hit at a pixel (RayTracedReflectionsPass.h's hit buffer, MATERIALS_HOST_RAY_HITS_BUFFER), listed under its program's bin while its
-// material row is live on a program whose ray hit variant is built (Materials::Programs::RayHitBins). Other hits are the fixed
+// material row is live on a program whose ray hit variant is built (its row record's rayHitBin). Other hits are the fixed
 // hit shade's.
 #if defined(MATERIALS_HOST_RAY_HITS)
 #include "include/reflections/rayTracedReflectionHitRecord.hlsli"

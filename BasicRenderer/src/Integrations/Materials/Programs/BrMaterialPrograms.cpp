@@ -136,13 +136,6 @@ namespace br::render {
 			if (!elements.empty()) std::memcpy(intent.image.data(), elements.data(), intent.image.size());
 			return intent;
 		}
-
-		template <class T>
-		std::shared_ptr<DynamicStructuredBuffer<T>> MakeTable(uint32_t capacity, const char* name, bool uav = false) {
-			auto buffer = DynamicStructuredBuffer<T>::CreateShared(capacity, name, uav);
-			org::memory::SetResourceUsageHint(*buffer, "Material programs");
-			return buffer;
-		}
 	} // namespace
 
 	// The host's side of a runtime program (its index in the runtime): bins, pipelines and consumers.
@@ -432,73 +425,44 @@ namespace br::render {
 		return g_pathTracePrograms;
 	}
 
-	BrMaterialProgramTable::BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication)
-		: m_runtime(::materials::ProgramRuntime::Config{ RetireIdleCommits(), kInstanceGraceCommits }), m_publication(std::move(publication)) {
+	BrMaterialProgramTable::BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication,
+		std::shared_ptr<::materials::Module> module)
+		: m_runtime(::materials::ProgramRuntime::Config{ RetireIdleCommits(), kInstanceGraceCommits }), m_publication(std::move(publication)),
+		  m_module(std::move(module)) {
 		if (!m_publication) throw std::runtime_error("the material program table needs the renderer's module publication service");
-		// The published group (BrMaterialPrograms.h), at the capacities the tables started with before.
+		if (!m_module) throw std::runtime_error("the material program table needs the materials module");
+		// The table's families in the module's program storage group (BrMaterialPrograms.h), at the capacities the tables started
+		// with before.
 		{
-			struct FamilySpec { StorageFamily family; std::string_view name; uint32_t stride; uint64_t capacity; };
+			struct FamilySpec { HostFamily family; std::string_view name; uint32_t stride; uint64_t capacity; };
 			const FamilySpec specs[] = {
-				{ kBindings, program_res::Bindings, sizeof(BindingEntry), 1024u },
-				{ kRows, program_res::Rows, sizeof(::materials::MaterialInstanceRow), 64u },
-				{ kConstants, program_res::Constants, sizeof(Row16), 1024u },
-				{ kSpans, program_res::Spans, sizeof(::materials::MaterialBindingSpanEntry), 256u },
-				{ kDynamicOffsets, program_res::DynamicOffsets, sizeof(uint32_t), 64u },
-				{ kDynamic, program_res::Dynamic, sizeof(Row16), 16u },
-				{ kInstanceRecords, program_res::InstanceRecords, sizeof(Row16), 16u },
-				{ kDisplacement, program_res::Displacement, sizeof(DisplacementEntry), 1024u },
-				{ kForwardBuckets, program_res::ForwardBuckets, sizeof(ForwardBucketEntry), 1024u },
-				{ kRayHitBins, program_res::RayHitBins, sizeof(uint32_t), 1024u },
-				{ kProxyRows, program_res::ProxyRows, sizeof(uint32_t), 1024u },
-				{ kBinRecordWords, ::materials::evaluation::res::BinRecordWords, sizeof(uint32_t), 256u },
+				{ kRowRecords, program_res::RowRecords, sizeof(RowRecord), 1024u },
 				{ kBucketFlags, program_res::BucketFlags, sizeof(uint32_t), 64u },
 			};
-			m_storageGroup = m_publication->CreateGroup("Materials::Programs");
 			const uint64_t forced = BrMaterialTableMinCapacity();
 			for (const FamilySpec& spec : specs) {
 				org::modules::BufferFamilyDesc desc;
 				desc.name = std::string(spec.name);
 				desc.elementStride = spec.stride;
 				desc.growth = org::services::GrowthPolicy::Doubling(forced != 0u ? forced : spec.capacity);
-				m_storageFamilies[spec.family] = m_publication->RegisterFamily(std::move(desc), m_storageGroup);
-				m_storageResolvers[spec.family] = m_publication->Resolver(m_storageFamilies[spec.family]);
+				m_hostFamilies[spec.family] = m_module->RegisterProgramHostFamily(std::move(desc));
+				m_hostResolvers[spec.family] = m_publication->Resolver(m_hostFamilies[spec.family]);
 			}
-			g_bindingsFamily.store(m_storageFamilies[kBindings], std::memory_order_release);
+			g_bindingsFamily.store(m_hostFamilies[kRowRecords], std::memory_order_release);
 			if (forced != 0u) spdlog::info("Material programs: published tables start at {} elements (BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY)", forced);
-			// The families the GPU writes (OP6b.2c2): each posted on its own, when it grows (footprint resets are in place, after
-			// their readback's copy). The record pool is rewritten every frame; the cursor and footprints keep what the
-			// GPU writes, from the contents the version starts with.
-			struct FeedbackSpec { FeedbackFamily family; std::string_view name; uint64_t capacity; bool gpuWritten; };
-			const FeedbackSpec feedback[] = {
-				{ kRecordPool, ::materials::surface::RecordPool, ::materials::surface::kRecordPoolInitialWords, true },
-				{ kRecordCursor, ::materials::surface::RecordCursor, ::materials::surface::kRecordCursorWords, false },
-				{ kFootprints, program_res::Footprints, m_footprintFeedback.Words(), false },
-			};
-			for (const FeedbackSpec& spec : feedback) {
-				org::modules::BufferFamilyDesc desc;
-				desc.name = std::string(spec.name);
-				desc.elementStride = sizeof(uint32_t);
-				desc.growth = org::services::GrowthPolicy::Doubling(spec.capacity);
-				desc.gpuWritten = spec.gpuWritten;
-				desc.gpuModified = !spec.gpuWritten;
-				m_feedbackFamilies[spec.family] = m_publication->RegisterFamily(std::move(desc));
-				m_feedbackResolvers[spec.family] = m_publication->Resolver(m_feedbackFamilies[spec.family]);
-			}
-			org::modules::BufferIntent pool;
-			pool.elementCount = pool.capacity = m_recordPoolWords = ::materials::surface::kRecordPoolInitialWords;
-			m_publication->Post(m_feedbackFamilies[kRecordPool], std::move(pool));
-			// The cursor starts zeroed. The demand readback runs after whichever graph runs next, which in the first frames can be
-			// one without the classification (ClearMaterialCountersCS), so an unwritten cursor was read back as demand: once,
-			// 0xE0000000 words, a 16 GB pool and a failed submission (Materials_Cutover.md stage 2c).
-			m_publication->Post(m_feedbackFamilies[kRecordCursor],
-				ImageIntent(std::vector<uint32_t>(::materials::surface::kRecordCursorWords, 0u)));
-			PostFootprints();
+			// The old-path counters: GPU-modified, set back to 0 by each readback's submission after its copy.
+			org::modules::BufferFamilyDesc counters;
+			counters.name = std::string(program_res::OldPathCounters);
+			counters.elementStride = sizeof(uint32_t);
+			counters.growth = org::services::GrowthPolicy::Doubling(kOldPathCounterWords);
+			counters.gpuModified = true;
+			m_oldPathFamily = m_publication->RegisterFamily(std::move(counters));
+			m_oldPathResolver = m_publication->Resolver(m_oldPathFamily);
+			m_publication->Post(m_oldPathFamily, ImageIntent(std::vector<uint32_t>(kOldPathCounterWords, 0u)));
 		}
 		// Every table starts zeroed: no binding, no bin with records.
 		m_binRecordWords.assign(256u, 0u);
 		m_pixelReadback = std::make_shared<WordsReadback>();
-		m_oldPathCounters = MakeTable<uint32_t>(kOldPathCounterWords, program_res::OldPathCounters, true);
-		m_oldPathCounters->ReplaceData(std::vector<uint32_t>(kOldPathCounterWords, 0u));
 		m_oldPathReadback = std::make_shared<WordsReadback>();
 		// The group's first images: no row bound, displacing, in a forward bucket, listing ray hits or with a proxy instance; no
 		// instance. Frames wait for their publication (BrModulePublicationService::Ready).
@@ -508,24 +472,10 @@ namespace br::render {
 
 	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
 
-	void BrMaterialProgramTable::AddResources(ResourceMap& resources, ResolverMap& resolvers) const {
-		resolvers[program_res::Bindings] = m_storageResolvers[kBindings];
-		resolvers[program_res::Rows] = m_storageResolvers[kRows];
-		resolvers[program_res::Constants] = m_storageResolvers[kConstants];
-		resolvers[program_res::Spans] = m_storageResolvers[kSpans];
-		resolvers[program_res::DynamicOffsets] = m_storageResolvers[kDynamicOffsets];
-		resolvers[program_res::Dynamic] = m_storageResolvers[kDynamic];
-		resolvers[program_res::InstanceRecords] = m_storageResolvers[kInstanceRecords];
-		resolvers[program_res::Displacement] = m_storageResolvers[kDisplacement];
-		resolvers[program_res::ForwardBuckets] = m_storageResolvers[kForwardBuckets];
-		resolvers[program_res::RayHitBins] = m_storageResolvers[kRayHitBins];
-		resolvers[program_res::ProxyRows] = m_storageResolvers[kProxyRows];
-		resolvers[program_res::BucketFlags] = m_storageResolvers[kBucketFlags];
-		resolvers[::materials::evaluation::res::BinRecordWords] = m_storageResolvers[kBinRecordWords];
-		resolvers[program_res::Footprints] = m_feedbackResolvers[kFootprints];
-		resolvers[::materials::surface::RecordPool] = m_feedbackResolvers[kRecordPool];
-		resolvers[::materials::surface::RecordCursor] = m_feedbackResolvers[kRecordCursor];
-		resources[program_res::OldPathCounters] = m_oldPathCounters;
+	void BrMaterialProgramTable::AddResources(ResourceMap&, ResolverMap& resolvers) const {
+		resolvers[program_res::RowRecords] = m_hostResolvers[kRowRecords];
+		resolvers[program_res::BucketFlags] = m_hostResolvers[kBucketFlags];
+		resolvers[program_res::OldPathCounters] = m_oldPathResolver;
 	}
 
 	void BrMaterialProgramTable::EnsureBinCapacity(uint32_t bins) {
@@ -1021,19 +971,17 @@ namespace br::render {
 		Upload();
 
 		// The pool: grown to the demand of the last frame read back (the module's policy: Materials/ProgramFeedback.h).
-		if (const auto step = m_recordPoolGrowth.Commit(m_recordPoolWords); step.implausible) {
+		if (const auto step = m_recordPoolGrowth.Commit(m_module->RecordPoolWords()); step.implausible) {
 			spdlog::error("Material programs: record cursor read back {} words (0x{:x}), more than any frame asks for; the pool "
 				"is not grown", step.demand, step.demand);
 		} else if (step.growTo != 0u) {
 			// A new version: frames bind it once it is published (the records are rewritten every frame, so nothing is copied).
-			org::modules::BufferIntent pool;
-			pool.elementCount = pool.capacity = m_recordPoolWords = step.growTo;
-			m_publication->Post(m_feedbackFamilies[kRecordPool], std::move(pool));
+			m_module->GrowRecordPool(step.growTo);
 			spdlog::info("Material programs: record pool grown to {} words ({:.2f} MB) for a demand of {} words", step.growTo,
 				step.growTo * 4.0 / (1024.0 * 1024.0), step.demand);
 		}
 		// One readback at a time, every 8 commits; one not answered in 16 is asked again (see the footprints below).
-		m_recordPoolGrowth.Tick(ReadbackRequest(m_feedbackResolvers[kRecordCursor]));
+		m_recordPoolGrowth.Tick(ReadbackRequest(m_module->ProgramResolver(::materials::ProgramBuffer::RecordCursor)));
 
 		// Coalescing (stage 5d): the next pixel count readback is 8 commits on.
 		++m_commitsSincePixelReadback;
@@ -1047,7 +995,7 @@ namespace br::render {
 		// wait seconds for its answer, and new rows' textures stay at their bootstrap mip until one comes (D12). A late answer is
 		// still used.
 		m_footprintFeedback.Take(m_runtime, m_footprintSink);
-		m_footprintFeedback.Tick(m_footprintSink ? ReadbackRequest(m_feedbackResolvers[kFootprints], slab::mg::kFootprintNone)
+		m_footprintFeedback.Tick(m_footprintSink ? ReadbackRequest(m_module->ProgramResolver(::materials::ProgramBuffer::Footprints), slab::mg::kFootprintNone)
 												 : ::materials::WordsReadback::Request{});
 
 		// Old-path counters (stage 14a): the same cadence.
@@ -1089,16 +1037,22 @@ namespace br::render {
 	}
 
 	void BrMaterialProgramTable::PostFootprints() {
-		m_publication->Post(m_feedbackFamilies[kFootprints],
-			ImageIntent(std::vector<uint32_t>(m_footprintFeedback.Words(), slab::mg::kFootprintNone)));
+		m_module->PostFootprints(m_footprintFeedback.Words(), slab::mg::kFootprintNone);
 	}
 
 	void BrMaterialProgramTable::RequestOldPathReadback() {
 		auto* service = br::GetReadbackCaptureService();
-		if (!service) return;
+		if (!service || !m_oldPathResolver) return;
+		const auto resolved = m_oldPathResolver->Resolve();
+		if (resolved.empty() || !resolved.front()) return;
 		if (m_oldPathReadback->inFlight.exchange(true)) return;
 		m_commitsSinceOldPathReadback = 0;
-		service->RequestReadbackCaptureAfterGraph(m_oldPathCounters.get(), {}, [readback = m_oldPathReadback](ReadbackCaptureResult&& result) {
+		// The words go back to 0 in the readback's submission, after its copy: the next readback holds what ran after this one
+		// (oldPathCounters.hlsli's order). The reset posts no version.
+		std::shared_ptr<org::Resource> counters = resolved.front();
+		org::Resource* raw = counters.get();
+		service->RequestReadbackAndFillAfterGraph(raw, 0u,
+			[readback = m_oldPathReadback, counters = std::move(counters)](ReadbackCaptureResult&& result) {
 			{
 				std::scoped_lock lock(readback->mutex);
 				readback->words.resize(result.data.size() / sizeof(uint32_t));
@@ -1140,8 +1094,6 @@ namespace br::render {
 			m_oldPathReadback->fresh = false;
 			words.swap(m_oldPathReadback->words);
 		}
-		// The words go back to 0: the next readback holds what ran after this (oldPathCounters.hlsli's order).
-		m_oldPathCounters->ReplaceData(std::vector<uint32_t>(kOldPathCounterWords, 0u));
 		words.resize(kOldPathCounterWords, 0u);
 		m_oldPath.forward = words[0];
 		m_oldPath.deepVisibility = words[1];
@@ -1549,34 +1501,26 @@ namespace br::render {
 		if (m_footprintFeedback.Grow(m_runtime)) PostFootprints();
 		std::vector<uint32_t> bucketFlags(std::max<size_t>(m_publishedBucketFlags.size(), 64u), 0u);
 		std::ranges::copy(m_publishedBucketFlags, bucketFlags.begin());
-		// The runtime's storage; a table without entries keeps one zeroed element (the instance records' header alone: capacity 0).
+		// The row records: one per material row the bindings or the proxies name (at least 1024, as each table had).
+		std::vector<RowRecord> records(std::max(entries.size(), proxies.size()));
+		for (size_t row = 0; row < records.size(); ++row) {
+			RowRecord& record = records[row];
+			if (row < entries.size()) {
+				record.binding = entries[row];
+				record.rayHitBin = rayHitBins[row];
+				record.displacement = displacement[row];
+				record.forwardBuckets = forwardBuckets[row];
+			}
+			if (row < proxies.size()) record.proxyRow = proxies[row];
+		}
+		// The runtime's storage, the record words and the table's families, in one group post (the module's).
 		GiveDynamicValues();
 		::materials::ProgramStorage storage;
 		m_runtime.BuildStorage(storage);
-		const auto rows16 = [](const std::vector<::materials::ProgramStorage::Row16>& from) {
-			std::vector<Row16> to((std::max<size_t>)(from.size(), 1u));
-			if (!from.empty()) std::memcpy(to.data(), from.data(), from.size() * sizeof(Row16));
-			return to;
-		};
-		if (storage.rows.empty()) storage.rows.resize(1u);
-		if (storage.spans.empty()) storage.spans.resize(1u);
-		std::vector<std::pair<org::modules::IModulePublicationService::FamilyId, org::modules::BufferIntent>> intents;
-		intents.reserve(kStorageFamilyCount);
-		const auto add = [&](StorageFamily family, org::modules::BufferIntent intent) { intents.emplace_back(m_storageFamilies[family], std::move(intent)); };
-		add(kBindings, ImageIntent(entries));
-		add(kRows, ImageIntent(storage.rows));
-		add(kConstants, ImageIntent(rows16(storage.constants)));
-		add(kSpans, ImageIntent(storage.spans));
-		add(kDynamicOffsets, ImageIntent(storage.dynamicOffsets));
-		add(kDynamic, ImageIntent(rows16(storage.dynamic)));
-		add(kInstanceRecords, ImageIntent(rows16(storage.instanceRecords)));
-		add(kDisplacement, ImageIntent(displacement));
-		add(kForwardBuckets, ImageIntent(forwardBuckets));
-		add(kRayHitBins, ImageIntent(rayHitBins));
-		add(kProxyRows, ImageIntent(proxies));
-		add(kBinRecordWords, ImageIntent(m_binRecordWords));
-		add(kBucketFlags, ImageIntent(bucketFlags));
-		m_publication->PostGroup(m_storageGroup, std::move(intents));
+		::materials::Module::Intents intents;
+		intents.emplace_back(m_hostFamilies[kRowRecords], ImageIntent(records));
+		intents.emplace_back(m_hostFamilies[kBucketFlags], ImageIntent(bucketFlags));
+		m_module->PostProgramStorage(storage, m_binRecordWords, std::move(intents));
 		++m_storagePosts;
 	}
 

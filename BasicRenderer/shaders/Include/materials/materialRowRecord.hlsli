@@ -1,0 +1,42 @@
+#ifndef MATERIALS_MATERIAL_ROW_RECORD_HLSLI
+#define MATERIALS_MATERIAL_ROW_RECORD_HLSLI
+
+// A material table row's program record (BrMaterialPrograms.h: Builtin::MaterialPrograms::RowRecords), one per row, published in
+// the materials module's program storage group, so a frame reads the records and the instance rows they name from one post.
+//   binding         instance row + 1 (0: not bound), the program's bin, its Reyes bin, its voxel bin (~0: none yet)
+//   proxyRow        the proxy's instance row + 1 (0: none), for a row whose program's Reyes patch, voxel variant or path
+//                   tracing hit group is not live yet (Materials_Cutover.md stage 14b)
+//   rayHitBin       the bin the row's reflection hits list under in the hit classification (~0: the fixed hit shade)
+//   displacement    (displacement case, instance row) while the row's Reyes patches displace through its program; (0, 0) not
+//   forwardBuckets  its program's forward raster buckets + 1 for unskinned and skinned geometry (0: the row's own), with
+//                   BR_MATERIAL_FORWARD_BUCKET_HELD while held
+// The raster buckets' flags are Builtin::MaterialPrograms::BucketFlags (one uint per published bucket).
+
+#include "include/cbuffers.hlsli"
+
+struct BrMaterialRowRecord
+{
+    uint4 binding;
+    uint proxyRow;
+    uint rayHitBin;
+    uint2 displacement;
+    uint2 forwardBuckets;
+};
+
+BrMaterialRowRecord BrLoadMaterialRowRecord(uint materialRow)
+{
+    StructuredBuffer<BrMaterialRowRecord> records = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::MaterialPrograms::RowRecords)];
+    return records[materialRow];
+}
+
+// The rows the record table holds (the buffer's elements).
+uint BrMaterialRowRecordCount()
+{
+    StructuredBuffer<BrMaterialRowRecord> records = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::MaterialPrograms::RowRecords)];
+    uint rows;
+    uint stride;
+    records.GetDimensions(rows, stride);
+    return rows;
+}
+
+#endif // MATERIALS_MATERIAL_ROW_RECORD_HLSLI

@@ -40,7 +40,7 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
     // it: its records follow the primary classification's.
     if (tid.x == 0u && MATERIALS_CLASSIFY_ARGUMENT == 0u)
     {
-        RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[MaterialsHostSurfaceRecordCursor()];
+        RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordCursor)];
         recordCursor[0] = 0u;
     }
 }
@@ -138,7 +138,7 @@ void BlockOffsetsCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_G
     if (groupThreadId.x == 0u)
     {
         const uint recordTotal = blocks > 0u ? g_materialScanResult[blocks - 1u] + g_materialScanData[blocks - 1u] : 0u;
-        RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[MaterialsHostSurfaceRecordCursor()];
+        RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordCursor)];
         uint start;
         InterlockedAdd(recordCursor[0], recordTotal, start);
         recordCursor[1] = start;

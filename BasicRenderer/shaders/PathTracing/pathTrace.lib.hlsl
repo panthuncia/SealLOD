@@ -29,6 +29,7 @@
 #include "include/clodRayTracingHits.hlsli"
 #if defined(PATH_TRACE_PROGRAM)
 #include "include/pathTracingProgram.hlsli"
+#include "include/materials/materialRowRecord.hlsli"
 #endif
 #include "include/materials/oldPathCounters.hlsli"
 #include "include/pathTracingBsdf.hlsli"
@@ -193,10 +194,10 @@ void PathTraceWritePrimaryMiss(uint2 pixel, float3 direction, Camera camera)
 // Material programs (OP5 stage 9): the radiance hit group a general hit's material shades in, or 0 to keep the general group,
 // whose closest hit ends the path (PathTraceUnboundClosestHit, stage 14c).
 // The material row is found as the closest hit finds it (the cluster's descriptor word 15 through the drawing root's palette).
-// A row bound to a program (Materials::Programs::Bindings, then the instance's program in Materials::Programs::Rows) takes
+// A row bound to a program (its row record's binding, then the instance's program in Materials::Programs::Rows) takes
 // its program's group in the bound state object (PATH_TRACE_PROGRAM_GROUPS: word 0 the proxy's group, word 1 + p program p's,
 // 0 for none). A row whose program has no group there yet takes the proxy's, when the row has a proxy instance
-// (Materials::Programs::ProxyRows).
+// (its row record's proxyRow).
 #define PATH_TRACE_PROGRAM_GROUPS UintRootConstant21 // PathTracePass.h: kPathTraceProgramGroupsSlot
 uint PathTraceProgramGroup(uint instanceID, uint instanceIndex, uint clasSlot)
 {
@@ -221,8 +222,8 @@ uint PathTraceProgramGroup(uint instanceID, uint instanceIndex, uint clasSlot)
     const uint palette = CLodPaletteIndexFromDescriptor(meshTemplate, CLodVisibleClusterGroupID(packed), transformIndex, descriptorWord);
     const uint row = ClodHostMaterialDataIndex(CLodResolveMaterialSlot(meshTemplate, palette));
 
-    StructuredBuffer<uint4> bindings = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Bindings)];
-    const uint instance = bindings[row].x;
+    const BrMaterialRowRecord record = BrLoadMaterialRowRecord(row);
+    const uint instance = record.binding.x;
     if (instance != 0u)
     {
         StructuredBuffer<uint4> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
@@ -233,8 +234,7 @@ uint PathTraceProgramGroup(uint instanceID, uint instanceIndex, uint clasSlot)
             return group;
         }
     }
-    StructuredBuffer<uint> proxies = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ProxyRows)];
-    return groups[0] != 0u && proxies[row] != 0u ? groups[0] : 0u;
+    return groups[0] != 0u && record.proxyRow != 0u ? groups[0] : 0u;
 }
 
 // Never exported: a root for the slot scan, so this library's descriptor slots hold every name a program's closest hit reads

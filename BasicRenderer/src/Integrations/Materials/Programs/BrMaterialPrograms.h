@@ -14,11 +14,26 @@
 // MakeBrMaterialProxyInstance). Every number is instance data, so all materials share it. A row whose proxy is not built yet, or
 // that has no proxy instance, renders as it did (its own variant's bin). A row already live on another program keeps that one.
 //
-// The table owns, and registers with the MaterialManager's resolvers, every buffer below, each a family of the renderer's module
-// publication service (OP6b.2; docs/material/Module_Resource_Ownership.md §8). The group Materials::Programs holds the CPU-written
-// tables, which change together; the record pool, cursor and footprints are families of their own:
-//   Materials::Programs::Bindings   uint4 per material table row: (instance row + 1, bin, Reyes bin, voxel bin); 0 = not bound,
-//                                   ~0 = the program has no bin for that geometry yet
+// The buffers below are families of the renderer's module publication service (OP6b.2; docs/material/Module_Resource_Ownership.md
+// §8 and §9). The materials module owns and exports the program storage, the record words, the record pool, its cursor and the
+// footprints (Materials/MaterialsModule.h, ProgramBuffer); the table fills them through the module. The table's own are the row
+// records and the bucket flags, which join the module's program storage group (RegisterProgramHostFamily), so a frame binds the
+// row records and the storage they name instance rows of from one post, and the old-path counters:
+//   Builtin::MaterialPrograms::RowRecords  BrMaterialRowRecord per material table row (shaders/host/materials/
+//                                   materials_row_record.hlsli), the fields below:
+//     binding        uint4: (instance row + 1, bin, Reyes bin, voxel bin); 0 = not bound, ~0 = the program has no bin for that
+//                    geometry yet
+//     proxyRow       its proxy instance row + 1, or 0 (stage 9, below)
+//     rayHitBin      the bin its reflection ray hits list under while the row is live on a program whose ray hit variant is
+//                    built (stage 7, below); ~0: the fixed hit shade
+//     displacement   uint2: (displacement case, instance row) while the row's Reyes patches displace through its program
+//                    (stage 4c2, below); (0, 0): the fixed row displaces
+//     forwardBuckets uint2: its program's forward raster buckets + 1 for unskinned and skinned geometry, while the row is live
+//                    on a blended program with that bucket live (stages 6 and 6c, below); 0: the row's own
+//   Builtin::MaterialPrograms::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap's skinned key)
+//   Builtin::MaterialPrograms::OldPathCounters  kOldPathCounterWords uints (stage 14a), GPU-modified, set back to 0 after each
+//                                   readback's copy
+// The module's:
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
 //   Materials::Programs::Constants  the constant pool, 16 bytes a row
 //   Materials::Programs::Spans      MaterialBindingSpanEntry per binding role of an instance
@@ -29,15 +44,6 @@
 //   Materials::Programs::InstanceRecords  the per-instance records' table by (object id, program) (MaterialDynamicRecord.h)
 //   Materials::Programs::Footprints  the footprint feedback words (MaterialsShaders/include/materialFootprint.hlsli): per instance
 //                                   row, the finest log2 footprint of each coordinate base its program reports (stage 3e)
-//   Materials::Programs::Displacement  uint2 per material table row: (displacement case, instance row) while the row's Reyes
-//                                   patches displace through its program (stage 4c2, below); (0, 0): the fixed row displaces
-//   Materials::Programs::ForwardBuckets  uint2 per material table row: its program's forward raster buckets + 1 for unskinned
-//                                   and skinned geometry, while the row is live on a blended program with that bucket live
-//                                   (stages 6 and 6c, below); 0: the row's own
-//   Materials::Programs::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap's skinned key)
-//   Materials::Programs::RayHitBins  uint per material table row: the bin its reflection ray hits list under while the row is
-//                                   live on a program whose ray hit variant is built (stage 7, below); ~0: the fixed hit shade
-//   Materials::Programs::ProxyRows  uint per material table row: its proxy instance row + 1, or 0 (stage 9, below)
 //   Materials::Evaluation::BinRecordWords  per bin (sized with the registry's slots), in the group
 //   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor): the pool GPU-written, a new version when it
 //                                   grows to the words frames ask for (the cursor read back after the graph), never shrinking; the
@@ -64,7 +70,7 @@
 // clodProgramDisplacement.hlsli). The set starts from the one the last preprocess wrote (WriteContentDisplacementDispatch), so a
 // warm launch starts with the dispatch the preprocess compiled.
 // The passes build a new dispatch in the background and report which one they run (SetBrMaterialDisplacementDispatchActive);
-// the table marks a row's displacement live (Materials::Programs::Displacement) only while the active dispatch has its case and
+// the table marks a row's displacement live (the row records' displacement) only while the active dispatch has its case and
 // the program's Reyes variant is live, so the dicing and the program's Reyes fetch switch together. A displacing program's
 // Reyes variant is made when it is first bound, not on demand. Until a row's displacement is live it is not displaced: Reyes
 // displaces content only through programs (stage 14b; terrain by its own heights).
@@ -89,19 +95,19 @@
 // triangle CLod fetches for the fragment; every other pass draws it with its geometry flags' pipelines
 // (CLodRasterBucketTraitShadingVariant). Once a bucket is published and its occupancy, capture and shading pipelines are built
 // (shading for the frame's host flags: SetBrMaterialForwardShadingFlags), each row live on the program has its clusters of that
-// geometry moved into the bucket (Materials::Programs::ForwardBuckets, read by clodHostMaterial.hlsli's ClodHostRasterBucket).
+// geometry moved into the bucket (the row records' forwardBuckets, read by clodHostMaterial.hlsli's ClodHostRasterBucket).
 // Until then, and for rows on the proxy, the row's clusters keep their own bucket and the fixed resolve.
 //
 // Ray-traced reflections (stage 7; docs/material/Materials_Cutover.md): the table requests every program's ray hit variant
 // (kMaterialProgramRayHitGeometry, PSO_CLOD_RAY_HIT) at its first commit. The preprocess compiles it for every program and the
 // proxy. Once built, each row live on the program lists its hits under the program's bin in the hit classification
-// (Materials::Programs::RayHitBins, read by materials_classify.hlsli under MATERIALS_HOST_RAY_HITS). The variant evaluates the
+// (the row records' rayHitBin, read by materials_classify.hlsli under MATERIALS_HOST_RAY_HITS). The variant evaluates the
 // kernel at the hit with ray-cone derivatives and stores layout 7 in the hit surface (Integrations/Materials/Evaluation
 // BrMaterialEvaluation.h). Other hits keep the fixed hit shade.
 //
 // Path tracer (stage 9; docs/material/Materials_Cutover.md): the path tracer gives each program a hit group of its own
 // (Lighting/PathTracing/PathTracePrograms.h). The table publishes its programs for it (BrMaterialPathTraceProgramSet). A row
-// keeps its proxy instance after its binding goes live (Materials::Programs::ProxyRows): the path tracer shades the row through
+// keeps its proxy instance after its binding goes live (the row records' proxyRow): the path tracer shades the row through
 // the proxy's hit group while its own program has no hit group in the state object yet.
 //
 // Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back for the
@@ -115,11 +121,11 @@
 // table keeps what depends on material rows, geometry variants and consumers' pipelines, indexed by the runtime's program index,
 // reads the module's buffers back and uploads them.
 //
-// Publication (OP6b.2b): the binding table, the runtime's storage (rows, constant blocks, spans, value records) and the row
-// records that name instance rows (Displacement, ForwardBuckets, RayHitBins, ProxyRows) are one group of the renderer's module
-// publication service (Runtime/Publication/BrModulePublicationService.h). Each commit that changes them posts every image of the
-// group; a frame binds the versions of one post, so a binding never names an instance row of another post's storage. They are
-// not resized at the frame boundary. A freed instance row is reused only after kInstanceGraceCommits commits: frames still bind
+// Publication (OP6b.2b, OP6b.3c): the runtime's storage (rows, constant blocks, spans, value records), the record words and the
+// row records, which name instance rows, are one group of the renderer's module publication service
+// (Runtime/Publication/BrModulePublicationService.h): the module's program storage group, which the row records and bucket flags
+// join. Each commit that changes them posts every image of the group (Module::PostProgramStorage); a frame binds the versions of
+// one post, so a binding never names an instance row of another post's storage. They are not resized at the frame boundary. A freed instance row is reused only after kInstanceGraceCommits commits: frames still bind
 // older posts for a few frames, and the footprint words they write per instance row are read back a few frames later.
 //
 // Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callbacks run on
@@ -144,10 +150,10 @@
 #include <BasicRenderer/Assets/ContributorProgram.h>
 #include <BasicRenderer/Assets/MaterialProgramBinding.h>
 #include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
-#include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
 #include <ORGModuleServices/Modules/PublicationService.h>
 #include <Materials/MaterialBindingSpans.h>
 #include <Materials/MaterialInstanceData.h>
+#include <Materials/MaterialsModule.h>
 #include <Materials/ProgramFeedback.h>
 #include <Materials/ProgramRuntime.h>
 #include <Materials/ProgramSourceStore.h>
@@ -165,21 +171,19 @@ namespace br::render {
 	struct PublishedRendererState;
 
 	namespace program_res {
-		inline constexpr const char* Bindings = "Materials::Programs::Bindings";
-		inline constexpr const char* Rows = "Materials::Programs::Rows";
-		inline constexpr const char* Constants = "Materials::Programs::Constants";
-		inline constexpr const char* Spans = "Materials::Programs::Spans";
-		inline constexpr const char* DynamicOffsets = "Materials::Programs::DynamicOffsets";
-		inline constexpr const char* Dynamic = "Materials::Programs::Dynamic";
-		inline constexpr const char* InstanceRecords = "Materials::Programs::InstanceRecords";
-		inline constexpr const char* Footprints = "Materials::Programs::Footprints";
-		inline constexpr const char* Displacement = "Materials::Programs::Displacement";
-		inline constexpr const char* ForwardBuckets = "Materials::Programs::ForwardBuckets";
-		inline constexpr const char* BucketFlags = "Materials::Programs::BucketFlags";
-		inline constexpr const char* RayHitBins = "Materials::Programs::RayHitBins";
-		inline constexpr const char* ProxyRows = "Materials::Programs::ProxyRows";
+		// The materials module's exports (Materials/MaterialsModule.h), read by the host's shaders under these names.
+		inline constexpr std::string_view Rows = ::materials::programs::res::Rows;
+		inline constexpr std::string_view Constants = ::materials::programs::res::Constants;
+		inline constexpr std::string_view Spans = ::materials::programs::res::Spans;
+		inline constexpr std::string_view DynamicOffsets = ::materials::programs::res::DynamicOffsets;
+		inline constexpr std::string_view Dynamic = ::materials::programs::res::Dynamic;
+		inline constexpr std::string_view InstanceRecords = ::materials::programs::res::InstanceRecords;
+		inline constexpr std::string_view Footprints = ::materials::programs::res::Footprints;
+		// The table's own (above).
+		inline constexpr std::string_view RowRecords = "Builtin::MaterialPrograms::RowRecords";
+		inline constexpr std::string_view BucketFlags = "Builtin::MaterialPrograms::BucketFlags";
 		// Fixed-path work per consumer (stage 14a; include/materials/oldPathCounters.hlsli): kOldPathCounterWords uints.
-		inline constexpr const char* OldPathCounters = "Materials::Programs::OldPathCounters";
+		inline constexpr std::string_view OldPathCounters = "Builtin::MaterialPrograms::OldPathCounters";
 	} // namespace program_res
 	inline constexpr uint32_t kOldPathCounterWords = 8u;
 
@@ -278,11 +282,12 @@ namespace br::render {
 	public:
 		using ResourceMap = std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher>;
 		using ResolverMap = std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher>;
-		// The published storage's families post through `publication` (the renderer's; throws without one).
-		explicit BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication);
+		// The program storage is `module`'s; the table's own families post through `publication` (the renderer's). Throws
+		// without either.
+		BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication, std::shared_ptr<::materials::Module> module);
 		~BrMaterialProgramTable();
 
-		// Registers the table's buffers (above) under their names: the published ones as resolvers, the rest as resources.
+		// Registers the table's own buffers (above) under their names, as resolvers (the module exports its own).
 		void AddResources(ResourceMap& resources, ResolverMap& resolvers) const;
 		// Frames shared by the group's versions before a freed instance row is reused (above).
 		static constexpr uint32_t kInstanceGraceCommits = 8u;
@@ -417,23 +422,29 @@ namespace br::render {
 		std::vector<uint32_t> m_binRecordWords; // per bin (the bin buffers' capacity), from the runtime's BinRecordWords
 		bool m_dirty = false;
 
-		struct Row16 { uint32_t v[4]; };
 		// One binding per material row, read as uint4: instance row + 1 (0: none), bin, Reyes bin, voxel bin (~0: none).
 		struct BindingEntry { uint32_t instance = 0, bin = 0, reyesBin = UINT32_MAX, voxelBin = UINT32_MAX; };
-		// The published group (above), by its families' order here.
-		enum StorageFamily : uint32_t {
-			kBindings, kRows, kConstants, kSpans, kDynamicOffsets, kDynamic, kInstanceRecords, kDisplacement, kForwardBuckets,
-			kRayHitBins, kProxyRows, kBinRecordWords, kBucketFlags, kStorageFamilyCount
+		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).
+		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
+		// Per material row: its forward buckets + 1 for unskinned and skinned geometry, or 0 (stage 6c).
+		struct ForwardBucketEntry { uint32_t unskinned = 0, skinned = 0; };
+		// A material row's record (above; materials_row_record.hlsli's BrMaterialRowRecord).
+		struct RowRecord {
+			BindingEntry binding;
+			uint32_t proxyRow = 0;
+			uint32_t rayHitBin = UINT32_MAX;
+			DisplacementEntry displacement;
+			ForwardBucketEntry forwardBuckets;
 		};
-		// The families outside the group: GPU-written or GPU-modified, posted when they grow (or, footprints, reset).
-		enum FeedbackFamily : uint32_t { kRecordPool, kRecordCursor, kFootprints, kFeedbackFamilyCount };
-		std::array<org::modules::IModulePublicationService::FamilyId, kFeedbackFamilyCount> m_feedbackFamilies{};
-		std::array<std::shared_ptr<org::IResourceResolver>, kFeedbackFamilyCount> m_feedbackResolvers;
-		uint64_t m_recordPoolWords = 0;     // the record pool's posted capacity
+		static_assert(sizeof(RowRecord) == 40u);
+		// The table's families in the module's program storage group (above).
+		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kHostFamilyCount };
 		std::shared_ptr<org::modules::IModulePublicationService> m_publication;
-		org::modules::IModulePublicationService::GroupId m_storageGroup = 0;
-		std::array<org::modules::IModulePublicationService::FamilyId, kStorageFamilyCount> m_storageFamilies{};
-		std::array<std::shared_ptr<org::IResourceResolver>, kStorageFamilyCount> m_storageResolvers;
+		std::shared_ptr<::materials::Module> m_module;
+		std::array<org::modules::IModulePublicationService::FamilyId, kHostFamilyCount> m_hostFamilies{};
+		std::array<std::shared_ptr<org::IResourceResolver>, kHostFamilyCount> m_hostResolvers;
+		org::modules::IModulePublicationService::FamilyId m_oldPathFamily = 0;
+		std::shared_ptr<org::IResourceResolver> m_oldPathResolver;
 		uint64_t m_storagePosts = 0;
 		::materials::FootprintFeedback m_footprintFeedback; // the buffer's words, its readback, the rows awaiting a footprint
 		::materials::RecordPoolGrowth m_recordPoolGrowth;   // the cursor's readback and the pool's next size
@@ -446,7 +457,6 @@ namespace br::render {
 		};
 		std::shared_ptr<org::IResourceResolver> m_pixelCounts;
 		std::shared_ptr<WordsReadback> m_pixelReadback;
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_oldPathCounters;
 		std::shared_ptr<WordsReadback> m_oldPathReadback;
 		uint32_t m_commitsSinceOldPathReadback = 0;
 		uint32_t m_commitsInOldPathWindow = 0;
@@ -457,10 +467,6 @@ namespace br::render {
 		std::chrono::steady_clock::time_point m_lastOldPathLog{};
 		uint32_t m_commitsSincePixelReadback = 0;
 		std::array<uint32_t, 4> m_loggedPixelKey{}; // the bins-with-pixels summary last logged
-		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).
-		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
-		// Per material row: its forward buckets + 1 for unskinned and skinned geometry, or 0 (stage 6c).
-		struct ForwardBucketEntry { uint32_t unskinned = 0, skinned = 0; };
 		// A forward entry's bit: the row is held in the bucket, not drawn (clodHostMaterial.hlsli BR_MATERIAL_FORWARD_BUCKET_HELD).
 		static constexpr uint32_t kForwardBucketHeld = 0x80000000u;
 		uint32_t m_forwardHeldRows = 0;

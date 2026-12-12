@@ -7,8 +7,11 @@
 // - each instance's classification buffers are published families: their resolvers bind versions sized for ModuleOptions'
 //   initialBins, EnsureBinCapacity grows them by doubling with one new version each, and their pixel list and total are made for
 //   each graph at the extent.
+// - the program storage is exported by resolvers; a host family joins its group and one PostProgramStorage publishes it with
+//   the module's families; GrowRecordPool binds a pool of the words asked.
 #include <Materials/Materials.h>
 #include <Materials/MaterialsModule.h>
+#include <Materials/MaterialInstanceData.h>
 #include <Materials/SurfaceContract.h>
 #include <OpenRenderGraph/GraphHost.h>
 #include <OpenRenderGraph/Runtime.h>
@@ -185,6 +188,40 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
         CHECK(module->EnsureBinCapacity(40) == 64);
         CHECK(module->EnsureBinCapacity(100) == 128 && module->BinCapacity() == 128);
         CHECK(bindsBins(128));
+
+        // The program storage: a host family joins the group, one PostProgramStorage publishes it with the module's seven, and the
+        // record pool grows through a new version of the size asked.
+        const auto binds = [&](materials::ProgramBuffer buffer, const std::shared_ptr<org::IResourceResolver>& given, size_t bytes) {
+            const auto resolver = given ? given : module->ProgramResolver(buffer);
+            for (int attempt = 0; attempt < 200; ++attempt) {
+                const auto resolved = resolver ? resolver->Resolve() : std::vector<std::shared_ptr<org::Resource>>{};
+                const auto* bound = resolved.empty() ? nullptr : dynamic_cast<org::Buffer*>(resolved.front().get());
+                if (bound && bound->GetSize() == bytes) return true;
+                if (!frame()) return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return false;
+        };
+        for (uint32_t b = 0; b < uint32_t(materials::ProgramBuffer::Count); ++b) CHECK(module->ProgramResolver(materials::ProgramBuffer(b)) != nullptr);
+        const auto hostFamily = module->RegisterProgramHostFamily({ .name = "Host::RowRecords", .elementStride = 16,
+            .growth = org::services::GrowthPolicy::Doubling(16) });
+        const auto hostResolver = publication.Resolver(hostFamily);
+        materials::ProgramStorage storage;
+        storage.rows.resize(100);
+        storage.constants.resize(3);
+        org::modules::BufferIntent hostIntent;
+        hostIntent.elementCount = 20;
+        hostIntent.image.resize(20 * 16);
+        const std::vector<uint32_t> recordWords(300, 1u);
+        module->PostProgramStorage(storage, recordWords, { { hostFamily, std::move(hostIntent) } });
+        CHECK(binds(materials::ProgramBuffer::Rows, nullptr, 128 * sizeof(materials::MaterialInstanceRow)));
+        CHECK(binds(materials::ProgramBuffer::BinRecordWords, nullptr, 512 * sizeof(uint32_t)));
+        CHECK(binds(materials::ProgramBuffer::Rows, hostResolver, 32 * 16));
+        CHECK(module->RecordPoolWords() == materials::surface::kRecordPoolInitialWords);
+        CHECK(binds(materials::ProgramBuffer::RecordPool, nullptr, size_t(materials::surface::kRecordPoolInitialWords) * 4));
+        module->GrowRecordPool(materials::surface::kRecordPoolInitialWords * 2);
+        CHECK(module->RecordPoolWords() == materials::surface::kRecordPoolInitialWords * 2);
+        CHECK(binds(materials::ProgramBuffer::RecordPool, nullptr, size_t(materials::surface::kRecordPoolInitialWords) * 8));
         // The pixel list and total, at the extent, by the module's names and the bound ones.
         std::shared_ptr<org::Resource> pixelLists[2];
         for (size_t classification = 0; classification < 2; ++classification) {

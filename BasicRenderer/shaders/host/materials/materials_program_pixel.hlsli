@@ -3,7 +3,7 @@
 
 // BasicRenderer's pixel resolve for a compiled program's bin (MaterialsShaders/include/materialProgramEvaluation.hlsli;
 // docs/material/Materials_Program_Bins.md): CLod's visibility fetch with world derivatives, the instance the pixel's material
-// is bound to (Materials::Programs::Bindings by material table row, then Materials::Programs::Rows), and the pixel's identity
+// is bound to (the row record's binding by material table row, then Materials::Programs::Rows), and the pixel's identity
 // from the material table row. A program's host geometry variants (Reyes patches, voxels) compile
 // this with PSO_CLOD_REYES_PATCH or PSO_CLOD_VOXEL, and its ray hit variant (stage 7) with PSO_CLOD_RAY_HIT: the sample is
 // a reflection ray's hit (RayTracedReflectionsPass.h). Classification lists a pixel under a program's bin only through its binding
@@ -50,7 +50,7 @@ void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFr
 #endif
 
 // The pixel's geometry. A Reyes patch is displaced as CLod's dicing displaced it: by this program's displacement
-// (EvaluateDisplacement) when the program table marks the row's program displacement live (Materials::Programs::Displacement,
+// (EvaluateDisplacement) when the program table marks the row's program displacement live (the row record's displacement,
 // which the dicing reads too; docs/material/Materials_Cutover.md stage 4c2), otherwise by the fixed path's material row, through
 // the same code as the dicing (clodReyesDisplace.hlsli). The patch shades with the micro-triangle's normal while CLod's object normal map blend is below 1. A voxel comes complete from the fetch; it has no position derivatives, so they are estimated from its UV
 // density (a pixel's object-space size), for coordinate bases that read positions.

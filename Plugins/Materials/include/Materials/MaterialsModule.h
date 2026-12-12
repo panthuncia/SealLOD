@@ -9,16 +9,26 @@
 //   - Published: each instance's bin-sized classification buffers (pixel counts, offsets, write cursors, record bases, block
 //     sums, commands), buffer families of the host's publication service (org::modules::IModulePublicationService), all in one
 //     group. They start at ModuleOptions::initialBins and grow by a new version (EnsureBinCapacity), never in place.
+//     The program storage (ProgramRuntime's tables: instance rows, constants, spans, dynamic offsets and records, instance
+//     records) and the per-bin record words, in a group of their own that the host may join families of its own to
+//     (RegisterProgramHostFamily), posted together (PostProgramStorage). The record pool (GPU-written, grown from the demand the
+//     host reads back: GrowRecordPool), its cursor and the footprint words (GPU-modified), each a family of its own.
 // The host adds the module's extension to every graph that reads them (ExtensionFactory) and binds the export names to its
 // own, or reads them by the module's names. The module adds no passes yet: the host builds the classification and evaluation
-// passes (MaterialEvaluation.h), which declare the exports by the host's names.
+// passes (MaterialEvaluation.h), which declare the exports by the host's names. The module's shaders read the primary
+// classification's export names (Materials::Surface::*, Materials::Programs::*, Materials::Evaluation::*): a host that binds an
+// export to a name of its own gets the export name as a shader slot alias, and a pass that declares another resource for one
+// (another classification's) names it under the export name.
 #include <cstddef>
+#include <span>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <Materials/ProgramRuntime.h>
 #include <Materials/SurfaceContract.h>
 #include <ORGModuleServices/Facade/Module.h>
 #include <ORGModuleServices/Modules/PublicationService.h>
@@ -36,7 +46,31 @@ struct ModuleOptions {
     std::vector<std::string> classifications{ "Main" };
     // The bins the classification buffers hold at first; EnsureBinCapacity grows them.
     uint32_t initialBins = 256;
+    // Non-zero: every program storage table starts at this many elements instead of its own capacity (a test of growth).
+    uint64_t minimumTableCapacity = 0;
 };
+
+// The program storage and feedback buffers' export names (the host's shaders read them by these names).
+namespace programs::res {
+    inline constexpr std::string_view Rows = "Materials::Programs::Rows";                     // MaterialInstanceRow per instance row
+    inline constexpr std::string_view Constants = "Materials::Programs::Constants";           // the constant pool, 16 bytes a row
+    inline constexpr std::string_view Spans = "Materials::Programs::Spans";                   // MaterialBindingSpanEntry per role
+    inline constexpr std::string_view DynamicOffsets = "Materials::Programs::DynamicOffsets"; // uint per instance row
+    inline constexpr std::string_view Dynamic = "Materials::Programs::Dynamic";               // dynamic and per-instance records
+    inline constexpr std::string_view InstanceRecords = "Materials::Programs::InstanceRecords"; // the (object, program) table
+    inline constexpr std::string_view Footprints = "Materials::Programs::Footprints";         // footprint feedback words
+} // namespace programs::res
+
+// The program storage and feedback buffers. The first seven are one group (PostProgramStorage); the last three are posted on
+// their own.
+enum class ProgramBuffer : uint32_t {
+    Rows, Constants, Spans, DynamicOffsets, Dynamic, InstanceRecords, BinRecordWords, // the group
+    Footprints, RecordPool, RecordCursor,                                             // GPU-modified, GPU-written, GPU-modified
+    Count
+};
+// Its export name: programs::res, evaluation::res::BinRecordWords, or the primary surface export of the pool and cursor
+// (Materials::Surface::RecordPool, RecordCursor).
+std::string ProgramBufferExportName(ProgramBuffer buffer);
 
 // A classification instance's bin-sized buffers (evaluation::res names, Materials.h).
 enum class BinBuffer : uint32_t { PixelCounts, Offsets, WriteCursors, RecordBases, BlockSums, ScannedBlockSums, Commands, Count };
@@ -75,6 +109,24 @@ public:
     // A classification buffer's resolver (the newest published version, as frames bind it); null without the service.
     std::shared_ptr<org::IResourceResolver> BinResolver(size_t classification, BinBuffer buffer) const;
 
+    // Program storage and feedback. Without the publication service there are none: the calls do nothing and the resolvers are
+    // null. One thread posts (the host's program table).
+    using FamilyId = org::modules::IModulePublicationService::FamilyId;
+    using Intents = std::vector<std::pair<FamilyId, org::modules::BufferIntent>>;
+    // A family of the host's joins the program storage group: its intents, given to PostProgramStorage, are posted in the same
+    // group post, so a frame binds a version of it from the same post as the storage it names rows of. 0 without the service.
+    FamilyId RegisterProgramHostFamily(org::modules::BufferFamilyDesc desc);
+    // One group post: the runtime's storage, the per-bin record words, and the host's families' intents. An empty table is
+    // posted as one zeroed element.
+    void PostProgramStorage(const ProgramStorage& storage, std::span<const uint32_t> binRecordWords, Intents hostIntents);
+    // The record pool's posted words; GrowRecordPool posts a new version of `words` (no contents: the GPU rewrites the records
+    // each frame).
+    uint32_t RecordPoolWords() const;
+    void GrowRecordPool(uint32_t words);
+    // The footprint words, `words` long, each `value`: a new version (it grows with the instance rows).
+    void PostFootprints(uint32_t words, uint32_t value);
+    std::shared_ptr<org::IResourceResolver> ProgramResolver(ProgramBuffer buffer) const;
+
     void Describe(org::modules::facade::ManifestBuilder& manifest) override;
     void ProvideExports(org::modules::facade::ExportSetup& exports) override;
     void AddPasses(org::modules::facade::PassList&) override {}
@@ -95,6 +147,10 @@ private:
         std::shared_ptr<org::IResourceResolver> resolver[size_t(BinBuffer::Count)];
     };
     std::vector<BinFamilies> m_bins; // per classification
+    org::modules::IModulePublicationService::GroupId m_programGroup = org::modules::IModulePublicationService::kNoGroup;
+    FamilyId m_programFamilies[size_t(ProgramBuffer::Count)]{};
+    std::shared_ptr<org::IResourceResolver> m_programResolvers[size_t(ProgramBuffer::Count)];
+    std::atomic<uint32_t> m_recordPoolWords{ 0 };
     mutable std::mutex m_binMutex;
     uint32_t m_binCapacity = 0; // under m_binMutex
     std::vector<std::pair<std::string, std::shared_ptr<org::Resource>>> m_tables; // export name, table

@@ -3,7 +3,7 @@
 
 // Reyes displacement through a material program (docs/material/Materials_Cutover.md stage 4c2). A material row whose program has
 // a displacement output displaces by the program's EvaluateDisplacement (the description's min and max, the height map) once the
-// program table marks it live: Materials::Programs::Displacement holds, per material row, uint2(case, instance row), case 0 the
+// program table marks it live: the row record's displacement (materialRowRecord.hlsli) holds, per material row, uint2(case, instance row), case 0 the
 // fixed row. The table marks a row only while its program is in the displacement dispatch CLod's displacing passes run with
 // (MATERIALS_DISPLACEMENT_DISPATCH, a host displacement variant) and its Reyes fetch variant is live, so the dicing and the
 // program fetch (MaterialsHost/materials_program_pixel.hlsli) read the same bit and displace alike.
@@ -49,11 +49,11 @@ float3 ClodProgramDisplaceCorner(float3 positionOS, float3 normalOS, float value
 
 // The program table's buffers are read only where a program is (the dicing with a dispatch, the program fetch).
 #if defined(MATERIALS_MATERIAL_PROGRAM_HLSLI)
+#include "include/materials/materialRowRecord.hlsli"
 // The row's program displacement: x the dispatch case (0: the fixed row), y the instance row.
 uint2 ClodProgramDisplacementBinding(uint materialRow)
 {
-    StructuredBuffer<uint2> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Displacement)];
-    return table[materialRow];
+    return BrLoadMaterialRowRecord(materialRow).displacement;
 }
 
 MaterialsInstanceRow ClodProgramDisplacementRow(uint instanceRow)

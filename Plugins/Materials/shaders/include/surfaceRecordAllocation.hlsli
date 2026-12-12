@@ -7,8 +7,8 @@
 // wave whose records do not fit gets none, and its complex pixels are stored as their simple projection until the host has grown
 // it. Writers: the host's own surfaces (materialHostSurfaceWrite.hlsli; BasicRenderer's terrain).
 //
-// The includer defines MATERIALS_RECORD_POOL_STORE (surfaceRecord.hlsli) before including this, and the host implements
-// MaterialsHostSurfaceTarget (surfaceTargets.hlsli).
+// The includer defines MATERIALS_RECORD_POOL_STORE (surfaceRecord.hlsli) before including this. The pool and cursor are read by
+// the module's names (surfaceTargets.hlsli).
 
 #include "MaterialsShaders/include/surfaceTargets.hlsli"
 #include "MaterialsShaders/include/surfaceRecord.hlsli"
@@ -46,11 +46,11 @@ bool MaterialSurfaceAllocateRecord(bool complexPixel, uint bound, out uint offse
     uint waveBase = 0u;
     if (WaveIsFirstLane())
     {
-        RWStructuredBuffer<uint> cursor = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORD_CURSOR)];
+        RWStructuredBuffer<uint> cursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordCursor)];
         InterlockedAdd(cursor[0], waveWords, waveBase);
     }
     waveBase = WaveReadLaneFirst(waveBase);
-    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORD_POOL)];
+    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordPool)];
     uint poolWords;
     uint poolStride;
     pool.GetDimensions(poolWords, poolStride);

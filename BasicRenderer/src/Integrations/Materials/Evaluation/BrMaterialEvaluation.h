@@ -33,7 +33,7 @@ namespace br::render {
 
     // The hit classification (stage 7; docs/material/Materials_Cutover.md): the module's seven passes over reflection ray hits
     // (RayTracedReflectionsPass.h's hit buffer, `hits`). A hit lists under its program's bin while its material row is live on a
-    // program whose ray hit variant is built (Materials::Programs::RayHitBins); each program bin evaluates through that variant
+    // program whose ray hit variant is built (its row record's rayHitBin); each program bin evaluates through that variant
     // (kMaterialProgramRayHitGeometry). The classification's buffers and the surface targets are the host's under
     // BrRayHitResourceName; the record pool and its cursor are shared, and its records follow the primary ones (appendRecords).
     ::materials::evaluation::Options MakeBrMaterialHitEvaluationOptions(std::shared_ptr<org::ResourceGroup> clodSlabs,

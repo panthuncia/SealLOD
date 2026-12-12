@@ -127,7 +127,7 @@ namespace br::render {
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
 			Srv(kPerMaterialCoverageBuffer),
-			Srv(program_res::ForwardBuckets),
+			Srv(program_res::RowRecords),
 			Srv(program_res::BucketFlags),
 		}));
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRaster, "CLodHost/clod_material_raster.hlsli", {
@@ -137,7 +137,7 @@ namespace br::render {
 			Srv(kPerMaterialCoverageBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
-			Srv(program_res::ForwardBuckets),
+			Srv(program_res::RowRecords),
 			Srv(program_res::BucketFlags),
 		}));
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRay, "CLodHost/clod_material_ray.hlsli", {
@@ -157,7 +157,7 @@ namespace br::render {
 			Srv(kPerMaterialCoverageBuffer),
 			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
-			Srv(program_res::Displacement),
+			Srv(program_res::RowRecords),
 			Srv(program_res::Rows),
 			Srv(program_res::Constants),
 			Srv(program_res::Spans),
@@ -207,7 +207,7 @@ namespace br::render {
 			// A blended program's forward bucket (stage 6; include/materials/clodHostProgramSurface.hlsli) evaluates the program's
 			// kernel in the AVBOIT passes: the program table's binding, instance and footprint data. Listed here, not under the
 			// resolve interface, so only the passes that shade a transparent surface declare them.
-			for (const char* name : { program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans,
+			for (const std::string_view name : { program_res::RowRecords, program_res::Rows, program_res::Constants, program_res::Spans,
 					 program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords })
 				shade.resources.push_back(Srv(name));
 			shade.resources.push_back(Uav(program_res::Footprints));

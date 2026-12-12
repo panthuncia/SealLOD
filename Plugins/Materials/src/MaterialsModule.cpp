@@ -2,10 +2,15 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <stdexcept>
 #include <string_view>
 
+#include <Materials/MaterialBindingSpans.h>
 #include <Materials/MaterialEvaluation.h>
+#include <Materials/MaterialInstanceData.h>
+#include <Materials/ProgramFeedback.h>
+#include <SlabCore/MaterialFeedback.h>
 #include <Materials/Materials.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
 #include <ORGModuleServices/Modules/TextureService.h>
@@ -46,7 +51,53 @@ constexpr BinBuffer kBinBuffers[] = { BinBuffer::PixelCounts, BinBuffer::Offsets
 // The Frame buffers made for each graph: one PixelRef per pixel of the extent, and the pixel total.
 constexpr std::string_view kFrameBuffers[] = { evaluation::res::PixelList, evaluation::res::TotalPixelCount };
 
+// The program storage group's families: the capacities the host's tables started with before (BasicRenderer's program table).
+struct ProgramSpec { ProgramBuffer buffer; uint32_t stride; uint64_t capacity; };
+constexpr ProgramSpec kProgramGroup[] = {
+    { ProgramBuffer::Rows, sizeof(MaterialInstanceRow), 64u },
+    { ProgramBuffer::Constants, 16u, 1024u },
+    { ProgramBuffer::Spans, sizeof(MaterialBindingSpanEntry), 256u },
+    { ProgramBuffer::DynamicOffsets, sizeof(uint32_t), 64u },
+    { ProgramBuffer::Dynamic, 16u, 16u },
+    { ProgramBuffer::InstanceRecords, 16u, 16u },
+    { ProgramBuffer::BinRecordWords, sizeof(uint32_t), 256u },
+};
+
+// A whole image of `elements`; with `atLeastOne`, an empty table is one zeroed element.
+template <class T>
+org::modules::BufferIntent ImageIntent(std::span<const T> elements, bool atLeastOne = false)
+{
+    org::modules::BufferIntent intent;
+    intent.elementCount = atLeastOne ? std::max<size_t>(elements.size(), 1u) : elements.size();
+    intent.image.resize(intent.elementCount * sizeof(T));
+    if (!elements.empty()) std::memcpy(intent.image.data(), elements.data(), elements.size() * sizeof(T));
+    return intent;
+}
+
 } // namespace
+
+std::string ProgramBufferExportName(ProgramBuffer buffer)
+{
+    const auto surfaceExport = [](std::string_view name) {
+        for (const surface::Target& target : surface::Targets())
+            if (target.name == name) return surface::ExportName({}, true, target);
+        return std::string(name);
+    };
+    switch (buffer) {
+    case ProgramBuffer::Rows: return std::string(programs::res::Rows);
+    case ProgramBuffer::Constants: return std::string(programs::res::Constants);
+    case ProgramBuffer::Spans: return std::string(programs::res::Spans);
+    case ProgramBuffer::DynamicOffsets: return std::string(programs::res::DynamicOffsets);
+    case ProgramBuffer::Dynamic: return std::string(programs::res::Dynamic);
+    case ProgramBuffer::InstanceRecords: return std::string(programs::res::InstanceRecords);
+    case ProgramBuffer::BinRecordWords: return std::string(evaluation::res::BinRecordWords);
+    case ProgramBuffer::Footprints: return std::string(programs::res::Footprints);
+    case ProgramBuffer::RecordPool: return surfaceExport(surface::RecordPool);
+    case ProgramBuffer::RecordCursor: return surfaceExport(surface::RecordCursor);
+    case ProgramBuffer::Count: break;
+    }
+    return {};
+}
 
 std::string_view BinBufferName(BinBuffer buffer)
 {
@@ -99,8 +150,45 @@ Module::Module(org::modules::IModuleHost* host, ModuleOptions options)
                 bins.resolver[size_t(buffer)] = m_publication->Resolver(bins.family[size_t(buffer)]);
             }
         }
-        std::scoped_lock lock(m_binMutex);
-        PostBins(std::max(1u, m_options.initialBins));
+        {
+            std::scoped_lock lock(m_binMutex);
+            PostBins(std::max(1u, m_options.initialBins));
+        }
+        // The program storage group. Its first post is the host's (PostProgramStorage), once its own families have joined.
+        m_programGroup = m_publication->CreateGroup("Materials::Programs");
+        for (const ProgramSpec& spec : kProgramGroup) {
+            org::modules::BufferFamilyDesc desc;
+            desc.name = ProgramBufferExportName(spec.buffer);
+            desc.elementStride = spec.stride;
+            desc.growth = org::services::GrowthPolicy::Doubling(m_options.minimumTableCapacity != 0u ? m_options.minimumTableCapacity : spec.capacity);
+            m_programFamilies[size_t(spec.buffer)] = m_publication->RegisterFamily(std::move(desc), m_programGroup);
+        }
+        // The families the GPU writes, each posted on its own when it grows: the pool is rewritten every frame; the cursor and
+        // the footprints keep what the GPU writes, from the contents a version starts with.
+        struct FeedbackSpec { ProgramBuffer buffer; uint64_t capacity; bool gpuWritten; };
+        const FeedbackSpec feedback[] = {
+            { ProgramBuffer::RecordPool, surface::kRecordPoolInitialWords, true },
+            { ProgramBuffer::RecordCursor, surface::kRecordCursorWords, false },
+            { ProgramBuffer::Footprints, FootprintFeedback{}.Words(), false },
+        };
+        for (const FeedbackSpec& spec : feedback) {
+            org::modules::BufferFamilyDesc desc;
+            desc.name = ProgramBufferExportName(spec.buffer);
+            desc.elementStride = sizeof(uint32_t);
+            desc.growth = org::services::GrowthPolicy::Doubling(spec.capacity);
+            desc.gpuWritten = spec.gpuWritten;
+            desc.gpuModified = !spec.gpuWritten;
+            m_programFamilies[size_t(spec.buffer)] = m_publication->RegisterFamily(std::move(desc));
+        }
+        for (size_t buffer = 0; buffer < size_t(ProgramBuffer::Count); ++buffer)
+            m_programResolvers[buffer] = m_publication->Resolver(m_programFamilies[buffer]);
+        GrowRecordPool(surface::kRecordPoolInitialWords);
+        // The cursor starts zeroed. The demand readback runs after whichever graph runs next, which in the first frames can be one
+        // without the classification, so an unwritten cursor was read back as demand: once, 0xE0000000 words, a 16 GB pool and a
+        // failed submission (Materials_Cutover.md stage 2c).
+        const std::vector<uint32_t> cursor(surface::kRecordCursorWords, 0u);
+        m_publication->Post(m_programFamilies[size_t(ProgramBuffer::RecordCursor)], ImageIntent(std::span<const uint32_t>(cursor)));
+        PostFootprints(FootprintFeedback{}.Words(), slab::mg::kFootprintNone);
     }
     // Persistent: the tables never change, so they are made once, here, and every build provides the same objects.
     auto* textures = host ? host->GetService<org::modules::ITextureService>() : nullptr;
@@ -155,6 +243,54 @@ std::shared_ptr<org::IResourceResolver> Module::BinResolver(size_t classificatio
     return classification < m_bins.size() && buffer < BinBuffer::Count ? m_bins[classification].resolver[size_t(buffer)] : nullptr;
 }
 
+Module::FamilyId Module::RegisterProgramHostFamily(org::modules::BufferFamilyDesc desc)
+{
+    return m_publication ? m_publication->RegisterFamily(std::move(desc), m_programGroup) : 0u;
+}
+
+void Module::PostProgramStorage(const ProgramStorage& storage, std::span<const uint32_t> binRecordWords, Intents hostIntents)
+{
+    if (!m_publication) return;
+    const auto add = [&](ProgramBuffer buffer, org::modules::BufferIntent intent) {
+        hostIntents.emplace_back(m_programFamilies[size_t(buffer)], std::move(intent));
+    };
+    // A table without entries keeps one zeroed element (the instance records' header alone: capacity 0).
+    add(ProgramBuffer::Rows, ImageIntent(std::span<const MaterialInstanceRow>(storage.rows), true));
+    add(ProgramBuffer::Constants, ImageIntent(std::span<const ProgramStorage::Row16>(storage.constants), true));
+    add(ProgramBuffer::Spans, ImageIntent(std::span<const MaterialBindingSpanEntry>(storage.spans), true));
+    add(ProgramBuffer::DynamicOffsets, ImageIntent(std::span<const uint32_t>(storage.dynamicOffsets)));
+    add(ProgramBuffer::Dynamic, ImageIntent(std::span<const ProgramStorage::Row16>(storage.dynamic), true));
+    add(ProgramBuffer::InstanceRecords, ImageIntent(std::span<const ProgramStorage::Row16>(storage.instanceRecords), true));
+    add(ProgramBuffer::BinRecordWords, ImageIntent(binRecordWords));
+    m_publication->PostGroup(m_programGroup, std::move(hostIntents));
+}
+
+uint32_t Module::RecordPoolWords() const
+{
+    return m_recordPoolWords.load(std::memory_order_acquire);
+}
+
+void Module::GrowRecordPool(uint32_t words)
+{
+    if (!m_publication) return;
+    org::modules::BufferIntent pool;
+    pool.elementCount = pool.capacity = words;
+    m_publication->Post(m_programFamilies[size_t(ProgramBuffer::RecordPool)], std::move(pool));
+    m_recordPoolWords.store(words, std::memory_order_release);
+}
+
+void Module::PostFootprints(uint32_t words, uint32_t value)
+{
+    if (!m_publication) return;
+    const std::vector<uint32_t> image(words, value);
+    m_publication->Post(m_programFamilies[size_t(ProgramBuffer::Footprints)], ImageIntent(std::span<const uint32_t>(image)));
+}
+
+std::shared_ptr<org::IResourceResolver> Module::ProgramResolver(ProgramBuffer buffer) const
+{
+    return buffer < ProgramBuffer::Count ? m_programResolvers[size_t(buffer)] : nullptr;
+}
+
 void Module::Describe(org::modules::facade::ManifestBuilder& manifest)
 {
     manifest.Name(std::string(kModuleName));
@@ -173,6 +309,8 @@ void Module::Describe(org::modules::facade::ManifestBuilder& manifest)
         for (const std::string_view name : kFrameBuffers)
             manifest.Export(ClassificationExport(classification, name), org::ResourceKind::Buffer, org::ResourceLifetime::Frame);
     }
+    for (size_t buffer = 0; buffer < size_t(ProgramBuffer::Count); ++buffer)
+        manifest.Export(ProgramBufferExportName(ProgramBuffer(buffer)), org::ResourceKind::Buffer, org::ResourceLifetime::Published);
 }
 
 void Module::ProvideExports(org::modules::facade::ExportSetup& exports)
@@ -182,6 +320,8 @@ void Module::ProvideExports(org::modules::facade::ExportSetup& exports)
         for (const BinBuffer buffer : kBinBuffers)
             if (const auto& resolver = m_bins[classification].resolver[size_t(buffer)])
                 exports.ProvideResolver(ClassificationExport(classification, BinBufferName(buffer)), resolver);
+    for (size_t buffer = 0; buffer < size_t(ProgramBuffer::Count); ++buffer)
+        if (m_programResolvers[buffer]) exports.ProvideResolver(ProgramBufferExportName(ProgramBuffer(buffer)), m_programResolvers[buffer]);
     // The surfaces: made again only for another extent, so a host's graphs of one extent (its epochs) read one set.
     const auto extent = exports.RenderExtent();
     if (!extent) return; // no extent: a build that reads a surface fails naming the export

@@ -41,17 +41,17 @@ New surface targets (`SurfaceContract.h`, `BuiltinResources.h.json`):
 | `RecordPool` | uint structured buffer. Stage 2b: `kRecordPoolWordsPerPixel` (24) words per pixel. Stage 3: content-sized, grown from the read-back cursor ([Materials_Program_Bins.md](Materials_Program_Bins.md) section 4) | The per-frame record pool. |
 | `RecordCursor` | uint structured buffer, 4 words | The pool's allocation cursor, word 0. |
 
-Shader ids for the targets are in `Plugins/Materials/shaders/include/surfaceTargets.hlsli`. Header bits and classes moved
-to `surfaceHeader.hlsli`. The host maps ids in `shaders/host/materials/materials_surface.hlsli`.
+The module's shaders name the targets by export name (`Materials::Surface::<plane>`; `surfaceTargets.hlsli` lists them;
+shader ids and the host's id map went in OP6b.3c). Header bits and classes moved to `surfaceHeader.hlsli`.
 
 **Allocation.** One atomic per wave, not the plan's per-bin prefix sum. The wave's complex lanes share a record size R:
 the largest of their word bounds (`MaterialSurfaceRecordBound`). The wave takes `ceil(k/32)` blocks of 32 records. A wave
 whose records do not fit stores its complex pixels as their simple projection. Per-bin prefix sums need a compile-time R,
 which comes with compiled programs (stage 3).
 
-**Cursor reset.** `ClearMaterialCountersCS` zeroes it. The reset pass now always dispatches at least one group. The
-reset names the cursor through `MaterialsHostSurfaceRecordCursor`, not `MaterialsHostSurfaceTarget`. The pipeline's slot
-scan follows calls, and the switch in `MaterialsHostSurfaceTarget` names every target.
+**Cursor reset.** `ClearMaterialCountersCS` zeroes it. The reset pass now always dispatches at least one group. Since
+OP6b.3c the module's shaders name the cursor and each plane by the module's export names
+(`ResourceDescriptorIndex(Materials::Surface::RecordCursor)`), which the graph aliases to the host's names.
 
 **Emission.** The writer folds emission at the view (N8) only when the pixel has emission. The evaluation passes declare
 the closure tables for it.

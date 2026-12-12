@@ -1,10 +1,11 @@
 #ifndef HOST_MATERIALS_SURFACE_HLSLI
 #define HOST_MATERIALS_SURFACE_HLSLI
 
-// BasicRenderer's surface targets for the module's surface write (MaterialsShaders/include/surfaceTargets.hlsli): the
-// Builtin::Surface names its graph registers the module's targets under (SurfaceContract.h's names, generated
-// BuiltinResources.h), and the primary camera's view direction at a pixel. A program's ray hit variant (PSO_CLOD_RAY_HIT) writes
-// the hit surface, which its pass names under the same names, and sees along the hit's ray.
+// BasicRenderer's part of the module's surface write (MaterialsShaders/include/surfaceTargets.hlsli): the contributor write's
+// targets by the Builtin::Surface names its graph registers the module's targets under (SurfaceContract.h's names, generated
+// BuiltinResources.h), and the primary camera's view direction at a pixel. The module's own writes read the targets by the
+// module's export names (Materials::Surface::*), which the graph aliases to these. A program's ray hit variant (PSO_CLOD_RAY_HIT)
+// writes the hit surface, which its pass names under the module's names, and sees along the hit's ray.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -14,46 +15,8 @@
 #include "PerPassRootConstants/materialsHostRootConstants.h"
 #endif
 
-uint MaterialsHostSurfaceTarget(uint target)
-{
-    switch (target)
-    {
-    case MATERIAL_SURFACE_TARGET_BASE_COLOR_OPACITY:
-        return ResourceDescriptorIndex(Builtin::Surface::BaseColorOpacity);
-    case MATERIAL_SURFACE_TARGET_NORMAL_ROUGHNESS:
-        return ResourceDescriptorIndex(Builtin::Surface::NormalRoughness);
-    case MATERIAL_SURFACE_TARGET_SPECULAR_AO:
-        return ResourceDescriptorIndex(Builtin::Surface::SpecularAo);
-    case MATERIAL_SURFACE_TARGET_EMISSIVE:
-        return ResourceDescriptorIndex(Builtin::Surface::Emissive);
-    case MATERIAL_SURFACE_TARGET_MOTION:
-        return ResourceDescriptorIndex(Builtin::Surface::Motion);
-    case MATERIAL_SURFACE_TARGET_IDENTITY:
-        return ResourceDescriptorIndex(Builtin::Surface::Identity);
-    case MATERIAL_SURFACE_TARGET_RECORDS:
-        return ResourceDescriptorIndex(Builtin::Surface::Records);
-    case MATERIAL_SURFACE_TARGET_SLAB_HEADER:
-        return ResourceDescriptorIndex(Builtin::Surface::SlabHeader);
-    case MATERIAL_SURFACE_TARGET_RECORD_OFFSET:
-        return ResourceDescriptorIndex(Builtin::Surface::RecordOffset);
-    case MATERIAL_SURFACE_TARGET_RECORD_POOL:
-        return ResourceDescriptorIndex(Builtin::Surface::RecordPool);
-    case MATERIAL_SURFACE_TARGET_RECORD_CURSOR:
-        return ResourceDescriptorIndex(Builtin::Surface::RecordCursor);
-    default:
-        return 0xFFFFFFFFu;
-    }
-}
-
-// The record pool's allocation cursor alone, for a pass that declares only it (the module's counter reset): a call to
-// MaterialsHostSurfaceTarget reaches every target's name, and the pipeline's slot scan would ask for all of them.
-uint MaterialsHostSurfaceRecordCursor()
-{
-    return ResourceDescriptorIndex(Builtin::Surface::RecordCursor);
-}
-
 // The contributor write's targets (materials.surface.write: SurfaceContract.h WriteInterfaceResources), naming no other
-// target for the same reason.
+// target: the pipeline's slot scan follows calls by name.
 MaterialSurfaceWriteTargets MaterialsHostSurfaceWriteTargets()
 {
     MaterialSurfaceWriteTargets targets;

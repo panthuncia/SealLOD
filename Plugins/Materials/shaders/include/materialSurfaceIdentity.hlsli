@@ -49,18 +49,18 @@ void MaterialWriteSurfaceTargets(uint2 pixel, float4 baseColorOpacity, float4 no
     float2 motionVector, uint header, bool hasRecord, uint recordOffset)
 {
     MaterialSurfaceWriteTargets targets;
-    targets.baseColorOpacity = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_BASE_COLOR_OPACITY);
-    targets.normalRoughness = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_NORMAL_ROUGHNESS);
-    targets.specularAo = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_SPECULAR_AO);
-    targets.emissive = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_EMISSIVE);
-    targets.motion = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_MOTION);
-    targets.identity = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_IDENTITY);
-    targets.records = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORDS);
-    targets.slabHeader = MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_SLAB_HEADER);
+    targets.baseColorOpacity = ResourceDescriptorIndex(Materials::Surface::BaseColorOpacity);
+    targets.normalRoughness = ResourceDescriptorIndex(Materials::Surface::NormalRoughness);
+    targets.specularAo = ResourceDescriptorIndex(Materials::Surface::SpecularAo);
+    targets.emissive = ResourceDescriptorIndex(Materials::Surface::Emissive);
+    targets.motion = ResourceDescriptorIndex(Materials::Surface::Motion);
+    targets.identity = ResourceDescriptorIndex(Materials::Surface::Identity);
+    targets.records = ResourceDescriptorIndex(Materials::Surface::Records);
+    targets.slabHeader = ResourceDescriptorIndex(Materials::Surface::SlabHeader);
     MaterialWriteSurfaceGuides(targets, pixel, baseColorOpacity, normalRoughness, specularAo, emissive, motionVector, header);
     if (hasRecord)
     {
-        RWTexture2D<uint> offsetTexture = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORD_OFFSET)];
+        RWTexture2D<uint> offsetTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordOffset)];
         offsetTexture[pixel] = recordOffset;
     }
 }
@@ -71,8 +71,8 @@ void MaterialWriteSurfaceTargets(uint2 pixel, float4 baseColorOpacity, float4 no
 // that match it; waves hold a few distinct records.
 void MaterialWriteSurfaceIdentity(uint2 pixel, MaterialSurfaceRecord record, uint semanticFamily, uint payloadProfile)
 {
-    RWTexture2D<uint2> surfaceIdentity = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_IDENTITY)];
-    RWStructuredBuffer<MaterialSurfaceRecord> surfaceRecords = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORDS)];
+    RWTexture2D<uint2> surfaceIdentity = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Identity)];
+    RWStructuredBuffer<MaterialSurfaceRecord> surfaceRecords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Records)];
     uint width;
     uint height;
     surfaceIdentity.GetDimensions(width, height);

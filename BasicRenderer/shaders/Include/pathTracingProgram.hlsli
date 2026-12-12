@@ -6,8 +6,8 @@
 // hit fetches it (clodFetchPathHit.hlsli: ray-cone derivatives), then the program's fitted kernel runs at preset 0, as the
 // program's bin and its ray hit variant run it (materials_program_pixel.hlsli). The form stays in registers.
 //
-// The instance: the row's binding (Materials::Programs::Bindings), or with PATH_TRACE_PROGRAM_PROXY the row's proxy instance
-// (Materials::Programs::ProxyRows), which ray generation selects the proxy's hit group for while the row's own program has no
+// The instance: the row's binding (its row record's binding), or with PATH_TRACE_PROGRAM_PROXY the row's proxy instance
+// (its row record's proxyRow), which ray generation selects the proxy's hit group for while the row's own program has no
 // hit group in the state object.
 //
 // A two-sided program's back face shades the side facing the ray (MaterialsHostTwoSidedFlip), as in the ray hit variant.

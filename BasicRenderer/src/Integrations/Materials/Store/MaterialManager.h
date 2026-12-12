@@ -18,7 +18,6 @@
 #include <BasicRenderer/Streaming/MaterialRequests.h>
 #include <BasicRenderer/Diagnostics/MaterialTextureStreamingStats.h>
 #include "Interfaces/IResourceProvider.h"
-#include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include "Assets/Textures/Streaming/ITextureStreamingFeedbackService.h"
 #include "Integrations/Materials/Evaluation/MaterialBinRegistry.h"

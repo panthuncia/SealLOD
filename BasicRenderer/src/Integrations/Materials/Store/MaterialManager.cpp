@@ -14,6 +14,7 @@
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include "Utilities/Utilities.h"
 #include "Runtime/Publication/BrModulePublicationService.h"
 #include <Materials/MaterialsModule.h>
 #include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
@@ -318,22 +319,17 @@ MaterialManager::MaterialManager() {
 	m_materialBufferCapacity = kInitialMaterialBufferCapacity;
 	m_materialBaseJournal.Initialize({}, 0, m_materialBufferCapacity);
 	m_materialCoverageJournal.Initialize({}, 0, m_materialBufferCapacity);
-	auto startupBase = DynamicStructuredBuffer<PerMaterialCB>::CreateShared(1, "StartupFallback::PerMaterialDataBuffer", true);
-	auto startupCoverage = DynamicStructuredBuffer<PerMaterialCoverageCB>::CreateShared(1, "StartupFallback::PerMaterialCoverageBuffer", true);
+	// The tables' stand-ins before the first material state: one element each, never resized or written.
+	auto startupBase = CreateIndexedStructuredBuffer(1, sizeof(PerMaterialCB), true);
+	auto startupCoverage = CreateIndexedStructuredBuffer(1, sizeof(PerMaterialCoverageCB), true);
 	m_textureStreamingManager = TextureStreamingManager::CreateUnique();
 	org::memory::SetResourceUsageHint(*startupBase, "Material startup fallback");
 	org::memory::SetResourceUsageHint(*startupCoverage, "Material startup fallback");
 
 	// The classification buffers (pixel counts, offsets, write cursors, record bases, block sums, commands, per classification) are
 	// the materials module's (SetMaterialsModule).
-	// The program bins' tables, the per-bin record words, and the record pool with its cursor.
-	// Its published storage goes through the renderer's module publication service (made before this manager).
-	m_programTable = std::make_unique<br::render::BrMaterialProgramTable>(br::render::GetModulePublicationService());
-	m_programTable->AddResources(m_resources, m_resolvers);
-	// Texture streaming is the programs' footprint feedback's client (Materials_Cutover.md stage 3e).
-	m_programTable->SetFootprintSink([streaming = m_textureStreamingManager.get()](std::span<const std::pair<uint32_t, float>> footprints) {
-		if (streaming) streaming->ReportTextureFootprints(footprints);
-	});
+	// The program table (the program bins, their storage and the row records) is made with the materials module, whose
+	// program storage it fills (SetMaterialsModule).
 	m_materialStartupFallbacks = {
 		std::shared_ptr<org::Resource>(startupBase),
 		std::shared_ptr<org::Resource>(startupCoverage)
@@ -2253,6 +2249,16 @@ void MaterialManager::EnsureBinBufferCapacity(unsigned int requiredSlots) {
 
 void MaterialManager::SetMaterialsModule(std::shared_ptr<::materials::Module> module) {
 	if (module) {
+		// The program table: its storage is the module's, and its own families post through the renderer's module publication
+		// service (made before this manager). Set once, before any material is bound (the renderer sets the module at startup).
+		if (!m_programTable) {
+			m_programTable = std::make_unique<br::render::BrMaterialProgramTable>(br::render::GetModulePublicationService(), module);
+			m_programTable->AddResources(m_resources, m_resolvers);
+			// Texture streaming is the programs' footprint feedback's client (Materials_Cutover.md stage 3e).
+			m_programTable->SetFootprintSink([streaming = m_textureStreamingManager.get()](std::span<const std::pair<uint32_t, float>> footprints) {
+				if (streaming) streaming->ReportTextureFootprints(footprints);
+			});
+		}
 		if (const auto publication = br::render::GetModulePublicationService()) m_binCapacityRoot.store(publication->PostedRootRevision());
 		if (m_programTable) {
 			m_programTable->SetPixelCountResolver(module->BinResolver(0, ::materials::BinBuffer::PixelCounts));

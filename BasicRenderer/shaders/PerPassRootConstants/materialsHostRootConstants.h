@@ -14,7 +14,7 @@ using enum org::modules::abi::MiscUintRootConstant;
 // The fixed voxel fallback bin (MaterialBinKeys.h) the binning passes list voxel content without a live program under
 // (clodHostMaterial.hlsli).
 #define VISBUF_VOXEL_MATERIAL_BIN_INDEX UintRootConstant12
-// The rows of the program bindings (Materials::Programs::Bindings), 0 when no material is bound to a compiled program
+// The rows of the program bindings (the row records, Builtin::MaterialPrograms::RowRecords), 0 when no material is bound to a compiled program
 // (materials_classify.hlsli).
 #define MATERIALS_HOST_PROGRAM_BINDING_ROWS UintRootConstant18
 // The reflection hit buffer of the ray hit classification and of a program's ray hit variant (RayTracedReflectionsPass.h's hit

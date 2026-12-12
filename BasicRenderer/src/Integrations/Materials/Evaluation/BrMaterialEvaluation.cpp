@@ -104,8 +104,8 @@ namespace br::render {
             DeclareClusterConstants(builder, views, bindings);
             builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer,
                 Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer);
-            // A material bound to a compiled program is listed under the program's bin (BrMaterialPrograms.h).
-            builder.ShaderResource(program_res::Bindings);
+            // A material bound to a compiled program is listed under the program's bin (BrMaterialPrograms.h: the row records).
+            builder.ShaderResource(program_res::RowRecords);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
             return bindings;
         }
@@ -125,8 +125,8 @@ namespace br::render {
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
                 Builtin::SkeletonResources::InverseSkinMatrices);
             // Compiled programs (materials_program_host.hlsli, materials_program_pixel.hlsli, materials_program_binding.hlsli).
-            builder.ShaderResource(program_res::Bindings, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
-                program_res::Dynamic, program_res::InstanceRecords, program_res::Displacement, program_res::ProxyRows);
+            builder.ShaderResource(program_res::RowRecords, program_res::Rows, program_res::Constants, program_res::Spans,
+                program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords);
             // Their footprint feedback (materialFootprint.hlsli), which texture streaming's requests come from; materials seen in
             // reflections ask for their mips like any others.
             builder.UnorderedAccess(program_res::Footprints);
@@ -239,7 +239,7 @@ namespace br::render {
         HostBindings DeclareHitClassify(org::PassBuilder& builder, const std::shared_ptr<org::Buffer>& hits) {
             HostBindings bindings;
             bindings.constants.push_back(ViewConstant(MATERIALS_HOST_RAY_HITS_BUFFER, builder.ShaderResource(hits)));
-            builder.ShaderResource(program_res::RayHitBins);
+            builder.ShaderResource(program_res::RowRecords);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
             return bindings;
         }
@@ -290,7 +290,10 @@ namespace br::render {
         ::materials::ModuleOptions options;
         options.classifications = { std::string(kBrMaterialsMainClassification), std::string(kBrMaterialsHitClassification) };
         if (const uint64_t forced = BrMaterialTableMinCapacity(); forced != 0u)
+        {
             options.initialBins = static_cast<uint32_t>(std::min<uint64_t>(forced, ::materials::evaluation::kMaxBins));
+            options.minimumTableCapacity = forced;
+        }
         return ::materials::Module::Create(&ModuleHost(), std::move(options));
     }
 
@@ -309,6 +312,10 @@ namespace br::render {
         }
         for (const std::string_view name : { ::materials::evaluation::res::PixelList, ::materials::evaluation::res::TotalPixelCount })
             bindings.resources[::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name)] = BrRayHitResourceName(name);
+        // The record pool and its cursor (shared by both classifications), by the names the passes and the lighting declare. The
+        // program storage keeps the module's names.
+        bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordPool)] = std::string(::materials::surface::RecordPool);
+        bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordCursor)] = std::string(::materials::surface::RecordCursor);
         return bindings;
     }
 

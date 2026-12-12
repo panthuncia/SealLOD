@@ -11,7 +11,7 @@
 // (F0 square-root encoded, BF-21; Emissive.a the EON sigma), as the encoder writes a simple pixel. Any other pixel takes a record
 // (MaterialSurfaceRecordWords, MaterialSurfaceAllocateRecord) and encodes its tree there.
 //
-// The host implements MaterialsHostSurfaceTarget and MaterialsHostSurfaceView (surfaceTargets.hlsli). The evaluation passes
+// The host implements MaterialsHostSurfaceView (surfaceTargets.hlsli); the targets are read by the module's names. The evaluation passes
 // declare the closure tables (the emission fold reads them). MATERIALS_FORM_MAX_CLOSURES sizes the tree and its encoder: 3 unless
 // the host sets fewer before including this (the format holds 4; Materials_Renderer_Storage.md §5).
 
@@ -23,7 +23,7 @@
 
 void MaterialSurfacePoolStore(uint address, uint value)
 {
-    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[MaterialsHostSurfaceTarget(MATERIAL_SURFACE_TARGET_RECORD_POOL)];
+    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordPool)];
     pool[address] = value;
 }
 #define MATERIALS_RECORD_POOL_STORE(address, value) MaterialSurfacePoolStore(address, value)

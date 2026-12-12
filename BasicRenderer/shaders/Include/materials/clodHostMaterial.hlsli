@@ -17,6 +17,7 @@
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/materialFlags.hlsli"
+#include "include/materials/materialRowRecord.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
 #include "PerPassRootConstants/visUtilRootConstants.h"
 
@@ -60,8 +61,8 @@ uint ClodHostMaterialBin(uint materialSlot, uint featureMask)
 
 // The raster bucket a cluster is sorted into. The bucket's raster flags (published with the buckets) choose its PSO. A material
 // row live on a blended program draws in one of the program's forward buckets (docs/material/Materials_Cutover.md stages 6 and
-// 6c; the program table's Materials::Programs::ForwardBuckets), where AVBOIT runs the program's kernel. The program has a
-// bucket per geometry key, the base bucket's skinned bit (BR_MATERIAL_RASTER_FLAGS_SKINNED in Materials::Programs::BucketFlags):
+// 6c; the row record's forwardBuckets, materialRowRecord.hlsli), where AVBOIT runs the program's kernel. The program has a
+// bucket per geometry key, the base bucket's skinned bit (BR_MATERIAL_RASTER_FLAGS_SKINNED in Builtin::MaterialPrograms::BucketFlags):
 // a row's entry is (bucket + 1 without it, bucket + 1 with it), 0 while not live. Reyes patches keep their own bucket: AVBOIT
 // rasterizes clusters only.
 //
@@ -71,13 +72,12 @@ uint ClodHostMaterialBin(uint materialSlot, uint featureMask)
 
 uint ClodHostForwardEntry(ClodHostMaterialRecord record)
 {
-    StructuredBuffer<uint2> forwardBuckets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::ForwardBuckets)];
-    const uint2 forward = forwardBuckets[record.materialDataIndex];
+    const uint2 forward = BrLoadMaterialRowRecord(record.materialDataIndex).forwardBuckets;
     if (all(forward == 0u))
     {
         return 0u;
     }
-    StructuredBuffer<uint> bucketFlags = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::BucketFlags)];
+    StructuredBuffer<uint> bucketFlags = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::MaterialPrograms::BucketFlags)];
     return (bucketFlags[record.rasterBucket] & BR_MATERIAL_RASTER_FLAGS_SKINNED) != 0u ? forward.y : forward.x;
 }
 
