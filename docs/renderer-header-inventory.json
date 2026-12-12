@@ -3964,6 +3964,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/RendererStateRequestService.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/TaskScheduler.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/VersionedGpuBuffer.h",
+      "BasicRenderer/BasicRenderer/src/Assets/Textures/Streaming/MaterialTextureTransferService.h",
       "BasicRenderer/BasicRenderer/src/Assets/Textures/Streaming/TextureBindingArtifacts.h",
       "BasicRenderer/BasicRenderer/src/Assets/Textures/Streaming/TextureStreamingManager.h",
       "BasicRenderer/BasicRenderer/src/Assets/Textures/TextureFactory.h",

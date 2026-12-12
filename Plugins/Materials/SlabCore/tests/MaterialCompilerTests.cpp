@@ -5,6 +5,7 @@
 // exact and binary32 instance values. The fixtures and MaterialX's test suite run in MaterialCompilerFixtureTests. CPU only.
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialCoverage.h"
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialProgram.h"
@@ -512,6 +514,10 @@ namespace {
 			b.Outputs().coverage = B::Out(b.Node("multiply", BaseType::Float, {Arg("in1", B::Out(t1)), Arg("in2", B::Out(t2))}, "m"));
 		} else if (which == "noise") {
 			b.Outputs().coverage = B::Out(b.Node("noise2d", BaseType::Float, {Arg("texcoord", B::Out(uv))}, "n"));
+		} else if (which == "noise_field") {
+			// Noise around the cutoff at six cells per unit: the mask test's field.
+			const NodeId scaled = b.Node("multiply", BaseType::Vector2, {Arg("in1", B::Out(uv)), Arg("in2", Value::Vector2(6.0, 6.0))}, "suv");
+			b.Outputs().coverage = B::Out(b.Node("noise2d", BaseType::Float, {Arg("texcoord", B::Out(scaled)), Arg("pivot", 0.5)}, "n"));
 		} else if (which == "position") {
 			const NodeId pos = b.Node("position", BaseType::Vector3, {Arg("space", Value::String("object"))}, "pos");
 			b.Outputs().coverage = B::Out(b.Node("extract", BaseType::Float, {Arg("in", B::Out(pos)), Arg("index", Value::Integer(0))}, "px"));
@@ -544,6 +550,7 @@ namespace {
 			{"uv1", CoverageClass::Canonical},
 			{"two_textures", CoverageClass::Bakeable},
 			{"noise", CoverageClass::Bakeable},
+			{"noise_field", CoverageClass::Bakeable},
 			{"texture_mix", CoverageClass::Bakeable},
 			{"position", CoverageClass::Programmable},
 			{"time", CoverageClass::Programmable},
@@ -563,6 +570,85 @@ namespace {
 				"the dynamic transform's details");
 		Require(Compile(CoverageGraph("per_frame")).program->coverage.constantClasses & (1u << uint32_t(ConstantClass::PerFrameDynamic)), "per-frame factor");
 		Require(Compile(CoverageGraph("uv1")).program->coverage.uvSet == 1, "uv1's set");
+	}
+
+	// Class 2 baked into a mask (MaterialCoverage.h BakeCoverageMask, Materials_Overhaul_Plan.md OP6.2b): the mask's test, as a
+	// linear sampler reads it, against the programmable twin (the reference's coverage of the source graph) at points off the
+	// texel grid. A point may test differently only within one texel of the twin's cutoff boundary.
+	void TestCoverageMasks() {
+		// Texels periodic in the unit square whose products cross the cutoff, by file.
+		const TexelFixture texels = [](const TextureQuery &q) -> std::optional<std::array<double, 4>> {
+			const double k = 0.173 * static_cast<double>(q.file.size()), tau = 6.28318530717958648;
+			std::array<double, 4> t{};
+			for (uint32_t c = 0; c < 4u; ++c) {
+				t[c] = 0.5 + 0.5 * std::sin(tau * ((1.0 + c % 2u) * q.uv[0] + (2.0 - c % 2u) * q.uv[1] + k + 0.25 * c));
+			}
+			return t;
+		};
+		for (const char *which : {"two_textures", "noise_field", "texture_mix", "factor"}) {
+			const MaterialGraph g = CoverageGraph(which);
+			const CompileResult r = Compile(g);
+			const auto start = std::chrono::steady_clock::now();
+			const CoverageMask mask = BakeCoverageMask(*r.program, r.instance, Host(), texels, {128u, 96u});
+			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+			Require(mask.ok, std::string(which) + ": no mask: " + mask.reason);
+			Require(mask.row.test && mask.row.cls == CoverageClass::Canonical && mask.row.reads.size() == 1 &&
+						mask.row.reads[0].role == kCoverageMaskRole && mask.row.uvSet == 0 && std::abs(mask.row.cutoff - 0.5) < 1e-12,
+					std::string(which) + ": the mask's row");
+			const LinkResult link = Link(g, Host());
+			const auto twin = [&](double u, double v) {
+				ReferenceInputs in = Inputs();
+				in.sample.values["uv0"] = Value::Vector2(u, 1.0 - v); // MaterialX space
+				in.texels = texels;
+				MaterialReference reference(g, link, std::move(in));
+				return reference.EvaluateMaterial().coverage;
+			};
+			const double low = mask.wrap ? -0.75 : 0.0, span = mask.wrap ? 2.5 : 1.0;
+			uint32_t seed = 12345u, differ = 0u, points = 0u, covered = 0u;
+			bool caught = false;
+			const auto next = [&seed] {
+				seed = seed * 1664525u + 1013904223u;
+				return (seed >> 8) / double(1u << 24);
+			};
+			const double tu = 1.0 / mask.width, tv = 1.0 / mask.height;
+			for (; points < 3000u; ++points) {
+				const double u = low + span * next(), v = low + span * next();
+				const bool expected = twin(u, v) >= mask.row.cutoff;
+				covered += expected ? 1u : 0u;
+				const double sampled = EvaluateCoverageRow(mask.row, {u, v}, [&](uint32_t role, std::array<double, 2> t) {
+					Require(role == kCoverageMaskRole, "the mask row reads the mask");
+					const double m = SampleCoverageMask(mask, t);
+					return std::array<double, 4>{m, m, m, m};
+				});
+				const auto nearBoundary = [&] {
+					for (int dy = -1; dy <= 1; ++dy) {
+						for (int dx = -1; dx <= 1; ++dx) {
+							if ((dx != 0 || dy != 0) && (twin(u + dx * tu, v + dy * tv) >= mask.row.cutoff) != expected) return true;
+						}
+					}
+					return false;
+				};
+				// The check's own control: the mask read three texels off must fail it somewhere.
+				const double shifted = SampleCoverageMask(mask, {u + 3.0 * tu, v + 3.0 * tv});
+				if (!caught && (shifted >= mask.row.cutoff) != expected && !nearBoundary()) caught = true;
+				if ((sampled >= mask.row.cutoff) == expected) {
+					continue;
+				}
+				++differ;
+				Require(nearBoundary(), std::string(which) + ": the mask tests differently at (" + std::to_string(u) + ", " + std::to_string(v) +
+									  ") more than one texel from the twin's boundary");
+			}
+			std::printf("  %-12s mask %ux%u %s in %.1f ms: %u of %u points covered, %u differ, all within one texel of the boundary\n", which,
+						mask.width, mask.height, mask.wrap ? "wrap" : "clamp", ms, covered, points, differ);
+			Require(caught, std::string(which) + ": a mask three texels off passes the check");
+			Require(covered > points / 10u && covered < points - points / 10u, std::string(which) + ": the twin's coverage does not cross the cutoff");
+		}
+		// Not bakeable: per-frame and non-UV inputs (class 3), a constant, opaque.
+		for (const char *which : {"time", "position", "uniform_weight", "opaque_mode"}) {
+			const CompileResult r = Compile(CoverageGraph(which));
+			const CoverageMask mask = BakeCoverageMask(*r.program, r.instance, Host(), texels, {16u, 16u});
+			Require(!mask.ok && !mask.reason.empty(), std::string(which) + ": baked a mask");
+		}
 	}
 
 	// --- Dynamic values and slot classes ---
@@ -718,6 +804,7 @@ int main() {
 		{"function body literals", TestFunctionBodyLiterals},
 		{"slices", TestSlices},
 		{"coverage classes", TestCoverageClasses},
+		{"coverage masks", TestCoverageMasks},
 		{"slot classes", TestSlotClasses},
 		{"families", TestFamilies},
 		{"fused branches", TestFusedBranches},

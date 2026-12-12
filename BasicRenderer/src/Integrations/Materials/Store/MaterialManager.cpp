@@ -1,6 +1,7 @@
 #include "Assets/Textures/Streaming/TextureStreamingManager.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
 #include "Assets/Textures/TextureFactory.h"
+#include "Assets/Textures/Streaming/MaterialTextureTransferService.h"
 #include "Runtime/Resources/ResourceManager.h"
 
 #include "Integrations/Materials/Store/MaterialOwnershipGuards.h"
@@ -372,6 +373,7 @@ void MaterialManager::BeginTextureStreamingFeedbackFrame(uint64_t frameIndex) {
 	(void)frameIndex;
 }
 void MaterialManager::InitializeTextureStreaming(TextureFactory& textureFactory, uint32_t framesInFlight) {
+	m_textureFactory = &textureFactory;
 	if (m_textureStreamingManager) {
 		m_textureStreamingManager->Initialize(textureFactory, framesInFlight);
 	}
@@ -477,17 +479,75 @@ void MaterialManager::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 
 }
 
 void MaterialManager::BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done) {
-	PostMaterialMutation([this, binding = std::move(binding), done = std::move(done)] {
-		std::vector<uint32_t> rows;
-		for (const auto& [materialID, material] : m_activeMaterialsByID) {
-			if (!material || material->GetName() != binding.material) continue;
-			rows.push_back(GetMaterialSlot(materialID));
+	// A baked coverage mask (OP6.2b) uploads first; the binding waits for it (ProcessPendingMaterialUpdates).
+	if (binding.coverageMask && binding.coverageMask->ok && binding.program && binding.program->alphaMode == slab::mg::AlphaMode::Mask) {
+		if (auto mask = CreateCoverageMaskTexture(*binding.coverageMask, binding.material)) {
+			std::lock_guard lock(m_maskedBindMutex);
+			m_maskedBindsWaiting.push_back({ std::move(binding), std::move(mask), std::move(done) });
+			return;
 		}
-		std::string error = m_programTable ? m_programTable->Bind(binding, rows) : std::string("no program table");
-		// A scripted program's coverage is not derived yet: its rows keep the description's (Materials_Cutover.md stage 10).
-		for (const uint32_t row : rows) SetSlotCoverage(row, {});
-		if (done) done(std::move(error));
-	});
+	}
+	PostMaterialMutation([this, binding = std::move(binding), done = std::move(done)] { ApplyMaterialProgramBind(binding, nullptr, done); });
+}
+
+std::shared_ptr<TextureAsset> MaterialManager::CreateCoverageMaskTexture(const slab::mg::CoverageMask& mask, const std::string& name) {
+	if (!m_textureFactory || !m_textureFactory->GetMaterialTextureTransferService() || mask.texels.size() != size_t(mask.width) * mask.height)
+		return nullptr;
+	// One level, R8: the alpha test reads the red channel with the mask's address mode (BakeCoverageMask's SampleCoverageMask).
+	org::TextureDescription desc;
+	desc.channels = 1;
+	desc.format = rhi::Format::R8_UNorm;
+	desc.hasSRV = true;
+	desc.generateMipMaps = false;
+	desc.imageDimensions.push_back({ mask.width, mask.height, mask.width, static_cast<uint64_t>(mask.width) * mask.height });
+	auto bytes = std::make_shared<std::vector<uint8_t>>(mask.texels);
+	const std::string label = "Coverage mask '" + name + "'";
+	auto image = m_textureFactory->CreateMaterialResidentPixelBuffer(std::move(desc), TextureFactory::TextureInitialData::FromBytes({ std::move(bytes) }), label, 1u);
+	static const std::shared_ptr<org::Sampler> clamp = [] {
+		rhi::SamplerDesc d{};
+		d.minFilter = d.magFilter = rhi::Filter::Linear;
+		d.mipFilter = rhi::MipFilter::Linear;
+		d.addressU = d.addressV = d.addressW = rhi::AddressMode::Clamp;
+		d.maxLod = (std::numeric_limits<float>::max)();
+		d.maxAnisotropy = 1;
+		d.compareOp = rhi::CompareOp::Always;
+		d.reduction = rhi::ReductionMode::Standard;
+		d.borderPreset = rhi::BorderPreset::TransparentBlack;
+		return org::Sampler::CreateSampler(d);
+	}();
+	return TextureAsset::CreateFromImage(std::move(image), mask.wrap ? org::Sampler::GetDefaultSampler() : clamp, label);
+}
+
+void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgramBinding& binding, const std::shared_ptr<TextureAsset>& mask,
+	const std::function<void(std::string)>& done) {
+	std::vector<uint32_t> rows;
+	for (const auto& [materialID, material] : m_activeMaterialsByID) {
+		if (!material || material->GetName() != binding.material) continue;
+		rows.push_back(GetMaterialSlot(materialID));
+	}
+	std::string error = m_programTable ? m_programTable->Bind(binding, rows) : std::string("no program table");
+	// The coverage: a baked mask's row (class 2, OP6.2b); else the description's, as scripted bindings name procedural textures
+	// the alpha tests cannot read (Materials_Cutover.md stage 10). Class 2 without a mask is an error: it runs as the projection.
+	SlotCoverage coverage;
+	if (error.empty() && mask) {
+		coverage.bound = true;
+		coverage.row = binding.coverageMask->row;
+		coverage.textures[0] = mask;
+		coverage.mask = true;
+		coverage.alphaTest = true;
+		coverage.twoSided = binding.program->twoSided;
+		m_contentProgramStats.coverageMasks += static_cast<uint32_t>(rows.size());
+		spdlog::info("Material programs: '{}' coverage is a baked mask ({}x{}, {}, UV set {}, cutoff {}) on {} row(s)", binding.material,
+			binding.coverageMask->width, binding.coverageMask->height, binding.coverageMask->wrap ? "wrap" : "clamp", coverage.row.uvSet,
+			coverage.row.cutoff, rows.size());
+	} else if (error.empty() && binding.program && binding.program->alphaMode == slab::mg::AlphaMode::Mask &&
+		binding.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {
+		m_contentProgramStats.coverageMasksMissing += static_cast<uint32_t>(rows.size());
+		spdlog::error("Material programs: '{}' has class 2 coverage and no baked mask ({}); its alpha tests keep the material's row",
+			binding.material, binding.coverageMask ? binding.coverageMask->reason : std::string("the binding carries none"));
+	}
+	for (const uint32_t row : rows) SetSlotCoverage(row, coverage);
+	if (done) done(std::move(error));
 }
 
 void MaterialManager::UnbindContentPrograms(std::string name, std::function<void(std::size_t)> done) {
@@ -860,6 +920,12 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	if (coverage.row.test && coverage.row.uvSet != 0u) ++stats.coverageUvSet;
 	if (coverage.row.test && !coverage.row.exact)
 		spdlog::debug("Material programs: '{}' coverage is the class 1 projection ({})", result.job.name, coverage.row.reason);
+	// Class 2 content: no importer emits it and no content path bakes its mask (Materials_Cutover.md W14). Loud, and the gate fails.
+	if (coverage.row.test && program.coverage.cls == slab::mg::CoverageClass::Bakeable) {
+		++stats.coverageMasksMissing;
+		spdlog::error("Material programs: '{}' has class 2 coverage and no baked mask (no content path bakes one, W14); it runs as the "
+			"class 1 projection", result.job.name);
+	}
 
 	// The variant keys from the program's metadata against the material's (its technique and flags).
 	const bool signatureValid = materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid;
@@ -901,10 +967,10 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	if (stats.bound + stats.gapRows + stats.failedRows + stats.noDescription == 0u) return;
 	const br::render::BrMaterialProgramTable::Stats table = m_programTable->GetStats();
 	// Logged on change: at most every 2 s while bindings are pending, always when the last one goes live.
-	const std::array<uint32_t, 21> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
+	const std::array<uint32_t, 23> key{ table.programs, table.liveRows, table.pendingRows, stats.bound, stats.gapRows, stats.failedRows,
 		stats.noDescription, table.retiredPrograms, table.freeInstanceRows, table.proxyRows, stats.coverageExact, stats.coverageProjected,
 		stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest, stats.keyTwoSided, stats.coverageClasses[0],
-		stats.coverageClasses[1], stats.coverageClasses[2], stats.coverageClasses[3] };
+		stats.coverageClasses[1], stats.coverageClasses[2], stats.coverageClasses[3], stats.coverageMasks, stats.coverageMasksMissing };
 	if (!force && key == m_lastContentProgramKey) return;
 	const auto now = std::chrono::steady_clock::now();
 	if (!force && table.pendingRows != 0u && now - m_lastContentProgramLog < std::chrono::seconds(2)) return;
@@ -924,9 +990,11 @@ void MaterialManager::LogContentProgramStats(bool force) {
 	// Stage 10: alpha tests read the programs' coverage rows; the CLod raster flags come from the programs' metadata.
 	spdlog::info("Material programs (coverage): tested rows exact {}, class 1 projection {}; differ from the description {}, unresolved {}, "
 		"on a UV set other than 0 (applied) {}; variant keys differing from the material's: alpha test {}, two-sided {}; bound programs by "
-		"coverage class: 0 opaque {}, 1 canonical {}, 2 bakeable {}, 3 programmable {}",
+		"coverage class: 0 opaque {}, 1 canonical {}, 2 bakeable {}, 3 programmable {}; rows on a baked coverage mask {}, class 2 rows "
+		"with no mask {}",
 		stats.coverageExact, stats.coverageProjected, stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest,
-		stats.keyTwoSided, stats.coverageClasses[0], stats.coverageClasses[1], stats.coverageClasses[2], stats.coverageClasses[3]);
+		stats.keyTwoSided, stats.coverageClasses[0], stats.coverageClasses[1], stats.coverageClasses[2], stats.coverageClasses[3],
+		stats.coverageMasks, stats.coverageMasksMissing);
 }
 
 void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {
@@ -936,6 +1004,22 @@ void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {
 	if (m_textureStreamingManager) {
 		BT_ZONE_SCOPE("MaterialManager::ProcessPendingMaterialUpdates::TextureStreaming::EnqueueFrameTick");
 		m_textureStreamingManager->EnqueueFrameTick(frameIndex);
+	}
+	// Scripted bindings waiting for their coverage mask's upload (OP6.2b) bind once it is shader-ready (or failed: then without it).
+	{
+		std::lock_guard lock(m_maskedBindMutex);
+		MaterialTextureTransferService* transfer = m_textureFactory ? m_textureFactory->GetMaterialTextureTransferService() : nullptr;
+		for (auto it = m_maskedBindsWaiting.begin(); transfer && it != m_maskedBindsWaiting.end();) {
+			const auto image = it->mask->ImagePtr();
+			const bool failed = !image || transfer->HasFailed(image);
+			if (!failed && !transfer->IsShaderReady(image)) {
+				++it;
+				continue;
+			}
+			if (failed) spdlog::error("Material programs: the coverage mask of '{}' did not upload", it->binding.material);
+			PostMaterialMutation([this, bind = std::move(*it), failed] { ApplyMaterialProgramBind(bind.binding, failed ? nullptr : bind.mask, bind.done); });
+			it = m_maskedBindsWaiting.erase(it);
+		}
 	}
 	const auto& lateReadbackPath = MaterialTextureLateReadbackPath();
 	if (!m_traceLateReadbackRequested && frameIndex >= 600u && !lateReadbackPath.empty()) {
@@ -2140,7 +2224,7 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 	const auto* signature = materialSlot < m_materialUploadSignatures.size() ? &m_materialUploadSignatures[materialSlot] : nullptr;
 	const auto resolve = [&](const std::shared_ptr<TextureAsset>& texture) -> std::optional<DirectX::XMUINT4> {
 		if (!texture) return std::nullopt;
-		const uint32_t id = IsMaterialTextureStreamingEnabledSetting() ? texture->GetStreamingTextureID() : 0u;
+		const uint32_t id = IsMaterialTextureStreamingEnabledSetting() && !slot.mask ? texture->GetStreamingTextureID() : 0u;
 		if (id != 0u) {
 			const std::array<std::array<unsigned int, 3>, 8> named{ {
 				{ base.baseColorTextureIndex, base.baseColorSamplerIndex, base.baseColorStreamingTextureID },

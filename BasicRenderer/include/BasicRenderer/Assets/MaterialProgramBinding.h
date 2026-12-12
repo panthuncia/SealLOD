@@ -6,17 +6,22 @@
 #include <memory>
 #include <string>
 
+#include <SlabCore/MaterialCoverage.h>
 #include <SlabCore/MaterialHlsl.h>
 #include <SlabCore/MaterialProgram.h>
 
 namespace br::render {
 
-	// A compiled program and one instance of it, for the materials named `material`.
+	// A compiled program and one instance of it, for the materials named `material`. A program with class 2 coverage
+	// (Materials_Overhaul_Plan.md §5.4) carries its coverage baked into a mask by the caller (slab::mg::BakeCoverageMask, with the
+	// texels the caller knows), before the bind: the renderer uploads it and the materials' alpha tests read it as class 1. Without
+	// one, class 2 runs as its class 1 projection and the renderer logs an error.
 	struct MaterialProgramBinding {
 		std::string material;
 		std::shared_ptr<const slab::mg::Program> program;
 		slab::mg::Instance instance;
 		slab::mg::GeneratedProgram source;
+		std::shared_ptr<const slab::mg::CoverageMask> coverageMask;
 	};
 
 } // namespace br::render

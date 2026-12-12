@@ -75,6 +75,7 @@ public:
 	void SetMaterialTextureTransferService(MaterialTextureTransferService* service) {
 		m_materialTextureTransferService = service;
 	}
+	MaterialTextureTransferService* GetMaterialTextureTransferService() const { return m_materialTextureTransferService; }
 
     std::shared_ptr<org::RenderPass> GetMipmappingPass() const { return m_mipmappingPass; }
     std::shared_ptr<org::RenderPass> GetMipHandoffPass() const { return m_mipHandoffPass; }

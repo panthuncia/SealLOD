@@ -2790,12 +2790,13 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             });
             return nlohmann::json{ { "posted", true }, { "name", name } };
         });
-        // material.program {material, file, name, expect}: compiles the MaterialX material `name` (default: the document's
+        // material.program {material, file, name, expect, mask_size, mask_out}: compiles the MaterialX material `name` (default: the document's
         // first) of `file` and renders every material in use named `material` with it, through a program bin (docs/material/
         // Materials_Program_Bins.md). Textures the document names are procedural (the fixtures' placeholder files). The demo
         // loads MaterialX here because it is an importer; the renderer library never links it (OD14). `expect`: a CSV path the
         // CPU reference's stored surface is written to over an `expect_grid` (default 64) square grid of texture coordinates (header, guide texels), for
-        // checking captured surface targets (Materials_Program_Bins.md, "Validation").
+        // checking captured surface targets (Materials_Program_Bins.md, "Validation"). Class 2 coverage is baked here into a
+        // `mask_size` (default 256) square mask before the bind (OP6.2b); `mask_out` writes it as a PGM.
         m_commands.Register("material.program", [&renderer](const br::diagnostics::ControlRequest& request) {
 #if BASICRENDERER_DEMO_HAS_MTLX
             const std::string material = request.args.value("material", std::string());
@@ -2829,15 +2830,23 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             options.tables = &slab::BakedSlabTables();
             const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
             if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
+            const auto fnv = [](std::string_view text) {
+                uint32_t h = 0x811c9dc5u;
+                for (const unsigned char c : text) h = (h ^ c) * 0x01000193u;
+                return h;
+            };
+            // materials_program_host.hlsli's procedural texture (MaterialsCodegenGpuTests' TestTexel), at a coordinate the reference
+            // has already addressed.
+            const slab::mg::TexelFixture proceduralTexels = [fnv](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
+                const double k = [](double x) { return x - std::floor(x); }(static_cast<double>(static_cast<float>(fnv(q.file) % 997u + 1u) * 0.618034f));
+                const double tau = 6.28318530718, a = q.uv[0] - std::floor(q.uv[0]), b = q.uv[1] - std::floor(q.uv[1]);
+                return std::array<double, 4>{ 0.5 + 0.35 * std::sin(tau * (a + k)), 0.5 + 0.35 * std::cos(tau * (b + 0.5 * k)),
+                    0.5 + 0.3 * std::sin(tau * (a + b + 0.25 * k)), 0.6 + 0.3 * std::cos(tau * (a - b + k)) };
+            };
             if (const std::string expect = request.args.value("expect", std::string()); !expect.empty()) {
                 std::ofstream csv(expect, std::ios::trunc);
                 csv << "u,v,header,closures,base_r,base_g,base_b,roughness,spec_r,spec_g,spec_b\n";
                 const slab::mg::GeneratedProgram generated = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
-                const auto fnv = [](std::string_view text) {
-                    uint32_t h = 0x811c9dc5u;
-                    for (const unsigned char c : text) h = (h ^ c) * 0x01000193u;
-                    return h;
-                };
                 const uint32_t kGrid = std::clamp(request.args.value("expect_grid", 64u), 2u, 256u);
                 for (uint32_t j = 0; j < kGrid; ++j) {
                     for (uint32_t i = 0; i < kGrid; ++i) {
@@ -2846,13 +2855,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                         for (const auto& input : generated.inputs) {
                             if (input.type == slab::mg::BaseType::Vector2) inputs.sample.values[input.name] = slab::mg::Value::Vector2(u, v);
                         }
-                        // materials_program_host.hlsli's procedural texture (MaterialsCodegenGpuTests' TestTexel).
-                        inputs.texels = [fnv](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
-                            const double k = [](double x) { return x - std::floor(x); }(static_cast<double>(static_cast<float>(fnv(q.file) % 997u + 1u) * 0.618034f));
-                            const double tau = 6.28318530718, a = q.uv[0] - std::floor(q.uv[0]), b = q.uv[1] - std::floor(q.uv[1]);
-                            return std::array<double, 4>{ 0.5 + 0.35 * std::sin(tau * (a + k)), 0.5 + 0.35 * std::cos(tau * (b + 0.5 * k)),
-                                0.5 + 0.3 * std::sin(tau * (a + b + 0.25 * k)), 0.6 + 0.3 * std::cos(tau * (a - b + k)) };
-                        };
+                        inputs.texels = proceduralTexels;
                         const auto form = slab::mg::FitForm(*compiled.program, compiled.instance, providers, &slab::BakedSlabTables(), inputs);
                         if (!form) continue;
                         slab::RecordSurface surface;
@@ -2873,6 +2876,24 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             binding.instance = compiled.instance;
             binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
             if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
+            // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the
+            // reference reads through their CPU twin. `mask_size` (default 256) squared texels.
+            if (compiled.program->alphaMode == slab::mg::AlphaMode::Mask && compiled.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {
+                const uint32_t size = std::clamp(request.args.value("mask_size", 256u), 4u, 4096u);
+                const auto start = std::chrono::steady_clock::now();
+                auto mask = std::make_shared<slab::mg::CoverageMask>(
+                    slab::mg::BakeCoverageMask(*compiled.program, compiled.instance, providers, proceduralTexels, { size, size }));
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                if (mask->ok) spdlog::info("material.program: '{}' coverage baked into a {}x{} mask ({}) in {:.1f} ms", source->name, size, size, mask->wrap ? "wrap" : "clamp", ms);
+                else spdlog::error("material.program: '{}' coverage does not bake: {}", source->name, mask->reason);
+                // `mask_out`: the mask as a binary PGM, row 0 at v = 0.
+                if (const std::string out = request.args.value("mask_out", std::string()); !out.empty() && mask->ok) {
+                    std::ofstream pgm(out, std::ios::binary | std::ios::trunc);
+                    pgm << "P5\n" << mask->width << " " << mask->height << "\n255\n";
+                    pgm.write(reinterpret_cast<const char*>(mask->texels.data()), static_cast<std::streamsize>(mask->texels.size()));
+                }
+                binding.coverageMask = std::move(mask);
+            }
             const std::string program = source->name;
             renderer.BindMaterialProgram(std::move(binding), [material, program](std::string error) {
                 if (error.empty()) spdlog::info("material.program: '{}' bound to '{}'", program, material);

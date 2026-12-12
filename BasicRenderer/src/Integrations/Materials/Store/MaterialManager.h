@@ -98,7 +98,8 @@ public:
 	void EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, std::function<void(std::size_t)> done);
 	// Binds every material in use named binding.material to an instance of a compiled program (Materials_Program_Bins.md):
 	// their pixels are evaluated in the program's bin once its pipeline is built. Posted to the acceptance domain, where `done`
-	// runs with an error, or empty.
+	// runs with an error, or empty. A binding with a baked coverage mask (class 2, OP6.2b) uploads the mask first and binds once
+	// it is shader-ready, so no frame renders the program without its coverage; its rows' alpha tests then read the mask.
 	void BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done);
 	// Any thread (diagnostics): unbinds the content programs of every material in use named `name` ("*": every material), as a
 	// retirement would, without retiring the material. Its rows render through their variant until they land again (an edit).
@@ -227,6 +228,10 @@ private:
 		uint32_t coverageExact = 0, coverageProjected = 0, coverageDiffers = 0, coverageUnresolved = 0, coverageUvSet = 0;
 		// Bound programs by coverage class (Materials_Overhaul_Plan.md §5.4): 0 opaque, 1 canonical, 2 bakeable, 3 programmable.
 		std::array<uint32_t, 4> coverageClasses{};
+		// Rows whose coverage is a baked mask (class 2 through a scripted binding, OP6.2b), and class 2 rows with none: content
+		// (no importer emits class 2, and no content path bakes a mask: Materials_Cutover.md W14) or a binding without one. Those
+		// run as the class 1 projection and log an error.
+		uint32_t coverageMasks = 0, coverageMasksMissing = 0;
 		// Variant keys the program's metadata gives otherwise than the material's (alpha test, two-sided). The CLod raster flags in
 		// the coverage row take the program's; the raster bucket keeps the material's.
 		uint32_t keyAlphaTest = 0, keyTwoSided = 0;
@@ -235,7 +240,7 @@ private:
 		uint64_t compileMicroseconds = 0;
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
-	std::array<uint32_t, 21> m_lastContentProgramKey{};
+	std::array<uint32_t, 23> m_lastContentProgramKey{};
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
 	std::array<std::shared_ptr<PublishedStateResourceResolver>, 2> m_materialTableResolvers;
 	std::unordered_map<uint32_t, std::vector<std::shared_ptr<org::Resource>>> m_trackedMaterialTextures;
@@ -321,6 +326,7 @@ private:
 		bool alphaTest = false; // the program's raster flags
 		bool twoSided = false;
 		uint32_t ommIdentity = 0; // the row's opacity micromaps (MaterialCoverageOmmIdentity), 0 for none
+		bool mask = false; // textures[0] is a baked coverage mask (OP6.2b): resident, not streamed, so its read names no streaming id
 	};
 	std::vector<SlotCoverage> m_slotCoverage;
 	void SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage);
@@ -359,6 +365,19 @@ private:
 	std::shared_ptr<org::PixelBuffer> m_whiteFallbackTexture;
 	std::shared_ptr<org::PixelBuffer> m_flatNormalFallbackTexture;
 	void CreateTextureFallbacks(TextureFactory& textureFactory);
+	TextureFactory* m_textureFactory = nullptr; // set by InitializeTextureStreaming
+	// Coverage masks (OP6.2b): a scripted binding's mask, uploaded through the material transfer service; the binding waits here
+	// (any thread) until the mask is shader-ready, checked each ProcessPendingMaterialUpdates.
+	struct MaskedProgramBind {
+		br::render::MaterialProgramBinding binding;
+		std::shared_ptr<TextureAsset> mask;
+		std::function<void(std::string)> done;
+	};
+	std::mutex m_maskedBindMutex;
+	std::vector<MaskedProgramBind> m_maskedBindsWaiting;
+	std::shared_ptr<TextureAsset> CreateCoverageMaskTexture(const slab::mg::CoverageMask& mask, const std::string& name);
+	void ApplyMaterialProgramBind(const br::render::MaterialProgramBinding& binding, const std::shared_ptr<TextureAsset>& mask,
+		const std::function<void(std::string)>& done);
 	void RedirtyAllMaterials();
 	std::atomic_uint64_t m_materialRowsRevision{ 1 };
 	bool m_materialGraphActive = false;

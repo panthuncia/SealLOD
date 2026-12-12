@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: bakeable coverage, class 2 (Overhaul plan §5.4, OP6.2b).
+    Coverage is the product of two textures read at two different scales of UV set 0, amplified: two reads under two
+    transforms are outside class 1's form (one transform), but every input is static and in UV space, so the coverage
+    bakes into a mask and runs as class 1. The scales are whole numbers, so the coverage is periodic in the unit square and
+    the mask wraps.
+  -->
+  <nodegraph name="NG_baked_coverage">
+    <texcoord name="uv" type="vector2" />
+    <multiply name="uv_a" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" value="4.0, 4.0" />
+    </multiply>
+    <multiply name="uv_b" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" value="3.0, 2.0" />
+    </multiply>
+    <image name="cells_a" type="float">
+      <input name="file" type="filename" value="textures/coverage_cells_a.png" />
+      <input name="texcoord" type="vector2" nodename="uv_a" />
+    </image>
+    <image name="cells_b" type="vector2">
+      <input name="file" type="filename" value="textures/coverage_cells_b.png" />
+      <input name="texcoord" type="vector2" nodename="uv_b" />
+    </image>
+    <extract name="cells_b_y" type="float">
+      <input name="in" type="vector2" nodename="cells_b" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <multiply name="product" type="float">
+      <input name="in1" type="float" nodename="cells_a" />
+      <input name="in2" type="float" nodename="cells_b_y" />
+    </multiply>
+    <multiply name="amplified" type="float">
+      <input name="in1" type="float" nodename="product" />
+      <input name="in2" type="float" value="2.2" />
+    </multiply>
+    <output name="coverage" type="float" nodename="amplified" />
+  </nodegraph>
+
+  <br_slab name="card" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.75, 0.55, 0.3" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.6" />
+  </br_slab>
+  <br_material name="M_baked_coverage" type="material">
+    <input name="surface" type="brsurface" nodename="card" />
+    <input name="coverage" type="float" nodegraph="NG_baked_coverage" output="coverage" />
+    <input name="alpha_mode" type="string" value="mask" />
+    <input name="alpha_cutoff" type="float" value="0.5" />
+    <input name="two_sided" type="boolean" value="true" />
+  </br_material>
+</materialx>

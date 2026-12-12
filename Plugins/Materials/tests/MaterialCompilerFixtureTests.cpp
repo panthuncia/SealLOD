@@ -24,6 +24,7 @@
 
 #include "Materials/MaterialsMtlx.h"
 #include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialCoverage.h"
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
@@ -291,8 +292,8 @@ namespace {
 
 	int RunFixtures() {
 		const auto start = std::chrono::steady_clock::now();
-		if (g_args.fixtures.size() != 27) {
-			std::printf("FAIL expected the 27 fixtures, got %zu\n", g_args.fixtures.size());
+		if (g_args.fixtures.size() != 28) {
+			std::printf("FAIL expected the 28 fixtures, got %zu\n", g_args.fixtures.size());
 			return EXIT_FAILURE;
 		}
 		std::vector<std::string> failures;
@@ -319,6 +320,21 @@ namespace {
 				// The fixture built for it: dissolve by world position against a cutoff.
 				if (m.name == "M_programmable_coverage" && p.coverage.cls != CoverageClass::Programmable) {
 					failures.push_back(m.name + ": coverage class " + CoverageClassName(p.coverage.cls) + ", expected 3");
+				}
+				// Two textures under two transforms of UV set 0: bakeable (OP6.2b).
+				if (m.name == "M_baked_coverage" && p.coverage.cls != CoverageClass::Bakeable) {
+					failures.push_back(m.name + ": coverage class " + CoverageClassName(p.coverage.cls) + ", expected 2: " + p.coverage.reason);
+				}
+				if (m.name == "M_baked_coverage") {
+					// Its mask (MaterialCoverage.h; the within-one-texel check is MaterialCompilerTests' "coverage masks"): whole-number
+					// scales of UV set 0, so periodic.
+					const TexelFixture texels = [](const TextureQuery &q) -> std::optional<std::array<double, 4>> {
+						return std::array<double, 4>{0.5 + 0.4 * std::sin(6.283185307179586 * q.uv[0]), 0.5 + 0.4 * std::cos(6.283185307179586 * q.uv[1]), 0.5, 1.0};
+					};
+					const CoverageMask mask = BakeCoverageMask(p, c.instance, Providers(), texels, {64u, 64u});
+					if (!mask.ok || !mask.wrap || mask.row.uvSet != 0u || !mask.row.exact) {
+						failures.push_back(m.name + ": its mask: " + (mask.ok ? std::string(mask.wrap ? "not exact" : "not periodic") : mask.reason));
+					}
 				}
 				if (m.name == "M_usd_preview_surface" && p.coverage.cls == CoverageClass::Programmable) {
 					failures.push_back(m.name + ": `st` is UV set 0, so its coverage is not programmable: " + p.coverage.reason);

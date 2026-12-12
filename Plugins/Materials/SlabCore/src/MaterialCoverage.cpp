@@ -1,11 +1,13 @@
 #include "SlabCore/MaterialCoverage.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <map>
 #include <optional>
 #include <set>
+#include <thread>
 
 #include "SlabCore/MaterialNodeDefs.h"
 #include "SlabCore/MaterialReference.h"
@@ -57,6 +59,25 @@ namespace slab::mg {
 
 			const std::vector<std::pair<std::string, int32_t>>& UvDecls() const { return m_uvDecls; }
 
+			// The coverage at `uv` (D3D) on UV set `set` (every other set at `still`), with the caller's texels. With no coverage
+			// port and no constant, the material's root coverage (EvaluateMaterial).
+			double At(std::array<double, 2> uv, const TexelFixture& texels, int32_t set, std::array<double, 2> still = { 0.5, 0.5 }) const {
+				if (m_constant) {
+					return *m_constant;
+				}
+				ReferenceInputs inputs;
+				for (const auto& [name, s] : m_uvDecls) {
+					const std::array<double, 2> d3d = s == set ? uv : still;
+					inputs.sample.values[name] = Value::Vector2(d3d[0], 1.0 - d3d[1]);
+				}
+				inputs.texels = texels;
+				MaterialReference reference(m_graph, m_link, std::move(inputs));
+				if (!m_coverage.Valid()) {
+					return reference.EvaluateMaterial().coverage;
+				}
+				return reference.Evaluate(m_coverage, Slice::Coverage).f[0];
+			}
+
 			Sample Run(std::array<double, 2> uv, const std::map<std::string, std::array<double, 4>>& probes, int32_t only = -1,
 				std::array<double, 2> still = { 0.5, 0.5 }) const {
 				Sample s;
@@ -95,6 +116,40 @@ namespace slab::mg {
 
 		bool Near(double a, double b, double tolerance = 1e-6) { return std::abs(a - b) <= tolerance * std::max({ 1.0, std::abs(a), std::abs(b) }); }
 
+		// The coverage expression: the coverage output, else a root Weight's weight, else the surface's root coverage (a constant
+		// at the default inputs when `rootConstant`, else no port: Prober evaluates the material). And the cutoff.
+		struct CoverageExpression {
+			Port coverage;
+			std::optional<double> constant;
+			double cutoff = 0.5;
+		};
+
+		CoverageExpression FindCoverageExpression(const MaterialGraph& g, const LinkResult& link, bool rootConstant) {
+			CoverageExpression e;
+			const MaterialOutputs& o = g.outputs;
+			if (o.coverage.Valid()) {
+				e.coverage = o.coverage;
+			} else if (o.surface.Valid() && g.body.nodes[o.surface.node].cls == NodeClass::Weight) {
+				const NodeDef& def = GetNodeDef(g.body.nodes[o.surface.node].def);
+				const Input& weight = g.InputsOf(g.body, o.surface.node)[def.InputIndex("weight")];
+				if (weight.source == InputSource::Connection) {
+					e.coverage = weight.port;
+				} else {
+					e.constant = g.literals[weight.literal].f[0];
+				}
+			} else if (rootConstant) {
+				ReferenceInputs inputs;
+				MaterialReference reference(g, link, std::move(inputs));
+				e.constant = reference.EvaluateMaterial().coverage;
+			}
+			if (o.alphaCutoff.Valid()) {
+				ReferenceInputs inputs;
+				MaterialReference reference(g, link, std::move(inputs));
+				e.cutoff = reference.Evaluate(o.alphaCutoff, Slice::Coverage).f[0];
+			}
+			return e;
+		}
+
 	} // namespace
 
 	CoverageRow DeriveCoverageRow(const Program& program, const Instance& instance, const ProviderRegistry& registry) {
@@ -106,7 +161,6 @@ namespace slab::mg {
 		row.test = true;
 		const MaterialGraph g = InstantiateProgram(program, instance);
 		const LinkResult link = Link(g, registry);
-		const MaterialOutputs& o = g.outputs;
 		const auto notExact = [&](std::string reason) {
 			if (row.exact) {
 				row.exact = false;
@@ -117,29 +171,10 @@ namespace slab::mg {
 			notExact(std::string("coverage class ") + CoverageClassName(program.coverage.cls) + ": " + program.coverage.reason);
 		}
 
-		// The coverage expression: the coverage output, else a root Weight's weight, else the surface's root coverage.
-		Port coverage;
-		std::optional<double> constant;
-		if (o.coverage.Valid()) {
-			coverage = o.coverage;
-		} else if (o.surface.Valid() && g.body.nodes[o.surface.node].cls == NodeClass::Weight) {
-			const NodeDef& def = GetNodeDef(g.body.nodes[o.surface.node].def);
-			const Input& weight = g.InputsOf(g.body, o.surface.node)[def.InputIndex("weight")];
-			if (weight.source == InputSource::Connection) {
-				coverage = weight.port;
-			} else {
-				constant = g.literals[weight.literal].f[0];
-			}
-		} else {
-			ReferenceInputs inputs;
-			MaterialReference reference(g, link, std::move(inputs));
-			constant = reference.EvaluateMaterial().coverage;
-		}
-		if (o.alphaCutoff.Valid()) {
-			ReferenceInputs inputs;
-			MaterialReference reference(g, link, std::move(inputs));
-			row.cutoff = reference.Evaluate(o.alphaCutoff, Slice::Coverage).f[0];
-		}
+		const CoverageExpression e = FindCoverageExpression(g, link, true);
+		const Port coverage = e.coverage;
+		const std::optional<double> constant = e.constant;
+		row.cutoff = e.cutoff;
 
 		const Prober prober(g, link, coverage, constant);
 		const std::array<double, 2> base{ 0.3125, 0.4375 };
@@ -290,6 +325,126 @@ namespace slab::mg {
 			c *= texel(read.role, t)[read.channel];
 		}
 		return c;
+	}
+
+	CoverageMask BakeCoverageMask(const Program& program, const Instance& instance, const ProviderRegistry& registry, const TexelFixture& texels,
+		const CoverageMaskOptions& options) {
+		CoverageMask mask;
+		const auto refuse = [&](std::string reason) {
+			mask.reason = std::move(reason);
+			return mask;
+		};
+		if (program.alphaMode == AlphaMode::Opaque || program.coverage.cls == CoverageClass::Opaque) {
+			return refuse("the material is opaque");
+		}
+		if (program.coverage.cls == CoverageClass::Programmable) {
+			return refuse(std::string("coverage class programmable: ") + program.coverage.reason);
+		}
+		if (options.width == 0u || options.height == 0u) {
+			return refuse("an empty mask");
+		}
+		const MaterialGraph g = InstantiateProgram(program, instance);
+		const LinkResult link = Link(g, registry);
+		const CoverageExpression e = FindCoverageExpression(g, link, false);
+		if (e.constant) {
+			return refuse("a constant coverage (class 1 without a read)");
+		}
+		const Prober prober(g, link, e.coverage, std::nullopt);
+
+		// The UV set: the one whose motion alone moves the coverage, probed at points off the texel grid.
+		const std::array<std::array<double, 2>, 6> points{ { { 0.3125, 0.4375 }, { 0.71, 0.13 }, { 0.05, 0.93 }, { 0.47, 0.52 }, { 0.88, 0.66 }, { 0.19, 0.27 } } };
+		int32_t set = -1;
+		std::set<int32_t> sets;
+		for (const auto& decl : prober.UvDecls()) {
+			sets.insert(decl.second);
+		}
+		for (const int32_t s : sets) {
+			bool moves = false;
+			const double first = prober.At(points[0], texels, s);
+			for (size_t p = 1; p < points.size() && !moves; ++p) {
+				moves = !Near(prober.At(points[p], texels, s), first, 1e-9);
+			}
+			if (!moves) {
+				continue;
+			}
+			if (set >= 0) {
+				return refuse("reads two UV sets (" + std::to_string(set) + " and " + std::to_string(s) + ")");
+			}
+			set = s;
+		}
+		if (set < 0) {
+			return refuse("the coverage follows no UV set");
+		}
+
+		// Periodic in the unit square: one period on, the same value.
+		mask.wrap = true;
+		for (const auto& p : points) {
+			const double v = prober.At(p, texels, set);
+			if (!Near(prober.At({ p[0] + 1.0, p[1] }, texels, set), v, 1e-9) || !Near(prober.At({ p[0], p[1] + 1.0 }, texels, set), v, 1e-9) ||
+				!Near(prober.At({ p[0] - 1.0, p[1] - 1.0 }, texels, set), v, 1e-9)) {
+				mask.wrap = false;
+				break;
+			}
+		}
+
+		mask.width = options.width;
+		mask.height = options.height;
+		mask.texels.assign(static_cast<size_t>(mask.width) * mask.height, 0u);
+		const uint32_t hardware = std::max(1u, std::thread::hardware_concurrency());
+		const uint32_t threads = std::min(options.threads != 0u ? options.threads : hardware, mask.height);
+		std::atomic<uint32_t> nextRow{ 0u };
+		const auto work = [&] {
+			for (uint32_t y = nextRow.fetch_add(1u); y < mask.height; y = nextRow.fetch_add(1u)) {
+				for (uint32_t x = 0; x < mask.width; ++x) {
+					const double c = prober.At({ (x + 0.5) / mask.width, (y + 0.5) / mask.height }, texels, set);
+					mask.texels[static_cast<size_t>(y) * mask.width + x] = static_cast<uint8_t>(std::lround(std::clamp(c, 0.0, 1.0) * 255.0));
+				}
+			}
+		};
+		std::vector<std::thread> pool;
+		for (uint32_t t = 1; t < threads; ++t) {
+			pool.emplace_back(work);
+		}
+		work();
+		for (std::thread& t : pool) {
+			t.join();
+		}
+
+		mask.ok = true;
+		CoverageRow& row = mask.row;
+		row.test = true;
+		row.cls = CoverageClass::Canonical;
+		row.cutoff = e.cutoff;
+		row.factor = 1.0;
+		row.uvSet = static_cast<uint32_t>(set);
+		row.reads.push_back({ kCoverageMaskRole, 0u });
+		if (!mask.wrap) {
+			row.exact = false;
+			row.reason = "the coverage is not periodic in the unit square: the mask holds it there and clamps outside";
+		}
+		return mask;
+	}
+
+	double SampleCoverageMask(const CoverageMask& mask, std::array<double, 2> uv) {
+		if (!mask.ok || mask.texels.empty()) {
+			return 1.0;
+		}
+		const auto texel = [&](int64_t x, int64_t y) {
+			const int64_t w = mask.width, h = mask.height;
+			if (mask.wrap) {
+				x = ((x % w) + w) % w;
+				y = ((y % h) + h) % h;
+			} else {
+				x = std::clamp<int64_t>(x, 0, w - 1);
+				y = std::clamp<int64_t>(y, 0, h - 1);
+			}
+			return mask.texels[static_cast<size_t>(y * w + x)] / 255.0;
+		};
+		const double fx = uv[0] * mask.width - 0.5, fy = uv[1] * mask.height - 0.5;
+		const double x0 = std::floor(fx), y0 = std::floor(fy);
+		const double ax = fx - x0, ay = fy - y0;
+		const int64_t ix = static_cast<int64_t>(x0), iy = static_cast<int64_t>(y0);
+		return (1.0 - ay) * ((1.0 - ax) * texel(ix, iy) + ax * texel(ix + 1, iy)) + ay * ((1.0 - ax) * texel(ix, iy + 1) + ax * texel(ix + 1, iy + 1));
 	}
 
 } // namespace slab::mg

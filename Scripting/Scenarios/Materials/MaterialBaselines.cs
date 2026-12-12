@@ -44,6 +44,9 @@
 //   coverage  one masked card on the floor, its shadow falling in front of it (OP6.1): SLAB_COVERAGE_CARD picks the file
 //             (default masked_card_uv1.glb, coverage on UV set 1; masked_card_uv1_twin.glb is the same card with those UVs as
 //             set 0). The two must capture alike in every mode: raster, VSM shadows, stochastic and path-traced rays.
+//             SLAB_COVERAGE_PROGRAM names a MaterialX document (a path, or a file in Plugins/Materials/fixtures/mtlx) whose
+//             first material is bound to the card through material.program after load, e.g. baked_coverage.mtlx (class 2,
+//             OP6.2b: the demo bakes its coverage into a mask before the bind, written to <SLAB_BASELINE_DIR>/coverage_mask.pgm).
 //
 // SLAB_BASELINE_PROFILE=1 times the modes instead of capturing them (P0.4): per mode, one profile.run labelled
 // "<lighting>/<mode>" (raster modes only), waited for to the end. Needs --sampling-config config/slab_baseline_sampling.json and
@@ -180,6 +183,18 @@ public sealed class MaterialBaselines : Scenario
             models.Add(scene.Instantiate("masked_card.glb", position: (3.6, 0.0, -3.4)));
         }
         await Task.WhenAll(models.Select(m => m.WhenReady()));
+        if (layout == "coverage" && Environment.GetEnvironmentVariable("SLAB_COVERAGE_PROGRAM") is { Length: > 0 } program) {
+            string document = File.Exists(program) ? Path.GetFullPath(program)
+                : Path.GetFullPath(Path.Combine(ctx.ScenarioDirectory, "..", "..", "..", "Plugins", "Materials", "fixtures", "mtlx", program));
+            string card = Environment.GetEnvironmentVariable("SLAB_COVERAGE_CARD") is { Length: > 0 } c ? c : "masked_card_uv1.glb";
+            Directory.CreateDirectory(Path.GetFullPath(root));
+            var bound = ctx.Commands.Invoke("material.program", new
+            {
+                material = Path.GetFileNameWithoutExtension(card), file = document, mask_out = Path.GetFullPath(Path.Combine(root, "coverage_mask.pgm")),
+            });
+            ctx.Log($"coverage program: {bound}");
+            await ctx.Frames(30);
+        }
 
         if (layout == "sheets") ctx.Camera.Fov(55).LookAt(eye: (0, 0.6, 3.0), target: (0, 0.6, 0.0));
         else if (furnace) ctx.Camera.Fov(55).LookAt(eye: (0, 6.0, 15.0), target: (0, 0.3, -0.5));

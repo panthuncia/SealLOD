@@ -22,6 +22,7 @@
 
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
+#include "SlabCore/MaterialReference.h"
 
 namespace slab::mg {
 
@@ -48,7 +49,41 @@ namespace slab::mg {
 	CoverageRow DeriveCoverageRow(const Program& program, const Instance& instance, const ProviderRegistry& registry);
 
 	// The row's coverage at a D3D coordinate, with `texel(role, uv)` giving a role's decoded texel: what the GPU's row test computes.
+	// A baked mask's read (kCoverageMaskRole) asks for the mask's texel.
 	double EvaluateCoverageRow(const CoverageRow& row, std::array<double, 2> uv,
 		const std::function<std::array<double, 4>(uint32_t role, std::array<double, 2> uv)>& texel);
+
+	// A coverage baked into a mask (Materials_Overhaul_Plan.md §5.4 class 2, §17 OP6.2b). The reference interpreter evaluates the
+	// coverage at the texel centres of the unit square of the one UV set it reads, with `texels` giving the textures' decoded
+	// texels (TexelFixture: the reference applies the address modes first). The mask then runs as class 1: its row reads the
+	// mask's red channel (role kCoverageMaskRole) on that set with the identity transform, factor 1 and the program's cutoff, so
+	// raster, rays and the opacity micromap bake test it as they test any row. A coverage periodic in the unit square samples
+	// the mask with wrap and is exact up to the mask's resolution; any other is held in the unit square and clamped outside it
+	// (the row is not exact). Classes 1 and 2 bake; opaque coverage, class 3 (per-frame, per-instance or non-UV inputs), a
+	// coverage reading two UV sets and a constant coverage do not (`reason`). Evaluates width x height points on `threads`
+	// threads; `texels` must be thread safe.
+	inline constexpr uint32_t kCoverageMaskRole = 0xFFFFFFFEu;
+
+	struct CoverageMaskOptions {
+		uint32_t width = 256;
+		uint32_t height = 256;
+		uint32_t threads = 0; // 0: the hardware's
+	};
+
+	struct CoverageMask {
+		bool ok = false;
+		std::string reason; // why there is no mask
+		uint32_t width = 0;
+		uint32_t height = 0;
+		bool wrap = true;            // periodic in the unit square: sample with wrap, else clamp
+		std::vector<uint8_t> texels; // the coverage, clamped to [0, 1], unorm8, row-major from v = 0 (D3D)
+		CoverageRow row;             // class 1, reading the mask
+	};
+
+	CoverageMask BakeCoverageMask(const Program& program, const Instance& instance, const ProviderRegistry& registry, const TexelFixture& texels,
+		const CoverageMaskOptions& options = {});
+
+	// The mask's bilinear sample at a D3D coordinate, as a linear sampler reads its top level with the mask's address mode.
+	double SampleCoverageMask(const CoverageMask& mask, std::array<double, 2> uv);
 
 } // namespace slab::mg
