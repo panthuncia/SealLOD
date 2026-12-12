@@ -27,7 +27,7 @@
 // scale times the height fade at the sample's distance, 0 when parallax is off or past the fade's end; br.parallax_fade is the
 // fade (the march's step cap follows it), as the fixed path's parallax computed them. Time is PerFrameBuffer.materialTimeSeconds (seconds since
 // start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table
-// by instance row; per-instance (instance.*) records by the object's stable scene id (ClodFetchStableSceneId) and the program.
+// by instance row; per-instance (instance.*) records by the object's stable scene id (its instance transform row's) and the program.
 // A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
 //
 // Glints (MATERIALS_HOST_GLINT_WORDS): the glint lattice lies at the closure's glint_texcoord (stage 4g: br_openpbr_surface
@@ -241,7 +241,11 @@ bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint
     else if (constantClass == MATERIALS_CONSTANT_PER_INSTANCE && s.pointUvSet == MATERIALS_HOST_NOT_POINT)
     {
         StructuredBuffer<uint4> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::InstanceRecords)];
-        first = MaterialsFindInstanceRecord(table, 0u, ClodFetchStableSceneId(s.geo), s.program);
+        // The object's stable scene id from its instance transform row, which every fetch fills (vis keys, path hits: the path
+        // tracer's closest hit, pathTracingProgram.hlsli). CLod's ClodFetchStableSceneId reads the same row but is compiled
+        // only with the vis key entry points, not into path hits (Materials_Cutover.md D18).
+        const ClodInstanceTransform transform = ClodHostLoadInstanceTransform(s.geo.instanceTransformIndex);
+        first = MaterialsFindInstanceRecord(table, 0u, uint2(transform.stableSceneIdLo, transform.stableSceneIdHi), s.program);
     }
 #endif
     if (first == 0xFFFFFFFFu)

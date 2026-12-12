@@ -10,8 +10,9 @@
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/ProgramInstance.cs --script-exit
 //
-// Environment: PROGRAM_INSTANCE_DIR (default captures/program_instance), PROGRAM_INSTANCE_MODE (deferred_vsm, the default, or
-// stochastic).
+// Environment: PROGRAM_INSTANCE_DIR (default captures/program_instance), PROGRAM_INSTANCE_MODE (deferred_vsm, the default,
+// stochastic, or pathtraced: each step's accumulation.dds at PROGRAM_INSTANCE_PT_SPP samples, default 64, through the programs'
+// path tracer closest hits; Materials_Cutover.md D18).
 using System.IO;
 using System.Linq;
 
@@ -26,8 +27,13 @@ public sealed class ProgramInstance : Scenario
         string file = Path.Combine(here, "instance_programs.mtlx");
         string root = Path.GetFullPath(Environment.GetEnvironmentVariable("PROGRAM_INSTANCE_DIR") ?? "captures/program_instance");
         string mode = Environment.GetEnvironmentVariable("PROGRAM_INSTANCE_MODE") ?? "deferred_vsm";
-        ctx.Settings.Set("enablePathTracing", false);
+        if (mode is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown PROGRAM_INSTANCE_MODE '{mode}'");
+        uint spp = uint.TryParse(Environment.GetEnvironmentVariable("PROGRAM_INSTANCE_PT_SPP"), out var n) && n > 0 ? n : 64u;
+        ctx.Settings.Set("enablePathTracing", mode == "pathtraced");
+        ctx.Settings.Set("pathTracingAccumulate", mode == "pathtraced");
+        ctx.Settings.Set("pathTracingSampleLimit", mode == "pathtraced" ? spp : 0u);
         ctx.Settings.Set("enableStochasticLighting", mode == "stochastic");
+        s_pathTracedSpp = mode == "pathtraced" ? spp : 0u;
         var scene = ctx.Scene;
         scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
         var models = new List<Model> { scene.Instantiate(Path.Combine(here, "floor.glb")) };
@@ -76,11 +82,36 @@ public sealed class ProgramInstance : Scenario
         }
     }
 
+    static uint s_pathTracedSpp;
+
     static async Task Capture(ScenarioContext ctx, string directory, string what)
     {
         await ctx.WaitUntilStable();
         await ctx.Frames(30);
+        if (s_pathTracedSpp != 0u) {
+            // A fresh accumulation of the step's scene: toggling accumulation restarts it (the toggle rebuilds the graph off the
+            // frame, so wait until the buffer is gone and back).
+            ctx.Settings.Set("pathTracingAccumulate", false);
+            await WaitForAccumulating(ctx, false);
+            ctx.Settings.Set("pathTracingAccumulate", true);
+            await WaitForAccumulating(ctx, true);
+            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "accumulation.dds"), target = "accumulation",
+                spp = s_pathTracedSpp }, TimeSpan.FromSeconds(30));
+            ctx.Log($"program-instance: {what} captured to {directory}");
+            return;
+        }
         await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "hdr" } });
         ctx.Log($"program-instance: {what} captured to {directory}");
+    }
+
+    static async Task WaitForAccumulating(ScenarioContext ctx, bool accumulating)
+    {
+        for (int frame = 0; frame < 600; frame++) {
+            await ctx.NextFrame();
+            var state = ctx.Commands.Invoke("pathtracing.get");
+            if (state.GetProperty("accumulating").GetBoolean() == accumulating
+                && (!accumulating || state.GetProperty("accumulated_frames").GetUInt64() < 16)) return;
+        }
+        throw new TimeoutException($"path tracing accumulation did not become {(accumulating ? "active" : "inactive")}");
     }
 }

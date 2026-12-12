@@ -328,7 +328,14 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			ShaderInfoBundle info;
 			info.computeShader = ToShaderInfo(desc.shader);
 			const auto start = std::chrono::steady_clock::now();
-			PrecompileDescription(desc, info);
+			try {
+				PrecompileDescription(desc, info);
+			} catch (const std::exception& error) {
+				spdlog::error("Content material programs: {} did not compile: {}", names[index], error.what());
+				std::scoped_lock lock(mutex);
+				result.derivedFailures.push_back(names[index]);
+				return;
+			}
 			// The slowest program's resolve, a compile on a store miss (Materials_Cutover.md stage 4f, P2).
 			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 			std::scoped_lock lock(mutex);
@@ -367,7 +374,10 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 					PrecompileDescription(desc, info);
 				} catch (const std::exception& error) {
 					forwardFailed.fetch_add(1, std::memory_order_relaxed);
-					spdlog::warn("Content material programs: a forward AVBOIT pipeline did not compile: {}", error.what());
+					spdlog::error("Content material programs: a forward AVBOIT pipeline did not compile: {}", error.what());
+					std::scoped_lock lock(mutex);
+					result.derivedFailures.push_back(std::format("forward pipeline (raster flags {:#x}, kind {}, host flags {:#x})", rasterFlags,
+						static_cast<int>(kind.first), kind.second));
 				}
 			});
 		result.forwardPrograms = forwardFlags.size() / 2u;
@@ -379,8 +389,10 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	// a setting turns on at runtime (stage 10).
 	if (!pathTraceDefines.empty()) {
 		InitializeShaderArtifactCompiler();
-		result.pathTraceHits = br::render::PrecompilePathTraceProgramLibraries(pathTraceDefines, pathTraceProxy,
+		auto pathTrace = br::render::PrecompilePathTraceProgramLibraries(pathTraceDefines, pathTraceProxy,
 			br::lens::LensManager::PolynomialShaderDefineSets());
+		result.pathTraceHits = pathTrace.compiled;
+		for (auto& failure : pathTrace.failed) result.derivedFailures.push_back("path tracer closest hit " + std::move(failure));
 	}
 
 	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every
@@ -402,9 +414,11 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 {
 	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants, {} ray hit variants); {} not "
 		"covered (gaps), {} did not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} "
-		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines; {} path tracer closest hits",
+		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines; {} path tracer closest hits; {} derived "
+		"shaders did not compile",
 		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, rayHitVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
-		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, pathTraceHits);
+		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, pathTraceHits,
+		derivedFailures.size());
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const

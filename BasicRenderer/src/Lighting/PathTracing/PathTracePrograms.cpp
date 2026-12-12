@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
+#include <format>
 #include <unordered_set>
 
 #include <spdlog/spdlog.h>
@@ -98,9 +99,10 @@ namespace br::render {
 		return out;
 	}
 
-	size_t PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
+	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
 		const std::vector<bool>& proxy, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets) {
-		if (binDefines.empty()) return 0u;
+		PathTracePrecompile result;
+		if (binDefines.empty()) return result;
 		std::vector<std::vector<std::pair<std::wstring, std::wstring>>> mains{ {} };
 		mains.insert(mains.end(), mainDefineSets.begin(), mainDefineSets.end());
 		std::vector<ShaderLibraryBundle> libraries(mains.size());
@@ -109,10 +111,12 @@ namespace br::render {
 				const auto defines = DxcDefines(mains[m]);
 				libraries[m] = PSOManager::GetInstance().CompileShaderLibrary(ShaderLibraryInfo(kPathTraceLibrary, kPathTraceTarget), defines);
 			} catch (const std::exception& error) {
-				spdlog::warn("Path tracer program closest hits: the path tracer's library ({} defines) did not compile: {}", mains[m].size(), error.what());
+				spdlog::error("Path tracer program closest hits: the path tracer's library ({} defines) did not compile: {}", mains[m].size(), error.what());
+				result.failed.push_back(std::format("the path tracer's library ({} defines)", mains[m].size()));
 			}
 		}
 		std::atomic<size_t> compiled{ 0 };
+		std::mutex failedMutex;
 		const size_t count = binDefines.size() * mains.size();
 		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries", count, [&](std::size_t work) {
 			const size_t index = work % binDefines.size();
@@ -124,10 +128,14 @@ namespace br::render {
 				CompileProgramLibrary(kPathTraceLibrary, kPathTraceTarget, {}, main.slotNames.get(), library.library);
 				compiled.fetch_add(1, std::memory_order_relaxed);
 			} catch (const std::exception& error) {
-				spdlog::warn("Path tracer program closest hits: {} did not compile: {}", library.hitGroup, error.what());
+				spdlog::error("Path tracer program closest hits: {} did not compile: {}", library.hitGroup, error.what());
+				std::scoped_lock lock(failedMutex);
+				const size_t lensSet = work / binDefines.size();
+				result.failed.push_back(library.hitGroup + (lensSet == 0 ? std::string() : std::format(" (lens set {})", lensSet)));
 			}
 		});
-		return compiled.load();
+		result.compiled = compiled.load();
+		return result;
 	}
 
 	struct PathTracePrograms::Shared {
@@ -190,7 +198,8 @@ namespace br::render {
 								CompileProgramLibrary(mainPath, target, mainDefines, nullptr, library.library);
 								state = Shared::State::Ready;
 							} catch (const std::exception& error) {
-								spdlog::warn("Path tracer: {} has no hit group: {}", library.hitGroup, error.what());
+								// Its rows shade through the proxy's hit group (or the fixed closest hit without a proxy instance).
+								spdlog::error("Path tracer: {} has no hit group: {}", library.hitGroup, error.what());
 							}
 							{
 								std::scoped_lock lock(shared->mutex);

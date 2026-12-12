@@ -6,6 +6,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 #include <string_view>
 
 struct ShaderVariantRequest;
@@ -64,6 +65,10 @@ struct ContentMaterialPrograms {
 	std::size_t forwardPipelines = 0;
 	// Each program's and the proxy's path tracer closest hit library compiled (stage 9).
 	std::size_t pathTraceHits = 0;
+	// Shaders derived from a program that generated (its evaluation shader, geometry, ray hit and proxy variants, forward
+	// pipelines, path tracer closest hits) that did not compile, by name. The runtime would lack them, so a preprocess that
+	// gets any fails (Materials_Cutover.md D18).
+	std::vector<std::string> derivedFailures;
 	std::string displacementDispatch;
 	std::size_t displacementCases = 0;
 	std::size_t displacingBundles = 0;

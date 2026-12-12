@@ -44,8 +44,14 @@ namespace br::render {
 
 	// The preprocess: each program's closest hit compiled against the path tracer's library, as the runtime asks for it: the
 	// default library, then the library with each of mainDefineSets (the polynomial lenses' defines, LensManager::
-	// PolynomialShaderDefineSets). Returns the libraries that compiled; failures are logged.
-	size_t PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
+	// PolynomialShaderDefineSets). Returns the libraries that compiled and the hit groups that did not (each also logged as an
+	// error): a closest hit that does not compile leaves its program without a hit group at runtime, so the preprocess fails on
+	// any (Materials_Cutover.md D18).
+	struct PathTracePrecompile {
+		size_t compiled = 0;
+		std::vector<std::string> failed;
+	};
+	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
 		const std::vector<bool>& proxy, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets = {});
 
 	class PathTracePrograms {

@@ -10,6 +10,10 @@
 //   set BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY=1
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/ProgramGrowth.cs --script-exit
+//
+// PROGRAM_GROWTH_MODE=pathtraced runs it with the path tracer on (each program's closest hit joins the state object as the
+// table grows; the tinted spheres' instance values reach the path tracer through them: Materials_Cutover.md D18).
+// PROGRAM_GROWTH_CAPTURE=<dir> captures the settled scene: hdr.bin, or accumulation.dds at 64 samples when path traced.
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -27,7 +31,12 @@ public sealed class ProgramGrowth : Scenario
     {
         string here = ctx.ScenarioDirectory;
         string file = Path.Combine(here, "instance_programs.mtlx");
-        ctx.Settings.Set("enablePathTracing", false);
+        string mode = Environment.GetEnvironmentVariable("PROGRAM_GROWTH_MODE") ?? "deferred_vsm";
+        if (mode is not ("deferred_vsm" or "pathtraced")) throw new ArgumentException($"unknown PROGRAM_GROWTH_MODE '{mode}'");
+        bool pathTraced = mode == "pathtraced";
+        ctx.Settings.Set("enablePathTracing", pathTraced);
+        ctx.Settings.Set("pathTracingAccumulate", pathTraced);
+        ctx.Settings.Set("pathTracingSampleLimit", pathTraced ? 64u : 0u);
         var scene = ctx.Scene;
         scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
         ctx.Camera.Fov(60).LookAt(eye: (0, 4.0, 8.0), target: (0, 0.5, 0.0));
@@ -62,6 +71,21 @@ public sealed class ProgramGrowth : Scenario
             await ctx.NextFrame();
         }
         await ctx.Frames(30);
+        if (Environment.GetEnvironmentVariable("PROGRAM_GROWTH_CAPTURE") is { Length: > 0 } captureDir) {
+            await ctx.WaitUntilStable();
+            if (pathTraced) {
+                ctx.Settings.Set("pathTracingAccumulate", false);
+                await ctx.Frames(10);
+                ctx.Settings.Set("pathTracingAccumulate", true);
+                await ctx.Frames(10);
+                await ctx.Commands.RunJob("capture.hdr", new { path = Path.GetFullPath(Path.Combine(captureDir, "accumulation.dds")),
+                    target = "accumulation", spp = 64u }, TimeSpan.FromSeconds(30));
+            } else {
+                await ctx.Commands.RunJob("capture.hdr", new { path = Path.GetFullPath(Path.Combine(captureDir, "{target}.bin")),
+                    targets = new[] { "hdr" } });
+            }
+            ctx.Log($"program-growth: {mode} captured to {captureDir}");
+        }
 
         var end = Publications(ctx, "end");
         long Get(string name) => end.GetProperty(name).GetInt64();
