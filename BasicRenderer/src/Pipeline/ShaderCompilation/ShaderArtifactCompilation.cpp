@@ -434,20 +434,38 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		result.coveragePipelines = coverageFlags.size() * kPerBucket - coverageFailed.load();
 	}
 
+	// The coverage dispatch over the programmable coverage cases (OP6.3c): written as the set a runtime starts with, and every
+	// recorded pipeline that traces CLod's BVH (CLodRtHitShader) compiled again with its defines ahead of its own, as the runtime
+	// declares them (CLodRtHitDefines). No case: no dispatch, and those pipelines stay as recorded. The path tracer's library takes
+	// the same defines first (below; PathTracePass.h MakePathTraceState).
+	std::string error;
+	std::vector<std::pair<std::wstring, std::wstring>> leading;
+	if (const auto dispatch = br::render::WriteContentCoverageDispatch(coverageCases, error)) {
+		result.coverageCases = dispatch->cases.size();
+		result.coverageDispatch = dispatch->includePath;
+		for (auto& define : br::render::BrMaterialCoverageDispatchDefines(*dispatch)) leading.emplace_back(std::move(define.name), std::move(define.value));
+		InitializeShaderArtifactCompiler();
+		result.coverageRayBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithLeadingDefines(leading,
+			[](const ShaderInfo& compute) { return br::render::CLodRtHitShader(compute.filename, compute.target); });
+	} else if (!error.empty()) {
+		spdlog::error("Content material programs: no coverage dispatch: {}", error);
+		result.derivedFailures.push_back("coverage dispatch: " + error);
+	}
+
 	// Each program's and the proxy's path tracer closest hit (stage 9: compiled at runtime when the program appears,
 	// PathTracePrograms.h), against the path tracer's default library and against its library for each polynomial lens, which
-	// a setting turns on at runtime (stage 10).
+	// a setting turns on at runtime (stage 10), each with the coverage dispatch's defines first (OP6.3c2).
 	if (!pathTraceDefines.empty()) {
 		InitializeShaderArtifactCompiler();
 		auto pathTrace = br::render::PrecompilePathTraceProgramLibraries(pathTraceDefines, pathTraceProxy,
-			br::lens::LensManager::PolynomialShaderDefineSets());
+			br::lens::LensManager::PolynomialShaderDefineSets(), leading);
 		result.pathTraceHits = pathTrace.compiled;
 		for (auto& failure : pathTrace.failed) result.derivedFailures.push_back("path tracer closest hit " + std::move(failure));
 	}
 
 	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every
 	// recorded displacing pass (a bundle with MATERIALS_DISPLACEMENT_DISPATCH) compiled again with it.
-	std::string error;
+	error.clear();
 	if (const auto dispatch = br::render::WriteContentDisplacementDispatch(written, error)) {
 		result.displacementCases = dispatch->cases.size();
 		result.displacementDispatch = dispatch->includePath;
@@ -458,22 +476,6 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		spdlog::warn("Content material programs: no displacement dispatch: {}", error);
 	}
 
-	// The coverage dispatch over the programmable coverage cases (OP6.3c): written as the set a runtime starts with, and every
-	// recorded pipeline that traces CLod's BVH (CLodRtHitShader) compiled again with its defines ahead of its own, as the runtime
-	// declares them (CLodRtHitDefines). No case: no dispatch, and those pipelines stay as recorded.
-	error.clear();
-	if (const auto dispatch = br::render::WriteContentCoverageDispatch(coverageCases, error)) {
-		result.coverageCases = dispatch->cases.size();
-		result.coverageDispatch = dispatch->includePath;
-		std::vector<std::pair<std::wstring, std::wstring>> leading;
-		for (auto& define : br::render::BrMaterialCoverageDispatchDefines(*dispatch)) leading.emplace_back(std::move(define.name), std::move(define.value));
-		InitializeShaderArtifactCompiler();
-		result.coverageRayBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithLeadingDefines(leading,
-			[](const ShaderInfo& compute) { return br::render::CLodRtHitShader(compute.filename, compute.target); });
-	} else if (!error.empty()) {
-		spdlog::error("Content material programs: no coverage dispatch: {}", error);
-		result.derivedFailures.push_back("coverage dispatch: " + error);
-	}
 	return result;
 }
 

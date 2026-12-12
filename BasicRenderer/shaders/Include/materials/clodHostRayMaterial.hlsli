@@ -33,8 +33,8 @@
 #include "include/materials/materialRowRecord.hlsli"
 #define MATERIALS_HOST_RASTER_SAMPLE 1
 #include "MaterialsShaders/include/surfaceTargets.hlsli"
-// The programs' files need the slab table loaders; coverage reads no closure tables. A pass that lights (the path tracer) has
-// its own already.
+// The programs' files need the slab table loaders; coverage reads no closure tables. A pass that lights (the path tracer)
+// includes slabTableLoads.hlsli first: the slab tables' functions take whichever loaders come first (pathTrace.lib.hlsl).
 #ifndef SLAB_TABLE_GGX
 #define SLAB_TABLE_GGX(i) (0.0f).xx
 #define SLAB_TABLE_FON(i) (0.0f)

@@ -103,11 +103,13 @@ namespace br::render {
 	}
 
 	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
-		const std::vector<bool>& proxy, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets) {
+		const std::vector<bool>& proxy, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets,
+		const std::vector<std::pair<std::wstring, std::wstring>>& leading) {
 		PathTracePrecompile result;
 		if (binDefines.empty()) return result;
 		std::vector<std::vector<std::pair<std::wstring, std::wstring>>> mains{ {} };
 		mains.insert(mains.end(), mainDefineSets.begin(), mainDefineSets.end());
+		for (auto& main : mains) main.insert(main.begin(), leading.begin(), leading.end());
 		std::vector<ShaderLibraryBundle> libraries(mains.size());
 		for (size_t m = 0; m < mains.size(); ++m) {
 			try {

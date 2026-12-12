@@ -104,11 +104,13 @@ bits of its program's key. A bound row's record carries its case and the raster 
 builds at the hit (`clodRayTracingHits.hlsli`: position, instance and UV sets with ray cone gradients). CLod takes the defines
 and the reads through two host services (`CLodHostServices::rayHitDefines`, `declareRayHits`), and BasicRenderer's passes
 through `CLodRtHitDefines`: ray traced shadows, reflections, the lens flare's sources, stochastic lighting's trace and
-reference, and CLod's ray traced visibility. A new dispatch rebuilds the graph. With no case there is no dispatch, and those
+reference, CLod's ray traced visibility, and the path tracer's library (its any-hit shaders and inline shadow rays, OP6.3c2;
+its program closest hits compile without it). A new dispatch rebuilds the graph. With no case there is no dispatch, and those
 pipelines are unchanged. The preprocessor writes the content's dispatch and compiles every recorded ray tracing pipeline
 again with it (`PrecompileRecordedShaderBundlesWithLeadingDefines`). Class 3 rows have no opacity micromaps
-(`MaterialCoverageOmmIdentity`), so every candidate hit runs the test. The path tracer still tests the row
-(Materials_Cutover.md W16).
+(`MaterialCoverageOmmIdentity`), so every candidate hit runs the test. A pass whose pipeline predates the dispatch tests the
+row until the rebuild (Materials_Cutover.md W16); the path tracer runs the switch in its generic any-hit, not an any-hit per
+program (W17).
 
 Ray-traced reflections (OP5 stage 7): every program, the proxy too, also compiles a ray hit variant
 (`PSO_CLOD_RAY_HIT`). It reads the hit record instead of the visibility buffer and uses the same bin. The table owns

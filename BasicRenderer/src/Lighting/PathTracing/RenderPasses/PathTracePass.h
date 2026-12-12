@@ -207,6 +207,10 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
     if (const char* watch = std::getenv("SARP_RT_PIXEL_WATCH"); watch && std::strtof(watch, nullptr) > 0.0f) {
         state->recipe.defines.emplace_back(L"PATH_TRACE_WATCH", L"1");
     }
+    // The ray hit test's variant (CLodRtHitDefines: the material program table's coverage dispatch, OP6.3c2), for the any-hit
+    // shaders and the inline shadow rays. Ahead of the lens's defines (CurrentTable), as the preprocess compiles the library
+    // (PrecompilePathTraceProgramLibraries). A new dispatch rebuilds the graph, which makes a new state.
+    for (auto& define : br::render::CLodRtHitDefines()) state->recipe.defines.emplace_back(std::move(define.name), std::move(define.value));
     state->recipe.debugName = "PathTrace.PSO";
     state->arguments = CreateAliasedUnmaterializedRawBuffer(sizeof(rhi::RayTracingDispatchRaysArguments), true, false);
     state->arguments->SetName("Path trace dispatch arguments");

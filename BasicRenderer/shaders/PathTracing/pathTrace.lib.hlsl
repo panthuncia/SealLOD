@@ -26,6 +26,12 @@
 #define MATERIALS_FORM_MAX_CLOSURES 3
 #endif
 #include "include/pathTracingHit.hlsli"
+#if !defined(PATH_TRACE_PROGRAM)
+// The closure tables' loads ahead of the ray hit test: with the coverage dispatch (MATERIALS_COVERAGE_DISPATCH, OP6.3c2) the
+// any-hit shaders and the inline shadow rays evaluate class 3 programs' coverage (clodHostRayMaterial.hlsli), whose program
+// code includes the slab tables; they must see the real loads, which the BSDF reads later too, not the hit test's stubs.
+#include "MaterialsShaders/include/slabTableLoads.hlsli"
+#endif
 #include "include/clodRayTracingHits.hlsli"
 #if defined(PATH_TRACE_PROGRAM)
 #include "include/pathTracingProgram.hlsli"
