@@ -105,6 +105,10 @@
 // takes the finest of its instance's bases. The footprint sink (MaterialManager: TextureStreamingManager::ReportTextureFootprints)
 // receives them as (streaming texture id, footprint).
 //
+// The module's program runtime (::materials::ProgramRuntime; Materials_Overhaul_Plan.md §11.1, OP6b.2) holds the programs by
+// content key, their instance rows and reference counts, retirement, and the dynamic and per-instance values; the table keeps
+// what depends on material rows, geometry variants and consumers' pipelines, indexed by the runtime's program index.
+//
 // Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callbacks run on
 // the render thread and only store what they read; BrMaterialProgramDefines, BrMaterialProgramBindingRows and
 // NoteBrMaterialVoxelGeometryRows are thread-safe.
@@ -130,6 +134,7 @@
 #include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
 #include <Materials/MaterialBindingSpans.h>
 #include <Materials/MaterialInstanceData.h>
+#include <Materials/ProgramRuntime.h>
 #include <SlabCore/MaterialCompiler.h>
 #include <SlabCore/MaterialHlsl.h>
 #include <SlabCore/MaterialLibrary.h>
@@ -384,9 +389,8 @@ namespace br::render {
 		void ReleaseInstanceUse(uint32_t instanceRow);
 		void DropPendingRow(uint32_t materialRow);
 
-		std::vector<std::unique_ptr<Program>> m_programs;
-		std::unordered_map<std::string, uint32_t> m_programByKey; // generated file key (hex) -> program index
-		::materials::MaterialInstancePool m_instances;
+		::materials::ProgramRuntime m_runtime;
+		std::vector<std::unique_ptr<Program>> m_programs; // by the runtime's program index
 		std::vector<PendingBinding> m_pending;
 		struct RowInstance { uint32_t program = 0; uint32_t instanceRow = 0; };
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
@@ -395,9 +399,7 @@ namespace br::render {
 		std::unordered_map<uint32_t, RowFamily> m_rowFamilies;   // material row -> its family data (content rows of a family)
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
-		std::vector<uint32_t> m_instanceUses;                     // per instance row
-		std::unordered_map<uint32_t, std::map<std::string, std::array<float, 4>>> m_dynamicValues; // per material row
-		std::map<uint64_t, std::map<std::string, std::array<float, 4>>> m_instanceValues;          // per object (ordered: stable uploads)
+		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
 		std::vector<uint32_t> m_binRecordWords;
 		bool m_dirty = false;

@@ -40,6 +40,12 @@ writes each generated program under its `MaterialsPrograms/` prefix, lists a bin
 `materials::evaluation::ProgramBinDefines` (`shaders/include/materialProgramEvaluation.hlsli`; the pixel's surface identity
 is `materialSurfaceIdentity.hlsli`). Classification also scans the program bins' record words into per-bin record bases.
 
+The program runtime (`include/Materials/ProgramRuntime.h`; plan §11.1, OP6b.2) is what depends only on programs and instances:
+programs by content key with retirement, reference-counted instance rows over `MaterialInstancePool`, per-frame and
+per-instance values, and the storage images the kernel's load hooks read. The host keeps its material-row maps, bins,
+geometry variants and pipelines beside it (BasicRenderer: `BrMaterialProgramTable`). `ProgramRuntimeTests` runs it with no
+host and no device.
+
 `tools/MaterialsNodeImport.py` translates MaterialX's genglsl function bodies to HLSL. It writes three checked-in files:
 `shaders/include/mxStdlib.hlsli` (the library), `shaders/include/mxStdlibDispatch.hlsli` (call any of them by table index)
 and `SlabCore/src/MaterialNodeImport.inc` (the table). Do not edit them by hand: rerun the tool. SlabCore compiles the

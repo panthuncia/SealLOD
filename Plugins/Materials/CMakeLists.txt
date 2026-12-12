@@ -35,6 +35,7 @@ add_library(ORGMaterials STATIC
     include/Materials/MaterialInstanceData.h
     include/Materials/MaterialKinds.h
     include/Materials/MaterialProgramSources.h
+    include/Materials/ProgramRuntime.h
     include/Materials/RootConstants/materialClassifyRootConstants.h
     include/Materials/Materials.h
     include/Materials/SurfaceContract.h
@@ -44,6 +45,7 @@ add_library(ORGMaterials STATIC
     src/MaterialInstanceData.cpp
     src/MaterialKinds.cpp
     src/MaterialProgramSources.cpp
+    src/ProgramRuntime.cpp
     src/Materials.cpp
     src/SurfaceContract.cpp)
 add_library(ORGMaterials::Materials ALIAS ORGMaterials)
@@ -150,11 +152,16 @@ endfunction()
 # The program model's CPU tests: no device and no host. They compile the sources they test, so they do not link the graph-facing
 # library.
 add_executable(MaterialBindingSpanTests tests/MaterialBindingSpanTests.cpp src/MaterialBindingSpans.cpp)
-foreach(_test MaterialBindingSpanTests)
+# The program runtime with no host and no device (OP6b.2).
+add_executable(ProgramRuntimeTests tests/ProgramRuntimeTests.cpp src/ProgramRuntime.cpp src/MaterialInstanceData.cpp
+    src/MaterialDynamicRecord.cpp src/MaterialBindingSpans.cpp)
+target_link_libraries(ProgramRuntimeTests PRIVATE SlabCore SlabTablesBaked)
+foreach(_test MaterialBindingSpanTests ProgramRuntimeTests)
     target_include_directories(${_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set_target_properties(${_test} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    target_compile_definitions(${_test} PRIVATE NOMINMAX)
     if(MSVC)
-        target_compile_options(${_test} PRIVATE /EHsc)
+        target_compile_options(${_test} PRIVATE /Zc:preprocessor /EHsc)
     endif()
     add_test(NAME ${_test} COMMAND ${_test})
 endforeach()
