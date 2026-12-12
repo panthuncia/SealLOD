@@ -14,6 +14,7 @@
 #include <BasicRenderer/Diagnostics/TerrainRvtTelemetry.h>
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include <Materials/Materials.h>
+#include <Materials/MaterialsModule.h>
 #include <Materials/SurfaceContract.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -284,6 +285,22 @@ namespace br::render {
             }
         }
     } // namespace
+
+    std::shared_ptr<::materials::Module> CreateBrMaterialsModule() {
+        ::materials::ModuleOptions options;
+        options.classifications = { std::string(kBrMaterialsMainClassification), std::string(kBrMaterialsHitClassification) };
+        return ::materials::Module::Create(&ModuleHost(), std::move(options));
+    }
+
+    org::ModuleBindings MakeBrMaterialsBindings() {
+        org::ModuleBindings bindings;
+        for (const ::materials::surface::Target& target : ::materials::surface::Targets()) {
+            if (!::materials::surface::IsFrameTarget(target)) continue;
+            bindings.resources[::materials::surface::ExportName(kBrMaterialsMainClassification, true, target)] = std::string(target.name);
+            bindings.resources[::materials::surface::ExportName(kBrMaterialsHitClassification, false, target)] = BrRayHitResourceName(target.name);
+        }
+        return bindings;
+    }
 
     std::string BrRayHitResourceName(std::string_view moduleName) {
         // Shared with the primary classification: the pool and cursor its records follow, and the per-bin record words.

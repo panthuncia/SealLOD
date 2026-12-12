@@ -13,6 +13,8 @@
 #include "Runtime/GraphIntegration/EnvironmentJobGraph.h"
 #include "../../../generated/BuiltinResources.h"
 #include <BasicRenderer/Renderer.h>
+#include <Materials/MaterialsModule.h>
+#include "Modules/BrModuleTextureService.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "OpenRenderGraph/Runtime.h"
 #include "Runtime/StateGraph/AsyncStateGraph.h"
@@ -297,6 +299,8 @@ void Renderer::Cleanup() {
     m_pReadbackManager.reset();
     m_readbackCaptures.reset();
     m_textureJobs.reset();  // its passes are the factory's
+    m_materialsModule.reset();  // its lookup tables are the factory's
+    br::SetModuleTextureFactory(nullptr);
     m_pTextureFactory.reset();
     m_clodRayTracingSystem.reset();
     m_context = {};
@@ -304,7 +308,6 @@ void Renderer::Cleanup() {
     m_lastFrameUpdate.reset();
     m_lastFrameRender.reset();
     m_materialEvaluationInputs = {};
-    m_slabLookupResources = {};
     m_blueNoiseTexture.reset();
     m_lpmConstants.reset();
     m_brdfLut.reset();

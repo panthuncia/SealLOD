@@ -35,6 +35,7 @@ add_library(ORGMaterials STATIC
     include/Materials/MaterialInstanceData.h
     include/Materials/MaterialKinds.h
     include/Materials/MaterialProgramSources.h
+    include/Materials/MaterialsModule.h
     include/Materials/ModuleLog.h
     include/Materials/ProgramFeedback.h
     include/Materials/ProgramRuntime.h
@@ -49,6 +50,7 @@ add_library(ORGMaterials STATIC
     src/MaterialInstanceData.cpp
     src/MaterialKinds.cpp
     src/MaterialProgramSources.cpp
+    src/MaterialsModule.cpp
     src/ProgramFeedback.cpp
     src/ProgramRuntime.cpp
     src/ProgramSourceStore.cpp
@@ -175,6 +177,45 @@ foreach(_test MaterialBindingSpanTests ProgramRuntimeTests)
     endif()
     add_test(NAME ${_test} COMMAND ${_test})
 endforeach()
+
+# The module's exports built into graphs by a GraphHost on a WARP device (OP6b.3): surfaces at the render extent, tables through
+# the texture service.
+if(WIN32)
+    add_executable(MaterialsModuleTests tests/MaterialsModuleTests.cpp)
+    target_link_libraries(MaterialsModuleTests PRIVATE ORGMaterials dxgi d3d12)
+    # The D3D12 backend names the Streamline API and the PIX runtime: the stubs and the runtime, as ORG's device tests take them.
+    get_target_property(_materialsTestRhi BasicRHI::BasicRHI ALIASED_TARGET)
+    if(NOT _materialsTestRhi)
+        set(_materialsTestRhi BasicRHI::BasicRHI)
+    endif()
+    get_target_property(_materialsTestRhiDir ${_materialsTestRhi} SOURCE_DIR)
+    get_filename_component(_materialsTestRuntime "${_materialsTestRhiDir}/../BasicRenderer" ABSOLUTE)
+    if(BASICRHI_ENABLE_STREAMLINE AND EXISTS "${_materialsTestRhiDir}/tests/StreamlineStubs.cpp")
+        target_sources(MaterialsModuleTests PRIVATE "${_materialsTestRhiDir}/tests/StreamlineStubs.cpp")
+        if(TARGET Streamline::headers)
+            target_link_libraries(MaterialsModuleTests PRIVATE Streamline::headers)
+        endif()
+    endif()
+    if(TARGET Pix::headers)
+        find_library(MATERIALS_TEST_PIX_RUNTIME NAMES WinPixEventRuntime HINTS "${_materialsTestRuntime}")
+        if(MATERIALS_TEST_PIX_RUNTIME)
+            target_link_libraries(MaterialsModuleTests PRIVATE "${MATERIALS_TEST_PIX_RUNTIME}")
+        endif()
+        if(EXISTS "${_materialsTestRuntime}/WinPixEventRuntime.dll")
+            add_custom_command(TARGET MaterialsModuleTests POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_materialsTestRuntime}/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:MaterialsModuleTests>"
+                VERBATIM)
+        endif()
+    endif()
+    # The DLLs of imported libraries it links (oneTBB, through ORGModuleServices).
+    add_custom_command(TARGET MaterialsModuleTests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:MaterialsModuleTests> "$<TARGET_FILE_DIR:MaterialsModuleTests>"
+        COMMAND_EXPAND_LISTS
+        VERBATIM)
+    set_target_properties(MaterialsModuleTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    target_compile_definitions(MaterialsModuleTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_test(NAME MaterialsModuleTests COMMAND MaterialsModuleTests)
+endif()
 
 # The boundary: nothing here includes a host's headers or names a host resource.
 add_test(NAME MaterialsModuleOwnBoundaryAudit

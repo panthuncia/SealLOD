@@ -510,19 +510,6 @@ static_assert(Builtin::Surface::RecordOffset == ::materials::surface::RecordOffs
 static_assert(Builtin::Surface::RecordPool == ::materials::surface::RecordPool);
 static_assert(Builtin::Surface::RecordCursor == ::materials::surface::RecordCursor);
 
-inline void CreateCanonicalSurfaceResources(const FrameResourceSink& sink)
-{
-    const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
-    ::materials::surface::CreateTargets(resolution.x, resolution.y, sink);
-}
-
-inline void CreateCanonicalSurfaceResources(org::RenderGraph* graph)
-{
-    CreateCanonicalSurfaceResources([graph](std::string_view id, std::shared_ptr<org::Resource> resource) {
-        graph->RegisterResource(id, std::move(resource));
-    });
-}
-
 inline void BuildSSRPasses(org::RenderGraph* graph) {
 	auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 
@@ -578,9 +565,7 @@ inline void BuildRayTracedReflectionPasses(org::RenderGraph* graph, std::shared_
 
     // Trace, classify the hits by program and evaluate them into the hit surface, then shade (RayTracedReflectionsPass.h; stage 7).
     auto hits = RayTracedReflectionsPass::CreateHitBuffer();
-    ::materials::surface::CreateTargets(resolution.x, resolution.y, [graph](std::string_view name, std::shared_ptr<org::Resource> resource) {
-        graph->RegisterResource(br::render::BrRayHitResourceName(name), std::move(resource));
-    });
+    // The hit surface is the materials module's (its RayHits classification's exports, bound to BrRayHitResourceName's names).
     {
         struct PixelRefPOD { uint32_t pixelXY; uint32_t visibilityKey[2]; };
         auto pixelList = org::Buffer::CreateUnmaterializedStructuredBuffer(uint64_t(resolution.x) * resolution.y, sizeof(PixelRefPOD), true,

@@ -12,7 +12,7 @@
 
 struct UpdateContext;
 namespace org { class Resource; }
-namespace org::modules { class IFileReadService; class IModulePipelineService; }
+namespace org::modules { class IFileReadService; class IModulePipelineService; class ITextureService; }
 namespace br::diagnostics { class ControlCommandRegistry; }
 
 // BasicRenderer as a host of render graph modules (hair, CLod): every ORGModuleServices module service
@@ -27,7 +27,8 @@ namespace br::diagnostics { class ControlCommandRegistry; }
 // - upscaler hints: br::render::SetUpscalerReactiveMask;
 // - shader interfaces: an in-memory registry the application fills at setup;
 // - telemetry: BasicTelemetry's gauges and counters (basic_telemetry::SetGauge / AddCounter);
-// - file reads: DirectStorage's GPU and system-memory queues (GetDirectStorageFileReadService).
+// - file reads: DirectStorage's GPU and system-memory queues (GetDirectStorageFileReadService);
+// - textures: always-resident textures with their contents, through the renderer's TextureFactory (GetModuleTextureService).
 namespace br {
 
 // The renderer's file-read service: reads into GPU buffers and into memory through the DirectStorageManager. Process-wide, any thread. Every
@@ -37,6 +38,10 @@ org::modules::IFileReadService& GetDirectStorageFileReadService();
 // The renderer's pipeline service: pipelines and command signatures through br::render::DeclarePipeline with the standard
 // layouts. Process-wide, any thread. Every BrModuleHost offers this one.
 org::modules::IModulePipelineService& GetPipelineService();
+
+// The renderer's texture service (org::modules::ITextureService): always-resident textures through its TextureFactory, once
+// the renderer has one (SetModuleTextureFactory); null before. Process-wide. Every BrModuleHost offers this one.
+org::modules::ITextureService* GetModuleTextureService();
 
 struct BrModuleHostDesc {
 	// Where module commands go. None: modules get no command service.

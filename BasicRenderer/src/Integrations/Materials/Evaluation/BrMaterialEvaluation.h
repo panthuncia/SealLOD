@@ -18,7 +18,9 @@
 namespace org {
     class Buffer;
     class ResourceGroup;
+    struct ModuleBindings;
 }
+namespace materials { class Module; }
 
 namespace br::render {
     struct PublishedMaterialState;
@@ -39,6 +41,16 @@ namespace br::render {
     // The name the hit classification's stand-in for a module resource is registered under (the record pool, its cursor and
     // the bins' record words are shared: their own names).
     std::string BrRayHitResourceName(std::string_view moduleName);
+
+    // The materials module (materials::Module, Materials/MaterialsModule.h) as BasicRenderer runs it: two classification
+    // instances, the visibility buffer's (kBrMaterialsMainClassification) and the reflection hits' (kBrMaterialsHitClassification).
+    // Made once, on the renderer's thread after its texture factory (the module makes its lookup tables then).
+    inline constexpr std::string_view kBrMaterialsMainClassification = "Main";
+    inline constexpr std::string_view kBrMaterialsHitClassification = "RayHits";
+    std::shared_ptr<::materials::Module> CreateBrMaterialsModule();
+    // Its bindings: each surface export to BasicRenderer's name for it (the primary surface to Builtin::Surface's, the hit surface
+    // to BrRayHitResourceName's). The lookup tables keep the module's names.
+    org::ModuleBindings MakeBrMaterialsBindings();
 
     // The defines of the evaluation program for a shader key: a program bin's key (BrMaterialProgramDefines), or a terrain key
     // with its colour-only and RVT telemetry bits (kMaterialTerrainEvaluationKeys lists the ones the preprocess warms).

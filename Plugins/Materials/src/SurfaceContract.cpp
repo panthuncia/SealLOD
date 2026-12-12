@@ -21,23 +21,23 @@ constexpr uint32_t kLight = kLightingRead;
 
 // The order is the creation order and the order of every declaration list built from it.
 constexpr std::array kTargets{
-    Target{ BaseColorOpacity, "SARP Surface Base Color + Opacity", Format::R8G8B8A8_UNorm, Group::V1, kEval | kContrib | kLight },
-    Target{ NormalRoughness, "SARP Surface Normal + Roughness", Format::R16G16B16A16_Float, Group::V1, kEval | kContrib | kLight },
-    Target{ SpecularAo, "SARP Surface Specular F0 + AO", Format::R8G8B8A8_UNorm, Group::V1, kEval | kContrib | kLight },
-    Target{ Emissive, "SARP Surface Emissive", Format::R16G16B16A16_Float, Group::V1, kEval | kContrib | kLight },
+    Target{ BaseColorOpacity, "SARP Surface Base Color + Opacity", Format::R8G8B8A8_UNorm, Group::V1, kEval | kContrib | kLight, "BaseColorOpacity" },
+    Target{ NormalRoughness, "SARP Surface Normal + Roughness", Format::R16G16B16A16_Float, Group::V1, kEval | kContrib | kLight, "NormalRoughness" },
+    Target{ SpecularAo, "SARP Surface Specular F0 + AO", Format::R8G8B8A8_UNorm, Group::V1, kEval | kContrib | kLight, "SpecularAo" },
+    Target{ Emissive, "SARP Surface Emissive", Format::R16G16B16A16_Float, Group::V1, kEval | kContrib | kLight, "Emissive" },
     // Motion is written by evaluation and contributors; the deferred pass rewrites it for the sky (declared by that pass).
-    Target{ Motion, "SARP Surface Motion", Format::R16G16_Float, Group::V1, kEval | kContrib },
+    Target{ Motion, "SARP Surface Motion", Format::R16G16_Float, Group::V1, kEval | kContrib, "Motion" },
     // Device depth is the visibility raster's output (CLod writes it), part of the contract but not of the material surface.
-    Target{ DeviceDepth, "SARP Surface Device Depth", Format::R32_Float, Group::V1, 0u },
-    Target{ Identity, "SARP Surface Identity", Format::R32G32_UInt, Group::V1, kEval | kContrib | kLight },
+    Target{ DeviceDepth, "SARP Surface Device Depth", Format::R32_Float, Group::V1, 0u, "DeviceDepth" },
+    Target{ Identity, "SARP Surface Identity", Format::R32G32_UInt, Group::V1, kEval | kContrib | kLight, "Identity" },
     // The header, on every covered pixel (layout 7: simple, complex or domain; 0 = background).
-    Target{ SlabHeader, "BR Surface Slab Header", Format::R32_UInt, Group::Slab, kEval | kContrib | kLight },
+    Target{ SlabHeader, "BR Surface Slab Header", Format::R32_UInt, Group::Slab, kEval | kContrib | kLight, "SlabHeader" },
     // A complex pixel's record offset and the record pool (layout 7); contributors write only simple and domain pixels.
-    Target{ RecordOffset, "Materials Surface Record Offset", Format::R32_UInt, Group::Slab, kEval | kLight },
-    Target{ RecordPool, "Materials Surface Record Pool", Format::PoolWords, Group::Slab, kEval | kLight },
-    Target{ RecordCursor, "Materials Surface Record Cursor", Format::Counter, Group::Slab, kEval },
+    Target{ RecordOffset, "Materials Surface Record Offset", Format::R32_UInt, Group::Slab, kEval | kLight, "RecordOffset" },
+    Target{ RecordPool, "Materials Surface Record Pool", Format::PoolWords, Group::Slab, kEval | kLight, "RecordPool" },
+    Target{ RecordCursor, "Materials Surface Record Cursor", Format::Counter, Group::Slab, kEval, "RecordCursor" },
     // SARPSurfaceRecordV1, one per pixel.
-    Target{ Records, "SARP Surface Records", Format::Structured, Group::V1, kEval | kContrib | kLight },
+    Target{ Records, "SARP Surface Records", Format::Structured, Group::V1, kEval | kContrib | kLight, "Records" },
 };
 
 rhi::Format ToRhi(Format format)
@@ -64,6 +64,13 @@ constexpr std::string_view kUsageHint = "SARP canonical surface contract v1";
 std::span<const Target> Targets()
 {
     return kTargets;
+}
+
+std::string ExportName(std::string_view classification, bool primary, const Target& target)
+{
+    std::string name = "Materials::";
+    if (!primary) name.append(classification).append("::");
+    return name.append("Surface::").append(target.exportPlane);
 }
 
 std::vector<std::string_view> TargetNames(uint32_t uses)

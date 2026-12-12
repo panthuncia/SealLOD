@@ -1,0 +1,190 @@
+// The materials module's exports (MaterialsModule.h; plan OP6b.3) on a WARP device, built into graphs by a GraphHost:
+// - each classification instance's surface planes are provided at the host's render extent, under the module's names or the
+//   host's bound names;
+// - rebuilds at one extent get the same objects (a host's epoch graphs share one surface), another extent new ones;
+// - the lookup tables come from the host's texture service once, with each table's size and contents;
+// - without an extent, a build fails naming a surface export.
+#include <Materials/Materials.h>
+#include <Materials/MaterialsModule.h>
+#include <Materials/SurfaceContract.h>
+#include <OpenRenderGraph/GraphHost.h>
+#include <OpenRenderGraph/Runtime.h>
+#include <ORGModuleServices/Modules/DefaultModuleHost.h>
+#include <ORGModuleServices/Modules/TextureService.h>
+#include <Render/RenderGraph/ModuleBindings.h>
+#include <Render/Runtime/ITaskService.h>
+#include <Resources/PixelBuffer.h>
+
+#include <directx/d3d12.h>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+#define CHECK(...) do { if (!(__VA_ARGS__)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); return __LINE__; } } while (false)
+
+// Every task on the calling thread.
+class InlineTaskService final : public org::runtime::ITaskService {
+    struct Scope final : org::runtime::ITaskScope {
+        void Cancel() noexcept override {}
+        void Wait() override {}
+        void CancelAndWait() override {}
+    };
+public:
+    void ParallelFor(std::string_view, size_t count, std::function<void(size_t)> func) override { for (size_t i = 0; i < count; ++i) func(i); }
+    void ParallelForLimited(std::string_view, size_t count, size_t, std::function<void(size_t)> func) override { for (size_t i = 0; i < count; ++i) func(i); }
+    std::shared_ptr<org::runtime::ITaskScope> CreateScope(std::string_view) override { return std::make_shared<Scope>(); }
+    bool Submit(const std::shared_ptr<org::runtime::ITaskScope>&, org::runtime::TaskPriority, std::string_view, std::function<void()>&& func) override {
+        func();
+        return true;
+    }
+    bool ScheduleAfter(const std::shared_ptr<org::runtime::ITaskScope>&, std::chrono::steady_clock::duration delay, org::runtime::TaskPriority,
+        std::string_view, std::function<void()>&& func) override {
+        std::this_thread::sleep_for(delay);
+        func();
+        return true;
+    }
+};
+
+// A texture service that records what it was asked for and makes unmaterialized textures of that size.
+class RecordingTextureService final : public org::modules::ITextureService {
+public:
+    std::shared_ptr<org::Resource> CreateResidentTexture(const org::modules::ResidentTextureDesc& desc) override {
+        asked.push_back({ desc.name, desc.width, desc.height, desc.channels, desc.texels.size() });
+        org::TextureDescription texture;
+        texture.channels = static_cast<uint16_t>(desc.channels);
+        texture.format = desc.format;
+        texture.hasSRV = true;
+        texture.srvFormat = desc.format;
+        texture.imageDimensions.push_back(org::ImageDimensions{ desc.width, desc.height, 0, 0 });
+        auto made = org::PixelBuffer::CreateSharedUnmaterialized(texture);
+        made->SetName(desc.name);
+        return made;
+    }
+    struct Asked { std::string name; uint32_t width, height, channels; size_t bytes; };
+    std::vector<Asked> asked;
+};
+
+std::shared_ptr<org::Resource> Registered(org::GraphHost& host, const std::string& name) {
+    org::RenderGraph* graph = host.Graph();
+    return graph ? graph->RegisteredResource(org::ResourceIdentifier{ name }) : nullptr;
+}
+
+int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime) {
+    RecordingTextureService textures;
+    org::modules::DefaultModuleHost moduleHost;
+    moduleHost.Provide<org::modules::ITextureService>(&textures);
+    auto module = materials::Module::Create(&moduleHost, { .classifications = { "Main", "RayHits" } });
+
+    // The tables: asked for once, each with its whole contents.
+    const auto tables = materials::LookupTables();
+    CHECK(textures.asked.size() == tables.size());
+    for (size_t i = 0; i < tables.size(); ++i) {
+        const auto& asked = textures.asked[i];
+        CHECK(asked.width == tables[i].width && asked.height == tables[i].height && asked.channels == tables[i].channels);
+        CHECK(asked.bytes == size_t(tables[i].width) * tables[i].height * tables[i].channels * sizeof(float));
+    }
+
+    // The main classification read by the module's names, the ray hits' bound to host names.
+    org::ModuleBindings bindings;
+    for (const materials::surface::Target& target : materials::surface::Targets())
+        if (materials::surface::IsFrameTarget(target))
+            bindings.resources[module->SurfaceExport(1, target)] = "host.hits/" + std::string(target.name);
+    const auto surfaceName = [&](size_t classification, const materials::surface::Target& target) {
+        return classification == 0 ? module->SurfaceExport(0, target) : "host.hits/" + std::string(target.name);
+    };
+
+    {
+        org::GraphHost host({ .runtime = runtime });
+        host.AddExtension("Materials", org::modules::facade::ExtensionFactory(module), {}, bindings);
+        const auto frame = [&] {
+            host.ExecuteFrame(nullptr, [](org::RenderGraph&) {});
+            return device.WaitIdle() == rhi::Result::Ok;
+        };
+        // No extent: the build fails naming a surface export.
+        std::vector<std::string> failures;
+        host.SetEpochFailedCallback([&](const org::GraphHost::EpochFailure& failure) { failures.push_back(failure.error); });
+        try { (void)frame(); } catch (const std::exception&) {} // with no graph at all, the frame throws too
+        host.PollEpochFailures();
+        CHECK(failures.size() == 1 && failures.front().find("Materials::Surface::") != std::string::npos);
+
+        host.SetRenderExtent({ 64, 32 });
+        host.RequestRebuild("materials module test");
+        CHECK(frame());
+        std::vector<std::shared_ptr<org::Resource>> first;
+        for (size_t classification = 0; classification < 2; ++classification) {
+            for (const materials::surface::Target& target : materials::surface::Targets()) {
+                auto resource = Registered(host, surfaceName(classification, target));
+                CHECK(materials::surface::IsFrameTarget(target) == (resource != nullptr));
+                if (!resource) continue;
+                if (auto* texture = dynamic_cast<org::PixelBuffer*>(resource.get()))
+                    CHECK(texture->GetWidth() == 64 && texture->GetHeight() == 32);
+                first.push_back(std::move(resource));
+            }
+        }
+        // The two classifications' planes are distinct objects.
+        for (size_t i = 0; i < first.size(); ++i)
+            for (size_t j = i + 1; j < first.size(); ++j) CHECK(first[i] != first[j]);
+        for (const materials::LookupTable& table : tables) CHECK(Registered(host, std::string(table.name)) != nullptr);
+        const auto table0 = Registered(host, std::string(tables.front().name));
+
+        // A rebuild at the same extent: the same objects.
+        host.RequestRebuild("materials module test");
+        CHECK(frame());
+        size_t index = 0;
+        for (size_t classification = 0; classification < 2; ++classification)
+            for (const materials::surface::Target& target : materials::surface::Targets())
+                if (materials::surface::IsFrameTarget(target)) CHECK(Registered(host, surfaceName(classification, target)) == first[index++]);
+
+        // Another extent: new planes of that size; the tables stay, made once.
+        host.SetRenderExtent({ 32, 16 });
+        host.RequestRebuild("materials module test");
+        CHECK(frame());
+        index = 0;
+        for (size_t classification = 0; classification < 2; ++classification) {
+            for (const materials::surface::Target& target : materials::surface::Targets()) {
+                if (!materials::surface::IsFrameTarget(target)) continue;
+                auto resource = Registered(host, surfaceName(classification, target));
+                CHECK(resource && resource != first[index++]);
+                if (auto* texture = dynamic_cast<org::PixelBuffer*>(resource.get()))
+                    CHECK(texture->GetWidth() == 32 && texture->GetHeight() == 16);
+            }
+        }
+        CHECK(Registered(host, std::string(tables.front().name)) == table0);
+        CHECK(textures.asked.size() == tables.size());
+        host.PollEpochFailures();
+        CHECK(failures.size() == 1);
+    }
+    CHECK(device.WaitIdle() == rhi::Result::Ok);
+    return 0;
+}
+
+} // namespace
+
+int main() {
+    Microsoft::WRL::ComPtr<IDXGIFactory6> factory;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> warp;
+    CHECK(SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))));
+    CHECK(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))));
+    rhi::DeviceCreateInfo create{};
+    create.backend = rhi::Backend::D3D12;
+    create.nativeAdapter = warp.Get();
+    create.framesInFlight = 2;
+    rhi::DevicePtr device;
+    CHECK(!rhi::Failed(rhi::CreateD3D12Device(create, device)) && device);
+    int failure = 0;
+    {
+        auto runtime = org::Runtime::Create({ .device = device.Get(), .backend = rhi::Backend::D3D12,
+            .tasks = std::make_shared<InlineTaskService>() });
+        failure = TestExports(device.Get(), runtime);
+    }
+    if (!failure) std::puts("PASS: MaterialsModuleTests");
+    return failure;
+}

@@ -22,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -98,6 +99,8 @@ struct Target {
     Format format = Format::R8G8B8A8_UNorm;
     Group group = Group::V1;
     uint32_t uses = 0; // Use flags
+    // The plane's last segment in the materials module's export names (ExportName): "BaseColorOpacity".
+    std::string_view exportPlane;
 };
 
 // Every surface plane, the records buffer last.
@@ -105,6 +108,14 @@ std::span<const Target> Targets();
 
 // The names of the planes whose uses include every flag in `uses`, in Targets() order.
 std::vector<std::string_view> TargetNames(uint32_t uses);
+
+// The materials module's export name of a plane for one classification instance (materials::Module, MaterialsModule.h): the
+// primary classification's planes are "Materials::Surface::<plane>", another's "Materials::<classification>::Surface::<plane>".
+// A host binds them to its own names (BasicRenderer: the names above, and its hit surface's).
+std::string ExportName(std::string_view classification, bool primary, const Target& target);
+// Whether the module makes the plane per build at the render extent (a Frame export): every plane but the record pool and
+// its cursor, which are content-sized.
+inline bool IsFrameTarget(const Target& target) { return target.format != Format::PoolWords && target.format != Format::Counter; }
 
 // Creates every plane at width x height (render resolution) and the records buffer, unmaterialized and aliasable, and hands each
 // to `sink` under its name. The host registers them with its graph (they are frame resources: recreated on a resize). The record

@@ -21,6 +21,9 @@
 #include "../../../generated/BuiltinResources.h"
 #include "OpenRenderGraph/GraphDesc.h"
 #include "Lighting/Environment/RenderPasses/brdfIntegrationPass.h"
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include "Modules/BrModuleTextureService.h"
+#include <Materials/MaterialsModule.h>
 
 void Renderer::CreateGlobalResources() {
     // Needed by the first frame's passes: the one texture load renderer initialization waits on.
@@ -37,7 +40,9 @@ void Renderer::CreateGlobalResources() {
         }
     }
 
-    m_slabLookupResources = CreateSlabLookupResources(*m_pTextureFactory);
+    // The materials module makes its lookup tables through the module texture service, here, on the renderer's thread.
+    br::SetModuleTextureFactory(m_pTextureFactory.get());
+    m_materialsModule = br::render::CreateBrMaterialsModule();
 }
 
 std::shared_ptr<org::PixelBuffer> Renderer::EnsureBrdfLut() {

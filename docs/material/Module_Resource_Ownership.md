@@ -318,3 +318,41 @@ Departures:
 - **Pixel counts and old-path counters stay `DynamicStructuredBuffer`s.** The pixel counts are the classification's buffer
   (`MaterialManager`), which the table only reads back, and moves with the classification's buffers in OP6b.3; the old-path
   counters are a fixed-size diagnostic that never resizes.
+
+## 9. As built in OP6b.3
+
+OP6b.3 is split in three. **3a** makes the module a graph extension exporting its surfaces (Frame) and lookup tables
+(Persistent). **3b** moves the classification buffers into the module. **3c** merges the row records into a host table,
+exports the record pool and cursor, and runs the stage's gate.
+
+**OP6b.3a, the module extension, the render extent, surfaces and lookup tables.** Departures:
+
+- **Exports are provided in `PrepareForBuild`, not `Setup`.** The graph registers an extension's export provider right after
+  the extension's `PrepareForBuild` and checks the exports before the structural build; the facade's `Setup` runs after it.
+  The facade gained `Module::ProvideExports(ExportSetup&)`, which `NativeModuleExtension::PrepareForBuild` calls; the
+  extension is the module's `IResourceProvider` and answers by logical name. `ModuleSetup::RenderExtent` is there too.
+- **The render extent is the graph host's, not a module option.** `GraphHost::SetRenderExtent` stores it and each build takes
+  it with its inputs (`RenderGraph::GetRenderExtent`); setting it requests no rebuild, since a host that renders at another
+  size rebuilds anyway. BasicRenderer sets it in `UpdateFrameInterface` from the build's render resolution. That is safe
+  because a renderer frame build starts only when none is in flight, so no build reads a later build's extent. A host that
+  overlaps builds of different extents would need the extent per build (a `BuildEpochGraph` argument).
+- **One surface per classification and extent, cached in the module.** A build at the cached extent gets the same objects, so
+  a host's epoch graphs still share one surface, as the old cross-epoch registrations did. A build at another extent makes a
+  new set and replaces the cache. Graphs still running at the old extent keep the objects they registered. Builds that
+  alternated between two extents would make a new set each time, but nothing here does that.
+- **The lookup tables come from `org::modules::ITextureService`** (`ORGModuleServices/Modules/TextureService.h`: an
+  always-resident texture from texels, made on the calling thread). The module makes them once, in its constructor, on the
+  renderer's thread. BasicRenderer's service is process-wide (`BrModuleTextureService.cpp`) over the renderer's texture
+  factory. It is set in `CreateGlobalResources`, and at shutdown it is cleared, after the module and before the factory. A
+  host without the service gets no tables, and a build that reads them fails, naming the export.
+- **Export names.** The primary classification's surface exports are `Materials::Surface::<plane>`; any other
+  classification's are `Materials::<class>::Surface::<plane>` (`surface::ExportName`). The record pool and cursor are not
+  exported yet (3c).
+- **BasicRenderer binds the exports to its existing names, not `Builtin::Surface::*`.** `Main` binds to the planes' current
+  host names (`sarp.surface.*`, `br.surface.slab-header`, `materials.surface.record-offset`) and `RayHits` to
+  `br.reflection-hits/*`. Shaders, captures and SARP name these strings, and OP6b.4 keeps them when the SARP names leave the
+  module. A rename would change all of them and gain nothing here.
+- **The extension is in every frame graph** (`kNoFrameEpoch`), including graphs that read no surface, because the passes
+  that read the surfaces are spread over several epochs. An export that no pass declares is registered but never
+  materialized.
+- **The hit classification's pixel list and total stay host-made** until 3b moves the classification buffers.

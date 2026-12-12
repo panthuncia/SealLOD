@@ -37,6 +37,7 @@
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include <Materials/SurfaceContract.h>
 #include <ORGModuleServices/Modules/TelemetryService.h>
+#include <ORGModuleServices/Modules/TextureService.h>
 #include <ORGModuleServices/Modules/UpscalerHintsService.h>
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
 
@@ -743,6 +744,7 @@ void* BrModuleHost::QueryService(std::string_view id) {
 	if (IsService<IShaderInterfaceService>(id)) return static_cast<IShaderInterfaceService*>(&m_impl->shaderInterfaces);
 	if (IsService<ITelemetryService>(id)) return static_cast<ITelemetryService*>(&m_impl->telemetry);
 	if (IsService<IFileReadService>(id)) return static_cast<IFileReadService*>(&GetDirectStorageFileReadService());
+	if (IsService<ITextureService>(id)) return GetModuleTextureService();
 	// The renderer's, over its state graph (BrModulePublicationService), once the renderer made it.
 	if (IsService<IModulePublicationService>(id)) {
 		const auto service = br::render::GetModulePublicationService();

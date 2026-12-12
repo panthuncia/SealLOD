@@ -400,7 +400,6 @@ set(SOURCES
     "src/Integrations/Materials/Programs/BrMaterialPrograms.cpp"
     "src/Integrations/Materials/Store/MaterialStateArtifacts.cpp"
     "src/Scene/Objects/ObjectBufferStateArtifacts.cpp"
-    "src/Integrations/Materials/Slab/SlabLookupResources.cpp"
     "src/Runtime/Publication/PersistentRendererPublication.cpp"
     "src/Animation/Pose/PoseInstanceRegistrationService.cpp"
     "src/Animation/Pose/PoseStateArtifacts.cpp"
@@ -436,6 +435,8 @@ set(SOURCES
     # BasicRenderer as an ORGModuleServices module host (include/BasicRenderer/Modules/BrModuleHost.h)
     "src/Modules/BrModuleHost.cpp"
     "include/BasicRenderer/Modules/BrModuleHost.h"
+    "src/Modules/BrModuleTextureService.cpp"
+    "src/Modules/BrModuleTextureService.h"
     # src/RenderPasses
     "src/Scene/Views/RenderPasses/PrimaryCameraUploadPass.cpp"
     "src/Lighting/Clustered/RenderPasses/LightCullingPass.h"
@@ -821,7 +822,6 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Runtime_Detail_SceneRenderableResidencyService.cpp"
     "tests/PublicHeaders/Runtime_Detail_SceneSourceStateStore.cpp"
     "tests/PublicHeaders/Runtime_Detail_FrameTimer.cpp"
-    "tests/PublicHeaders/Runtime_Detail_SlabLookupResources.cpp"
     "tests/PublicHeaders/Runtime_Detail_MaterialEvaluationBuildInputs.cpp"
     "tests/PublicHeaders/Assets_CLodPageDecoder.cpp"
     "tests/PublicHeaders/Assets_CachePack.cpp"

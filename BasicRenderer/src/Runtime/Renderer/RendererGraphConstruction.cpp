@@ -64,6 +64,8 @@
 #include "Lighting/PathTracing/RenderPasses/PathTracePass.h"
 #include "Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
 #include "Integrations/Stochastic/BrStochastic.h"
+#include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include <Materials/MaterialsModule.h>
 #include "Camera/Lens/RenderPasses/LensSelfTestPass.h"
 #include "Camera/Lens/RenderPasses/LensFocusPass.h"
 #include "Camera/Lens/RenderPasses/LensFlarePasses.h"
@@ -1319,6 +1321,12 @@ std::string Renderer::DumpFrameGraphMemory() {
 void Renderer::UpdateFrameInterface(uint64_t primaryViewID) {
     if (!m_frameInterface) m_frameInterface = std::make_shared<br::render::FrameInterface>();
     auto& frameInterface = *m_frameInterface;
+    // The build's render extent, which modules size their Frame exports from (the materials module's surfaces): the graphs of
+    // this build take it when they start.
+    {
+        const auto extent = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+        if (m_frameHost) m_frameHost->SetRenderExtent({ extent.x, extent.y });
+    }
     if (!m_pipelineRecipe.Contains<br::pipeline::CanonicalSurfaceResourcesTechnique>()) {
         // No graph declares a canonical surface: nothing to keep (the view keeps the one it has, as before).
         frameInterface.visibilityBuffer.reset();
@@ -1339,7 +1347,7 @@ void Renderer::UpdateFrameInterface(uint64_t primaryViewID) {
         const auto keep = [&](std::string_view id, std::shared_ptr<org::Resource> resource) {
             frameInterface.registrations.push_back({ std::string(id), std::move(resource) });
         };
-        CreateCanonicalSurfaceResources(keep);
+        // The canonical surface is the materials module's (its extension's Frame exports, at the extent set above).
         CreateDebugVisualizationResources(keep);
         if (guides) br::render::UpscalingGenerationService::MakeRayReconstructionGuides(keep);
         // Shading's inputs from Visibility (or Shading's own, by name in every graph): one object for every build, so a
@@ -1722,9 +1730,7 @@ void Renderer::DeclareVisibilityPasses(const br::render::FramePassDeclaration& d
         registerEnvironment(Builtin::Environment::CurrentCubemap, in.environmentCubemap);
         registerEnvironment(Builtin::Environment::CurrentPrefilteredCubemap, in.environmentPrefilteredCubemap);
         if (m_blueNoiseTexture) graph.RegisterResource(Builtin::Noise::BlueNoise2D, m_blueNoiseTexture);
-        for (const SlabLookupResources::Table& table : m_slabLookupResources.tables) {
-            if (table.texture) graph.RegisterResource(table.name, table.texture);
-        }
+        // The closure lookup tables are the materials module's exports (its extension, MakeFrameExtensions).
         break;
     }
     case ClusterLod: {
@@ -2205,6 +2211,13 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     ids.push_back("BuiltinIO");
     epochs["BuiltinIO"] = br::render::kShadingEpoch;
     makers["BuiltinIO"] = [io = m_frameIoService]() -> ExtensionPtr { return std::make_unique<RenderGraphIOExtension>(io); };
+    // The materials module's exports (Materials/MaterialsModule.h): the surfaces at the build's render extent and the lookup
+    // tables, in every frame graph (kNoFrameEpoch: it adds no pass). Bound to BasicRenderer's names (MakeBrMaterialsBindings).
+    ids.push_back("Materials");
+    epochs["Materials"] = br::render::kNoFrameEpoch;
+    makers["Materials"] = [module = m_materialsModule]() -> ExtensionPtr {
+        return module ? org::modules::facade::MakeExtension(module) : nullptr;
+    };
 
     auto& persistent = *m_producerPersistentState;
     if (!persistent.clodStreaming) {
@@ -2540,6 +2553,7 @@ void Renderer::RegisterFrameHostExtensions(const std::vector<std::string>& exten
         if (bindings.Empty() && id == "OitAvboit") return br::render::MakeBrOitBindings();
         if (bindings.Empty() && id == "VirtualShadows") return br::render::MakeBrVsmBindings();
         if (bindings.Empty() && id == "StochasticLighting") return br::render::MakeBrStochasticBindings();
+        if (bindings.Empty() && id == "Materials") return br::render::MakeBrMaterialsBindings();
         return bindings;
     };
     const auto add = [&, this](std::string id, org::GraphHost::ExtensionFactory factory) {

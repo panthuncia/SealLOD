@@ -45,7 +45,6 @@
 #include "BasicRenderer/Runtime/Detail/FrameRevisions.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/FrameEpochs.h"
-#include "BasicRenderer/Runtime/Detail/SlabLookupResources.h"
 #include <BasicRenderer/Pipeline/RendererSettings.h>
 #include <BasicRenderer/Pipeline/UpscalingTypes.h>
 #include "BasicRenderer/Scene/SceneRenderBridge.h"
@@ -67,6 +66,7 @@ class Scene;
 class CLodVirtualShadowFrameTelemetryState;
 struct PathTraceState;
 namespace br::lens { class LensManager; class GhostFlareManager; }
+namespace materials { class Module; }
 namespace org {
 class DynamicResource;
 class ExternalTextureResource;
@@ -567,7 +567,9 @@ private:
     std::shared_ptr<org::PixelBuffer> m_defaultEnvironmentPrefilteredCubemap = nullptr;
     std::shared_ptr<org::PixelBuffer> m_blueNoiseTexture = nullptr;
     std::shared_ptr<org::PixelBuffer> m_brdfLut;
-    SlabLookupResources m_slabLookupResources;
+    // The materials module (Materials/MaterialsModule.h): its extension makes the surfaces and the lookup tables every frame
+    // graph reads (CreateBrMaterialsModule). Made with the global resources, after the texture factory.
+    std::shared_ptr<::materials::Module> m_materialsModule;
     bool m_warnedUsingFallbackEnvironment = false;
     bool m_warnedNullScene = false;
     bool m_warnedMissingPrimaryCamera = false;
