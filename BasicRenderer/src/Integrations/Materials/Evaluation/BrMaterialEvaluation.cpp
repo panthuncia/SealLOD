@@ -338,14 +338,11 @@ namespace br::render {
     }
 
     std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialBinKey shaderKey) {
+        // The fetch's defines only (OP5c.4). The renderer's base lighting defines (PSOManager::GetShaderDefines) are for
+        // deferred.hlsl and lighting.hlsli, which the evaluation kernel does not include; they only keyed the bins on renderer state.
+        // A compiled program's bin: the program's defines (materials::evaluation::ProgramBinDefines).
+        if (IsMaterialProgramBinKey(shaderKey)) return BrMaterialProgramDefines(shaderKey);
         std::vector<org::modules::PipelineShaderDefine> defines;
-        for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0))
-            defines.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
-        if (IsMaterialProgramBinKey(shaderKey)) {
-            // A compiled program's bin: the renderer's base defines and the program's (materials::evaluation::ProgramBinDefines).
-            for (auto& define : BrMaterialProgramDefines(shaderKey)) defines.push_back(std::move(define));
-            return defines;
-        }
         // A terrain key: the terrain resolve (clodResolveCommon.hlsli) in its configuration.
         defines.push_back({ L"PSO_TERRAIN", L"1" });
         if ((shaderKey & kMaterialProgramReyesPatchGeometry) != 0u) defines.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });

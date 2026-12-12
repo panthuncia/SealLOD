@@ -244,7 +244,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	result.failed = failed.load();
 
 	// Each program's evaluation shader, as the program bin's pipeline compiles it (RequestBrMaterialEvaluationProgram): the
-	// renderer's base defines, then the program's.
+	// program's defines only (BrMaterialEvaluationProgramDefines, OP5c.4).
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
 	std::vector<std::string> names;
 	std::vector<slab::mg::GeneratedProgram> written;
@@ -259,10 +259,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			spdlog::warn("Content material programs: {} not compiled: {}", source.fileName, error);
 			continue;
 		}
-		std::vector<org::modules::PipelineShaderDefine> all;
-		for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0))
-			all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
-		for (const auto& define : programDefines) all.push_back(define);
+		std::vector<org::modules::PipelineShaderDefine> all = programDefines;
 		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h), as BrMaterialProgramDefines
 		// adds it.
 		if (br::render::BrMaterialDisplacementCase(source) != 0u) {
@@ -310,12 +307,9 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		if (programDefines.empty()) {
 			spdlog::warn("Content material programs: the proxy program not written: {}", error);
 		} else {
-			std::vector<org::modules::PipelineShaderDefine> all;
-			for (const auto& define : PSOManager::GetInstance().GetShaderDefines(0))
-				all.push_back({ define.Name ? define.Name : L"", define.Value ? define.Value : L"" });
+			std::vector<org::modules::PipelineShaderDefine> all = programDefines;
 			pathTraceDefines.push_back(programDefines);
 			pathTraceProxy.push_back(true);
-			for (const auto& define : programDefines) all.push_back(define);
 			all.push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" }); // as the table registers the proxy (BrMaterialPrograms.cpp)
 			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL", L"PSO_CLOD_RAY_HIT" }) {
 				auto defs = all;
