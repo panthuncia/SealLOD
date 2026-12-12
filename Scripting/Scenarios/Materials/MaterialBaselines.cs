@@ -37,7 +37,10 @@
 //             checker panel through a UsdTransform2d (45 degrees, scale 2) behind them (raster only: USD does not trace);
 //   hero      sparse hero: a 9 x 7 grid of the simple glTF spheres with the three layered USD spheres among them, the camera
 //             orbiting while profiled (common-case cost);
-//   stress    the fullscreen stress: stress_panel.usda (coat with a textured weight, and fuzz) filling the view (worst case).
+//   stress    the fullscreen stress: stress_panel.usda (coat with a textured weight, and fuzz) filling the view (worst case);
+//   coverage  one masked card on the floor, its shadow falling in front of it (OP6.1): SLAB_COVERAGE_CARD picks the file
+//             (default masked_card_uv1.glb, coverage on UV set 1; masked_card_uv1_twin.glb is the same card with those UVs as
+//             set 0). The two must capture alike in every mode: raster, VSM shadows, stochastic and path-traced rays.
 //
 // SLAB_BASELINE_PROFILE=1 times the modes instead of capturing them (P0.4): per mode, one profile.run labelled
 // "<lighting>/<mode>" (raster modes only), waited for to the end. Needs --sampling-config config/slab_baseline_sampling.json and
@@ -84,7 +87,7 @@ public sealed class MaterialBaselines : Scenario
         string lighting = Environment.GetEnvironmentVariable("SLAB_BASELINE_LIGHTING") is { Length: > 0 } l ? l : "sky_sun";
         if (lighting is not ("sky_sun" or "furnace" or "sun_only" or "disc")) throw new ArgumentException($"unknown SLAB_BASELINE_LIGHTING '{lighting}'");
         string layout = Environment.GetEnvironmentVariable("SLAB_BASELINE_SCENE") is { Length: > 0 } sc ? sc : "fixtures";
-        if (layout is not ("fixtures" or "layered" or "gltfcoat" or "gltfext" or "glint" or "kinds" or "usdpreview" or "sheets" or "hero" or "stress")) throw new ArgumentException($"unknown SLAB_BASELINE_SCENE '{layout}'");
+        if (layout is not ("fixtures" or "layered" or "gltfcoat" or "gltfext" or "glint" or "kinds" or "usdpreview" or "sheets" or "hero" or "stress" or "coverage")) throw new ArgumentException($"unknown SLAB_BASELINE_SCENE '{layout}'");
         root = Path.Combine(root, layout == "fixtures" ? lighting : $"{layout}_{lighting}");
         bool furnace = lighting == "furnace";
         if (furnace && layout is not ("fixtures" or "sheets")) throw new ArgumentException("the furnace has its own layout: leave SLAB_BASELINE_SCENE unset (or sheets)");
@@ -152,6 +155,10 @@ public sealed class MaterialBaselines : Scenario
                     models.Add(scene.Instantiate(file, position: ((gx - 4) * 1.1, 0.5, (gz - 3) * 1.1)));
                 }
             }
+        } else if (layout == "coverage") {
+            models.Add(scene.Instantiate("floor.glb"));
+            string card = Environment.GetEnvironmentVariable("SLAB_COVERAGE_CARD") is { Length: > 0 } c ? c : "masked_card_uv1.glb";
+            models.Add(scene.Instantiate(card, position: (0.0, 0.0, 0.0)));
         } else if (layout == "stress") {
             models.Add(scene.Instantiate("floor.glb"));
             models.Add(scene.Instantiate("stress_panel.usda", position: (0.0, 0.0, 0.0)));
@@ -174,6 +181,7 @@ public sealed class MaterialBaselines : Scenario
         else if (furnace) ctx.Camera.Fov(55).LookAt(eye: (0, 6.0, 15.0), target: (0, 0.3, -0.5));
         else if (layout == "usdpreview") ctx.Camera.Fov(55).LookAt(eye: (0, 2.0, 4.2), target: (0, 0.5, -0.6));
         else if (layout is "glint" or "kinds") ctx.Camera.Fov(55).LookAt(eye: (0, 1.3, 3.2), target: (0, 0.45, 0.0));
+        else if (layout == "coverage") ctx.Camera.Fov(55).LookAt(eye: (0.3, 1.5, 2.8), target: (-0.2, 0.4, 0.4));
         else if (layout == "gltfext") ctx.Camera.Fov(55).LookAt(eye: (0, 2.4, 5.0), target: (0, 0.4, -0.6));
         else if (layout is "layered" or "gltfcoat") ctx.Camera.Fov(55).LookAt(eye: (0, 2.0, 4.0), target: (0, 0.4, 0.0));
         else if (layout == "hero") HeroCamera(ctx, 0.0);

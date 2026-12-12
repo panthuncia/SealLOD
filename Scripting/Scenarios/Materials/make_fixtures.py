@@ -32,6 +32,9 @@ fixture's material identity is its file name. Standard library only; the outputs
                            for Phase 6), never alpha
     glass_{red,green}.glb  upright BLEND sheets, alpha 0.4, double-sided (AVBOIT chromatic path)
     masked_card.glb        upright double-sided MASK quad, checker alpha texture, cutoff 0.5 (alpha test everywhere)
+    masked_card_uv1.glb    masked_card with its base colour (and so its coverage) on TEXCOORD_1, which holds the card's UVs
+                           turned a quarter, halved and offset (4 x 4 checker cells, not 8 x 8): the coverage UV set (OP6.1)
+    masked_card_uv1_twin.glb  the same card with those UVs as its only set, TEXCOORD_0: what masked_card_uv1 must look like
     floor.glb              20 m grey dielectric plane, roughness 0.7
     furnace.hdr            uniform environment of radiance 1 (white furnace)
     black.hdr              uniform environment of radiance 0 (sun-only lighting)
@@ -128,7 +131,7 @@ def bumps_normal_png(size=128, cells=6, slope=0.9):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
-def write_glb(path, name, mesh, material, image=None, extensions_used=()):
+def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=None):
     positions, normals, uvs, indices = mesh
     blob = bytearray()
     views, accessors = [], []
@@ -154,13 +157,17 @@ def write_glb(path, name, mesh, material, image=None, extensions_used=()):
     add([c for n in normals for c in n], "f", "VEC3", ARRAY_BUFFER, len(normals))
     add([c for t in uvs for c in t], "f", "VEC2", ARRAY_BUFFER, len(uvs))
     add(indices, "I", "SCALAR", ELEMENT_ARRAY_BUFFER, len(indices))
+    attributes = {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}
+    if uvs1 is not None:
+        add([c for t in uvs1 for c in t], "f", "VEC2", ARRAY_BUFFER, len(uvs1))
+        attributes["TEXCOORD_1"] = 4
 
     gltf = {
         "asset": {"version": "2.0", "generator": "BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"name": name, "mesh": 0}],
-        "meshes": [{"name": name, "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3,
+        "meshes": [{"name": name, "primitives": [{"attributes": attributes, "indices": 3,
                                                   "material": 0, "mode": 4}]}],
         "materials": [{"name": name, **material}],
         "accessors": accessors,
@@ -413,6 +420,14 @@ def main():
     card["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
     card.update({"alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
     emit("masked_card.glb", quad(1.2, 1.2), card, image=checker_png())
+    # The coverage UV set (OP6.1): the card's UVs turned a quarter, halved and offset, on TEXCOORD_1 and, for the twin, on
+    # TEXCOORD_0 alone. Every alpha test of the uv1 card must sample set 1, so the two render alike.
+    card_mesh = quad(1.2, 1.2)
+    turned = [[0.5 * v + 0.25, 0.5 * u] for u, v in card_mesh[2]]
+    card_uv1 = json.loads(json.dumps(card))
+    card_uv1["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0, "texCoord": 1}
+    emit("masked_card_uv1.glb", card_mesh, card_uv1, image=checker_png(), uvs1=turned)
+    emit("masked_card_uv1_twin.glb", (card_mesh[0], card_mesh[1], turned, card_mesh[3]), card, image=checker_png())
     emit("floor.glb", quad(20.0, 20.0, upright=False), pbr((0.5, 0.5, 0.5), 0.7, 0.0))
 
     # USD OpenPBR: the layered inputs glTF cannot carry here (the importer reads clearcoat factors, no sheen or coat tint).

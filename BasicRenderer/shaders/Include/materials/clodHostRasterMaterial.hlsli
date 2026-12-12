@@ -67,7 +67,7 @@ float4 SampleAlphaTestMaterialTexture2DGrad(
 }
 
 // The hardware rasterizer's pixel alpha test (alpha-tested variants, PSO_ALPHA_TEST): discards the pixel when the row's coverage at
-// texcoords is below its cutoff. The UV gradients are the pixel's. One coverage, as the software rasterizer
+// texcoords (the UV set ClodHostCoverageUvSet names) is below its cutoff. The UV gradients are the pixel's. One coverage, as the software rasterizer
 // (ClodHostAlphaTestFailed) and ray any-hit (ClodHostRayAlphaTransparent) compute it, tested once.
 void ClodHostAlphaTest(uint rasterMaterial, float2 texcoords)
 {

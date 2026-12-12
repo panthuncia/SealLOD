@@ -2839,6 +2839,7 @@ the one recorded exception to no on-demand compiles.
 - Scripted binds (`BindMaterialProgram`) keep the description row.
 - The offline OMM bake uses the description's coverage until OP6. Rows that differ drop their OMM (above).
 - A row whose coverage uses a UV set other than 0 still reads UV 0 on the GPU. It is counted ("UV set other than 0").
+  Fixed in OP6.1 (Materials_Overhaul_Plan.md §17): the row carries its UV set and CLod decodes it for every alpha test.
 - Surface evaluation (`materialInputs.hlsli`) is not coverage and is not part of this stage.
 
 **Counts.** Fixtures scene: tested rows exact 3, projection 0, differ 0, unresolved 0, UV set 0; keys alpha test 0,

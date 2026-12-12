@@ -15,13 +15,15 @@
 //
 // CLodHost/clod_material_raster.hlsli: hardware and software raster, culling.
 //   uint ClodHostRasterFlags(uint rasterMaterial)                     CLOD_RASTER_FLAG_* (the per-slot raster flag table)
+//   uint ClodHostCoverageUvSet(uint rasterMaterial)                   the UV set every alpha test of the material takes its uv from
 //   bool ClodHostHasMeaningfulDisplacement(uint rasterMaterial)       Reyes candidates; ray tracing leaves these to raster
 //   void ClodHostAlphaTest(uint rasterMaterial, float2 uv)            pixel shaders: discards below the cutoff (pixel derivatives)
 //   ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)                       software raster, once per cluster
 //   bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial m, float2 uv, float2 uvDx, float2 uvDy) software raster, per sample
 //
 // CLodHost/clod_material_ray.hlsli: ray tracing any-hit, BVH build and micromap demand.
-//   bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprintUv, bool testMip)
+//   uint ClodHostCoverageUvSet(uint rasterMaterial)                   as in the raster file
+//   bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprintUv, bool testMip)   uv: ClodHostCoverageUvSet's
 //   uint ClodHostOmmIdentity(uint rasterMaterial)                     the micromaps baked for the material (0: none)
 //   void ClodHostRequestRayAlphaTestMips(uint rasterMaterial)         asks streaming for the mips ray alpha tests sample
 //

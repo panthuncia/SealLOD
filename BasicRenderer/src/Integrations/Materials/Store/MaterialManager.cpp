@@ -684,6 +684,7 @@ namespace {
 			return false;
 		const unsigned int count = a.reads & kMaterialCoverageReadCountMask;
 		if (count != (b.reads & kMaterialCoverageReadCountMask)) return false;
+		if (((a.reads ^ b.reads) >> kMaterialCoverageUvSetShift & kMaterialCoverageUvSetMask) != 0u) return false;
 		const auto read = [](const PerMaterialCoverageCB& row, unsigned int i) {
 			const DirectX::XMUINT4& r = i == 0u ? row.read0 : row.read1;
 			return std::array<unsigned int, 4>{ r.x, r.y, r.z, (row.reads >> (kMaterialCoverageChannelShift + 2u * i)) & 3u };
@@ -969,7 +970,7 @@ void MaterialManager::LogContentProgramStats(bool force) {
 		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.failedRows, stats.noDescription);
 	// Stage 10: alpha tests read the programs' coverage rows; the CLod raster flags come from the programs' metadata.
 	spdlog::info("Material programs (coverage): tested rows exact {}, class 1 projection {}; differ from the description {}, unresolved {}, "
-		"UV set other than 0 {}; variant keys differing from the material's: alpha test {}, two-sided {}",
+		"on a UV set other than 0 (applied) {}; variant keys differing from the material's: alpha test {}, two-sided {}",
 		stats.coverageExact, stats.coverageProjected, stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest,
 		stats.keyTwoSided);
 }
@@ -2217,7 +2218,8 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 	const std::array<double, 6>& t = slot.row.transform;
 	row.uvTransformLinearDelta = { static_cast<float>(t[0] - 1.0), static_cast<float>(t[1]), static_cast<float>(t[3]), static_cast<float>(t[4] - 1.0) };
 	row.uvTransformOffset = { static_cast<float>(t[2]), static_cast<float>(t[5]) };
-	row.reads = 0u;
+	// The UV set the coverage samples (OP6.1): CLod decodes it for every alpha test of the row. The description's is set 0.
+	row.reads = (std::min)(slot.row.uvSet, kMaterialCoverageUvSetMask) << kMaterialCoverageUvSetShift;
 	row.read0 = row.read1 = {};
 	for (size_t i = 0; i < slot.row.reads.size() && i < slot.textures.size(); ++i) {
 		const auto read = resolve(slot.textures[i]);
@@ -2225,7 +2227,8 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 		AddCoverageRead(row, *read, slot.row.reads[i].channel);
 	}
 	row.source = slot.row.exact ? kMaterialCoverageSourceProgram : kMaterialCoverageSourceProgramProjection;
-	// Opacity micromaps were baked from the description's coverage: a row that computes another leaves the answers to any-hit.
+	// Opacity micromaps were baked from the description's coverage (on UV set 0): a row that computes another, or samples another
+	// UV set, leaves the answers to any-hit.
 	// Rows that test nothing compute no coverage, so two untested rows agree whatever their reads.
 	const bool rowTests = (row.rasterFlags & kClodRasterFlagAlphaTest) != 0u;
 	const bool descriptionTests = (description.rasterFlags & kClodRasterFlagAlphaTest) != 0u;

@@ -338,6 +338,8 @@ inline PerMaterialCB MakePerMaterialCB(const MaterialData& data) {
 inline constexpr const char* kPerMaterialCoverageBuffer = "Builtin::PerMaterialCoverageBuffer";
 inline constexpr unsigned int kMaterialCoverageReadCountMask = 0x3u;  // reads: read count (0-2)
 inline constexpr unsigned int kMaterialCoverageChannelShift = 8u;     // reads: read i's channel at bits 8 + 2i
+inline constexpr unsigned int kMaterialCoverageUvSetShift = 16u;      // reads: the UV set the coverage samples, bits 16-19 (OP6.1)
+inline constexpr unsigned int kMaterialCoverageUvSetMask = 0xFu;
 inline constexpr unsigned int kMaterialCoverageSourceDescription = 0u;
 inline constexpr unsigned int kMaterialCoverageSourceProgram = 1u;           // class 0 or 1: the program's coverage
 inline constexpr unsigned int kMaterialCoverageSourceProgramProjection = 2u; // class 2 or 3: the class 1 projection

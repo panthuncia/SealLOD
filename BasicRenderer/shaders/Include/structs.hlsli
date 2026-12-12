@@ -166,6 +166,8 @@ struct MaterialInfo {
 // A material's coverage row (PerMaterialCoverageCB in ShaderBuffers.h; docs/material/Materials_Cutover.md stage 10).
 #define MATERIAL_COVERAGE_READ_COUNT_MASK 0x3u
 #define MATERIAL_COVERAGE_CHANNEL_SHIFT 8u
+#define MATERIAL_COVERAGE_UV_SET_SHIFT 16u // reads: the UV set the coverage samples (OP6.1)
+#define MATERIAL_COVERAGE_UV_SET_MASK 0xFu
 struct MaterialCoverageInfo {
     uint rasterFlags;
     uint reads;
