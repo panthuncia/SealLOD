@@ -118,7 +118,7 @@ namespace br::render {
 	// - clod.material.ray: ray tracing TLAS build (with clod.material and clod.material.raster).
 	// - clod.material.displacement: work graph culling with Reyes, Reyes split, Reyes patch, deep visibility and shadow raster.
 	// - clod.material.displacement.terrain: work graph culling with Reyes, Reyes patch, deep visibility and shadow raster.
-	// - clod.material.resolve.v3: deep visibility resolve, hardware raster, Reyes split.
+	// - clod.material.resolve: deep visibility resolve, hardware raster, Reyes split.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
 		// ClodHostRasterBucket's forward bucket remap (stage 6) reads the program table's ForwardBuckets and BucketFlags.

@@ -651,8 +651,8 @@ private:
 };
 
 template<org::modules::ModuleService T>
-bool IsService(std::string_view id, uint32_t version) {
-	return id == T::kId && version == T::kVersion;
+bool IsService(std::string_view id) {
+	return id == T::kId;
 }
 
 // The live hosts, for DrawAllModuleHostDebugPanels. A host leaves in its destructor, which waits for a draw in progress.
@@ -729,18 +729,18 @@ void DrawAllModuleHostDebugPanels(const std::function<void(const std::string& na
 	for (const auto* host : live.hosts) host->DrawDebugPanels(drawPanel);
 }
 
-void* BrModuleHost::QueryService(std::string_view id, uint32_t version) {
+void* BrModuleHost::QueryService(std::string_view id) {
 	using namespace org::modules;
-	if (IsService<ISettingsService>(id, version)) return static_cast<ISettingsService*>(&m_impl->settings);
-	if (IsService<ICommandService>(id, version)) return m_impl->commands ? static_cast<ICommandService*>(m_impl->commands.get()) : nullptr;
-	if (IsService<IReadbackService>(id, version)) return static_cast<IReadbackService*>(&m_impl->readback);
-	if (IsService<IDebugPanelService>(id, version)) return static_cast<IDebugPanelService*>(&m_impl->panels);
-	if (IsService<IDeviceInfoService>(id, version)) return m_impl->DeviceInfo();
-	if (IsService<IModulePipelineService>(id, version)) return &GetPipelineService();
-	if (IsService<IUpscalerHintsService>(id, version)) return static_cast<IUpscalerHintsService*>(&m_impl->upscaler);
-	if (IsService<IShaderInterfaceService>(id, version)) return static_cast<IShaderInterfaceService*>(&m_impl->shaderInterfaces);
-	if (IsService<ITelemetryService>(id, version)) return static_cast<ITelemetryService*>(&m_impl->telemetry);
-	if (IsService<IFileReadService>(id, version)) return static_cast<IFileReadService*>(&GetDirectStorageFileReadService());
+	if (IsService<ISettingsService>(id)) return static_cast<ISettingsService*>(&m_impl->settings);
+	if (IsService<ICommandService>(id)) return m_impl->commands ? static_cast<ICommandService*>(m_impl->commands.get()) : nullptr;
+	if (IsService<IReadbackService>(id)) return static_cast<IReadbackService*>(&m_impl->readback);
+	if (IsService<IDebugPanelService>(id)) return static_cast<IDebugPanelService*>(&m_impl->panels);
+	if (IsService<IDeviceInfoService>(id)) return m_impl->DeviceInfo();
+	if (IsService<IModulePipelineService>(id)) return &GetPipelineService();
+	if (IsService<IUpscalerHintsService>(id)) return static_cast<IUpscalerHintsService*>(&m_impl->upscaler);
+	if (IsService<IShaderInterfaceService>(id)) return static_cast<IShaderInterfaceService*>(&m_impl->shaderInterfaces);
+	if (IsService<ITelemetryService>(id)) return static_cast<ITelemetryService*>(&m_impl->telemetry);
+	if (IsService<IFileReadService>(id)) return static_cast<IFileReadService*>(&GetDirectStorageFileReadService());
 	return nullptr;
 }
 

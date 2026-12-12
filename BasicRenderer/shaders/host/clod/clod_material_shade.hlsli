@@ -1,7 +1,7 @@
 #ifndef HOST_CLOD_MATERIAL_SHADE_HLSLI
 #define HOST_CLOD_MATERIAL_SHADE_HLSLI
 
-// The shade part of the CLod host material interface (clod.material.shade.v2): what a surface clod.material.resolve.v3
+// The shade part of the CLod host material interface (clod.material.shade): what a surface clod.material.resolve
 // evaluated (ClodHostSurface) looks like to light passing through it and to the camera. CLod's transparent passes (AVBOIT's
 // occupancy, capture and shading rasters, the deep visibility resolve) ask it and hand the answers on as plain values; CLod
 // keeps no light loop and no material model of its own.
@@ -11,11 +11,11 @@
 //                                                                     the switches a pass was given: whether the host's shadow
 //                                                                     map answers occlusion, whether analytic lights are lit
 //   float3 ClodHostSurfaceThrough(ClodHostSurface surface)            the throughput Q per channel: the share of light behind the
-//                                                                     surface that passes straight through it (oit.fragment.v3's
+//                                                                     surface that passes straight through it (oit.fragment's
 //                                                                     "through"; callers saturate it); reads the surface alone
 //   float3 ClodHostShadeSurface(ClodHostSurface surface, ClodCamera camera, uint2 pixel, bool isFrontFace,
 //                               ClodHostShadingOptions options)       the radiance the surface sends towards the camera,
-//                                                                     premultiplied by its coverage (oit.fragment.v3's
+//                                                                     premultiplied by its coverage (oit.fragment's
 //                                                                     "premultipliedRadiance")
 //
 // The pass that calls ClodHostShadeSurface declares the interface (the resources the host's lighting reads); the throughput

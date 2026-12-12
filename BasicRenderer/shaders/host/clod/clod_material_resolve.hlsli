@@ -1,7 +1,7 @@
 #ifndef HOST_CLOD_MATERIAL_RESOLVE_HLSLI
 #define HOST_CLOD_MATERIAL_RESOLVE_HLSLI
 
-// The resolve part of the CLod host material interface (clod.material.resolve.v3): full material evaluation of a visible
+// The resolve part of the CLod host material interface (clod.material.resolve): full material evaluation of a visible
 // CLod surface, for passes that shade what CLod's visibility found (deep visibility resolve, AVBOIT). CLod fetches the
 // geometry a visibility key names (ClodFetchVisKey, CLodShaders/include/clodSurface.hlsli) and never reads the material
 // behind it; the host evaluates its material on that geometry and returns an opaque surface CLod only passes on.

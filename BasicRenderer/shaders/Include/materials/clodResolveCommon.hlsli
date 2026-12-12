@@ -355,7 +355,7 @@ bool ResolveClodShadingSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool 
     return true;
 }
 
-// The shading sample of a geometry sample (ResolveClodCommonSampleFromGeometry): BR's clod.material.resolve.v3 surface.
+// The shading sample of a geometry sample (ResolveClodCommonSampleFromGeometry): BR's clod.material.resolve surface.
 bool ResolveClodShadingSampleFromGeometry(inout ClodGeometrySample geo, ClodCamera cam, out ClodShadingSample sample)
 {
     ClodResolvedCommonSample resolvedSample;

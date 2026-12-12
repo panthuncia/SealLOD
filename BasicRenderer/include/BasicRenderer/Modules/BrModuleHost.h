@@ -53,7 +53,7 @@ public:
 	BrModuleHost(const BrModuleHost&) = delete;
 	BrModuleHost& operator=(const BrModuleHost&) = delete;
 
-	void* QueryService(std::string_view id, uint32_t version) override;
+	void* QueryService(std::string_view id) override;
 
 	// The modules' debug panels, in registration order: the menu opens a container titled name and calls draw inside it.
 	// UI thread, between ImGui's NewFrame and Render.

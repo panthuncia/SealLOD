@@ -12,7 +12,7 @@
 #endif
 
 // BasicRenderer's implementation of the CLod shade interface (CLodHost/clod_material_shade.hlsli). Both functions answer with
-// oit.fragment.v3's two values (Plugins/Transparency oitFragment.hlsli; Materials_Cutover.md stage 6b): the throughput Q per
+// oit.fragment's two values (Plugins/Transparency oitFragment.hlsli; Materials_Cutover.md stage 6b): the throughput Q per
 // channel (ClodHostSurfaceThrough) and the radiance premultiplied by coverage (ClodHostShadeSurface).
 //
 // Only a blended program's forward bucket shades (BR_MATERIALS_FORWARD_PROGRAM; Materials_Cutover.md stage 6). Its surface is the
