@@ -12,8 +12,8 @@
 //     per-instance values per object (its stable id) and slot, for every program with that slot.
 //   - Storage: the CPU images of what the kernel's load hooks read (BuildStorage), for the host to upload or publish.
 //   - Program facts (OP6b.2c): registration through the host's ProgramSourceStore (the file, its archive, the displacement
-//     case), the per-instance footprint feedback offsets, the textures a displacing instance reads, the record words per bin
-//     from the host's bins, and the stats.
+//     and coverage cases), the per-instance footprint feedback offsets, the textures a displacing instance reads, the record
+//     words per bin from the host's bins, and the stats.
 //   - Coalescing (Materials_Fit.md §9, Materials_Cutover.md stage 5d): a family program whose pixels stay under a threshold
 //     runs its instances on its smallest live superset in the family (Coalesce). An instance of a family program keeps its
 //     family data (its block in the family's maximal layout and its textures by family role), from which the host asks for an
@@ -75,6 +75,7 @@ namespace materials {
 		bool retired = false;
 		std::string includePath;                 // its file's include path (MaterialsPrograms/p_<key>.hlsli)
 		uint32_t displacementCase = 0;           // its displacement case (ProgramSourceStore.h), 0: none
+		uint32_t coverageCase = 0;               // its coverage case (ProgramSourceStore.h: programmable coverage), 0: none
 		bool proxy = false;                      // the host's proxy program (MarkProxy): never retires, never coalesces or parents
 		// Coalescing (Coalesce).
 		uint32_t pixels = 0;                     // its pixels at the last Coalesce

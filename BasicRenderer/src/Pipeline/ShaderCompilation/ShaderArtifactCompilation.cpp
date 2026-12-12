@@ -13,6 +13,7 @@
 #include <SlabCore/MaterialHlsl.h>
 
 #include "Pipeline/PipelineState/PSOManager.h"
+#include "Pipeline/PipelineState/PipelineDescs.h"
 #include <BasicRenderer/Pipeline/MaterialBinKeys.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
@@ -251,6 +252,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
 	std::vector<std::string> names;
 	std::vector<slab::mg::GeneratedProgram> written;
+	std::vector<slab::mg::GeneratedProgram> coverageCases; // programmable coverage's cases (OP6.3c)
 	std::vector<std::pair<uint32_t, std::string>> forwardFlags; // blended programs' forward bucket flags (stages 6, 6c), and names
 	std::vector<std::pair<uint32_t, std::string>> coverageFlags; // programmable coverage's bucket flags (OP6.3b), and names
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> pathTraceDefines; // each program's bin defines (stage 9), and
@@ -305,6 +307,9 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			for (const bool skinned : { false, true })
 				coverageFlags.emplace_back(br::render::BrMaterialProgramCoverageFlags(twoSided.contains(hash), skinned, slot), source.fileName);
 		}
+		// A coverage case (OP6.3c): its coverage in the ray tracing pipelines' dispatch, below.
+		if (const auto found = coverage.find(hash); found != coverage.end() && ::materials::CoverageCase(*found->second, source) != 0u)
+			coverageCases.push_back(source);
 		pathTraceDefines.push_back(programDefines);
 		pathTraceProxy.push_back(false);
 		defines.push_back(std::move(all));
@@ -452,6 +457,23 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	} else {
 		spdlog::warn("Content material programs: no displacement dispatch: {}", error);
 	}
+
+	// The coverage dispatch over the programmable coverage cases (OP6.3c): written as the set a runtime starts with, and every
+	// recorded pipeline that traces CLod's BVH (CLodRtHitShader) compiled again with its defines ahead of its own, as the runtime
+	// declares them (CLodRtHitDefines). No case: no dispatch, and those pipelines stay as recorded.
+	error.clear();
+	if (const auto dispatch = br::render::WriteContentCoverageDispatch(coverageCases, error)) {
+		result.coverageCases = dispatch->cases.size();
+		result.coverageDispatch = dispatch->includePath;
+		std::vector<std::pair<std::wstring, std::wstring>> leading;
+		for (auto& define : br::render::BrMaterialCoverageDispatchDefines(*dispatch)) leading.emplace_back(std::move(define.name), std::move(define.value));
+		InitializeShaderArtifactCompiler();
+		result.coverageRayBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithLeadingDefines(leading,
+			[](const ShaderInfo& compute) { return br::render::CLodRtHitShader(compute.filename, compute.target); });
+	} else if (!error.empty()) {
+		spdlog::error("Content material programs: no coverage dispatch: {}", error);
+		result.derivedFailures.push_back("coverage dispatch: " + error);
+	}
 	return result;
 }
 
@@ -460,10 +482,12 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants, {} ray hit variants); {} not "
 		"covered (gaps), {} did not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} "
 		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines; {} programmable coverage programs, {} "
-		"coverage bucket pipelines; {} path tracer closest hits; {} derived "
+		"coverage bucket pipelines; coverage dispatch {} over {} programs, {} ray tracing pipeline bundles compiled with it; {} path tracer "
+		"closest hits; {} derived "
 		"shaders did not compile",
 		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, rayHitVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
-		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, coveragePrograms, coveragePipelines, pathTraceHits,
+		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, coveragePrograms, coveragePipelines,
+		coverageDispatch.empty() ? "none" : coverageDispatch, coverageCases, coverageRayBundles, pathTraceHits,
 		derivedFailures.size());
 }
 

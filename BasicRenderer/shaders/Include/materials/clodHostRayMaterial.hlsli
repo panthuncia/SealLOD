@@ -8,6 +8,13 @@
 // (MaterialCoverageInfo, docs/material/Materials_Cutover.md stage 10): the program's when the row is bound to one, else the
 // description's. Path hits (CLOD_RESOLVE_PATH_HIT, pathTracingHit.hlsli) record streaming feedback from primary hits here, as
 // before: CLod has no say in what streams.
+//
+// A programmable coverage (class 3; Materials_Overhaul_Plan.md OP6.3c, §16 item 6) cannot run a program of its own inside a ray
+// query loop. A pass that traces compiles the coverage dispatch instead (MATERIALS_COVERAGE_DISPATCH, BrMaterialPrograms.h: a
+// generated switch over the programmable coverages the process has bound), and a row whose record names a coverage case
+// (materialRowRecord.hlsli) is tested by its program's coverage on the hit's raster sample, through the program host's raster
+// sample mode. A pass whose dispatch lacks the case (it builds the next one) tests the row's coverage row (Materials_Cutover.md
+// W16).
 
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"
@@ -18,6 +25,28 @@
 #include "include/materialUvTransform.hlsli"
 #include "include/materials/clodHostCoverage.hlsli"
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
+#include "CLodShaders/include/clodRasterSample.hlsli"
+#if defined(MATERIALS_COVERAGE_DISPATCH)
+#if !CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_POSITION) || !CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_INSTANCE)
+#error clodHostRayMaterial.hlsli: the coverage dispatch needs every raster sample field (BrMaterialCoverageDispatchDefines)
+#endif
+#include "include/materials/materialRowRecord.hlsli"
+#define MATERIALS_HOST_RASTER_SAMPLE 1
+#include "MaterialsShaders/include/surfaceTargets.hlsli"
+// The programs' files need the slab table loaders; coverage reads no closure tables. A pass that lights (the path tracer) has
+// its own already.
+#ifndef SLAB_TABLE_GGX
+#define SLAB_TABLE_GGX(i) (0.0f).xx
+#define SLAB_TABLE_FON(i) (0.0f)
+#define SLAB_TABLE_AVERAGE(i) (0.0f).xxxx
+#define SLAB_TABLE_FUZZ(i) (0.0f).xxxx
+#endif
+#ifndef MATERIALS_PROGRAM_HOST_FILE
+#define MATERIALS_PROGRAM_HOST_FILE "MaterialsHost/materials_program_host.hlsli"
+#endif
+#include "MaterialsShaders/include/materialProgram.hlsli"
+#include MATERIALS_COVERAGE_DISPATCH
+#endif
 
 #ifndef CLOD_RT_FIXED_ALPHA_MIP
 #define CLOD_RT_FIXED_ALPHA_MIP 0
@@ -78,10 +107,40 @@ float ClodHostRtSampleAlpha(uint textureIndex, uint samplerIndex, uint streaming
     return image.SampleLevel(imageSampler, uv, mipLevel)[channel];
 }
 
-// The any-hit alpha test: whether the material is transparent at uv. footprintUv is the ray cone's footprint in the triangle's
-// UV space; testMip says the cluster has micromaps, whose answers any-hit must reproduce (see ClodHostRtSampleAlpha).
-bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprintUv, bool testMip)
+// The raster sample bits a hit fills for the material (clodRasterSample.hlsli): what its programmable coverage reads, while the
+// row is bound to one and the pass has the dispatch; nothing otherwise.
+uint ClodHostRaySampleRequirements(uint rasterMaterial)
 {
+#if defined(MATERIALS_COVERAGE_DISPATCH)
+    return BrLoadMaterialRowRecord(rasterMaterial).coverage.y;
+#else
+    return 0u;
+#endif
+}
+
+// The any-hit alpha test: whether the material is transparent at the sample's uv (the set ClodHostCoverageUvSet names).
+// footprintUv is the ray cone's footprint in the triangle's UV space; testMip says the cluster has micromaps, whose answers
+// any-hit must reproduce (see ClodHostRtSampleAlpha). A programmable coverage tests its program (above).
+bool ClodHostRayAlphaTransparent(CLodRasterSample sample, float footprintUv, bool testMip)
+{
+    const uint rasterMaterial = sample.rasterMaterial;
+#if defined(MATERIALS_COVERAGE_DISPATCH)
+    const BrMaterialRowRecord record = BrLoadMaterialRowRecord(rasterMaterial);
+    if (record.coverage.x != 0u && record.binding.x != 0u)
+    {
+        StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
+        MaterialsHostKernelInput input = (MaterialsHostKernelInput)0;
+        input.geo = MaterialsHostRasterGeometryFromSample(sample);
+        input.instanceRow = record.binding.x - 1u;
+        const MaterialsInstanceRow row = rows[input.instanceRow];
+        bool covered;
+        if (MaterialsCoverageDispatch(record.coverage.x, MaterialsHostFetch(input, row, 0u), row, covered))
+        {
+            return !covered;
+        }
+    }
+#endif
+    const float2 uv = sample.uv;
     const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
     // The row's UV transform. Its micromaps were baked with it (OP6.2).
     const float2 materialUv = ApplyMaterialUvTransformToUv(coverage.uvTransformLinearDelta, coverage.uvTransformOffset, uv);

@@ -10,6 +10,7 @@
 //   displacement    (displacement case, instance row) while the row's Reyes patches displace through its program; (0, 0) not
 //   forwardBuckets  its program's forward raster buckets + 1 for unskinned and skinned geometry (0: the row's own), with
 //                   BR_MATERIAL_FORWARD_BUCKET_HELD while held
+//   coverage        (coverage case, raster sample bits) while the row is bound to a programmable coverage (OP6.3c); (0, 0) not
 // The raster buckets' flags are Builtin::MaterialPrograms::BucketFlags (one uint per published bucket).
 
 #include "include/cbuffers.hlsli"
@@ -21,6 +22,7 @@ struct BrMaterialRowRecord
     uint rayHitBin;
     uint2 displacement;
     uint2 forwardBuckets;
+    uint2 coverage;
 };
 
 BrMaterialRowRecord BrLoadMaterialRowRecord(uint materialRow)

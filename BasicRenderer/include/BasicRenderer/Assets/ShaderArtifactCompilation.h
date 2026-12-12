@@ -74,6 +74,11 @@ struct ContentMaterialPrograms {
 	std::string displacementDispatch;
 	std::size_t displacementCases = 0;
 	std::size_t displacingBundles = 0;
+	// Ray hits through programmable coverage (OP6.3c): the coverage dispatch written over the class 3 programs (the set a runtime
+	// starts with) and its cases, and the recorded ray tracing pipelines (CLodRtHitShader) compiled again with it.
+	std::string coverageDispatch;
+	std::size_t coverageCases = 0;
+	std::size_t coverageRayBundles = 0;
 	std::string Describe() const;
 };
 ContentMaterialPrograms PrecompileContentMaterialPrograms(std::span<const std::shared_ptr<const MaterialDescription>> descriptions);

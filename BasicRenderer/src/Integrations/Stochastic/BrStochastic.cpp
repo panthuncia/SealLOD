@@ -7,6 +7,7 @@
 #include <mutex>
 #include <utility>
 
+#include <CLod/Runtime/CLodHost.h>
 #include <CLod/Runtime/CLodRayTracing.h>
 #include <StochasticLighting/StochasticLighting.h>
 
@@ -110,6 +111,9 @@ namespace br::render {
 				Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
 				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
 		};
+		// The hit test's variant (clod::CLodHostRayHitDefines: the material program table's coverage dispatch, OP6.3c). What it reads
+		// is declared by clod::DeclareCLodRayTracing above.
+		options.visibilityDefines = [] { return clod::CLodHostRayHitDefines(); };
 		// The ray tracing scene's TLAS, CLAS info and instance rows (STOCHASTIC_HOST_ROOT0..2).
 		options.visibilityRootValues = [rayTracing](std::span<uint32_t, stochastic::kHostRootValues> values) {
 			if (!rayTracing) return;

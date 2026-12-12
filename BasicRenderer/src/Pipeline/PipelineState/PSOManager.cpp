@@ -1831,6 +1831,53 @@ std::size_t PSOManager::PrecompileRecordedShaderBundlesWithDefine(const std::wst
     return compiled.load();
 }
 
+std::size_t PSOManager::PrecompileRecordedShaderBundlesWithLeadingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
+    const std::function<bool(const ShaderInfo& compute)>& select)
+{
+    std::vector<std::unique_ptr<RecordedShaderBundle>> bundles;
+    {
+        std::unordered_set<std::string> seen;
+        std::ifstream in(ShaderBundleManifestPath(), std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            if (line.empty()) continue;
+            auto recorded = ParseShaderBundle(line);
+            if (!recorded || recorded->library || !recorded->bundle.computeShader || !select(*recorded->bundle.computeShader)) continue;
+            bool has = false;
+            for (const auto& define : recorded->bundle.defines)
+                for (const auto& [name, value] : defines) has = has || (define.Name && name == define.Name);
+            if (has) continue;
+            // The define's strings are recorded->strings[2i], [2i + 1] (ParseManifestDefines): rebuilt with the new ones first.
+            std::vector<std::wstring> strings;
+            strings.reserve((defines.size() + recorded->bundle.defines.size()) * 2);
+            for (const auto& [name, value] : defines) {
+                strings.push_back(name);
+                strings.push_back(value);
+            }
+            for (std::size_t index = 0; index < recorded->bundle.defines.size(); ++index) {
+                strings.push_back(recorded->strings[index * 2]);
+                strings.push_back(recorded->strings[index * 2 + 1]);
+            }
+            recorded->strings = std::move(strings);
+            recorded->bundle.defines.clear();
+            for (std::size_t index = 0; index * 2 < recorded->strings.size(); ++index)
+                recorded->bundle.defines.push_back({ recorded->strings[index * 2].c_str(), recorded->strings[index * 2 + 1].c_str() });
+            if (seen.insert(SerializeShaderBundle(recorded->bundle)).second) bundles.push_back(std::move(recorded));
+        }
+    }
+    std::atomic<std::size_t> compiled{ 0 };
+    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundlesWithLeadingDefines", bundles.size(), [&](std::size_t index) {
+        try {
+            CompileShadersForBackend(bundles[index]->bundle, rhi::Backend::D3D12);
+            compiled.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (const std::exception& error) {
+            spdlog::warn("Recorded shader bundle {} does not compile with its leading defines: {}",
+                ws2s(bundles[index]->bundle.computeShader->filename), error.what());
+        }
+    });
+    return compiled.load();
+}
+
 ShaderBundle PSOManager::CompileShaders(const ShaderInfoBundle& info) {
 	return CompileShadersForBackend(info, DeviceManager::GetInstance().GetBackend());
 }

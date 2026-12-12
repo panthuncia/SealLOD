@@ -96,6 +96,20 @@ its coverage slice (`MaterialsEvaluateCoverageKernel`) on CLod's raster sample, 
 description's row test (Materials_Cutover.md W15). The preprocessor compiles them for content programs
 (`PrecompileContentMaterialPrograms`). Coverage buckets have no transparent surface: AVBOIT and deep visibility skip them.
 
+Rays through programmable coverage (OP6.3c): an inline ray query cannot run a program of its own, so the passes that trace
+CLod's BVH compile the coverage dispatch (`MATERIALS_COVERAGE_DISPATCH`, `MaterialsPrograms/c_<id>.hlsli`, written by the
+module's `ProgramSourceStore`): one switch over every class 3 coverage case the process has bound. Each case is the low 32
+bits of its program's key. A bound row's record carries its case and the raster sample fields its coverage reads
+(`BrMaterialRowRecord::coverage`), and the hit's hook (`clodHostRayMaterial.hlsli`) runs the case on the raster sample CLod
+builds at the hit (`clodRayTracingHits.hlsli`: position, instance and UV sets with ray cone gradients). CLod takes the defines
+and the reads through two host services (`CLodHostServices::rayHitDefines`, `declareRayHits`), and BasicRenderer's passes
+through `CLodRtHitDefines`: ray traced shadows, reflections, the lens flare's sources, stochastic lighting's trace and
+reference, and CLod's ray traced visibility. A new dispatch rebuilds the graph. With no case there is no dispatch, and those
+pipelines are unchanged. The preprocessor writes the content's dispatch and compiles every recorded ray tracing pipeline
+again with it (`PrecompileRecordedShaderBundlesWithLeadingDefines`). Class 3 rows have no opacity micromaps
+(`MaterialCoverageOmmIdentity`), so every candidate hit runs the test. The path tracer still tests the row
+(Materials_Cutover.md W16).
+
 Ray-traced reflections (OP5 stage 7): every program, the proxy too, also compiles a ray hit variant
 (`PSO_CLOD_RAY_HIT`). It reads the hit record instead of the visibility buffer and uses the same bin. The table owns
 the row records' ray-hit bin (per material row, the program's bin, or ~0). A row's entry is set once its program's ray hit variant is

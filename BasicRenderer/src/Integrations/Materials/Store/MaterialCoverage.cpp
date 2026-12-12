@@ -18,6 +18,8 @@ namespace br::render {
 
 	uint32_t MaterialCoverageOmmIdentity(const MaterialCoverage& coverage) {
 		if (!coverage.alphaTest) return 0u;
+		// Programmable coverage (class 3): its row is a projection the any-hit replaces with the program (OP6.3c).
+		if (coverage.program && coverage.coverageClass == static_cast<uint32_t>(slab::mg::CoverageClass::Programmable)) return 0u;
 		CLodCache::OpacityMicromapCoverageKey key{};
 		if (coverage.reads.size() > key.reads.size()) return 0u;
 		for (size_t i = 0; i < coverage.reads.size(); ++i) {

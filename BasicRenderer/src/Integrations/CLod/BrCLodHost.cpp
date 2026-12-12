@@ -2,6 +2,8 @@
 // moved shadow caster query, installed with clod::InstallCLodHostServices.
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -10,6 +12,7 @@
 #include <ORGModuleServices/Modules/DefaultModuleHost.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include <CLod/Runtime/CLodDisplacementVariants.h>
 #include <Render/Runtime/IDescriptorService.h>
@@ -24,6 +27,7 @@
 #include "Integrations/CLod/BrCLodRasterBuckets.h"
 #include "Integrations/CLod/BrCLodRuntime.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Integrations/Materials/Programs/BrProgramHostInterface.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
@@ -113,7 +117,28 @@ namespace br::render {
 		// Reyes dicing through material programs: CLod builds the program table's dispatch, and the table reads which one runs.
 		services.displacementVariant = BrDisplacementVariant;
 		SetBrMaterialDisplacementDispatchActive([] { return clod::CLodActiveDisplacementVariantId(); });
+		// Ray hits through programmable coverage (OP6.3c; include/materials/clodHostRayMaterial.hlsli): the program table's
+		// coverage dispatch, and the program host's reads (not its footprint feedback), which every tracing pass declares, so
+		// a pass declared before the dispatch changes still binds what a pipeline compiled with it reads.
+		services.rayHitDefines = [] { return BrMaterialCoverageDispatchDefines(); };
+		services.declareRayHits = [](org::RenderPassBuilder& builder) {
+			org::modules::ShaderInterfaceDeclarer(builder).Declare(&BrProgramHostInterface(),
+				{ .includeUnorderedAccess = false });
+		};
 		return services;
+	}
+
+	std::vector<br::PipelineShaderDefine> CLodRtHitDefines() {
+		std::vector<br::PipelineShaderDefine> out;
+		for (auto& define : clod::CLodHostRayHitDefines()) out.push_back({ std::move(define.name), std::move(define.value) });
+		return out;
+	}
+
+	bool CLodRtHitShader(const std::wstring& file, const std::wstring& target) {
+		static const std::array<std::wstring_view, 6> files{ L"Shaders/Lighting/rayTracedShadows.hlsl",
+			L"Shaders/Reflections/rayTracedReflections.hlsl", L"Shaders/PostProcessing/lensFlareSources.hlsl",
+			L"StochasticShaders/stochasticTrace.hlsl", L"StochasticShaders/stochasticReference.hlsl", L"CLodShaders/rayTracedVisibility.hlsl" };
+		return target == L"cs_6_10" && std::find(files.begin(), files.end(), file) != files.end();
 	}
 
 	void SetCLodModuleHost(org::modules::IModuleHost* host) {

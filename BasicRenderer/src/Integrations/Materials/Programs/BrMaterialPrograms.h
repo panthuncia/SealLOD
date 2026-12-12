@@ -31,6 +31,8 @@
 //     forwardBuckets uint2: its program's raster buckets + 1 for unskinned and skinned geometry, while the row is live on a
 //                    blended program with that forward bucket live (stages 6 and 6c, below) or on a programmable coverage's
 //                    program with that coverage bucket live (OP6.3b, below); 0: the row's own
+//     coverage       uint2: (coverage case, raster sample bits) while the row is bound to a programmable coverage (OP6.3c,
+//                    below); (0, 0): the row's coverage row
 //   Builtin::MaterialPrograms::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap's skinned key)
 //   Builtin::MaterialPrograms::OldPathCounters  kOldPathCounterWords uints (stage 14a), GPU-modified, set back to 0 after each
 //                                   readback's copy
@@ -199,7 +201,7 @@ namespace br::render {
 
 	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases; its define value is
 	// MATERIALS_DISPLACEMENT_DISPATCH's.
-	using BrMaterialDisplacementDispatch = ::materials::DisplacementDispatch;
+	using BrMaterialDisplacementDispatch = ::materials::ProgramDispatch;
 	inline constexpr const wchar_t* kMaterialDisplacementDispatchDefine = L"MATERIALS_DISPLACEMENT_DISPATCH";
 	// The process's program sources: files under <shader source root>/generated/MaterialsPrograms (the MaterialsPrograms/ include
 	// prefix, BrModuleShaderRoots.cpp), archived beside the compile manifest (<cache root>/shaders/MaterialsPrograms).
@@ -212,6 +214,21 @@ namespace br::render {
 	// The preprocess: the dispatch over the displacement cases among `sources` (their files already written), written beside the
 	// compile manifest as the set a runtime starts with. Null with `error` set when a file cannot be written.
 	std::shared_ptr<const BrMaterialDisplacementDispatch> WriteContentDisplacementDispatch(std::span<const slab::mg::GeneratedProgram> sources,
+		std::string& error);
+
+	// The coverage dispatch (OP6.3c, above): a generated file over the programmable coverages, which the passes that test coverage
+	// in inline ray queries compile with (MATERIALS_COVERAGE_DISPATCH; clodHostRayMaterial.hlsli).
+	using BrMaterialCoverageDispatch = ::materials::ProgramDispatch;
+	inline constexpr const wchar_t* kMaterialCoverageDispatchDefine = L"MATERIALS_COVERAGE_DISPATCH";
+	// The dispatch over every coverage case this process has bound (or the last preprocess's set); null while there is none.
+	// Thread-safe; the first call reads the preprocess's set.
+	std::shared_ptr<const BrMaterialCoverageDispatch> BrMaterialCoverageDispatchTarget();
+	// Its defines for a ray pass's pipeline (empty without one): the dispatch, and every raster sample field (CLodRtHitDefines).
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialCoverageDispatchDefines();
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialCoverageDispatchDefines(const BrMaterialCoverageDispatch& dispatch);
+	// The preprocess: the dispatch over `cases` (the programmable coverages' sources, files already written), written beside the
+	// compile manifest as the set a runtime starts with. Null without cases, or with `error` set when a file cannot be written.
+	std::shared_ptr<const BrMaterialCoverageDispatch> WriteContentCoverageDispatch(std::span<const slab::mg::GeneratedProgram> cases,
 		std::string& error);
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
@@ -452,6 +469,9 @@ namespace br::render {
 		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
 		// Per material row: its forward buckets + 1 for unskinned and skinned geometry, or 0 (stage 6c).
 		struct ForwardBucketEntry { uint32_t unskinned = 0, skinned = 0; };
+		// Per material row: its program's coverage case and the raster sample it reads, while bound to a programmable coverage
+		// (OP6.3c).
+		struct CoverageEntry { uint32_t coverageCase = 0, sample = 0; };
 		// A material row's record (above; materials_row_record.hlsli's BrMaterialRowRecord).
 		struct RowRecord {
 			BindingEntry binding;
@@ -459,8 +479,9 @@ namespace br::render {
 			uint32_t rayHitBin = UINT32_MAX;
 			DisplacementEntry displacement;
 			ForwardBucketEntry forwardBuckets;
+			CoverageEntry coverage;
 		};
-		static_assert(sizeof(RowRecord) == 40u);
+		static_assert(sizeof(RowRecord) == 48u);
 		// The table's families in the module's program storage group (above).
 		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kHostFamilyCount };
 		std::shared_ptr<org::modules::IModulePublicationService> m_publication;

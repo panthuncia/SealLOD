@@ -42,10 +42,9 @@ public:
 	RayTracedShadowBindings Declare(org::PassBuilder& builder) {
 		RayTracedShadowBindings bindings{};
 		// Ray queries against clusters need shader model 6.10.
-		br::ComputePipelineDesc desc = br::render::ComputePipeline(L"Shaders/Lighting/rayTracedShadows.hlsl",
+		br::ComputePipelineDesc desc = br::render::CLodRtComputePipeline(L"Shaders/Lighting/rayTracedShadows.hlsl",
 			m_filter ? L"CLodRtShadowFilterCS" : L"CLodRtShadowTraceCS",
 			m_filter ? "CLod.RayTracing.ShadowFilter.PSO" : "CLod.RayTracing.ShadowTrace.PSO");
-		desc.shader.target = L"cs_6_10";
 		bindings.pipeline = br::render::DeclarePipeline(std::move(desc));
 		bindings.filter = m_filter;
 		builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::CameraBuffer);

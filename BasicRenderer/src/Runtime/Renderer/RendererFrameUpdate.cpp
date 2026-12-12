@@ -24,6 +24,7 @@
 #include <cstring>
 #include <fstream>
 #include <filesystem>
+#include <format>
 #include <sstream>
 #include <array>
 #include <thread>
@@ -39,6 +40,7 @@
 #include "Utilities/Utilities.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Runtime/Resources/ResourceManager.h"
 #include "Lighting/Environment/RenderPasses/EnvironmentFilterPass.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
@@ -282,6 +284,19 @@ void Renderer::Update(float elapsedSeconds) {
         grow(LightGridRecordCapacitySettingName, LightGridMinRecordCapacity, m_pLightManager->GetNumLights(), "culling records");
     }
 
+    // O(1): the material programs' coverage dispatch, which every pipeline tracing CLod's BVH compiles with (CLodRtHitDefines,
+    // OP6.3c), changed: a programmable coverage was bound or its set grew. Those pipelines are declared again by a new graph;
+    // until it is attached, a ray hit on a case the old dispatch lacks takes the row's own test (W16).
+    {
+        static uint64_t coverageDispatch = 0u;
+        const auto dispatch = br::render::BrMaterialCoverageDispatchTarget();
+        const uint64_t id = dispatch ? dispatch->id : 0u;
+        if (id != coverageDispatch) {
+            const bool first = coverageDispatch == 0u && !currentRenderGraph;
+            coverageDispatch = id;
+            if (!first) RequestGraphRebuild(std::format("material coverage dispatch {:016x}", id));
+        }
+    }
     // A capture after a pass the graph has no copy for yet adds one: a structural change.
     if (m_readbackCaptures && m_readbackCaptures->ConsumeRebuildRequest()) RequestGraphRebuild("readback capture site added");
     // The consolidation point: a finished graph build is attached here, and the graph changes requested since the last build

@@ -327,6 +327,9 @@ private:
 		bool twoSided = false;
 		uint32_t ommIdentity = 0; // the row's opacity micromaps (MaterialCoverageOmmIdentity), 0 for none
 		bool mask = false; // textures[0] is a baked coverage mask (OP6.2b): resident, not streamed, so its read names no streaming id
+		// The bound program's coverage is programmable (class 3): ray hits run the program (OP6.3c), so the row has no micromaps,
+		// whether it is bound (content) or keeps the description's row (a scripted bind).
+		bool programmable = false;
 	};
 	std::vector<SlotCoverage> m_slotCoverage;
 	void SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage);

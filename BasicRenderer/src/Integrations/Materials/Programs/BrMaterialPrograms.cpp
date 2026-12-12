@@ -172,6 +172,7 @@ namespace br::render {
 		};
 		std::array<GeometryVariant, 2> geometryVariants{ { { kMaterialProgramReyesPatchGeometry }, { kMaterialProgramVoxelGeometry } } };
 		uint32_t DisplacementCase() const { return rt->displacementCase; } // stage 4c2; 0: no displacement output
+		uint32_t CoverageCase() const { return rt->coverageCase; }         // OP6.3c; 0: no programmable coverage
 		// Forward/AVBOIT (stages 6 and 6c): a blended program's forward buckets, one per geometry key (the skinned bit), their raster
 		// flags and AVBOIT pipelines.
 		struct ForwardBucket {
@@ -251,6 +252,24 @@ namespace br::render {
 	std::shared_ptr<const BrMaterialDisplacementDispatch> WriteContentDisplacementDispatch(std::span<const slab::mg::GeneratedProgram> sources,
 		std::string& error) {
 		return BrMaterialProgramSources().WriteDisplacementSet(sources, error);
+	}
+
+	std::shared_ptr<const BrMaterialCoverageDispatch> BrMaterialCoverageDispatchTarget() { return BrMaterialProgramSources().CoverageTarget(); }
+
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialCoverageDispatchDefines() {
+		const auto dispatch = BrMaterialCoverageDispatchTarget();
+		return dispatch ? BrMaterialCoverageDispatchDefines(*dispatch) : std::vector<org::modules::PipelineShaderDefine>{};
+	}
+
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialCoverageDispatchDefines(const BrMaterialCoverageDispatch& dispatch) {
+		// Every raster sample field a programmable coverage may read: a ray hit fills the ones its row asks for (record.coverage.y).
+		// Set here, not in the shader: a pass may include clodRasterSample.hlsli before the ray hit hook.
+		return { { kMaterialCoverageDispatchDefine, dispatch.defineValue }, { L"CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS", L"0xF3u" } };
+	}
+
+	std::shared_ptr<const BrMaterialCoverageDispatch> WriteContentCoverageDispatch(std::span<const slab::mg::GeneratedProgram> cases,
+		std::string& error) {
+		return BrMaterialProgramSources().WriteCoverageSet(cases, error);
 	}
 
 }
@@ -1532,6 +1551,7 @@ namespace br::render {
 		std::vector<BindingEntry> entries(std::max<size_t>(rows, 1024u));
 		std::vector<DisplacementEntry> displacement(entries.size());
 		std::vector<ForwardBucketEntry> forwardBuckets(entries.size());
+		std::vector<CoverageEntry> coverageEntries(entries.size());
 		std::vector<uint32_t> rayHitBins(entries.size(), UINT32_MAX);
 		{
 			uint32_t forwardLive = 0;
@@ -1594,6 +1614,11 @@ namespace br::render {
 				if (coverage[0].bucket != UINT32_MAX) forwardBuckets[row].unskinned = coverage[0].bucket + 1u;
 				if (coverage[1].bucket != UINT32_MAX) forwardBuckets[row].skinned = coverage[1].bucket + 1u;
 				coverageLive += coverage[0].bucket != UINT32_MAX || coverage[1].bucket != UINT32_MAX ? 1u : 0u;
+				// Its coverage case for the passes that test it in ray queries (OP6.3c): a pass whose dispatch lacks the case tests
+				// the row's coverage row instead (clodHostRayMaterial.hlsli).
+				if (const uint32_t coverageCase = m_programs[programIndex]->CoverageCase(); coverageCase != 0u) {
+					coverageEntries[row] = { coverageCase, BrCoverageRasterSampleRequirements(*m_programs[programIndex]->rt->source.program) };
+				}
 				const auto& variants = m_programs[programIndex]->geometryVariants;
 				if (variants[0].live) entry.reyesBin = variants[0].bin;
 				if (variants[1].live) entry.voxelBin = variants[1].bin;
@@ -1669,6 +1694,7 @@ namespace br::render {
 				record.rayHitBin = rayHitBins[row];
 				record.displacement = displacement[row];
 				record.forwardBuckets = forwardBuckets[row];
+				record.coverage = coverageEntries[row];
 			}
 			if (row < proxies.size()) record.proxyRow = proxies[row];
 		}

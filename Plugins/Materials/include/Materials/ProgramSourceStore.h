@@ -1,6 +1,6 @@
 #pragma once
 // A host's generated program files (Materials_Overhaul_Plan.md §11.1, OP6b.2c): the programs it binds, their archive, and the
-// displacement dispatch over the displacing ones.
+// dispatches over the displacing ones and the programmable coverages.
 //
 //   - Programs: each bound program's file (MaterialProgramSources) under the host's generated root, and a copy in the archive root,
 //     which a host keeps beside its compile manifest so that an offline compile from another folder finds the file at the same
@@ -13,6 +13,11 @@
 //     The set only grows. It starts from the set the last offline compile wrote (WriteDisplacementSet, read on first use), so a
 //     warm launch starts with the dispatch that compile built. Which passes compile the dispatch, and when they switch to a new
 //     one, is the host's.
+//   - Coverage cases (OP6.3c): a program whose coverage is programmable (class 3) in mask mode is a case, numbered the same way
+//     (CoverageCase). Its dispatch, MaterialsPrograms/c_<id>.hlsli, has the same rules and one function over every case:
+//         bool MaterialsCoverageDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out bool covered)
+//     for passes that test coverage where no program of their own can run (inline ray queries; Materials_Overhaul_Plan.md §16
+//     item 6). Unlike the displacement dispatch there is none over no case (CoverageTarget is null).
 //
 // Thread-safe. CPU-only and free of renderer types.
 
@@ -29,11 +34,12 @@
 #include "Materials/MaterialProgramSources.h"
 #include "Materials/ModuleLog.h"
 #include "SlabCore/MaterialHlsl.h"
+#include "SlabCore/MaterialProgram.h"
 
 namespace materials {
 
-	// A displacement dispatch: a generated file over a set of displacement cases.
-	struct DisplacementDispatch {
+	// A dispatch: a generated file over a set of cases (displacement or coverage).
+	struct ProgramDispatch {
 		uint64_t id = 0;             // a hash of the file's text, never 0
 		std::string includePath;     // "MaterialsPrograms/d_<id>.hlsli"
 		std::vector<uint32_t> cases; // sorted
@@ -42,6 +48,8 @@ namespace materials {
 
 	// Whether a generated program is a displacement case, and its case (0: not one).
 	uint32_t DisplacementCase(const slab::mg::GeneratedProgram &source);
+	// Whether a program is a coverage case, and its case (0: not one): a mask whose coverage is programmable.
+	uint32_t CoverageCase(const slab::mg::Program &program, const slab::mg::GeneratedProgram &source);
 
 	class ProgramSourceStore {
 	  public:
@@ -64,12 +72,19 @@ namespace materials {
 		// already holds the case (`holder`: its include path); the program then has no case.
 		bool AddDisplacementCase(uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder = nullptr);
 		// The dispatch over every case (first use: the last offline compile's set). Null when none could be written.
-		std::shared_ptr<const DisplacementDispatch> DisplacementTarget();
+		std::shared_ptr<const ProgramDispatch> DisplacementTarget();
 		// A dispatch this store made, by id (null: not one of its own).
-		std::shared_ptr<const DisplacementDispatch> DisplacementDispatchById(uint64_t id) const;
+		std::shared_ptr<const ProgramDispatch> DisplacementDispatchById(uint64_t id) const;
 		// The offline compile: the dispatch over the cases among `sources` (their files already written), and that set written
 		// to the archive as the one a runtime starts with. Null with `error` set when a file cannot be written.
-		std::shared_ptr<const DisplacementDispatch> WriteDisplacementSet(std::span<const slab::mg::GeneratedProgram> sources, std::string &error);
+		std::shared_ptr<const ProgramDispatch> WriteDisplacementSet(std::span<const slab::mg::GeneratedProgram> sources, std::string &error);
+
+		// The same for coverage cases. CoverageTarget is null while the store holds no case; WriteCoverageSet takes the cases'
+		// sources only (the caller knows their programs: CoverageCase) and returns null without error for none.
+		bool AddCoverageCase(uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder = nullptr);
+		std::shared_ptr<const ProgramDispatch> CoverageTarget();
+		std::shared_ptr<const ProgramDispatch> CoverageDispatchById(uint64_t id) const;
+		std::shared_ptr<const ProgramDispatch> WriteCoverageSet(std::span<const slab::mg::GeneratedProgram> cases, std::string &error);
 
 		const std::filesystem::path &GeneratedRoot() const { return m_generated.Root(); }
 		std::filesystem::path GeneratedDirectory() const { return m_generated.Directory(); }
@@ -80,9 +95,21 @@ namespace materials {
 			std::string includePath;
 			std::string ns;
 		};
-		std::shared_ptr<const DisplacementDispatch> MakeDispatchLocked(const std::map<uint32_t, Case> &cases, std::string &error);
-		void RetargetLocked();
-		void SeedLocked();
+		enum class Kind { Displacement, Coverage };
+		// One kind's cases, its target and the dispatches made for it.
+		struct Set {
+			bool seeded = false;
+			std::map<uint32_t, Case> cases;
+			std::shared_ptr<const ProgramDispatch> target;
+			std::unordered_map<uint64_t, std::shared_ptr<const ProgramDispatch>> made;
+		};
+		Set &SetOf(Kind kind) { return kind == Kind::Displacement ? m_displacement : m_coverage; }
+		const Set &SetOf(Kind kind) const { return kind == Kind::Displacement ? m_displacement : m_coverage; }
+		std::shared_ptr<const ProgramDispatch> MakeDispatchLocked(Kind kind, const std::map<uint32_t, Case> &cases, std::string &error);
+		void RetargetLocked(Kind kind);
+		void SeedLocked(Kind kind);
+		bool AddCaseLocked(Kind kind, uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder);
+		std::shared_ptr<const ProgramDispatch> WriteSetLocked(Kind kind, std::span<const slab::mg::GeneratedProgram> sources, std::string &error);
 		void Log(LogLevel level, const std::string &message) const {
 			if (m_log) m_log(level, message);
 		}
@@ -91,10 +118,8 @@ namespace materials {
 		MaterialProgramSources m_archive;
 		LogSink m_log;
 		mutable std::mutex m_mutex;
-		bool m_seeded = false;
-		std::map<uint32_t, Case> m_cases;
-		std::shared_ptr<const DisplacementDispatch> m_target;
-		std::unordered_map<uint64_t, std::shared_ptr<const DisplacementDispatch>> m_made;
+		Set m_displacement;
+		Set m_coverage;
 	};
 
 } // namespace materials

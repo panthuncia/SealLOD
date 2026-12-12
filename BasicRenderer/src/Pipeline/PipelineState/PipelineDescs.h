@@ -30,9 +30,17 @@ inline br::ComputePipelineDesc ComputePipeline(std::wstring path, std::wstring e
 	return desc;
 }
 
-// A compute pipeline with ray queries against clusters (CLod's BVH), which need shader model 6.10.
+// The host's ray hit defines every pipeline that traces CLod's BVH compiles with (clod::CLodHostRayHitDefines: the material
+// program table's coverage dispatch, OP6.3c). Read at each declaration; BrCLodHost.cpp.
+std::vector<br::PipelineShaderDefine> CLodRtHitDefines();
+// Whether a compute shader is one of the pipelines that compile with them (the preprocess compiles those again with a content
+// dispatch: ShaderArtifactCompilation.cpp). Keep it with the passes: RayTracedShadowPass, RayTracedReflectionsPass, the lens
+// flare's sources, stochastic lighting's trace and reference (BrStochastic.cpp), CLod's ray traced visibility.
+bool CLodRtHitShader(const std::wstring& file, const std::wstring& target);
+
+// A compute pipeline with ray queries against clusters (CLod's BVH), which need shader model 6.10, with the ray hit defines.
 inline br::ComputePipelineDesc CLodRtComputePipeline(std::wstring path, std::wstring entry, std::string name) {
-	br::ComputePipelineDesc desc = ComputePipeline(std::move(path), std::move(entry), std::move(name));
+	br::ComputePipelineDesc desc = ComputePipeline(std::move(path), std::move(entry), std::move(name), CLodRtHitDefines());
 	desc.shader.target = L"cs_6_10";
 	return desc;
 }

@@ -119,6 +119,19 @@ namespace {
 		return Make(library::BuildOpenPBRSurface(arguments), "displacing");
 	}
 
+	// A programmable coverage (class 3): coverage from time, in mask mode.
+	materials::ProgramSource Dissolving() {
+		MaterialGraphBuilder b("runtime_dissolving");
+		const NodeId t = b.Node("time", BaseType::Float, {}, "t");
+		const NodeId c = b.Node("sin", BaseType::Float, { Arg("in", MaterialGraphBuilder::Out(t)) }, "c");
+		const NodeId s = b.Closure("br_slab", { Arg("diffuse_albedo", Value::Color3(0.5, 0.5, 0.5)) }, "s");
+		b.Outputs().surface = MaterialGraphBuilder::Out(s);
+		b.Outputs().coverage = MaterialGraphBuilder::Out(c);
+		b.Outputs().alphaMode = AlphaMode::Mask;
+		b.Outputs().alphaCutoff = b.Float(0.5);
+		return Make(b.Build(), "dissolving");
+	}
+
 	// Every texture is streamed, its streaming id 100 + its role.
 	const materials::ResolveProgramTexture kStreamed = [](uint32_t role, const RoleBinding &) {
 		materials::ProgramTextureBinding t;
@@ -290,6 +303,29 @@ namespace {
 		Require(seeded && seeded->id == target->id && std::filesystem::exists(next.GeneratedDirectory() / dispatchFile), "a new store starts from the set");
 		// RestoreArchived copies the archive's programs into another generated folder.
 		Require(next.RestoreArchived() >= 1u && ReadText(next.GeneratedDirectory() / fileName) == plain.source.source, "archived files restored");
+
+		// A programmable coverage is a coverage case: its dispatch calls its coverage against its cutoff. No case, no dispatch.
+		Require(!store.CoverageTarget(), "no coverage dispatch without a case");
+		const auto dissolving = Dissolving();
+		Require(dissolving.program->coverage.cls == CoverageClass::Programmable, "the dissolve is class 3");
+		const uint32_t coverageCase = materials::CoverageCase(*dissolving.program, dissolving.source);
+		Require(coverageCase != 0u && materials::CoverageCase(*plain.program, plain.source) == 0u, "a class 3 mask is a coverage case, a plain one is not");
+		const auto c = runtime.Register(dissolving, store);
+		Require(runtime.Program(c.program).coverageCase == coverageCase, "the registered coverage case");
+		const auto coverage = store.CoverageTarget();
+		Require(coverage && coverage->cases == std::vector<uint32_t>{ coverageCase } && coverage->includePath.find("/c_") != std::string::npos, "the coverage dispatch");
+		const std::string coverageText = ReadText(store.GeneratedDirectory() / coverage->includePath.substr(coverage->includePath.find_last_of('/') + 1u));
+		Require(coverageText.find(dissolving.source.ns + "::EvaluateCoverage") != std::string::npos
+					&& coverageText.find("MaterialsCoverageDispatch") != std::string::npos,
+				"the coverage dispatch calls the program");
+		const std::vector<GeneratedProgram> coverageSources{ dissolving.source };
+		const auto coverageWritten = store.WriteCoverageSet(coverageSources, error);
+		Require(coverageWritten && coverageWritten->id == coverage->id, "the offline coverage set");
+		materials::ProgramSourceStore third(temp.path / "generated3", temp.path / "archive");
+		Require(third.CoverageTarget() && third.CoverageTarget()->id == coverage->id, "a new store starts from the coverage set");
+		Require(!store.WriteCoverageSet({}, error) && error.empty(), "an empty coverage set writes no dispatch");
+		materials::ProgramSourceStore fourth(temp.path / "generated4", temp.path / "archive");
+		Require(!fourth.CoverageTarget(), "a new store after an empty set has none");
 	}
 
 	void TestProxy() {

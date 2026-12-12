@@ -27,7 +27,8 @@
 //
 // CLodHost/clod_material_ray.hlsli: ray tracing any-hit, BVH build and micromap demand.
 //   uint ClodHostCoverageUvSet(uint rasterMaterial)                   as in the raster file
-//   bool ClodHostRayAlphaTransparent(uint rasterMaterial, float2 uv, float footprintUv, bool testMip)   uv: ClodHostCoverageUvSet's
+//   uint ClodHostRaySampleRequirements(uint rasterMaterial)           the raster sample bits a hit fills for the material
+//   bool ClodHostRayAlphaTransparent(CLodRasterSample sample, float footprintUv, bool testMip)   sample.uv: ClodHostCoverageUvSet's
 //   uint ClodHostOmmIdentity(uint rasterMaterial)                     the micromaps baked for the material (0: none)
 //   void ClodHostRequestRayAlphaTestMips(uint rasterMaterial)         asks streaming for the mips ray alpha tests sample
 //

@@ -546,6 +546,8 @@ void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgram
 		spdlog::error("Material programs: '{}' has class 2 coverage and no baked mask ({}); its alpha tests keep the material's row",
 			binding.material, binding.coverageMask ? binding.coverageMask->reason : std::string("the binding carries none"));
 	}
+	coverage.programmable = error.empty() && !mask && binding.program && binding.program->alphaMode == slab::mg::AlphaMode::Mask &&
+		binding.program->coverage.cls == slab::mg::CoverageClass::Programmable;
 	for (const uint32_t row : rows) SetSlotCoverage(row, coverage);
 	if (done) done(std::move(error));
 }
@@ -912,7 +914,8 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	coverage.alphaTest = program.alphaMode == slab::mg::AlphaMode::Mask;
 	coverage.twoSided = program.twoSided;
 	coverage.textures = br::render::CoverageRowTextures(coverage.row, result.compiled.instance, result.converted.textures);
-	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage).
+	coverage.programmable = coverage.alphaTest && program.coverage.cls == slab::mg::CoverageClass::Programmable;
+	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage); none for class 3.
 	if (const auto row = br::render::ProgramMaterialCoverage(program, coverage.row, coverage.textures))
 		coverage.ommIdentity = br::render::MaterialCoverageOmmIdentity(*row);
 	++stats.coverageClasses[(std::min)(static_cast<size_t>(program.coverage.cls), stats.coverageClasses.size() - 1u)];
@@ -2217,7 +2220,13 @@ void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {
 PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlot, const MaterialData& base, bool* differs) const {
 	const PerMaterialCoverageCB description = DescriptionCoverageRow(base);
 	if (differs) *differs = false;
-	if (materialSlot >= m_slotCoverage.size() || !m_slotCoverage[materialSlot].bound) return description;
+	if (materialSlot >= m_slotCoverage.size()) return description;
+	if (!m_slotCoverage[materialSlot].bound) {
+		// A scripted bind of a programmable coverage keeps the description's row, without its micromaps.
+		PerMaterialCoverageCB row = description;
+		if (m_slotCoverage[materialSlot].programmable) row.ommIdentity = 0u;
+		return row;
+	}
 	const SlotCoverage& slot = m_slotCoverage[materialSlot];
 	// A read's texture: the descriptors the material's own row names for it (the same texture by streaming id), so the row
 	// publishes through the same texture binding gate; else the asset's image as a program binding resolves it.
@@ -2272,17 +2281,18 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 	// The row's opacity micromaps (OP6.2), as the preprocessor bakes them (ContentMaterialCoverage): the description's when the
 	// row computes the same coverage, so the identity does not change when the program binds and does not depend on the derived
 	// row's rounding; else the row's own, its UV set and transform included.
-	row.ommIdentity = same ? description.ommIdentity : slot.ommIdentity;
+	row.ommIdentity = slot.programmable ? 0u : same ? description.ommIdentity : slot.ommIdentity;
 	if (differs) *differs = !same;
 	return row;
 }
 
 void MaterialManager::SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage) {
+	const auto kept = [](const SlotCoverage& c) { return c.bound || c.programmable; };
 	if (materialSlot >= m_slotCoverage.size()) {
-		if (!coverage.bound) return;
+		if (!kept(coverage)) return;
 		m_slotCoverage.resize(static_cast<std::size_t>(materialSlot) + 1u);
 	}
-	if (!coverage.bound && !m_slotCoverage[materialSlot].bound) return;
+	if (!kept(coverage) && !kept(m_slotCoverage[materialSlot])) return;
 	m_slotCoverage[materialSlot] = std::move(coverage);
 	// The coverage table publishes with the other per-slot tables: a new write of the slot's row carries the change.
 	if (materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid) {

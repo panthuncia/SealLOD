@@ -31,6 +31,7 @@ namespace materials {
 		entry.feedback = source.source.feedback;
 		entry.includePath = source.source.includePath;
 		entry.displacementCase = DisplacementCase(source.source);
+		entry.coverageCase = source.program ? CoverageCase(*source.program, source.source) : 0u;
 		entry.source = std::move(source);
 		m_byKey.emplace(entry.key, index);
 		m_programs.push_back(std::move(entry));
@@ -68,6 +69,15 @@ namespace materials {
 				r.notes.emplace_back(LogLevel::Warn, std::format("Material programs: displacement case {:08x} of {} is also {}'s; {} displaces by its material row",
 																 entry.displacementCase, entry.key, holder, entry.name));
 				entry.displacementCase = 0u;
+			}
+		}
+		if (entry.coverageCase != 0u) {
+			std::string holder;
+			if (!store.AddCoverageCase(entry.coverageCase, written.includePath, ns, &holder)) {
+				r.notes.emplace_back(LogLevel::Warn, std::format("Material programs: coverage case {:08x} of {} is also {}'s; {} tests coverage by its material row "
+																 "in ray queries",
+																 entry.coverageCase, entry.key, holder, entry.name));
+				entry.coverageCase = 0u;
 			}
 		}
 		// Roles that report through no base of their own take their instance's finest (FootprintFeedback): say which, once.

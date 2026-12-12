@@ -10,8 +10,9 @@
 namespace materials {
 
 	namespace {
-		// The set the last offline compile wrote, beside the archived program files.
+		// The sets the last offline compile wrote, beside the archived program files.
 		constexpr const char *kDisplacementSetFile = "displacement_set.txt";
+		constexpr const char *kCoverageSetFile = "coverage_set.txt";
 
 		bool ReadFileBytes(const std::filesystem::path &file, std::string &bytes) {
 			std::ifstream in(file, std::ios::binary);
@@ -51,6 +52,12 @@ namespace materials {
 		return caseId != 0u ? caseId : 1u;
 	}
 
+	uint32_t CoverageCase(const slab::mg::Program &program, const slab::mg::GeneratedProgram &source) {
+		if (!source.ok || program.alphaMode != slab::mg::AlphaMode::Mask || program.coverage.cls != slab::mg::CoverageClass::Programmable) return 0u;
+		const uint32_t caseId = static_cast<uint32_t>(source.key);
+		return caseId != 0u ? caseId : 1u;
+	}
+
 	ProgramSourceStore::ProgramSourceStore(std::filesystem::path generatedRoot, std::filesystem::path archiveRoot, LogSink log)
 		: m_generated(std::move(generatedRoot)), m_archive(std::move(archiveRoot)), m_log(std::move(log)) {}
 
@@ -78,8 +85,9 @@ namespace materials {
 		for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
 			const std::filesystem::path &file = it->path();
 			const std::wstring name = file.filename().wstring();
-			// Program files and displacement dispatches.
-			if (!it->is_regular_file() || !(name.starts_with(L"p_") || name.starts_with(L"d_")) || file.extension() != L".hlsli") continue;
+			// Program files and displacement and coverage dispatches.
+			if (!it->is_regular_file() || !(name.starts_with(L"p_") || name.starts_with(L"d_") || name.starts_with(L"c_")) || file.extension() != L".hlsli")
+				continue;
 			std::string bytes;
 			if (!ReadFileBytes(file, bytes)) continue;
 			// A file is named by its content key, so one already present must hold the same bytes (MaterialProgramSources).
@@ -110,57 +118,77 @@ namespace materials {
 		return copied;
 	}
 
-	std::shared_ptr<const DisplacementDispatch> ProgramSourceStore::MakeDispatchLocked(const std::map<uint32_t, Case> &cases, std::string &error) {
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::MakeDispatchLocked(Kind kind, const std::map<uint32_t, Case> &cases, std::string &error) {
+		const bool coverage = kind == Kind::Coverage;
 		std::string includes, switchCases;
 		for (const auto &[caseId, entry] : cases) {
 			includes += std::format("#include \"{}\"\n", entry.includePath);
-			switchCases += std::format("    case 0x{:08x}u:\n        displacement = {}::EvaluateDisplacement(s, row);\n        return true;\n", caseId, entry.ns);
+			if (coverage) {
+				switchCases += std::format("    case 0x{:08x}u:\n        covered = {}::EvaluateCoverage(s, row) >= {}::EvaluateAlphaCutoff(s, row);\n        return true;\n",
+										   caseId, entry.ns, entry.ns);
+			} else {
+				switchCases += std::format("    case 0x{:08x}u:\n        displacement = {}::EvaluateDisplacement(s, row);\n        return true;\n", caseId, entry.ns);
+			}
 		}
-		const std::string body = includes + "\n// The program value of the case's program at s (MaterialsHostSample, a point); false: no such case.\n"
-											"bool MaterialsDisplacementDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out float4 displacement)\n"
-											"{\n    displacement = 0.0f.xxxx;\n    switch (caseId)\n    {\n" +
-								 switchCases + "    default:\n        return false;\n    }\n}\n";
+		const std::string body = coverage
+									 ? includes + "\n// Whether the case's program covers s (its coverage against its cutoff); false: no such case.\n"
+												  "bool MaterialsCoverageDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out bool covered)\n"
+												  "{\n    covered = true;\n    switch (caseId)\n    {\n" +
+										   switchCases + "    default:\n        return false;\n    }\n}\n"
+									 : includes + "\n// The program value of the case's program at s (MaterialsHostSample, a point); false: no such case.\n"
+												  "bool MaterialsDisplacementDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out float4 displacement)\n"
+												  "{\n    displacement = 0.0f.xxxx;\n    switch (caseId)\n    {\n" +
+										   switchCases + "    default:\n        return false;\n    }\n}\n";
 		uint64_t id = 0xcbf29ce484222325ull;
 		for (const unsigned char c : body) {
 			id ^= c;
 			id *= 0x100000001b3ull;
 		}
 		if (id == 0u) id = 1u;
-		auto dispatch = std::make_shared<DisplacementDispatch>();
+		auto dispatch = std::make_shared<ProgramDispatch>();
 		dispatch->id = id;
-		const std::string fileName = std::format("d_{:016x}.hlsli", id);
+		const std::string fileName = std::format("{}_{:016x}.hlsli", coverage ? "c" : "d", id);
 		dispatch->includePath = std::string(kProgramsShaderPrefix) + fileName;
 		for (const auto &[caseId, entry] : cases) dispatch->cases.push_back(caseId);
 		dispatch->defineValue = L"\"" + std::wstring(dispatch->includePath.begin(), dispatch->includePath.end()) + L"\"";
-		const std::string text = std::format("// Generated by the materials module's program sources (Materials/ProgramSourceStore.h): the displacement "
-											 "dispatch over {} programs.\n// Named by its content; never rewritten.\n#ifndef MATERIALS_DISPLACEMENT_DISPATCH_{:016x}\n"
-											 "#define MATERIALS_DISPLACEMENT_DISPATCH_{:016x}\n\n{}\n#endif\n",
-											 cases.size(), id, id, body);
+		const char *guard = coverage ? "MATERIALS_COVERAGE_DISPATCH" : "MATERIALS_DISPLACEMENT_DISPATCH";
+		const std::string text = std::format("// Generated by the materials module's program sources (Materials/ProgramSourceStore.h): the {} "
+											 "dispatch over {} programs.\n// Named by its content; never rewritten.\n#ifndef {}_{:016x}\n"
+											 "#define {}_{:016x}\n\n{}\n#endif\n",
+											 coverage ? "coverage" : "displacement", cases.size(), guard, id, guard, id, body);
 		if (!WriteFileAtomically(m_generated.Directory() / fileName, text, error) || !WriteFileAtomically(m_archive.Directory() / fileName, text, error)) {
 			return nullptr;
 		}
 		return dispatch;
 	}
 
-	void ProgramSourceStore::RetargetLocked() {
-		std::string error;
-		auto dispatch = MakeDispatchLocked(m_cases, error);
-		if (!dispatch) {
-			Log(LogLevel::Error, std::format("Material programs: cannot write the displacement dispatch over {} programs ({}); the passes keep {:016x}",
-											 m_cases.size(), error, m_target ? m_target->id : 0u));
+	void ProgramSourceStore::RetargetLocked(Kind kind) {
+		Set &set = SetOf(kind);
+		const char *what = kind == Kind::Coverage ? "coverage" : "displacement";
+		// A coverage dispatch over no case would only cost its passes a variant.
+		if (kind == Kind::Coverage && set.cases.empty()) {
+			set.target = nullptr;
 			return;
 		}
-		m_made[dispatch->id] = dispatch;
-		if (!m_target || m_target->id != dispatch->id) {
-			Log(LogLevel::Info, std::format("Material programs: displacement dispatch {:016x} over {} programs", dispatch->id, dispatch->cases.size()));
+		std::string error;
+		auto dispatch = MakeDispatchLocked(kind, set.cases, error);
+		if (!dispatch) {
+			Log(LogLevel::Error, std::format("Material programs: cannot write the {} dispatch over {} programs ({}); the passes keep {:016x}", what,
+											 set.cases.size(), error, set.target ? set.target->id : 0u));
+			return;
 		}
-		m_target = std::move(dispatch);
+		set.made[dispatch->id] = dispatch;
+		if (!set.target || set.target->id != dispatch->id) {
+			Log(LogLevel::Info, std::format("Material programs: {} dispatch {:016x} over {} programs", what, dispatch->id, dispatch->cases.size()));
+		}
+		set.target = std::move(dispatch);
 	}
 
-	void ProgramSourceStore::SeedLocked() {
-		if (m_seeded) return;
-		m_seeded = true;
-		std::ifstream in(m_archive.Directory() / kDisplacementSetFile, std::ios::binary);
+	void ProgramSourceStore::SeedLocked(Kind kind) {
+		Set &set = SetOf(kind);
+		if (set.seeded) return;
+		set.seeded = true;
+		std::ifstream in(m_archive.Directory() / (kind == Kind::Coverage ? kCoverageSetFile : kDisplacementSetFile), std::ios::binary);
 		size_t missing = 0;
 		for (std::string line; std::getline(in, line);) {
 			std::istringstream fields(line);
@@ -177,18 +205,21 @@ namespace materials {
 					continue;
 				}
 			}
-			if (caseId != 0u) m_cases.emplace(caseId, Case{includePath, ns});
+			if (caseId != 0u) set.cases.emplace(caseId, Case{includePath, ns});
 		}
-		if (missing != 0u) Log(LogLevel::Warn, std::format("Material programs: {} programs of the preprocess's displacement set have no file; left out", missing));
-		RetargetLocked();
+		if (missing != 0u) {
+			Log(LogLevel::Warn, std::format("Material programs: {} programs of the preprocess's {} set have no file; left out", missing,
+											kind == Kind::Coverage ? "coverage" : "displacement"));
+		}
+		RetargetLocked(kind);
 	}
 
-	bool ProgramSourceStore::AddDisplacementCase(uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder) {
-		std::scoped_lock lock(m_mutex);
-		SeedLocked();
-		const auto [it, inserted] = m_cases.emplace(caseId, Case{includePath, ns});
+	bool ProgramSourceStore::AddCaseLocked(Kind kind, uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder) {
+		SeedLocked(kind);
+		Set &set = SetOf(kind);
+		const auto [it, inserted] = set.cases.emplace(caseId, Case{includePath, ns});
 		if (inserted) {
-			RetargetLocked();
+			RetargetLocked(kind);
 			return true;
 		}
 		if (it->second.includePath == includePath) return true;
@@ -196,38 +227,75 @@ namespace materials {
 		return false;
 	}
 
-	std::shared_ptr<const DisplacementDispatch> ProgramSourceStore::DisplacementTarget() {
+	bool ProgramSourceStore::AddDisplacementCase(uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder) {
 		std::scoped_lock lock(m_mutex);
-		SeedLocked();
-		return m_target;
+		return AddCaseLocked(Kind::Displacement, caseId, includePath, ns, holder);
 	}
 
-	std::shared_ptr<const DisplacementDispatch> ProgramSourceStore::DisplacementDispatchById(uint64_t id) const {
+	bool ProgramSourceStore::AddCoverageCase(uint32_t caseId, const std::string &includePath, const std::string &ns, std::string *holder) {
 		std::scoped_lock lock(m_mutex);
-		const auto found = m_made.find(id);
-		return found == m_made.end() ? nullptr : found->second;
+		return AddCaseLocked(Kind::Coverage, caseId, includePath, ns, holder);
 	}
 
-	std::shared_ptr<const DisplacementDispatch> ProgramSourceStore::WriteDisplacementSet(std::span<const slab::mg::GeneratedProgram> sources, std::string &error) {
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::DisplacementTarget() {
+		std::scoped_lock lock(m_mutex);
+		SeedLocked(Kind::Displacement);
+		return m_displacement.target;
+	}
+
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::CoverageTarget() {
+		std::scoped_lock lock(m_mutex);
+		SeedLocked(Kind::Coverage);
+		return m_coverage.target;
+	}
+
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::DisplacementDispatchById(uint64_t id) const {
+		std::scoped_lock lock(m_mutex);
+		const auto found = m_displacement.made.find(id);
+		return found == m_displacement.made.end() ? nullptr : found->second;
+	}
+
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::CoverageDispatchById(uint64_t id) const {
+		std::scoped_lock lock(m_mutex);
+		const auto found = m_coverage.made.find(id);
+		return found == m_coverage.made.end() ? nullptr : found->second;
+	}
+
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::WriteSetLocked(Kind kind, std::span<const slab::mg::GeneratedProgram> sources, std::string &error) {
+		const bool coverage = kind == Kind::Coverage;
 		std::map<uint32_t, Case> cases;
 		std::string set;
 		for (const auto &source : sources) {
-			const uint32_t caseId = DisplacementCase(source);
+			// Coverage cases come from the caller, which knows their programs; numbered as CoverageCase numbers them.
+			const uint32_t caseId = coverage ? (source.ok ? (static_cast<uint32_t>(source.key) != 0u ? static_cast<uint32_t>(source.key) : 1u) : 0u)
+											 : DisplacementCase(source);
 			if (caseId == 0u) continue;
 			if (const auto [it, inserted] = cases.emplace(caseId, Case{source.includePath, source.ns}); !inserted) {
 				if (it->second.includePath != source.includePath) {
-					Log(LogLevel::Warn, std::format("Material programs: displacement case {:08x} of {} is also {}'s; left out", caseId, source.fileName,
-													it->second.includePath));
+					Log(LogLevel::Warn, std::format("Material programs: {} case {:08x} of {} is also {}'s; left out", coverage ? "coverage" : "displacement", caseId,
+													source.fileName, it->second.includePath));
 				}
 				continue;
 			}
 			set += std::format("{:08x} {} {}\n", caseId, source.includePath, source.ns);
 		}
-		std::scoped_lock lock(m_mutex);
-		auto dispatch = MakeDispatchLocked(cases, error);
-		if (!dispatch) return nullptr;
-		if (!WriteFileAtomically(m_archive.Directory() / kDisplacementSetFile, set, error)) return nullptr;
+		std::shared_ptr<const ProgramDispatch> dispatch;
+		if (!coverage || !cases.empty()) {
+			dispatch = MakeDispatchLocked(kind, cases, error);
+			if (!dispatch) return nullptr;
+		}
+		if (!WriteFileAtomically(m_archive.Directory() / (coverage ? kCoverageSetFile : kDisplacementSetFile), set, error)) return nullptr;
 		return dispatch;
+	}
+
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::WriteDisplacementSet(std::span<const slab::mg::GeneratedProgram> sources, std::string &error) {
+		std::scoped_lock lock(m_mutex);
+		return WriteSetLocked(Kind::Displacement, sources, error);
+	}
+
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::WriteCoverageSet(std::span<const slab::mg::GeneratedProgram> cases, std::string &error) {
+		std::scoped_lock lock(m_mutex);
+		return WriteSetLocked(Kind::Coverage, cases, error);
 	}
 
 } // namespace materials

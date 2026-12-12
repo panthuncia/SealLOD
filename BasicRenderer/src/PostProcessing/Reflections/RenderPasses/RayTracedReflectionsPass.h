@@ -107,10 +107,10 @@ public:
             // The primary surface the rays leave from.
             builder.ShaderResource(Builtin::Color::HDRColorTarget, Builtin::PrimaryCamera::DepthTexture, Builtin::Surface::NormalRoughness,
                 Builtin::Surface::SpecularAo, Builtin::Surface::SlabHeader);
-            bindings.tracePipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflections.hlsl",
-                L"CLodRtReflectionTraceCS", "CLod.RayTracing.ReflectionTrace.PSO")));
-            bindings.clearPipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflections.hlsl",
-                L"CLodRtReflectionClearCS", "CLod.RayTracing.ReflectionClear.PSO")));
+            bindings.tracePipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Reflections/rayTracedReflections.hlsl",
+                L"CLodRtReflectionTraceCS", "CLod.RayTracing.ReflectionTrace.PSO"));
+            bindings.clearPipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Reflections/rayTracedReflections.hlsl",
+                L"CLodRtReflectionClearCS", "CLod.RayTracing.ReflectionClear.PSO"));
             const auto output = builder.UnorderedAccessClear(Builtin::PostProcessing::ScreenSpaceReflections);
             bindings.outputShader = output.View(0);
             bindings.outputCpu = output.View(1);

@@ -118,6 +118,12 @@ public:
     // as content changes (the program table's displacement dispatch, MATERIALS_DISPLACEMENT_DISPATCH), so the runtime that
     // starts with the new value finds its pipelines compiled. Returns the bundles compiled; failures are logged, not dropped.
     std::size_t PrecompileRecordedShaderBundlesWithDefine(const std::wstring& name, const std::wstring& value);
+    // Compiles again, with `defines` ahead of their own, every recorded compute bundle `select` takes that has none of them: a
+    // variant every pipeline of a family adds first (the ray hit defines, CLodRtHitDefines: the program table's coverage
+    // dispatch, OP6.3c), so a runtime that starts with it finds those pipelines compiled although no run recorded them (their
+    // generated include keeps them out of the manifest). Returns the bundles compiled; failures are logged.
+    std::size_t PrecompileRecordedShaderBundlesWithLeadingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
+        const std::function<bool(const ShaderInfo& compute)>& select);
 
     // Compiles and creates the state object on the calling thread, unless the same recipe was made before. Throws when the
     // primary backend isn't D3D12. It has no peer-backend build: ResolvePipeline leaves it absent, so its pass must stay on

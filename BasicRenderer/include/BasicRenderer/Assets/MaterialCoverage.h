@@ -38,7 +38,8 @@ namespace br::render {
 		std::vector<MaterialCoverageRead> reads; // at most two
 	};
 
-	// The coverage's opacity micromap identity: 0 when it is not alpha tested or a read has no processed texture (the bake reads
+	// The coverage's opacity micromap identity: 0 when it is not alpha tested, when it is programmable (class 3: every candidate hit
+	// runs the program, OP6.3c, so no micromap may answer for it), or when a read has no processed texture (the bake reads
 	// processed caches only).
 	uint32_t MaterialCoverageOmmIdentity(const MaterialCoverage& coverage);
 
