@@ -587,6 +587,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE LensCore)
 target_link_libraries(${PROJECT_NAME} PUBLIC SlabCore PRIVATE ORGMaterials::Materials)
 target_compile_definitions(${PROJECT_NAME} PRIVATE BASICRENDERER_LENS_SOURCE_DIR="${BASICRENDERER_REPO_ROOT}/lenses")
 include(${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/AsyncStateGraph.cmake)
+# The default module publication service (ORGModuleServices::ModulePublication), built with the renderer so it stays compiling.
+include(${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/ModulePublication.cmake)
 target_link_libraries(${PROJECT_NAME} PRIVATE ORGModuleServices::AsyncStateGraph)
 add_library(BasicRendererHeaders INTERFACE)
 add_library(BasicRenderer::Headers ALIAS BasicRendererHeaders)

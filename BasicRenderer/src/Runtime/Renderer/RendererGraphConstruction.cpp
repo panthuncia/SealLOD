@@ -2457,10 +2457,9 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     // The transparency module's AVBOIT, around CLod's transparent raster (the alpha variant places its AVBOIT raster passes in
     // AVBOIT's phases). It emits passes only in builds whose transparency mode is AVBOIT.
     if (makers.contains("CLodAlpha")) {
-        if (!persistent.oitAvboit) persistent.oitAvboit = std::make_shared<oit::OitAvboitPersistentState>();
-        makers["OitAvboit"] = [clodContext, oitPersistent = persistent.oitAvboit]() -> ExtensionPtr {
+        // The adaptive fit carries on across builds in the extension's kept state, which the frame host holds.
+        makers["OitAvboit"] = [clodContext]() -> ExtensionPtr {
             oit::OitAvboitOptions options;
-            options.persistent = oitPersistent;
             options.host = &br::render::BrOitModuleHost();
             options.shaderDirectory = br::render::BrModuleShaderDirectory(oit::kShaderPrefix);
             options.renderSize = [] {

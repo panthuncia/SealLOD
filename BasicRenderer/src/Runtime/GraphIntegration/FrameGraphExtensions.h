@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Render/RenderGraph/RenderGraph.h"
+#include "Interfaces/IResourceProvider.h"
 #include "Render/RenderGraph/ModuleBindings.h"
 #include "Render/RenderGraph/RenderGraphExtension.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
@@ -99,6 +100,10 @@ public:
 	}
 
 	const org::ModuleManifest* GetManifest() const override { return m_inner->GetManifest(); }
+	org::IResourceProvider* GetExportProvider() override {
+		if (auto* provider = m_inner->GetExportProvider()) return provider;
+		return dynamic_cast<org::IResourceProvider*>(m_inner.get());
+	}
 
 	void PrepareForBuild(org::RenderGraph& graph) override { ScopedDeclarationEpoch scope(m_epoch); m_inner->PrepareForBuild(graph); }
 	void FinishBuild(org::RenderGraph& graph) override { ScopedDeclarationEpoch scope(m_epoch); m_inner->FinishBuild(graph); }

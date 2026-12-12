@@ -1,8 +1,9 @@
 # Module resource ownership: who makes a module's buffers, and how they are resized
 
-Written 2026-12-11 for owner decision R2 of the [module boundary survey](Module_Boundary_Survey.md) §6. Status: proposal;
-the recommendation (§5) waits for the owner (plan OD21). The plan stages that carry it out are OP6b.1 and OP6b.3 in
-[Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md) §11.1.
+Written 2026-12-11 for owner decision R2 of the [module boundary survey](Module_Boundary_Survey.md) §6. Status: the owner accepted
+the recommendation (§5) as plan OD21. The plan stages that carry it out are OP6b.1 and OP6b.3 in
+[Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md) §11.1. OP6b.1 is done (2026-12-11); §7 lists where it departs
+from this design.
 
 The owner's goals, in order:
 
@@ -207,3 +208,27 @@ clean); then Materials (OP6b.3).
 | Kept state shared by the graphs of several epochs | A module declares which epochs use an export (`epochsUsed`); kept resources written by one epoch's passes only. |
 | A version per bin-capacity change adds a frame of latency before new bins can be used | Capacity grows ahead of demand (the growth policy), as the record pool already does. |
 | Exports change what a build checks, and old hosts registered some of these names themselves | Duplicate registration of an export that is not `supplied` fails the build with both owners named, so a missed host registration is found at once. |
+
+## 7. As built in OP6b.1
+
+C1 is in ORG (`ModuleBindings.h`, `KeptStateStore.h`, `RenderGraph`, `GraphHost`; documented in ORG's
+`docs/module-bindings.md`). C2 is in ORGModuleServices (`Modules/PublicationService.h`, `DefaultPublicationService`).
+Transparency's `OitAvboitPersistentState` is the first user. Where it departs from §5:
+
+- **Kept state is keyed by the extension, asked for by the extension.** `RenderGraph::KeptState<T>(*this)` keys it by the
+  extension's registration id; each graph a `GraphHost` makes shares the host's store. The host names no module type.
+- **The graph registers the export provider itself**, after `PrepareForBuild`. A host that wraps a module's extension
+  (BasicRenderer's `EpochTaggedExtension`) forwards `IRenderGraphExtension::GetExportProvider`; the design named no such hook.
+- **`RemoveExtension` does not drop kept state.** BasicRenderer removes and re-adds extensions whenever the set changes;
+  dropping there would lose the AVBOIT fit. State is dropped by `GraphHost::DropKeptState(id)` or with the host.
+- **The default publication service is its own target**, `ORGModuleServices::ModulePublication`, so the base library does
+  not need the async state graph. `DefaultModuleHost::EnablePublication` is defined in that target.
+- **The default service keeps a CPU image per family** and uploads the whole image for each version; writes patch the
+  image. There is no write journal yet.
+- **BasicRenderer's implementation over its own state graph is deferred to OP6b.2**, where its first user and test arrive.
+  BasicRenderer builds the default target so it keeps compiling.
+- **The facade's render extent in `ModuleSetup` is deferred to OP6b.3**, its first user.
+- **Only Transparency's state moved.** Terrain and directional VSM state stay in `ProducerPersistentState`.
+- **`epochsUsed` (§6) is not added**; no export so far is written by more than one epoch's passes.
+- **Gaps:** that every unsupplied export was provided is checked after the passes are gathered; a supplied export is
+  checked when it is looked up. A host registration made before the module is added is not detected as a duplicate.
