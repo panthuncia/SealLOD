@@ -6,10 +6,12 @@
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include <ORGModuleServices/CompileFlightRegistry.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <cwctype>
 #include <fstream>
 #include <iterator>
 #include <filesystem>
@@ -673,12 +675,27 @@ ShaderStoreKeys MakeShaderStoreKeys(
         .Add(static_cast<uint64_t>(requestDebugInfo))
         .Add(static_cast<uint64_t>(requestWarningsAsErrors))
         .Add(std::string_view(recipe));
-    // Which folder a virtual prefix reads decides the text. Without prefixes the key is what it always was.
+    // Which folder a virtual prefix reads decides the text. Without prefixes the key is what it always was. A folder under the
+    // source root counts by its path relative to it, as the store names the files it read, and the table in prefix order, not
+    // registration order: the preprocessor (its own executable's folder) and the renderer it prepares (the deployed one) then key
+    // a request alike, so what the preprocessor compiles is what the renderer finds.
     if (const auto prefixes = org::services::ShaderIncludePrefixes(); !prefixes.empty()) {
-        std::string prefixText;
+        const std::filesystem::path& root = br::shaderstore::SourceRoot();
+        std::vector<std::string> lines;
+        lines.reserve(prefixes.size());
         for (const auto& entry : prefixes) {
-            prefixText += entry.prefix + "\x1f" + ws2s(entry.directory.lexically_normal().generic_wstring()) + "\n";
+            // "WindShaders/" and "WindShaders" are one folder.
+            std::filesystem::path directory = entry.directory.lexically_normal();
+            if (!directory.has_filename() && directory.has_parent_path()) directory = directory.parent_path();
+            const std::filesystem::path relative = directory.lexically_relative(root);
+            const bool inside = !relative.empty() && *relative.begin() != "..";
+            std::wstring text = (inside ? relative : directory).generic_wstring();
+            if (inside) std::ranges::transform(text, text.begin(), [](wchar_t c) { return c < 0x80 ? static_cast<wchar_t>(std::towlower(c)) : c; });
+            lines.push_back(entry.prefix + "\x1f" + ws2s(text) + "\n");
         }
+        std::ranges::sort(lines);
+        std::string prefixText;
+        for (const auto& line : lines) prefixText += line;
         variant.Add(std::string_view(prefixText));
     }
     keys.variant = variant.Finish();

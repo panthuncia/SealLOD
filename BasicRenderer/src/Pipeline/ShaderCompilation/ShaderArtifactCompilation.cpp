@@ -13,6 +13,7 @@
 #include <SlabCore/MaterialHlsl.h>
 
 #include "Pipeline/PipelineState/PSOManager.h"
+#include <BasicRenderer/Pipeline/MaterialBinKeys.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
@@ -141,6 +142,22 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 		Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
 		for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
 		list.push_back(std::move(entry));
+	}
+	// Terrain's material evaluation (stage 14f), from its defines as they are now (BrMaterialEvaluationProgramDefines): its two
+	// bins, each with and without the colour-only output and the RVT telemetry debug switch (VisitMaterialEvaluationPrograms).
+	// Only the manifest held these before, with the defines of whichever build recorded them, so a define change compiled them
+	// on demand.
+	using br::render::MaterialBinKey;
+	for (const MaterialBinKey bin : { br::render::kMaterialTerrainKey, br::render::kMaterialTerrainReyesKey }) {
+		for (const MaterialBinKey colorOnly : { MaterialBinKey{ 0 }, br::render::kMaterialEvalColorOnly }) {
+			for (const MaterialBinKey telemetry : { MaterialBinKey{ 0 }, br::render::kMaterialEvalTerrainRvtTelemetry }) {
+				const MaterialBinKey key = bin | colorOnly | telemetry;
+				const auto desc = ::materials::evaluation::ProgramPipelineDesc(key, br::render::BrMaterialEvaluationProgramDefines(key));
+				Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
+				for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
+				list.push_back(std::move(entry));
+			}
+		}
 	}
 	std::atomic<std::size_t> failed{ 0 };
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileRecordedShaderArtifacts::Switchable", list.size(),
@@ -400,7 +417,7 @@ std::string br::assets::RecordedShaderArtifacts::Describe() const
 {
 	return std::format("{} resolved; {} generated program sources restored from the archive; {} dropped because their program "
 		"source was not archived (recorded by an older build); {} dropped because they no longer compile; {} switchable variants "
-		"(deferred shading, CLod deep visibility resolve), {} did not compile",
+		"(deferred shading, CLod deep visibility resolve, terrain material evaluation), {} did not compile",
 		resolved, restoredProgramSources, sourceNotArchived, failed, switchableVariants, switchableFailed);
 }
 

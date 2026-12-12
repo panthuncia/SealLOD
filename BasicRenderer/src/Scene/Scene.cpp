@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <execution>
 #include <functional>
 #include <limits>
+#include <string_view>
 #include <flecs.h>
 #include <BasicScene/SceneWorldManager.h>
 
@@ -76,7 +78,11 @@ namespace {
 				.build();
 			world.set<Components::GameScene>({ game });
 			FlecsStatsImport(world);
-			world.set<flecs::Rest>({});
+			// The flecs REST server only when BR_FLECS_REST=1, as ECSManager.cpp has it: its shutdown joins the server thread
+			// while it sits in accept(), which closing the socket does not wake on Windows, so a host hung at exit.
+			if (const char* rest = std::getenv("BR_FLECS_REST"); rest && std::string_view(rest) == "1") {
+				world.set<flecs::Rest>({});
+			}
 			world.set_threads(8);
 
 				// Mark entities dirty when local transforms change
