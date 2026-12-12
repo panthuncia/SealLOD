@@ -15,7 +15,7 @@
 #define MATERIALS_DEBUG_VIEW_PARALLAX_PIXELS 8u   // where parallax displaced the UVs
 #define MATERIALS_DEBUG_VIEW_BASE_COLOR 9u        // the base colour (albedo), linear
 
-// The surface views, from the guide targets every surface writer stores (materialSurfaceIdentity.hlsli: compiled programs,
+// The surface views, from the guide targets every surface writer stores (materialSurfaceGuides.hlsli: compiled programs,
 // contributors, the terrain and the transitional writer; surfaceRecord.hlsli MaterialsEncodeTree), so one implementation shows
 // every writer's pixels. The host reads the targets after material evaluation (BR: the deferred pass). The guide holds the base
 // closures' diffuse albedo and F0 and the top closures' normal and roughness, so metallic and the base colour are rebuilt:

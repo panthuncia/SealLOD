@@ -473,21 +473,6 @@ inline void BuildBloomPipeline(org::RenderGraph* graph, std::shared_ptr<org::Pix
     // full-resolution HDR read/modify/write pass.
 }
 
-// The canonical surface's planes and records (the materials module's surface contract, Materials/SurfaceContract.h), at render
-// resolution. BasicRenderer names them through Builtin::Surface, which must stay the module's names (MM8).
-static_assert(Builtin::Surface::BaseColorOpacity == ::materials::surface::BaseColorOpacity);
-static_assert(Builtin::Surface::NormalRoughness == ::materials::surface::NormalRoughness);
-static_assert(Builtin::Surface::SpecularAo == ::materials::surface::SpecularAo);
-static_assert(Builtin::Surface::Emissive == ::materials::surface::Emissive);
-static_assert(Builtin::Surface::Motion == ::materials::surface::Motion);
-static_assert(Builtin::Surface::DeviceDepth == ::materials::surface::DeviceDepth);
-static_assert(Builtin::Surface::Identity == ::materials::surface::Identity);
-static_assert(Builtin::Surface::Records == ::materials::surface::Records);
-static_assert(Builtin::Surface::SlabHeader == ::materials::surface::SlabHeader);
-static_assert(Builtin::Surface::RecordOffset == ::materials::surface::RecordOffset);
-static_assert(Builtin::Surface::RecordPool == ::materials::surface::RecordPool);
-static_assert(Builtin::Surface::RecordCursor == ::materials::surface::RecordCursor);
-
 inline void BuildSSRPasses(org::RenderGraph* graph) {
 	auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 

@@ -23,6 +23,7 @@
 #include "BuiltinResources.h"
 #include "Integrations/BrModuleShaderRoots.h"
 #include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/Materials/BrSurfaceNames.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include "Integrations/Terrain/BrTerrain.h"
@@ -294,6 +295,7 @@ namespace br::render {
             options.initialBins = static_cast<uint32_t>(std::min<uint64_t>(forced, ::materials::evaluation::kMaxBins));
             options.minimumTableCapacity = forced;
         }
+        options.surfaceRecordStride = kBrSurfaceRecordStride;
         return ::materials::Module::Create(&ModuleHost(), std::move(options));
     }
 
@@ -301,8 +303,9 @@ namespace br::render {
         org::ModuleBindings bindings;
         for (const ::materials::surface::Target& target : ::materials::surface::Targets()) {
             if (!::materials::surface::IsFrameTarget(target)) continue;
-            bindings.resources[::materials::surface::ExportName(kBrMaterialsMainClassification, true, target)] = std::string(target.name);
-            bindings.resources[::materials::surface::ExportName(kBrMaterialsHitClassification, false, target)] = BrRayHitResourceName(target.name);
+            const std::string_view host = BrSurfaceHostName(target.exportPlane);
+            bindings.resources[::materials::surface::ExportName(kBrMaterialsMainClassification, true, target)] = std::string(host);
+            bindings.resources[::materials::surface::ExportName(kBrMaterialsHitClassification, false, target)] = BrRayHitResourceName(host);
         }
         // The classification buffers: the primary's by the module's names (no binding), the hit classification's by the names the
         // hit passes declare (MakeBrMaterialHitEvaluationOptions' resourceName).
@@ -314,17 +317,18 @@ namespace br::render {
             bindings.resources[::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name)] = BrRayHitResourceName(name);
         // The record pool and its cursor (shared by both classifications), by the names the passes and the lighting declare. The
         // program storage keeps the module's names.
-        bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordPool)] = std::string(::materials::surface::RecordPool);
-        bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordCursor)] = std::string(::materials::surface::RecordCursor);
+        bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordPool)] = std::string(Builtin::Surface::RecordPool);
+        bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordCursor)] = std::string(Builtin::Surface::RecordCursor);
         return bindings;
     }
 
     std::string BrRayHitResourceName(std::string_view moduleName) {
+        // A primary surface export by its host name first (BrSurfaceResourceName).
+        const std::string name = BrSurfaceResourceName(moduleName);
         // Shared with the primary classification: the pool and cursor its records follow, and the per-bin record words.
-        if (moduleName == ::materials::surface::RecordPool || moduleName == ::materials::surface::RecordCursor
-            || moduleName == ::materials::evaluation::res::BinRecordWords)
-            return std::string(moduleName);
-        return "br.reflection-hits/" + std::string(moduleName);
+        if (name == Builtin::Surface::RecordPool || name == Builtin::Surface::RecordCursor || name == ::materials::evaluation::res::BinRecordWords)
+            return name;
+        return "br.reflection-hits/" + name;
     }
 
     materials::evaluation::Options MakeBrMaterialHitEvaluationOptions(std::shared_ptr<org::ResourceGroup> clodSlabs,
@@ -414,6 +418,8 @@ namespace br::render {
             return MakeFrame(hostData, stage, frame, terrainRegionInGraph);
         };
         options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(key); };
+        // The surface planes by BasicRenderer's names (the module declares its exports' names).
+        options.resourceName = [](std::string_view name) { return BrSurfaceResourceName(name); };
         return options;
     }
 

@@ -6,7 +6,8 @@
 # name a BasicRenderer resource (a Builtin:: token outside a comment). Its shaders (shaders/) include only each other, through
 # the "MaterialsShaders/" prefix, the registered slab kinds' dispatch ("MaterialsKinds/", the module's stub or the one generated
 # for a host's registrations: Materials/MaterialKinds.h), the module ABI ("ORGModuleServices/") and the host's interface
-# implementations ("MaterialsHost/").
+# implementations ("MaterialsHost/"). Nothing in it, comments included, names SARP ("sarp" in any case: OP6b.4): a host's
+# surface names and identity are the host's (SurfaceContract.h, surfaceTargets.hlsli's identity hook).
 if(NOT MATERIALS_MODULE_ROOT)
     message(FATAL_ERROR "MATERIALS_MODULE_ROOT is not set")
 endif()
@@ -45,6 +46,10 @@ foreach(_file IN LISTS _files)
         if(_code MATCHES "Builtin::")
             string(APPEND _violations "  ${_rel}:${_lineNumber}: names a host resource: ${_line}\n")
         endif()
+        string(TOLOWER "${_line}" _lower)
+        if(_lower MATCHES "sarp")
+            string(APPEND _violations "  ${_rel}:${_lineNumber}: names SARP: ${_line}\n")
+        endif()
     endforeach()
 endforeach()
 
@@ -52,4 +57,4 @@ list(LENGTH _files _count)
 if(_violations)
     message(FATAL_ERROR "The materials module reaches into a host:\n${_violations}")
 endif()
-message(STATUS "Materials module boundary: ${_count} files checked, no host includes, no host resources")
+message(STATUS "Materials module boundary: ${_count} files checked, no host includes, no host resources, no SARP")

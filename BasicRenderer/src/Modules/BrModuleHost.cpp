@@ -43,6 +43,7 @@
 
 #include <BasicRenderer/Diagnostics/ControlCommandRegistry.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
+#include "Integrations/Materials/BrSurfaceNames.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Pipeline/PipelineState/PipelineLibrary.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -713,6 +714,10 @@ BrModuleHost::BrModuleHost(BrModuleHostDesc desc) : m_impl(std::make_unique<Impl
 	br::RegisterRendererShaderIncludePrefixes();
 	// The materials module's surface contributor interface (Materials/SurfaceContract.h, materials.surface.write): every writer
 	// of the canonical surface outside material evaluation declares it and includes the module's MaterialsWriteSurface.
+	// Its helpers name BasicRenderer's surface (Builtin::Surface; Materials_Cutover.md section 7, W13).
+	::materials::surface::SetHostNames([](const ::materials::surface::Target& target) {
+		return std::string(br::render::BrSurfaceHostName(target.exportPlane));
+	});
 	::materials::surface::RegisterShaderInterfaces(m_impl->shaderInterfaces);
 	auto& live = GetLiveHosts();
 	std::scoped_lock lock(live.mutex);

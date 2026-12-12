@@ -50,14 +50,15 @@ void BrTerrainWriteSurface(uint2 pixel, float2 motionVector, BrTerrainMaterial m
 
     const uint glintFlag = hasGlint ? (1u << 12u) : 0u;
     const uint metallicWorkflow = surface.metallic > 0.0f ? (1u << 8u) : 0u;
-    MaterialSurfaceRecord record = (MaterialSurfaceRecord)0;
+    // The identity hook's record (materials_surface.hlsli).
+    SARPSurfaceRecordV1 record = (SARPSurfaceRecordV1)0;
     record.sourceObjectId = material.sourceObjectId;
     record.sourceMaterialId = material.sourceMaterialId;
     record.materialTableIndex = material.materialTableIndex;
     record.semanticFamilyAndPayload = material.semanticFamily & 0xffffu; // payload profile 0
     record.flags = material.surfaceFlags | glintFlag | metallicWorkflow | SURFACE_FLAG_SLAB;
     record.diagnosticReason = material.diagnosticReason;
-    MaterialWriteSurfaceIdentity(pixel, record, material.semanticFamily, 0u);
+    MaterialsHostWriteSurfaceIdentity(pixel, record);
 }
 
 void MaterialsHostWriteSurface(uint2 pixel, MaterialsHostPixelSample sample)

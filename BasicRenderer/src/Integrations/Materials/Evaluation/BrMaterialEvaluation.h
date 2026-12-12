@@ -38,8 +38,9 @@ namespace br::render {
     // BrRayHitResourceName; the record pool and its cursor are shared, and its records follow the primary ones (appendRecords).
     ::materials::evaluation::Options MakeBrMaterialHitEvaluationOptions(std::shared_ptr<org::ResourceGroup> clodSlabs,
         std::shared_ptr<org::Buffer> hits, bool terrainRvtEnabled);
-    // The name the hit classification's stand-in for a module resource is registered under (the record pool, its cursor and
-    // the bins' record words are shared: their own names).
+    // The name the hit classification's stand-in for a module resource (or for a primary surface plane's host name) is
+    // registered under: "br.reflection-hits/" and the primary's host name (BrSurfaceResourceName). The record pool, its cursor
+    // and the bins' record words are shared: the primary's names.
     std::string BrRayHitResourceName(std::string_view moduleName);
 
     // The materials module (materials::Module, Materials/MaterialsModule.h) as BasicRenderer runs it: two classification

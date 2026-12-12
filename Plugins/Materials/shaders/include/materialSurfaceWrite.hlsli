@@ -2,10 +2,11 @@
 #define MATERIALS_MATERIAL_SURFACE_WRITE_HLSLI
 
 // materials.surface.write (SurfaceContract.h kWriteInterface, kWriteInclude; docs/material/Slab_Implementation_Plan.md §4.6,
-// P3.7): how a pass outside material evaluation (hair, SARP grass, future plugins) writes the canonical surface of a pixel.
-// The contributor supplies per-pixel inputs; the module encodes the guide targets, the identity, the surface record and the
-// slab header, so every writer of the surface also writes its header (the final-writer rule) and no contributor picks payload
-// profiles or material rows by hand.
+// P3.7): how a pass outside material evaluation (hair, grass, future plugins) writes the canonical surface of a pixel.
+// The contributor supplies per-pixel inputs; the module encodes the guide targets and the slab header, so every writer of the
+// surface also writes its header (the final-writer rule), and hands the provenance to the host's identity hook
+// (MaterialsHostWriteContributorIdentity, surfaceTargets.hlsli), so no contributor picks payload profiles or material rows by
+// hand.
 //
 // Resources, all written (SurfaceContract.h, WriteInterfaceResources): the BaseColorOpacity, NormalRoughness, SpecularAo,
 // Emissive, Motion, Identity, Records and SlabHeader targets, which the host names through MaterialsHostSurfaceWriteTargets
@@ -20,23 +21,20 @@
 //    the same fields, for the readers that need only that (denoisers, upscaler guides, AO), and lights the pixel itself.
 //    Its header has the domain bit (MATERIALS_HEADER_DOMAIN_PIXEL): generic lighting (deferred, stochastic, specular IBL)
 //    skips it and adds only the stored emission (P5b.3).
-// Neither path names a material row: the record's materialTableIndex is SURFACE_CONTRIBUTOR_NO_MATERIAL_ROW
-// (SARP_SURFACE_NO_MATERIAL_TABLE), and lighting uses OpenPBR defaults for what the guide targets do not carry instead of
-// another material's row.
+// Neither path names a material row: lighting uses OpenPBR defaults for what the guide targets do not carry instead of another
+// material's row, and the host's identity records no row.
 
 #include "MaterialsShaders/include/slabTypes.hlsli"
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
-#include "MaterialsShaders/include/materialSurfaceIdentity.hlsli"
+#include "MaterialsShaders/include/materialSurfaceGuides.hlsli"
 
 #define SURFACE_CONTRIBUTOR_PATH_SLAB 0u
 #define SURFACE_CONTRIBUTOR_PATH_DOMAIN 1u
-// SARP_SURFACE_NO_MATERIAL_TABLE (SARP's include/SARP/RenderModule/Surface.h; SARP's SARPContributorAbiAudit checks the two).
-#define SURFACE_CONTRIBUTOR_NO_MATERIAL_ROW 0xFFFFFFFFu
 
 struct ContributorSurfaceInputs
 {
-    // Provenance, carried into the surface record. semanticFamily and flags are SARPSurfaceV1 values (Surface.h); flags
-    // are the source's (two-sided, vertex colour, ...): the path's own flag is added here.
+    // Provenance, handed to the host's identity hook: the source object and material, the semantic family and the source's
+    // flags (two-sided, vertex colour, ...), in the host's terms.
     uint2 objectId;
     uint2 materialId;
     uint semanticFamily;
@@ -84,9 +82,6 @@ void MaterialsWriteSurface(uint2 pixel, ContributorSurfaceInputs inputs)
 {
     const MaterialSurfaceWriteTargets targets = MaterialsHostSurfaceWriteTargets();
     const bool slab = inputs.path == SURFACE_CONTRIBUTOR_PATH_SLAB;
-    const uint flags = inputs.flags | (slab ? SURFACE_FLAG_SLAB : 0u);
-    const uint payloadProfile = 0u;
-    const uint recordIndex = ContributorSurfaceRecordIndex(targets, pixel);
 
     // Every surface writer writes a header (P5b.3): a simple slab, or the domain's own.
     MaterialWriteSurfaceGuides(targets, pixel, float4(saturate(inputs.diffuseAlbedo), saturate(inputs.opacity)),
@@ -94,18 +89,10 @@ void MaterialsWriteSurface(uint2 pixel, ContributorSurfaceInputs inputs)
         float4(sqrt(saturate(inputs.f0)), saturate(inputs.ambientOcclusion)), // F0 square-root encoded (BF-21)
         float4(inputs.emissive, 0.0f), inputs.motion, slab ? MATERIALS_HEADER_SIMPLE_SLAB : MATERIALS_HEADER_DOMAIN_PIXEL);
 
-    RWTexture2D<uint2> identity = ResourceDescriptorHeap[targets.identity];
-    RWStructuredBuffer<MaterialSurfaceRecord> records = ResourceDescriptorHeap[targets.records];
-    identity[pixel] = uint2(recordIndex, MaterialSurfaceIdentityWord(inputs.semanticFamily, payloadProfile, flags));
-
-    MaterialSurfaceRecord record = (MaterialSurfaceRecord)0;
-    record.sourceObjectId = inputs.objectId;
-    record.sourceMaterialId = inputs.materialId;
-    record.materialTableIndex = SURFACE_CONTRIBUTOR_NO_MATERIAL_ROW;
-    record.semanticFamilyAndPayload = (inputs.semanticFamily & 0xffffu) | ((payloadProfile & 0xffffu) << 16u);
-    record.flags = flags;
-    record.diagnosticReason = 0u;
-    records[recordIndex] = record;
+#if defined(MATERIALS_HOST_SURFACE_IDENTITY)
+    MaterialsHostWriteContributorIdentity(targets, pixel, ContributorSurfaceRecordIndex(targets, pixel), inputs.objectId,
+        inputs.materialId, inputs.semanticFamily, inputs.flags, slab);
+#endif
 }
 
 #endif // MATERIALS_MATERIAL_SURFACE_WRITE_HLSLI

@@ -319,7 +319,7 @@ Departures:
   (`MaterialManager`), which the table only reads back, and moves with the classification's buffers in OP6b.3; the old-path
   counters are a fixed-size diagnostic that never resizes.
 
-## 9. As built in OP6b.3
+## 9. As built in OP6b.3 and OP6b.4
 
 OP6b.3 is split in three. **3a** makes the module a graph extension exporting its surfaces (Frame) and lookup tables
 (Persistent). **3b** moves the classification buffers into the module. **3c** merges the row records into a host table,
@@ -424,3 +424,35 @@ cursor by export name (`ResourceDescriptorIndex(Materials::Surface::<plane>)`); 
   BasicRenderer's (8 words), reset in place after each readback (`RequestReadbackAndFillAfterGraph`), until OP7 deletes it.
 - **The startup fallbacks are one-element indexed buffers** (`CreateIndexedStructuredBuffer`), not
   `DynamicStructuredBuffer`s. Their contents are unspecified, as before; nothing reads them once a state is published.
+
+**OP6b.4, identity out of the module.** The module names no SARP resource and writes no SARP record. Its surface planes
+have no host names: `materials::surface::Target` keeps its export plane (`plane::*`, export name
+`Materials::Surface::<plane>`), and `evaluation::Pass` declares the export names, through `Options::resourceName`.
+BasicRenderer maps them to `Builtin::Surface` (`BrSurfaceNames.h`: `BrSurfaceHostName`, `BrSurfaceResourceName`), which
+keep the SARP strings, in its bindings, in the main evaluation's `resourceName` (new) and under the hit classification's
+(`BrRayHitResourceName` maps an export name to the host name first, so the hit names are unchanged). Identity is a host hook
+(OD22): with `MATERIALS_HOST_SURFACE_IDENTITY` defined, the program kernel calls `MaterialsHostWriteSurfaceIdentity` after
+the surface write and the contributor write calls `MaterialsHostWriteContributorIdentity`; without it nothing writes
+identity. BasicRenderer's hook (`shaders/host/materials/materials_surface.hlsli`) writes the `SARPSurfaceRecordV1` and the
+packed identity word as the module did, and holds `SURFACE_FLAG_SLAB`, `SURFACE_PAYLOAD_SLAB_CLOSURE` and
+`SURFACE_CONTRIBUTOR_NO_MATERIAL_ROW`, which SARP's `SARPContributorAbiAudit` now reads there. The terrain's surface write
+calls the hook too. `MaterialsModuleOwnBoundaryAudit` rejects "sarp" in any case anywhere in the module's code, comments
+included. Departures:
+
+- **The hook takes a host payload, not the pixel's context.** OD22 has the kernel call the hook with the material row,
+  instance and sample. The host already resolves those in `MaterialsHostResolveProgramPixel`, so it fills its identity there
+  (`MaterialsProgramPixel::identity`, of the host's type `MaterialsHostSurfaceIdentity`) and the kernel hands it to the hook
+  after the surface write. No bytes are added to instance rows, and a host without identity has no field and no call.
+- **The identity planes stay module planes.** `Identity` and `Records` are still made, exported and declared by the module
+  (the evaluation passes, the contributor interface, the lighting's `DeclareClosureLighting`); only their contents are the
+  host's. The records' stride is the host's (`ModuleOptions::surfaceRecordStride`, 4 bytes unless set; BasicRenderer sets
+  32, `kBrSurfaceRecordStride`). Moving the planes to the host would change every pass that declares the surface and the hit
+  classification's aliasing (W11) for no change in output. The hook writes them by the module's export names, which a ray hit
+  pass gives its own planes.
+- **The host names its planes through a process-wide setter** for the helpers that declare host resources
+  (`TargetNames`, `WriteInterfaceResources`, `DeclareClosureLighting`): `materials::surface::SetHostNames`, called by
+  `BrModuleHost`'s constructor. Cutover §7 W13.
+- **Contributors keep their provenance fields.** `ContributorSurfaceInputs` still carries the object and material ids, the
+  semantic family and the source flags (hair and grass set them); the module passes them to the host's hook unread.
+- **Renames.** `materialSurfaceIdentity.hlsli` is now `materialSurfaceGuides.hlsli` (the guide-target writes only). The
+  planes' debug names and memory usage hint say "Materials Surface" instead of "SARP Surface".

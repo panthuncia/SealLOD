@@ -178,15 +178,15 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
     const MaterialInfo material = materials[materialDataIndex];
     info.motionVector = input.geo.motionVector;
-    info.semanticFamily = material.semanticFamily;
-    info.record.sourceObjectId = ClodFetchStableSceneId(input.geo);
-    info.record.sourceMaterialId = material.sourceMaterialId;
-    info.record.materialTableIndex = materialDataIndex;
-    info.record.semanticFamilyAndPayload = material.semanticFamily & 0xffffu; // payload profile 0 (layout 7)
+    // The identity hook's record (materials_surface.hlsli).
+    info.identity.sourceObjectId = ClodFetchStableSceneId(input.geo);
+    info.identity.sourceMaterialId = material.sourceMaterialId;
+    info.identity.materialTableIndex = materialDataIndex;
+    info.identity.semanticFamilyAndPayload = material.semanticFamily & 0xffffu; // payload profile 0 (layout 7)
     // The record flags the fixed writer stored (deleted in stage 14d), per material: the surface's with metallic workflow (bit 8),
     // coat (9), fuzz (10) and glint (12), which the host row carries (MaterialManager::CaptureMaterialData, stage 14e).
-    info.record.flags = material.recordFlags | SURFACE_FLAG_SLAB;
-    info.record.diagnosticReason = material.diagnosticReason;
+    info.identity.flags = material.recordFlags | SURFACE_FLAG_SLAB;
+    info.identity.diagnosticReason = material.diagnosticReason;
     return true;
 }
 

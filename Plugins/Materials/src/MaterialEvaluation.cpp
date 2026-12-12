@@ -126,24 +126,19 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     PassBindings bindings;
     bindings.stage = m_stage;
     bindings.appendRecords = m_options.appendRecords;
-    // A module name, or the host's stand-in for it named under the module's name (Options::resourceName). A surface target is
-    // also named under the primary classification's export name, which the module's shaders read (surfaceTargets.hlsli); a host
-    // that binds the primary's export to the declared name gets that name as an alias anyway, another classification's does not.
+    // A module name, or the host's stand-in for it named under the module's name (Options::resourceName). A surface target's
+    // module name is the primary classification's export name, which the module's shaders read (surfaceTargets.hlsli).
     const auto use = [&](std::string_view name, bool write) {
         const std::string host = m_options.resourceName ? m_options.resourceName(name) : std::string(name);
         const auto declared = write ? builder.UnorderedAccess(std::string_view{ host }) : builder.ShaderResource(std::string_view{ host });
         if (host != name) builder.NameUse(org::ResourceIdentifier{ name }, declared);
-        for (const surface::Target& target : surface::Targets()) {
-            if (target.name != name) continue;
-            builder.NameUse(org::ResourceIdentifier{ surface::ExportName({}, true, target) }, declared);
-            break;
-        }
     };
+    const std::string recordCursor = surface::ExportName(surface::plane::RecordCursor);
     const auto read = [&](std::initializer_list<std::string_view> names) { for (const auto name : names) use(name, false); };
     const auto write = [&](std::initializer_list<std::string_view> names) { for (const auto name : names) use(name, true); };
     switch (m_stage) {
     case Stage::Reset:
-        write({ res::PixelCounts, res::WriteCursors, surface::RecordCursor });
+        write({ res::PixelCounts, res::WriteCursors, recordCursor });
         break;
     case Stage::Histogram:
         write({ res::PixelCounts });
@@ -155,7 +150,7 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     case Stage::BlockOffsets:
         // The record bases' level two, and the cursor moved past the bins' records.
         read({ res::PixelCounts, res::BlockSums });
-        write({ res::Offsets, res::ScannedBlockSums, res::TotalPixelCount, res::RecordBases, surface::RecordCursor });
+        write({ res::Offsets, res::ScannedBlockSums, res::TotalPixelCount, res::RecordBases, recordCursor });
         break;
     case Stage::PixelList:
         read({ res::Offsets });
@@ -168,7 +163,8 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     case Stage::Evaluate: {
         // A compiled program's bin addresses its records from its base (Materials_Program_Bins.md).
         read({ res::PixelList, res::BinRecordWords, res::RecordBases });
-        for (const std::string_view target : surface::TargetNames(surface::kEvaluationWrite)) use(target, true);
+        for (const surface::Target& target : surface::Targets())
+            if ((target.uses & surface::kEvaluationWrite) != 0u) use(surface::ExportName({}, true, target), true);
         // The closure tables: the surface write folds a layered pixel's emission through its covers (layout 7).
         for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
         const std::string commands = m_options.resourceName ? m_options.resourceName(res::Commands) : std::string(res::Commands);

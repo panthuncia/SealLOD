@@ -40,14 +40,16 @@ void MaterialProgramPoolStore(uint address, uint value)
 
 #include "MaterialsShaders/include/materialKernel.hlsli"
 #include "MaterialsShaders/include/surfaceRecord.hlsli"
-#include "MaterialsShaders/include/materialSurfaceIdentity.hlsli"
+#include "MaterialsShaders/include/materialSurfaceGuides.hlsli"
 
-// What the surface write stores beside the closures, from the host.
+// What the surface write stores beside the closures, from the host: the motion vector, and the host's identity of the pixel,
+// which the kernel hands to the host's hook after the surface write (OD22; surfaceTargets.hlsli).
 struct MaterialsProgramPixel
 {
     float2 motionVector;
-    MaterialSurfaceRecord record; // the SARP record (identity), flags included
-    uint semanticFamily;
+#if defined(MATERIALS_HOST_SURFACE_IDENTITY)
+    MaterialsHostSurfaceIdentity identity;
+#endif
 };
 
 #include "MaterialsHost/materials_program_pixel.hlsli"
@@ -112,7 +114,9 @@ void MaterialEvaluateProgramPixel(uint2 pixel, uint64_t visibility, uint bin, ui
     const MaterialsEncodedSurface encoded = MaterialsEncodeTree(tree, offset);
     MaterialWriteSurfaceTargets(pixel, encoded.baseColorOpacity, encoded.normalRoughness, encoded.specularAo, encoded.emissive,
         info.motionVector, encoded.header, encoded.recordWords > 0u, offset);
-    MaterialWriteSurfaceIdentity(pixel, info.record, info.semanticFamily, 0u);
+#if defined(MATERIALS_HOST_SURFACE_IDENTITY)
+    MaterialsHostWriteSurfaceIdentity(pixel, info.identity);
+#endif
 }
 
 #endif // MATERIALS_MATERIAL_PROGRAM_EVALUATION_HLSLI

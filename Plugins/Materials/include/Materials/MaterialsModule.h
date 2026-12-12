@@ -48,6 +48,9 @@ struct ModuleOptions {
     uint32_t initialBins = 256;
     // Non-zero: every program storage table starts at this many elements instead of its own capacity (a test of growth).
     uint64_t minimumTableCapacity = 0;
+    // The bytes a pixel of the host's identity records takes (the Records plane, SurfaceContract.h): the host's identity hook
+    // writes them (OD22). A host without identity keeps the default.
+    uint32_t surfaceRecordStride = 4u;
 };
 
 // The program storage and feedback buffers' export names (the host's shaders read them by these names).

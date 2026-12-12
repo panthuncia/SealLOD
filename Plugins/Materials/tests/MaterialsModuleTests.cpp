@@ -107,13 +107,13 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
     org::ModuleBindings bindings;
     for (const materials::surface::Target& target : materials::surface::Targets())
         if (materials::surface::IsFrameTarget(target))
-            bindings.resources[module->SurfaceExport(1, target)] = "host.hits/" + std::string(target.name);
+            bindings.resources[module->SurfaceExport(1, target)] = "host.hits/" + std::string(target.exportPlane);
     for (const std::string_view name : { materials::evaluation::res::PixelList, materials::evaluation::res::TotalPixelCount })
         bindings.resources[module->ClassificationExport(1, name)] = "host.hits/" + std::string(name);
     CHECK(module->ClassificationExport(0, materials::evaluation::res::PixelList) == materials::evaluation::res::PixelList);
     CHECK(module->ClassificationExport(1, materials::evaluation::res::PixelList) == "Materials::RayHits::Evaluation::PixelList");
     const auto surfaceName = [&](size_t classification, const materials::surface::Target& target) {
-        return classification == 0 ? module->SurfaceExport(0, target) : "host.hits/" + std::string(target.name);
+        return classification == 0 ? module->SurfaceExport(0, target) : "host.hits/" + std::string(target.exportPlane);
     };
 
     {

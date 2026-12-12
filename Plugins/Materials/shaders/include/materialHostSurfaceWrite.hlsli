@@ -4,7 +4,8 @@
 // The pieces a host's own surface write stores its surface with (materialEvaluation.hlsli, MATERIALS_HOST_SURFACE_WRITE; for
 // BasicRenderer, the terrain's: Materials_Cutover.md C5): the record allocation (surfaceRecordAllocation.hlsli), the tree encoder
 // (MaterialsEncodeTree, surfaceRecord.hlsli) with the emission fold (MaterialsTreeFoldEmission, surfaceLighting.hlsli), the
-// guide targets and the identity (MaterialWriteSurfaceTargets, MaterialWriteSurfaceIdentity, materialSurfaceIdentity.hlsli).
+// guide targets (MaterialWriteSurfaceTargets, materialSurfaceGuides.hlsli). The host writes its identity itself
+// (MATERIALS_HOST_SURFACE_IDENTITY, surfaceTargets.hlsli).
 // Compiled programs write through their own writer (materialProgramEvaluation.hlsli).
 //
 // A pixel whose tree is one closure with no glint may write its guide targets directly with header MATERIALS_HEADER_SIMPLE_SLAB
@@ -30,6 +31,6 @@ void MaterialSurfacePoolStore(uint address, uint value)
 
 #include "MaterialsShaders/include/surfaceRecordAllocation.hlsli"
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
-#include "MaterialsShaders/include/materialSurfaceIdentity.hlsli"
+#include "MaterialsShaders/include/materialSurfaceGuides.hlsli"
 
 #endif // MATERIALS_MATERIAL_HOST_SURFACE_WRITE_HLSLI

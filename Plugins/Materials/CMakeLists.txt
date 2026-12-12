@@ -90,7 +90,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialProgram.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialProgramEvaluation.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurface.hlsli"
-    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceIdentity.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceGuides.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWrite.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlib.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlibDispatch.hlsli"

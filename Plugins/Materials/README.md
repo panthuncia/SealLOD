@@ -38,7 +38,7 @@ module library never link it.
 Compiled programs run in program bins ([Materials_Program_Bins.md](../../docs/material/Materials_Program_Bins.md)): the host
 writes each generated program under its `MaterialsPrograms/` prefix, lists a bin per program, and evaluates it with
 `materials::evaluation::ProgramBinDefines` (`shaders/include/materialProgramEvaluation.hlsli`; the pixel's surface identity
-is `materialSurfaceIdentity.hlsli`). Classification also scans the program bins' record words into per-bin record bases.
+is the host's, written by its hook after the surface write: `MATERIALS_HOST_SURFACE_IDENTITY` in `surfaceTargets.hlsli`). Classification also scans the program bins' record words into per-bin record bases.
 
 The program runtime (`include/Materials/ProgramRuntime.h`; plan §11.1, OP6b.2) is what depends only on programs and instances:
 programs by content key with retirement, reference-counted instance rows over `MaterialInstancePool`, per-frame and

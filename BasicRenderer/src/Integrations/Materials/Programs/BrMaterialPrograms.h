@@ -45,7 +45,7 @@
 //   Materials::Programs::Footprints  the footprint feedback words (MaterialsShaders/include/materialFootprint.hlsli): per instance
 //                                   row, the finest log2 footprint of each coordinate base its program reports (stage 3e)
 //   Materials::Evaluation::BinRecordWords  per bin (sized with the registry's slots), in the group
-//   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor): the pool GPU-written, a new version when it
+//   the record pool and its cursor  (Builtin::Surface::RecordPool, RecordCursor): the pool GPU-written, a new version when it
 //                                   grows to the words frames ask for (the cursor read back after the graph), never shrinking; the
 //                                   cursor GPU-modified, starting at zero (the classification resets and advances it)
 //   (Footprints, above, are GPU-modified: a growth is a new version of empty words; each readback's submission resets the

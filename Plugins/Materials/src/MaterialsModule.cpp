@@ -78,11 +78,6 @@ org::modules::BufferIntent ImageIntent(std::span<const T> elements, bool atLeast
 
 std::string ProgramBufferExportName(ProgramBuffer buffer)
 {
-    const auto surfaceExport = [](std::string_view name) {
-        for (const surface::Target& target : surface::Targets())
-            if (target.name == name) return surface::ExportName({}, true, target);
-        return std::string(name);
-    };
     switch (buffer) {
     case ProgramBuffer::Rows: return std::string(programs::res::Rows);
     case ProgramBuffer::Constants: return std::string(programs::res::Constants);
@@ -92,8 +87,8 @@ std::string ProgramBufferExportName(ProgramBuffer buffer)
     case ProgramBuffer::InstanceRecords: return std::string(programs::res::InstanceRecords);
     case ProgramBuffer::BinRecordWords: return std::string(evaluation::res::BinRecordWords);
     case ProgramBuffer::Footprints: return std::string(programs::res::Footprints);
-    case ProgramBuffer::RecordPool: return surfaceExport(surface::RecordPool);
-    case ProgramBuffer::RecordCursor: return surfaceExport(surface::RecordCursor);
+    case ProgramBuffer::RecordPool: return surface::ExportName(surface::plane::RecordPool);
+    case ProgramBuffer::RecordCursor: return surface::ExportName(surface::plane::RecordCursor);
     case ProgramBuffer::Count: break;
     }
     return {};
@@ -347,14 +342,10 @@ void Module::ProvideExports(org::modules::facade::ExportSetup& exports)
         if (surface.planes.empty() || surface.extent != extent) {
             surface.planes.clear();
             surface.extent = extent;
-            surface::CreateTargets(extent.width, extent.height, [&](std::string_view name, std::shared_ptr<org::Resource> resource) {
-                for (const surface::Target& target : surface::Targets()) {
-                    if (target.name == name) {
-                        surface.planes.emplace_back(SurfaceExport(classification, target), std::move(resource));
-                        return;
-                    }
-                }
-            });
+            surface::CreateTargets(extent.width, extent.height, m_options.surfaceRecordStride,
+                [&](const surface::Target& target, std::shared_ptr<org::Resource> resource) {
+                    surface.planes.emplace_back(SurfaceExport(classification, target), std::move(resource));
+                });
         }
         for (const auto& [name, plane] : surface.planes) exports.Provide(name, plane);
     }

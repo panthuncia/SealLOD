@@ -2,8 +2,9 @@
 #define HOST_MATERIALS_SURFACE_HLSLI
 
 // BasicRenderer's part of the module's surface write (MaterialsShaders/include/surfaceTargets.hlsli): the contributor write's
-// targets by the Builtin::Surface names its graph registers the module's targets under (SurfaceContract.h's names, generated
-// BuiltinResources.h), and the primary camera's view direction at a pixel. The module's own writes read the targets by the
+// targets by the Builtin::Surface names its graph registers the module's targets under (BrSurfaceNames.h, generated
+// BuiltinResources.h), the primary camera's view direction at a pixel, and the identity hook (OD22): the SARP canonical surface
+// contract's identity (SARP include/SARP/RenderModule/Surface.h), which BasicRenderer writes beside every surface write. The module's own writes read the targets by the
 // module's export names (Materials::Surface::*), which the graph aliases to these. A program's ray hit variant (PSO_CLOD_RAY_HIT)
 // writes the hit surface, which its pass names under the module's names, and sees along the hit's ray.
 
@@ -29,6 +30,79 @@ MaterialSurfaceWriteTargets MaterialsHostSurfaceWriteTargets()
     targets.records = ResourceDescriptorIndex(Builtin::Surface::Records);
     targets.slabHeader = ResourceDescriptorIndex(Builtin::Surface::SlabHeader);
     return targets;
+}
+
+// The identity hook (MATERIALS_HOST_SURFACE_IDENTITY): a pixel's identity is identity.x, the index of its SARPSurfaceRecordV1
+// (structs.hlsli; 32 bytes, kBrSurfaceRecordStride) in Records, and identity.y, the packed word below. SARP's
+// SARPContributorAbiAudit checks the three values against SARP's Surface.h.
+#define MATERIALS_HOST_SURFACE_IDENTITY 1
+// SARP_SURFACE_FLAG_SLAB: lit as one slab from its stored diffuse and F0 (slabTypes.hlsli). The low 16 flag bits also travel
+// in identity.y[31:16].
+#define SURFACE_FLAG_SLAB (1u << 14u)
+// SARP_SURFACE_PAYLOAD_SLAB_CLOSURE: Payload0/1 hold slab closure 1 (slabStorage.hlsli), as the slab header says.
+#define SURFACE_PAYLOAD_SLAB_CLOSURE 5u
+// SARP_SURFACE_NO_MATERIAL_TABLE: the record's materialTableIndex for a contributor's pixel (materials.surface.write names no
+// material row).
+#define SURFACE_CONTRIBUTOR_NO_MATERIAL_ROW 0xFFFFFFFFu
+
+typedef SARPSurfaceRecordV1 MaterialsHostSurfaceIdentity;
+
+// identity.y: the semantic family, the payload profile and the record's flags (the record's semanticFamilyAndPayload holds the
+// family in its low and the payload profile in its high 16 bits).
+uint BrSurfaceIdentityWord(SARPSurfaceRecordV1 record)
+{
+    return (record.semanticFamilyAndPayload & 0xffu) | (((record.semanticFamilyAndPayload >> 16u) & 0xffu) << 8u)
+        | ((record.flags & 0xffffu) << 16u);
+}
+
+// After a material evaluation writer's surface write: the pixel's identity and its record, in the targets the pass names under
+// the module's export names (the primary surface, or a ray hit pass's). One record for the lanes of a wave whose records are
+// equal, kept at the lowest of their pixel indices: the contract indexes records through identity.x, not by pixel, and a record
+// a pixel was 32 of the 84 bytes material evaluation wrote a pixel. Each pass of the loop takes the first remaining lane's record
+// and retires the lanes that match it; waves hold a few distinct records.
+void MaterialsHostWriteSurfaceIdentity(uint2 pixel, MaterialsHostSurfaceIdentity record)
+{
+    RWTexture2D<uint2> surfaceIdentity = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Identity)];
+    RWStructuredBuffer<SARPSurfaceRecordV1> surfaceRecords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Records)];
+    uint width;
+    uint height;
+    surfaceIdentity.GetDimensions(width, height);
+    const uint recordIndex = pixel.y * width + pixel.x;
+    const uint4 recordLo = uint4(record.sourceObjectId, record.sourceMaterialId);
+    const uint4 recordHi = uint4(record.materialTableIndex, record.semanticFamilyAndPayload, record.flags, record.diagnosticReason);
+    uint sharedRecordIndex = recordIndex;
+    [loop]
+    for (;;)
+    {
+        if (all(WaveReadLaneFirst(recordLo) == recordLo) && all(WaveReadLaneFirst(recordHi) == recordHi))
+        {
+            sharedRecordIndex = WaveActiveMin(recordIndex);
+            break;
+        }
+    }
+    surfaceIdentity[pixel] = uint2(sharedRecordIndex, BrSurfaceIdentityWord(record));
+    if (sharedRecordIndex == recordIndex)
+    {
+        surfaceRecords[recordIndex] = record;
+    }
+}
+
+// After a contributor's surface write (materials.surface.write): its provenance as the pixel's own record (one a pixel), with no
+// material row and, on the slab path, the slab flag.
+void MaterialsHostWriteContributorIdentity(MaterialSurfaceWriteTargets targets, uint2 pixel, uint recordIndex, uint2 objectId,
+    uint2 materialId, uint semanticFamily, uint flags, bool slab)
+{
+    SARPSurfaceRecordV1 record = (SARPSurfaceRecordV1)0;
+    record.sourceObjectId = objectId;
+    record.sourceMaterialId = materialId;
+    record.materialTableIndex = SURFACE_CONTRIBUTOR_NO_MATERIAL_ROW;
+    record.semanticFamilyAndPayload = semanticFamily & 0xffffu; // payload profile 0
+    record.flags = flags | (slab ? SURFACE_FLAG_SLAB : 0u);
+    record.diagnosticReason = 0u;
+    RWTexture2D<uint2> identity = ResourceDescriptorHeap[targets.identity];
+    RWStructuredBuffer<SARPSurfaceRecordV1> records = ResourceDescriptorHeap[targets.records];
+    identity[pixel] = uint2(recordIndex, BrSurfaceIdentityWord(record));
+    records[recordIndex] = record;
 }
 
 // The view direction through the pixel's centre, as the deferred pass reconstructs it (no depth needed: the camera's
