@@ -47,6 +47,7 @@
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "Runtime/Frame/RendererFrameInputs.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
+#include "Runtime/Publication/BrModulePublicationService.h"
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
 #include "Assets/Textures/Streaming/TextureImageTableArtifacts.h"
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
@@ -377,6 +378,9 @@ void Renderer::Update(float elapsedSeconds) {
                 m_context.publishedRendererState = commit.state;
                 m_context.publishedManifestLease = commit.lease;
                 }
+                // Opt-in (BR_MODULE_PUBLICATION_VALIDATE): the frame's module groups each hold one post's versions.
+                if (m_modulePublications && m_modulePublications->Validating() && commit.lease)
+                    m_modulePublications->ValidateFrame(*commit.lease);
                 if (commit.committed && commit.state) {
                     // Versioned table families need the same publication
                     // acknowledgement as object/material tables. Without it,
@@ -394,6 +398,7 @@ void Renderer::Update(float elapsedSeconds) {
                         commit.state->lights.payload.Get<br::render::PublishedLightTableState>());
                     const auto poseState = commit.state->poses.payload.Get<br::render::PublishedPoseState>();
                     acknowledgeTables(m_poseTableFamilies, poseState);
+                    if (m_modulePublications) m_modulePublications->Acknowledge(*commit.state);
                     if (poseState && m_pSkeletonManager) {
                         for (const auto& version : poseState->tableVersions)
                             m_pSkeletonManager->AcknowledgeInverseBindGraphState(version);
@@ -955,14 +960,17 @@ void Renderer::Update(float elapsedSeconds) {
         }
     });
 
+    // The modules' publications once anything was posted: no frame binds a module's fallback in place of posted contents.
+    const bool modulesReady = !m_modulePublications || m_modulePublications->Ready(updateData.publishedRendererState.get());
     const bool publicationsReady = publishedMaterialState
-        && updateData.lightTables && updateData.poses;
+        && updateData.lightTables && updateData.poses && modulesReady;
     if (!publicationsReady) {
         static auto lastBackpressureLog = std::chrono::steady_clock::time_point{};
         if (const auto now = std::chrono::steady_clock::now(); now - lastBackpressureLog > std::chrono::seconds(2)) {
             lastBackpressureLog = now;
-            spdlog::info("Renderer: frame waits for publications: material={} lights={} poses={}",
-                static_cast<bool>(publishedMaterialState), static_cast<bool>(updateData.lightTables), static_cast<bool>(updateData.poses));
+            spdlog::info("Renderer: frame waits for publications: material={} lights={} poses={} modules={}",
+                static_cast<bool>(publishedMaterialState), static_cast<bool>(updateData.lightTables), static_cast<bool>(updateData.poses),
+                modulesReady);
             // A root that never publishes stops every frame (the start stalls, M5 step 8, M7 step 8, M8 step 3): after 5 s,
             // say where each missing root waits.
             static auto publicationWaitSince = std::chrono::steady_clock::time_point{};

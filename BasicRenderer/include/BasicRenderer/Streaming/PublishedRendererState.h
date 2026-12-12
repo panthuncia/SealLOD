@@ -156,6 +156,7 @@ struct PublishedRendererState {
     PublishedStateFragment views;
     PublishedStateFragment poses;
     PublishedStateFragment lights;
+    PublishedStateFragment modules;  // the modules' publications (PublishedFragmentKind::Modules)
     std::shared_ptr<const PublishedResourceCatalog> resourceCatalog;
     std::shared_ptr<const PublicationBundle> publicationBundle;
     std::shared_ptr<const org::PublicationBindingBundle> bindingBundle;

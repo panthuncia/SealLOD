@@ -34,6 +34,7 @@
 #include <BasicRenderer/Diagnostics/ControlCommandRegistry.h>
 #include <BasicRenderer/Diagnostics/SettingsCommands.h>
 #include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
+#include <BasicRenderer/Diagnostics/ModulePublicationStats.h>
 #include <ExampleMaterialKinds/ExternalDiffuse.h>
 #include <Hair/HairCommands.h>
 #include <Hair/HairExtension.h>
@@ -3008,6 +3009,17 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                     { "deep_visibility", stats.oldPathPeak.deepVisibility }, { "ray_hits", stats.oldPathPeak.rayHits },
                     { "ray_hits_terrain", stats.oldPathPeak.rayHitsTerrain }, { "path_hits", stats.oldPathPeak.pathHits },
                     { "path_hits_terrain", stats.oldPathPeak.pathHitsTerrain } } } };
+        });
+        // The modules' publication service: posts, roots and, with BR_MODULE_PUBLICATION_VALIDATE=1, what the frames bound.
+        m_commands.Register("module.publications", [](const br::diagnostics::ControlRequest&) {
+            const auto current = br::diagnostics::CurrentModulePublicationStats();
+            if (!current) throw std::runtime_error("module.publications: no publication service");
+            const auto& stats = *current;
+            return nlohmann::json{ { "families", stats.families }, { "groups", stats.groups }, { "posts", stats.posts },
+                { "roots", stats.roots }, { "versions", stats.versions }, { "acknowledged", stats.acknowledged },
+                { "validating", stats.validating }, { "frames_validated", stats.framesValidated },
+                { "groups_validated", stats.groupsValidated }, { "posts_bound", stats.postsBound }, { "growths", stats.growths },
+                { "mixed", stats.mixed }, { "resolver_mismatches", stats.resolverMismatches }, { "unchecked", stats.unchecked } };
         });
         m_commands.Register("surface.pick", [&renderer](const br::diagnostics::ControlRequest& request) {
             const uint32_t x = request.args.at("x").get<uint32_t>();

@@ -334,6 +334,7 @@ PublishedStateFragment& PublishedRendererState::Fragment(PublishedFragmentKind k
     case PublishedFragmentKind::Views: return views;
     case PublishedFragmentKind::Poses: return poses;
     case PublishedFragmentKind::Lights: return lights;
+    case PublishedFragmentKind::Modules: return modules;
     case PublishedFragmentKind::Count: break;
     }
     throw std::out_of_range("published renderer fragment kind");

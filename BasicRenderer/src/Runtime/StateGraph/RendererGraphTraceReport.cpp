@@ -38,7 +38,7 @@ std::string_view KindName(ArtifactKind kind) {
         "Plugin1", "Plugin2", "Plugin3", "GeometryResidency", "ViewFamily",
         "PoseState", "LightTable", "GeometryCoverageGate", "TextureDisplayGate",
         "CLodResidencyStorage", "CLodResidencyCapacityGate", "TextureProcessed",
-        "TextureCacheWrite", "TextureResidency" };
+        "TextureCacheWrite", "TextureResidency", "ModulePublication" };
     const auto index = static_cast<std::size_t>(kind);
     return index < std::size(names) ? names[index] : "Unknown";
 }

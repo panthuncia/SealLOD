@@ -8,7 +8,9 @@ namespace br::render {
 // Plugin: an application plugin's own published state (SARP: grass's scene and scratch). The renderer gives it no meaning.
 enum class PublishedFragmentKind : std::uint8_t {
     Materials, TextureImages, Terrain, Geometry, GeometryResidency, DrawRecords, ActiveDrawLists, IndirectWorkloads,
-    Plugin, Views, Poses, Lights, Count
+    Plugin, Views, Poses, Lights,
+    Modules, // the modules' publications (BrModulePublicationService)
+    Count
 };
 
 inline constexpr std::size_t kPublishedFragmentCount =

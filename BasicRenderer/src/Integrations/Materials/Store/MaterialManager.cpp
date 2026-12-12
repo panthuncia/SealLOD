@@ -14,6 +14,7 @@
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include "Runtime/Publication/BrModulePublicationService.h"
 #include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
@@ -371,8 +372,9 @@ MaterialManager::MaterialManager() {
 		m_resources[org::ResourceIdentifier{ br::render::BrRayHitResourceName(materials::evaluation::res::Commands) }] = m_hitBins.commands;
 	}
 	// The program bins' tables, the per-bin record words and bases, and the record pool with its cursor.
-	m_programTable = std::make_unique<br::render::BrMaterialProgramTable>();
-	m_programTable->AddResources(m_resources);
+	// Its published storage goes through the renderer's module publication service (made before this manager).
+	m_programTable = std::make_unique<br::render::BrMaterialProgramTable>(br::render::GetModulePublicationService());
+	m_programTable->AddResources(m_resources, m_resolvers);
 	m_programTable->SetPixelCountBuffer(m_materialPixelCountBuffer);
 	// Texture streaming is the programs' footprint feedback's client (Materials_Cutover.md stage 3e).
 	m_programTable->SetFootprintSink([streaming = m_textureStreamingManager.get()](std::span<const std::pair<uint32_t, float>> footprints) {

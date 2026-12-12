@@ -32,7 +32,9 @@ public sealed class ProgramLifetime : Scenario
             throw new InvalidOperationException($"the spheres bound {first.Programs - empty.Programs} new programs, expected at least 2");
 
         ctx.Commands.Invoke("material.unbind", new { name = "*" });
-        var unbound = await WaitFor(ctx, "spheres unbound", s => s.LiveRows == empty.LiveRows && s.Pending == 0);
+        // A freed row is reused only after the program table's instance grace (kInstanceGraceCommits commits): wait for it too.
+        var unbound = await WaitFor(ctx, "spheres unbound", s => s.LiveRows == empty.LiveRows && s.Pending == 0
+            && s.FreeInstanceRows >= first.InstanceRows - empty.InstanceRows);
         if (unbound.FreeInstanceRows < first.InstanceRows - empty.InstanceRows)
             throw new InvalidOperationException($"unbinding freed {unbound.FreeInstanceRows} instance rows, expected at least {first.InstanceRows - empty.InstanceRows}");
 

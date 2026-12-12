@@ -642,6 +642,11 @@
     "owner": "API/Diagnostics",
     "dependencies": []
   },
+  "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/ModulePublicationStats.h": {
+    "category": "supported-public",
+    "owner": "API/Diagnostics",
+    "dependencies": []
+  },
   "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/NvPerfIntegration.h": {
     "category": "supported-public",
     "owner": "API/Diagnostics",
@@ -2853,6 +2858,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/ControlCommandRegistry.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/ExternalUi.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/MaterialProgramStats.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/ModulePublicationStats.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/NvPerfIntegration.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/OutputTypes.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/PipelineControl.h",
@@ -3874,6 +3880,7 @@
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionGraph.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Programs/BrMaterialPrograms.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/ShaderCompilation/RendererShaderStore.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.h",
       "BasicRenderer/OpenRenderGraph/include/Render/MemoryIntrospectionAPI.h"
     ]
   },
@@ -3887,7 +3894,8 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h",
       "BasicRenderer/OpenRenderGraph/include/Interfaces/IResourceProvider.h",
-      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h"
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/PublicationService.h"
     ]
   },
   "BasicRenderer/BasicRenderer/src/Integrations/Materials/Slab/SlabLookupResources.cpp": {
@@ -3937,6 +3945,7 @@
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialOwnershipGuards.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialStateArtifacts.h",
       "BasicRenderer/BasicRenderer/src/Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Resources/ResourceManager.h",
       "BasicRenderer/BasicTelemetry/include/BasicTelemetry/Tracy.h",
       "BasicRenderer/OpenRenderGraph/include/Render/MemoryIntrospectionAPI.h",
@@ -4419,6 +4428,7 @@
       "BasicRenderer/BasicRenderer/src/Runtime/Device/DeviceManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Device/RenderDeviceAccess.h",
       "BasicRenderer/BasicRenderer/src/Runtime/IO/DirectStorageManager.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
       "BasicRenderer/BasicTelemetry/include/BasicTelemetry/Telemetry.h",
       "BasicRenderer/OpenRenderGraph/include/Render/ShaderAPI.h",
@@ -4430,6 +4440,7 @@
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/FileReadService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModuleRootAbi.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/PublicationService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ReadbackService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/SettingsService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ShaderInterfaceService.h",
@@ -4620,6 +4631,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodHost.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/PSOFlags.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/RasterBucketFlags.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/ShaderVariantRequestService.h",
@@ -5091,6 +5103,7 @@
     "owner": "Runtime/GraphIntegration",
     "dependencies": [
       "BasicRenderer/BasicRenderer/src/Runtime/GraphIntegration/FrameBuild.h",
+      "BasicRenderer/OpenRenderGraph/include/Interfaces/IResourceProvider.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/ModuleBindings.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/RenderGraph.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/RenderGraphExtension.h"
@@ -5254,6 +5267,30 @@
     "owner": "Runtime/IO",
     "dependencies": [
       "BasicRenderer/OpenRenderGraph/include/Resources/PixelBuffer.h"
+    ]
+  },
+  "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.cpp": {
+    "category": "private",
+    "owner": "Runtime/Publication",
+    "dependencies": [
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/ModulePublicationStats.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/RendererStateRequestService.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/StateGraph/AsyncStateGraph.h",
+      "BasicRenderer/BasicRenderer/src/Utilities/Utilities.h",
+      "BasicRenderer/OpenRenderGraph/include/Resources/Buffers/Buffer.h",
+      "BasicRenderer/OpenRenderGraph/include/Resources/Resource.h"
+    ]
+  },
+  "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.h": {
+    "category": "private",
+    "owner": "Runtime/Publication",
+    "dependencies": [
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/ArtifactTypes.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/PublishedRendererState.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/VersionedGpuBuffer.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/PublicationService.h"
     ]
   },
   "BasicRenderer/BasicRenderer/src/Runtime/Publication/PersistentRendererPublication.cpp": {
@@ -5428,6 +5465,7 @@
       "BasicRenderer/BasicRenderer/src/Runtime/IO/DirectStorageManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/IO/ReadbackCaptureService.h",
       "BasicRenderer/BasicRenderer/src/Runtime/IO/ReadbackManager.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Publication/PersistentRendererPublication.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Resources/ResourceManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Scheduling/TbbTaskService.h",
@@ -5630,6 +5668,7 @@
       "BasicRenderer/BasicRenderer/src/Runtime/IO/DirectStorageManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/IO/ReadbackCaptureService.h",
       "BasicRenderer/BasicRenderer/src/Runtime/IO/ReadbackManager.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Publication/PersistentRendererPublication.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Publication/StaticStateArtifacts.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Renderer/FrameBuildWorker.h",
@@ -6985,6 +7024,19 @@
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h"
     ]
   },
+  "BasicRenderer/BasicRenderer/tests/ModulePublicationTests.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/PublishedRendererState.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/RendererStateRequestService.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/TaskScheduler.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Streaming/VersionedGpuBuffer.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/Publication/BrModulePublicationService.h",
+      "BasicRenderer/BasicRenderer/src/Runtime/StateGraph/AsyncStateGraph.h",
+      "BasicRenderer/OpenRenderGraph/include/Render/Runtime/IUploadService.h"
+    ]
+  },
   "BasicRenderer/BasicRenderer/tests/PipelineRecipeTests.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -7474,6 +7526,13 @@
     "owner": "consumer-or-dependency",
     "dependencies": [
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/MaterialTextureStreamingStats.h"
+    ]
+  },
+  "BasicRenderer/BasicRenderer/tests/PublicHeaders/Diagnostics_ModulePublicationStats.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/ModulePublicationStats.h"
     ]
   },
   "BasicRenderer/BasicRenderer/tests/PublicHeaders/Diagnostics_NvPerfIntegration.cpp": {
@@ -16934,6 +16993,11 @@
       "BasicRenderer/OpenRenderGraph/include/Render/DeviceRegistry.h"
     ]
   },
+  "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/KeptStateStore.h": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": []
+  },
   "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/ModuleBindings.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -16982,6 +17046,7 @@
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/Aliasing/RenderGraphAliasingSubsystem.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/FrameAliasArena.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/FramePlacement.h",
+      "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/KeptStateStore.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/ModuleBindings.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/RenderGraphExtension.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/ScheduleTrace.h",
@@ -19490,6 +19555,7 @@
     "dependencies": [
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/CommandService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DebugPanelService.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DefaultPublicationService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DeviceInfoService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModuleHost.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/SettingsService.h",
@@ -19502,6 +19568,14 @@
     "owner": "consumer-or-dependency",
     "dependencies": [
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h"
+    ]
+  },
+  "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DefaultPublicationService.h": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/GraphHostBackings.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/PublicationService.h"
     ]
   },
   "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DeviceInfoService.h": {
@@ -19553,6 +19627,13 @@
     "owner": "consumer-or-dependency",
     "dependencies": [
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h"
+    ]
+  },
+  "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/PublicationService.h": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/GrowthPolicy.h"
     ]
   },
   "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ReadbackService.h": {
@@ -20102,6 +20183,22 @@
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/ShaderSlots/ShaderSlots.h"
     ]
   },
+  "BasicRenderer/ORGModuleServices/src/Modules/DefaultPublicationService.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/OpenRenderGraph/include/Render/Runtime/IUploadService.h",
+      "BasicRenderer/OpenRenderGraph/include/Resources/Buffers/VersionedBuffer.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Async/Executor.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Async/StateGraph.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Async/VersionedBufferFamily.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Async/VersionedBufferProducer.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/BackingPool.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DefaultModuleHost.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DefaultPublicationService.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/VersionedBufferBuild.h"
+    ]
+  },
   "BasicRenderer/ORGModuleServices/src/Modules/DeviceInfo.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -20561,6 +20658,22 @@
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ShaderInterfaceService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/TelemetryService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/UpscalerHintsService.h"
+    ]
+  },
+  "BasicRenderer/ORGModuleServices/tests/Modules/PublicationServiceTests.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/OpenRenderGraph/include/Interfaces/IResourceProvider.h",
+      "BasicRenderer/OpenRenderGraph/include/OpenRenderGraph/GraphHost.h",
+      "BasicRenderer/OpenRenderGraph/include/OpenRenderGraph/Runtime.h",
+      "BasicRenderer/OpenRenderGraph/include/Render/PassBuilders.h",
+      "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/ModuleBindings.h",
+      "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/RenderGraph.h",
+      "BasicRenderer/OpenRenderGraph/include/RenderPasses/Base/TypedRenderGraphPass.h",
+      "BasicRenderer/OpenRenderGraph/include/Resources/Buffers/Buffer.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DefaultModuleHost.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DefaultPublicationService.h"
     ]
   },
   "BasicRenderer/ORGModuleServices/tests/Passes/IndirectRunsTests.cpp": {
@@ -23507,6 +23620,11 @@
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
+  "BasicRenderer/Plugins/Materials/include/Materials/ProgramRuntime.h": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": []
+  },
   "BasicRenderer/Plugins/Materials/include/Materials/RootConstants/materialClassifyRootConstants.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -23996,6 +24114,11 @@
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
+  "BasicRenderer/Plugins/Materials/src/ProgramRuntime.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": []
+  },
   "BasicRenderer/Plugins/Materials/src/SurfaceContract.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -24017,6 +24140,11 @@
     "dependencies": []
   },
   "BasicRenderer/Plugins/Materials/tests/MaterialsMtlxLoadTests.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": []
+  },
+  "BasicRenderer/Plugins/Materials/tests/ProgramRuntimeTests.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
     "dependencies": []
@@ -24285,6 +24413,7 @@
     "owner": "consumer-or-dependency",
     "dependencies": [
       "BasicRenderer/OpenRenderGraph/include/Interfaces/IResourceProvider.h",
+      "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/ModuleBindings.h",
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/RenderGraphExtension.h"
     ]
   },

@@ -36,6 +36,7 @@
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Render/MemoryIntrospectionAPI.h"
+#include "Runtime/Publication/BrModulePublicationService.h"
 
 namespace br::render {
 
@@ -51,7 +52,8 @@ namespace br::render {
 			static ProgramDefinesRegistry registry;
 			return registry;
 		}
-		std::atomic<uint32_t> g_bindingRows{ 0 };
+		// The binding table's family (BrMaterialProgramBindingRows): 0 before a table registered it.
+		std::atomic<uint32_t> g_bindingsFamily{ 0 };
 		std::atomic<uint32_t> g_forwardShadingFlags{ 0 };
 		std::atomic<bool> g_fourClosures{ false };
 		// The programs published for the path tracer (stage 9).
@@ -254,6 +256,30 @@ namespace br::render {
 		constexpr uint32_t kProceduralTexture = 0x80000000u;
 		// Footprint words per instance row (materialFootprint.hlsli MATERIALS_FOOTPRINT_BASES).
 		constexpr uint32_t kFootprintBases = slab::mg::kFeedbackMaxBases;
+
+		// An image's bytes, for a publication intent.
+		template <class T>
+		org::modules::BufferIntent ImageIntent(const std::vector<T>& elements) {
+			org::modules::BufferIntent intent;
+			intent.elementCount = elements.size();
+			intent.image.resize(elements.size() * sizeof(T));
+			if (!elements.empty()) std::memcpy(intent.image.data(), elements.data(), intent.image.size());
+			return intent;
+		}
+
+		// BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY: every published family starts at this capacity instead of its own, so content grows
+		// it (a test of growth under load). 0: unset.
+		uint64_t ForcedMinimumCapacity() {
+			static const uint64_t value = [] {
+				char* text = nullptr;
+				size_t length = 0;
+				uint64_t parsed = 0;
+				if (_dupenv_s(&text, &length, "BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY") == 0 && text) parsed = std::strtoull(text, nullptr, 10);
+				std::free(text);
+				return parsed;
+			}();
+			return value;
+		}
 
 		template <class T>
 		std::shared_ptr<DynamicStructuredBuffer<T>> MakeTable(uint32_t capacity, const char* name, bool uav = false) {
@@ -681,7 +707,10 @@ namespace br::render {
 		return instance;
 	}
 
-	uint32_t BrMaterialProgramBindingRows() { return g_bindingRows.load(std::memory_order_acquire); }
+	uint32_t BrMaterialProgramBindingRows(const PublishedRendererState* state) {
+		const uint32_t family = g_bindingsFamily.load(std::memory_order_acquire);
+		return family == 0u ? 0u : static_cast<uint32_t>(BrModulePublicationService::ElementCount(state, family));
+	}
 	void NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t> materialRows) {
 		auto& voxels = VoxelRows();
 		std::scoped_lock lock(voxels.mutex);
@@ -696,33 +725,49 @@ namespace br::render {
 		return g_pathTracePrograms;
 	}
 
-	BrMaterialProgramTable::BrMaterialProgramTable()
-		: m_runtime(::materials::ProgramRuntime::Config{ RetireIdleCommits(), 0u }), m_demand(std::make_shared<std::atomic<uint64_t>>(0u)), m_readbackInFlight(std::make_shared<std::atomic<bool>>(false)) {
-		m_bindings = MakeTable<BindingEntry>(1024u, "Materials::Programs::Bindings");
-		m_rows = MakeTable<::materials::MaterialInstanceRow>(64u, "Materials::Programs::Rows");
-		m_constants = MakeTable<Row16>(1024u, "Materials::Programs::Constants");
-		m_spans = MakeTable<::materials::MaterialBindingSpanEntry>(256u, "Materials::Programs::Spans");
-		m_dynamicOffsets = MakeTable<uint32_t>(64u, program_res::DynamicOffsets);
-		m_dynamic = MakeTable<Row16>(16u, program_res::Dynamic);
-		m_instanceRecords = MakeTable<Row16>(16u, program_res::InstanceRecords);
+	BrMaterialProgramTable::BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication)
+		: m_runtime(::materials::ProgramRuntime::Config{ RetireIdleCommits(), kInstanceGraceCommits }), m_publication(std::move(publication)), m_demand(std::make_shared<std::atomic<uint64_t>>(0u)), m_readbackInFlight(std::make_shared<std::atomic<bool>>(false)) {
+		if (!m_publication) throw std::runtime_error("the material program table needs the renderer's module publication service");
+		// The published group (BrMaterialPrograms.h), at the capacities the tables started with before.
+		{
+			struct FamilySpec { StorageFamily family; const char* name; uint32_t stride; uint64_t capacity; };
+			const FamilySpec specs[] = {
+				{ kBindings, program_res::Bindings, sizeof(BindingEntry), 1024u },
+				{ kRows, program_res::Rows, sizeof(::materials::MaterialInstanceRow), 64u },
+				{ kConstants, program_res::Constants, sizeof(Row16), 1024u },
+				{ kSpans, program_res::Spans, sizeof(::materials::MaterialBindingSpanEntry), 256u },
+				{ kDynamicOffsets, program_res::DynamicOffsets, sizeof(uint32_t), 64u },
+				{ kDynamic, program_res::Dynamic, sizeof(Row16), 16u },
+				{ kInstanceRecords, program_res::InstanceRecords, sizeof(Row16), 16u },
+				{ kDisplacement, program_res::Displacement, sizeof(DisplacementEntry), 1024u },
+				{ kForwardBuckets, program_res::ForwardBuckets, sizeof(ForwardBucketEntry), 1024u },
+				{ kRayHitBins, program_res::RayHitBins, sizeof(uint32_t), 1024u },
+				{ kProxyRows, program_res::ProxyRows, sizeof(uint32_t), 1024u },
+			};
+			m_storageGroup = m_publication->CreateGroup("Materials::Programs");
+			const uint64_t forced = ForcedMinimumCapacity();
+			for (const FamilySpec& spec : specs) {
+				org::modules::BufferFamilyDesc desc;
+				desc.name = spec.name;
+				desc.elementStride = spec.stride;
+				desc.growth = org::services::GrowthPolicy::Doubling(forced != 0u ? forced : spec.capacity);
+				m_storageFamilies[spec.family] = m_publication->RegisterFamily(std::move(desc), m_storageGroup);
+				m_storageResolvers[spec.family] = m_publication->Resolver(m_storageFamilies[spec.family]);
+			}
+			g_bindingsFamily.store(m_storageFamilies[kBindings], std::memory_order_release);
+			if (forced != 0u) spdlog::info("Material programs: published tables start at {} elements (BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY)", forced);
+		}
 		m_binRecordWordsBuffer = MakeTable<uint32_t>(256u, "Materials::Evaluation::BinRecordWords");
 		m_recordBases = MakeTable<uint32_t>(256u, "Materials::Evaluation::RecordBases", true);
 		m_recordPool = MakeTable<uint32_t>(::materials::surface::kRecordPoolInitialWords, "Materials Surface Record Pool", true);
 		m_recordCursor = MakeTable<uint32_t>(::materials::surface::kRecordCursorWords, "Materials Surface Record Cursor", true);
 		// Every table starts zeroed: no binding, no bin with records.
-		m_bindings->ReplaceData(std::vector<BindingEntry>(1024u));
 		m_binRecordWords.assign(256u, 0u);
 		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
-		m_rows->ReplaceData(std::vector<::materials::MaterialInstanceRow>(1u));
 		// The cursor too. The demand readback runs after whichever graph runs next, which in the first frames can be one
 		// without the classification (ClearMaterialCountersCS), so an unwritten cursor was read back as demand: once, 0xE0000000
 		// words, a 16 GB pool and a failed submission (Materials_Cutover.md stage 2c).
 		m_recordCursor->ReplaceData(std::vector<uint32_t>(::materials::surface::kRecordCursorWords, 0u));
-		m_constants->ReplaceData(std::vector<Row16>(1u));
-		m_spans->ReplaceData(std::vector<::materials::MaterialBindingSpanEntry>(1u));
-		m_dynamicOffsets->ReplaceData(std::vector<uint32_t>(64u, UINT32_MAX));
-		m_dynamic->ReplaceData(std::vector<Row16>(1u));
-		m_instanceRecords->ReplaceData(std::vector<Row16>(1u)); // the header alone: capacity 0
 		// No footprint reported (materialFootprint.hlsli's empty word).
 		m_footprintWords = 64u * kFootprintBases;
 		m_footprints = MakeTable<uint32_t>(m_footprintWords, program_res::Footprints, true);
@@ -732,38 +777,31 @@ namespace br::render {
 		m_oldPathCounters = MakeTable<uint32_t>(kOldPathCounterWords, program_res::OldPathCounters, true);
 		m_oldPathCounters->ReplaceData(std::vector<uint32_t>(kOldPathCounterWords, 0u));
 		m_oldPathReadback = std::make_shared<WordsReadback>();
-		// No row displaces through a program yet.
-		m_displacement = MakeTable<DisplacementEntry>(1024u, program_res::Displacement);
-		m_displacement->ReplaceData(std::vector<DisplacementEntry>(1024u));
-		// No row draws in a forward bucket yet; no bucket is known.
-		m_forwardBuckets = MakeTable<ForwardBucketEntry>(1024u, program_res::ForwardBuckets);
-		m_forwardBuckets->ReplaceData(std::vector<ForwardBucketEntry>(1024u));
+		// No bucket is known yet.
 		m_bucketFlags = MakeTable<uint32_t>(64u, program_res::BucketFlags);
 		m_bucketFlags->ReplaceData(std::vector<uint32_t>(64u, 0u));
-		// No row's ray hits evaluate through a program yet.
-		m_rayHitBins = MakeTable<uint32_t>(1024u, program_res::RayHitBins);
-		m_rayHitBins->ReplaceData(std::vector<uint32_t>(1024u, UINT32_MAX));
-		// No row has a proxy instance yet.
-		m_proxyRows = MakeTable<uint32_t>(1024u, program_res::ProxyRows);
-		m_proxyRows->ReplaceData(std::vector<uint32_t>(1024u, 0u));
+		// The group's first images: no row bound, displacing, in a forward bucket, listing ray hits or with a proxy instance; no
+		// instance. Frames wait for their publication (BrModulePublicationService::Ready).
+		m_dirty = true;
+		Upload();
 	}
 
 	BrMaterialProgramTable::~BrMaterialProgramTable() = default;
 
-	void BrMaterialProgramTable::AddResources(ResourceMap& resources) const {
-		resources[program_res::Bindings] = m_bindings;
-		resources[program_res::Rows] = m_rows;
-		resources[program_res::Constants] = m_constants;
-		resources[program_res::Spans] = m_spans;
-		resources[program_res::DynamicOffsets] = m_dynamicOffsets;
-		resources[program_res::Dynamic] = m_dynamic;
-		resources[program_res::InstanceRecords] = m_instanceRecords;
+	void BrMaterialProgramTable::AddResources(ResourceMap& resources, ResolverMap& resolvers) const {
+		resolvers[program_res::Bindings] = m_storageResolvers[kBindings];
+		resolvers[program_res::Rows] = m_storageResolvers[kRows];
+		resolvers[program_res::Constants] = m_storageResolvers[kConstants];
+		resolvers[program_res::Spans] = m_storageResolvers[kSpans];
+		resolvers[program_res::DynamicOffsets] = m_storageResolvers[kDynamicOffsets];
+		resolvers[program_res::Dynamic] = m_storageResolvers[kDynamic];
+		resolvers[program_res::InstanceRecords] = m_storageResolvers[kInstanceRecords];
+		resolvers[program_res::Displacement] = m_storageResolvers[kDisplacement];
+		resolvers[program_res::ForwardBuckets] = m_storageResolvers[kForwardBuckets];
+		resolvers[program_res::RayHitBins] = m_storageResolvers[kRayHitBins];
+		resolvers[program_res::ProxyRows] = m_storageResolvers[kProxyRows];
 		resources[program_res::Footprints] = m_footprints;
-		resources[program_res::Displacement] = m_displacement;
-		resources[program_res::ForwardBuckets] = m_forwardBuckets;
 		resources[program_res::BucketFlags] = m_bucketFlags;
-		resources[program_res::RayHitBins] = m_rayHitBins;
-		resources[program_res::ProxyRows] = m_proxyRows;
 		resources[program_res::OldPathCounters] = m_oldPathCounters;
 		resources[::materials::evaluation::res::BinRecordWords] = m_binRecordWordsBuffer;
 		resources[::materials::evaluation::res::RecordBases] = m_recordBases;
@@ -1894,13 +1932,14 @@ namespace br::render {
 	void BrMaterialProgramTable::Upload() {
 		if (!m_dirty) return;
 		m_dirty = false;
-		// Rows the classification may read: the binding table's, written whole.
+		// Every image of the group is built and posted (BrMaterialPrograms.h): the service keeps the versions whose bytes did not
+		// change.
 		const uint32_t rows = static_cast<uint32_t>(m_bindingWords.size() / 2u);
-		if (!m_bindingWords.empty()) {
-			std::vector<BindingEntry> entries(std::max<size_t>(rows, 1024u));
-			std::vector<DisplacementEntry> displacement(entries.size());
-			std::vector<ForwardBucketEntry> forwardBuckets(entries.size());
-			std::vector<uint32_t> rayHitBins(entries.size(), UINT32_MAX);
+		std::vector<BindingEntry> entries(std::max<size_t>(rows, 1024u));
+		std::vector<DisplacementEntry> displacement(entries.size());
+		std::vector<ForwardBucketEntry> forwardBuckets(entries.size());
+		std::vector<uint32_t> rayHitBins(entries.size(), UINT32_MAX);
+		{
 			uint32_t forwardLive = 0;
 			uint32_t rayHitLive = 0;
 			// The cases of the dispatch the displacing passes run (stage 4c2).
@@ -1995,35 +2034,46 @@ namespace br::render {
 			}
 			m_displacementLiveRows = displacementLive;
 			m_forwardLiveRows = forwardLive;
-			m_bindings->ReplaceData(std::move(entries));
-			m_displacement->ReplaceData(std::move(displacement));
-			m_forwardBuckets->ReplaceData(std::move(forwardBuckets));
-			m_rayHitBins->ReplaceData(std::move(rayHitBins));
 			m_rayHitLiveRows = rayHitLive;
 		}
-		{
-			uint32_t proxyRows = 1024u;
-			for (const auto& [row, proxyRow] : m_rowProxies) proxyRows = (std::max)(proxyRows, row + 1u);
-			std::vector<uint32_t> proxies(proxyRows, 0u);
-			for (const auto& [row, proxyRow] : m_rowProxies) proxies[row] = proxyRow + 1u;
-			m_proxyRows->ReplaceData(std::move(proxies));
-		}
+		uint32_t proxyRows = 1024u;
+		for (const auto& [row, proxyRow] : m_rowProxies) proxyRows = (std::max)(proxyRows, row + 1u);
+		std::vector<uint32_t> proxies(proxyRows, 0u);
+		for (const auto& [row, proxyRow] : m_rowProxies) proxies[row] = proxyRow + 1u;
 		m_binRecordWordsBuffer->ReplaceData(m_binRecordWords);
-		if (!m_runtime.Instances().Rows().empty()) m_rows->ReplaceData(m_runtime.Instances().Rows());
-		if (!m_runtime.Instances().Constants().empty()) {
-			std::vector<Row16> constants(m_runtime.Instances().Constants().size() / 16u);
-			std::memcpy(constants.data(), m_runtime.Instances().Constants().data(), constants.size() * sizeof(Row16));
-			m_constants->ReplaceData(std::move(constants));
-		}
-		if (!m_runtime.Instances().Spans().empty()) m_spans->ReplaceData(m_runtime.Instances().Spans());
 		// The footprint words cover every instance row (reports of the old size are dropped with the resize).
 		if (const uint32_t words = static_cast<uint32_t>(m_runtime.Instances().Rows().size()) * kFootprintBases; words > m_footprintWords) {
 			m_footprintWords = std::max(words, m_footprintWords * 2u);
 			m_footprints->Resize(m_footprintWords);
 			m_footprints->ReplaceData(std::vector<uint32_t>(m_footprintWords, slab::mg::kFootprintNone));
 		}
-		UploadDynamicRecords();
-		g_bindingRows.store(rows, std::memory_order_release);
+		// The runtime's storage; a table without entries keeps one zeroed element (the instance records' header alone: capacity 0).
+		GiveDynamicValues();
+		::materials::ProgramStorage storage;
+		m_runtime.BuildStorage(storage);
+		const auto rows16 = [](const std::vector<::materials::ProgramStorage::Row16>& from) {
+			std::vector<Row16> to((std::max<size_t>)(from.size(), 1u));
+			if (!from.empty()) std::memcpy(to.data(), from.data(), from.size() * sizeof(Row16));
+			return to;
+		};
+		if (storage.rows.empty()) storage.rows.resize(1u);
+		if (storage.spans.empty()) storage.spans.resize(1u);
+		std::vector<std::pair<org::modules::IModulePublicationService::FamilyId, org::modules::BufferIntent>> intents;
+		intents.reserve(kStorageFamilyCount);
+		const auto add = [&](StorageFamily family, org::modules::BufferIntent intent) { intents.emplace_back(m_storageFamilies[family], std::move(intent)); };
+		add(kBindings, ImageIntent(entries));
+		add(kRows, ImageIntent(storage.rows));
+		add(kConstants, ImageIntent(rows16(storage.constants)));
+		add(kSpans, ImageIntent(storage.spans));
+		add(kDynamicOffsets, ImageIntent(storage.dynamicOffsets));
+		add(kDynamic, ImageIntent(rows16(storage.dynamic)));
+		add(kInstanceRecords, ImageIntent(rows16(storage.instanceRecords)));
+		add(kDisplacement, ImageIntent(displacement));
+		add(kForwardBuckets, ImageIntent(forwardBuckets));
+		add(kRayHitBins, ImageIntent(rayHitBins));
+		add(kProxyRows, ImageIntent(proxies));
+		m_publication->PostGroup(m_storageGroup, std::move(intents));
+		++m_storagePosts;
 	}
 
 	void BrMaterialProgramTable::SetDynamicValue(uint32_t materialRow, const std::string& slot, std::optional<std::array<float, 4>> value) {
@@ -2041,7 +2091,7 @@ namespace br::render {
 		m_dirty = true;
 	}
 
-	void BrMaterialProgramTable::UploadDynamicRecords() {
+	void BrMaterialProgramTable::GiveDynamicValues() {
 		// The runtime packs the records; the table gives each instance row the dynamic values of the material row that binds it
 		// (live, target or pending; the first such row when several share an instance).
 		std::vector<std::pair<uint32_t, ::materials::ProgramRuntime::Values>> values;
@@ -2059,16 +2109,6 @@ namespace br::render {
 			}
 		}
 		m_runtime.SetDynamicValues(std::move(values));
-		::materials::ProgramStorage storage;
-		m_runtime.BuildValueRecords(storage);
-		const auto rows16 = [](const std::vector<::materials::ProgramStorage::Row16>& from) {
-			std::vector<Row16> to(from.size());
-			if (!from.empty()) std::memcpy(to.data(), from.data(), from.size() * sizeof(Row16));
-			return to;
-		};
-		m_dynamicOffsets->ReplaceData(std::move(storage.dynamicOffsets));
-		m_dynamic->ReplaceData(rows16(storage.dynamic));
-		m_instanceRecords->ReplaceData(rows16(storage.instanceRecords));
 	}
 
 	void BrMaterialProgramTable::RequestDemandReadback() {

@@ -95,6 +95,7 @@ class TextureJobGraph;
 class EnvironmentJobGraph;
 class RendererStatePublisher;
 class RendererStateRequestService;
+class BrModulePublicationService;
 class AsyncStateGraph;
 class VersionedBufferFamily;
 class VersionedBufferRuntime;
@@ -606,6 +607,8 @@ private:
     std::optional<br::render::AsyncStateGraphTraceConfig> m_pendingAsyncStateGraphTrace;
     std::unique_ptr<br::render::RendererStatePublisher> m_rendererStatePublisher;
     std::unique_ptr<br::render::RendererStateRequestService> m_rendererStateRequests;
+    // The modules' publication service (IModulePublicationService) over the state graph; acknowledged at each commit.
+    std::shared_ptr<br::render::BrModulePublicationService> m_modulePublications;
     std::array<std::unique_ptr<br::render::VersionedBufferFamily>, br::render::LightTableFamilyCount> m_lightTableFamilies;
     std::array<std::unique_ptr<br::render::VersionedBufferFamily>, 4> m_poseTableFamilies;
     TaskScope m_rendererStateCommitScope;

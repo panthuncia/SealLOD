@@ -410,6 +410,7 @@ set(SOURCES
     "src/Runtime/GraphIntegration/TextureJobGraph.cpp"
     "src/Runtime/GraphIntegration/EnvironmentJobGraph.cpp"
     "src/Runtime/Publication/RendererStateRequestService.cpp"
+    "src/Runtime/Publication/BrModulePublicationService.cpp"
     "src/Scene/Ingestion/SceneAssetRequestService.cpp"
     "src/Scene/Ingestion/SceneEntityMaterializationService.cpp"
     "src/Scene/Ingestion/SceneEntityRenderState.cpp"
@@ -723,6 +724,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Diagnostics_SamplingReadinessSnapshot.cpp"
     "tests/PublicHeaders/Diagnostics_MaterialTextureStreamingStats.cpp"
     "tests/PublicHeaders/Diagnostics_MaterialProgramStats.cpp"
+    "tests/PublicHeaders/Diagnostics_ModulePublicationStats.cpp"
     "tests/PublicHeaders/Diagnostics_OutputTypes.cpp"
     "tests/PublicHeaders/Diagnostics_TerrainRvtTelemetry.cpp"
     "tests/PublicHeaders/Diagnostics_CLodTelemetry.cpp"
@@ -955,6 +957,11 @@ add_executable(AsyncStateGraphTests "tests/AsyncStateGraphTests.cpp")
 target_link_libraries(AsyncStateGraphTests PRIVATE ${PROJECT_NAME})
 target_compile_features(AsyncStateGraphTests PRIVATE cxx_std_23)
 target_include_directories(AsyncStateGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src" "${BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR}")
+# The module publication service's groups stay atomic over the renderer's state graph and publisher (no device).
+add_executable(ModulePublicationTests "tests/ModulePublicationTests.cpp")
+target_link_libraries(ModulePublicationTests PRIVATE ${PROJECT_NAME})
+target_compile_features(ModulePublicationTests PRIVATE cxx_std_23)
+target_include_directories(ModulePublicationTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 if(WIN32)
     add_executable(GraphJobTests "tests/GraphJobTests.cpp")
     target_link_libraries(GraphJobTests PRIVATE ${PROJECT_NAME} ORGModuleServices::AsyncStateGraph
@@ -2127,6 +2134,7 @@ add_test(NAME Ktx2TextureTests COMMAND Ktx2TextureTests)
 add_test(NAME CLodCacheFormatTests COMMAND CLodCacheFormatTests)
 add_test(NAME MergeHierarchyTests COMMAND MergeHierarchyTests)
 add_test(NAME AsyncStateGraphTests COMMAND AsyncStateGraphTests)
+add_test(NAME ModulePublicationTests COMMAND ModulePublicationTests)
 if(WIN32)
     add_test(NAME GraphJobTests COMMAND GraphJobTests)
     add_test(NAME SlabGpuTests COMMAND SlabGpuTests)
@@ -2160,6 +2168,7 @@ if(WIN32)
         CLodCacheFormatTests
         MergeHierarchyTests
         AsyncStateGraphTests
+        ModulePublicationTests
         GraphJobTests
         CLodCoordinatorTests
         StatisticalSamplerTests)

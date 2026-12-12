@@ -73,9 +73,11 @@ enum class ArtifactKind : std::uint16_t {
     TextureProcessed,
     TextureCacheWrite,
     TextureResidency,
+    // The root of the modules' publications (BrModulePublicationService): every family's newest version, as one set.
+    ModulePublication,
 };
 inline constexpr std::size_t kArtifactKindCount =
-    static_cast<std::size_t>(ArtifactKind::TextureResidency) + 1u;
+    static_cast<std::size_t>(ArtifactKind::ModulePublication) + 1u;
 
 using ArtifactAddress = org::async::ArtifactAddress<ArtifactKind>;
 using ArtifactVersionID = org::async::ArtifactVersionID<ArtifactKind>;

@@ -1,5 +1,6 @@
 #include "Render/ShaderAPI.h"
 #include <BasicRenderer/Modules/BrModuleHost.h>
+#include "Runtime/Publication/BrModulePublicationService.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -29,6 +30,7 @@
 #include <ORGModuleServices/Modules/DeviceInfoService.h>
 #include <ORGModuleServices/Modules/FileReadService.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
+#include <ORGModuleServices/Modules/PublicationService.h>
 #include <ORGModuleServices/Modules/ModuleRootAbi.h>
 #include <ORGModuleServices/Modules/ReadbackService.h>
 #include <ORGModuleServices/Modules/SettingsService.h>
@@ -741,6 +743,11 @@ void* BrModuleHost::QueryService(std::string_view id) {
 	if (IsService<IShaderInterfaceService>(id)) return static_cast<IShaderInterfaceService*>(&m_impl->shaderInterfaces);
 	if (IsService<ITelemetryService>(id)) return static_cast<ITelemetryService*>(&m_impl->telemetry);
 	if (IsService<IFileReadService>(id)) return static_cast<IFileReadService*>(&GetDirectStorageFileReadService());
+	// The renderer's, over its state graph (BrModulePublicationService), once the renderer made it.
+	if (IsService<IModulePublicationService>(id)) {
+		const auto service = br::render::GetModulePublicationService();
+		return service ? static_cast<IModulePublicationService*>(service.get()) : nullptr;
+	}
 	return nullptr;
 }
 

@@ -67,6 +67,7 @@
 #include "Resources/Resource.h"
 #include "Runtime/Scheduling/TbbTaskService.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
+#include "Runtime/Publication/BrModulePublicationService.h"
 #include "Camera/Lens/LensManager.h"
 #include "Camera/Lens/GhostFlareManager.h"
 
@@ -187,6 +188,12 @@ void Renderer::Cleanup() {
     if (m_presentationTailScope.Valid()) {
         m_presentationTailScope.CancelAndWait();
         m_presentationTailScope = {};
+    }
+    // Its families post through the request service, and hold backings: both go before it does.
+    if (m_modulePublications) {
+        br::render::SetModulePublicationService({});
+        m_modulePublications->Shutdown();
+        m_modulePublications.reset();
     }
     if (m_rendererStateRequests) {
         m_rendererStateRequests->Stop();
@@ -769,6 +776,11 @@ void Renderer::Initialize(
 	br::render::RegisterViewStateProducer(*m_asyncStateGraph);
 	br::render::RegisterPoseStateProducer(*m_asyncStateGraph);
 	br::render::RegisterLightStateProducer(*m_asyncStateGraph);
+    br::render::RegisterModulePublicationProducer(*m_asyncStateGraph);
+    // Before the material manager, whose program table registers its storage families at construction.
+    m_modulePublications = std::make_shared<br::render::BrModulePublicationService>(*m_rendererStateRequests,
+        m_frameHost ? m_orgRuntime->Uploads() : nullptr, br::render::BrModulePublicationService::Config{});
+    br::render::SetModulePublicationService(m_modulePublications);
     m_asyncStateGraph->SetReadyCallback([this](const br::render::ArtifactSnapshot& artifact) {
         if (m_rendererStateRequests) m_rendererStateRequests->OnArtifactReady(artifact);
     });

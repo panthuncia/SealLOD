@@ -64,6 +64,7 @@ namespace br::render {
             bool present = false;
             DirectX::XMUINT2 resolution{};
             std::shared_ptr<const PublishedMaterialState> materials;
+            const br::render::PublishedRendererState* published = nullptr;  // the frame's (its program storage's versions)
         };
         FrameContext ContextOf(const org::IHostExecutionData* hostData) {
             FrameContext context;
@@ -74,6 +75,7 @@ namespace br::render {
             context.resolution = context.update ? context.update->renderResolution : render->renderResolution;
             const auto& published = context.update ? context.update->publishedRendererState : render->publishedRendererState;
             if (published) context.materials = published->materials.payload.Get<PublishedMaterialState>();
+            context.published = published.get();
             return context;
         }
 
@@ -188,7 +190,8 @@ namespace br::render {
                 frame.width = resolution.x;
                 frame.height = resolution.y;
                 frame.constants.emplace_back(VISBUF_VOXEL_MATERIAL_BIN_INDEX, voxelBin);
-                frame.constants.emplace_back(MATERIALS_HOST_PROGRAM_BINDING_ROWS, BrMaterialProgramBindingRows());
+                // The binding table's entries in the version this frame binds (its publication's program storage).
+                frame.constants.emplace_back(MATERIALS_HOST_PROGRAM_BINDING_ROWS, BrMaterialProgramBindingRows(context.published));
                 return true;
             }
             case Stage::Evaluate: {

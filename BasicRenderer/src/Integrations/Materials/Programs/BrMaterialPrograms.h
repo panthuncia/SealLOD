@@ -14,7 +14,8 @@
 // MakeBrMaterialProxyInstance). Every number is instance data, so all materials share it. A row whose proxy is not built yet, or
 // that has no proxy instance, renders as it did (its own variant's bin). A row already live on another program keeps that one.
 //
-// The table owns, and registers with the MaterialManager's resources:
+// The table owns, and registers with the MaterialManager's resources (those up to InstanceRecords, and Displacement, ForwardBuckets,
+// RayHitBins and ProxyRows, as resolvers of the renderer's module publication service, below):
 //   Materials::Programs::Bindings   uint4 per material table row: (instance row + 1, bin, Reyes bin, voxel bin); 0 = not bound,
 //                                   ~0 = the program has no bin for that geometry yet
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
@@ -109,6 +110,13 @@
 // content key, their instance rows and reference counts, retirement, and the dynamic and per-instance values; the table keeps
 // what depends on material rows, geometry variants and consumers' pipelines, indexed by the runtime's program index.
 //
+// Publication (OP6b.2b): the binding table, the runtime's storage (rows, constant blocks, spans, value records) and the row
+// records that name instance rows (Displacement, ForwardBuckets, RayHitBins, ProxyRows) are one group of the renderer's module
+// publication service (Runtime/Publication/BrModulePublicationService.h). Each commit that changes them posts every image of the
+// group; a frame binds the versions of one post, so a binding never names an instance row of another post's storage. They are
+// not resized at the frame boundary. A freed instance row is reused only after kInstanceGraceCommits commits: frames still bind
+// older posts for a few frames, and the footprint words they write per instance row are read back a few frames later.
+//
 // Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callbacks run on
 // the render thread and only store what they read; BrMaterialProgramDefines, BrMaterialProgramBindingRows and
 // NoteBrMaterialVoxelGeometryRows are thread-safe.
@@ -132,6 +140,7 @@
 #include <BasicRenderer/Assets/MaterialProgramBinding.h>
 #include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
 #include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
+#include <ORGModuleServices/Modules/PublicationService.h>
 #include <Materials/MaterialBindingSpans.h>
 #include <Materials/MaterialInstanceData.h>
 #include <Materials/ProgramRuntime.h>
@@ -145,6 +154,8 @@
 #include "Interfaces/IResourceProvider.h"
 
 namespace br::render {
+
+	struct PublishedRendererState;
 
 	namespace program_res {
 		inline constexpr const char* Bindings = "Materials::Programs::Bindings";
@@ -225,8 +236,9 @@ namespace br::render {
 		std::vector<BrMaterialPathTraceProgram> programs;
 	};
 	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet();
-	// The binding table's rows the classification may read (0: no material is bound to a program).
-	uint32_t BrMaterialProgramBindingRows();
+	// The binding table's rows the classification may read in a frame that binds `state`'s publications: the bound binding
+	// table's entries (0 before the first publication, or without a program table).
+	uint32_t BrMaterialProgramBindingRows(const PublishedRendererState* state);
 	// Material table rows whose CLod geometry has voxels (a voxel's material is a palette entry of its mesh): a program bound to
 	// one gets its voxel variant at bind. Any thread; the mesh manager calls it when it registers a static template.
 	void NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t> materialRows);
@@ -259,11 +271,15 @@ namespace br::render {
 	class BrMaterialProgramTable {
 	public:
 		using ResourceMap = std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher>;
-		BrMaterialProgramTable();
+		using ResolverMap = std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher>;
+		// The published storage's families post through `publication` (the renderer's; throws without one).
+		explicit BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication);
 		~BrMaterialProgramTable();
 
-		// Registers the table's buffers (above) under their names.
-		void AddResources(ResourceMap& resources) const;
+		// Registers the table's buffers (above) under their names: the published ones as resolvers, the rest as resources.
+		void AddResources(ResourceMap& resources, ResolverMap& resolvers) const;
+		// Frames shared by the group's versions before a freed instance row is reused (above).
+		static constexpr uint32_t kInstanceGraceCommits = 8u;
 		// The per-bin buffers hold `bins` bins (the bin buffers' capacity).
 		void EnsureBinCapacity(uint32_t bins);
 
@@ -343,7 +359,8 @@ namespace br::render {
 		// The programs the path tracer gives hit groups (BrMaterialPathTraceProgramSet), published when they change.
 		void PublishPathTracePrograms();
 		void Upload();
-		void UploadDynamicRecords();
+		// Gives each instance row the dynamic values of the material row that binds it (the runtime packs the records).
+		void GiveDynamicValues();
 		void RequestDemandReadback();
 		void RequestFootprintReadback();
 		// The old-path counters (stage 14a): the last readback taken and logged when it changed, then the next asked for.
@@ -407,13 +424,16 @@ namespace br::render {
 		struct Row16 { uint32_t v[4]; };
 		// One binding per material row, read as uint4: instance row + 1 (0: none), bin, Reyes bin, voxel bin (~0: none).
 		struct BindingEntry { uint32_t instance = 0, bin = 0, reyesBin = UINT32_MAX, voxelBin = UINT32_MAX; };
-		std::shared_ptr<DynamicStructuredBuffer<BindingEntry>> m_bindings;
-		std::shared_ptr<DynamicStructuredBuffer<::materials::MaterialInstanceRow>> m_rows;
-		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_constants;
-		std::shared_ptr<DynamicStructuredBuffer<::materials::MaterialBindingSpanEntry>> m_spans;
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_dynamicOffsets;
-		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_dynamic;
-		std::shared_ptr<DynamicStructuredBuffer<Row16>> m_instanceRecords;
+		// The published group (above), by its families' order here.
+		enum StorageFamily : uint32_t {
+			kBindings, kRows, kConstants, kSpans, kDynamicOffsets, kDynamic, kInstanceRecords, kDisplacement, kForwardBuckets,
+			kRayHitBins, kProxyRows, kStorageFamilyCount
+		};
+		std::shared_ptr<org::modules::IModulePublicationService> m_publication;
+		org::modules::IModulePublicationService::GroupId m_storageGroup = 0;
+		std::array<org::modules::IModulePublicationService::FamilyId, kStorageFamilyCount> m_storageFamilies{};
+		std::array<std::shared_ptr<org::IResourceResolver>, kStorageFamilyCount> m_storageResolvers;
+		uint64_t m_storagePosts = 0;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_binRecordWordsBuffer;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordBases;
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordPool;
@@ -455,16 +475,12 @@ namespace br::render {
 		std::array<uint32_t, 4> m_loggedPixelKey{}; // the bins-with-pixels summary last logged
 		// Per material row: (displacement case, instance row) while its displacement is live (stage 4c2).
 		struct DisplacementEntry { uint32_t displacementCase = 0, instanceRow = 0; };
-		std::shared_ptr<DynamicStructuredBuffer<DisplacementEntry>> m_displacement;
 		// Per material row: its forward buckets + 1 for unskinned and skinned geometry, or 0 (stage 6c).
 		struct ForwardBucketEntry { uint32_t unskinned = 0, skinned = 0; };
 		// A forward entry's bit: the row is held in the bucket, not drawn (clodHostMaterial.hlsli BR_MATERIAL_FORWARD_BUCKET_HELD).
 		static constexpr uint32_t kForwardBucketHeld = 0x80000000u;
 		uint32_t m_forwardHeldRows = 0;
-		std::shared_ptr<DynamicStructuredBuffer<ForwardBucketEntry>> m_forwardBuckets;
 		bool m_skinnedGeometry = false; // a published bucket has been skinned: programs acquire their skinned forward buckets
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_rayHitBins;     // per material row: its ray hits' bin, or ~0
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_proxyRows;      // per material row: its proxy instance row + 1, or 0
 		std::vector<uint32_t> m_pathTraceProgramKey;                         // the programs last published for the path tracer
 		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_bucketFlags;    // per published raster bucket: its flags
 		std::vector<uint32_t> m_publishedBucketFlags;                       // the flags m_bucketFlags holds

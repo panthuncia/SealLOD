@@ -232,3 +232,42 @@ Transparency's `OitAvboitPersistentState` is the first user. Where it departs fr
 - **`epochsUsed` (§6) is not added**; no export so far is written by more than one epoch's passes.
 - **Gaps:** that every unsupplied export was provided is checked after the passes are gathered; a supplied export is
   checked when it is looked up. A host registration made before the module is added is not detected as a duplicate.
+
+## 8. As built in OP6b.2
+
+**OP6b.2a, the program runtime (`materials::ProgramRuntime`).** One departure from the plan's handle-based runtime:
+
+- **Instance ids are row indices, not opaque handles.** `AddInstance` returns the instance's row in the runtime's instance
+  pool, and that row is what the host stores and what the storage's binding table names. `Retain` and `Release` are the handle
+  operations (a reference count per row; the last release frees the row after the grace). OP8's API work should replace the
+  row with an opaque handle (a row plus a generation, say) before the runtime is offered to other hosts: today a host that
+  keeps a row past its release can name a row another instance took.
+
+**OP6b.2b, publication.** BasicRenderer's `IModulePublicationService` is `br::render::BrModulePublicationService`
+(`Runtime/Publication/BrModulePublicationService.h`), over the renderer's state graph:
+
+- A family is a `VersionedBufferFamily` at `{ BufferVersion, kModulePublicationPrimaryId, family }`, built by the renderer's
+  versioned-buffer producer and catalogued under `{ Modules, ShaderResource, 0, 0, family }`.
+- **One root for all families**, `{ ModulePublication, 0, 0 }`, whose fragment is the manifest's new `Modules` fragment. Each
+  post (`Post` or `PostGroup`) that changes a version posts a root naming the newest version of every family, with exact
+  requirements. A frame's manifest holds one root, so a group's families always come from one post. The design named one root
+  per group; a manifest fragment holds one root address, so one root for all families was simpler and also atomic.
+- `Resolver(family)` is a `PublishedStateResourceResolver` on the family's catalog key: a frame binds what its lease selected.
+  The renderer acknowledges each committed state (`Acknowledge`), so superseded backings return to their pools.
+- **Frames wait for the first module publication** once anything was posted (`Ready`, in the renderer's publication gate),
+  so no frame binds a fallback in place of posted contents. The interface's "frames bind an empty buffer until the first
+  version" still holds for a family nobody posted to.
+- **No journal yet:** writes patch a CPU image and each version uploads the whole image. A family whose bytes did not change
+  keeps its version (the family's content revision); a post that changes no version posts no root.
+- **Opt-in validation**, `BR_MODULE_PUBLICATION_VALIDATE=1`: every frame, each group's versions must be the ones one post
+  recorded, and each family's resolver must resolve the version the frame's state names (`module.publications` reports the
+  counts; hosts read them through `BasicRenderer/Diagnostics/ModulePublicationStats.h`).
+- **The program table's group holds more than the runtime's storage.** `Materials::Programs` posts eleven families: the
+  runtime's rows, constant blocks, spans, dynamic offsets, dynamic and per-instance value records, and also the table's binding
+  table and its per-row records (displacement, forward buckets, ray-hit bins, proxy rows), because those name instance rows and
+  must change with them. The binding table's row bound in the material evaluation is the published element count.
+- **The instance grace is 8 commits** (`BrMaterialProgramTable::kInstanceGraceCommits`): frames still bind older posts for a
+  few frames, and the footprint words they write per instance row are read back a few frames later, so a freed row waits that
+  long before another instance takes it.
+- At shutdown the service drops its families and resolvers (both hold device memory) before the device goes.
+- `BrModuleHost::QueryService` answers `IModulePublicationService` with the renderer's service.
