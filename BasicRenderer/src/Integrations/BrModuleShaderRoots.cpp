@@ -3,9 +3,8 @@
 #include <CLod/Runtime/CLodHost.h>
 #include <CORTAO/Cortao.h>
 #include <DepthPyramid/DepthPyramid.h>
-#include <Materials/MaterialKinds.h>
-#include <Materials/MaterialProgramSources.h>
 #include <Materials/Materials.h>
+#include <Materials/ShaderRoots.h>
 #include <OIT/OitAvboitExtension.h>
 #include <StochasticLighting/StochasticLighting.h>
 #include <Terrain/Terrain.h>
@@ -57,7 +56,7 @@ namespace br {
 		// offline replay of the compile manifest would miss. The renderer's own shaders include CLod's, the VSM's, the
 		// transparency module's and the terrain module's headers through their prefixes too.
 		for (const std::string_view prefix : { clod::kShaderPrefix, vsm::kShaderPrefix, oit::kShaderPrefix, terrain::kShaderPrefix,
-				 stochastic::kShaderPrefix, cortao::kShaderPrefix, depthpyramid::kShaderPrefix, ::materials::kShaderPrefix }) {
+				 stochastic::kShaderPrefix, cortao::kShaderPrefix, depthpyramid::kShaderPrefix }) {
 			RegisterIfFree(prefix, BrModuleShaderDirectory(prefix));
 		}
 		// The renderer's implementations of the modules' HLSL interfaces, one folder per module under shaders/host/. The modules'
@@ -72,36 +71,16 @@ namespace br {
 		// The module ABI headers, which the renderer stages beside the VSM's shaders: the complete set. Modules that stage their
 		// own copy register the prefix only when nobody has.
 		RegisterIfFree("ORGModuleServices/", BrModuleShaderDirectory(vsm::kShaderPrefix) / L"ORGModuleServices");
-		// Compiled material programs (Materials_Program_Bins.md): generated files under generated/MaterialsPrograms, written when a
-		// program is bound (BrMaterialProgramTable). The folder is registered up front, empty or not, so the prefix table is fixed.
-		if (!HasShaderIncludePrefix(::materials::kProgramsShaderPrefix)) {
-			const std::filesystem::path programs = br::shaderstore::SourceRoot() / L"generated" / L"MaterialsPrograms";
-			std::error_code error;
-			std::filesystem::create_directories(programs, error);
-			br::RegisterShaderIncludePrefix(::materials::kProgramsShaderPrefix, programs);
-		}
-		// The registered slab kinds (P5b.5, Materials/MaterialKinds.h): registration closes here, before anything compiles, so
-		// every slab consumer sees one set of kinds. With none registered, MaterialsKinds/ is the module's staged stub; with some,
-		// the dispatch generated for them, written under generated/, and each kind's own shader root.
-		if (!HasShaderIncludePrefix(::materials::kKindsShaderPrefix)) {
-			slab::CloseKindRegistration();
-			std::filesystem::path kindsDirectory = BrModuleShaderDirectory(::materials::kKindsShaderPrefix);
-			if (slab::HasRegisteredKinds()) {
-				kindsDirectory = br::shaderstore::SourceRoot() / L"generated" / L"MaterialsKinds";
-				if (!::materials::WriteRegisteredKindsHlsl(kindsDirectory)) {
-					spdlog::error("slab kinds: cannot write the registered kinds' dispatch to '{}'; registered kinds will not compile",
-						kindsDirectory.string());
-				}
-				for (const ::materials::KindShaderRoot& root : ::materials::RegisteredKindShaderRoots()) {
-					RegisterIfFree(root.prefix, root.directory);
-				}
-				size_t closureKinds = 0;
-				for (const slab::ClosureKindModel* kind : slab::ClosureKinds()) {
-					closureKinds += slab::IsRegisteredKindId(uint32_t(kind->Id())) ? 1u : 0u;
-				}
-				spdlog::info("slab kinds: {} registered closure kind(s), dispatch in '{}'", closureKinds, kindsDirectory.string());
-			}
-			br::RegisterShaderIncludePrefix(::materials::kKindsShaderPrefix, kindsDirectory);
+		// The materials module's roots, by its one call (Materials/ShaderRoots.h): its shaders, the compiled programs under
+		// generated/MaterialsPrograms (Materials_Program_Bins.md; written when a program is bound) and the slab kinds' dispatch
+		// (P5b.5), which closes kind registration here, before anything compiles, so every slab consumer sees one set of kinds.
+		const ::materials::ShaderRootsResult roots = ::materials::RegisterShaderRoots(
+			{ .stagedRoot = br::shaderstore::SourceRoot(), .generatedRoot = br::shaderstore::SourceRoot() / L"generated" });
+		if (!roots.kindsWritten) {
+			spdlog::error("slab kinds: cannot write the registered kinds' dispatch to '{}'; registered kinds will not compile",
+				roots.kindsDirectory.string());
+		} else if (roots.registeredClosureKinds != 0) {
+			spdlog::info("slab kinds: {} registered closure kind(s), dispatch in '{}'", roots.registeredClosureKinds, roots.kindsDirectory.string());
 		}
 	}
 

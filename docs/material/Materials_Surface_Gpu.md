@@ -200,13 +200,14 @@ program's presets; `kFitPresetCount` selects SurfaceLite. The kernel runs these 
 5. The kernel applies the chosen plan. `MaterialsFitApplyOp` has a single call site; a call site per branch doubled
    the shader.
 
-Without `MATERIALS_HOST_GLINT_WORDS(input, glint)`, the kernel drops each glint variant and keeps the smooth lobe. The
-hook returns a glint closure's storage words, which come from its glint inputs and the UV footprint.
+Without `MATERIALS_PROGRAM_GLINTS` from the host, the kernel drops each glint variant and keeps the smooth lobe. With it,
+the kernel encodes a glint closure's storage words from its glint inputs and the UV footprint (`MaterialsKernelGlintWords`;
+the host's `MaterialsHostDefaultGlintUv` when the closure names no coordinate).
 
-With `MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow)`, the kernel writes each coordinate base's finest
-log2 footprint once per evaluation (`MaterialsKernelReportFootprints`, a wave-reduced `InterlockedMin` per base). The
-buffer layout and encoding are in `materialFootprint.hlsli`. Without the macro the kernel writes no feedback
-(OP5 stage 3e, Materials_Cutover.md §5).
+With `MATERIALS_PROGRAM_FOOTPRINTS`, the kernel writes each coordinate base's finest log2 footprint once per evaluation into
+`Materials::Programs::Footprints` at the sample's instance row (`MaterialsKernelReportFootprints`, a wave-reduced
+`InterlockedMin` per base). The buffer layout and encoding are in `materialFootprint.hlsli`. Without the define the kernel
+writes no feedback (OP5 stage 3e, Materials_Cutover.md §5; host macros until OP6b.5).
 
 The form's capacity comes from the program's macros unless the includer sets it. `MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES`
 (default 1) adds room for the source.
@@ -275,7 +276,7 @@ Test traps:
   (Materials_Cutover.md §5). The record test still has no registered kind.
 - **Register counts.** Only DXIL instruction counts were measured. Register pressure on hardware is stage 2's to measure.
 - **Stage 2 starts here.** It needs a renderer host, which:
-  - implements `MaterialsHostOverlaySource` and `MATERIALS_HOST_GLINT_WORDS`;
+  - implements `MaterialsHostOverlaySource` and glints (`MATERIALS_PROGRAM_GLINTS` since OP6b.5);
   - runs the fitted kernel in the bin pixel kernels;
   - writes the guide targets, header, offset and pool with `MaterialsEncodeSurface`;
   - lights decoded pixels by class: simple, small (MAX_CLOSURES 2) and general.

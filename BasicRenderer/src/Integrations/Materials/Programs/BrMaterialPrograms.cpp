@@ -26,6 +26,7 @@
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Integrations/Materials/Programs/BrProgramHostInterface.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Runtime/Publication/BrModulePublicationService.h"
@@ -75,7 +76,8 @@ namespace br::render {
 		// is in the store key, so either choice keeps its own artifacts.
 		std::vector<org::modules::PipelineShaderDefine> HostProgramBinDefines(std::string_view includePath, std::string_view ns) {
 			auto defines = ::materials::evaluation::ProgramBinDefines(includePath, ns);
-			defines.push_back({ L"MATERIALS_PROGRAM_HOST_FILE", L"\"MaterialsHost/materials_program_host.hlsli\"" });
+			for (const auto& [name, value] : BrProgramHostInterface().defines)
+				defines.push_back({ std::wstring(name.begin(), name.end()), std::wstring(value.begin(), value.end()) });
 			static const bool keepDebugInfo = [] {
 				const char* value = std::getenv("BR_PROGRAM_SHADER_DEBUG_INFO");
 				return value && value[0] == '1';
@@ -1557,6 +1559,35 @@ namespace br::render {
 			}
 		}
 		m_runtime.SetDynamicValues(std::move(values));
+	}
+
+	const org::modules::ShaderInterface& BrProgramHostInterface() {
+		static const org::modules::ShaderInterface programHost = [] {
+			using org::modules::ShaderInterfaceAccess;
+			org::modules::ShaderInterface made;
+			made.id = std::string(::materials::kProgramHostInterface);
+			made.include = "MaterialsHost/materials_program_host.hlsli";
+			made.defines.emplace_back("MATERIALS_PROGRAM_HOST_FILE", "\"MaterialsHost/materials_program_host.hlsli\"");
+			for (const std::string_view name : { program_res::RowRecords, program_res::Rows, program_res::Constants, program_res::Spans,
+					 program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords })
+				made.resources.push_back({ .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource });
+			// Footprint feedback (MATERIALS_PROGRAM_FOOTPRINTS), which texture streaming's requests come from.
+			made.resources.push_back({ .name = std::string(program_res::Footprints), .access = ShaderInterfaceAccess::UnorderedAccess });
+			return made;
+		}();
+		return programHost;
+	}
+
+	std::vector<org::modules::ShaderInterfaceResource> BrProgramHostPointResources() {
+		std::vector<org::modules::ShaderInterfaceResource> resources = BrProgramHostInterface().resources;
+		std::erase_if(resources, [](const org::modules::ShaderInterfaceResource& resource) {
+			return resource.name == program_res::InstanceRecords || resource.name == program_res::Footprints;
+		});
+		return resources;
+	}
+
+	void RegisterBrMaterialsShaderInterfaces(org::modules::IShaderInterfaceService& service) {
+		service.RegisterInterface(BrProgramHostInterface());
 	}
 
 } // namespace br::render

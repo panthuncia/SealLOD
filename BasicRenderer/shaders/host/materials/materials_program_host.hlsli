@@ -8,17 +8,13 @@
 // representation cannot supply an input the program requires, the host gives the documented fallback through the sample
 // interface: voxels read their one UV for every set, offer no tangent frame (MaterialsHostInput reports T and B missing, so
 // mx_normalmap returns the sample normal) and estimate position derivatives from their UV density; Reyes patches shade with the
-// displaced micro-triangle's normal and offer the frame only while CLod's object normal map blend is above 0. The program data lives in buffers BasicRenderer's program table fills
-// (Integrations/Materials/Programs/BrMaterialPrograms.h):
-//   Materials::Programs::Rows        MaterialsInstanceRow per instance
-//   Materials::Programs::Constants   the constant pool, 16 bytes a row
-//   Materials::Programs::Spans       MaterialBindingSpanEntry per binding role of an instance
-//   Materials::Programs::DynamicOffsets  per instance row, the first row of its per-frame record in Dynamic (~0: none)
-//   Materials::Programs::Dynamic     per-frame and per-instance records (materialDynamicRecord.hlsli): a presence row, then
-//                                    the data rows
-//   Materials::Programs::InstanceRecords  the per-instance records' table by (stable scene id, program)
-//   Materials::Programs::Footprints  the footprint feedback words (materialFootprint.hlsli), MATERIALS_FOOTPRINT_BASES per instance
-//                                    row, which texture streaming's requests come from
+// displaced micro-triangle's normal and offer the frame only while CLod's object normal map blend is above 0.
+//
+// The program data is the module's (MATERIALS_PROGRAM_STORAGE_MODULE: materialProgram.hlsli reads the module's program tables,
+// which BasicRenderer's program table fills, Integrations/Materials/Programs/BrMaterialPrograms.h). A pass that runs programs
+// declares the module's program host interface (materials.program.host, BrProgramHostInterface.h), which lists them. This
+// host gives the sample's instance row, program and stable scene id (MaterialsHostStableSceneId), and asks for footprint
+// feedback (MATERIALS_PROGRAM_FOOTPRINTS) and glints (MATERIALS_PROGRAM_GLINTS) where it has pixels.
 //
 // Inputs: positions, normals, the tangent frames of UV sets 0-3, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their
 // name (SlabCore GeometricName), with screen gradients for positions and UVs. The view direction (Vworld, MaterialX
@@ -30,16 +26,17 @@
 // by instance row; per-instance (instance.*) records by the object's stable scene id (its instance transform row's) and the program.
 // A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
 //
-// Glints (MATERIALS_HOST_GLINT_WORDS): the glint lattice lies at the closure's glint_texcoord (stage 4g: br_openpbr_surface
+// Glints (MATERIALS_PROGRAM_GLINTS): the glint lattice lies at the closure's glint_texcoord (stage 4g: br_openpbr_surface
 // feeds the base colour's transformed UV set, or object triplanar's dominant-axis projection, as the fixed path's
-// GetGlintUvSample and ObjectSurfaceProjection), in D3D texture space; a closure without one takes UV set 0.
+// GetGlintUvSample and ObjectSurfaceProjection), in D3D texture space; a closure without one takes UV set 0
+// (MaterialsHostDefaultGlintUv).
 //
 // Textures: a span entry whose descriptorIndex has MATERIALS_PROGRAM_PROCEDURAL_TEXTURE set names a procedural texture (the
 // codegen tests' MaterialsTestTexel, by the file id in the low bits; samplerIndex holds the address modes, 4 bits per axis).
 // Fixture documents name placeholder files, so in-app fixtures render through it and match the CPU reference. Any other entry
 // is a bindless SRV and sampler, sampled with explicit gradients; a streamed texture's resident image is found by the entry's
 // streaming id (MaterialsHostResolveTextureDescriptor below). Samples record no streaming feedback: the kernel reports one footprint per
-// coordinate base (MaterialsHostFootprintTarget), which the program table maps to the instance's textures. An entry with MATERIALS_SPAN_SRGB_VIEW reads
+// coordinate base (MATERIALS_PROGRAM_FOOTPRINTS), which the program table maps to the instance's textures. An entry with MATERIALS_SPAN_SRGB_VIEW reads
 // an sRGB view: the program skips its decode.
 //
 // The tangent frame: the cotangent frame of a UV set from the screen derivatives, as the variant evaluation built it
@@ -70,12 +67,16 @@ static float g_clodRtConeWidth;
 #include "PerPassRootConstants/visUtilRootConstants.h"
 #include "CLodShaders/include/clodFetch.hlsli"
 #include "CLodHost/clod_material.hlsli"
-#include "MaterialsShaders/include/slabGlint.hlsli"
 #endif
 #include "include/materialTextureStreaming.hlsli"
-#include "MaterialsShaders/include/materialDynamicRecord.hlsli"
 #include "MaterialsShaders/include/materialInputIds.hlsli"
 #include "MaterialsHost/materials_program_binding.hlsli"
+
+#define MATERIALS_PROGRAM_STORAGE_MODULE 1
+#if !defined(MATERIALS_HOST_POINT_ONLY)
+#define MATERIALS_PROGRAM_FOOTPRINTS 1
+#define MATERIALS_PROGRAM_GLINTS 1
+#endif
 
 #define MATERIALS_PROGRAM_PROCEDURAL_TEXTURE 0x80000000u
 
@@ -216,49 +217,23 @@ MaterialsHostSample MaterialsHostMakePoint(ClodGeometrySample base, uint instanc
     return s;
 }
 
-uint4 MaterialsHostLoadConstantRow(uint byteOffset)
+// The sample's instance row and program, and its object's stable scene id from its instance transform row, which every fetch
+// fills (vis keys, path hits: the path tracer's closest hit, pathTracingProgram.hlsli). CLod's ClodFetchStableSceneId reads the
+// same row but is compiled only with the vis key entry points, not into path hits (Materials_Cutover.md D18). A point has none.
+bool MaterialsHostStableSceneId(MaterialsHostSample s, out uint instanceRow, out uint program, out uint2 stableSceneId)
 {
-    StructuredBuffer<uint4> constants = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Constants)];
-    return constants[byteOffset / 16u];
-}
-
-MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)
-{
-    StructuredBuffer<MaterialBindingSpanEntry> spans = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Spans)];
-    return spans[index];
-}
-
-bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
-{
-    row = uint4(0u, 0u, 0u, 0u);
-    uint first = 0xFFFFFFFFu;
-    if (constantClass == MATERIALS_CONSTANT_PER_FRAME)
-    {
-        StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::DynamicOffsets)];
-        first = offsets[s.instanceRow];
-    }
+    instanceRow = s.instanceRow;
+    program = s.program;
+    stableSceneId = uint2(0u, 0u);
 #if !defined(MATERIALS_HOST_POINT_ONLY)
-    else if (constantClass == MATERIALS_CONSTANT_PER_INSTANCE && s.pointUvSet == MATERIALS_HOST_NOT_POINT)
+    if (s.pointUvSet == MATERIALS_HOST_NOT_POINT)
     {
-        StructuredBuffer<uint4> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::InstanceRecords)];
-        // The object's stable scene id from its instance transform row, which every fetch fills (vis keys, path hits: the path
-        // tracer's closest hit, pathTracingProgram.hlsli). CLod's ClodFetchStableSceneId reads the same row but is compiled
-        // only with the vis key entry points, not into path hits (Materials_Cutover.md D18).
         const ClodInstanceTransform transform = ClodHostLoadInstanceTransform(s.geo.instanceTransformIndex);
-        first = MaterialsFindInstanceRecord(table, 0u, uint2(transform.stableSceneIdLo, transform.stableSceneIdHi), s.program);
+        stableSceneId = uint2(transform.stableSceneIdLo, transform.stableSceneIdHi);
+        return true;
     }
 #endif
-    if (first == 0xFFFFFFFFu)
-    {
-        return false;
-    }
-    StructuredBuffer<uint4> records = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Dynamic)];
-    if (!MaterialsDynamicSlotPresent(records[first], byteOffset))
-    {
-        return false;
-    }
-    row = records[first + MaterialsDynamicDataRow(byteOffset)];
-    return true;
+    return false;
 }
 
 // A UV set of the sample. A voxel has one UV (ClodFetchVoxel), which every set reads, as the variant resolve's single UV cache.
@@ -526,49 +501,22 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     Texture2D<float4> texture = ResourceDescriptorHeap[NonUniformResourceIndex(MaterialsHostResolveTextureDescriptor(entry.descriptorIndex, entry.streamingTextureID))];
     SamplerState sampler = SamplerDescriptorHeap[NonUniformResourceIndex(entry.samplerIndex)];
     // The resolved descriptor is the streamed texture's resident image, so the sample keeps to the resident mips. Streaming's
-    // demand comes from the kernel's footprint per coordinate base (MaterialsHostFootprintTarget), not from samples.
+    // demand comes from the kernel's footprint per coordinate base (MATERIALS_PROGRAM_FOOTPRINTS), not from samples.
     return texture.SampleGrad(sampler, uv, ddx, ddy);
 }
 
 #if !defined(MATERIALS_HOST_POINT_ONLY)
-// Footprint feedback (MaterialsShaders/include/materialFootprint.hlsli): Materials::Programs::Footprints, by the input's instance
-// row. The program table reads it back and turns it into texture streaming's requests (BrMaterialPrograms.h).
-bool MaterialsHostFootprintTarget(MaterialsHostKernelInput input, out uint buffer, out uint instanceRow)
+// A glint closure with no coordinate of its own takes UV set 0 (D3D texture space).
+void MaterialsHostDefaultGlintUv(MaterialsHostKernelInput input, out float2 uv, out float2 dUVdx, out float2 dUVdy)
 {
-    buffer = ResourceDescriptorIndex(Materials::Programs::Footprints);
-    instanceRow = input.instanceRow;
-    return true;
+    MaterialsHostSample s = (MaterialsHostSample)0;
+    s.geo = input.geo;
+    s.pointUvSet = MATERIALS_HOST_NOT_POINT;
+    const MaterialsHostUv set0 = MaterialsProgramUvSet(s, 0u);
+    uv = set0.uv;
+    dUVdx = set0.dUVdx;
+    dUVdy = set0.dUVdy;
 }
-#define MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow) MaterialsHostFootprintTarget(input, buffer, instanceRow)
-
-// A glint closure's storage words (materialKernel.hlsli): its parameters (density, micro roughness, filter width) at its
-// lattice coordinate's footprint, as the fixed path encoded its glint. The program's coordinate
-// (glint_texcoord, stage 4g) is in MaterialX space and the lattice in D3D texture space: v flips. A closure with no coordinate
-// takes UV set 0.
-uint4 MaterialsProgramGlintWords(MaterialsHostKernelInput input, MaterialsClosure c)
-{
-    float2 uv;
-    float2 dUVdx;
-    float2 dUVdy;
-    if ((c.flags & MATERIALS_CLOSURE_GLINT_COORD) != 0u)
-    {
-        uv = float2(c.glintUv.x, 1.0f - c.glintUv.y);
-        dUVdx = float2(c.glintGrad.x, -c.glintGrad.y);
-        dUVdy = float2(c.glintGrad.z, -c.glintGrad.w);
-    }
-    else
-    {
-        MaterialsHostSample s = (MaterialsHostSample)0;
-        s.geo = input.geo;
-        s.pointUvSet = MATERIALS_HOST_NOT_POINT;
-        const MaterialsHostUv set0 = MaterialsProgramUvSet(s, 0u);
-        uv = set0.uv;
-        dUVdx = set0.dUVdx;
-        dUVdy = set0.dUVdy;
-    }
-    return SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(c.glint), uv, dUVdx, dUVdy));
-}
-#define MATERIALS_HOST_GLINT_WORDS(input, closure) MaterialsProgramGlintWords(input, closure)
 #endif
 
 bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure closure)

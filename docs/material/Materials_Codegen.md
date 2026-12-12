@@ -204,9 +204,12 @@ The complete list is in `materialProgram.hlsli`'s
 header:
 - `MaterialsHostSample` and `MaterialsHostKernelInput` (both opaque);
 - `MaterialsHostFetch`;
-- loads of the constant pool, span entries and dynamic records;
+- loads of the constant pool, span entries and dynamic records. Since OP6b.5 these are the module's defaults when the host
+  defines `MATERIALS_PROGRAM_STORAGE_MODULE` (the module's program tables; the host gives `MaterialsHostStableSceneId`) or
+  `MATERIALS_PROGRAM_STORAGE_INLINE` (one compiled-in block; the host keeps the dynamic-row load), and the host's own otherwise;
 - `MaterialsHostInput`, `MaterialsHostSpaceMatrix`, `MaterialsHostSampleRole` and `MaterialsHostFieldSurface`.
-- optionally `MATERIALS_HOST_FOOTPRINT_TARGET`, the footprint buffer and row (OP5 stage 3e). The generator emits
+- optionally `MATERIALS_PROGRAM_FOOTPRINTS`, footprint feedback into the module's footprint buffer at the sample's instance
+  row (OP5 stage 3e; a host-supplied target until OP6b.5). The generator emits
   `kFeedbackBaseCount` and `FeedbackFootprint(s, row, base)` for it; `GeneratedProgram::feedback` holds the per-role
   base and log2 offset (`SlabCore/MaterialFeedback.h`).
 

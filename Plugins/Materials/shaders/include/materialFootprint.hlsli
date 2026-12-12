@@ -12,10 +12,8 @@
 // Each word keeps the finest (smallest) value written since the client last reset it to 0xFFFFFFFF; the client owns the reset.
 // Writes are InterlockedMin, reduced over the wave first: one atomic per base per wave where the wave shares an instance.
 //
-// The host defines, for the kernel (materialKernel.hlsli; without it nothing is reported):
-//   MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow)   bool, with out uints: the buffer's descriptor heap index and
-//       the input's instance row; false: this evaluation reports nothing (no buffer, or an evaluation that should not drive
-//       the client, such as a path tracer's secondary hit)
+// The buffer is Materials::Programs::Footprints, at the sample's instance row (MaterialsHostStableSceneId). The kernel
+// (materialKernel.hlsli) reports only for a host that defines MATERIALS_PROGRAM_FOOTPRINTS (materialProgram.hlsli).
 
 #define MATERIALS_FOOTPRINT_BASES 4u // SlabCore kFeedbackMaxBases
 #define MATERIALS_FOOTPRINT_NONE 3.0e38f
@@ -44,6 +42,6 @@ uint MaterialsEncodeFootprint(float footprintLog2)
 }
 
 // MaterialsRecordFootprint(buffer, word, footprintLog2), the write, is in materialKernel.hlsli: it reads the descriptor heap,
-// which only a host that asks for feedback (MATERIALS_HOST_FOOTPRINT_TARGET) has.
+// which only a host that asks for feedback (MATERIALS_PROGRAM_FOOTPRINTS) has.
 
 #endif // MATERIALS_MATERIAL_FOOTPRINT_HLSLI

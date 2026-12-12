@@ -73,10 +73,12 @@ Textures: a fixture document names placeholder files. A span whose descriptor ha
 set samples the codegen tests' procedural texel by file id, so in-app fixtures match the CPU reference. Other spans are
 bindless SRVs.
 
-Glints (`MATERIALS_HOST_GLINT_WORDS(input, c)`, OP5 stage 4g): a closure with `MATERIALS_CLOSURE_GLINT_COORD` lays the
-glint lattice at its `glintUv`, with `glintGrad` as the footprint. The host flips v back to D3D texture space. brlib's
+Glints (`MATERIALS_PROGRAM_GLINTS`, OP5 stage 4g; the module encodes since OP6b.5): a closure with
+`MATERIALS_CLOSURE_GLINT_COORD` lays the glint lattice at its `glintUv`, with `glintGrad` as the footprint. The kernel flips v
+back to D3D texture space. brlib's
 `br_openpbr_surface` feeds `glint_texcoord` the base colour's UV set under the UV transform, or object triplanar's
-dominant-axis projection, as the fixed path does. Without the flag the lattice lies in UV set 0.
+dominant-axis projection, as the fixed path does. Without the flag the lattice lies at the host's `MaterialsHostDefaultGlintUv`
+(BasicRenderer's: UV set 0).
 
 Forward (OP5 stage 6): the table also owns the row records' forward buckets (per row, raster bucket + 1, or 0) and `BucketFlags` (the
 published bucket flags). Each blended program gets its own raster bucket, with its slot in raster flag bits 22-31.

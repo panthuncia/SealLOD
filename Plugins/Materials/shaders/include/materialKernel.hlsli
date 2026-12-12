@@ -22,10 +22,10 @@
 //
 //   bool MaterialsHostOverlaySource(MaterialsHostKernelInput input, MaterialsInstanceRow row, out MaterialsKernelOverlay o)
 //
-// which returns false when the instance has no overlay. A glint closure needs MATERIALS_HOST_GLINT_WORDS(input, closure): the
-// storage words of its glint context (SlabEncodeGlint) from the closure's glint inputs and its glint coordinate
-// (MATERIALS_CLOSURE_GLINT_COORD), or the host's own UV footprint when it has none. Without
-// it the kernel drops the variant (the smooth lobe, as the fit's DropVariant).
+// which returns false when the instance has no overlay. A glint closure needs a host with MATERIALS_PROGRAM_GLINTS
+// (materialProgram.hlsli): the kernel encodes the storage words of its glint context (SlabEncodeGlint) from the closure's glint
+// inputs at its glint coordinate (MATERIALS_CLOSURE_GLINT_COORD), or at the host's MaterialsHostDefaultGlintUv when it has none.
+// Without it the kernel drops the variant (the smooth lobe, as the fit's DropVariant).
 //
 // A registered closure kind's record inputs are encoded here, after the pending merges, by the kind's GPU EncodeRecord
 // (SlabExtensionEncodeRecord, MaterialsKinds/slabRegisteredKinds.hlsli): from the form on, MaterialsClosure.record holds the
@@ -44,7 +44,31 @@
 #error "MATERIALS_KERNEL_COMPOSE needs MATERIALS_KERNEL_FIT: the composed form is fitted with the overlay plan"
 #endif
 
-#ifdef MATERIALS_HOST_FOOTPRINT_TARGET
+#if defined(MATERIALS_PROGRAM_GLINTS)
+#include "MaterialsShaders/include/slabGlint.hlsli"
+
+// A glint closure's storage words: its parameters (density, micro roughness, filter width) at its lattice coordinate's
+// footprint. The program's coordinate (glint_texcoord) is in MaterialX space and the lattice in D3D texture space: v flips.
+uint4 MaterialsKernelGlintWords(MaterialsHostKernelInput input, MaterialsClosure c)
+{
+    float2 uv;
+    float2 dUVdx;
+    float2 dUVdy;
+    if ((c.flags & MATERIALS_CLOSURE_GLINT_COORD) != 0u)
+    {
+        uv = float2(c.glintUv.x, 1.0f - c.glintUv.y);
+        dUVdx = float2(c.glintGrad.x, -c.glintGrad.y);
+        dUVdy = float2(c.glintGrad.z, -c.glintGrad.w);
+    }
+    else
+    {
+        MaterialsHostDefaultGlintUv(input, uv, dUVdx, dUVdy);
+    }
+    return SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(c.glint), uv, dUVdx, dUVdy));
+}
+#endif
+
+#if defined(MATERIALS_PROGRAM_FOOTPRINTS)
 // The footprint write (materialFootprint.hlsli). Keeps the finest of the wave's values per word (a wave may hold several instance rows: one word per pass of the loop).
 void MaterialsRecordFootprint(uint buffer, uint word, float footprintLog2)
 {
@@ -80,17 +104,21 @@ void MaterialsRecordFootprint(uint buffer, uint word, float footprintLog2)
 
 #endif
 
-// Footprint feedback (materialFootprint.hlsli): one report per coordinate base of the program, for a host that defines
-// MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow). Coverage evaluations report nothing.
+// Footprint feedback (materialFootprint.hlsli): one report per coordinate base of the program into
+// Materials::Programs::Footprints at the sample's instance row, for a host that defines MATERIALS_PROGRAM_FOOTPRINTS. Coverage
+// evaluations report nothing.
 void MaterialsKernelReportFootprints(MaterialsHostKernelInput input, MaterialsInstanceRow row, MaterialsHostSample s)
 {
-#ifdef MATERIALS_HOST_FOOTPRINT_TARGET
-    uint buffer;
-    uint instanceRow;
-    if (MATERIAL_PROGRAM::kFeedbackBaseCount == 0u || !MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow))
+#if defined(MATERIALS_PROGRAM_FOOTPRINTS)
+    if (MATERIAL_PROGRAM::kFeedbackBaseCount == 0u)
     {
         return;
     }
+    const uint buffer = ResourceDescriptorIndex(Materials::Programs::Footprints);
+    uint instanceRow;
+    uint program;
+    uint2 stableSceneId;
+    MaterialsHostStableSceneId(s, instanceRow, program, stableSceneId);
     [unroll]
     for (uint b = 0; b < MATERIAL_PROGRAM::kFeedbackBaseCount; ++b)
     {
@@ -189,8 +217,8 @@ MaterialsForm MaterialsKernelForm(MaterialsHostKernelInput input, MATERIAL_PROGR
         }
         if ((c.flags & MATERIALS_CLOSURE_GLINT) != 0u)
         {
-#ifdef MATERIALS_HOST_GLINT_WORDS
-            f.glintWords[i] = MATERIALS_HOST_GLINT_WORDS(input, c);
+#if defined(MATERIALS_PROGRAM_GLINTS)
+            f.glintWords[i] = MaterialsKernelGlintWords(input, c);
             f.glintStrength[i] = 1.0f;
 #else
             c.flags &= ~MATERIALS_CLOSURE_GLINT;

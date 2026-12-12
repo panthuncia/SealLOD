@@ -1,5 +1,7 @@
 #include "Lighting/PathTracing/PathTracePrograms.h"
 
+#include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
@@ -11,6 +13,7 @@
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Integrations/Materials/Programs/BrProgramHostInterface.h"
 #include "Render/PassBuilders.h"
 
 namespace br::render {
@@ -254,9 +257,8 @@ namespace br::render {
 	}
 
 	void PathTracePrograms::Declare(org::PassBuilder& builder) {
-		builder.ShaderResource(program_res::RowRecords, program_res::Rows, program_res::Constants, program_res::Spans, program_res::DynamicOffsets,
-			program_res::Dynamic, program_res::InstanceRecords);
-		builder.UnorderedAccess(program_res::Footprints);
+		// The program host interface (BrProgramHostInterface.h).
+		org::modules::ShaderInterfaceDeclarer(builder).Declare(&BrProgramHostInterface());
 		builder.UnorderedAccess(program_res::OldPathCounters); // the fixed hits' count (stage 14a)
 	}
 

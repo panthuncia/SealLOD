@@ -319,7 +319,7 @@ Departures:
   (`MaterialManager`), which the table only reads back, and moves with the classification's buffers in OP6b.3; the old-path
   counters are a fixed-size diagnostic that never resizes.
 
-## 9. As built in OP6b.3 and OP6b.4
+## 9. As built in OP6b.3 to OP6b.5
 
 OP6b.3 is split in three. **3a** makes the module a graph extension exporting its surfaces (Frame) and lookup tables
 (Persistent). **3b** moves the classification buffers into the module. **3c** merges the row records into a host table,
@@ -456,3 +456,32 @@ included. Departures:
   semantic family and the source flags (hair and grass set them); the module passes them to the host's hook unread.
 - **Renames.** `materialSurfaceIdentity.hlsli` is now `materialSurfaceGuides.hlsli` (the guide-target writes only). The
   planes' debug names and memory usage hint say "Materials Surface" instead of "SARP Surface".
+
+**OP6b.5, the program host as one interface; the module's shader roots.** BasicRenderer registers the program host as one
+shader interface, `materials.program.host` (`materials::kProgramHostInterface`; `BrProgramHostInterface.h`): the include
+`MaterialsHost/materials_program_host.hlsli`, the define `MATERIALS_PROGRAM_HOST_FILE`, and the resources a program reads
+(the row records and the program storage group's rows, constants, spans, dynamic offsets, dynamic and per-instance records
+as SRVs, the footprints as a UAV). The material evaluation and the hit evaluation (`DeclareProgramHostReads`) and the path
+tracer's programs (`PathTracePrograms::Declare`) declare it; the program bins' defines take the host file from it.
+`materialProgram.hlsli` gives the storage hooks as module defaults: with `MATERIALS_PROGRAM_STORAGE_MODULE` over the
+module's program tables, with `MATERIALS_PROGRAM_STORAGE_INLINE` over one compiled-in block (SARP's grass). The kernel
+writes footprint feedback (`MATERIALS_PROGRAM_FOOTPRINTS`) and encodes glints (`MATERIALS_PROGRAM_GLINTS`) itself. The host
+keeps `MaterialsHostStableSceneId` and `MaterialsHostDefaultGlintUv`. `materials::RegisterShaderRoots`
+(`Materials/ShaderRoots.h`) registers `MaterialsShaders/`, `MaterialsPrograms/` and `MaterialsKinds/` (with the registered
+kinds' HLSL and roots) in one call; BasicRenderer registers only `MaterialsHost/` for materials. Departures:
+
+- **The stable-scene-id hook also returns the instance row and the program.** The dynamic-row default needs the row for
+  per-frame records and the program for the per-instance table, and the footprint default needs the row; the sample is the
+  host's opaque type, so one hook gives all three. It returns false for a sample with no object (a displacement point).
+- **BasicRenderer registers the interface, not the module.** Its include is BasicRenderer's host file and its resource list
+  includes the row records, a host family (`BrMaterialPrograms`). The id is the module's.
+- **CLod's interfaces copy the list rather than name the interface.** A `ShaderInterface` cannot include another, so the
+  CLod shade interface (forward and AVBOIT) appends the program host's resources, and the displacement interface appends
+  the point host's subset (`BrProgramHostPointResources`: no per-instance records, no footprints).
+- **Footprint feedback needs module storage.** The kernel writes it at the module's instance row, so
+  `MATERIALS_PROGRAM_FOOTPRINTS` without `MATERIALS_PROGRAM_STORAGE_MODULE` is a compile error.
+- **The inline variant leaves the dynamic-row load to the host.** Grass's per-instance record is one value, its alpha
+  cutoff, which comes from the sample. Hair still implements all three storage hooks (`hairProgramHost.hlsli` is the hair
+  session's; it can move to the inline variant in a hair-session commit).
+- **The prefix table's order changed.** `MaterialsShaders/` now registers after the other modules' prefixes, inside the
+  module call. The shader store's key covers the table, so every shader re-keyed once (a cold preprocess).

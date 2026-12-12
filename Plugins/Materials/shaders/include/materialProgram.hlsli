@@ -24,13 +24,7 @@
 //   struct MaterialsHostKernelInput      what a consumer hands the kernel (a pixel, a hit; opaque)
 //   MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, MaterialsInstanceRow row, uint requirements)
 //                                        fetches what the requirement mask (MATERIALS_REQUIRE_*) names and nothing else
-//   uint4 MaterialsHostLoadConstantRow(uint byteOffset)   16 bytes of the constant pool (byteOffset a multiple of 16)
-//   MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)   an entry of the binding span pool
-//   bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
-//                                        the 16 bytes holding the slot at byteOffset (the slot's own offset; the row is
-//                                        byteOffset & ~15) of the sample's per-frame (MATERIALS_CONSTANT_PER_FRAME) or per-instance
-//                                        (MATERIALS_CONSTANT_PER_INSTANCE) record; false when the record or that slot is absent
-//                                        (the default is used). materialDynamicRecord.hlsli reads the hosts' record format.
+//   the instance data, in one of three ways the host chooses (Storage below)
 //   bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, out float4 value, out float4 ddx,
 //       out float4 ddy)                  an external value: source MATERIALS_INPUT_*, id the FNV-1a 32 hash of its name, slot
 //                                        its index in the program's input table; leading components of value are used; the
@@ -42,9 +36,31 @@
 //   bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure closure)
 //                                        a surface-valued external (a field surface) as one closure; false: the default surface
 //
-// A host that wants footprint feedback (materialFootprint.hlsli) defines, before the kernel:
-//   MATERIALS_HOST_FOOTPRINT_TARGET(input, buffer, instanceRow)   bool: the buffer's descriptor heap index and the input's
-//                                        instance row; false: this evaluation reports nothing
+// Storage. The instance data's three reads:
+//   uint4 MaterialsHostLoadConstantRow(uint byteOffset)   16 bytes of the constant pool (byteOffset a multiple of 16)
+//   MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)   an entry of the binding span pool
+//   bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
+//                                        the 16 bytes holding the slot at byteOffset (the slot's own offset; the row is
+//                                        byteOffset & ~15) of the sample's per-frame (MATERIALS_CONSTANT_PER_FRAME) or per-instance
+//                                        (MATERIALS_CONSTANT_PER_INSTANCE) record; false when the record or that slot is absent
+//                                        (the default is used). materialDynamicRecord.hlsli reads the record format.
+// come from this file when the host defines, in its file:
+//   MATERIALS_PROGRAM_STORAGE_MODULE     the module's program tables (Materials::Programs::Constants, Spans, DynamicOffsets,
+//                                        Dynamic, InstanceRecords; the module's shader interface lists them). The host implements
+//       bool MaterialsHostStableSceneId(MaterialsHostSample s, out uint instanceRow, out uint program, out uint2 stableSceneId)
+//                                        the sample's instance row and program, and its object's stable scene id (what per-instance
+//                                        records are keyed by); false: the sample has none (it reads no per-instance record)
+//   MATERIALS_PROGRAM_STORAGE_INLINE     one instance's block compiled in: MATERIALS_PROGRAM_INLINE_BLOCK (uint4 rows, as the
+//                                        compiler wrote them) and MATERIALS_PROGRAM_INLINE_ROWS; a span entry is its role id
+//                                        alone. The host implements MaterialsHostLoadDynamicRow.
+// and from the host otherwise (all three).
+//
+// Footprint feedback (materialFootprint.hlsli): a host with module storage defines MATERIALS_PROGRAM_FOOTPRINTS, and the kernel
+// writes Materials::Programs::Footprints at the sample's instance row. Glints: a host defines MATERIALS_PROGRAM_GLINTS and
+// implements
+//   void MaterialsHostDefaultGlintUv(MaterialsHostKernelInput input, out float2 uv, out float2 dUVdx, out float2 dUVdy)
+//                                        the lattice coordinate of a glint closure that names none (D3D texture space)
+// and the kernel encodes the closure's glint (materialKernel.hlsli).
 //
 // Program namespaces define (see a generated file's header): kRequirements*, kFeedbackBaseCount, FeedbackFootprint, kClosureCount, kSplitCount, kMergeCount, the
 // static split kinds and closure paths, struct Surface, EvaluateSurface, EvaluateSurfaceLite, EvaluateCoverage,
@@ -99,6 +115,81 @@ struct MaterialsInstanceRow
 #define MATERIALS_ROW_PROXY 0x80000000u // the instance renders as its proxy (a required value is missing)
 
 #include MATERIALS_PROGRAM_HOST_FILE
+
+// --- Storage (see the header) ------------------------------------------------------------------------------------------------
+
+#if defined(MATERIALS_PROGRAM_STORAGE_MODULE) && defined(MATERIALS_PROGRAM_STORAGE_INLINE)
+#error "materialProgram.hlsli: the host names two storages; define one of MATERIALS_PROGRAM_STORAGE_MODULE, _INLINE"
+#endif
+#if defined(MATERIALS_PROGRAM_FOOTPRINTS) && !defined(MATERIALS_PROGRAM_STORAGE_MODULE)
+#error "materialProgram.hlsli: footprint feedback is written at the module's instance rows; it needs MATERIALS_PROGRAM_STORAGE_MODULE"
+#endif
+
+#if defined(MATERIALS_PROGRAM_STORAGE_MODULE)
+#include "MaterialsShaders/include/materialDynamicRecord.hlsli"
+
+uint4 MaterialsHostLoadConstantRow(uint byteOffset)
+{
+    StructuredBuffer<uint4> constants = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Constants)];
+    return constants[byteOffset / 16u];
+}
+
+MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)
+{
+    StructuredBuffer<MaterialBindingSpanEntry> spans = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Spans)];
+    return spans[index];
+}
+
+// Per-frame records by the instance row (DynamicOffsets: its record's first row, ~0 for none), per-instance records by the
+// object's stable scene id and the program (InstanceRecords).
+bool MaterialsHostLoadDynamicRow(MaterialsHostSample s, uint constantClass, uint byteOffset, out uint4 row)
+{
+    row = uint4(0u, 0u, 0u, 0u);
+    uint instanceRow;
+    uint program;
+    uint2 stableSceneId;
+    const bool stable = MaterialsHostStableSceneId(s, instanceRow, program, stableSceneId);
+    uint first = 0xFFFFFFFFu;
+    if (constantClass == MATERIALS_CONSTANT_PER_FRAME)
+    {
+        StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::DynamicOffsets)];
+        first = offsets[instanceRow];
+    }
+    else if (constantClass == MATERIALS_CONSTANT_PER_INSTANCE && stable)
+    {
+        StructuredBuffer<uint4> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::InstanceRecords)];
+        first = MaterialsFindInstanceRecord(table, 0u, stableSceneId, program);
+    }
+    if (first == 0xFFFFFFFFu)
+    {
+        return false;
+    }
+    StructuredBuffer<uint4> records = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Dynamic)];
+    if (!MaterialsDynamicSlotPresent(records[first], byteOffset))
+    {
+        return false;
+    }
+    row = records[first + MaterialsDynamicDataRow(byteOffset)];
+    return true;
+}
+#elif defined(MATERIALS_PROGRAM_STORAGE_INLINE)
+#if !defined(MATERIALS_PROGRAM_INLINE_ROWS) || !defined(MATERIALS_PROGRAM_INLINE_BLOCK)
+#error "materialProgram.hlsli: inline storage needs MATERIALS_PROGRAM_INLINE_BLOCK and MATERIALS_PROGRAM_INLINE_ROWS"
+#endif
+static const uint4 kMaterialsProgramInlineBlock[MATERIALS_PROGRAM_INLINE_ROWS] = { MATERIALS_PROGRAM_INLINE_BLOCK };
+
+uint4 MaterialsHostLoadConstantRow(uint byteOffset)
+{
+    return kMaterialsProgramInlineBlock[min(byteOffset / 16u, MATERIALS_PROGRAM_INLINE_ROWS - 1u)];
+}
+
+MaterialBindingSpanEntry MaterialsHostLoadSpanEntry(uint index)
+{
+    MaterialBindingSpanEntry entry = (MaterialBindingSpanEntry)0;
+    entry.packedRole = index & 0xFFu;
+    return entry;
+}
+#endif
 
 // --- Numeric rules (Materials_Language_Reference.md §2.3) ------------------------------------------------------------------
 

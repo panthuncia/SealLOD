@@ -43,6 +43,7 @@ add_library(ORGMaterials STATIC
     include/Materials/ProxyProgram.h
     include/Materials/RootConstants/materialClassifyRootConstants.h
     include/Materials/Materials.h
+    include/Materials/ShaderRoots.h
     include/Materials/SurfaceContract.h
     src/MaterialBindingSpans.cpp
     src/MaterialDynamicRecord.cpp
@@ -56,6 +57,7 @@ add_library(ORGMaterials STATIC
     src/ProgramSourceStore.cpp
     src/ProxyProgram.cpp
     src/Materials.cpp
+    src/ShaderRoots.cpp
     src/SurfaceContract.cpp)
 add_library(ORGMaterials::Materials ALIAS ORGMaterials)
 set_target_properties(ORGMaterials PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)

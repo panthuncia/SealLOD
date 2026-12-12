@@ -18,6 +18,10 @@ inline constexpr std::string_view kShaderPrefix = "MaterialsShaders/";
 // The prefix of the host's implementations of the module's HLSL interfaces: the module's shaders include them under it, and
 // the host registers it for the folder its implementations are in.
 inline constexpr std::string_view kHostShaderPrefix = "MaterialsHost/";
+// The program host (materialProgram.hlsli): the shader interface a host registers for the HLSL its shaders that run compiled
+// programs include (ShaderInterface::include, named to the program by MATERIALS_PROGRAM_HOST_FILE in its defines) and the
+// resources that HLSL reads. Every pass that runs programs through the host declares it.
+inline constexpr std::string_view kProgramHostInterface = "materials.program.host";
 // The scan prefix of the module's resource names (a host registers it with its descriptor-index patching).
 inline constexpr std::string_view kResourcePrefix = "Materials::";
 

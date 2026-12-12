@@ -16,6 +16,7 @@
 
 #include "Integrations/DepthPyramid/BrDepthPyramid.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Integrations/Materials/Programs/BrProgramHostInterface.h"
 #include <Materials/ClosureLighting.h>
 
 namespace br::render {
@@ -121,6 +122,8 @@ namespace br::render {
 	// - clod.material.resolve: deep visibility resolve, hardware raster, Reyes split.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
+		// The program host (materials::kProgramHostInterface), which the material interfaces below list.
+		RegisterBrMaterialsShaderInterfaces(service);
 		// ClodHostRasterBucket's forward bucket remap (stage 6) reads the program table's ForwardBuckets and BucketFlags.
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterial, "CLodHost/clod_material.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
@@ -149,21 +152,19 @@ namespace br::render {
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
 		// With the program table's displacement dispatch (stage 4c2; clodProgramDisplacement.hlsli), the rows' program
-		// displacement and what a program's displacement reads.
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialDisplacement, "CLodHost/clod_material_displacement.hlsli", {
-			Srv(Builtin::PerMeshBuffer),
-			Cbv(Builtin::PerFrameBuffer),
-			Srv(Builtin::PerMaterialDataBuffer),
-			Srv(kPerMaterialCoverageBuffer),
-			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
-			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
-			Srv(program_res::RowRecords),
-			Srv(program_res::Rows),
-			Srv(program_res::Constants),
-			Srv(program_res::Spans),
-			Srv(program_res::DynamicOffsets),
-			Srv(program_res::Dynamic),
-		}));
+		// displacement and what a program's displacement reads: the program host's point resources (BrProgramHostInterface.h).
+		{
+			ShaderInterface displacement = MakeInterface(clod::kShaderInterfaceMaterialDisplacement, "CLodHost/clod_material_displacement.hlsli", {
+				Srv(Builtin::PerMeshBuffer),
+				Cbv(Builtin::PerFrameBuffer),
+				Srv(Builtin::PerMaterialDataBuffer),
+				Srv(kPerMaterialCoverageBuffer),
+				Srv(Builtin::Material::TextureStreamingMetadataBuffer),
+				Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
+			});
+			for (auto& resource : BrProgramHostPointResources()) displacement.resources.push_back(std::move(resource));
+			service.RegisterInterface(std::move(displacement));
+		}
 		// The host's mesh and material rows, and what sampling the terrain module (Plugins/Terrain) reads and writes: its frame,
 		// material rows and runtime virtual texture, from the module itself (terrain::SamplingInterfaceResources).
 		// The RVT's entries are optional, so a graph with the terrain RVT off builds its Reyes passes without them.
@@ -205,12 +206,9 @@ namespace br::render {
 			// Surfaces are lit through the shared slab closure API (include/materials/clodHostShade.hlsli): the closure tables.
 			for (const std::string_view table : ::materials::ClosureTableNames()) shade.resources.push_back(Srv(table));
 			// A blended program's forward bucket (stage 6; include/materials/clodHostProgramSurface.hlsli) evaluates the program's
-			// kernel in the AVBOIT passes: the program table's binding, instance and footprint data. Listed here, not under the
+			// kernel in the AVBOIT passes: the program host's resources (BrProgramHostInterface.h). Listed here, not under the
 			// resolve interface, so only the passes that shade a transparent surface declare them.
-			for (const std::string_view name : { program_res::RowRecords, program_res::Rows, program_res::Constants, program_res::Spans,
-					 program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords })
-				shade.resources.push_back(Srv(name));
-			shade.resources.push_back(Uav(program_res::Footprints));
+			for (const auto& resource : BrProgramHostInterface().resources) shade.resources.push_back(resource);
 			service.RegisterInterface(std::move(shade));
 		}
 	}

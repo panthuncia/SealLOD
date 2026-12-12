@@ -16,6 +16,7 @@
 #include <Materials/Materials.h>
 #include <Materials/MaterialsModule.h>
 #include <Materials/SurfaceContract.h>
+#include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -25,6 +26,7 @@
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Integrations/Materials/BrSurfaceNames.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Integrations/Materials/Programs/BrProgramHostInterface.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -125,12 +127,10 @@ namespace br::render {
                 Builtin::CLod::GroupChunks, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
                 Builtin::SkeletonResources::InverseSkinMatrices);
-            // Compiled programs (materials_program_host.hlsli, materials_program_pixel.hlsli, materials_program_binding.hlsli).
-            builder.ShaderResource(program_res::RowRecords, program_res::Rows, program_res::Constants, program_res::Spans,
-                program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords);
-            // Their footprint feedback (materialFootprint.hlsli), which texture streaming's requests come from; materials seen in
-            // reflections ask for their mips like any others.
-            builder.UnorderedAccess(program_res::Footprints);
+            // Compiled programs: the program host interface (BrProgramHostInterface.h: the row records, the program tables and
+            // the footprint feedback, which texture streaming's requests come from; materials seen in reflections ask for their
+            // mips like any others).
+            org::modules::ShaderInterfaceDeclarer(builder).Declare(&BrProgramHostInterface());
             builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
             // The terrain module's frame, the material rows and, with the RVT, its pages and requests. Without the RVT the
