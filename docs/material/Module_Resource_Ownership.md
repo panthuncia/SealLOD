@@ -280,8 +280,8 @@ Transparency's `OitAvboitPersistentState` is the first user. Where it departs fr
   variants, since only it knows which representations a program's pipelines cover.
 - **The readback cadence is the module's; the copy is the host's.** `WordsReadback`, `FootprintFeedback` and
   `RecordPoolGrowth` take a request function rather than naming a buffer to `IReadbackService`, because footprints and the
-  pool cursor are still the host's buffers. c2 moves them to published or lifetime-class resources and the request becomes a
-  `RequestAfterGraph` by name.
+  pool cursor are still the host's buffers. c2 moves them to published resources and the request reads through the family's
+  resolver (below).
 - **Bin record words are rebuilt per upload** from the host's bin list (`BinRecordWords`); bins stay the host's.
 - **The defines split was already in place:** the module's `ProgramBinDefines` from the runtime's include path and
   namespace; the host adds its host file, debug info, the proxy's `MATERIALS_PROGRAM_PROXY` and its variant defines.
@@ -290,3 +290,31 @@ Transparency's `OitAvboitPersistentState` is the first user. Where it departs fr
 - **Stats are split:** program, retirement, coalescing and instance-row counts from `ProgramRuntime::Stats`; bins, variants,
   forward, ray-hit and old-path counts stay the host's.
 - **The dispatch file names the module** (`Materials/ProgramSourceStore.h`), so the displacement dispatch id changed once.
+
+**OP6b.2c2, the GPU-written program buffers.** The table's last `DynamicStructuredBuffer`s on the frame-boundary resize path
+(footprints, bin record words, record bases, the record pool and its cursor, bucket flags) are module publications.
+Departures:
+
+- **A third family kind, `gpuModified`** (`ORGModuleServices` `BufferFamilyDesc`): a UAV that starts from the posted image,
+  like a CPU family, but which the GPU then changes, so every post is a new version even when its bytes repeat (a content
+  revision would keep a version the GPU has written over). It excludes `gpuWritten`. `VersionedBufferFamily::PostSnapshot`
+  takes the revision explicitly for it. The record cursor (starts at zero) and the footprint words (start empty) use it; the
+  record bases and pool are `gpuWritten` (rewritten every frame, no contents).
+- **Publication, not the lifetime classes.** All four grow while frames that bind the old size are in flight, which is what
+  a version gives; a persistent resource would need the resize path this stage removes. They are four ungrouped families,
+  each posted when it grows: record bases when the bins outgrow them, the pool when the read-back cursor asks for more
+  words, footprints when the instance rows outgrow them. Nothing is copied into a grown version: the bases and pool are
+  rewritten each frame, and a new footprint version starts empty.
+- **Bin record words and bucket flags join the `Materials::Programs` group** (13 families), since both are rebuilt with the
+  rows they describe.
+- **The readback reads the family's newest version** through its resolver (`BrMaterialProgramTable::ReadbackRequest`), not
+  a resource by name. A readback that straddles a new version reads the old one, whose words stay valid (a footprint is a
+  minimum, the cursor a demand).
+- **Footprint resets are in place.** `ReadbackCaptureService::RequestReadbackAndFillAfterGraph` copies a buffer after the
+  graph and, in a second submission on the same queue, sets every word to the given value from a cached upload-heap source.
+  The first c2 build reset by posting a new empty version per answer: each new version changes the frames' binding, which
+  re-recorded kept batches (990 records naming `Programs::Footprints` in one `MaterialBaselines.cs` launch). The reset now
+  happens at the copy, not when the answer arrives, so no evaluation between the two is lost.
+- **Pixel counts and old-path counters stay `DynamicStructuredBuffer`s.** The pixel counts are the classification's buffer
+  (`MaterialManager`), which the table only reads back, and moves with the classification's buffers in OP6b.3; the old-path
+  counters are a fixed-size diagnostic that never resizes.

@@ -211,9 +211,16 @@ int main() {
 		service.Post(familyC, Intent(kPosts, 1 + kPosts % 3, kStrideC));
 		CHECK(service.GetStats().roots == roots);
 
+		// A GPU-modified family (a counter, footprint words): the same contents again are a new version, so a new root (OP6b.2c2).
+		CHECK(Throws([&] { service.RegisterFamily({ .name = "Test::Both", .elementStride = 4, .gpuWritten = true, .gpuModified = true }); }));
+		const auto familyD = service.RegisterFamily({ .name = "Test::D", .elementStride = kStrideC, .gpuModified = true });
+		service.Post(familyD, Intent(4, 7, kStrideC));
+		service.Post(familyD, Intent(4, 7, kStrideC));
+		CHECK(service.GetStats().roots == roots + 2);
+
 		service.Shutdown();
 		service.Post(familyC, Intent(kPosts + 1, 1, kStrideC));  // dropped
-		CHECK(service.GetStats().posts == 2 * kPosts + 1);
+		CHECK(service.GetStats().posts == 2 * kPosts + 3);
 		requests.Stop();
 		graph.Shutdown();
 		publisher.Shutdown();

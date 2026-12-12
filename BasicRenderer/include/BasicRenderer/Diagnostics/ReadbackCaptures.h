@@ -69,6 +69,9 @@ public:
 		org::QueueKind preferredQueueKind = org::QueueKind::Graphics) {
 		RequestReadbackCapture(kReadbackAfterGraph, resource, range, std::move(callback), preferredQueueKind);
 	}
+	// Any thread: an after-graph capture of a whole buffer, then every 32-bit word of it set to `word` in the same submission,
+	// so the next frame starts from it: a reduction's reset that changes no binding (material footprint feedback, OP6b.2c2).
+	virtual void RequestReadbackAndFillAfterGraph(org::Resource* buffer, uint32_t word, ReadbackCaptureCallback callback) = 0;
 };
 
 // The renderer's capture service. Null before the renderer initialized and after it shut down.

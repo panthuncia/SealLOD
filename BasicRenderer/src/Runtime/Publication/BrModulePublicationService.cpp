@@ -36,7 +36,7 @@ PublishedResourceKey CatalogKey(std::uint32_t family) {
 std::shared_ptr<org::Resource> DefaultFallback(const org::modules::BufferFamilyDesc& desc) {
 	org::Resource::ScopedECSRegistrationSuppression suppressECS;
 	auto buffer = CreateIndexedStructuredBuffer(static_cast<std::size_t>((std::max<std::uint64_t>)(desc.growth.minimum, 1u)),
-		desc.elementStride, desc.gpuWritten);
+		desc.elementStride, desc.gpuWritten || desc.gpuModified);
 	buffer->SetName("ModulePublicationFallback::" + desc.name);
 	return buffer;
 }
@@ -105,6 +105,8 @@ BrModulePublicationService::GroupId BrModulePublicationService::CreateGroup(std:
 
 BrModulePublicationService::FamilyId BrModulePublicationService::RegisterFamily(org::modules::BufferFamilyDesc desc, GroupId group) {
 	if (desc.elementStride == 0) throw std::invalid_argument("Module publications: family '" + desc.name + "' has no element stride");
+	if (desc.gpuWritten && desc.gpuModified)
+		throw std::invalid_argument("Module publications: family '" + desc.name + "': gpuWritten or gpuModified, not both");
 	std::scoped_lock lock(m_mutex);
 	if (group != kNoGroup && group > m_groups.size())
 		throw std::invalid_argument("Module publications: family '" + desc.name + "': unknown group " + std::to_string(group));
@@ -115,7 +117,7 @@ BrModulePublicationService::FamilyId BrModulePublicationService::RegisterFamily(
 		.address = { ArtifactKind::BufferVersion, kModulePublicationPrimaryId, id },
 		.debugName = "Module::" + desc.name,
 		.elementStride = desc.elementStride,
-		.unorderedAccess = desc.gpuWritten,
+		.unorderedAccess = desc.gpuWritten || desc.gpuModified,
 		.catalogOwner = PublishedFragmentKind::Modules,
 		.catalogUsage = PublishedResourceUsage::ShaderResource,
 		.catalogVariant = id,
@@ -163,7 +165,10 @@ void BrModulePublicationService::Submit(FamilyState& f, org::modules::BufferInte
 				std::memcpy(f.image.data() + write.byteOffset, write.bytes.data(), write.bytes.size());
 			}
 		}
-		version = f.family->PostContentSnapshot(m_requests, m_uploads, std::span<const std::byte>(f.image), intent.elementCount, capacity);
+		// A GPU-modified family's every intent is a new version, even with the last one's contents: the GPU changed the buffer.
+		version = f.desc.gpuModified
+			? f.family->PostSnapshot(m_requests, m_uploads, ++f.gpuRevision, std::span<const std::byte>(f.image), intent.elementCount, capacity)
+			: f.family->PostContentSnapshot(m_requests, m_uploads, std::span<const std::byte>(f.image), intent.elementCount, capacity);
 		if (version.revision == 0) fail("the version was not posted");
 	}
 	f.capacity = capacity;

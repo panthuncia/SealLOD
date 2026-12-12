@@ -37,6 +37,7 @@ public:
 		ReadbackCaptureCallback callback, org::QueueKind preferredQueueKind = org::QueueKind::Graphics) override;
 	void RequestGraphResourceCapture(const std::string& passName, const std::string& resourceIdentifier, const org::RangeSpec& range,
 		ReadbackCaptureCallback callback) override;
+	void RequestReadbackAndFillAfterGraph(org::Resource* buffer, uint32_t word, ReadbackCaptureCallback callback) override;
 
 	// The graph extension that places the capture sites. One per graph; it reads the sites at each build.
 	std::unique_ptr<org::IRenderGraphExtension> CreateExtension();
@@ -81,6 +82,15 @@ private:
 	// Copied by a site's recording this frame, waiting for the frame's fence value.
 	std::shared_ptr<std::vector<std::shared_ptr<Request>>> m_recordedThisFrame;
 	std::deque<Completion> m_inFlight;
+	// Upload-heap sources of the after-graph fills, one per word value, grown to the largest fill; kept until shutdown (a grown
+	// source's predecessor may still be read by a submission in flight).
+	struct FillSource {
+		rhi::ResourcePtr buffer;
+		uint64_t bytes = 0;
+	};
+	std::map<uint32_t, FillSource> m_fillSources;
+	std::vector<rhi::ResourcePtr> m_retiredFillSources;
+	rhi::ResourceHandle FillSourceFor(uint32_t word, uint64_t bytes);
 
 	friend class ReadbackCaptureExtension;
 	friend struct Site;

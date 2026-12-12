@@ -14,8 +14,9 @@
 // MakeBrMaterialProxyInstance). Every number is instance data, so all materials share it. A row whose proxy is not built yet, or
 // that has no proxy instance, renders as it did (its own variant's bin). A row already live on another program keeps that one.
 //
-// The table owns, and registers with the MaterialManager's resources (those up to InstanceRecords, and Displacement, ForwardBuckets,
-// RayHitBins and ProxyRows, as resolvers of the renderer's module publication service, below):
+// The table owns, and registers with the MaterialManager's resolvers, every buffer below, each a family of the renderer's module
+// publication service (OP6b.2; docs/material/Module_Resource_Ownership.md §8). The group Materials::Programs holds the CPU-written
+// tables, which change together; the record bases, record pool, cursor and footprints are families of their own:
 //   Materials::Programs::Bindings   uint4 per material table row: (instance row + 1, bin, Reyes bin, voxel bin); 0 = not bound,
 //                                   ~0 = the program has no bin for that geometry yet
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
@@ -37,9 +38,13 @@
 //   Materials::Programs::RayHitBins  uint per material table row: the bin its reflection ray hits list under while the row is
 //                                   live on a program whose ray hit variant is built (stage 7, below); ~0: the fixed hit shade
 //   Materials::Programs::ProxyRows  uint per material table row: its proxy instance row + 1, or 0 (stage 9, below)
-//   Materials::Evaluation::BinRecordWords, RecordBases   per bin (sized with the registry's slots)
-//   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor), kept across frames: the pool grows to the
-//                                   words frames ask for (the cursor read back after the graph), never shrinks.
+//   Materials::Evaluation::BinRecordWords  per bin (sized with the registry's slots), in the group
+//   Materials::Evaluation::RecordBases  per bin, GPU-written (the classification's scan), posted when the bins outgrow it
+//   the record pool and its cursor  (materials::surface::RecordPool, RecordCursor): the pool GPU-written, a new version when it
+//                                   grows to the words frames ask for (the cursor read back after the graph), never shrinking; the
+//                                   cursor GPU-modified, starting at zero (the classification resets and advances it)
+//   (Footprints, above, are GPU-modified: a growth is a new version of empty words; each readback's submission resets the
+//   words in place, after its copy, so a reset changes no binding.)
 //
 // Host geometry variants (stage 3f): a program is compiled once per geometry representation BasicRenderer's CLod draws it on.
 // Each variant is the host's fetch code for that representation with the same program: triangles (the plain bin), Reyes patches
@@ -359,8 +364,12 @@ namespace br::render {
 		void Upload();
 		// Gives each instance row the dynamic values of the material row that binds it (the runtime packs the records).
 		void GiveDynamicValues();
-		// A module readback request (Materials/ProgramFeedback.h) copying `buffer` after the graph; empty without the service.
-		::materials::WordsReadback::Request ReadbackRequest(const std::shared_ptr<DynamicStructuredBuffer<uint32_t>>& buffer) const;
+		// A module readback request (Materials/ProgramFeedback.h) copying a family's newest version after the graph (its resolver's
+		// resolution); refused without the service. With `fillAfter`, the copy's submission then sets every word to it.
+		::materials::WordsReadback::Request ReadbackRequest(const std::shared_ptr<org::IResourceResolver>& resolver,
+			std::optional<uint32_t> fillAfter = {}) const;
+		// The GPU-modified footprint words' next version, posted only when the feedback grows: every word empty, at its size.
+		void PostFootprints();
 		// The old-path counters (stage 14a): the last readback taken and logged when it changed, then the next asked for.
 		void TakeOldPathCounters();
 		// Folds m_oldPath into the peaks; the first non-terrain work is logged at once, not rate limited (stage 14b's gate).
@@ -410,18 +419,19 @@ namespace br::render {
 		// The published group (above), by its families' order here.
 		enum StorageFamily : uint32_t {
 			kBindings, kRows, kConstants, kSpans, kDynamicOffsets, kDynamic, kInstanceRecords, kDisplacement, kForwardBuckets,
-			kRayHitBins, kProxyRows, kStorageFamilyCount
+			kRayHitBins, kProxyRows, kBinRecordWords, kBucketFlags, kStorageFamilyCount
 		};
+		// The families outside the group: GPU-written or GPU-modified, posted when they grow (or, footprints, reset).
+		enum FeedbackFamily : uint32_t { kRecordBases, kRecordPool, kRecordCursor, kFootprints, kFeedbackFamilyCount };
+		std::array<org::modules::IModulePublicationService::FamilyId, kFeedbackFamilyCount> m_feedbackFamilies{};
+		std::array<std::shared_ptr<org::IResourceResolver>, kFeedbackFamilyCount> m_feedbackResolvers;
+		uint64_t m_recordBasesElements = 0; // the record bases' posted size (bins)
+		uint64_t m_recordPoolWords = 0;     // the record pool's posted capacity
 		std::shared_ptr<org::modules::IModulePublicationService> m_publication;
 		org::modules::IModulePublicationService::GroupId m_storageGroup = 0;
 		std::array<org::modules::IModulePublicationService::FamilyId, kStorageFamilyCount> m_storageFamilies{};
 		std::array<std::shared_ptr<org::IResourceResolver>, kStorageFamilyCount> m_storageResolvers;
 		uint64_t m_storagePosts = 0;
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_binRecordWordsBuffer;
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordBases;
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordPool;
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_recordCursor;
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_footprints;
 		::materials::FootprintFeedback m_footprintFeedback; // the buffer's words, its readback, the rows awaiting a footprint
 		::materials::RecordPoolGrowth m_recordPoolGrowth;   // the cursor's readback and the pool's next size
 		FootprintSink m_footprintSink;
@@ -453,8 +463,7 @@ namespace br::render {
 		uint32_t m_forwardHeldRows = 0;
 		bool m_skinnedGeometry = false; // a published bucket has been skinned: programs acquire their skinned forward buckets
 		std::vector<uint32_t> m_pathTraceProgramKey;                         // the programs last published for the path tracer
-		std::shared_ptr<DynamicStructuredBuffer<uint32_t>> m_bucketFlags;    // per published raster bucket: its flags
-		std::vector<uint32_t> m_publishedBucketFlags;                       // the flags m_bucketFlags holds
+		std::vector<uint32_t> m_publishedBucketFlags; // per published raster bucket: its flags (the group's BucketFlags)
 		uint32_t m_rayHitLiveRows = 0;                                      // rows the last upload lists for the hit classification
 		uint32_t m_forwardLiveRows = 0;                                     // rows the last upload moved to a forward bucket
 		uint64_t m_activeDisplacementDispatch = 0; // the dispatch the displacing passes ran at the last commit

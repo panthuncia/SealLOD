@@ -43,7 +43,7 @@ struct PathTraceState {
     // What accumulated samples depend on. Averaging across a change would keep what is no longer there. The settings that
     // change the image are in entry 5, the camera's view and unjittered projection in 6, and pathTracingCameraModelHash
     // (whatever else shapes primary rays, such as a lens) mixed with tableCodeHash in 7.
-    std::array<uint64_t, 13> accumulationScene{};
+    std::array<uint64_t, 14> accumulationScene{};
     // Frames traced since the last restart: the accumulation buffer's alpha once they have executed. Read under mutex.
     uint64_t accumulatedFrames = 0u;
     uint64_t accumulationRestarts = 0u;
@@ -472,17 +472,19 @@ public:
             const uint64_t camera = context->hasPrimaryCamera
                 ? HashCameraMatrices(context->primaryCamera.info.view, context->primaryCamera.info.unjitteredProjection) : 0u;
             // What the samples see besides the camera: the RT scene, texture residency, the environment (its image and the
-            // bright cone the SH pass finds), the lights and the published materials and terrain. Any of them changing
-            // mid-accumulation left a run-dependent number of samples of the old state in the image (BF-30).
+            // bright cone the SH pass finds), the lights and the published materials and terrain, and the modules' publications
+            // (the material programs' rows and their per-instance and dynamic values, Materials_Cutover.md D19). Any of them
+            // changing mid-accumulation left a run-dependent number of samples of the old state in the image (BF-30).
             const auto* published = context->publishedRendererState.get();
             const auto fragment = [published](br::render::PublishedFragmentKind kind) {
                 return published ? published->Fragment(kind).revision : 0ull;
             };
-            std::array<uint64_t, 13> scene = { stats.instances, stats.clustersInBvh, stats.clasBuildsTotal, stats.clasFreedTotal,
+            std::array<uint64_t, 14> scene = { stats.instances, stats.clustersInBvh, stats.clasBuildsTotal, stats.clasFreedTotal,
                 context->materialTextureStreamingStats.totalResidentBytes, (uint64_t(frame.maxBounces) << 32u) | frame.flags,
                 camera, settings.getSettingGetter<uint64_t>("pathTracingCameraModelHash")(), context->environmentRevision,
                 context->lightTables ? HashLightTables(*context->lightTables) : 0ull, fragment(br::render::PublishedFragmentKind::Materials),
-                fragment(br::render::PublishedFragmentKind::TextureImages), fragment(br::render::PublishedFragmentKind::Terrain) };
+                fragment(br::render::PublishedFragmentKind::TextureImages), fragment(br::render::PublishedFragmentKind::Terrain),
+                fragment(br::render::PublishedFragmentKind::Modules) };
             // The lens's focus is per frame, outside the lens hash: the GPU restarts the frame it moves (LensFocusRestart), and this
             // word (the manual focus, or the autofocus epoch last read back) keeps accumulatedFrames from counting past that.
             if (m_lens && frame.lens && frame.lens->Active()) scene[7] ^= m_lens->FocusRestartKey() * 0x9E3779B97F4A7C15ull;

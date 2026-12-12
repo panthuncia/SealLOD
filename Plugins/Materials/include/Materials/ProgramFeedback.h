@@ -62,8 +62,8 @@ namespace materials {
 
 	// Footprint feedback (Materials_Cutover.md stage 3e; MaterialsShaders/include/materialFootprint.hlsli): per instance row,
 	// kBases words, each the finest log2 footprint of one coordinate base its program reports. Every readback is turned into the
-	// textures' footprints with the program's feedback plan (a role with no base takes the finest of its instance's bases), and
-	// the words are then reset (the host clears its buffer).
+	// textures' footprints with the program's feedback plan (a role with no base takes the finest of its instance's bases). The
+	// host resets the words once a readback has copied them (BasicRenderer in the readback's own submission, after the copy).
 	class FootprintFeedback {
 	  public:
 		static constexpr uint32_t kBases = slab::mg::kFeedbackMaxBases;
@@ -80,7 +80,7 @@ namespace materials {
 		// The host's streaming: the textures' footprints of one answer.
 		using Sink = std::function<void(std::span<const TextureFootprint>)>;
 		// The last answer, as textures' footprints for `sink` (none when it is empty, or no texture has one); then the rows
-		// awaiting their first footprint are settled. Returns whether an answer arrived (the host then resets its buffer).
+		// awaiting their first footprint are settled. Returns whether an answer arrived.
 		bool Take(const ProgramRuntime &runtime, const Sink &sink);
 
 		// An instance went live in the host: its streamed textures hold their bootstrap mip until a footprint reaches streaming,

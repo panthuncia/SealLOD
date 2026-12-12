@@ -33,6 +33,7 @@ struct FrameReadbackCaptures::Request {
 	rhi::ResourcePtr readback; // The copy's destination, made when the copy is recorded.
 	std::shared_ptr<org::Resource> readbackResource; // Or a destination the requester made (AwaitCopy).
 	uint64_t totalBytes = 0;
+	std::optional<uint32_t> fillAfter; // After-graph: every word of the buffer set to this after the copy.
 };
 
 struct FrameReadbackCaptures::Site {
@@ -245,6 +246,42 @@ void FrameReadbackCaptures::RequestReadbackCapture(const std::string& passName, 
 	AddPendingLocked(passName, "#" + std::to_string(resource->GetGlobalResourceID()), {}, shared, std::move(request));
 }
 
+void FrameReadbackCaptures::RequestReadbackAndFillAfterGraph(org::Resource* buffer, uint32_t word, ReadbackCaptureCallback callback) {
+	if (!buffer || !callback || IsTexture(*buffer)) return;
+	auto request = std::make_shared<Request>();
+	request->resource = buffer->shared_from_this();
+	request->callback = std::move(callback);
+	request->result.desc.kind = ReadbackResourceKind::Buffer;
+	request->result.desc.resourceId = buffer->GetGlobalResourceID();
+	request->fillAfter = word;
+	std::scoped_lock lock(m_mutex);
+	if (m_accepting) m_afterGraph.push_back(std::move(request));
+}
+
+rhi::ResourceHandle FrameReadbackCaptures::FillSourceFor(uint32_t word, uint64_t bytes) {
+	auto& source = m_fillSources[word];
+	if (source.buffer && source.bytes >= bytes) return source.buffer->GetHandle();
+	if (source.buffer) m_retiredFillSources.push_back(std::move(source.buffer));
+	const uint64_t size = (std::max<uint64_t>)(bytes, 2u * source.bytes);
+	auto device = DeviceManager::GetInstance().GetDevice();
+	rhi::ResourceDesc desc{};
+	desc.type = rhi::ResourceType::Buffer;
+	desc.heapType = rhi::HeapType::Upload;
+	desc.buffer.sizeBytes = size;
+	desc.debugName = "ReadbackCaptureFill";
+	rhi::ResourcePtr buffer;
+	if (rhi::Failed(device.CreateCommittedResource(desc, buffer))) return {};
+	void* mapped = nullptr;
+	buffer->Map(&mapped);
+	if (!mapped) return {};
+	auto* words = static_cast<uint32_t*>(mapped);
+	for (uint64_t i = 0; i < size / sizeof(uint32_t); ++i) words[i] = word;
+	buffer->Unmap(0, size);
+	source.buffer = std::move(buffer);
+	source.bytes = size;
+	return source.buffer->GetHandle();
+}
+
 void FrameReadbackCaptures::RequestGraphResourceCapture(const std::string& passName, const std::string& resourceIdentifier,
 	const org::RangeSpec& range, ReadbackCaptureCallback callback) {
 	if (resourceIdentifier.empty() || !callback || passName == kReadbackAfterGraph) return;
@@ -314,6 +351,31 @@ void FrameReadbackCaptures::SubmitAfterGraph(org::ExternalClient& client, uint32
 		std::scoped_lock lock(m_mutex);
 		if (m_accepting) for (auto& request : requests) m_afterGraph.push_back(std::move(request));
 		return;
+	}
+	// The fills, after the copies they follow (the same queue, in order): the buffers' next frame starts from the word.
+	std::vector<std::shared_ptr<Request>> fills;
+	for (const auto& request : recorded) {
+		if (request->fillAfter) fills.push_back(request);
+	}
+	if (!fills.empty()) {
+		std::vector<org::ExternalClient::Access> fillAccesses;
+		const org::ResourceState copyDest{rhi::ResourceAccessType::CopyDest, rhi::ResourceLayout::CopyDest, rhi::ResourceSyncState::Copy};
+		for (const auto& request : fills) fillAccesses.push_back({request->resource.get(), {}, copyDest});
+		try {
+			client.Submit(queueSlot, fillAccesses, [&](rhi::CommandList& list) {
+				for (const auto& request : fills) {
+					const auto source = FillSourceFor(*request->fillAfter, request->totalBytes);
+					if (!source.valid()) {
+						spdlog::error("ReadbackCapture: no fill source for {} bytes; '{}' is not reset", request->totalBytes, request->resource->GetName());
+						continue;
+					}
+					list.CopyBufferRegion(request->resource->GetAPIResource().GetHandle(), 0, source, 0, request->totalBytes);
+				}
+			}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(fills), {}, true, {});
+		} catch (const std::exception& error) {
+			// Not retried: the buffer keeps its words, and the next readback reads them with the new ones (a reset missed, not data).
+			spdlog::error("ReadbackCapture: after-graph fill failed: {}", error.what());
+		}
 	}
 	std::scoped_lock lock(m_mutex);
 	for (auto& request : recorded) m_inFlight.push_back({signal.timeline, signal.value, std::move(request), {}, signal.failed});
