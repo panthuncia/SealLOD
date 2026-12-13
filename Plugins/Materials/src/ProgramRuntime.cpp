@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "Materials/MaterialDynamicRecord.h"
+#include "Materials/OverlaySources.h"
 #include "Materials/ProgramSourceStore.h"
 
 namespace materials {
@@ -24,8 +25,18 @@ namespace materials {
 		entry.key = source.source.fileName;
 		entry.name = source.material + " (" + entry.key + ")";
 		const auto &program = *source.program;
-		entry.recordWords = program.surface.maySimple ? 0u : (program.fits.front().recordBytes + 3u) / 4u;
+		// The record a pixel of the bin may write: the program's fit, or a composed pixel's (OP7.1: the overlay plans of the same
+		// preset, when the host has overlay sources). A composed pixel without record space would be projected to the simple
+		// pixel. As in RecordAfter, a fitted single slab has a free F90, so it takes a record.
+		uint32_t recordBytes = program.surface.maySimple ? 0u : program.fits.front().recordBytes;
 		entry.closures = program.fits.front().plan.after.closures;
+		for (const slab::mg::ProgramOverlayFit &overlay : program.overlayFits) {
+			if (overlay.preset != program.fits.front().preset) continue;
+			const auto &after = overlay.plan.after;
+			recordBytes = std::max(recordBytes, after.recordBytes == 0 && after.closures == 1 ? 20u : after.recordBytes);
+			entry.closures = std::max(entry.closures, after.closures);
+		}
+		entry.recordWords = (recordBytes + 3u) / 4u;
 		entry.dynamicLayout = program.Constants(slab::mg::ConstantClass::PerFrameDynamic);
 		entry.instanceLayout = program.Constants(slab::mg::ConstantClass::PerInstance);
 		entry.feedback = source.source.feedback;
@@ -358,6 +369,11 @@ namespace materials {
 		}
 	}
 
+	void ProgramRuntime::SetObjectOverlay(uint64_t objectId, std::vector<std::array<uint32_t, 4>> record) {
+		if (record.empty()) m_objectOverlays.erase(objectId);
+		else m_objectOverlays[objectId] = std::move(record);
+	}
+
 	namespace {
 		// The record of `layout` holding those of `values` it has a slot for; empty when it has none of them. Integer and boolean
 		// slots take the first component.
@@ -408,6 +424,8 @@ namespace materials {
 				if (!record.empty()) keys.push_back({ objectId, program, append(record) });
 			}
 		}
+		// Overlay opt-ins (Materials/OverlaySources.h) under the key no program slot reaches.
+		for (const auto &[objectId, record] : m_objectOverlays) keys.push_back({ objectId, kOverlayRecordProgram, append(record) });
 		out.instanceRecords = BuildInstanceRecordTable(keys);
 	}
 

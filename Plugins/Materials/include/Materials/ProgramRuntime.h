@@ -173,6 +173,10 @@ namespace materials {
 		void SetDynamicValues(std::vector<std::pair<uint32_t, Values>> values);
 		// Sets (value) or clears (nullopt) an object's per-instance value; every program with that slot reads it.
 		void SetObjectValue(uint64_t objectId, const std::string &slot, std::optional<std::array<float, 4>> value);
+		// Sets (a record, PackOverlayRecord's) or clears (empty) an object's overlay opt-in (Materials/OverlaySources.h): the record
+		// is keyed by (the object, kOverlayRecordProgram) in the per-instance record table.
+		void SetObjectOverlay(uint64_t objectId, std::vector<std::array<uint32_t, 4>> record);
+		bool HasObjectOverlays() const { return !m_objectOverlays.empty(); }
 
 		// The storage images (rows, constants and spans as the pool holds them; the value records rebuilt whole).
 		void BuildStorage(ProgramStorage &out) const;
@@ -230,6 +234,7 @@ namespace materials {
 		std::vector<Freeing> m_freeing;
 		std::vector<std::pair<uint32_t, Values>> m_dynamicValues;
 		std::map<uint64_t, Values> m_objectValues; // ordered: stable records
+		std::map<uint64_t, std::vector<std::array<uint32_t, 4>>> m_objectOverlays; // ordered: stable records
 		std::vector<std::vector<float>> m_feedbackOffsets; // per instance row, per role
 		std::unordered_map<uint32_t, FamilyData> m_family; // per instance row of a family program
 	};

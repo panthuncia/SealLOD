@@ -1,0 +1,192 @@
+# Materials the graph language cannot express: a study
+
+Written 2026-12-12 with OD28 (Materials_Overhaul_Plan.md §11.2, §13). OD28 keeps the terrain's layers in terrain HLSL behind a
+thin graph over `terrain.surface`, because the graph language cannot say what the terrain does. This study asks what it would
+take for the language to say it, and the related cases: per-region layer loops, texture arrays, and the iterative and
+cooperative techniques around them. It compares what other systems do, lists the gaps, and recommends a design with its costs
+and the decisions it raises. Nothing here is scheduled; the natural home is OP9, which writes Skyrim's `land` library function.
+
+Two directions were asked for, and they combine:
+
+1. **The language expresses these materials naturally and efficiently** (the owner's preference).
+2. **An API for HLSL custom nodes that blend like any node**: hand-written HLSL that yields a surface the compiler composes,
+   fits and stores like a graph's.
+
+## 1. The cases
+
+What the terrain does today (`Plugins/Terrain/shaders/include/terrainCommon.hlsli`, `TerrainEvaluateSurface`), and its
+relatives in other content:
+
+| # | Case | Today | Why a graph cannot say it |
+|---|---|---|---|
+| C1 | **Per-region layer loop.** A region (a terrain cell quadrant) lists its layers: `region.layerRefCount` references into a layer table, each with textures, tiling, height-blend and glint parameters. The pixel loops over them (`[loop] for (localLayer < region.layerRefCount)`). | Terrain HLSL. | Graphs have no loops (MaterialX has none), and the trip count is data, not a compile-time constant. |
+| C2 | **Texture sets as data.** Each layer's diffuse, normal and height are bindless descriptors (streaming texture ids) in the layer record. | Terrain HLSL reads the ids from a structured buffer. | A graph's textures are instance constants (one handle per `Sample` node). A list of handles indexed by a loop variable is not a value the language has. Texture arrays (`Texture2DArray`) exist as a handle type (§3.1), but the terrain has none: its layers are separate, separately streamed textures. |
+| C3 | **Weights from a cached field with cooperative loading.** Layer weights are cubic-interpolated from per-region weight blocks that a thread group loads into group-shared memory first. | Terrain HLSL in the evaluation pass. | A program is per sample; it cannot cooperate across a group. The weight lookup is a provider (a resource view) at best. |
+| C4 | **Height-based layer blending across the list.** Weights sharpened by each layer's height (`TerrainHeightBlendWeights`), normalised over all layers. | Terrain HLSL. | A reduction over the list: every layer's height must be known before any layer's final weight. Expressible for a fixed list as a graph, not for a data-sized one. |
+| C5 | **Stochastic tiling.** Three hex-grid samples per texture, variance-preserving blend through an inverse LUT. | Terrain HLSL. | Expressible as a subgraph (three samples, arithmetic, a LUT sample), but cost and gradients want it hand-tuned: a natural custom node. |
+| C6 | **Parallax occlusion mapping** over the blended height. | Terrain HLSL (`TerrainParallaxCoords`, a `[loop]` march). | Iterative (plan §16 item 8: a custom node taking texture handles). |
+| C7 | **Dominant-layer selection.** The glint of the layer with the largest weight. | Terrain HLSL (`TerrainSampleDominantGlint`). | An arg-max over a data-sized list. |
+| C8 | **A surface whose closure count follows data.** A layer of another kind (wet mud, snow with glints) where present. | Not done: today's terrain is one slab. | The normal form's shape is static per program (OD19). A loop can only make a shape-uniform result (all layers `Parameter`-mixed into one closure) or a bounded worst case. |
+
+Outside terrain the same shapes recur: vertex-painted multi-layer walls (a fixed 2-4 layers: C4 and C5, no C1), decal and
+splat atlases (C2), snow and moss over anything (overlay sources, done in OP7.1), triplanar rocks (fixed, expressible).
+
+## 2. What other systems do
+
+**Unreal Engine, Substrate.** Substrate's material is a tree of slabs combined by operators: horizontal mix, vertical layer,
+add, weight, and select (Siggraph 2023, the PDF beside this doc). The tree is compiled; at run time each pixel holds at most
+a budgeted number of closures, and an over-budget tree is simplified at compile time ("Substrate tree" simplification, with
+a per-platform closure budget). Layering is therefore static in structure. Variable layer counts do not exist inside a
+material; they come from the systems below, which generate a static material per combination.
+
+**Unreal Engine, Material Layers and Landscape.** *Material Layers* (the layer-stack asset) compile a fixed stack of
+material-attribute functions blended by masks into one shader; changing the stack's structure on an instance makes a new
+permutation. *Landscape* materials use `Landscape Layer Blend` (weight, height and alpha blend modes) over named layers whose
+weights come from weight maps (four layers per RGBA map). The engine compiles a material permutation per combination of
+layers a landscape component actually uses, so each component's shader has a fixed, small layer list; the cost of many
+layers is paid in permutations, not in loops. The texture sampler limit caps the list (shared samplers lift it). Runtime
+Virtual Texturing caches the blended result for distant terrain and for meshes that blend with it (mesh blending reads the
+RVT, as our §7.2 (c) and OP7.4 plan). *Custom* expression nodes take arbitrary HLSL, may loop, and can take texture objects
+as inputs; they output values, not surfaces (a Custom node cannot emit a Substrate slab; its outputs feed slab inputs).
+
+**MaterialX and OpenPBR.** MaterialX node graphs have no loops and no arrays of textures (`filename` is a single image, with
+`<UDIM>` and other tokens resolved per file). Layering is the `layer` BSDF node (vertical) and `mix` (horizontal), and
+OpenPBR is one monolithic surface model (base, specular, coat, fuzz, thin film, transmission, subsurface) whose layers are
+fixed by the model: a layered look is expressed by parameters, not by stacking surfaces. Custom nodes are a `nodedef` plus an
+`implementation` per target (inline `sourcecode` or a file and function), returning values or closures in the target's own
+closure model. Iteration lives in custom implementations only.
+
+**Frostbite.** The published terrain work (Andersson, "Terrain Rendering in Frostbite Using Procedural Shader Splatting",
+Siggraph 2007; Widmark, "Terrain in Battlefield 3", GDC 2012) splats procedural material shaders per terrain tile and caches
+the result in a virtual texture: the per-pixel cost is a cache read, and the layer loop runs only when a page is (re)built.
+The shader graph system generates fixed-structure shaders; layer variability is handled by which shaders a tile's splat
+list runs, chosen on the CPU.
+
+**Unity HDRP, LayeredLit.** A fixed maximum of four layers (base plus three), blended by vertex colour or mask, optionally
+by height ("height-based blend" with a transition width and per-layer height offset), compiled as keywords per enabled layer
+count. No data-driven count.
+
+**Far Cry and other open-world terrains** (Ubisoft's adaptive virtual textures, GDC 2015 and 2018) follow Frostbite: a
+material id or weight map per texel, a bake into a virtual texture page with all layers, and only the page read per pixel.
+
+**What they share.** No production system exposes a data-sized loop over layers to authors in its graph language. Two
+strategies replace it: (i) *permutation by combination* (Unreal Landscape, Unity), where each region's actual layer list
+compiles to a fixed shader, and (ii) *bake to a cache* (Frostbite, Far Cry, Unreal RVT), where the loop runs at page build in
+code the engine owns. Hand-written code (Custom nodes, implementations) covers iteration everywhere. None lets custom code
+return a closure that the layering system then fits: custom code feeds a fixed closure's inputs.
+
+## 3. Our gaps, against the cases
+
+| Need | Cases | Our language today |
+|---|---|---|
+| A loop over a data-sized list, with a bound | C1, C4, C7 | None. |
+| A list of records as an external value (count, per-element fields, texture handles) | C1, C2 | Externals are single values; a resource-view provider can expose a buffer, but a graph cannot index it by a loop variable. |
+| Texture handles as values passed through to nodes | C2, C6 | Plan §16 item 8 already needs it (handles as values in the instance layout); not built. |
+| A reduction across iterations (normalise, arg-max) | C4, C7 | None. |
+| Cross-sample cooperation | C3 | Out of scope for programs: the provider's pass does it, and the program reads a resource view. |
+| Iterative techniques | C6 | Custom value nodes (Function providers), planned with handle arguments. |
+| A surface from hand-written code that composes like a graph's | C5 wrapped, C8, CS-style content | Field surfaces (`Input("terrain.surface")`, a module-registered surface) exist as *inputs*, and overlay sources (OP7.1) as run-time operands; a custom node returning a surface with a declared shape does not. |
+
+## 4. Direction 1: the language says it
+
+**Bounded folds over lists.** A new graph construct, `fold`:
+
+```
+fold(list, body, combine, max)
+```
+
+- `list` is an external of a new provider shape, a **record list**: a count and a per-element record (typed fields,
+  texture handles among them) at a sample (the terrain region's layer list; a splat atlas's entries). The provider is a
+  resource view; its accessor is `uint Count(s)` and `Record Get(s, i)`.
+- `body` is a graph function from a record (and the sample) to a value or a surface.
+- `combine` is `sum` (values), `Mix(…, Parameter)` (surfaces of one closure structure: the result is one closure set, the
+  terrain's case), `Mix(…, Exact)` (keeps every element's closures: the shape is the body's times `max`, which the fit then
+  brings to budget at compile time), `argmax(key)` (C7), or a two-pass `normalize(weightField)` (C4: first fold the
+  weights, then the surfaces).
+- `max` bounds the trip count. The compiler emits a `[loop]` with an early out at `Count`, and the normal form's static shape
+  is the combine's shape at `max` (one closure set for `Parameter`).
+
+**Handle values.** Texture handles become values with a type per dimension (the §3.1 handle types), legal in records and as
+node arguments; a `Sample` node samples a handle value (with `NonUniformResourceIndex` when the compiler cannot prove it
+uniform across the wave). This is plan §16 item 8's requirement, made general.
+
+**Derivatives.** The body is per sample, so its gradients are the sample's; a handle from data carries none (item 8's rule).
+POM stays a custom node.
+
+**What the terrain becomes.** `land = fold(terrain.layers, LandLayer, Mix(Parameter), 8)` with `LandLayer` a library function
+(stochastic sample custom node, height, normal, slab inputs), the weights from a `terrain.weights` resource view (the
+cooperative load moves into its producing pass, C3), the height-blend as a first fold. The RVT bake compiles the same program
+in a `Field` context.
+
+**Costs.**
+
+| Item | Work | Risk |
+|---|---|---|
+| Record-list provider shape, accessor generation, presence and fallback rules (§3.3's table, extended) | Medium | Low: a resource view with a generated accessor. |
+| Handle values in records and node arguments; instance layout carrying handles; `NonUniformResourceIndex` analysis | Medium | Divergent sampling cost on the GPU when regions differ inside a wave. |
+| `fold` in the IR, the optimiser (constant folding, slice splitting inside loops), the derivative plan, code generation | Large | Loops defeat some of the compiler's whole-graph rewrites (CSE across iterations, constant folding of per-element data); the slices must still split (a coverage slice that folds only the coverage). |
+| CPU twin (interpreter loops) and the reference (MaterialX has no loop: our `brlib` node, with an unrolled MaterialX expansion for a fixed `max` as the reference) | Medium | The unrolled reference grows with `max`. |
+| Normal form: `Exact` folds produce `max`-sized shapes; the fit's compile time grows with them | Small (Parameter) to medium (Exact) | The shape at `max` drives the record budget; most uses must be `Parameter`. |
+| Performance parity with today's terrain | Unknown until measured | The hand-written terrain is tuned (shared weights, LUT tricks). A generated loop must match within the 3% rule at the terrain pose, or the terrain keeps the custom-node route. |
+
+Altogether about the size of an OP stage pair (language plus terrain port), and OP9's `land` function is the natural place.
+
+## 5. Direction 2: HLSL custom surface nodes
+
+A **custom surface node** is a Function provider (§3.3) whose output type is `surface`, with what a surface needs declared at
+registration:
+
+- **Static shape** (as overlay sources declare theirs, OD19): closures by kind, covers, the record bound. The compiler plans
+  fits against it like any subgraph's shape.
+- **The function** writes a `MaterialsForm`-shaped result (closure inputs per declared closure, weights, covers) through a
+  generated struct, so the compiler binds its outputs into the program's normal form. Inside, anything goes: loops, handles
+  from its own records, group-shared data is still out (per sample).
+- **Slices**: an optional coverage function and displacement function; without them the node has none (coverage 1, no
+  displacement), stated in the program's metadata.
+- **Requirements, footprint, determinism, derivatives** as §3.3 asks of any provider.
+- **CPU twin** optional (OD11): without one, raster against path tracer, and the report says so.
+
+Composition then works unchanged: `Mix(rock, customSurface, w)`, `Layer(dust, customSurface)`, an overlay source whose sample
+function calls it.
+
+**What the terrain becomes.** `land = TerrainLand(...)`, the existing evaluation behind a custom surface node with a one-slab
+shape: what OD28 (a) does today with `terrain.surface`, made a general facility rather than a terrain-module special input.
+
+**Costs.**
+
+| Item | Work | Risk |
+|---|---|---|
+| Surface-typed Function providers: shape declaration, generated output struct, binding into the normal form | Small to medium | Low: field surfaces and overlay sources already do most of it. |
+| Handle values as node arguments (shared with direction 1) | Medium | As above. |
+| Optimiser opacity | none | The compiler cannot fold constants into it, split its slices, or share its samples with the rest of the graph. |
+| Validation | Small | No CPU twin by default; agreement is by path tracer only. |
+| Portability | none | HLSL only; a second target (a Vulkan host's SPIR-V through DXC is fine; a MaterialX export is not) writes its own. |
+
+## 6. Recommendation
+
+Both, in this order:
+
+1. **Custom surface nodes first** (direction 2), with handle values as node arguments. They are small, they generalise what
+   OD28 (a) and OP7's overlay sources already do, they give Community Shaders and other hosts an escape hatch for hand-tuned
+   code that still composes and fits, and they give the terrain a uniform route (`TerrainLand` as one node) before the
+   language can say it. Gate: a custom one-slab surface node in a `Mix` with a graph surface, CPU-less agreement with the path
+   tracer, 0 compiles, and the terrain through it within 3% of OD28 (a)'s cost.
+2. **`fold` over record lists second** (direction 1), in OP9 when the `land` library function is written: the terrain's
+   layers as library functions over a `terrain.layers` list, `Parameter` combine, handle values, the weights as a resource
+   view. Keep the custom node as the fallback if the generated loop does not meet the 3% rule, and measure both at the
+   terrain pose before deleting either.
+3. **Not** cross-sample cooperation in programs (C3): it stays in provider passes, which already order before evaluation.
+4. **Not** data-dependent shapes (C8 beyond a bound): a bounded `Exact` fold is the most the static-shape normal form allows;
+   a region with a wet-mud layer pays the bound everywhere the program runs, so such layers should be overlay sources (OP7)
+   instead, which cost only where present.
+
+## 7. Decisions this raises
+
+| ID | Decision | Recommendation |
+|---|---|---|
+| LS1 | Which direction, in which order | Custom surface nodes first, `fold` in OP9 (§6). |
+| LS2 | Custom surface nodes' contract: must they declare coverage and displacement slices, and is a CPU twin required? | Slices optional (absent means none, stated in metadata); CPU twin optional per OD11. |
+| LS3 | Handle values: a texture handle as a graph value (in records and node arguments), with the instance layout carrying it | Yes; it serves item 8 (POM), both directions and splat atlases. |
+| LS4 | `fold` combines: which are in the first version | `sum`, `Mix(Parameter)`, `argmax`; `Mix(Exact)` only with an explicit `max` of at most the budget's closure count. |
+| LS5 | Group-shared cooperation in programs | No: provider passes do it and publish a resource view. |
+| LS6 | Terrain in OP9: graph (`fold`) or custom node | Whichever meets the 3% rule at the terrain pose; the graph if both do. |

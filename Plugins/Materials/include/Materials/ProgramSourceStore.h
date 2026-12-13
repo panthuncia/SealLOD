@@ -20,6 +20,8 @@
 //         bool MaterialsCoverageDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out bool covered)
 //     for passes that test coverage where no program of their own can run (inline ray queries; Materials_Overhaul_Plan.md §16
 //     item 6). Unlike the displacement dispatch there is none over no case (CoverageTarget is null).
+//   - The overlay dispatch (OP7.1, Materials/OverlaySources.h): MaterialsPrograms/o_<id>.hlsli over a host's overlay sources,
+//     written once from the source set's text (WriteOverlayDispatch).
 //
 // Thread-safe. CPU-only and free of renderer types.
 
@@ -89,6 +91,10 @@ namespace materials {
 		std::shared_ptr<const ProgramDispatch> CoverageDispatchById(uint64_t id) const;
 		std::shared_ptr<const ProgramDispatch> WriteCoverageSet(std::span<const slab::mg::GeneratedProgram> cases, std::string &error);
 
+		// The overlay dispatch (OP7.1): `body` is OverlaySourceSet::DispatchText over `sources` sources, written once as
+		// MaterialsPrograms/o_<id>.hlsli (and its archive copy). Null with `error` set when it cannot be written.
+		std::shared_ptr<const ProgramDispatch> WriteOverlayDispatch(const std::string &body, size_t sources, std::string &error);
+
 		const std::filesystem::path &GeneratedRoot() const { return m_generated.Root(); }
 		std::filesystem::path GeneratedDirectory() const { return m_generated.Directory(); }
 		std::filesystem::path ArchiveDirectory() const { return m_archive.Directory(); }
@@ -110,6 +116,8 @@ namespace materials {
 		Set &SetOf(Kind kind) { return kind == Kind::Displacement ? m_displacement : m_coverage; }
 		const Set &SetOf(Kind kind) const { return kind == Kind::Displacement ? m_displacement : m_coverage; }
 		std::shared_ptr<const ProgramDispatch> MakeDispatchLocked(Kind kind, const std::map<uint32_t, Case> &cases, std::string &error);
+		std::shared_ptr<ProgramDispatch> WriteDispatchFileLocked(const char *prefix, const char *guard, const char *what, size_t count, const std::string &body,
+																 std::string &error);
 		void RetargetLocked(Kind kind);
 		void SeedLocked(Kind kind);
 		bool AddCaseLocked(Kind kind, uint32_t caseId, uint64_t key, const std::string &includePath, const std::string &ns, std::string *holder);

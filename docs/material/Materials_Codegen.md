@@ -204,6 +204,15 @@ occupancy and capture): the surface slice's C and U as `float4(U, C)`, without t
 feedback. The fit and the fold keep C and U, so they equal the fitted tree's; a composing host (`MATERIALS_KERNEL_COMPOSE`)
 has no such kernel and runs the fitted one.
 
+Compose (OP7.1). With `MATERIALS_KERNEL_COMPOSE` and `MATERIALS_OVERLAY_DISPATCH` (the host's generated `o_<id>.hlsli`), the
+kernel includes `materialOverlay.hlsli`, which implements `MaterialsHostOverlaySource` for every host: the instance's overlay
+record (module storage, program key `kOverlayRecordProgram`), the host's `MaterialsHostOverlayQuery`, the source's sample
+through the dispatch, and the weight policy. The `height` policy reads the program's `blend.height` through
+`EvaluateBlend(s, row, MATERIALS_OVERLAY_BLEND_HEIGHT)`; the host passes the export's index as that define when the program
+has one, so the generated text and the generator version do not change. `MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES` sizes the form
+for the largest overlay plan. A composed pixel's record is the larger of the program's and its overlay plans' (same preset):
+`ProgramRuntime::Add` sizes the bin's record words from both, so a composed pixel is not projected to the simple pixel.
+
 The host implements the file `MATERIALS_PROGRAM_HOST_FILE` names (BasicRenderer's is `MaterialsHost/materials_program_host.hlsli`).
 The complete list is in `materialProgram.hlsli`'s
 header:

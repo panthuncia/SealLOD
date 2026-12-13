@@ -3,6 +3,8 @@
 // their archive, the displacement dispatch, the proxy program, coalescing, footprint feedback, the record pool's growth and the
 // record words per bin.
 
+#include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cmath>
 #include <cstring>
@@ -16,6 +18,7 @@
 #include <vector>
 
 #include "Materials/MaterialDynamicRecord.h"
+#include "Materials/OverlaySources.h"
 #include "Materials/ProgramFeedback.h"
 #include "Materials/ProgramRuntime.h"
 #include "Materials/ProgramSourceStore.h"
@@ -476,12 +479,104 @@ namespace {
 		Require(words[3] == runtime.Program(child).recordWords && words[0] == 0u && words[7] == 0u, "bin record words");
 	}
 
+	// Overlay sources (OP7.1): the registry, an instance's opt-in record through the per-instance table, the dispatch's text and
+	// file, and the weight policies' CPU twin.
+	void TestOverlaySources() {
+		materials::OverlaySourceSet set;
+		std::string error;
+		Require(set.Add(materials::PlaneOverlaySource("ground"), &error), "a source registers");
+		Require(!set.Add(materials::PlaneOverlaySource("ground"), &error) && !error.empty(), "a name registers once");
+		materials::OverlaySourceDesc screen = materials::PlaneOverlaySource("decal", slab::OverlayOperator::LayerOver);
+		screen.domain = materials::OverlayDomain::Screen;
+		screen.include = "Test/decal.hlsli";
+		screen.function = "TestDecal";
+		Require(set.Add(screen, &error), "a screen source registers");
+		materials::OverlaySourceDesc empty = materials::PlaneOverlaySource("empty");
+		empty.shape.closures.clear();
+		Require(!set.Add(empty, &error), "an empty shape is refused");
+		const auto shapes = set.Shapes();
+		Require(shapes.size() == 2u && shapes[0].name == "ground" && shapes[1].op == slab::OverlayOperator::LayerOver && set.MaxClosures() == 1u, "the shapes");
+		Require(set.Find("decal") && !set.Find("missing"), "find by name");
+		Require(materials::OverlaySourceId("a") == 0xe40c292cu, "the id: FNV-1a 32 of the name, as the compiler's kOverlaySources");
+		const std::string text = set.DispatchText();
+		const std::string groundCase = std::format("case 0x{:08x}u", materials::OverlaySourceId("ground"));
+		const size_t screenIf = text.find("#if defined(MATERIALS_OVERLAY_SCREEN)");
+		Require(text.find("#include \"MaterialsShaders/include/overlayPlane.hlsli\"") < screenIf && text.find(groundCase) != std::string::npos &&
+					screenIf != std::string::npos && text.find("TestDecal(q, r, o)") > text.find("#if defined(MATERIALS_OVERLAY_SCREEN)", text.find("MaterialsOverlayDispatch")),
+				"the dispatch: field sources always, screen sources under MATERIALS_OVERLAY_SCREEN");
+
+		TempDir temp;
+		materials::ProgramSourceStore store(temp.path / "generated", temp.path / "archive");
+		const auto dispatch = store.WriteOverlayDispatch(text, set.Sources().size(), error);
+		Require(dispatch && dispatch->includePath.find("/o_") != std::string::npos, "the overlay dispatch's file");
+		const std::string file = dispatch->includePath.substr(dispatch->includePath.find_last_of('/') + 1u);
+		Require(ReadText(store.GeneratedDirectory() / file).find(text) != std::string::npos && ReadText(store.ArchiveDirectory() / file) == ReadText(store.GeneratedDirectory() / file),
+				"the dispatch and its archive copy");
+		Require(store.WriteOverlayDispatch(text, set.Sources().size(), error)->id == dispatch->id, "named by content");
+
+		materials::OverlayBinding binding;
+		binding.source = "ground";
+		binding.policy = materials::OverlayPolicy::Height;
+		binding.weight = 0.75f;
+		binding.offset = -0.1f;
+		binding.band = 0.2f;
+		binding.heightScale = 2.0f;
+		binding.thickness = 0.01f;
+		binding.sourceA = { 0.5f, 0.4f, 1.0f, 0.0f };
+		binding.sourceB = { 0.3f, 0.2f, 0.1f, 0.0f };
+		const auto record = materials::PackOverlayRecord(binding);
+		Require(record.size() == materials::kOverlayRecordRows && record[0][0] == materials::OverlaySourceId("ground") && record[0][1] == 1u &&
+					std::bit_cast<float>(record[1][2]) == 0.2f && std::bit_cast<float>(record[3][0]) == 0.3f,
+				"the record's rows");
+		materials::ProgramRuntime runtime;
+		const uint32_t a = runtime.Add(Valued());
+		Bind(runtime, a);
+		runtime.SetObjectValue(42u, "instance.tint", std::array<float, 4>{ 0.9f, 0.5f, 0.2f, 0.0f });
+		runtime.SetObjectOverlay(42u, record);
+		runtime.SetObjectOverlay(43u, record);
+		materials::ProgramStorage storage;
+		runtime.BuildStorage(storage);
+		const uint32_t first = materials::FindInstanceRecord(storage.instanceRecords, 42u, materials::kOverlayRecordProgram);
+		Require(first != materials::kInstanceRecordEmpty && first + record.size() <= storage.dynamic.size(), "the opt-in's record");
+		for (size_t r = 0; r < record.size(); ++r) Require(storage.dynamic[first + r] == record[r], "the opt-in's words");
+		Require(materials::FindInstanceRecord(storage.instanceRecords, 42u, a) != materials::kInstanceRecordEmpty, "beside the object's values");
+		runtime.SetObjectOverlay(42u, {});
+		runtime.BuildStorage(storage);
+		Require(materials::FindInstanceRecord(storage.instanceRecords, 42u, materials::kOverlayRecordProgram) == materials::kInstanceRecordEmpty &&
+					materials::FindInstanceRecord(storage.instanceRecords, 43u, materials::kOverlayRecordProgram) != materials::kInstanceRecordEmpty,
+				"a cleared opt-in has no record");
+
+		// Policies: constant is the weight; height ramps over the band from offset + scale * h, a step without a band, 0 and 1 at
+		// the band's ends, and continuous inside.
+		using materials::OverlayPolicy;
+		using materials::OverlayWeight;
+		Require(OverlayWeight(OverlayPolicy::Constant, 0.4f, 9, 9, 9, -100, 5) == 0.4f && OverlayWeight(OverlayPolicy::Constant, 2.0f, 0, 0, 0, 0, 0) == 1.0f,
+				"constant");
+		Require(OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 1, 0, 0) == 0.0f && OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 1, 10, 0) == 1.0f &&
+					OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 1, 5, 0) == 0.5f,
+				"height: the band's ends and middle (Community Shaders' offset 0)");
+		Require(OverlayWeight(OverlayPolicy::Height, 1, -0.2f, 0.2f, 1, 0.0f, 0) == 1.0f && OverlayWeight(OverlayPolicy::Height, 1, -0.2f, 0.2f, 1, -0.2f, 0) == 0.0f,
+				"height: a deposit above the surface (offset -band)");
+		Require(OverlayWeight(OverlayPolicy::Height, 0.5f, 0, 1, 2, 1.5f, 0.25f) == 0.5f && OverlayWeight(OverlayPolicy::Height, 1, 0, 1, 2, 0.4f, 0.25f) == 0.0f,
+				"height: the program's blend.height raises the threshold");
+		Require(OverlayWeight(OverlayPolicy::Height, 1, 0, 0, 1, 0.0f, 0) == 1.0f && OverlayWeight(OverlayPolicy::Height, 1, 0, 0, 1, -1e-6f, 0) == 0.0f,
+				"height: a step without a band");
+		float previous = 0.0f, largest = 0.0f;
+		for (int k = 0; k <= 1000; ++k) {
+			const float w = OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 1, -1.0f + 12.0f * k / 1000.0f, 0);
+			largest = (std::max)(largest, std::abs(w - previous));
+			previous = w;
+		}
+		Require(largest <= 12.0f / 1000.0f / 10.0f + 1e-5f, "height: continuous (step at most distance step / band)");
+	}
+
 } // namespace
 
 int main() {
 	try {
 		TestProgramsAndInstances();
 		TestValues();
+		TestOverlaySources();
 		TestGraceAndRetirement();
 		TestSourcesAndDisplacement();
 		TestProxy();

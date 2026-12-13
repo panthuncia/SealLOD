@@ -59,6 +59,7 @@
 #include <BasicRenderer/Renderer.h>
 #include "BasicRenderer/Assets/Material.h"
 #include <BasicRenderer/Assets/MaterialFlags.h>
+#include <BasicRenderer/Assets/MaterialOverlay.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include <BasicRenderer/Pipeline/RendererSettings.h>
@@ -2109,6 +2110,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // Strand hair (Plugins/Hair, docs/hair.md). Its passes feed visibility work, so they are Visibility's.
     // Hair is an ORG module: it reaches the renderer through the module host's services, its shader interfaces (the
     // renderer's HLSL for lighting, surfaces, shadows) and its bindings (logical names and symbolic anchors to the renderer's).
+    // The demo's overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1): "demo.ground", the materials module's plane
+    // source (a horizontal plane holding one slab; Materials/OverlaySources.h), MixOver. Registered before anything compiles a
+    // program (the hair contributor below does), so every program carries its overlay plans and every kernel composes; objects
+    // opt in with material.overlay. BR_DEMO_OVERLAY_SOURCES=0 registers none (kernels without the compose step).
+    if (const char* overlays = std::getenv("BR_DEMO_OVERLAY_SOURCES"); !overlays || overlays[0] != '0') {
+        std::string error;
+        if (!br::render::RegisterMaterialOverlaySource(::materials::PlaneOverlaySource("demo.ground"), &error)) {
+            spdlog::error("demo.ground overlay source: {}", error);
+        }
+    }
     // A slab closure kind from outside the materials module (Plugins/ExampleMaterialKinds, P5b.5), registered before the module
     // host closes kind registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
     if (const char* kinds = std::getenv("BR_EXAMPLE_MATERIAL_KINDS"); kinds && kinds[0] == '1') {
@@ -2828,6 +2839,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             if (!source) throw std::runtime_error("material.program: no material '" + name + "' in '" + file + "' " + firstError(loaded.diagnostics));
             slab::mg::CompileOptions options;
             options.tables = &slab::BakedSlabTables();
+            options.overlays = br::render::MaterialOverlaySources().Shapes(); // the content programs' overlay plans (OP7.1)
             const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
             if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
             const auto fnv = [](std::string_view text) {
@@ -3008,6 +3020,72 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 delete subscription;
             });
             return nlohmann::json{ { "posted", true }, { "object", object }, { "slot", slot } };
+        });
+        // material.overlay {object | id, source, policy, weight, offset, band, height_scale, thickness, source_a, source_b | clear:true}:
+        // opts objects into an overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1; Materials/OverlaySources.h), or
+        // out (clear). `object` and `id` name objects as material.instance's do. policy "constant" (w = weight) or "height"
+        // (w = weight * saturate((d - offset - height_scale * blend.height) / band), d the depth below the source's surface).
+        // source_a, source_b: the source's parameters (demo.ground: A = (height, roughness, sample normal > 0.5), B = base colour).
+        m_commands.Register("material.overlay", [&renderer](const br::diagnostics::ControlRequest& request) {
+            std::shared_ptr<::materials::OverlayBinding> binding;
+            if (!request.args.value("clear", false)) {
+                binding = std::make_shared<::materials::OverlayBinding>();
+                binding->source = request.args.value("source", std::string("demo.ground"));
+                if (!br::render::MaterialOverlaySources().Find(binding->source))
+                    throw std::runtime_error("material.overlay: no overlay source '" + binding->source + "'");
+                const std::string policy = request.args.value("policy", std::string("constant"));
+                if (policy == "constant") binding->policy = ::materials::OverlayPolicy::Constant;
+                else if (policy == "height") binding->policy = ::materials::OverlayPolicy::Height;
+                else throw std::runtime_error("material.overlay: policy is 'constant' or 'height'");
+                binding->weight = request.args.value("weight", 1.0f);
+                binding->offset = request.args.value("offset", 0.0f);
+                binding->band = request.args.value("band", 0.0f);
+                binding->heightScale = request.args.value("height_scale", 1.0f);
+                binding->thickness = request.args.value("thickness", 0.0f);
+                const auto four = [&](const char* name, std::array<float, 4>& out) {
+                    if (!request.args.contains(name)) return;
+                    const auto& v = request.args.at(name);
+                    if (!v.is_array() || v.empty() || v.size() > 4) throw std::runtime_error(std::string("material.overlay '") + name + "' must be 1-4 numbers");
+                    for (std::size_t i = 0; i < v.size(); ++i) out[i] = v[i].get<float>();
+                };
+                four("source_a", binding->sourceA);
+                four("source_b", binding->sourceB);
+            }
+            const std::string what = binding ? binding->source : std::string("(cleared)");
+            const auto done = [what](std::size_t set) { spdlog::info("material.overlay: {} object(s) set to {}", set, what); };
+            if (request.args.contains("id")) {
+                const auto parse = [](const nlohmann::json& id) {
+                    return id.is_string() ? std::stoull(id.get<std::string>(), nullptr, 0) : id.get<uint64_t>();
+                };
+                std::vector<uint64_t> ids;
+                const auto& id = request.args.at("id");
+                if (id.is_array()) for (const auto& each : id) ids.push_back(parse(each));
+                else ids.push_back(parse(id));
+                renderer.SetInstanceMaterialOverlay(std::move(ids), binding, done);
+                return nlohmann::json{ { "posted", true }, { "source", what } };
+            }
+            const std::string object = request.args.value("object", std::string());
+            if (object.empty()) throw std::runtime_error("material.overlay needs 'object' or 'id'");
+            // Names resolve at the next scene mutation point, as material.instance's do.
+            auto* subscription = new br::render::SceneMutationSubscription();
+            *subscription = renderer.AddSceneMutationHook([&renderer, subscription, object, binding, done](Scene& scene) {
+                std::vector<uint64_t> ids;
+                std::function<void(flecs::entity)> collect = [&](flecs::entity entity) {
+                    const auto* id = entity.try_get<Components::StableSceneID>();
+                    if (id && entity.has<Components::MeshInstances>()) ids.push_back(id->value);
+                    entity.children([&](flecs::entity child) { collect(child); });
+                };
+                scene.GetRoot().world().each([&](flecs::entity entity, const Components::Name& name) {
+                    if (name.name == object) collect(entity);
+                });
+                std::sort(ids.begin(), ids.end());
+                ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+                if (ids.empty()) spdlog::warn("material.overlay: no rendered object named '{}'", object);
+                else renderer.SetInstanceMaterialOverlay(std::move(ids), binding, done);
+                subscription->Reset();
+                delete subscription;
+            });
+            return nlohmann::json{ { "posted", true }, { "object", object }, { "source", what } };
         });
         m_commands.Register("material.programs", [](const br::diagnostics::ControlRequest&) {
             const auto stats = br::diagnostics::LastMaterialProgramStats();

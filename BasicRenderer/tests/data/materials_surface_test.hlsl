@@ -12,6 +12,7 @@
 #define MATERIALS_SURFACE_TEST_COST 7     // instruction counts only: one decode, prepare and MATERIALS_SURFACE_TEST_LIGHTS lights
 #define MATERIALS_SURFACE_TEST_MERGE 8    // one-closure forms (target, source) and a weight: the pending Parameter-mode merge
 #define MATERIALS_SURFACE_TEST_SAMPLE 9   // CPU-encoded records and views: the path tracer's sampling (surfaceSampling.hlsli)
+#define MATERIALS_SURFACE_TEST_POLICY 10  // overlay weight policies (surfaceOverlayPolicy.hlsli) against OverlayWeight
 
 StructuredBuffer<uint> cases : register(t0);
 StructuredBuffer<uint> aux : register(t1);
@@ -54,6 +55,7 @@ static uint g_poolBase = 0u;
 #include "MaterialsShaders/include/surfaceCompose.hlsli"
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
 #include "MaterialsShaders/include/surfaceSampling.hlsli"
+#include "MaterialsShaders/include/surfaceOverlayPolicy.hlsli"
 
 #define FORM_HEAD 12u // closure count, nodes, root, overlay, coverage, occlusion, emission (3), occupied (3)
 #define FORM_NODE 7u
@@ -421,6 +423,15 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     Write3(i * 12u + 6u, quadrature);
     results[i * 12u + 9u] = asuint(pdfIntegral);
     results[i * 12u + 10u] = missed;
+#elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_POLICY
+    // cases per case: policy, then (weight, offset, band, height scale), distance, blend height.
+    if (i >= CaseCount())
+    {
+        return;
+    }
+    const uint at = i * 7u;
+    const float4 params = float4(asfloat(cases[at + 1u]), asfloat(cases[at + 2u]), asfloat(cases[at + 3u]), asfloat(cases[at + 4u]));
+    results[i] = asuint(MaterialsOverlayWeight(cases[at], params, asfloat(cases[at + 5u]), asfloat(cases[at + 6u])));
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COST
     const float3 v = normalize(ReadFloat3(second, 4u));
     SlabSurfaceResponse sum = (SlabSurfaceResponse)0;

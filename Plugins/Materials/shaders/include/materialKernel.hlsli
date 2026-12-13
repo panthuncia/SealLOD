@@ -22,7 +22,8 @@
 //
 //   bool MaterialsHostOverlaySource(MaterialsHostKernelInput input, MaterialsInstanceRow row, out MaterialsKernelOverlay o)
 //
-// which returns false when the instance has no overlay. A glint closure needs a host with MATERIALS_PROGRAM_GLINTS
+// which returns false when the instance has no overlay. A host with registered overlay sources (Materials/OverlaySources.h)
+// defines MATERIALS_OVERLAY_DISPATCH instead, and materialOverlay.hlsli implements it from the instance's overlay record. A glint closure needs a host with MATERIALS_PROGRAM_GLINTS
 // (materialProgram.hlsli): the kernel encodes the storage words of its glint context (SlabEncodeGlint) from the closure's glint
 // inputs at its glint coordinate (MATERIALS_CLOSURE_GLINT_COORD), or at the host's MaterialsHostDefaultGlintUv when it has none.
 // Without it the kernel drops the variant (the smooth lobe, as the fit's DropVariant).
@@ -348,6 +349,11 @@ MaterialsForm MaterialsEvaluateFittedKernel(MaterialsHostKernelInput input, Mate
     }
     return f;
 }
+
+#if MATERIALS_KERNEL_COMPOSE && defined(MATERIALS_OVERLAY_DISPATCH)
+// The host's registered overlay sources (OP7.1): materialOverlay.hlsli implements MaterialsHostOverlaySource.
+#include "MaterialsShaders/include/materialOverlay.hlsli"
+#endif
 
 #endif // MATERIALS_KERNEL_FIT
 

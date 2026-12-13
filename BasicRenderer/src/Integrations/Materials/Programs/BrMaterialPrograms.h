@@ -175,6 +175,7 @@
 #include <Materials/MaterialBindingSpans.h>
 #include <Materials/MaterialInstanceData.h>
 #include <Materials/MaterialsModule.h>
+#include <Materials/OverlaySources.h>
 #include <Materials/ProgramFeedback.h>
 #include <Materials/ProgramRuntime.h>
 #include <Materials/ProgramSourceStore.h>
@@ -381,6 +382,10 @@ namespace br::render {
 		// ("instance.tint"). Every program with that slot reads the value on the object's pixels, whichever material binds it;
 		// others ignore it. Values are encoded as SetDynamicValue's. Uploaded with the next commit.
 		void SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value);
+		// Acceptance domain. Sets (binding) or clears (null) one object's overlay opt-in (Materials/OverlaySources.h; OP7.1): its
+		// pixels compose the binding's source with its weight policy, whichever program draws them. False (and nothing set) when
+		// the source is not registered (MaterialOverlaySources). Uploaded with the next commit.
+		bool SetInstanceOverlay(uint64_t objectId, const ::materials::OverlayBinding* binding);
 
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;

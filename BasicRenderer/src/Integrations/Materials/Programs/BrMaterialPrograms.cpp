@@ -13,6 +13,7 @@
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/CachePaths.h>
+#include <BasicRenderer/Assets/MaterialOverlay.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include <Materials/MaterialDynamicRecord.h>
 #include <Materials/MaterialEvaluation.h>
@@ -73,12 +74,66 @@ namespace br::render {
 			return voxels.rows.contains(row);
 		}
 
+		// The process's overlay sources (Materials/OverlaySources.h; MaterialOverlay.h): registered before the first program
+		// compiles, then sealed, since their shapes are every program's compile options (W23). The dispatch is written once, at
+		// the first bin that needs it.
+		struct OverlaySourceRegistry {
+			std::mutex mutex;
+			::materials::OverlaySourceSet set;
+			bool sealed = false;
+			std::shared_ptr<const ::materials::ProgramDispatch> dispatch;
+			std::string dispatchError;
+		};
+		OverlaySourceRegistry& OverlaySources() {
+			static OverlaySourceRegistry registry;
+			return registry;
+		}
+
+		// The defines composing a bin's kernel with the process's overlay sources (OP7.1): none without sources. With them every
+		// program bin, ray hit variant and path tracer kernel composes the instance's overlay (W22: process-wide, not a variant
+		// per opted-in row). MATERIALS_OVERLAY_BLEND_HEIGHT: the program's blend.height export (EvaluateBlend's index), which the
+		// height policy reads.
+		void AppendOverlayDefines(std::vector<org::modules::PipelineShaderDefine>& defines, const slab::mg::GeneratedProgram* source) {
+			const ::materials::OverlaySourceSet& sources = MaterialOverlaySources();
+			if (sources.Empty()) return;
+			std::shared_ptr<const ::materials::ProgramDispatch> dispatch;
+			{
+				auto& registry = OverlaySources();
+				std::scoped_lock lock(registry.mutex);
+				if (!registry.dispatch && registry.dispatchError.empty()) {
+					registry.dispatch = BrMaterialProgramSources().WriteOverlayDispatch(sources.DispatchText(), sources.Sources().size(), registry.dispatchError);
+					if (registry.dispatch) {
+						spdlog::info("Material programs: overlay dispatch {:016x} over {} source(s); program kernels compose", registry.dispatch->id,
+							sources.Sources().size());
+					} else {
+						spdlog::error("Material programs: cannot write the overlay dispatch ({}); kernels do not compose", registry.dispatchError);
+					}
+				}
+				dispatch = registry.dispatch;
+			}
+			if (!dispatch) return;
+			defines.push_back({ L"MATERIALS_KERNEL_COMPOSE", L"1" });
+			defines.push_back({ L"MATERIALS_OVERLAY_DISPATCH", dispatch->defineValue });
+			defines.push_back({ L"MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES", std::to_wstring(sources.MaxClosures()) });
+			if (source) {
+				const auto height = std::find(source->blends.begin(), source->blends.end(), "height");
+				if (height != source->blends.end())
+					defines.push_back({ L"MATERIALS_OVERLAY_BLEND_HEIGHT", std::format(L"{}u", height - source->blends.begin()) });
+			}
+		}
+
+		// Whether a define is one AppendOverlayDefines adds.
+		bool IsOverlayDefine(const org::modules::PipelineShaderDefine& d) {
+			return d.name == L"MATERIALS_KERNEL_COMPOSE" || d.name == L"MATERIALS_OVERLAY_DISPATCH" || d.name == L"MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES" ||
+				d.name == L"MATERIALS_OVERLAY_BLEND_HEIGHT";
+		}
+
 		// A program bin's defines: the module's, BasicRenderer's program host (OD25: a shader that runs programs names its host), and
 		// no embedded debug info (PSOManager.cpp, BR_SHADER_OMIT_DEBUG_INFO). Program bins are many and generated; debug info is
 		// about a third of each compile (Materials_Cutover.md stage 5b, P3). BR_PROGRAM_SHADER_DEBUG_INFO=1 keeps it; the define
-		// is in the store key, so either choice keeps its own artifacts.
-		std::vector<org::modules::PipelineShaderDefine> HostProgramBinDefines(std::string_view includePath, std::string_view ns) {
-			auto defines = ::materials::evaluation::ProgramBinDefines(includePath, ns);
+		// is in the store key, so either choice keeps its own artifacts. Then the overlay defines, when the process has sources.
+		std::vector<org::modules::PipelineShaderDefine> HostProgramBinDefines(std::string_view includePath, const slab::mg::GeneratedProgram& source) {
+			auto defines = ::materials::evaluation::ProgramBinDefines(includePath, source.ns);
 			for (const auto& [name, value] : BrProgramHostInterface().defines)
 				defines.push_back({ std::wstring(name.begin(), name.end()), std::wstring(value.begin(), value.end()) });
 			static const bool keepDebugInfo = [] {
@@ -86,12 +141,14 @@ namespace br::render {
 				return value && value[0] == '1';
 			}();
 			if (!keepDebugInfo) defines.push_back({ L"BR_SHADER_OMIT_DEBUG_INFO", L"1" });
+			AppendOverlayDefines(defines, &source);
 			return defines;
 		}
 
 		// A forward bucket's defines (stage 6): the bin's, with the forward host in place of the evaluation entry.
+		// Forward/AVBOIT does not compose (W24): its throughput-only kernel has no compose step.
 		std::vector<org::modules::PipelineShaderDefine> ForwardDefinesFromBin(std::vector<org::modules::PipelineShaderDefine> defines) {
-			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
+			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM" || IsOverlayDefine(d); });
 			defines.push_back({ L"BR_MATERIALS_FORWARD_PROGRAM", L"1" });
 			return defines;
 		}
@@ -100,7 +157,7 @@ namespace br::render {
 		// sample the program's coverage slice reads.
 		std::vector<org::modules::PipelineShaderDefine> CoverageDefinesFromBin(std::vector<org::modules::PipelineShaderDefine> defines,
 			const slab::mg::Program& program) {
-			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
+			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM" || IsOverlayDefine(d); });
 			defines.push_back({ L"BR_MATERIALS_COVERAGE_PROGRAM", L"1" });
 			defines.push_back({ L"CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS", std::format(L"{:#x}u", BrCoverageRasterSampleRequirements(program)) });
 			return defines;
@@ -434,9 +491,37 @@ namespace br::render {
 		static const slab::mg::CompileOptions options = [] {
 			slab::mg::CompileOptions o;
 			o.families.push_back(slab::mg::library::OpenPBRSurfaceFamily());
+			// The overlay sources' shapes (OP7.1): every program carries an overlay plan per source. Reading them seals the set.
+			o.overlays = MaterialOverlaySources().Shapes();
 			return o;
 		}();
 		return options;
+	}
+
+	bool RegisterMaterialOverlaySource(::materials::OverlaySourceDesc source, std::string* error) {
+		auto& registry = OverlaySources();
+		std::scoped_lock lock(registry.mutex);
+		if (registry.sealed) {
+			if (error) *error = "overlay sources are registered before the first program compiles";
+			spdlog::error("Material programs: overlay source '{}' registered after the first program compiled; ignored", source.name);
+			return false;
+		}
+		const std::string name = source.name;
+		std::string why;
+		if (!registry.set.Add(std::move(source), &why)) {
+			if (error) *error = why;
+			spdlog::error("Material programs: overlay source '{}': {}", name, why);
+			return false;
+		}
+		spdlog::info("Material programs: overlay source '{}' registered", name);
+		return true;
+	}
+
+	const ::materials::OverlaySourceSet& MaterialOverlaySources() {
+		auto& registry = OverlaySources();
+		std::scoped_lock lock(registry.mutex);
+		registry.sealed = true;
+		return registry.set;
 	}
 
 	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error) {
@@ -449,7 +534,7 @@ namespace br::render {
 			error = "cannot archive the program's file: " + written.archiveError;
 			return {};
 		}
-		return HostProgramBinDefines(written.includePath, source.ns);
+		return HostProgramBinDefines(written.includePath, source);
 	}
 
 	ContributorProgram RegisterContributorProgram(const slab::mg::library::OpenPBRSurfaceArguments& arguments) {
@@ -468,9 +553,10 @@ namespace br::render {
 		}
 		result.defines = WriteContentProgramSource(source, result.error);
 		if (result.defines.empty()) return result;
-		// The contributor's pass is not a bin: no evaluation entry, and the contributor names its own program host.
+		// The contributor's pass is not a bin: no evaluation entry, and the contributor names its own program host. Its host has
+		// no overlay query: contributors do not compose (W25).
 		std::erase_if(result.defines, [](const org::modules::PipelineShaderDefine& d) {
-			return d.name == L"MATERIALS_EVALUATE_PROGRAM" || d.name == L"MATERIALS_PROGRAM_HOST_FILE";
+			return d.name == L"MATERIALS_EVALUATE_PROGRAM" || d.name == L"MATERIALS_PROGRAM_HOST_FILE" || IsOverlayDefine(d);
 		});
 		result.key = source.key;
 		const std::vector<uint8_t>& block = compiled.instance.block;
@@ -659,7 +745,7 @@ namespace br::render {
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
 			if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
-			registry.defines[programIndex] = HostProgramBinDefines(program->rt->includePath, binding.source.ns);
+			registry.defines[programIndex] = HostProgramBinDefines(program->rt->includePath, binding.source);
 			// The proxy's bins also serve rows bound to programs whose geometry variant is not live yet: they read the row's
 			// proxy instance (materials_program_pixel.hlsli; Materials_Cutover.md stage 14b).
 			if (&binding == BrMaterialProxyProgram()) registry.defines[programIndex].push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" });
@@ -674,7 +760,7 @@ namespace br::render {
 				program->forward.buckets[skinned].flags = BrMaterialProgramForwardFlags(binding.program->twoSided, skinned != 0u,
 					programIndex + 1u);
 			}
-			auto defines = ForwardDefinesFromBin(HostProgramBinDefines(program->rt->includePath, binding.source.ns));
+			auto defines = ForwardDefinesFromBin(HostProgramBinDefines(program->rt->includePath, binding.source));
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
 			if (registry.forwardDefines.size() <= programIndex) registry.forwardDefines.resize(programIndex + 1u);
@@ -689,7 +775,7 @@ namespace br::render {
 				program->coverage.buckets[skinned].flags = BrMaterialProgramCoverageFlags(binding.program->twoSided, skinned != 0u,
 					programIndex + 1u);
 			}
-			auto defines = CoverageDefinesFromBin(HostProgramBinDefines(program->rt->includePath, binding.source.ns), *binding.program);
+			auto defines = CoverageDefinesFromBin(HostProgramBinDefines(program->rt->includePath, binding.source), *binding.program);
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
 			if (registry.coverageDefines.size() <= programIndex) registry.coverageDefines.resize(programIndex + 1u);
@@ -1821,6 +1907,13 @@ namespace br::render {
 	void BrMaterialProgramTable::SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value) {
 		m_runtime.SetObjectValue(objectId, slot, value);
 		m_dirty = true;
+	}
+
+	bool BrMaterialProgramTable::SetInstanceOverlay(uint64_t objectId, const ::materials::OverlayBinding* binding) {
+		if (binding && !MaterialOverlaySources().Find(binding->source)) return false;
+		m_runtime.SetObjectOverlay(objectId, binding ? ::materials::PackOverlayRecord(*binding) : std::vector<std::array<uint32_t, 4>>{});
+		m_dirty = true;
+		return true;
 	}
 
 	void BrMaterialProgramTable::GiveDynamicValues() {

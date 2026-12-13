@@ -62,6 +62,8 @@
 //             the bind). A build without key_live_rows (the gate's pre side) does not wait.
 //             SLAB_COVERAGE_CLOSE=1 puts the camera 0.65 m in front of the card, which then fills the view's height (the
 //             coverage cost runs, OP6.3d).
+//             SLAB_OVERLAY_WEIGHT=<w> opts the card into the demo's overlay source demo.ground (OP7.1, material.overlay:
+//             constant policy, weight w), for the compose step's cost.
 //
 // SLAB_BASELINE_PROFILE=1 times the modes instead of capturing them (P0.4): per mode, one profile.run labelled
 // "<lighting>/<mode>" (raster modes only), waited for to the end. Needs --sampling-config config/slab_baseline_sampling.json and
@@ -181,7 +183,8 @@ public sealed class MaterialBaselines : Scenario
         } else if (layout == "coverage") {
             models.Add(scene.Instantiate("floor.glb"));
             string card = Environment.GetEnvironmentVariable("SLAB_COVERAGE_CARD") is { Length: > 0 } c ? c : "masked_card_uv1.glb";
-            models.Add(scene.Instantiate(card, position: (0.0, 0.0, 0.0)));
+            if (Environment.GetEnvironmentVariable("SLAB_OVERLAY_WEIGHT") is { Length: > 0 }) models.Add(scene.Instantiate(card, position: (0.0, 0.0, 0.0), name: "overlay_card"));
+            else models.Add(scene.Instantiate(card, position: (0.0, 0.0, 0.0)));
         } else if (layout == "stress") {
             models.Add(scene.Instantiate("floor.glb"));
             models.Add(scene.Instantiate("stress_panel.usda", position: (0.0, 0.0, 0.0)));
@@ -208,6 +211,14 @@ public sealed class MaterialBaselines : Scenario
             models.Add(scene.Instantiate("masked_card.glb", position: (3.6, 0.0, -3.4)));
         }
         await Task.WhenAll(models.Select(m => m.WhenReady()));
+        if (layout == "coverage" && Environment.GetEnvironmentVariable("SLAB_OVERLAY_WEIGHT") is { Length: > 0 } overlayWeight) {
+            var opted = ctx.Commands.Invoke("material.overlay", new
+            {
+                @object = "overlay_card", source = "demo.ground", policy = "constant", weight = double.Parse(overlayWeight, System.Globalization.CultureInfo.InvariantCulture),
+                source_a = new[] { 0.0, 0.8, 1.0 }, source_b = new[] { 0.35, 0.25, 0.15 },
+            });
+            ctx.Log($"overlay: {opted}");
+        }
         if (layout == "coverage" && Environment.GetEnvironmentVariable("SLAB_COVERAGE_PROGRAM") is { Length: > 0 } program) {
             string document = File.Exists(program) ? Path.GetFullPath(program)
                 : Path.GetFullPath(Path.Combine(ctx.ScenarioDirectory, "..", "..", "..", "Plugins", "Materials", "fixtures", "mtlx", program));

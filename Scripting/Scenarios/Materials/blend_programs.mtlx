@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    ProgramBlend.cs: run-time composition with an overlay source (Materials_Overhaul_Plan.md §7, OP7.1). The demo registers
+    the Field source "demo.ground" (Materials/OverlaySources.h PlaneOverlaySource: a horizontal plane holding one slab, its
+    base colour and roughness from the instance's record, MixOver); the scenario opts the sphere in with material.overlay.
+      M_blend_rock     the sphere's program: a light rough dielectric slab, exporting blend_height (0.05 sin(40 u)), which the
+                       height policy adds to its threshold, so the blend's edge waves around the sphere
+      M_blend_ground   the source's surface as a program: one slab with the record's base colour (0.35, 0.25, 0.15) and
+                       roughness 0.8, f0 0.04 (br_slab's default), so a sphere bound to it renders what MixOver at w = 1 does
+  -->
+  <nodegraph name="NG_rock">
+    <texcoord name="uv" type="vector2" />
+    <extract name="u" type="float">
+      <input name="in" type="vector2" nodename="uv" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <multiply name="u40" type="float">
+      <input name="in1" type="float" nodename="u" />
+      <input name="in2" type="float" value="40.0" />
+    </multiply>
+    <sin name="wave" type="float">
+      <input name="in" type="float" nodename="u40" />
+    </sin>
+    <multiply name="height_m" type="float">
+      <input name="in1" type="float" nodename="wave" />
+      <input name="in2" type="float" value="0.05" />
+    </multiply>
+    <output name="blend_height" type="float" nodename="height_m" />
+  </nodegraph>
+  <br_slab name="rock" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.75, 0.72, 0.68" />
+    <input name="roughness" type="float" value="0.35" />
+  </br_slab>
+  <br_material name="M_blend_rock" type="material">
+    <input name="surface" type="brsurface" nodename="rock" />
+    <input name="blend_height" type="float" nodegraph="NG_rock" output="blend_height" />
+  </br_material>
+
+  <br_slab name="ground" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.35, 0.25, 0.15" />
+    <input name="roughness" type="float" value="0.8" />
+  </br_slab>
+  <br_material name="M_blend_ground" type="material">
+    <input name="surface" type="brsurface" nodename="ground" />
+  </br_material>
+</materialx>

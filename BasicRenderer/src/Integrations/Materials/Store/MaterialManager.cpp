@@ -600,6 +600,17 @@ void MaterialManager::SetInstanceMaterialValue(std::vector<uint64_t> objectIds, 
 	});
 }
 
+void MaterialManager::SetInstanceMaterialOverlay(std::vector<uint64_t> objectIds, std::shared_ptr<const ::materials::OverlayBinding> binding,
+	std::function<void(std::size_t)> done) {
+	PostMaterialMutation([this, objectIds = std::move(objectIds), binding = std::move(binding), done = std::move(done)] {
+		std::size_t changed = 0;
+		if (m_programTable) {
+			for (const uint64_t objectId : objectIds) changed += m_programTable->SetInstanceOverlay(objectId, binding.get()) ? 1u : 0u;
+		}
+		if (done) done(changed);
+	});
+}
+
 void MaterialManager::ScheduleDirtyMaterialFlush() {
 	bool expected = false;
 	if (!m_dirtyMaterialFlushScheduled.compare_exchange_strong(

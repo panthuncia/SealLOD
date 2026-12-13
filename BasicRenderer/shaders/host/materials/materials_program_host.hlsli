@@ -665,4 +665,25 @@ bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out Ma
     return false;
 }
 
+// An overlay source's query (materialOverlayTypes.hlsli; Materials_Overhaul_Plan.md §7, OP7.1): a fetched surface's world
+// position, shading normal (the interpolated one, toward the viewer), pixel and depth (a path hit's launch pixel and hit
+// distance). Points and raster samples have none (their passes compile no overlay dispatch).
+bool MaterialsHostOverlayQuery(MaterialsHostSample s, out MaterialsOverlayQuery q)
+{
+    q = (MaterialsOverlayQuery)0;
+#if defined(MATERIALS_HOST_POINT_ONLY) || defined(MATERIALS_HOST_RASTER_SAMPLE)
+    return false;
+#else
+    if (s.pointUvSet != MATERIALS_HOST_NOT_POINT)
+    {
+        return false;
+    }
+    q.positionWS = s.geo.positionWS;
+    q.normalWS = s.geo.normalWS;
+    q.pixel = s.geo.pixel;
+    q.linearDepth = s.geo.linearDepth;
+    return true;
+#endif
+}
+
 #endif // HOST_MATERIALS_PROGRAM_HOST_HLSLI

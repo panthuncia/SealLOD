@@ -46,6 +46,15 @@ per-instance values, and the storage images the kernel's load hooks read. The ho
 geometry variants and pipelines beside it (BasicRenderer: `BrMaterialProgramTable`). `ProgramRuntimeTests` runs it with no
 host and no device.
 
+Overlay sources (`include/Materials/OverlaySources.h`; plan §7, OP7.1) are run-time composition's second operand: a source has a
+name, a domain (`Field`, `Screen`), an operator, a static shape and an HLSL sample function. `OverlaySourceSet` gives their shapes
+to the compiler (`CompileOptions::overlays`: every program's overlay plans) and generates the dispatch
+(`ProgramSourceStore::WriteOverlayDispatch`, `MaterialsPrograms/o_<id>.hlsli`). An instance's binding (source, weight policy,
+parameters) is a record in the per-instance table under `kOverlayRecordProgram` (`ProgramRuntime::SetObjectOverlay`). The kernel's
+compose step (`materialOverlay.hlsli`, with `MATERIALS_KERNEL_COMPOSE` and `MATERIALS_OVERLAY_DISPATCH`) reads it, asks the host
+for the sample's position and normal (`MaterialsHostOverlayQuery`), samples the source and weighs it (`surfaceOverlayPolicy.hlsli`:
+`constant`, `height`; CPU twin `OverlayWeight`). `overlayPlane.hlsli` is a ready-made plane source (`PlaneOverlaySource`).
+
 `tools/MaterialsNodeImport.py` translates MaterialX's genglsl function bodies to HLSL. It writes three checked-in files:
 `shaders/include/mxStdlib.hlsli` (the library), `shaders/include/mxStdlibDispatch.hlsli` (call any of them by table index)
 and `SlabCore/src/MaterialNodeImport.inc` (the table). Do not edit them by hand: rerun the tool. SlabCore compiles the

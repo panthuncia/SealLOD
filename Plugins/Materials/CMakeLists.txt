@@ -37,6 +37,7 @@ add_library(ORGMaterials STATIC
     include/Materials/MaterialProgramSources.h
     include/Materials/MaterialsModule.h
     include/Materials/ModuleLog.h
+    include/Materials/OverlaySources.h
     include/Materials/ProgramFeedback.h
     include/Materials/ProgramRuntime.h
     include/Materials/ProgramSourceStore.h
@@ -52,6 +53,7 @@ add_library(ORGMaterials STATIC
     src/MaterialKinds.cpp
     src/MaterialProgramSources.cpp
     src/MaterialsModule.cpp
+    src/OverlaySources.cpp
     src/ProgramFeedback.cpp
     src/ProgramRuntime.cpp
     src/ProgramSourceStore.cpp
@@ -87,6 +89,8 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialHostSurfaceWrite.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialInputIds.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialKernel.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialOverlay.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialOverlayTypes.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialParallax.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialPrefixScan.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialProgram.hlsli"
@@ -96,6 +100,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWrite.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlib.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlibDispatch.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/overlayPlane.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabBindingSpan.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabClosureEval.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabClosureFuzz.hlsli"
@@ -117,6 +122,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceHeader.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceKinds.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceLighting.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceOverlayPolicy.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceRecord.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceRecordAllocation.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/surfaceSampling.hlsli"
@@ -167,7 +173,7 @@ add_executable(MaterialBindingSpanTests tests/MaterialBindingSpanTests.cpp src/M
 # record pool's policy is in SurfaceContract.h, which names ORGModuleServices' shader interface header (header-only here).
 add_executable(ProgramRuntimeTests tests/ProgramRuntimeTests.cpp src/ProgramRuntime.cpp src/MaterialInstanceData.cpp
     src/MaterialDynamicRecord.cpp src/MaterialBindingSpans.cpp src/MaterialProgramSources.cpp src/ProgramSourceStore.cpp
-    src/ProxyProgram.cpp src/ProgramFeedback.cpp)
+    src/ProxyProgram.cpp src/ProgramFeedback.cpp src/OverlaySources.cpp)
 target_link_libraries(ProgramRuntimeTests PRIVATE SlabCore SlabTablesBaked)
 target_include_directories(ProgramRuntimeTests PRIVATE "$<TARGET_PROPERTY:ORGModuleServices::ORGModuleServices,INTERFACE_INCLUDE_DIRECTORIES>")
 foreach(_test MaterialBindingSpanTests ProgramRuntimeTests)

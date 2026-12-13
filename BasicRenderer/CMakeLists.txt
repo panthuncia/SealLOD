@@ -662,6 +662,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Assets_Import_SceneManifest.cpp"
     "tests/PublicHeaders/Assets_MaterialBlendState.cpp"
     "tests/PublicHeaders/Assets_MaterialCoverage.cpp"
+    "tests/PublicHeaders/Assets_MaterialOverlay.cpp"
     "tests/PublicHeaders/Assets_MaterialTextureStreaming.cpp"
     "tests/PublicHeaders/Assets_TechniqueDescriptor.cpp"
     "tests/PublicHeaders/Assets_TextureResidency.cpp"

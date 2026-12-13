@@ -35,6 +35,7 @@
 #include "SlabGpuHarness.h"
 
 #include "Materials/MaterialsMtlx.h"
+#include "Materials/OverlaySources.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialProgram.h"
@@ -70,7 +71,7 @@ namespace {
 	constexpr uint32_t kRecordCap = 64;
 	constexpr uint32_t kOpsPerCase = 16;
 
-	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8, kSample = 9 };
+	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8, kSample = 9, kPolicy = 10 };
 
 	std::vector<std::string> g_failures;
 	void Fail(std::string message) {
@@ -407,6 +408,17 @@ namespace {
 			const auto &d = Directions()[k];
 			const Vec3 x = ma.Evaluate(d[0], d[1]) * d[0].z, y = mb.Evaluate(d[0], d[1]) * d[0].z;
 			e = (std::max)(e, Diff(x, y) / ((std::max)({std::abs(y.x), std::abs(y.y), std::abs(y.z)}) + 0.02));
+		}
+		return e;
+	}
+
+	// The largest absolute difference of the cosine-weighted BSDFs over the test directions.
+	double AbsoluteResponseDifference(const NormalForm &a, const NormalForm &b, size_t count = 24) {
+		const NormalFormModel ma(a), mb(b);
+		double e = 0.0;
+		for (size_t k = 0; k < count && k < Directions().size(); ++k) {
+			const auto &d = Directions()[k];
+			e = (std::max)(e, Diff(ma.Evaluate(d[0], d[1]) * d[0].z, mb.Evaluate(d[0], d[1]) * d[0].z));
 		}
 		return e;
 	}
@@ -1124,6 +1136,7 @@ namespace {
 			double weight, thickness;
 			FitPlan programPlan, overlayPlan;
 			bool endpointExact;
+			int sweep = -1; // the dense sweep's group (OP7.1), after the main cases
 		};
 		std::vector<Case> cases;
 		const double weights[] = {0.0, 1.0e-4, 0.5, 1.0 - 1.0e-4, 1.0};
@@ -1152,6 +1165,24 @@ namespace {
 					}
 				}
 			}
+		}
+		// The dense sweep (OP7.1, §7.1 continuity): a few fixtures' high-preset plans at w = k / 16, both operators.
+		const uint32_t mainCount = static_cast<uint32_t>(cases.size());
+		constexpr uint32_t kSweepSteps = 16;
+		int sweeps = 0;
+		for (uint32_t i = 0; i < mainCount && sweeps < 6; i += static_cast<uint32_t>(std::size(weights))) {
+			const Case &c = cases[i];
+			if (c.name.find(" high ") == std::string::npos) {
+				continue;
+			}
+			for (uint32_t k = 0; k <= kSweepSteps; ++k) {
+				Case step = c;
+				step.weight = static_cast<double>(k) / kSweepSteps;
+				step.name = std::format("{} sweep {}/{}", c.name.substr(0, c.name.rfind(" w=")), k, kSweepSteps);
+				step.sweep = sweeps;
+				cases.push_back(std::move(step));
+			}
+			++sweeps;
 		}
 		std::vector<uint32_t> programs, sources, aux;
 		for (const Case &c : cases) {
@@ -1194,7 +1225,7 @@ namespace {
 		// The GPU's jump is judged against the CPU's own jump there (a CPU plan may jump; the GPU must not add to it).
 		Worst cpuJump;
 		constexpr uint32_t kWeights = static_cast<uint32_t>(std::size(weights));
-		for (uint32_t i = 0; i + kWeights - 1 < n; i += kWeights) {
+		for (uint32_t i = 0; i + kWeights - 1 < mainCount; i += kWeights) {
 			if (!cases[i].endpointExact) {
 				++inexactPlans;
 				continue;
@@ -1222,6 +1253,152 @@ namespace {
 		}
 		if (continuity.value > 2.0e-2) {
 			Fail(std::format("compose: not continuous at an endpoint: {:.3g} ({})", continuity.value, continuity.where));
+		}
+
+		// Continuity over the sweep: each step's change, the GPU's beyond the CPU's (the plan is fixed per source, operator and
+		// preset, so a step changes weights only). The CPU's own largest step is reported. A step to an endpoint counts only for
+		// an endpoint-exact plan (the others jump there by construction: the endpoint is the side left whole).
+		Worst sweepCpu, sweepCpuEndpoint, sweepGpu;
+		for (uint32_t i = mainCount; i + 1 < n; ++i) {
+			if (cases[i + 1].sweep != cases[i].sweep) {
+				continue;
+			}
+			const bool endpoint = cases[i].weight <= 0.0 || cases[i + 1].weight >= 1.0;
+			if (endpoint && !cases[i].endpointExact) {
+				continue;
+			}
+			const double reference = AbsoluteResponseDifference(cpu[i], cpu[i + 1]);
+			(endpoint ? sweepCpuEndpoint : sweepCpu).Add(reference, cases[i + 1].name);
+			sweepGpu.Add((std::max)(0.0, AbsoluteResponseDifference(got[i], got[i + 1]) - reference), cases[i + 1].name);
+		}
+		std::printf("compose: sweep over %d plans (%u steps; |f cos| over the test directions): the CPU's largest interior step %.3g (%s), "
+					"endpoint step %.3g (%s); the GPU's beyond the CPU's %.3g (%s)\n",
+					sweeps, kSweepSteps, sweepCpu.value, sweepCpu.where.c_str(), sweepCpuEndpoint.value, sweepCpuEndpoint.where.c_str(), sweepGpu.value,
+					sweepGpu.where.c_str());
+		if (sweeps == 0) {
+			Fail("compose: no sweep plan");
+		}
+		if (sweepGpu.value > 2.0e-2) {
+			Fail(std::format("compose: a sweep step jumps beyond the CPU's by {:.3g} ({})", sweepGpu.value, sweepGpu.where));
+		}
+
+		// Energy (§7.1), at the interior weight (w = 0.5): the albedo of the composed and fitted surface (the GPU's) against MixOver's
+		// weighted mean of its inputs' (the unfitted program and the source), or for LayerOver min(1, c A_source + A_program). The
+		// average albedo (2 ∫ A(μ) μ dμ, 6-point Gauss-Legendre in μ) is at most the bound: the fit matches averages
+		// (Materials_Fit.md §3). The directional albedo may exceed it by the fit's tested bound (§3's table, at most 0.109).
+		Worst average, directional;
+		const double nodes[] = {0.0337652429, 0.1693953068, 0.3806904070, 0.6193095930, 0.8306046932, 0.9662347571};
+		const double gauss[] = {0.0856622462, 0.1803807865, 0.2339569673, 0.2339569673, 0.1803807865, 0.0856622462};
+		const auto channel = [](Vec3 v, int k) { return k == 0 ? v.x : (k == 1 ? v.y : v.z); };
+		std::vector<uint32_t> interior;
+		for (uint32_t i = 0; i < mainCount; ++i) {
+			if (cases[i].weight == 0.5 && SameStructure(cpu[i], got[i])) {
+				interior.push_back(i);
+			}
+		}
+		std::vector<std::array<double, 3>> excess(interior.size());
+		const uint32_t kEnergyGrid = std::getenv("MATERIALS_SURFACE_ENERGY_GRID") ? static_cast<uint32_t>(std::atoi(std::getenv("MATERIALS_SURFACE_ENERGY_GRID"))) : 24u;
+		slab::ParallelFor(interior.size(), [&](size_t j) {
+			const Case &c = cases[interior[j]];
+			const NormalForm programForm = WithoutAnnotations(c.program.form);
+			const NormalFormModel program(programForm), source(c.source.form), composed(got[interior[j]]),
+				unfitted(ComposeOverlay(programForm, c.source.form, c.op, c.weight, c.thickness));
+			double averages[4][3] = {}; // program, source, composed, composed before the fit; per channel
+			double worstDirectional = -1.0;
+			for (size_t q = 0; q < std::size(nodes); ++q) {
+				const double mu = nodes[q];
+				const Vec3 v = {std::sqrt(1.0 - mu * mu), 0.0, mu};
+				const Vec3 a[4] = {program.DirectionalAlbedo(v, kEnergyGrid), source.DirectionalAlbedo(v, kEnergyGrid), composed.DirectionalAlbedo(v, kEnergyGrid),
+								   unfitted.DirectionalAlbedo(v, kEnergyGrid)};
+				for (int k = 0; k < 3; ++k) {
+					for (int m = 0; m < 4; ++m) {
+						averages[m][k] += 2.0 * gauss[q] * mu * channel(a[m], k);
+					}
+					const double bound = c.op == OverlayOperator::MixOver ? (1.0 - c.weight) * channel(a[0], k) + c.weight * channel(a[1], k)
+																		  : (std::min)(1.0, c.weight * channel(a[1], k) + channel(a[0], k));
+					worstDirectional = (std::max)(worstDirectional, channel(a[2], k) - bound);
+				}
+			}
+			double worstAverage = -1.0, worstUnfitted = -1.0;
+			for (int k = 0; k < 3; ++k) {
+				const double bound = c.op == OverlayOperator::MixOver ? (1.0 - c.weight) * averages[0][k] + c.weight * averages[1][k]
+																	  : (std::min)(1.0, c.weight * averages[1][k] + averages[0][k]);
+				worstAverage = (std::max)(worstAverage, averages[2][k] - bound);
+				worstUnfitted = (std::max)(worstUnfitted, averages[3][k] - bound);
+			}
+			excess[j] = {worstAverage, worstDirectional, worstUnfitted};
+		});
+		Worst unfittedAverage;
+		for (size_t j = 0; j < interior.size(); ++j) {
+			average.Add(excess[j][0], cases[interior[j]].name);
+			directional.Add(excess[j][1], cases[interior[j]].name);
+			unfittedAverage.Add(excess[j][2], cases[interior[j]].name);
+		}
+		std::printf("compose: energy: the unfitted composition's average albedo above the bound by at most %.3g (%s): the quadrature's floor\n",
+					unfittedAverage.value, unfittedAverage.where.c_str());
+		std::printf("compose: energy over %zu interior cases: average albedo above its bound by at most %.3g (%s), directional by %.3g (%s)\n", interior.size(),
+					average.value, average.where.c_str(), directional.value, directional.where.c_str());
+		// The composition itself is exact (linear in w); the fit's plan adds at most 0.011 on these fixtures (measured 2026-12-12,
+		// OP7.1: a drop renormalizing the remaining weights), hence 0.02.
+		if (unfittedAverage.value > 1.0e-9) {
+			Fail(std::format("compose: the unfitted composition's average albedo is above its bound by {:.3g} ({})", unfittedAverage.value, unfittedAverage.where));
+		}
+		if (average.value > 2.0e-2) {
+			Fail(std::format("compose: the average albedo is above its bound by {:.3g} ({})", average.value, average.where));
+		}
+		if (directional.value > 0.11) {
+			Fail(std::format("compose: the directional albedo is above its bound by {:.3g}, beyond the fit's tested bound ({})", directional.value, directional.where));
+		}
+	}
+
+	// Overlay weight policies (OP7.1; Materials/OverlaySources.h): surfaceOverlayPolicy.hlsli against OverlayWeight over sweeps of
+	// the distance, both policies, with and without a band and a blend height. The weight is what the kernel composes with, so
+	// its endpoints (0 and 1 at the band's ends, the step without a band) are exact.
+	void TestPolicy() {
+		struct Case {
+			materials::OverlayPolicy policy;
+			float weight, offset, band, scale, distance, height;
+		};
+		std::vector<Case> cases;
+		for (const float band : {0.0f, 0.1f, 10.0f}) {
+			for (const float offset : {0.0f, -band, 0.25f}) {
+				for (const float height : {0.0f, 0.3f}) {
+					for (int k = 0; k <= 64; ++k) {
+						const float d = -12.0f + 24.0f * static_cast<float>(k) / 64.0f;
+						cases.push_back({materials::OverlayPolicy::Height, 1.0f, offset, band, 2.0f, d, height});
+						cases.push_back({materials::OverlayPolicy::Height, 0.6f, offset, band, 1.0f, d * 0.05f, height});
+					}
+				}
+			}
+		}
+		for (const float w : {0.0f, 0.3f, 1.0f, 1.5f, -0.5f}) {
+			cases.push_back({materials::OverlayPolicy::Constant, w, 0.0f, 1.0f, 1.0f, 3.0f, 0.0f});
+		}
+		// The band's ends exactly.
+		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 1.0f, 0.0f, 0.0f});
+		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 1.0f, 10.0f, 0.0f});
+		std::vector<uint32_t> words;
+		for (const Case &c : cases) {
+			words.insert(words.end(), {static_cast<uint32_t>(c.policy), std::bit_cast<uint32_t>(c.weight), std::bit_cast<uint32_t>(c.offset), std::bit_cast<uint32_t>(c.band),
+									   std::bit_cast<uint32_t>(c.scale), std::bit_cast<uint32_t>(c.distance), std::bit_cast<uint32_t>(c.height)});
+		}
+		const uint32_t n = static_cast<uint32_t>(cases.size());
+		const std::vector<uint32_t> out = Run(Shader(kPolicy), words, {}, {}, n, n);
+		Worst e;
+		uint32_t exact = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const Case &c = cases[i];
+			const float cpu = materials::OverlayWeight(c.policy, c.weight, c.offset, c.band, c.scale, c.distance, c.height);
+			const float gpu = std::bit_cast<float>(out[i]);
+			exact += gpu == cpu ? 1u : 0u;
+			e.Add(std::abs(static_cast<double>(gpu) - cpu), std::format("case {} (d {}, band {})", i, c.distance, c.band));
+			if ((cpu == 0.0f || cpu == 1.0f) && gpu != cpu) {
+				Fail(std::format("policy {}: an endpoint differs (GPU {}, CPU {})", i, gpu, cpu));
+			}
+		}
+		std::printf("policy: %u cases, %u bit-equal, within %.3g (%s)\n", n, exact, e.value, e.where.c_str());
+		if (e.value > 1.0e-6) {
+			Fail(std::format("policy: the GPU's weight differs from OverlayWeight by {:.3g} ({})", e.value, e.where));
 		}
 	}
 
@@ -1667,6 +1844,7 @@ int main(int argc, char **argv) {
 		}
 		if (run("compose")) TestCompose(fixtures);
 		if (run("compose")) TestComposeTransmission(fixtures);
+		if (run("compose")) TestPolicy();
 		if (run("lighting")) TestLighting(fixtures);
 		if (run("sampling")) TestSampling(fixtures);
 		if (run("emission")) TestEmission();

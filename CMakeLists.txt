@@ -524,7 +524,7 @@ endif()
 if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
     get_property(_materials_surface_fixtures GLOBAL PROPERTY MATERIALS_MTLX_FIXTURES)
     get_property(_materials_surface_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
-    add_executable(MaterialsSurfaceGpuTests "BasicRenderer/tests/MaterialsSurfaceGpuTests.cpp")
+    add_executable(MaterialsSurfaceGpuTests "BasicRenderer/tests/MaterialsSurfaceGpuTests.cpp" "Plugins/Materials/src/OverlaySources.cpp")
     target_link_libraries(MaterialsSurfaceGpuTests PRIVATE ORGMaterialsMtlx SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(MaterialsSurfaceGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests" "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/include")
