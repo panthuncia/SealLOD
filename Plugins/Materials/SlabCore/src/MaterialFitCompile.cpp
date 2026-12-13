@@ -134,7 +134,11 @@ namespace slab::mg {
 					}
 				}
 			} else if (id < cg.body.nodes.size()) {
-				key = {0xFFFF0000ull + id, 2}; // a field surface: the field's own normal
+				key = {0xFFFF0000ull + id, 2}; // a field or custom surface: its own normal
+				const Node &n = cg.body.nodes[id];
+				if (n.cls == NodeClass::Custom && n.def < cg.customDefs.size()) {
+					c.variant = cg.customDefs[n.def].surface.Glints() > 0; // the declared shape's glint (OP7.2)
+				}
 			}
 			const auto [it, inserted] = bases.emplace(key, static_cast<uint32_t>(bases.size()));
 			c.basis = it->second;

@@ -302,11 +302,11 @@ budget against a stand-in measured today.
 ### Blended-terrain scene
 
 - **Contents.** Terrain covering most of the screen with four to six blended layers per pixel and run-time `MixOver`.
-  The terrain region evaluation path must run.
-- **Build.** In SARP, a SaveLab pose looking down at landscape, chosen so that terrain is above 50% of pixels and
-  `EvaluateTerrainRegionMaterialGroupsPass` is non-zero. In the demo, a heightfield with a four-layer splat scenario
+  Terrain goes through the main bins (amended in OP7.2: the terrain region evaluation path was deleted, OD30).
+- **Build.** In SARP, a SaveLab pose looking down at landscape, chosen so that terrain is above 50% of pixels (the gate's
+  `terrain` pose: pitch -50 degrees, about 55% terrain). In the demo, a heightfield with a four-layer splat scenario
   for a contributor-free check.
-- **Budget.** Terrain eval (region pass plus main-bin terrain) no worse than today's at the same pose. Records within
+- **Budget.** Terrain eval (main-bin terrain, in `EvaluateMaterialGroupsPass`) no worse than today's at the same pose. Records within
   the budget after the run-time fit. Tail-region overflow zero.
 - **Stand-in today.** None measured. SaveLab's terrain is 8.6% of pixels and goes through the main bins, inside the
   1.02-1.04 ms eval. The region pass did not run. Record the pose and its baseline when OP4 starts, before any

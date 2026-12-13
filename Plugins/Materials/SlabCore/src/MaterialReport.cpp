@@ -340,6 +340,7 @@ namespace slab::mg {
 				s.Int("layers", sh.layers);
 				s.Int("mixes", sh.mixes);
 				s.Int("fieldSurfaces", sh.fieldSurfaces);
+				s.Int("customSurfaces", sh.customSurfaces);
 				s.Int("glints", sh.glints);
 				s.Int("extraBases", sh.extraBases);
 				s.Str("kinds", Hex(sh.kinds, hex));

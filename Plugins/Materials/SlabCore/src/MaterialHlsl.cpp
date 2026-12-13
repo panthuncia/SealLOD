@@ -672,7 +672,11 @@ namespace slab::mg {
 				switch (node.cls) {
 				case NodeClass::Value: EmitValue(n); break;
 				case NodeClass::External: EmitExternal(n); break;
-				case NodeClass::Custom: EmitCustom(n); break;
+				case NodeClass::Custom:
+					if (!m_g.customDefs[node.def].IsSurface()) {
+						EmitCustom(n); // a custom surface node is a leaf of the surface tree (Tree)
+					}
+					break;
 				case NodeClass::Closure:
 				case NodeClass::Mix:
 				case NodeClass::Weight:
@@ -1525,7 +1529,9 @@ namespace slab::mg {
 				Line(std::format("{{ float4 q, qx, qy; if ({}) {{ {} }} }}", condition, assign));
 			}
 
-			void EmitCustom(NodeId n) {
+			// A custom node's HLSL function (its own, else its registered function provider's), its file included; empty when it
+			// has none (reported).
+			string CustomFunction(NodeId n) {
 				const Node &node = m_g.body.nodes[n];
 				const CustomNodeDef &def = m_g.customDefs[node.def];
 				string file = def.hlslFile, function = def.hlslFunction;
@@ -1535,50 +1541,94 @@ namespace slab::mg {
 				}
 				if (function.empty()) {
 					m_gen.Report(Severity::Error, n, "custom node " + def.name + " has no HLSL implementation");
-					return;
+					return {};
 				}
 				m_gen.Include(file);
+				return function;
+			}
+
+			// A custom node's input arguments after the sample: values (offset along `axis` for three-point evaluation), texture
+			// handles by role, a passthrough input as a dual, and every float input as a dual when `provided`.
+			std::vector<string> CustomInputArgs(NodeId n, int axis, bool provided) {
+				const CustomNodeDef &def = m_g.customDefs[m_g.body.nodes[n].def];
+				std::vector<string> args{"s"};
+				for (uint32_t k = 0; k < def.inputs.size(); ++k) {
+					const BaseType t = def.inputs[k].type.base;
+					if (IsTextureHandle(t)) {
+						const uint32_t literal = FileLiteral(n, k);
+						const auto role = m_gen.roleOfLiteral.find(literal);
+						if (role == m_gen.roleOfLiteral.end()) {
+							m_gen.Report(Severity::Error, n, "a texture handle input without a binding role");
+							args.push_back("MaterialsRoleTexture(row, 0xffffffffu)");
+						} else {
+							args.push_back(std::format("MaterialsRoleTexture(row, {}u)", role->second));
+						}
+						continue;
+					}
+					if (!Emitted(t)) {
+						continue;
+					}
+					string v = Bcast(Raw(n, k), InType(n, k), t);
+					const string d = axis >= 0 ? RawGrad(n, k, axis) : string();
+					if (!d.empty()) {
+						v = "(" + v + " + " + Bcast(d, InType(n, k), t) + ")";
+					}
+					args.push_back(v);
+					// A passthrough node receives its derivative input as a dual (language reference §3.8): the value, then its
+					// screen gradients (zero where the input carries none), whether or not this node is dual.
+					if (def.derivative == DerivativeRule::Passthrough && def.inputs[k].name == def.derivativeInput && IsFloatValued(t)) {
+						for (int a = 0; a < 2; ++a) {
+							const string g = RawGrad(n, k, a);
+							args.push_back(g.empty() ? Zero(t) : Bcast(g, InType(n, k), t));
+						}
+					}
+					if (provided && IsFloatValued(t)) {
+						for (int a = 0; a < 2; ++a) {
+							const string g = RawGrad(n, k, a);
+							args.push_back(g.empty() ? Zero(t) : Bcast(g, InType(n, k), t));
+						}
+					}
+				}
+				return args;
+			}
+
+			// A custom surface node's call (OP7.2): bool Fn(s, <inputs as EmitCustom passes them>, out MaterialsClosure c), with its
+			// inputs as duals under the provided rule (whatever the node's own dual: its output is a surface). The closure is held
+			// to the declared shape: a Slab, its glint cleared unless the shape has one. Returns the presence variable, or "false"
+			// when the node has no implementation.
+			string EmitCustomSurface(NodeId n, const string &var) {
+				const CustomNodeDef &def = m_g.customDefs[m_g.body.nodes[n].def];
+				Line(std::format("MaterialsClosure {} = MaterialsDefaultClosure();", var));
+				const string function = CustomFunction(n);
+				if (function.empty()) {
+					return "false";
+				}
+				std::vector<string> args = CustomInputArgs(n, -1, def.derivative == DerivativeRule::Provided);
+				args.push_back(var);
+				string text = function + "(";
+				for (size_t i = 0; i < args.size(); ++i) {
+					text += (i ? ", " : "") + args[i];
+				}
+				const string present = "cp" + std::to_string(n);
+				Line(std::format("const bool {} = {});", present, text));
+				Line(std::format("{}.kind = 0u;", var));
+				if (def.surface.Glints() == 0) {
+					Line(std::format("{}.flags &= ~(MATERIALS_CLOSURE_GLINT | MATERIALS_CLOSURE_GLINT_COORD);", var));
+				}
+				return present;
+			}
+
+			void EmitCustom(NodeId n) {
+				const Node &node = m_g.body.nodes[n];
+				const CustomNodeDef &def = m_g.customDefs[node.def];
+				const string function = CustomFunction(n);
+				if (function.empty()) {
+					return;
+				}
 				const GradientRule rule = Rule(n);
 				const bool dual = Dual(n);
 				const auto call = [&](int axis, const string &suffix, bool provided) {
-					std::vector<string> args{"s"};
-					for (uint32_t k = 0; k < def.inputs.size(); ++k) {
-						const BaseType t = def.inputs[k].type.base;
-						if (IsTextureHandle(t)) {
-							const uint32_t literal = FileLiteral(n, k);
-							const auto role = m_gen.roleOfLiteral.find(literal);
-							if (role == m_gen.roleOfLiteral.end()) {
-								m_gen.Report(Severity::Error, n, "a texture handle input without a binding role");
-								args.push_back("MaterialsRoleTexture(row, 0xffffffffu)");
-							} else {
-								args.push_back(std::format("MaterialsRoleTexture(row, {}u)", role->second));
-							}
-							continue;
-						}
-						if (!Emitted(t)) {
-							continue;
-						}
-						string v = Bcast(Raw(n, k), InType(n, k), t);
-						const string d = axis >= 0 ? RawGrad(n, k, axis) : string();
-						if (!d.empty()) {
-							v = "(" + v + " + " + Bcast(d, InType(n, k), t) + ")";
-						}
-						args.push_back(v);
-						// A passthrough node receives its derivative input as a dual (language reference §3.8): the value, then its
-						// screen gradients (zero where the input carries none), whether or not this node is dual.
-						if (def.derivative == DerivativeRule::Passthrough && def.inputs[k].name == def.derivativeInput && IsFloatValued(t)) {
-							for (int a = 0; a < 2; ++a) {
-								const string g = RawGrad(n, k, a);
-								args.push_back(g.empty() ? Zero(t) : Bcast(g, InType(n, k), t));
-							}
-						}
-						if (provided && IsFloatValued(t)) {
-							for (int a = 0; a < 2; ++a) {
-								const string g = RawGrad(n, k, a);
-								args.push_back(g.empty() ? Zero(t) : Bcast(g, InType(n, k), t));
-							}
-						}
-					}
+					std::vector<string> args = CustomInputArgs(n, axis, provided);
 					std::vector<string> outs;
 					for (uint32_t o = 0; o < def.outputs.size(); ++o) {
 						const BaseType t = def.outputs[o].type.base;
@@ -1904,6 +1954,25 @@ namespace slab::mg {
 					const int leaf = Push(t);
 					const string w = FloatVar("sw", "(" + present + " ? 1.0f : 0.0f)");
 					return MixOf(fallback, leaf, w, m_gen.Unique("u"));
+				}
+				case NodeClass::Custom: {
+					// A custom surface node (OP7.2): a leaf like a field surface's, weighted by the function's presence. It has no
+					// coverage slice (LS2 open): the weights-only trees (coverage) take the leaf as present, without the call.
+					if (!m_g.customDefs[node.def].IsSurface()) {
+						break;
+					}
+					STree t;
+					t.k = STree::K::Field;
+					t.node = n;
+					t.label = "f" + std::to_string(n);
+					if (m_weightsOnly) {
+						return Push(t);
+					}
+					t.var = "cs" + std::to_string(n);
+					const string present = EmitCustomSurface(n, t.var);
+					const int leaf = Push(t);
+					const string w = FloatVar("sw", "(" + present + " ? 1.0f : 0.0f)");
+					return Weight(leaf, w, m_gen.Unique("u"), false);
 				}
 				case NodeClass::Value: {
 					const NodeDef &def = GetNodeDef(node.def);

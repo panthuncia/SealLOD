@@ -10,7 +10,6 @@
 #include "PostProcessing/Bloom/RenderPasses/BloomBlendPass.h"
 #include "Scene/Views/RenderPasses/PrimaryDepthCopyPass.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
-#include "Integrations/Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h"
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include <Materials/SurfaceContract.h>
 #include "Lighting/Environment/RenderPasses/brdfIntegrationPass.h"
@@ -70,161 +69,13 @@ inline void RegisterBRDFLUT(org::RenderGraph* graph, std::shared_ptr<org::PixelB
 	graph->RegisterResource(Builtin::BRDFLUT, std::move(lut));
 }
 
-inline void RegisterVisUtilResources(org::RenderGraph* graph)
-{
-    auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
-    const uint32_t maxPixels = resolution.x * resolution.y;
-
-    auto& rm = ::ResourceManager::GetInstance();
-    (void)rm;
-
-    // The classification's pixel list and total are the materials module's (its Frame exports, at the build's extent).
-
-    // PixelRef: packed pixel coordinates followed by the cached 64-bit visibility key (the terrain regions' pixel list).
-    struct PixelRefPOD { uint32_t pixelXY; uint32_t visibilityKey[2]; };
-
-    constexpr uint32_t maxTerrainRegions = 65536u;
-    auto terrainRegionPixelCountBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        maxTerrainRegions,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionPixelCountBuffer->SetAllowAlias(true);
-    terrainRegionPixelCountBuffer->SetName("VisUtil::TerrainRegionPixelCountBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionPixelCountBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionPixelCountBuffer", terrainRegionPixelCountBuffer);
-
-    auto terrainRegionOffsetBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        maxTerrainRegions,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionOffsetBuffer->SetAllowAlias(true);
-    terrainRegionOffsetBuffer->SetName("VisUtil::TerrainRegionOffsetBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionOffsetBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionOffsetBuffer", terrainRegionOffsetBuffer);
-
-    auto terrainRegionWriteCursorBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        maxTerrainRegions,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionWriteCursorBuffer->SetAllowAlias(true);
-    terrainRegionWriteCursorBuffer->SetName("VisUtil::TerrainRegionWriteCursorBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionWriteCursorBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionWriteCursorBuffer", terrainRegionWriteCursorBuffer);
-
-    auto terrainRegionBlockSumsBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        (maxTerrainRegions + 1023u) / 1024u,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionBlockSumsBuffer->SetAllowAlias(true);
-    terrainRegionBlockSumsBuffer->SetName("VisUtil::TerrainRegionBlockSumsBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionBlockSumsBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionBlockSumsBuffer", terrainRegionBlockSumsBuffer);
-
-    auto terrainRegionScannedBlockSumsBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        (maxTerrainRegions + 1023u) / 1024u,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionScannedBlockSumsBuffer->SetAllowAlias(true);
-    terrainRegionScannedBlockSumsBuffer->SetName("VisUtil::TerrainRegionScannedBlockSumsBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionScannedBlockSumsBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionScannedBlockSumsBuffer", terrainRegionScannedBlockSumsBuffer);
-
-    auto terrainRegionTotalPixelCountBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        1,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionTotalPixelCountBuffer->SetAllowAlias(true);
-    terrainRegionTotalPixelCountBuffer->SetName("VisUtil::TerrainRegionTotalPixelCountBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionTotalPixelCountBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionTotalPixelCountBuffer", terrainRegionTotalPixelCountBuffer);
-
-    auto terrainRegionActiveListBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        maxTerrainRegions,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionActiveListBuffer->SetAllowAlias(true);
-    terrainRegionActiveListBuffer->SetName("VisUtil::TerrainRegionActiveListBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionActiveListBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionActiveListBuffer", terrainRegionActiveListBuffer);
-
-    auto terrainRegionActiveCountBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        1,
-        sizeof(uint32_t),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionActiveCountBuffer->SetAllowAlias(true);
-    terrainRegionActiveCountBuffer->SetName("VisUtil::TerrainRegionActiveCountBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionActiveCountBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionActiveCountBuffer", terrainRegionActiveCountBuffer);
-
-    auto terrainRegionPixelListBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        maxPixels,
-        sizeof(PixelRefPOD),
-        true,
-        false,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionPixelListBuffer->SetAllowAlias(true);
-    terrainRegionPixelListBuffer->SetName("VisUtil::TerrainRegionPixelListBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionPixelListBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::VisUtil::TerrainRegionPixelListBuffer", terrainRegionPixelListBuffer);
-
-    auto terrainRegionMaterialEvalCommandBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        maxTerrainRegions,
-        sizeof(TerrainRegionMaterialEvaluationIndirectCommand),
-        true,
-        true,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionMaterialEvalCommandBuffer->SetAllowAlias(true);
-    terrainRegionMaterialEvalCommandBuffer->SetName("IndirectCommandBuffers::TerrainRegionMaterialEvaluationCommandBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionMaterialEvalCommandBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::IndirectCommandBuffers::TerrainRegionMaterialEvaluationCommandBuffer", terrainRegionMaterialEvalCommandBuffer);
-
-    auto terrainRegionMaterialEvalCommandBuildDispatchArgsBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
-        1,
-        sizeof(D3D12_DISPATCH_ARGUMENTS),
-        true,
-        true,
-        false,
-        rhi::HeapType::DeviceLocal);
-    terrainRegionMaterialEvalCommandBuildDispatchArgsBuffer->SetAllowAlias(true);
-    terrainRegionMaterialEvalCommandBuildDispatchArgsBuffer->SetName("IndirectCommandBuffers::TerrainRegionMaterialEvaluationCommandBuildDispatchArgsBuffer");
-    org::memory::SetResourceUsageHint(*terrainRegionMaterialEvalCommandBuildDispatchArgsBuffer, "Visibility Buffer Resources");
-    graph->RegisterResource("Builtin::IndirectCommandBuffers::TerrainRegionMaterialEvaluationCommandBuildDispatchArgsBuffer", terrainRegionMaterialEvalCommandBuildDispatchArgsBuffer);
-
-}
-
 // The materials module's classification (materials::evaluation): its passes, in order, under the names the graph's anchors and
 // captures use.
 inline void BuildVisibilityMaterialBinningPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs)
 {
     using materials::evaluation::Pass;
     using materials::evaluation::Stage;
-    const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, false, false);
+    const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, false);
     constexpr std::string_view kMaterialGroups = "Primary Visibility::GBuffer Construction::Material Groups";
     const struct { const char* name; Stage stage; std::string_view technique; } passes[] = {
         { "MaterialPixelCounterResetPass", Stage::Reset, kMaterialGroups },
@@ -240,30 +91,9 @@ inline void BuildVisibilityMaterialBinningPipeline(org::RenderGraph* graph, cons
     }
 }
 
-inline void BuildTerrainRegionMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs)
+inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt)
 {
-    graph->BuildPass<TerrainRegionCounterResetPass>("TerrainRegionCounterResetPass");
-    TagPassTechnique(graph, "TerrainRegionCounterResetPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
-    graph->BuildPass<TerrainRegionHistogramPass>("TerrainRegionHistogramPass");
-    TagPassTechnique(graph, "TerrainRegionHistogramPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
-    graph->BuildPass<TerrainRegionBlockScanPass>("TerrainRegionBlockScanPass");
-    TagPassTechnique(graph, "TerrainRegionBlockScanPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
-    graph->BuildPass<TerrainRegionBlockOffsetsPass>("TerrainRegionBlockOffsetsPass");
-    TagPassTechnique(graph, "TerrainRegionBlockOffsetsPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
-    graph->BuildPass<TerrainRegionPixelListPass>("TerrainRegionPixelListPass");
-    TagPassTechnique(graph, "TerrainRegionPixelListPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
-    graph->BuildPass<BuildTerrainRegionMaterialIndirectCommandBuildDispatchArgsPass>("BuildTerrainRegionMaterialIndirectCommandBuildDispatchArgsPass");
-    TagPassTechnique(graph, "BuildTerrainRegionMaterialIndirectCommandBuildDispatchArgsPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
-    graph->BuildPass<BuildTerrainRegionMaterialIndirectCommandBufferPass>("BuildTerrainRegionMaterialIndirectCommandBufferPass");
-    TagPassTechnique(graph, "BuildTerrainRegionMaterialIndirectCommandBufferPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
-    graph->BuildPass<EvaluateTerrainRegionMaterialGroupsPass>("EvaluateTerrainRegionMaterialGroupsPass", inputs);
-    TagPassTechnique(graph, "EvaluateTerrainRegionMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Terrain Regions");
-}
-
-inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt,
-    bool terrainRegion)
-{
-    graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt, terrainRegion),
+    graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt),
         materials::evaluation::Stage::Evaluate);
     TagPassTechnique(graph, "EvaluateMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Material Groups");
 }

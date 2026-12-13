@@ -131,6 +131,36 @@ includes `materialKernel.hlsli`.
 - A texture-handle input arrives as `MaterialsTexture` (`MaterialsRoleTexture(row, role)`). The function samples it with
   `MaterialsHostSampleRole(s, t.entry, t.role, MATERIALS_SAMPLE_CUSTOM, …)`.
 
+**Custom surface nodes (OP7.2, Materials_Layered_Study.md §5).**
+- A custom node whose one output has type `surface` declares a static shape (`CustomNodeDef::surface`, a
+  `CustomSurfaceShape`: closures by kind and glint; MaterialX `brshape`, language reference §3.7). This stage builds one
+  Slab closure, with or without a glint; validation refuses any other shape, a surface output without a shape and a surface
+  node with other outputs (`DiagnosticCode::SurfaceShape`, the material is its proxy; Materials_Cutover.md W28).
+- Signature: `bool F(MaterialsHostSample s, inputs…, out MaterialsClosure c)`, inputs as a value node passes them (texture
+  handles by role, a passthrough input as a dual, every float input as a dual under rule Provided, whether or not the node
+  is dual: its output is a surface). Generated: `MaterialsClosure cs<n> = MaterialsDefaultClosure(); const bool cp<n> =
+  F(s, …, cs<n>);`, then `cs<n>.kind = 0u` and, when the shape has no glint, the glint flags cleared.
+- The closure is a leaf of the surface tree, as a field surface's is (`STree::K::Field`, label `f<n>`), under a Weight of
+  `cp<n> ? 1 : 0`: a function that returns false leaves no surface there. The closure carries its own normal, glint,
+  `glintUv` and `glintGrad`; the fit gives it its own basis (`0xFFFF0000 + node`) and the declared glint's variant.
+- No coverage or displacement slice (LS2 open): the slice analysis does not read the node for coverage, the coverage slice
+  takes its leaf as present without calling it, and the compiler's structural coverage counts it as full. No CPU twin is
+  required: the reference makes a default slab of the declared shape (or `ReferenceInputs::customSurfaces`' constant twin).
+- The compiler's shape (`SurfaceShape`) counts the declared closures and glints (`customSurfaces` counts the nodes); the
+  node's closure never makes the program `maySimple` (its F90 and normal are its own). Program identity covers the shape
+  (and, as for value nodes, a provider's name and version).
+- Fixture `custom_surface.mtlx` (WARP: `FixtureShaders/fixtureStripes.hlsli`); demo scenario `CustomSurface.cs`
+  (`custom-surface`, `custom-surface-pt` in SARP's `materials_gate.py`), its node `demo_stripes` in
+  `MaterialsHost/demo_surface_nodes.hlsli`.
+- The terrain program (OP7.2) is a graph of three custom nodes BasicRenderer registers as Function providers
+  (`BrMaterialPrograms.cpp` `ContentProgramProviders`; graph `MaterialDescriptionGraph.cpp` `BuildTerrainMaterialGraph`):
+  `ND_terrain_surface` (shape Slab with a glint) on `surface`, `ND_terrain_occlusion` on `occlusion` and `ND_terrain_height`
+  on `blend.height`. Each reads `Pworld` (passthrough, with its gradients), `Nworld`, `color0` and two integer instance
+  values (terrain set, sample flags), so one program serves every terrain set. Their HLSL is
+  `MaterialsHost/terrain_surface_node.hlsli`; the surface and occlusion nodes share one terrain evaluation per sample. A
+  node's glint coordinate may already be in D3D texture space (`MATERIALS_CLOSURE_GLINT_COORD_TEXTURE` with
+  `MATERIALS_CLOSURE_GLINT_COORD`): the kernel takes `glintUv` and `glintGrad` as they are, without the MaterialX v flip.
+
 **Closures and the surface.**
 - Closures follow `MakeClosure`: each input passes `MaterialsFinite` with the schema default, then the kind's range;
   the normal falls back to the geometric normal below 1e-6.
@@ -153,7 +183,7 @@ includes `materialKernel.hlsli`.
 - A weight read by two co-present operators (N6). This needs Shannon expansion (§9).
 - A space that is not static.
 - A primitive without an HLSL rule.
-- A custom node without HLSL.
+- A custom node without HLSL (a custom surface node without HLSL leaves an empty leaf).
 
 A texture node that is not sampled yet (hextiled images, `heighttonormal`) takes its default with a warning, as the
 reference does.

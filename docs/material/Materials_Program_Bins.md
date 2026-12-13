@@ -13,15 +13,22 @@ A program bin is a slot of the MaterialManager's bin registry (`MaterialBinRegis
 `kMaterialProgramBinFlag` (bit 63) with the program's index in the program table in the low bits
 (`include/BasicRenderer/Pipeline/MaterialBinKeys.h`). The slot is published with the other slots
 (`PublishedMaterialState`). The module's classification therefore sizes, scans and lists program bins like any other bin.
-Since stage 14f the only other bins are fixed: none (0), terrain (1), terrain Reyes (2), and the voxel and Reyes fallbacks
-(3, 4), which are never evaluated.
+The only other bins are fixed and never evaluated: none (0) and the voxel and Reyes fallbacks (1, 2). Since OP7.2 terrain
+is a program like any other (its terrain bins and their fixed evaluation went), so every evaluated bin is a program's.
 
 - **Defines.** The Evaluate pass builds a program bin with the base defines plus
   `materials::evaluation::ProgramBinDefines` (`MATERIALS_EVALUATE_PROGRAM`, `MATERIAL_PROGRAM_FILE`, `MATERIAL_PROGRAM`,
   `MATERIALS_KERNEL_FIT`). `BrMaterialEvaluationProgramDefines` picks them by key.
-- **Terrain.** Program keys are never terrain keys (`IsMaterialTerrainBinKey`, bit 59). The terrain region
-  evaluation consumes them like other keys. Before this fix, program bins were skipped whenever terrain region evaluation
-  was on.
+- **Terrain (OP7.2).** Every terrain row binds the one terrain program (`BuildTerrainMaterialGraph`, its custom nodes in
+  `shaders/host/materials/terrain_surface_node.hlsli`); its terrain set and sample flags are instance values. Its binding
+  asks for three host behaviours (`MaterialProgramBinding`, Materials_Cutover.md W31): a Reyes variant though it has no
+  displacement slice (`reyesGeometry`: the fetch displaces terrain patches through the fixed terrain displacement until
+  OP7.3), no ray hit bin (`hostRayHits`: terrain hits keep their own shading until OP7.3; the ray hit variant is still
+  built), and the evaluation's debug dimensions (`hostEvaluationDebug`): under a debug output type its bins evaluate with
+  `kMaterialProgramHostDebugViews` (bit 59, `BR_MATERIALS_HOST_DEBUG_VIEWS`: the terrain and RVT debug views), and under the
+  RVT telemetry switch with `kMaterialProgramHostRvtTelemetry` (bit 58, `TERRAIN_RVT_TELEMETRY`). The preprocess compiles the
+  terrain program whether or not it saw a terrain, with its Reyes and debug view variants. (The terrain region evaluation
+  path was deleted in OP7.2, OD30.)
 - **Classification.** A pixel reaches a program bin only through a binding: each material table row's record
   (`Builtin::MaterialPrograms::RowRecords`, `BrLoadMaterialRowRecord`) holds
   `(instance row + 1, bin, Reyes bin, voxel bin)` (0 = not bound; ~0 = no bin for that
@@ -51,8 +58,8 @@ Since stage 14f the only other bins are fixed: none (0), terrain (1), terrain Re
   A row already live on another program keeps it. Since stage 14b a row with no program of its own (no description, a
   failed compile or bind) renders through the proxy for good (`BindRowToProxy`; no description: default arguments), a
   row whose program's ray hit variant is not built yet takes the proxy's in reflections, and a blended row whose
-  program's forward bucket is not live is held in that bucket (drawn by no one) until it is. Only terrain rows (gap
-  `terrain`) keep the fixed evaluation.
+  program's forward bucket is not live is held in that bucket (drawn by no one) until it is. Terrain rows bind the terrain
+  program as any other row (since OP7.2; until then they kept the fixed evaluation).
 - **Coalescing.** Every 8 commits the table reads the per-bin pixel counts back. A live family member with 1 to 8,191
   pixels at two readbacks in a row moves its live rows to its smallest live superset in the family
   (`BR_MATERIAL_COALESCE_PIXELS`, 0 turns it off). Each moved row gets an instance of the parent, built from its family

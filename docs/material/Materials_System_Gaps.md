@@ -108,7 +108,7 @@ ones the fixed path handles: a base, an optional coat, an optional fuzz, glints 
   attributes it needs; the host's fixed fetch decides.
 - **Terrain is a parallel path.** A `MATERIAL_TERRAIN` material is evaluated by the fixed path and then overwritten by the
   terrain module's surface (`terrainMaterial.hlsli`: `TerrainSurfaceFromMaterialInputs`, `TerrainSurfaceToMaterialInputs`).
-  Terrain region evaluation is a separate pass and shader (`VisUtilEvaluateTerrainRegion.hlsl`). Terrain layers and RVT
+  Terrain region evaluation was a separate pass and shader (deleted in OP7.2, OD30). Terrain layers and RVT
   samples are not graph inputs.
 
 ### 2.4 Parameters and instance data

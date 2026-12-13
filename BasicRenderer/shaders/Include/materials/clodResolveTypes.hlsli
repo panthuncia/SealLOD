@@ -43,22 +43,6 @@ struct ClodGBufferColorSample
     CLOD_SAMPLE_MATERIAL_MEMBER
 };
 
-struct ClodGBufferDebugSample
-{
-    uint meshletIndex;
-    uint geometryGroupIndex;
-    bool isVoxelPath;
-    float3 normalOS;
-    float2 materialDebugUv;
-    float materialDebugUvValid;
-    float2 materialDebugUvDerivative;
-    float2 voxelDebugUvDensity;
-    float3 reyesDebugSourceBarycentrics;
-    uint materialDebugFlags;
-    float2 motionVector;
-    CLOD_SAMPLE_MATERIAL_MEMBER
-};
-
 struct ClodResolvedGBufferSample
 {
     uint meshletIndex;

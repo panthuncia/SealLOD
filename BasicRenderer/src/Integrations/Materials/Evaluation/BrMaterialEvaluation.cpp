@@ -175,10 +175,7 @@ namespace br::render {
             return bindings;
         }
 
-        // terrainRegion: the graph this pass belongs to has the terrain region passes, which evaluate terrain instead. It is the
-        // graph's, not the setting's: the setting changes at once, while the graph that has (or lacks) the region passes
-        // replaces this one only when its build attaches. Until then this graph evaluates terrain as before (stage 3d3).
-        bool MakeFrame(const org::IHostExecutionData* hostData, Stage stage, Frame& frame, bool terrainRegion) {
+        bool MakeFrame(const org::IHostExecutionData* hostData, Stage stage, Frame& frame) {
             const FrameContext context = ContextOf(hostData);
             if (!context.present) return false;
             const auto* update = context.update;
@@ -199,7 +196,7 @@ namespace br::render {
             case Stage::Evaluate: {
                 // Evaluation takes its programs from an update's publication only.
                 if (!update || !materials) return false;
-                VisitMaterialEvaluationPrograms(*materials, terrainRegion, update->outputType,
+                VisitMaterialEvaluationPrograms(*materials, update->outputType,
                     [&](MaterialBinKey, MaterialBinKey shaderKey, uint32_t slot) {
                         // Test switch (P1): steps of bins empty at the last pixel count readback are left out. Not safe: a bin
                         // that gains pixels before the next readback is not evaluated.
@@ -216,12 +213,9 @@ namespace br::render {
                 {
                     // The step count (one pipeline and one indirect dispatch each; an empty bin's has a command count of 0 since OP6.5, Materials_Cutover.md P1), on change.
                     static std::atomic<uint64_t> logged{ ~0ull };
-                    uint32_t programBins = 0;
-                    for (const auto& program : frame.programs) programBins += IsMaterialProgramBinKey(program.key) ? 1u : 0u;
-                    const uint64_t key = (uint64_t{ programBins } << 32) | frame.programs.size();
+                    const uint64_t key = frame.programs.size();
                     if (logged.exchange(key, std::memory_order_relaxed) != key)
-                        spdlog::info("Material evaluation: {} steps ({} program bins, {} terrain bins)", frame.programs.size(),
-                            programBins, frame.programs.size() - programBins);
+                        spdlog::info("Material evaluation: {} steps (program bins)", frame.programs.size());
                 }
                 if (frame.programs.empty()) return true;
                 frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, CLodReyesUseNormalMaps() ? 1u : 0u);
@@ -274,8 +268,9 @@ namespace br::render {
                 // Every program bin's ray hit variant; the pass skips one not built yet, and no hit lists under it until it is
                 // (RayHitBins goes live with the variant).
                 if (!context.update || !materials) return false;
-                VisitMaterialEvaluationPrograms(*materials, false, context.update->outputType,
-                    [&](MaterialBinKey, MaterialBinKey key, uint32_t slot) {
+                // The bin keys, without the pixel evaluation's debug dimensions (a ray hit writes no debug view).
+                VisitMaterialEvaluationPrograms(*materials, OutputType::COLOR,
+                    [&](MaterialBinKey key, MaterialBinKey, uint32_t slot) {
                         if (!IsMaterialProgramBinKey(key) || (key & (kMaterialProgramReyesPatchGeometry | kMaterialProgramVoxelGeometry)) != 0u) return;
                         frame.programs.push_back({ key | kMaterialProgramRayHitGeometry, slot });
                     });
@@ -356,24 +351,22 @@ namespace br::render {
         return options;
     }
 
-    void VisitMaterialEvaluationPrograms(const PublishedMaterialState& materials, bool terrainEvaluation, uint32_t outputType,
+    void VisitMaterialEvaluationPrograms(const PublishedMaterialState& materials, uint32_t outputType,
         const std::function<void(MaterialBinKey, MaterialBinKey, uint32_t)>& consume) {
         for (std::size_t index = 0; index < materials.activeBinKeys.size(); ++index) {
             const MaterialBinKey binKey = materials.activeBinKeys[index];
             if (index >= materials.activeBins.size()) continue;
             const uint32_t slot = materials.activeBins[index];
             if (slot >= materials.binsUsed) continue;
-            // A compiled program's bin is its own key (BrMaterialPrograms.h): no dimensions to fold.
-            if (IsMaterialProgramBinKey(binKey)) {
-                consume(binKey, binKey, slot);
-                continue;
-            }
-            // Terrain's two bins (stage 14f), unless the terrain region passes shade them; the evaluation dimensions are the
-            // renderer's (the colour output, the RVT telemetry debug switch).
-            if (!IsMaterialTerrainBinKey(binKey) || terrainEvaluation) continue;
+            // Every evaluated bin is a compiled program's (terrain's too, OP7.2). A program with a host debug node (the
+            // terrain's) adds the evaluation's debug dimensions: its debug views under a debug output type, the RVT telemetry
+            // under its debug switch.
+            if (!IsMaterialProgramBinKey(binKey)) continue;
             MaterialBinKey key = binKey;
-            if (outputType == OutputType::COLOR) key |= kMaterialEvalColorOnly;
-            if (IsTerrainRvtTelemetryDebugEnabled()) key |= kMaterialEvalTerrainRvtTelemetry;
+            if (BrMaterialProgramHasHostEvaluationDebug(binKey)) {
+                if (outputType != OutputType::COLOR) key |= kMaterialProgramHostDebugViews;
+                if (IsTerrainRvtTelemetryDebugEnabled()) key |= kMaterialProgramHostRvtTelemetry;
+            }
             consume(binKey, key, slot);
         }
     }
@@ -382,22 +375,22 @@ namespace br::render {
         // The fetch's defines only (OP5c.4). The renderer's base lighting defines (PSOManager::GetShaderDefines) are for
         // deferred.hlsl and lighting.hlsli, which the evaluation kernel does not include; they only keyed the bins on renderer state.
         // A compiled program's bin: the program's defines (materials::evaluation::ProgramBinDefines).
-        if (IsMaterialProgramBinKey(shaderKey)) return BrMaterialProgramDefines(shaderKey);
-        std::vector<org::modules::PipelineShaderDefine> defines;
-        // A terrain key: the terrain resolve (clodResolveCommon.hlsli) in its configuration.
-        defines.push_back({ L"PSO_TERRAIN", L"1" });
-        if ((shaderKey & kMaterialProgramReyesPatchGeometry) != 0u) defines.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
-        if ((shaderKey & kMaterialEvalColorOnly) != 0u) defines.push_back({ L"VISUTIL_COLOR_ONLY_GBUFFER_EVAL", L"1" });
-        if ((shaderKey & kMaterialEvalTerrainRvtTelemetry) != 0u) defines.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
-        defines.push_back({ L"VISUTIL_SPECIALIZED_MATERIAL_EVAL", L"1" });
-        defines.push_back({ L"VISUTIL_USE_CACHED_VIS_KEY", L"1" });
-        defines.push_back({ L"MATERIAL_EVAL_COMPILED_UV_REQUIREMENTS", L"1" });
-        defines.push_back({ L"VSM_RECEIVER_SCREEN_TRACE", L"1" });
+        if (!IsMaterialProgramBinKey(shaderKey)) {
+            spdlog::error("Material evaluation: key {:#x} is not a program bin's; only programs evaluate", shaderKey);
+            return {};
+        }
+        std::vector<org::modules::PipelineShaderDefine> defines =
+            BrMaterialProgramDefines(shaderKey & ~(kMaterialProgramHostDebugViews | kMaterialProgramHostRvtTelemetry));
+        // The evaluation's debug dimensions (VisitMaterialEvaluationPrograms): the host node's debug views
+        // (MaterialsHost/terrain_surface_node.hlsli), and its samplers counting into the RVT's stats (terrain.hlsli
+        // TERRAIN_RVT_TELEMETRY). The preprocess compiles the debug views; the telemetry variant compiles on first use, as the
+        // terrain evaluation's did.
+        if ((shaderKey & kMaterialProgramHostDebugViews) != 0u) defines.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
+        if ((shaderKey & kMaterialProgramHostRvtTelemetry) != 0u) defines.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
         return defines;
     }
 
-    materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled,
-        bool terrainRegionInGraph) {
+    materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled) {
         if (!inputs.IsValid()) throw std::invalid_argument("materials::evaluation needs captured build inputs");
         materials::evaluation::Options options;
         options.host = &ModuleHost();
@@ -414,9 +407,7 @@ namespace br::render {
             default: return {};
             }
         };
-        options.frame = [terrainRegionInGraph](const org::IHostExecutionData* hostData, Stage stage, Frame& frame) {
-            return MakeFrame(hostData, stage, frame, terrainRegionInGraph);
-        };
+        options.frame = [](const org::IHostExecutionData* hostData, Stage stage, Frame& frame) { return MakeFrame(hostData, stage, frame); };
         options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(key); };
         // The surface planes by BasicRenderer's names (the module declares its exports' names).
         options.resourceName = [](std::string_view name) { return BrSurfaceResourceName(name); };

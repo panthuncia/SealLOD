@@ -112,7 +112,6 @@ enum class TechniqueId : uint8_t {
     CanonicalSurfaceResources,
     VisibilityMaterialBinning,
     TerrainRvt,
-    TerrainRegionMaterialEvaluation,
     MaterialEvaluation,
     Gtao,
     ClusteredLighting,
@@ -187,7 +186,6 @@ struct ClusterLodVoxelTechnique {
 BR_DECLARE_PIPELINE_TECHNIQUE(CanonicalSurfaceResourcesTechnique, CanonicalSurfaceResources);
 BR_DECLARE_PIPELINE_TECHNIQUE(VisibilityMaterialBinningTechnique, VisibilityMaterialBinning);
 BR_DECLARE_PIPELINE_TECHNIQUE(TerrainRvtTechnique, TerrainRvt);
-BR_DECLARE_PIPELINE_TECHNIQUE(TerrainRegionMaterialEvaluationTechnique, TerrainRegionMaterialEvaluation);
 BR_DECLARE_PIPELINE_TECHNIQUE(MaterialEvaluationTechnique, MaterialEvaluation);
 BR_DECLARE_PIPELINE_TECHNIQUE(GtaoTechnique, Gtao);
 BR_DECLARE_PIPELINE_TECHNIQUE(ClusteredLightingTechnique, ClusteredLighting);

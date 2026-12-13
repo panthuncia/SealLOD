@@ -14,7 +14,6 @@
 
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
-#include <BasicRenderer/Pipeline/MaterialBinKeys.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
@@ -144,22 +143,6 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 		for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
 		list.push_back(std::move(entry));
 	}
-	// Terrain's material evaluation (stage 14f), from its defines as they are now (BrMaterialEvaluationProgramDefines): its two
-	// bins, each with and without the colour-only output and the RVT telemetry debug switch (VisitMaterialEvaluationPrograms).
-	// Only the manifest held these before, with the defines of whichever build recorded them, so a define change compiled them
-	// on demand.
-	using br::render::MaterialBinKey;
-	for (const MaterialBinKey bin : { br::render::kMaterialTerrainKey, br::render::kMaterialTerrainReyesKey }) {
-		for (const MaterialBinKey colorOnly : { MaterialBinKey{ 0 }, br::render::kMaterialEvalColorOnly }) {
-			for (const MaterialBinKey telemetry : { MaterialBinKey{ 0 }, br::render::kMaterialEvalTerrainRvtTelemetry }) {
-				const MaterialBinKey key = bin | colorOnly | telemetry;
-				const auto desc = ::materials::evaluation::ProgramPipelineDesc(key, br::render::BrMaterialEvaluationProgramDefines(key));
-				Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
-				for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
-				list.push_back(std::move(entry));
-			}
-		}
-	}
 	std::atomic<std::size_t> failed{ 0 };
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileRecordedShaderArtifacts::Switchable", list.size(),
 		[&](std::size_t index) {
@@ -215,10 +198,20 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::unordered_set<uint64_t> blended;  // blended programs, by hash (their forward AVBOIT pipelines, below)
 	// Programmable coverage's programs, by hash (their coverage buckets' pipelines, below; OP6.3b).
 	std::map<uint64_t, std::shared_ptr<const slab::mg::Program>> coverage;
+	// Programs whose rows draw Reyes patches the host displaces (the terrain program: MaterialProgramBinding::reyesGeometry, W31).
+	std::unordered_set<uint64_t> hostReyes;
 	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
-	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size(),
+	// One more than the descriptions: the terrain program (OP7.2), which every terrain row binds whatever its description (its
+	// terrain set and sample flags are instance values), so the preprocess compiles it whether or not it saw a terrain.
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size() + 1u,
 		[&](std::size_t index) {
-			const auto converted = br::materials::BuildMaterialDescriptionGraph(*tried[index]);
+			br::materials::MaterialDescriptionGraph converted;
+			if (index == tried.size()) {
+				converted.graph = br::materials::BuildTerrainMaterialGraph({});
+				converted.terrain = true;
+			} else {
+				converted = br::materials::BuildMaterialDescriptionGraph(*tried[index]);
+			}
 			if (!converted.Covered()) {
 				gaps.fetch_add(1, std::memory_order_relaxed);
 				return;
@@ -239,6 +232,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				return;
 			}
 			std::scoped_lock lock(mutex);
+			if (converted.terrain) hostReyes.insert(compiled.program->hash.value);
 			if (compiled.program->twoSided) twoSided.insert(compiled.program->hash.value);
 			if (compiled.program->alphaMode == slab::mg::AlphaMode::Blend) blended.insert(compiled.program->hash.value);
 			if (br::render::BrMaterialProgramHasCoverageBuckets(*compiled.program, 0u)) coverage.emplace(compiled.program->hash.value, compiled.program);
@@ -267,13 +261,25 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		}
 		std::vector<org::modules::PipelineShaderDefine> all = programDefines;
 		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h), as BrMaterialProgramDefines
-		// adds it.
-		if (::materials::DisplacementCase(source) != 0u) {
+		// adds it; and the terrain program's, whose Reyes patches the host displaces (W31).
+		if (::materials::DisplacementCase(source) != 0u || hostReyes.contains(hash)) {
 			auto reyes = all;
 			reyes.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
 			defines.push_back(std::move(reyes));
 			names.push_back(source.fileName + " (Reyes)");
 			++result.reyesVariants;
+		}
+		// The terrain program's debug views (MaterialBinKeys.h kMaterialProgramHostDebugViews, as BrMaterialEvaluationProgramDefines
+		// adds them), on both its geometries, as the terrain evaluation's warm list had them.
+		if (hostReyes.contains(hash)) {
+			for (const bool reyesPatch : { false, true }) {
+				auto debug = all;
+				if (reyesPatch) debug.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
+				debug.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
+				defines.push_back(std::move(debug));
+				names.push_back(source.fileName + (reyesPatch ? " (Reyes, debug views)" : " (debug views)"));
+				++result.debugVariants;
+			}
 		}
 		// A two-sided program's voxel fetch variant (stage 5b): the runtime makes it at bind when a material row bound to the
 		// program has voxel geometry, and CLod forks voxels for double-sided parts. The preprocess does not see meshes, so it
@@ -336,7 +342,8 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			}
 		}
 	}
-	result.programs = defines.size() - result.reyesVariants - result.voxelVariants - result.proxyVariants - result.rayHitVariants;
+	result.programs = defines.size() - result.reyesVariants - result.voxelVariants - result.proxyVariants - result.rayHitVariants -
+		result.debugVariants;
 	if (!defines.empty()) InitializeShaderArtifactCompiler();
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Shaders", defines.size(),
 		[&](std::size_t index) {
@@ -499,13 +506,13 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 
 std::string br::assets::ContentMaterialPrograms::Describe() const
 {
-	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants, {} ray hit variants); {} not "
+	return std::format("{} descriptions tried, {} programs compiled ({} Reyes variants, {} voxel variants, {} proxy variants, {} ray hit variants, {} debug view variants); {} not "
 		"covered (gaps), {} did not compile, {} not written; slowest program {:.0f} ms ({}); displacement dispatch {} over {} programs, {} "
 		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines; {} programmable coverage programs, {} "
 		"coverage bucket pipelines; coverage dispatch {} over {} programs, {} ray tracing pipeline bundles compiled with it; {} path tracer "
 		"closest hits; {} derived "
 		"shaders did not compile",
-		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, rayHitVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
+		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, rayHitVariants, debugVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
 		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, coveragePrograms, coveragePipelines,
 		coverageDispatch.empty() ? "none" : coverageDispatch, coverageCases, coverageRayBundles, pathTraceHits,
 		derivedFailures.size());

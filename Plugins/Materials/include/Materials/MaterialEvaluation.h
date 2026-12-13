@@ -5,8 +5,8 @@
 //
 // The module owns the passes' order of work, their pipelines (through the host's IModulePipelineService), the classification
 // buffers' names and layouts, the command layout and the surface write. The host owns what a pixel is and what a bin means:
-//   - in HLSL, MaterialsHost/materials_classify.hlsli (a pixel's bin) and materials_evaluation.hlsli (a pixel's evaluated
-//     material), with materials_surface.hlsli (the surface targets);
+//   - in HLSL, MaterialsHost/materials_classify.hlsli (a pixel's bin) and the program host (materialProgram.hlsli's
+//     interface: a pixel's sample and instance), with materials_surface.hlsli (the surface targets);
 //   - in C++, Options: the resources its half reads and the constants it binds (declare), and per frame the bins, the
 //     programs and its frame constants (frame). A bin is one of the host's material variants in use; a program is the
 //     evaluation shader compiled with the host's defines for a variant key (programDefines).

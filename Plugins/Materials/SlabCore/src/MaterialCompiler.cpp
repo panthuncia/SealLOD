@@ -88,6 +88,18 @@ namespace slab::mg {
 			uint64_t m_h;
 		};
 
+		// A custom surface node's declared shape (OP7.2): part of the node's identity, as its version is.
+		// Value nodes (no shape) hash nothing, so their programs keep their hashes.
+		void HashSurfaceShape(Hasher &h, const CustomSurfaceShape &shape) {
+			if (shape.Empty()) {
+				return;
+			}
+			h.U(0x5AFE).U(shape.closures.size());
+			for (const DeclaredClosure &c : shape.closures) {
+				h.U(static_cast<uint64_t>(c.kind)).U(c.glint ? 1 : 0);
+			}
+		}
+
 		// An exact key (CSE): the bytes of what it was told.
 		class KeyWriter {
 		  public:
@@ -1100,6 +1112,7 @@ namespace slab::mg {
 				case NodeClass::Custom: {
 					const CustomNodeDef &c = f.g.customDefs[n.def];
 					h.Str(c.name).U(c.version);
+					HashSurfaceShape(h, c.surface);
 					break;
 				}
 				default: {
@@ -1531,6 +1544,7 @@ namespace slab::mg {
 						for (const std::string &r : c.requirements) {
 							h.Str(r);
 						}
+						HashSurfaceShape(h, c.surface); // a custom surface node's declared shape (OP7.2) is its record's and fit's
 						if (n.def < link.customProviders.size() && link.customProviders[n.def]) {
 							h.Str(link.customProviders[n.def]->name).U(link.customProviders[n.def]->version);
 						}
@@ -1949,6 +1963,9 @@ namespace slab::mg {
 						switch (n.cls) {
 						case NodeClass::Closure:
 							return true;
+						case NodeClass::Custom:
+							// A custom surface node has no coverage slice (OP7.2, LS2 open): coverage 1.
+							return n.def < cg.customDefs.size() && cg.customDefs[n.def].IsSurface();
 						case NodeClass::Mix: {
 							const NodeDef &def = GetNodeDef(n.def);
 							return full(x[def.InputIndex("fg")]) && full(x[def.InputIndex("bg")]);
@@ -2200,8 +2217,25 @@ namespace slab::mg {
 						operand("top", true);
 						operand("base", inTop);
 						break;
+					case NodeClass::Custom:
+						// A custom surface node: its declared shape (OP7.2; validation admits one Slab, with or without a glint, W28).
+						if (n.def < cg.customDefs.size()) {
+							for (const DeclaredClosure &c : cg.customDefs[n.def].surface.closures) {
+								++s.closures;
+								s.covers += inTop ? 1 : 0;
+								const uint32_t kind = static_cast<uint32_t>(c.kind);
+								s.kinds |= kind < 32 ? 1u << kind : 0u;
+								payload += (c.kind == ClosureKind::Slab ? kRecordSlabWords : (c.kind == ClosureKind::Fuzz ? kRecordFuzzWords : kRecordRegisteredWords)) * 4;
+								s.glints += c.glint ? 1 : 0;
+								// Its own normal (an extra basis) and an F90 of its own: never the simple pixel.
+								normals.insert({0xFFFF0000ull + port.node, 2});
+								f90Connected = true;
+							}
+						}
+						++s.customSurfaces;
+						break;
 					default:
-						// A field surface (an external value) or a custom surface: one closure, a Slab.
+						// A field surface (an external value): one closure, a Slab.
 						++s.closures;
 						++s.fieldSurfaces;
 						s.covers += inTop ? 1 : 0;

@@ -295,6 +295,18 @@ namespace slab::mg {
 						}
 						Error(DiagnosticCode::StageViolation, function, id, kInvalid, def.name + " is read by the " + read + " slice, which its stages exclude");
 					}
+					// A custom surface node (OP7.2): one output, the surface, and a shape this stage builds (W28).
+					if (def.IsSurface()) {
+						if (def.outputs.size() != 1) {
+							Error(DiagnosticCode::SurfaceShape, function, id, kInvalid, def.name + ": a custom surface node has one output, its surface");
+						} else if (def.surface.Empty()) {
+							Error(DiagnosticCode::SurfaceShape, function, id, kInvalid, def.name + " has a surface output and declares no shape (brshape)");
+						} else if (const std::string why = UnsupportedSurfaceShape(def.surface); !why.empty()) {
+							Error(DiagnosticCode::SurfaceShape, function, id, kInvalid, def.name + ": " + why);
+						}
+					} else if (!def.surface.Empty()) {
+						Error(DiagnosticCode::SurfaceShape, function, id, kInvalid, def.name + " declares a surface shape and has no surface output");
+					}
 					if (def.derivative == DerivativeRule::Passthrough
 						&& std::none_of(def.inputs.begin(), def.inputs.end(), [&](const FunctionParameter& p) { return p.name == def.derivativeInput; })) {
 						Error(DiagnosticCode::InvalidReference, function, id, kInvalid, def.name + ": passthrough names no input " + def.derivativeInput);

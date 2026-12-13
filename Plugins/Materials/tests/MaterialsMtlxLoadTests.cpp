@@ -278,7 +278,7 @@ namespace {
 	// --- Every fixture ---
 
 	void TestAllFixtures() {
-		Require(g_args.fixtures.size() == 29, "expected the 29 fixtures, got " + std::to_string(g_args.fixtures.size()));
+		Require(g_args.fixtures.size() == 30, "expected the 30 fixtures, got " + std::to_string(g_args.fixtures.size()));
 		for (const std::string& path : g_args.fixtures) {
 			mtlx::LoadOptions options;
 			options.hostAttributes["texturesRoot"] = "C:/textures";
@@ -632,6 +632,15 @@ namespace {
 			const NodeId bricks = FindNode(g, "bricks");
 			const NodeId uv = PortOfInput(g, bricks, "texcoord").node;
 			Require(GetNodeDef(g.body.nodes[uv].def).op == Op::Texcoord, "custom texcoord is not UV0");
+		}
+		{
+			// A custom surface node (OP7.2): brshape on the node definition, a brsurface output.
+			const mtlx::LoadResult r = Load("custom_surface.mtlx");
+			const MaterialGraph& g = Material(r, "M_custom_surface").graph;
+			const CustomNodeDef& d = g.customDefs.at(0);
+			Require(d.IsSurface() && d.surface == *ParseSurfaceShape("slab+glint") && d.hlslFunction == "FixtureStripes"
+					&& d.derivative == DerivativeRule::Passthrough && d.derivativeInput == "position",
+				"custom surface definition (brshape, brderivative)");
 		}
 		{
 			const mtlx::LoadResult r = Load("pom_texture_handle.mtlx");

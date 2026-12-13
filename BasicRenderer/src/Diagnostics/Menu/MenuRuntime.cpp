@@ -349,10 +349,6 @@ void Menu::Initialize(HWND hwnd, rhi::Swapchain swapChain) {
 	clusteredLighting = getClusteredLightingEnabled();
 	observerSetting(clusteredLighting, "enableClusteredLighting");
 
-    setTerrainRegionMaterialEvaluationEnabled = settingsManager.getSettingSetter<bool>("enableTerrainRegionMaterialEvaluation");
-    getTerrainRegionMaterialEvaluationEnabled = settingsManager.getSettingGetter<bool>("enableTerrainRegionMaterialEvaluation");
-    m_terrainRegionMaterialEvaluationEnabled = getTerrainRegionMaterialEvaluationEnabled();
-    observerSetting(m_terrainRegionMaterialEvaluationEnabled, "enableTerrainRegionMaterialEvaluation");
     setTerrainRvtEnabled = settingsManager.getSettingSetter<bool>("enableTerrainRvt");
     getTerrainRvtEnabled = settingsManager.getSettingGetter<bool>("enableTerrainRvt");
     m_terrainRvtEnabled = getTerrainRvtEnabled();
@@ -1098,9 +1094,6 @@ void Menu::Render(const RenderContext& context, rhi::CommandList commandList) {
         if (ImGui::CollapsingHeader("Terrain and Materials")) {
         if (ImGui::Checkbox("Clustered Lighting", &clusteredLighting)) {
 			setClusteredLightingEnabled(clusteredLighting);
-        }
-        if (ImGui::Checkbox("Terrain Region Material Evaluation", &m_terrainRegionMaterialEvaluationEnabled)) {
-            setTerrainRegionMaterialEvaluationEnabled(m_terrainRegionMaterialEvaluationEnabled);
         }
         if (ImGui::Checkbox("Terrain Runtime Virtual Texture", &m_terrainRvtEnabled)) {
             setTerrainRvtEnabled(m_terrainRvtEnabled);

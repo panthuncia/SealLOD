@@ -189,9 +189,9 @@ private:
 		const std::vector<std::shared_ptr<TextureAsset>>& textureAssets) const;
 	void FlushDirtyMaterial(Material& material, bool refreshTextureBindings = false);
 	// Content programs (docs/material/Materials_Cutover.md stage 2): converts the material's description through the library
-	// function, compiles it and binds its row to the program's bin; a row with no program of its own renders through the proxy
-	// (stage 14b), and terrain's gap rows keep the terrain evaluation. ApplyMaterialRowArtifactLocked offers every row that
-	// lands (stage 2c); the conversion and compile run on workers and the bind on the acceptance domain (stage 2d).
+	// function (terrain's: the terrain program, OP7.2), compiles it and binds its row to the program's bin; a row with no program
+	// of its own renders through the proxy (stage 14b). ApplyMaterialRowArtifactLocked offers every row that lands (stage 2c);
+	// the conversion and compile run on workers and the bind on the acceptance domain (stage 2d).
 	void OfferRowToContentPrograms(const br::render::MaterialRowArtifact& row);
 	// Returns a retired material's slot to the free list; called after its retirement ran (stage 2d).
 	void ReleaseRetiredMaterialSlot(unsigned int materialSlot);
@@ -202,6 +202,9 @@ private:
 		uint64_t revision = 0;
 		std::string name;
 		std::shared_ptr<const MaterialDescription> source;
+		// A terrain row's instance values (br::materials::TerrainGraphArguments), from its host row.
+		uint32_t terrainSet = 0;
+		uint32_t terrainSampleFlags = 0;
 	};
 	struct ContentCompileResult;
 	bool ContentRowCurrent(const ContentCompileJob& job);

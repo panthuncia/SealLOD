@@ -173,19 +173,30 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     MaterialsHostTwoSidedFlip(input.geo, MATERIAL_PROGRAM::kTwoSided, input.geo.derivativesBackFacing);
 #endif
 
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const MaterialInfo material = materials[materialDataIndex];
     info.motionVector = input.geo.motionVector;
-    // The identity hook's record (materials_surface.hlsli).
-    info.identity.sourceObjectId = ClodFetchStableSceneId(input.geo);
-    info.identity.sourceMaterialId = material.sourceMaterialId;
+    // The identity hook's indices (materials_surface.hlsli): the record is read at the write, after the evaluation.
+    info.identity.instanceTransformIndex = input.geo.instanceTransformIndex;
     info.identity.materialTableIndex = materialDataIndex;
-    info.identity.semanticFamilyAndPayload = material.semanticFamily & 0xffffu; // payload profile 0 (layout 7)
+    return true;
+}
+
+// The identity hook (MATERIALS_HOST_SURFACE_IDENTITY; called after the program's surface write): the pixel's record, read now
+// from the indices the resolve kept, then written (materials_surface.hlsli BrWriteSurfaceIdentityRecord).
+void MaterialsHostWriteSurfaceIdentity(uint2 pixel, MaterialsHostSurfaceIdentity identity)
+{
+    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
+    const MaterialInfo material = materials[identity.materialTableIndex];
+    const ClodInstanceTransform transform = ClodHostLoadInstanceTransform(identity.instanceTransformIndex);
+    SARPSurfaceRecordV1 record;
+    record.sourceObjectId = uint2(transform.stableSceneIdLo, transform.stableSceneIdHi); // ClodFetchStableSceneId
+    record.sourceMaterialId = material.sourceMaterialId;
+    record.materialTableIndex = identity.materialTableIndex;
+    record.semanticFamilyAndPayload = material.semanticFamily & 0xffffu; // payload profile 0 (layout 7)
     // The record flags the fixed writer stored (deleted in stage 14d), per material: the surface's with metallic workflow (bit 8),
     // coat (9), fuzz (10) and glint (12), which the host row carries (MaterialManager::CaptureMaterialData, stage 14e).
-    info.identity.flags = material.recordFlags | SURFACE_FLAG_SLAB;
-    info.identity.diagnosticReason = material.diagnosticReason;
-    return true;
+    record.flags = material.recordFlags | SURFACE_FLAG_SLAB;
+    record.diagnosticReason = material.diagnosticReason;
+    BrWriteSurfaceIdentityRecord(pixel, record);
 }
 
 #endif // HOST_MATERIALS_PROGRAM_PIXEL_HLSLI

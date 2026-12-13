@@ -921,6 +921,25 @@ namespace slab::mg {
 			}
 			case NodeClass::Custom: {
 				const CustomNodeDef& def = graph.customDefs[n.def];
+				if (def.IsSurface()) {
+					// A custom surface node (OP7.2): one Slab closure of its declared shape, its parameters a constant twin's or the
+					// default slab's (validation refuses other shapes, W28).
+					SurfNode s;
+					s.closure.node = n.name;
+					auto twin = inputs.customSurfaces.find(n.name);
+					if (twin == inputs.customSurfaces.end()) {
+						twin = inputs.customSurfaces.find(def.name);
+					}
+					if (twin != inputs.customSurfaces.end()) {
+						s.closure.parameters = twin->second;
+					} else {
+						Report(Severity::Note, DiagnosticCode::ReferenceValue, frame, id, "no CPU twin for custom surface node " + def.name + ": the default slab");
+					}
+					s.closure.parameters.kind = ClosureKind::Slab;
+					s.closure.glint = def.surface.Glints() > 0;
+					s.schema = FindKindSchema("br_slab");
+					return Fresh({ SurfaceValue(Push(std::move(s))) });
+				}
 				std::vector<Value> out;
 				for (const FunctionOutput& o : def.outputs) {
 					out.push_back(Value::Of(o.type.base));

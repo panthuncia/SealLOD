@@ -167,12 +167,9 @@ namespace br::materials {
 			}
 
 			uint32_t Gaps() const {
-				uint32_t gaps = 0;
-				if (m_desc.sourceFamily == MaterialSourceFamily::SarpTerrain) {
-					gaps |= DescriptionGraphGap::Terrain;
-				}
-				// Glints are not a gap since stage 4g: br_openpbr_surface lays the lattice where the fixed path does (glint_texcoord).
-				return gaps;
+				// Glints are not a gap since stage 4g: br_openpbr_surface lays the lattice where the fixed path does (glint_texcoord);
+				// terrain since OP7.2 (BuildTerrainMaterialGraph).
+				return 0u;
 			}
 
 			uint32_t Approximations() const {
@@ -346,7 +343,7 @@ namespace br::materials {
 		}
 
 		constexpr std::pair<uint32_t, const char*> kGapNames[] = {
-			{ DescriptionGraphGap::Terrain, "terrain" },
+			{ 0u, "" },
 		};
 
 		constexpr std::pair<uint32_t, const char*> kApproximationNames[] = {
@@ -368,7 +365,67 @@ namespace br::materials {
 
 	} // namespace
 
-	MaterialDescriptionGraph BuildMaterialDescriptionGraph(const MaterialDescription& description) {
+	slab::mg::CustomNodeDef TerrainValueNodeDef(const char* name) {
+		using namespace slab::mg;
+		CustomNodeDef d;
+		d.name = name;
+		d.node = std::string(name).substr(3); // "terrain_..."
+		d.inputs = {
+			{ "position", { BaseType::Vector3, Space::None }, Value::Vector3(0.0, 0.0, 0.0), false, "Pworld" },
+			{ "normal", { BaseType::Vector3, Space::None }, Value::Vector3(0.0, 1.0, 0.0), false, "Nworld" },
+			{ "color", { BaseType::Color3, Space::None }, Value::Color3(1.0, 1.0, 1.0), false, {} },
+			{ "terrain_set", { BaseType::Integer, Space::None }, Value::Integer(0), false, {} },
+			{ "sample_flags", { BaseType::Integer, Space::None }, Value::Integer(0), false, {} },
+		};
+		d.outputs = { { "out", { BaseType::Float, Space::None }, {} } };
+		// The function is a registered provider of the definition's name (no file of its own).
+		d.derivative = DerivativeRule::Passthrough;
+		d.derivativeInput = "position";
+		return d;
+	}
+
+	slab::mg::CustomNodeDef TerrainSurfaceNodeDef() {
+		using namespace slab::mg;
+		CustomNodeDef d = TerrainValueNodeDef(kTerrainSurfaceNode);
+		d.outputs = { { "out", { BaseType::Surface, Space::None }, {} } };
+		d.surface = CustomSurfaceShape{ { DeclaredClosure{ slab::ClosureKind::Slab, true } } };
+		return d;
+	}
+
+	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain) {
+		using namespace slab::mg;
+		MaterialGraphBuilder b("sarp_terrain");
+		const Port position = b.Geomprop("Pworld");
+		const Port normal = b.Geomprop("Nworld");
+		const Port color = MaterialGraphBuilder::Out(b.GeomProp("color0", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)));
+		// One node per instance value, shared by the three nodes: each node reads the same instance slot, so the shared terrain
+		// evaluation's key (terrain_surface_node.hlsli) is provably equal between the surface and occlusion nodes and the
+		// compiler keeps one evaluation (per-node literals gave each node its own slot and a second inlined evaluation).
+		const Port terrainSet = b.Constant(Value::Integer(static_cast<int32_t>(terrain.terrainSet)), "terrain_set");
+		const Port sampleFlags = b.Constant(Value::Integer(static_cast<int32_t>(terrain.sampleFlags)), "sample_flags");
+		const auto call = [&](uint32_t def, const char* name) {
+			return b.Custom(def, { Arg("position", position), Arg("normal", normal), Arg("color", color),
+				Arg("terrain_set", terrainSet), Arg("sample_flags", sampleFlags) }, name);
+		};
+		const NodeId surface = call(b.AddCustomDef(TerrainSurfaceNodeDef()), "terrain_surface");
+		const NodeId occlusion = call(b.AddCustomDef(TerrainValueNodeDef(kTerrainOcclusionNode)), "terrain_occlusion");
+		const NodeId height = call(b.AddCustomDef(TerrainValueNodeDef(kTerrainHeightNode)), "terrain_height");
+		MaterialOutputs& out = b.Outputs();
+		out.surface = MaterialGraphBuilder::Out(surface);
+		out.occlusion = MaterialGraphBuilder::Out(occlusion);
+		out.blend.push_back({ "height", MaterialGraphBuilder::Out(height) });
+		out.alphaMode = AlphaMode::Opaque;
+		out.twoSided = false;
+		return b.Build();
+	}
+
+	MaterialDescriptionGraph BuildMaterialDescriptionGraph(const MaterialDescription& description, const TerrainGraphArguments& terrain) {
+		if (description.sourceFamily == MaterialSourceFamily::SarpTerrain) {
+			MaterialDescriptionGraph result;
+			result.graph = BuildTerrainMaterialGraph(terrain);
+			result.terrain = true;
+			return result;
+		}
 		return Converter(description).Run();
 	}
 

@@ -12,6 +12,10 @@
 #define MATERIALS_CLOSURE_GLINT 0x2u
 // glintUv and glintGrad hold the glint lattice's coordinate (glint_texcoord); without it the host lays the lattice itself.
 #define MATERIALS_CLOSURE_GLINT_COORD 0x4u
+// With MATERIALS_CLOSURE_GLINT_COORD: glintUv and glintGrad are already in D3D texture space, so the kernel takes them as they
+// are (a custom surface node with a large lattice coordinate, the terrain's, keeps its bits). A Mix keeps either side's
+// coordinate flag only, so a node mixed with a graph glint should not set it.
+#define MATERIALS_CLOSURE_GLINT_COORD_TEXTURE 0x8u
 
 // A fuzz lobe below this LTC aInv is absent (slabClosureFuzz.hlsli SLAB_FUZZ_MIN_AINV, slabCoverFuzz.hlsli Transmission).
 #define MATERIALS_FUZZ_MIN_AINV 1.0e-4f

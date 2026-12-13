@@ -71,13 +71,9 @@ inline std::vector<ShaderVariantRequest> CollectDirectStaticShaderVariantRequest
 			if (!meshTemplate.mesh || !meshTemplate.material) continue;
 			auto& mesh = *meshTemplate.mesh;
 			const auto& material = *meshTemplate.material;
-			// Only terrain evaluates outside a compiled program (stage 14d, Materials_Cutover.md C5): a content material's
-			// evaluation is its program's bin, which the program registry warms (PrecompileRecordedShaderArtifacts). Terrain's
-			// pipelines are a fixed list (MaterialBinKeys.h), every one a launch can dispatch with its debug options off.
-			if ((material.GetData().materialFlags & MaterialFlags::MATERIAL_TERRAIN) != 0u) {
-				for (const auto key : br::render::kMaterialTerrainEvaluationKeys)
-					AddUniqueDirectStaticShaderRequest(requests, { .kind = ShaderVariantKind::MaterialEvaluation, .materialBinKey = key });
-			}
+			// A material's evaluation is its program's bin (terrain's too since OP7.2: the terrain program), which the preprocess
+			// compiles (PrecompileContentMaterialPrograms, with the terrain program's Reyes variant) and the program table requests
+			// at bind; nothing here.
 			if (!mesh.IsCLodMesh()) continue;
 			const auto rasterFlags = ComposeDirectStaticRasterFlags(mesh, material);
 			AddUniqueDirectStaticShaderRequest(requests, {

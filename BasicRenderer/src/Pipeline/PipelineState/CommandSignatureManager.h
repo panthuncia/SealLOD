@@ -23,9 +23,6 @@ public:
 	const rhi::CommandSignature& GetMaterialEvaluationCommandSignature() {
 		return m_materialEvaluationCommandSignature->Get();
 	}
-	const rhi::CommandSignature& GetTerrainRegionMaterialEvaluationCommandSignature() {
-		return m_terrainRegionMaterialEvaluationCommandSignature->Get();
-	}
 
     std::shared_ptr<const rhi::CommandSignaturePtr> CaptureRawDispatchCommandSignature() const {
         return m_rawDispatchCommandSignature;
@@ -43,16 +40,11 @@ public:
         return m_materialEvaluationCommandSignature;
     }
 
-    std::shared_ptr<const rhi::CommandSignaturePtr> CaptureTerrainRegionMaterialEvaluationCommandSignature() const {
-        return m_terrainRegionMaterialEvaluationCommandSignature;
-    }
-
 private:
 	std::shared_ptr<rhi::CommandSignaturePtr> m_dispatchMeshCommandSignature;
 	std::shared_ptr<rhi::CommandSignaturePtr> m_dispatchCommandSignature;
 	std::shared_ptr<rhi::CommandSignaturePtr> m_rawDispatchCommandSignature;
 	std::shared_ptr<rhi::CommandSignaturePtr> m_materialEvaluationCommandSignature;
-	std::shared_ptr<rhi::CommandSignaturePtr> m_terrainRegionMaterialEvaluationCommandSignature;
 };
 
 inline CommandSignatureManager& CommandSignatureManager::GetInstance() {

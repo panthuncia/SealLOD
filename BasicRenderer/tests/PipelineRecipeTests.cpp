@@ -708,8 +708,8 @@ void TestPixelListRecording()
     // The publication's bin lookup (a program bin's slot, as the program table reads it).
     br::render::PublishedMaterialState material;
     const br::render::MaterialBinKey program = br::render::kMaterialProgramBinFlag | 4u;
-    material.activeBinKeys = {br::render::kMaterialTerrainKey, program};
-    material.activeBins = {br::render::kMaterialBinTerrain, 7};
+    material.activeBinKeys = {br::render::kMaterialProgramBinFlag | 1u, program};
+    material.activeBins = {br::render::kMaterialFirstProgramBin, 7};
     uint32_t bin = UINT32_MAX;
     Require(material.TryGetBin(program, bin) && bin == 7, "published program bin lookup");
     material.activeBins.pop_back();
@@ -774,33 +774,28 @@ void TestPixelListRecording()
 void TestMaterialCommandSelection()
 {
     br::render::PublishedMaterialState materials;
-    // Program bins dispatch as their own keys; terrain's two bins (stage 14f) take the colour-only dimension under the colour
-    // output, and are left to the terrain region pass when it evaluates terrain itself.
+    // Every evaluated bin is a program's, dispatched as its own key (terrain's too since OP7.2); keys of no program are skipped.
     using namespace br::render;
     const MaterialBinKey program = kMaterialProgramBinFlag | 2u;
-    materials.activeBinKeys = {kMaterialTerrainKey, program, kMaterialTerrainReyesKey};
-    materials.activeBins = {kMaterialBinTerrain, 6, kMaterialBinTerrainReyes};
+    const MaterialBinKey reyes = kMaterialProgramBinFlag | kMaterialProgramReyesPatchGeometry | 2u;
+    materials.activeBinKeys = {kMaterialProgramBinFlag | 0u, program, reyes, MaterialBinKey{ 0 }};
+    materials.activeBins = {kMaterialFirstProgramBin, 6, 7, 5};
     materials.binsUsed = 8;
     struct Entry { MaterialBinKey key; uint32_t slot; };
-    const auto select = [&](bool terrain, OutputType output) {
+    const auto select = [&]() {
         std::vector<Entry> entries;
-        VisitMaterialEvaluationPrograms(materials,terrain,output,
+        // A debug output type: the programs here have no host debug node (no table registered them), so their keys stay bins.
+        VisitMaterialEvaluationPrograms(materials, OutputType::NORMAL,
             [&](MaterialBinKey,MaterialBinKey key,uint32_t slot) { entries.push_back({key,slot}); });
         return entries;
     };
-    const auto regionSelected = select(true,OutputType::COLOR);
-    Require(regionSelected.size() == 1 && regionSelected[0].key == program,
-        "with the terrain region pass, only the program bin is dispatched");
-    auto selected = select(false,OutputType::COLOR);
-    Require(selected.size() == 3 && selected[0].slot == kMaterialBinTerrain && selected[1].slot == 6 &&
-            selected[2].slot == kMaterialBinTerrainReyes, "material command selection changed active order");
-    Require(selected[0].key == (kMaterialTerrainKey | kMaterialEvalColorOnly) && selected[1].key == program,
-        "the colour output selects terrain's colour-only program and leaves the program key alone");
-    auto all = select(false,OutputType::NORMAL);
-    Require(all.size() == 3 && all[2].key == kMaterialTerrainReyesKey, "the non-colour output used a colour-only program");
-    materials.binsUsed = 3;
-    materials.activeBins.pop_back();
-    Require(select(false,OutputType::NORMAL).size() == 1, "material selection accepted an unavailable or unused slot");
+    auto selected = select();
+    Require(selected.size() == 3 && selected[0].slot == kMaterialFirstProgramBin && selected[1].slot == 6 && selected[2].slot == 7,
+        "material command selection changed active order or kept a key of no program");
+    Require(selected[1].key == program && selected[2].key == reyes, "a program bin's key is its shader key");
+    materials.binsUsed = 7;
+    materials.activeBins.resize(2);
+    Require(select().size() == 2, "material selection accepted an unavailable or unused slot");
 }
 
 void TestMaterialEvaluationRecording()

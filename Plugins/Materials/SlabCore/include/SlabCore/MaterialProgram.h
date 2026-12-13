@@ -154,6 +154,7 @@ namespace slab::mg {
 		uint32_t layers = 0;
 		uint32_t mixes = 0;
 		uint32_t fieldSurfaces = 0; // surface-valued external values (one closure each)
+		uint32_t customSurfaces = 0; // custom surface nodes (their declared closures counted in closures, glints)
 		uint32_t glints = 0;
 		uint32_t extraBases = 0;	// distinct closure normals beyond the first
 		uint32_t kinds = 0;			// bit per closure kind id (0-31)

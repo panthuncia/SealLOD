@@ -1615,8 +1615,7 @@ static uint32_t FrameEpochOfTechnique(br::pipeline::TechniqueId id) {
     using enum br::pipeline::TechniqueId;
     switch (id) {
     case FrameResources: case BrdfIntegration: case Environment: case ClusterLod: case ClusterLodShadow: case ClusterLodVoxel:
-    case CanonicalSurfaceResources: case VisibilityMaterialBinning: case TerrainRvt: case TerrainRegionMaterialEvaluation:
-    case MaterialEvaluation:
+    case CanonicalSurfaceResources: case VisibilityMaterialBinning: case TerrainRvt: case MaterialEvaluation:
         return br::render::kVisibilityEpoch;
     case ClusterLodAlpha: case Gtao: case ClusteredLighting: case PrimaryLighting: case Reflections: case PathTracing:
     case StochasticDirectLighting:
@@ -1758,18 +1757,13 @@ void Renderer::DeclareVisibilityPasses(const br::render::FramePassDeclaration& d
         break;
     }
     case VisibilityMaterialBinning:
-        RegisterVisUtilResources(&graph);
         BuildVisibilityMaterialBinningPipeline(&graph, materialEvaluationInputs);
         break;
     case TerrainRvt:
         // The terrain module's extension adds the RVT's passes ("Terrain", MakeFrameExtensions).
         break;
-    case TerrainRegionMaterialEvaluation:
-        BuildTerrainRegionMaterialEvaluationPipeline(&graph, materialEvaluationInputs);
-        break;
     case MaterialEvaluation:
-        BuildMaterialEvaluationPipeline(&graph, materialEvaluationInputs, terrainRvtEnabled,
-            recipe.Contains<br::pipeline::TerrainRegionMaterialEvaluationTechnique>());
+        BuildMaterialEvaluationPipeline(&graph, materialEvaluationInputs, terrainRvtEnabled);
         break;
     default:
         break;
@@ -2283,11 +2277,10 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     }
     epochs["CLodOpaque"] = epochs["DepthPyramid"] = epochs["CLodRayTracing"] = epochs["CLodShadow"] = epochs["VirtualShadows"] = epochs["Terrain"] = br::render::kVisibilityEpoch;
     {
-        // After the material binning that the RVT's passes follow, and before the first pass that samples the terrain: region
-        // evaluation, else material evaluation. A recipe with neither (path tracing) puts them at the end of Visibility.
+        // After the material binning that the RVT's passes follow, and before the first pass that samples the terrain, material
+        // evaluation. A recipe with neither (path tracing) puts them at the end of Visibility.
         org::ExternalInsertPoint terrainInsert;
         if (m_pipelineRecipe.Contains<br::pipeline::VisibilityMaterialBinningTechnique>()) terrainInsert.after.push_back("BuildMaterialIndirectCommandBufferPass");
-        if (m_pipelineRecipe.Contains<br::pipeline::TerrainRegionMaterialEvaluationTechnique>()) terrainInsert.before.push_back("TerrainRegionCounterResetPass");
         if (m_pipelineRecipe.Contains<br::pipeline::MaterialEvaluationTechnique>()) terrainInsert.before.push_back("EvaluateMaterialGroupsPass");
         if (terrainInsert.after.empty() && terrainInsert.before.empty()) terrainInsert = org::ExternalInsertPoint::End();
         makers["Terrain"] = [terrainState = in.terrain, rvt = in.terrainRvt, terrainInsert]() -> ExtensionPtr {

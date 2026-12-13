@@ -1,41 +1,25 @@
 #ifndef CANONICAL_SURFACE_DEBUG_HLSLI
 #define CANONICAL_SURFACE_DEBUG_HLSLI
 
-// The debug views of the terrain's evaluation (MaterialsHost/materials_evaluation.hlsli). Only compiled into variants that can
-// show them. Requires clodResolveCommon.hlsli.
+// The debug views of a terrain pixel (BasicRenderer output types other than OUTPUT_COLOR): the terrain surface node writes them
+// from its sample and surface when its program evaluates a pixel (MaterialsHost/terrain_surface_node.hlsli). The geometry views
+// read the sample's visible cluster (a Reyes patch's source cluster); the terrain's own views its TerrainSurface. Requires
+// CLod's fetch (ClodGeometrySample) and the visibility root constants (visUtilRootConstants.h).
 
 #include "include/materials/materialDebugViews.hlsli"
+#include "include/debugPayload.hlsli"
+#include "include/outputTypes.hlsli"
+#include "include/clodStructs.hlsli"
+#include "include/visibleClusterPacking.hlsli"
+#include "include/materials/terrainMaterial.hlsli"
 
-bool CLodAssemblyPartDebugColorFromVisKey(uint64_t vis, out float3 debugColor)
+bool CLodAssemblyPartDebugColor(uint visClusterIndex, out float3 debugColor)
 {
     debugColor = 0.0f.xxx;
 
-    if (vis == 0xFFFFFFFFFFFFFFFF ||
-        VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX == 0xFFFFFFFFu)
+    if (VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX == 0xFFFFFFFFu)
     {
         return false;
-    }
-
-    float visDepth;
-    uint visClusterIndex;
-    uint visPrimitiveIndex;
-    UnpackVisKey(vis, visDepth, visClusterIndex, visPrimitiveIndex);
-
-    if (ClodVisKeyIsExternal(visClusterIndex))
-    {
-        return false;
-    }
-
-    if (visClusterIndex >= VISBUF_REYES_PATCH_INDEX_BASE)
-    {
-        if (VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX == 0xFFFFFFFFu)
-        {
-            return false;
-        }
-
-        StructuredBuffer<CLodReyesDiceQueueEntry> diceQueue =
-            ResourceDescriptorHeap[VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX];
-        visClusterIndex = diceQueue[visClusterIndex - VISBUF_REYES_PATCH_INDEX_BASE].visibleClusterIndex;
     }
 
     StructuredBuffer<uint2> visibleClusterTransformIndices =
@@ -79,36 +63,13 @@ bool CLodAssemblyPartDebugColorFromVisKey(uint64_t vis, out float3 debugColor)
     return true;
 }
 
-bool CLodAssemblyDirectPartIdFromVisKey(uint64_t vis, out uint directPartId)
+bool CLodAssemblyDirectPartId(uint visClusterIndex, out uint directPartId)
 {
     directPartId = 0u;
 
-    if (vis == 0xFFFFFFFFFFFFFFFF ||
-        VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX == 0xFFFFFFFFu)
+    if (VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX == 0xFFFFFFFFu)
     {
         return false;
-    }
-
-    float visDepth;
-    uint visClusterIndex;
-    uint visPrimitiveIndex;
-    UnpackVisKey(vis, visDepth, visClusterIndex, visPrimitiveIndex);
-
-    if (ClodVisKeyIsExternal(visClusterIndex))
-    {
-        return false;
-    }
-
-    if (visClusterIndex >= VISBUF_REYES_PATCH_INDEX_BASE)
-    {
-        if (VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX == 0xFFFFFFFFu)
-        {
-            return false;
-        }
-
-        StructuredBuffer<CLodReyesDiceQueueEntry> diceQueue =
-            ResourceDescriptorHeap[VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX];
-        visClusterIndex = diceQueue[visClusterIndex - VISBUF_REYES_PATCH_INDEX_BASE].visibleClusterIndex;
     }
 
     ByteAddressBuffer visibleClusterBuffer = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
@@ -163,22 +124,14 @@ bool BrTerrainWriteDebugView(uint2 pixel, uint view, TerrainSurface surface)
     }
 }
 
-void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType, ClodGBufferDebugSample sample)
+// A terrain pixel's debug view for outputType, from its geometry sample and surface. Terrain has no UV set, so the material UV
+// views stay empty; it is never a voxel's material.
+void BrTerrainWriteSurfaceDebugPixel(uint2 pixel, uint outputType, ClodGeometrySample geo, TerrainSurface terrain)
 {
-    bool isReyesPatch = false;
-    if (outputType == OUTPUT_REYES_GEOMETRY_PATH && vis != 0xFFFFFFFFFFFFFFFF)
-    {
-        float visDepth;
-        uint visClusterIndex;
-        uint visPrimitiveIndex;
-        UnpackVisKey(vis, visDepth, visClusterIndex, visPrimitiveIndex);
-        isReyesPatch =
-            visClusterIndex >= VISBUF_REYES_PATCH_INDEX_BASE &&
-            VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX != 0xFFFFFFFFu;
-    }
+    const bool isReyesPatch = (geo.featureFlags & CLOD_GEOMETRY_FEATURE_REYES_PATCH) != 0u;
+    const bool isVoxelPath = (geo.featureFlags & CLOD_GEOMETRY_FEATURE_VOXEL) != 0u;
 
     // The evaluation's own views (materialDebug.hlsli) from the terrain's surface; the geometry and terrain views are the host's.
-    const TerrainSurface terrain = sample.terrain.surface;
     if (BrTerrainWriteDebugView(pixel, BrMaterialDebugView(), terrain))
     {
         return;
@@ -188,15 +141,15 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
     uint2 payload = uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
     switch (outputType) {
         case OUTPUT_MESHLETS:
-            payload = PackDebugUint(sample.meshletIndex);
+            payload = PackDebugUint(geo.meshletIndex);
             break;
         case OUTPUT_GEOMETRY_GROUP:
-            payload = PackDebugUint(sample.geometryGroupIndex);
+            payload = PackDebugUint(geo.geometryGroupIndex);
             break;
         case OUTPUT_CLOD_ASSEMBLY_VOXEL_INHERITANCE:
         {
             float3 assemblyPartDebugColor;
-            if (CLodAssemblyPartDebugColorFromVisKey(vis, assemblyPartDebugColor))
+            if (CLodAssemblyPartDebugColor(geo.visibleClusterIndex, assemblyPartDebugColor))
             {
                 payload = PackDebugFloat3(assemblyPartDebugColor);
             }
@@ -205,39 +158,30 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
         case OUTPUT_CLOD_ASSEMBLY_PARTS:
         {
             uint directPartId;
-            if (CLodAssemblyDirectPartIdFromVisKey(vis, directPartId))
+            if (CLodAssemblyDirectPartId(geo.visibleClusterIndex, directPartId))
             {
                 payload = PackDebugUint(directPartId);
             }
             break;
         }
         case OUTPUT_MODEL_NORMALS:
-            payload = PackDebugFloat3(sample.normalOS * 0.5 + 0.5);
+            payload = PackDebugFloat3(geo.normalOS * 0.5 + 0.5);
             break;
         case OUTPUT_MOTION_VECTORS:
-            payload = PackDebugFloat3(float3(sample.motionVector * 0.5 + 0.5, 0.5));
+            payload = PackDebugFloat3(float3(geo.motionVector * 0.5 + 0.5, 0.5));
             break;
         case OUTPUT_MATERIAL_UV:
-            payload = PackDebugFloat3(float3(frac(sample.materialDebugUv), sample.materialDebugUvValid));
-            break;
         case OUTPUT_MATERIAL_UV_DERIVATIVE:
-        {
-            const float2 derivativeDebug = saturate(log2(sample.materialDebugUvDerivative * 4096.0f + 1.0f) / 12.0f);
-            payload = PackDebugFloat3(float3(derivativeDebug, sample.materialDebugUvValid));
-            break;
-        }
         case OUTPUT_VOXEL_UV_DENSITY:
-        {
-            const float2 densityDebug = saturate(0.5f.xx + log2(max(sample.voxelDebugUvDensity, 1.0e-12f.xx)) / 24.0f);
-            payload = PackDebugFloat3(sample.isVoxelPath ? float3(densityDebug, 1.0f) : 0.0f.xxx);
+            payload = PackDebugFloat3(0.0f.xxx);
             break;
-        }
         case OUTPUT_REYES_SOURCE_BARYCENTRICS:
-            payload = PackDebugFloat3(saturate(sample.reyesDebugSourceBarycentrics));
+            payload = PackDebugFloat3(saturate(geo.bary.m_lambda));
             break;
         case OUTPUT_MATERIAL_EVAL_FEATURES:
         {
-            const float runtimeBaseColorTexture = (sample.materialDebugFlags & MATERIAL_BASE_COLOR_TEXTURE) != 0u ? 1.0f : 0.0f;
+            // Red was the material's base colour texture flag, which terrain does not set.
+            const float runtimeBaseColorTexture = 0.0f;
             // Green was the compiled base colour texture variant; evaluation variants are programs since stage 14f.
             const float compiledBaseColorTexture = 0.0f;
 #if defined(PSO_CLOD_REYES_PATCH)
@@ -252,7 +196,7 @@ void WriteCanonicalSurfaceDebugPixel(uint2 pixel, uint64_t vis, uint outputType,
             payload = PackDebugFloat3(isReyesPatch ? float3(0.10, 0.95, 0.20) : float3(0.95, 0.15, 0.15));
             break;
         case OUTPUT_VOXEL_GEOMETRY_PATH:
-            payload = PackDebugFloat3(sample.isVoxelPath ? float3(0.95, 0.15, 0.15) : float3(0.10, 0.95, 0.20));
+            payload = PackDebugFloat3(isVoxelPath ? float3(0.95, 0.15, 0.15) : float3(0.10, 0.95, 0.20));
             break;
         case OUTPUT_TERRAIN_RVT_HIT:
             payload = PackDebugFloat3(

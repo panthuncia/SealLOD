@@ -260,9 +260,6 @@ private:
 	std::function<bool()> getClusteredLightingEnabled;
 	std::function<void(bool)> setClusteredLightingEnabled;
 
-    bool m_terrainRegionMaterialEvaluationEnabled = false;
-    std::function<bool()> getTerrainRegionMaterialEvaluationEnabled;
-    std::function<void(bool)> setTerrainRegionMaterialEvaluationEnabled;
     bool m_terrainRvtEnabled = false;
     std::function<bool()> getTerrainRvtEnabled;
     std::function<void(bool)> setTerrainRvtEnabled;

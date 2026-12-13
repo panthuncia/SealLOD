@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    CustomSurface.cs: a custom surface node in a Mix with a graph surface (Materials_Overhaul_Plan.md OP7.2,
+    Materials_Layered_Study.md §6 item 1). demo_stripes (ND_demo_stripes) is a node definition whose output is a surface,
+    with the declared shape brshape="slab" (one Slab closure, no glint); its HLSL (MaterialsHost/demo_surface_nodes.hlsli,
+    DemoStripes) writes the closure: albedo in stripes of world x, box filtered over the sample's footprint (the position
+    arrives as a dual: brderivative passthrough:position).
+      M_cs_graph   the graph surface alone: a warm clay slab
+      M_cs_node    the custom node alone
+      M_cs_mix     br_mix(bg = the clay, fg = the node, mix = material.surfaceMix), the weight a per-frame dynamic value
+                   (default 0) the scenario sets to 0, 0.5 and 1: one program for every step, no endpoint folded away
+  -->
+  <nodedef name="ND_demo_stripes" node="demo_stripes" nodegroup="pbr" brshape="slab"
+           doc="One slab whose albedo alternates between color_a and color_b in stripes of world x (scale stripes per unit).">
+    <input name="position" type="vector3" defaultgeomprop="Pworld" />
+    <input name="scale" type="float" value="4.0" />
+    <input name="color_a" type="color3" value="0.85, 0.85, 0.8" />
+    <input name="color_b" type="color3" value="0.1, 0.25, 0.6" />
+    <input name="roughness" type="float" value="0.4" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <implementation name="IM_demo_stripes_brhlsl" nodedef="ND_demo_stripes" target="brhlsl"
+                  file="MaterialsHost/demo_surface_nodes.hlsli" function="DemoStripes" brpure="true" brderivative="passthrough:position" />
+
+  <br_slab name="clay" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.7, 0.42, 0.28" />
+    <input name="roughness" type="float" value="0.55" />
+  </br_slab>
+  <demo_stripes name="stripes" type="brsurface" />
+  <br_external name="surface_mix" type="float">
+    <input name="name" type="string" value="material.surfaceMix" />
+    <input name="default" type="float" value="0.0" />
+  </br_external>
+  <br_mix name="clay_and_stripes" type="brsurface">
+    <input name="bg" type="brsurface" nodename="clay" />
+    <input name="fg" type="brsurface" nodename="stripes" />
+    <input name="mix" type="float" nodename="surface_mix" />
+  </br_mix>
+
+  <br_material name="M_cs_graph" type="material">
+    <input name="surface" type="brsurface" nodename="clay" />
+  </br_material>
+  <br_material name="M_cs_node" type="material">
+    <input name="surface" type="brsurface" nodename="stripes" />
+  </br_material>
+  <br_material name="M_cs_mix" type="material">
+    <input name="surface" type="brsurface" nodename="clay_and_stripes" />
+  </br_material>
+</materialx>

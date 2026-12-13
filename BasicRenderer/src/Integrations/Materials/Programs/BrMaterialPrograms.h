@@ -243,6 +243,9 @@ namespace br::render {
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key);
+	// Whether a program bin's key takes the host's evaluation debug dimensions (MaterialProgramBinding::hostEvaluationDebug; false
+	// for a key the table does not know). Thread-safe.
+	bool BrMaterialProgramHasHostEvaluationDebug(uint64_t key);
 	// Forward/AVBOIT (stage 6, above): the raster bucket defines of a blended program's forward slot (program index + 1; empty
 	// for a slot the table does not know). Thread-safe.
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramForwardDefines(uint32_t slot);

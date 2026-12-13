@@ -1,11 +1,10 @@
 #ifndef __CLOD_RESOLVE_COMMON_HLSLI__
 #define __CLOD_RESOLVE_COMMON_HLSLI__
 
-// CLod's visibility buffer resolve for terrain: the geometry fetch (clod/clodFetch.hlsli), then the terrain's own surface
-// (ClodEvaluateTerrain, terrainMaterial.hlsli), into the resolve samples (clodResolveTypes.hlsli). Terrain is the only surface
-// evaluated outside a compiled program (Materials_Cutover.md C5); content resolves in its program's host
-// (MaterialsHost/materials_program_pixel.hlsli). Material evaluation's terrain variants and the terrain region pass (PSO_TERRAIN),
-// terrain reflection hits and path hits (pathTracingHit.hlsli, CLOD_RESOLVE_PATH_HIT) include it.
+// CLod's resolve for terrain ray hits: the geometry fetch (clod/clodFetch.hlsli), then the terrain's own surface
+// (ClodEvaluateTerrain, terrainMaterial.hlsli), into the resolve samples (clodResolveTypes.hlsli). Terrain pixels evaluate through
+// the terrain program (MaterialsHost/terrain_surface_node.hlsli, OP7.2); terrain reflection hits (PSO_TERRAIN,
+// rayTracedReflectionShade.hlsl) and path hits (pathTracingHit.hlsli, CLOD_RESOLVE_PATH_HIT) keep this resolve until OP7.3.
 
 #if !defined(PSO_TERRAIN) && !defined(CLOD_RESOLVE_PATH_HIT)
 #error "clodResolveCommon.hlsli resolves terrain only (PSO_TERRAIN): content evaluates through its program"
@@ -395,35 +394,6 @@ bool ResolveClodGBufferColorSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, 
 bool ResolveClodGBufferColorSampleFromVisKey(uint64_t vis, uint2 pixel, out ClodGBufferColorSample sample)
 {
     return ResolveClodGBufferColorSampleFromVisKeyWithFace(vis, pixel, false, sample);
-}
-
-bool ResolveClodGBufferDebugSampleFromVisKeyWithFace(uint64_t vis, uint2 pixel, bool isBackface, out ClodGBufferDebugSample sample)
-{
-    ClodResolvedGBufferSample resolvedSample;
-    if (!ResolveClodGBufferSampleFromVisKeyWithFace(vis, pixel, isBackface, resolvedSample))
-    {
-        sample = (ClodGBufferDebugSample)0;
-        return false;
-    }
-
-    sample.meshletIndex = resolvedSample.meshletIndex;
-    sample.geometryGroupIndex = resolvedSample.geometryGroupIndex;
-    sample.isVoxelPath = resolvedSample.isVoxelPath;
-    sample.normalOS = resolvedSample.normalOS;
-    sample.materialDebugUv = resolvedSample.materialDebugUv;
-    sample.materialDebugUvValid = resolvedSample.materialDebugUvValid;
-    sample.materialDebugUvDerivative = resolvedSample.materialDebugUvDerivative;
-    sample.voxelDebugUvDensity = resolvedSample.voxelDebugUvDensity;
-    sample.reyesDebugSourceBarycentrics = resolvedSample.reyesDebugSourceBarycentrics;
-    sample.materialDebugFlags = resolvedSample.materialDebugFlags;
-    sample.motionVector = resolvedSample.motionVector;
-    CLOD_COPY_SAMPLE_MATERIAL(sample, resolvedSample);
-    return true;
-}
-
-bool ResolveClodGBufferDebugSampleFromVisKey(uint64_t vis, uint2 pixel, out ClodGBufferDebugSample sample)
-{
-    return ResolveClodGBufferDebugSampleFromVisKeyWithFace(vis, pixel, false, sample);
 }
 
 bool ResolveClodSampleFromVisKey(uint64_t vis, uint2 pixel, out ClodResolvedSample sample)

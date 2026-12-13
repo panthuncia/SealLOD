@@ -221,12 +221,14 @@ namespace {
 
 	// The material's data with the record flags a program's pixel stores besides the surface's (MakePerMaterialCB folds them
 	// into the host row's recordFlags): metallic workflow (bit 8), coat (9), fuzz (10), glint (12), as the fixed writer
-	// (deleted in stage 14d) stored them, from the material's factors.
+	// (deleted in stage 14d) stored them, from the material's factors. Terrain's vary by pixel: its surface node sets them
+	// (MaterialsHost/terrain_surface_node.hlsli, OP7.2), so its row carries none.
 	MaterialData CaptureMaterialData(const Material& material) {
 		MaterialData data = material.GetData();
 		const OpenPBRMaterialParameters& openPbr = material.GetOpenPBRMaterial();
 		data.programRecordFlags = (data.metallicFactor > 0.0f ? (1u << 8u) : 0u) | (openPbr.coatWeight > 0.0f ? (1u << 9u) : 0u) |
 			(openPbr.fuzzWeight > 0.0f ? (1u << 10u) : 0u) | (data.glintEnabled != 0u ? (1u << 12u) : 0u);
+		if ((data.materialFlags & MaterialFlags::MATERIAL_TERRAIN) != 0u) data.programRecordFlags = 0u;
 		return data;
 	}
 
@@ -749,13 +751,16 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 	// reservation. The offer is posted, because this runs under the registry lock; the conversion and compile then run on
 	// workers (EnqueueContentCompile) and the bind comes back as another posted mutation, so binding is not on the load's
 	// critical path (Materials_Cutover.md stage 2d). Until then a row with no binding renders through the proxy with default
-	// arguments (stage 14b), never the fixed path; terrain rows keep the terrain evaluation.
+	// arguments (stage 14b), never the fixed path. Terrain rows too (OP7.2): their program is the terrain program, with the row's
+	// terrain set and sample flags as its instance values.
 	if (!m_programTable) return;
-	PostMaterialMutation([this, job = ContentCompileJob{ row.materialID, row.materialSlot, row.sourceRevision, row.name,
-		row.programSource }]() mutable {
+	ContentCompileJob offered{ row.materialID, row.materialSlot, row.sourceRevision, row.name, row.programSource };
+	offered.terrainSet = row.base.terrainSetIndex;
+	offered.terrainSampleFlags = (row.base.materialFlags & MaterialFlags::MATERIAL_GEOMETRIC_DISPLACEMENT) != 0u
+		? br::materials::kTerrainSampleGeometricDisplacement : 0u;
+	PostMaterialMutation([this, job = std::move(offered)]() mutable {
 		if (!ContentRowCurrent(job)) return;
-		const bool terrain = job.source && job.source->sourceFamily == MaterialSourceFamily::SarpTerrain;
-		if (!terrain && !m_programTable->RowHasBinding(job.slot)) {
+		if (!m_programTable->RowHasBinding(job.slot)) {
 			if (const auto proxy = br::render::MakeBrMaterialProxyInstance({}))
 				m_programTable->BindRowToProxy(job.slot, *proxy, [](uint32_t, const slab::mg::RoleBinding&) { return ::materials::ProgramTextureBinding{}; });
 		}
@@ -823,7 +828,8 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 		finish();
 		return result;
 	}
-	result.converted = br::materials::BuildMaterialDescriptionGraph(*source);
+	result.converted = br::materials::BuildMaterialDescriptionGraph(*source,
+		br::materials::TerrainGraphArguments{ result.job.terrainSet, result.job.terrainSampleFlags });
 	if (result.converted.gaps != 0u) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
 		result.gaps = result.converted.gaps;
@@ -914,6 +920,11 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	binding.source = sourceIt->second;
 	// The displacement's bound comes from the library's arguments (OP6.4): the program has none of its own (W18).
 	binding.displacementBound = static_cast<float>(slab::mg::library::DisplacementBound(result.converted.arguments));
+	// The terrain program (OP7.2): its Reyes patches displace through the host's terrain displacement and its ray hits keep the
+	// terrain's own shading until OP7.3 (Materials_Cutover.md W31).
+	binding.reyesGeometry = result.converted.terrain;
+	binding.hostRayHits = result.converted.terrain;
+	binding.hostEvaluationDebug = result.converted.terrain;
 	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve, result.proxy ? &*result.proxy : nullptr);
 	stats.compileMicroseconds += result.microseconds;
 	if (!error.empty()) {
@@ -1510,13 +1521,6 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	signature.techniqueRasterFlags = row.techniqueRasterFlags;
 	signature.techniqueBlend = row.techniqueBlend;
 	UpdateRowRasterKeys(row.materialSlot);
-	// Terrain's two bins (MaterialBinKeys.h) are active from its first row on, both geometries: terrain evaluates outside
-	// programs until OP7. An empty bin's evaluation dispatches nothing (indirect).
-	if ((row.base.materialFlags & MaterialFlags::MATERIAL_TERRAIN) != 0u) {
-		unsigned int terrainBin = 0;
-		for (const auto key : { br::render::kMaterialTerrainKey, br::render::kMaterialTerrainReyesKey })
-			if (!m_binRegistry.TryGet(key, terrainBin)) m_binRegistry.Acquire(key);
-	}
 	JournalMaterialRow(row.materialSlot);
 	m_rowsApplied.fetch_add(1, std::memory_order_relaxed);
 	OfferRowToContentPrograms(row);
@@ -2502,7 +2506,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 	std::vector<MaterialRasterFlags> rasterBucketFlags;
 	{
 		BT_ZONE_SCOPE("MaterialManager::CommitGpuVisibleSnapshot::PublishActiveFlags");
-		// Registry state: row acceptance acquires terrain's bins, and import workers raster buckets, concurrently with this
+		// Registry state: import workers acquire raster buckets concurrently with this
 		// publication.
 		RegistryLock registryLock(m_registryMutex);
 		const auto& registryActiveFlags = m_binRegistry.GetActiveKeys();

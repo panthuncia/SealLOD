@@ -78,8 +78,5 @@ inline br::CommandSignatureDesc DispatchMeshCommandSignature() {
 	desc.layout = br::PipelineLayoutRef::StandardGraphics();
 	return desc;
 }
-inline br::CommandSignatureDesc TerrainRegionMaterialEvaluationCommandSignature() {
-	return ConstantsDispatchCommandSignature(5, sizeof(TerrainRegionMaterialEvaluationIndirectCommand), "TerrainRegionMaterialEvaluation");
-}
 
 } // namespace br::render

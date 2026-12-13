@@ -123,7 +123,7 @@ in a `Field` context.
 | Item | Work | Risk |
 |---|---|---|
 | Record-list provider shape, accessor generation, presence and fallback rules (§3.3's table, extended) | Medium | Low: a resource view with a generated accessor. |
-| Handle values in records and node arguments; instance layout carrying handles; `NonUniformResourceIndex` analysis | Medium | Divergent sampling cost on the GPU when regions differ inside a wave. |
+| Handle values in records and node arguments; instance layout carrying handles; `NonUniformResourceIndex` analysis | Medium | The incremental cost only (handle loads per fold element, extra samples per pixel; bindless divergence is already the norm, LS3). |
 | `fold` in the IR, the optimiser (constant folding, slice splitting inside loops), the derivative plan, code generation | Large | Loops defeat some of the compiler's whole-graph rewrites (CSE across iterations, constant folding of per-element data); the slices must still split (a coverage slice that folds only the coverage). |
 | CPU twin (interpreter loops) and the reference (MaterialX has no loop: our `brlib` node, with an unrolled MaterialX expansion for a fixed `max` as the reference) | Medium | The unrolled reference grows with `max`. |
 | Normal form: `Exact` folds produce `max`-sized shapes; the fit's compile time grows with them | Small (Parameter) to medium (Exact) | The shape at `max` drives the record budget; most uses must be `Parameter`. |
@@ -190,3 +190,25 @@ Both, in this order:
 | LS4 | `fold` combines: which are in the first version | `sum`, `Mix(Parameter)`, `argmax`; `Mix(Exact)` only with an explicit `max` of at most the budget's closure count. |
 | LS5 | Group-shared cooperation in programs | No: provider passes do it and publish a resource view. |
 | LS6 | Terrain in OP9: graph (`fold`) or custom node | Whichever meets the 3% rule at the terrain pose; the graph if both do. |
+
+**Answered 2026-12-12.** LS1: custom surface nodes now (OP7.2, `terrain.surface` the first), `fold` in OP9. LS2: as
+recommended (slices and CPU twin optional; absent slices are stated in metadata). LS3: as recommended; the divergence cost
+of §4 is restated below. LS4: as recommended (`sum`, `Mix(Parameter)`, `argmax`; `Mix(Exact)` only with an explicit `max`).
+LS5: no group-shared cooperation in programs for now; materials that need it are custom nodes, which may share on their own;
+the cost of moving the terrain's cooperative weight load out of the program is tracked, with a custom-node terrain kept as the
+comparison point. LS6: both are built (the custom-node terrain in OP7.2, the `fold` land function in OP9), measured at the
+terrain pose, and the one meeting the 3% rule kept, the graph if both do.
+
+**LS3's cost, restated.** Bindless sampling with per-pixel varying descriptors is already the norm in large mixed-material
+batches (every program bin samples its rows' textures through descriptor indices), so handle values add no new kind of
+divergence. What they add is incremental: one handle load per fold element (a record read) and the extra samples per pixel a
+data-sized list costs. These are measured where handles from data are first used (the `fold` land function).
+
+**Limitations the decisions leave** (kept current as they are found):
+
+- A custom surface node's shape is one Slab closure, with or without a glint (W28); several closures wait for a user.
+- A custom surface node has no coverage slice: its program is opaque, and a node returning false leaves a weightless, opaque
+  surface.
+- `Mix(Exact)` folds pay their `max` everywhere the program runs; data-dependent shapes remain overlay sources.
+- No group-shared data in programs (LS5): a fold over per-region weights reads them per pixel, or from a provider pass's
+  resource view.

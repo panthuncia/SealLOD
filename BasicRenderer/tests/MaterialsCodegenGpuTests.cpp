@@ -479,6 +479,14 @@ namespace {
 		ReferenceInputs in;
 		in.customOutputs["ND_fixture_brick"] = {Value::Color3(0.55, 0.2, 0.12), Value::Float(0.25)};
 		in.customOutputs["ND_fixture_pom"] = {Value::Vector2(0.3, 0.6), Value::Float(0.1)};
+		// custom_surface.mtlx's fixture_stripes (OP7.2): the closure the GPU tests' FixtureStripes writes (its color_a is 0.2, 0.5, 0.7).
+		{
+			SlabParameters stripes;
+			stripes.diffuseAlbedo = {0.2, 0.5, 0.7};
+			stripes.f0 = Splat(0.05);
+			stripes.roughness = 0.45;
+			in.customSurfaces["ND_fixture_stripes"] = stripes;
+		}
 		library::AddLibraryCustomTwins(in);
 		return in;
 	}

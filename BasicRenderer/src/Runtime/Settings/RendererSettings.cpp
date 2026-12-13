@@ -394,9 +394,6 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<bool>("enableParallaxOcclusionMapping", true);
     settingsManager.registerSetting<bool>("enableTerrainParallaxOcclusionMapping", true);
     settingsManager.registerSetting<bool>(
-        "enableTerrainRegionMaterialEvaluation",
-        m_pipelineRecipe.Contains<br::pipeline::TerrainRegionMaterialEvaluationTechnique>());
-    settingsManager.registerSetting<bool>(
         "enableTerrainRvt",
         m_pipelineRecipe.Contains<br::pipeline::TerrainRvtTechnique>());
     settingsManager.registerSetting<bool>("forceDirectTerrainRvtFallback", false);
@@ -795,13 +792,6 @@ void Renderer::SetSettings() {
     m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(br::ambient_occlusion::CortaoSampleCountSettingName, [this](const uint32_t&) {
 		RequestGraphRebuild(std::string("setting ") + std::string(br::ambient_occlusion::CortaoSampleCountSettingName), ShadingEpochs());
 		}));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableTerrainRegionMaterialEvaluation", [this](const bool& newValue) {
-        if (m_syncingPipelineTopologySettings) return;
-        auto recipe = GetPipelineRecipeForMutation();
-        if (newValue) recipe.Add<br::pipeline::TerrainRegionMaterialEvaluationTechnique>();
-        else recipe.Remove<br::pipeline::TerrainRegionMaterialEvaluationTechnique>();
-        RequestPipelineReplacement(std::move(recipe));
-        }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableTerrainRvt", [this](const bool& newValue) {
         if (m_syncingPipelineTopologySettings) {
             return;

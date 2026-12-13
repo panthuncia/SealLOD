@@ -4,7 +4,7 @@
 // BasicRenderer's terrain material: the terrain module's terrain.sample (Plugins/Terrain, TerrainShaders/include/terrain.hlsli)
 // for a MATERIAL_TERRAIN material. Terrain keeps its own surface, TerrainSurface: material parameters and its RVT lookup's debug
 // state (Materials_Cutover.md C5). Its closure is the slab's base layer with the OpenPBR defaults (terrain has no OpenPBR row,
-// materialSurface.hlsli). Evaluation writes it through the surface encoder (terrainSurfaceWrite.hlsli); ray hits
+// materialSurface.hlsli). The terrain program's surface node turns it into a closure (MaterialsHost/terrain_surface_node.hlsli); ray hits
 // light it from the same closure (terrainSurfaceTree.hlsli, BrTerrainFillFragment).
 
 #include "include/structs.hlsli"
@@ -45,7 +45,9 @@ TerrainSurface BrTerrainSurfaceEmpty()
     surface.rvtAtlasPoolIndex = 0xffffffffu;
     surface.rvtOwnerPageTableIndex = 0xffffffffu;
     surface.rvtPageCoord = 0xffffffffu.xx;
-    surface.glintParameters = float4(1.0e6f, 0.02f, 1.0f, 0.0f);
+    surface.glintDensity = 1.0e6f;
+    surface.glintMicroRoughness = 0.02f;
+    surface.glintFilterWidth = 1.0f;
     return surface;
 }
 

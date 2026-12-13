@@ -21,13 +21,6 @@ using enum org::modules::abi::MiscUintRootConstant;
 // buffer; materials_classify.hlsli, materials_surface.hlsli, materials_program_pixel.hlsli).
 #define MATERIALS_HOST_RAY_HITS_BUFFER UintRootConstant19
 
-// The terrain region classification passes (TerrainRegionMaterialEvaluationPasses.h; VisUtil.hlsl, materialPrefixSum.hlsl) are
-// the host's alone: no module or CLod constants share them, so their slots are not in the mask below.
-#define MATERIALS_TERRAIN_REGION_COUNT UintRootConstant0       // the region bins: reset, block scan, block offsets, command build
-#define MATERIALS_TERRAIN_REGION_BLOCK_COUNT UintRootConstant1 // block offsets: the scan's blocks
-#define MATERIALS_TERRAIN_REGION_RANGE_SET UintRootConstant0   // histogram and pixel list (indirect over a material range): the set
-#define MATERIALS_TERRAIN_REGION_COMMAND_SET UintRootConstant1 // command build: the terrain set, beside the region count
-
 #ifdef __cplusplus
 // The slots the host sets in the passes it shares with the module and CLod (BrMaterialEvaluation.cpp's static_assert).
 inline constexpr std::uint32_t kMaterialsHostRootConstantMask =

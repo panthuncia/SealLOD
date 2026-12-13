@@ -154,6 +154,14 @@ namespace {
 		};
 		in.customOutputs["ND_fixture_brick"] = {Value::Color3(0.55, 0.2, 0.12), Value::Float(0.25)};
 		in.customOutputs["ND_fixture_pom"] = {Value::Vector2(0.3, 0.6), Value::Float(0.1)};
+		// custom_surface.mtlx's fixture_stripes (OP7.2): the closure the GPU tests' FixtureStripes writes (its color_a is 0.2, 0.5, 0.7).
+		{
+			SlabParameters stripes;
+			stripes.diffuseAlbedo = {0.2, 0.5, 0.7};
+			stripes.f0 = Splat(0.05);
+			stripes.roughness = 0.45;
+			in.customSurfaces["ND_fixture_stripes"] = stripes;
+		}
 		return in;
 	}
 
@@ -292,8 +300,8 @@ namespace {
 
 	int RunFixtures() {
 		const auto start = std::chrono::steady_clock::now();
-		if (g_args.fixtures.size() != 29) {
-			std::printf("FAIL expected the 29 fixtures, got %zu\n", g_args.fixtures.size());
+		if (g_args.fixtures.size() != 30) {
+			std::printf("FAIL expected the 30 fixtures, got %zu\n", g_args.fixtures.size());
 			return EXIT_FAILURE;
 		}
 		std::vector<std::string> failures;

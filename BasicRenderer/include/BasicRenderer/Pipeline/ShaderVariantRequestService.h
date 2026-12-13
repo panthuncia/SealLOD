@@ -23,8 +23,8 @@ enum class ShaderVariantKind : std::uint8_t {
 
 struct ShaderVariantRequest {
 	ShaderVariantKind kind{ ShaderVariantKind::MaterialEvaluation };
-	// MaterialEvaluation: the terrain evaluation key (MaterialBinKeys.h kMaterialTerrainEvaluationKeys); programs warm through
-	// the program registry.
+	// MaterialEvaluation: a program bin's key (MaterialBinKeys.h). Nothing requests one now: programs, terrain's too (OP7.2), warm
+	// through the preprocess and the program table.
 	br::render::MaterialBinKey materialBinKey{ 0 };
 	MaterialRasterFlags materialRasterFlags{ MaterialRasterFlagsNone };
 	CLodRasterOutputKind rasterOutputKind{ CLodRasterOutputKind::VisibilityBuffer };

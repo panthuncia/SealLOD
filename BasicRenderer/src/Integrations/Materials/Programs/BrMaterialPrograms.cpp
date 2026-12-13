@@ -40,6 +40,8 @@ namespace br::render {
 		struct ProgramDefinesRegistry {
 			std::mutex mutex;
 			std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
+			// Whether the program's bins take the host's evaluation debug dimensions (MaterialProgramBinding::hostEvaluationDebug).
+			std::vector<bool> hostEvaluationDebug;
 			// Forward/AVBOIT (stage 6): the forward bucket defines by forward slot - 1 (the program's index); empty: no forward slot.
 			std::vector<std::vector<org::modules::PipelineShaderDefine>> forwardDefines;
 			// Programmable coverage (OP6.3b): the coverage bucket defines by coverage slot - 1 (the program's index).
@@ -267,6 +269,10 @@ namespace br::render {
 		// Ray-traced reflections (stage 7): the ray hit variant, requested at the first commit; live once built.
 		org::modules::ModulePipeline rayHit;
 		bool rayHitLive = false;
+		// From its first binding (MaterialProgramBinding, W31): its Reyes variant is wanted though it does not displace, and its
+		// rows' reflection hits keep the host's shading.
+		bool reyesGeometry = false;
+		bool hostRayHits = false;
 	};
 
 	namespace {
@@ -366,6 +372,14 @@ namespace br::render {
 		if ((key & kMaterialProgramVoxelGeometry) != 0u) defines.push_back({ L"PSO_CLOD_VOXEL", L"1" });
 		if ((key & kMaterialProgramRayHitGeometry) != 0u) defines.push_back({ L"PSO_CLOD_RAY_HIT", L"1" });
 		return defines;
+	}
+
+	bool BrMaterialProgramHasHostEvaluationDebug(uint64_t key) {
+		if (!IsMaterialProgramBinKey(key)) return false;
+		auto& registry = Registry();
+		std::scoped_lock lock(registry.mutex);
+		const uint64_t index = key & 0xFFFFFFFFull;
+		return index < registry.hostEvaluationDebug.size() && registry.hostEvaluationDebug[index];
 	}
 
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramForwardDefines(uint32_t slot) {
@@ -480,6 +494,25 @@ namespace br::render {
 				p.name = name;
 				p.type = { slab::mg::BaseType::Float, slab::mg::Space::None };
 				p.requirements.bits = slab::mg::kRequireView | slab::mg::kRequirePosition;
+				r.Register(std::move(p));
+			}
+			// The terrain program's nodes (OP7.2, OD28): Function providers of the terrain graph's custom node definitions
+			// (MaterialDescriptionGraph.h kTerrain*Node), implemented in MaterialsHost/terrain_surface_node.hlsli over the terrain
+			// module's terrain.sample. BasicRenderer registers them: the terrain module names no materials type (W26).
+			const std::pair<const char*, const char*> terrainNodes[] = {
+				{ br::materials::kTerrainSurfaceNode, "BrTerrainSurfaceNode" },
+				{ br::materials::kTerrainHeightNode, "BrTerrainHeightNode" },
+				{ br::materials::kTerrainOcclusionNode, "BrTerrainOcclusionNode" },
+			};
+			for (const auto& [name, function] : terrainNodes) {
+				slab::mg::ProviderRegistration p;
+				p.name = name;
+				p.type = { name == std::string_view(br::materials::kTerrainSurfaceNode) ? slab::mg::BaseType::Surface : slab::mg::BaseType::Float,
+					slab::mg::Space::None };
+				p.shape = slab::mg::ProviderShape::Function;
+				p.hlslFile = "MaterialsHost/terrain_surface_node.hlsli";
+				p.hlslFunction = function;
+				p.requirements.bits = slab::mg::kRequirePosition | slab::mg::kRequireNormal | slab::mg::kRequireColor | slab::mg::kRequireGradients;
 				r.Register(std::move(p));
 			}
 			return r;
@@ -740,12 +773,16 @@ namespace br::render {
 		auto program = std::make_unique<Program>();
 		program->rt = &m_runtime.Program(programIndex);
 		program->key = kMaterialProgramBinFlag | programIndex;
+		program->reyesGeometry = binding.reyesGeometry;
+		program->hostRayHits = binding.hostRayHits;
 		{
 			// The module's defines for the program (its file and namespace) and this host's (MATERIALS_PROGRAM_HOST_FILE, debug info).
 			auto& registry = Registry();
 			std::scoped_lock lock(registry.mutex);
 			if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
 			registry.defines[programIndex] = HostProgramBinDefines(program->rt->includePath, binding.source);
+			if (registry.hostEvaluationDebug.size() <= programIndex) registry.hostEvaluationDebug.resize(programIndex + 1u, false);
+			registry.hostEvaluationDebug[programIndex] = binding.hostEvaluationDebug;
 			// The proxy's bins also serve rows bound to programs whose geometry variant is not live yet: they read the row's
 			// proxy instance (materials_program_pixel.hlsli; Materials_Cutover.md stage 14b).
 			if (&binding == BrMaterialProxyProgram()) registry.defines[programIndex].push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" });
@@ -1082,9 +1119,10 @@ namespace br::render {
 				m_dirty = true;
 			}
 		}
-		// A displacing program's Reyes variant is made when it is bound (D1), not on demand: a displaced material is a Reyes one.
+		// A displacing program's Reyes variant is made when it is bound (D1), not on demand: a displaced material is a Reyes one. So
+		// is the Reyes variant of a program whose rows the host displaces (reyesGeometry: terrain's, W31).
 		for (auto& program : m_programs) {
-			if (!program->retired && program->DisplacementCase() != 0u) program->geometryVariants[0].wanted = true;
+			if (!program->retired && (program->DisplacementCase() != 0u || program->reyesGeometry)) program->geometryVariants[0].wanted = true;
 		}
 		// The dispatch the displacing passes run now: a row's displacement goes live once it has the row's case.
 		{
@@ -1620,11 +1658,12 @@ namespace br::render {
 		}
 		const auto pixelsOf = [&](uint32_t bin) { return bin < counts.size() ? counts[bin] : 0u; };
 		// Old-path bin pixels (stage 14a): the host bins (MaterialBinKeys.h). Content without a live program lists under the
-		// none bin or a fallback, terrain under its own.
+		// none bin or a fallback. Terrain has no bin of its own since OP7.2 (a program's), so its counter stays 0 until OP7.3
+		// deletes the counters.
 		m_oldPath.mainPixels = pixelsOf(kMaterialBinNone);
 		m_oldPath.voxelPixels = pixelsOf(kMaterialBinVoxelFallback);
 		m_oldPath.reyesPixels = pixelsOf(kMaterialBinReyesFallback);
-		m_oldPath.terrainPixels = pixelsOf(kMaterialBinTerrain) + pixelsOf(kMaterialBinTerrainReyes);
+		m_oldPath.terrainPixels = 0u;
 		NoteOldPathPeak();
 		// A program's pixels: its bin's and its geometry variants'.
 		uint32_t programBinsWithPixels = 0;
@@ -1762,7 +1801,13 @@ namespace br::render {
 				if (programIndex >= m_programs.size()) continue;
 				// Its reflection hits evaluate through the program once its ray hit variant is built (stage 7), in the bin its pixels
 				// use.
-				if (m_programs[programIndex]->rayHitLive) {
+				// The host shades them itself when the row's program says so, live or still waiting on the proxy (terrain's hits until
+				// OP7.3, W31): no bin, so the hit classification skips them.
+				const auto target = m_rowInstances.find(row);
+				const bool hostRayHits = m_programs[programIndex]->hostRayHits ||
+					(target != m_rowInstances.end() && target->second.program < m_programs.size() && m_programs[target->second.program]->hostRayHits);
+				if (hostRayHits) {
+				} else if (m_programs[programIndex]->rayHitLive) {
 					rayHitBins[row] = entry.bin;
 					++rayHitLive;
 				} else if (proxyRayHit && m_rowProxies.contains(row)) {

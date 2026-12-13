@@ -9,7 +9,7 @@
 #include "Integrations/Materials/Evaluation/MaterialBinRegistry.h"
 
 // The material evaluation bins and the keys around them (docs/material/Materials_Cutover.md stage 14f): the bin registry's
-// fixed terrain slots and program slots, the draw workload key's blend bits, and the raster bucket traits CLod reads.
+// host slots and program slots, the draw workload key's blend bits, and the raster bucket traits CLod reads.
 namespace {
 void Require(bool condition, const char* message)
 {
@@ -23,26 +23,16 @@ br::render::MaterialBinKey ProgramKey(std::uint32_t index, br::render::MaterialB
     return br::render::kMaterialProgramBinFlag | geometry | index;
 }
 
-void TestTerrainBins()
+void TestHostBins()
 {
     using namespace br::render;
     MaterialBinRegistry registry;
     Require(registry.GetSlotsUsed() == kMaterialFirstProgramBin, "the host bins are counted before any acquisition");
     Require(registry.GetActiveKeys().empty(), "no bin is active before an acquisition");
-
-    const auto terrain = registry.Acquire(kMaterialTerrainKey);
-    const auto reyes = registry.Acquire(kMaterialTerrainReyesKey);
-    Require(terrain.slot == kMaterialBinTerrain && reyes.slot == kMaterialBinTerrainReyes, "terrain's bins have fixed slots");
-    Require(registry.GetSlotsUsed() == kMaterialFirstProgramBin, "terrain's bins take no program slot");
-    Require(registry.GetActiveKeys().size() == 2u, "both terrain bins are active from their first acquisition");
-    Require(registry.Acquire(kMaterialTerrainKey).slot == kMaterialBinTerrain, "a terrain key keeps its slot");
-    Require(!registry.Reclaim(kMaterialTerrainKey), "terrain's bins are never reclaimed");
-    Require(IsMaterialTerrainBinKey(kMaterialTerrainReyesKey) && !IsMaterialProgramBinKey(kMaterialTerrainReyesKey),
-        "terrain keys are not program keys");
-    for (const MaterialBinKey key : kMaterialTerrainEvaluationKeys) {
-        Require(IsMaterialTerrainBinKey(key) && (key & kMaterialEvalTerrainRvtTelemetry) == 0u,
-            "the warmed terrain list holds terrain keys with their debug options off");
-    }
+    Require(kMaterialBinNone < kMaterialFirstProgramBin && kMaterialBinVoxelFallback < kMaterialFirstProgramBin &&
+        kMaterialBinReyesFallback < kMaterialFirstProgramBin, "the host bins lie below the program bins");
+    // Every acquired bin is a program's (terrain's too since OP7.2): the first takes the first program slot.
+    Require(registry.Acquire(ProgramKey(0u)).slot == kMaterialFirstProgramBin, "the first bin acquired is a program slot");
 }
 
 void TestProgramBins()
@@ -102,7 +92,7 @@ void TestRasterBucketTraits()
 int main()
 {
     try {
-        TestTerrainBins();
+        TestHostBins();
         TestProgramBins();
         TestDrawWorkloadKey();
         TestRasterBucketTraits();

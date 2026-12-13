@@ -2,7 +2,7 @@
 #define MATERIALS_MATERIAL_SURFACE_GUIDES_HLSLI
 
 // What every material evaluation writer stores beside the closures (SurfaceContract.h's kEvaluationWrite targets): the guide
-// targets, motion and header as one write. A host's own surface write (materialHostSurfaceWrite.hlsli), the compiled-program
+// targets, motion and header as one write. The compiled-program
 // writer (materialProgramEvaluation.hlsli) and the contributor write (materialSurfaceWrite.hlsli) share them. The pixel's
 // identity is the host's (MATERIALS_HOST_SURFACE_IDENTITY, surfaceTargets.hlsli): each writer calls the host's hook after this.
 

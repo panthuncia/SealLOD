@@ -258,7 +258,7 @@ namespace slab::mg {
 		out << "\n";
 		const SurfaceShape &s = p.surface;
 		out << "  surface: closures " << s.closures << ", covers " << s.covers << ", layers " << s.layers << ", mixes " << s.mixes << ", extra bases "
-			<< s.extraBases << ", glints " << s.glints << ", kinds 0x" << std::hex << s.kinds << std::dec << ", record " << s.recordBytes << " B"
+			<< s.extraBases << ", glints " << s.glints << (s.customSurfaces ? ", custom surfaces " + std::to_string(s.customSurfaces) : std::string()) << ", kinds 0x" << std::hex << s.kinds << std::dec << ", record " << s.recordBytes << " B"
 			<< (s.maySimple ? ", may be simple" : "") << (s.exceedsRecord ? ", exceeds layout 7" : "") << "\n";
 		for (uint32_t c = 0; c < kConstantClassCount; ++c) {
 			const ConstantLayout &l = p.layouts[c];

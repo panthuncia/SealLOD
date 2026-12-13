@@ -22,15 +22,11 @@ class TextureAsset;
 
 namespace br::materials {
 
-	namespace DescriptionGraphGap {
-		enum : uint32_t {
-			// 1u << 0 was Height (Reyes displacement): covered since stage 4c, as parallax since 4b.
-			// 1u << 1 was ObjectTriplanar: covered since stage 4d (brlib br_object_triplanar).
-			// 1u << 2 was ExtensionKind, 1u << 4 AdditionalTextures: approximations since stage 14a (below).
-			Terrain = 1u << 3, // SARP terrain keeps its own evaluation (decision C5)
-			// 1u << 5 was GlintFootprint: covered since stage 4g (br_slab glint_texcoord).
-		};
-	}
+	// DescriptionGraphGap: no description is a gap since OP7.2, so the namespace holds no bits. Retired: 1u << 0 Height (Reyes
+	// displacement, covered since stage 4c, as parallax since 4b); 1u << 1 ObjectTriplanar (covered since stage 4d, brlib
+	// br_object_triplanar); 1u << 2 ExtensionKind and 1u << 4 AdditionalTextures (approximations since stage 14a, below); 1u << 3
+	// Terrain (the terrain program since OP7.2, BuildTerrainMaterialGraph); 1u << 5 GlintFootprint (covered since stage 4g,
+	// br_slab glint_texcoord). MaterialDescriptionGraph::gaps stays for a future gap.
 
 	// What a covered description binds without (stage 14a): the program is the description less the feature, counted and
 	// logged. No content had either at 4f (0 rows), and the old path that kept them goes in 14b.
@@ -48,16 +44,43 @@ namespace br::materials {
 	inline constexpr const char* kParallaxScaleInput = "br.parallax_scale";
 	inline constexpr const char* kParallaxFadeInput = "br.parallax_fade";
 
+	// The terrain program's custom nodes (Materials_Overhaul_Plan.md OP7.2, OD28): BasicRenderer registers each as a Function
+	// provider (BrMaterialPrograms.cpp ContentProgramProviders; MaterialsHost/terrain_surface_node.hlsli). Each takes the world
+	// position with its gradients (passthrough), the shading normal, vertex colour 0, the terrain set and the sample flags.
+	inline constexpr const char* kTerrainSurfaceNode = "ND_terrain_surface";     // surface, one Slab with a glint
+	inline constexpr const char* kTerrainHeightNode = "ND_terrain_height";       // float, blend.height
+	inline constexpr const char* kTerrainOcclusionNode = "ND_terrain_occlusion"; // float, br_material's occlusion
+	// TerrainEvaluateSurface's sample flags (TerrainShaders/include/terrain.hlsli TERRAIN_SAMPLE_*).
+	inline constexpr uint32_t kTerrainSampleGeometricDisplacement = 1u << 0;
+
+	// A terrain row's instance values: its terrain set (Material::SetTerrainSetIndex) and sample flags (geometric displacement
+	// when the material has MATERIAL_GEOMETRIC_DISPLACEMENT). They are instance constants, not program identity: every terrain
+	// row binds the one terrain program.
+	struct TerrainGraphArguments {
+		uint32_t terrainSet = 0;
+		uint32_t sampleFlags = 0;
+	};
+
+	// The terrain program's graph: br_material's surface is terrain_surface, its occlusion terrain_occlusion and its blend.height
+	// terrain_height, each over the same inputs. Opaque, one-sided, no displacement slice: Reyes patches displace through the
+	// host's terrain displacement until OP7.3 (MaterialProgramBinding::reyesGeometry, Materials_Cutover.md W31).
+	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain);
+	// The node definitions the terrain graph uses (BuildTerrainMaterialGraph), for registration and tests.
+	slab::mg::CustomNodeDef TerrainSurfaceNodeDef();
+	slab::mg::CustomNodeDef TerrainValueNodeDef(const char* name);
+
 	struct MaterialDescriptionGraph {
 		slab::mg::MaterialGraph graph;
-		slab::mg::library::OpenPBRSurfaceArguments arguments; // what the graph was built from
+		slab::mg::library::OpenPBRSurfaceArguments arguments; // what the graph was built from (defaults for terrain)
+		bool terrain = false; // the terrain program's graph (a SarpTerrain description; BuildTerrainMaterialGraph)
 		uint32_t gaps = 0;                                     // DescriptionGraphGap bits
 		uint32_t approximations = 0;                           // DescriptionGraphApproximation bits
 		std::map<std::string, std::shared_ptr<TextureAsset>> textures; // the graph's file names; null for a source path only
 		bool Covered() const { return gaps == 0; }
 	};
 
-	MaterialDescriptionGraph BuildMaterialDescriptionGraph(const MaterialDescription& description);
+	// A SarpTerrain description converts to the terrain graph with `terrain`'s instance values; any other to br_openpbr_surface.
+	MaterialDescriptionGraph BuildMaterialDescriptionGraph(const MaterialDescription& description, const TerrainGraphArguments& terrain = {});
 
 	// "height object_triplanar ..." for the set bits, in bit order.
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps);

@@ -64,8 +64,6 @@ void Renderer::SyncPipelineTopologySettings() {
         m_pipelineRecipe.Contains<br::pipeline::ClusteredLightingTechnique>());
     settings.getSettingSetter<bool>("enableBloom")(
         m_pipelineRecipe.Contains<br::pipeline::BloomTechnique>());
-    settings.getSettingSetter<bool>("enableTerrainRegionMaterialEvaluation")(
-        m_pipelineRecipe.Contains<br::pipeline::TerrainRegionMaterialEvaluationTechnique>());
     // Shadows and stochastic lighting describe the raster recipe: while path tracing replaces it, they keep its values (their
     // observers edit m_rasterRecipeBeforePathTracing), so switching back to raster keeps what was set in the meantime.
     if (!m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>()) {

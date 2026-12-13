@@ -259,8 +259,34 @@ namespace slab::mg {
 	const char* SliceName(Slice slice);
 	std::optional<uint32_t> ParseStages(std::string_view text); // "surface,coverage", "all"
 
+	// One closure a custom surface node declares (OP7.2, Materials_Layered_Study.md §5): its kind and features.
+	struct DeclaredClosure {
+		ClosureKind kind = ClosureKind::Slab;
+		bool glint = false; // the closure may carry a glint (the record reserves its words)
+		bool operator==(const DeclaredClosure&) const = default;
+	};
+	// A custom surface node's static shape: the closures its function returns, which the compiler plans the record and the fit
+	// against. Empty: the node has no surface output. This stage builds exactly one Slab closure, with or without a glint;
+	// any other shape is refused with a diagnostic (Materials_Cutover.md W28).
+	struct CustomSurfaceShape {
+		std::vector<DeclaredClosure> closures;
+		bool Empty() const { return closures.empty(); }
+		uint32_t Glints() const;
+		bool operator==(const CustomSurfaceShape&) const = default;
+	};
+	// "slab", "slab+glint" (MaterialX brshape); nullopt for anything else.
+	std::optional<CustomSurfaceShape> ParseSurfaceShape(std::string_view text);
+	std::string SurfaceShapeName(const CustomSurfaceShape& shape);
+	// Empty when the shape is one this stage builds (one Slab closure, with or without a glint); else why not.
+	std::string UnsupportedSurfaceShape(const CustomSurfaceShape& shape);
+
 	// A custom node: a node definition with an HLSL implementation (MaterialX implementation target brhlsl) and the
 	// registration terms of plan §3.4 (language reference §3.7: brpure, brderivative, brrequires, brstages).
+	//
+	// A custom surface node (OP7.2) has one output, of type surface, and a declared shape (`surface`). Its function is
+	//   bool Fn(MaterialsHostSample s, <inputs as a value node's>, out MaterialsClosure c)
+	// returning false where the node has no surface (the leaf's weight is then 0, as a field surface's). It has no coverage or
+	// displacement slice (coverage 1) and needs no CPU twin (Materials_Codegen.md, "Custom surface nodes").
 	struct CustomNodeDef {
 		std::string name; // ND_fixture_brick
 		std::string node; // fixture_brick
@@ -274,6 +300,16 @@ namespace slab::mg {
 		std::string derivativeInput; // Passthrough
 		std::vector<std::string> requirements; // brrequires: requirement names (MaterialProviders.h ParseRequirement)
 		uint32_t stages = kSliceAll;
+		CustomSurfaceShape surface; // brshape: the declared shape of a surface output (empty for value nodes)
+		// Some output is a surface (validation requires it to be the only output).
+		bool IsSurface() const {
+			for (const FunctionOutput& o : outputs) {
+				if (o.type.base == BaseType::Surface) {
+					return true;
+				}
+			}
+			return false;
+		}
 	};
 
 	// --- Outputs (plan §3.6) ----------------------------------------------------------------------------------------------
@@ -369,6 +405,8 @@ namespace slab::mg {
 		UnknownVersion,    // a node or shader version the pinned library does not have: the proxy (§1.7)
 		ImageUnresolved,   // a texture name that cannot resolve (UDIM, a sequence, an unknown host attribute): the image's default (§1.6)
 		UnitConversion,    // a unit that does not convert (unknown unit or unit type): the value as written
+		// Custom surface nodes (OP7.2).
+		SurfaceShape, // a custom surface node whose declared shape this stage does not build: the proxy (W28)
 	};
 	const char* DiagnosticCodeName(DiagnosticCode code);
 

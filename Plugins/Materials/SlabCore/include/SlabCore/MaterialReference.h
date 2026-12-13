@@ -66,6 +66,9 @@ namespace slab::mg {
 		std::map<std::string, std::vector<Value>, std::less<>> customOutputs;
 		// A surface-valued external value (a field surface) as one closure.
 		std::map<std::string, SlabParameters, std::less<>> fieldSurfaces;
+		// A custom surface node's closure (OP7.2), by node name, else by definition name: a constant twin. Without one the node is
+		// a default Slab (SlabParameters{}): its declared shape is what the fit needs, and a CPU twin is optional (LS2 open).
+		std::map<std::string, SlabParameters, std::less<>> customSurfaces;
 	};
 
 	// A closure as the reference built it, in lowering order (the order of the lowered graph's slabs).

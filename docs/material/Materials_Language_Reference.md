@@ -524,6 +524,17 @@ rules.
   as attributes on its `brhlsl` `implementation`: `brpure`, `brderivative` (one of the rules above), `brrequires`,
   `brstages`. MaterialX accepts custom attributes. The C++ registration has the same fields. Absent attributes: impure,
   no stated rule, no requirements, all stages; so a coordinate-subgraph use fails until the author states purity.
+- **Custom surface nodes** (OP7.2). A custom node definition whose one output has type `brsurface` declares its static
+  shape with `brshape` on the `nodedef` (or on its `brhlsl` implementation): `slab` (one Slab closure) or `slab+glint`
+  (one Slab closure that may carry a glint). The C++ registration's field is `CustomNodeDef::surface`
+  (`CustomSurfaceShape`, closures by kind and glint). Its HLSL function is
+  `bool F(MaterialsHostSample s, inputs…, out MaterialsClosure c)`, the inputs passed as a value node's (duals by its
+  `brderivative` rule, texture handles by role); it returns false where the node has no surface. A surface output without
+  `brshape`, an unknown `brshape`, another shape (several closures, another kind: W28) or other outputs beside the surface
+  are errors, and the material renders as its proxy. The node has no coverage or displacement slice (coverage 1) and needs
+  no CPU twin (LS2 open). It composes like any surface: `br_mix`, `br_weight`, `br_layer` (an exact Mix; a
+  `parameter`-mode Mix over it is refused, as over a field surface). A `brsurface` definition without a `brhlsl`
+  implementation is a closure kind (§3.5), not a custom node. Fixture `custom_surface.mtlx`.
 
 ### 3.8 Iterative techniques and texture handles
 

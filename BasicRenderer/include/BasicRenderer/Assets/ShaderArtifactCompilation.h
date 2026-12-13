@@ -60,6 +60,8 @@ struct ContentMaterialPrograms {
 	std::size_t proxyVariants = 0;
 	// Every program's and the proxy's ray hit variant (stage 7): what reflection hits evaluate through.
 	std::size_t rayHitVariants = 0;
+	// The terrain program's debug view variants (OP7.2: MaterialBinKeys.h kMaterialProgramHostDebugViews), on both its geometries.
+	std::size_t debugVariants = 0;
 	// Blended programs (stage 6) and their forward AVBOIT pipelines compiled (occupancy, capture, shading per host flag set).
 	std::size_t forwardPrograms = 0;
 	std::size_t forwardPipelines = 0;

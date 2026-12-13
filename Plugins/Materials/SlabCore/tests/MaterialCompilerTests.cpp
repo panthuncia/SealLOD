@@ -767,6 +767,134 @@ namespace {
 		Require(!r.Ok() && HasErrors(r.diagnostics), "an invalid graph compiles");
 	}
 
+	// --- Custom surface nodes (OP7.2) ---
+
+	CustomNodeDef StripesDef(CustomSurfaceShape shape, bool ownFile = true) {
+		CustomNodeDef d;
+		d.name = "ND_test_stripes";
+		d.node = "test_stripes";
+		d.inputs = {{"position", {BaseType::Vector3, Space::None}, Value::Vector3(0.0, 0.0, 0.0), false, "Pworld"},
+					{"scale", {BaseType::Float, Space::None}, Value::Float(4.0), false, {}}};
+		d.outputs = {{"out", {BaseType::Surface, Space::None}, {}}};
+		if (ownFile) {
+			d.hlslFile = "TestShaders/stripes.hlsli";
+			d.hlslFunction = "TestStripes";
+		}
+		d.derivative = DerivativeRule::Passthrough;
+		d.derivativeInput = "position";
+		d.surface = std::move(shape);
+		return d;
+	}
+	CustomSurfaceShape OneSlab(bool glint) { return CustomSurfaceShape{{DeclaredClosure{ClosureKind::Slab, glint}}}; }
+
+	// The node alone (mix < 0), or in an exact Mix with a graph slab at `mix`.
+	MaterialGraph CustomSurfaceGraph(const CustomNodeDef &def, double mix) {
+		B b("custom_surface");
+		const uint32_t d = b.AddCustomDef(def);
+		const NodeId node = b.Custom(d, {Arg("position", b.Geomprop("Pworld")), Arg("scale", 6.0)}, "stripes");
+		if (mix < 0.0) {
+			b.Outputs().surface = B::Out(node);
+		} else {
+			const NodeId rock = b.Closure("br_slab", {Arg("diffuse_albedo", Value::Color3(0.6, 0.55, 0.5)), Arg("roughness", 0.6)}, "rock");
+			b.Outputs().surface = B::Out(b.Mix(B::Out(rock), B::Out(node), mix, MixMode::Exact, "mix"));
+		}
+		return b.Build();
+	}
+
+	size_t Count(const std::string &text, const std::string &what) {
+		size_t n = 0;
+		for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) {
+			++n;
+		}
+		return n;
+	}
+
+	void TestCustomSurfaces() {
+		// The declared shape: one Slab, its glint counted; never the simple pixel (its own normal and F90).
+		const CompileResult plain = Compile(CustomSurfaceGraph(StripesDef(OneSlab(false)), -1.0));
+		const CompileResult glint = Compile(CustomSurfaceGraph(StripesDef(OneSlab(true)), -1.0));
+		const SurfaceShape &a = plain.program->surface, &g = glint.program->surface;
+		Require(a.closures == 1 && a.customSurfaces == 1 && a.glints == 0 && a.kinds == 1u && !a.maySimple && a.extraBases == 0,
+				"the node alone: one Slab, no glint, not simple\n" + DescribeProgram(*plain.program));
+		Require(g.closures == 1 && g.glints == 1 && !g.maySimple && g.recordBytes == a.recordBytes + 16,
+				"the glint shape: one glint and its record words\n" + DescribeProgram(*glint.program));
+		Require(plain.program->coverage.cls == CoverageClass::Opaque, "a custom surface node has coverage 1 (no coverage slice)");
+		Require(plain.program->fitted && glint.program->fitted && glint.program->fitShape.closures.size() == 1 &&
+					glint.program->fitShape.closures[0].variant && !plain.program->fitShape.closures[0].variant,
+				"the fit's shape takes the declared glint");
+		// Identity: the declared shape is the node's.
+		Require(plain.program->hash != glint.program->hash, "the shape does not enter the program's identity");
+		RequireEquivalent(CustomSurfaceGraph(StripesDef(OneSlab(false)), -1.0), plain, "custom surface alone");
+
+		// In a Mix with a graph slab: two closures, two normals.
+		const CompileResult mixed = Compile(CustomSurfaceGraph(StripesDef(OneSlab(true)), 0.5));
+		const SurfaceShape &m = mixed.program->surface;
+		Require(m.closures == 2 && m.mixes == 1 && m.glints == 1 && m.extraBases == 1 && !m.maySimple && mixed.program->coverage.cls == CoverageClass::Opaque,
+				"the node in a Mix\n" + DescribeProgram(*mixed.program));
+
+		// The generated call: once, in the surface slice (no coverage slice); its position as a dual (passthrough); the glint
+		// cleared only when the shape has none.
+		for (const CompileResult *r : {&plain, &glint, &mixed}) {
+			const GeneratedProgram hlsl = GenerateProgramHlsl(*r->program, Host());
+			Require(hlsl.ok, "no HLSL for a custom surface node\n" + hlsl.source);
+			Require(Count(hlsl.source, "TestStripes(s, ") == 1 && hlsl.source.find("#include \"TestShaders/stripes.hlsli\"") != std::string::npos,
+					"the call or its include\n" + hlsl.source);
+			const size_t call = hlsl.source.find("TestStripes(s, ");
+			const std::string line = hlsl.source.substr(call, hlsl.source.find('\n', call) - call);
+			Require(Count(line, ", ") == 5, "the call's arguments (s, position and its gradients, scale, the closure): " + line);
+			const bool cleared = hlsl.source.find("flags &= ~(MATERIALS_CLOSURE_GLINT") != std::string::npos;
+			Require(cleared == (r->program->surface.glints == 0), "the glint is cleared exactly when the shape has none\n" + hlsl.source);
+			Require(hlsl.surface.closures.size() == r->program->surface.closures, "the generated form's closures");
+		}
+
+		// Refused shapes (W28): validation errors, so the material is its proxy.
+		const auto refused = [&](CustomNodeDef def, const char *what) {
+			const CompileResult r = CompileMaterial(CustomSurfaceGraph(def, 0.5), Host());
+			bool shapeError = false;
+			for (const Diagnostic &d : r.diagnostics) {
+				shapeError |= d.code == DiagnosticCode::SurfaceShape && d.severity == Severity::Error;
+			}
+			Require(!r.Ok() && shapeError, std::string("a refused shape compiles: ") + what + "\n" + FormatDiagnostics(r.diagnostics));
+		};
+		refused(StripesDef(CustomSurfaceShape{}), "no shape");
+		refused(StripesDef(CustomSurfaceShape{{DeclaredClosure{ClosureKind::Slab, false}, DeclaredClosure{ClosureKind::Slab, false}}}), "two slabs");
+		refused(StripesDef(CustomSurfaceShape{{DeclaredClosure{ClosureKind::Fuzz, false}}}), "a fuzz");
+		{
+			CustomNodeDef twoOutputs = StripesDef(OneSlab(false));
+			twoOutputs.outputs.push_back({"mask", {BaseType::Float, Space::None}, {}});
+			refused(twoOutputs, "a surface and a value output");
+		}
+		Require(ParseSurfaceShape("slab") == OneSlab(false) && ParseSurfaceShape("slab+glint") == OneSlab(true) && !ParseSurfaceShape("slab+fuzz"),
+				"ParseSurfaceShape");
+
+		// A registered function provider implements it: bound like a value node's, its version in the identity.
+		{
+			const MaterialGraph g = CustomSurfaceGraph(StripesDef(OneSlab(false), false), -1.0);
+			const auto withProvider = [&](uint32_t version) {
+				ProviderRegistry r;
+				RegisterHostProviders(r);
+				ProviderRegistration fn;
+				fn.name = "ND_test_stripes";
+				fn.type = {BaseType::Surface, Space::None};
+				fn.shape = ProviderShape::Function;
+				fn.hlslFile = "TestShaders/providerStripes.hlsli";
+				fn.hlslFunction = "ProviderStripes";
+				fn.version = version;
+				fn.requirements.bits = kRequirePosition;
+				Require(r.Register(fn).empty(), "the surface function provider registers");
+				CompileResult c = CompileMaterial(g, r);
+				Require(c.Ok(), "a provider-implemented custom surface node does not compile:\n" + FormatDiagnostics(c.diagnostics));
+				const GeneratedProgram hlsl = GenerateProgramHlsl(*c.program, r);
+				Require(hlsl.ok && Count(hlsl.source, "ProviderStripes(s, ") == 1 &&
+							hlsl.source.find("#include \"TestShaders/providerStripes.hlsli\"") != std::string::npos,
+						"the provider's call\n" + hlsl.source);
+				return c.program->hash;
+			};
+			Require(withProvider(1) != withProvider(2), "the provider's version does not enter the identity");
+			Require(CompileMaterial(g, Host()).proxy, "an unimplemented custom surface node is not its proxy");
+		}
+	}
+
 	struct TestCase {
 		const char *name;
 		void (*run)();
@@ -809,6 +937,7 @@ int main() {
 		{"families", TestFamilies},
 		{"fused branches", TestFusedBranches},
 		{"invalid", TestInvalid},
+		{"custom surfaces", TestCustomSurfaces},
 		{"input ids current", TestInputIdsCurrent},
 	};
 	int failed = 0;

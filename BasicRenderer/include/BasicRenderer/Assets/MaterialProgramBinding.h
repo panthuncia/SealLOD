@@ -26,6 +26,16 @@ namespace br::render {
 		// Reyes takes a displacing row's clusters, and bounds and splits its patches, by it; 0: not displaced. The program has no
 		// bound of its own (Materials_Cutover.md W18): the caller knows its arguments (the library: DisplacementBound).
 		float displacementBound = 0.0f;
+		// The program's rows draw Reyes patches the host displaces itself (terrain's, through the fixed terrain displacement until
+		// OP7.3; Materials_Cutover.md W31): the program's Reyes geometry variant is made at bind, as a displacing program's is,
+		// though the program has no displacement slice. Program-wide: the first binding of the program sets it.
+		bool reyesGeometry = false;
+		// The program's rows keep the host's own ray hit shading (terrain's hit groups and reflection shade until OP7.3; W31): its
+		// reflection hits list under no program bin, neither its own nor the proxy's, though its ray hit variant is built.
+		bool hostRayHits = false;
+		// The program's evaluation has a host node with debug outputs (terrain's views and RVT telemetry): its bins take the
+		// evaluation's debug dimensions (MaterialBinKeys.h kMaterialProgramHostDebugViews, kMaterialProgramHostRvtTelemetry).
+		bool hostEvaluationDebug = false;
 	};
 
 } // namespace br::render

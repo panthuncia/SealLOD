@@ -22,7 +22,6 @@ void CommandSignatureManager::Initialize() {
     m_dispatchMeshCommandSignature = std::make_shared<rhi::CommandSignaturePtr>();
     m_dispatchCommandSignature = std::make_shared<rhi::CommandSignaturePtr>();
     m_materialEvaluationCommandSignature = std::make_shared<rhi::CommandSignaturePtr>();
-    m_terrainRegionMaterialEvaluationCommandSignature = std::make_shared<rhi::CommandSignaturePtr>();
     auto device = DeviceManager::GetInstance().GetDevice();
 
     if (DeviceManager::GetInstance().GetMeshShadersSupported()) {
@@ -69,15 +68,6 @@ void CommandSignatureManager::Initialize() {
         computeLayout.GetHandle(), *m_materialEvaluationCommandSignature);
     LogCommandSignatureResult("material evaluation", result);
 
-    rhi::IndirectArg terrainRegionMaterialEvaluationArgs[] = {
-        {.kind = rhi::IndirectArgKind::Constant, .u = {.rootConstants = { IndirectCommandSignatureRootSignatureIndex, 0, 5 } } },
-        {.kind = rhi::IndirectArgKind::Dispatch }
-    };
-    result = device.CreateCommandSignature(
-        rhi::CommandSignatureDesc{ rhi::Span<rhi::IndirectArg>(terrainRegionMaterialEvaluationArgs, 2), sizeof(TerrainRegionMaterialEvaluationIndirectCommand) },
-        computeLayout.GetHandle(), *m_terrainRegionMaterialEvaluationCommandSignature);
-    LogCommandSignatureResult("terrain region material evaluation", result);
-
 }
 
 void CommandSignatureManager::Cleanup() {
@@ -85,5 +75,4 @@ void CommandSignatureManager::Cleanup() {
     m_dispatchCommandSignature.reset();
     m_rawDispatchCommandSignature.reset();
     m_materialEvaluationCommandSignature.reset();
-    m_terrainRegionMaterialEvaluationCommandSignature.reset();
 }

@@ -7,10 +7,8 @@
 #include <BasicRenderer/Pipeline/MaterialBinKeys.h>
 
 // The material evaluation bins (docs/material/Materials_Cutover.md stage 14f; MaterialBinKeys.h): a slot per bin key.
-// - Terrain's keys have fixed slots (kMaterialBinTerrain, kMaterialBinTerrainReyes), which the classification names directly. A
-//   terrain bin is active, so evaluated, from its first acquisition on.
-// - Program bins take the next slot, or one a retired program gave back (Reclaim).
-// Slots below kMaterialFirstProgramBin are the host bins; the fallbacks among them are never active.
+// Program bins take the next slot, or one a retired program gave back (Reclaim). Slots below kMaterialFirstProgramBin are the
+// host bins (MaterialBinKeys.h), which are never active.
 class MaterialBinRegistry {
 public:
     struct AcquireResult {
@@ -31,9 +29,7 @@ public:
             slot = existing->second;
         } else {
             createdSlot = true;
-            if (const unsigned int fixed = FixedSlot(key); fixed != 0u) {
-                slot = fixed;
-            } else if (!m_reclaimedSlots.empty()) {
+            if (!m_reclaimedSlots.empty()) {
                 slot = m_reclaimedSlots.back();
                 m_reclaimedSlots.pop_back();
             } else {
@@ -48,7 +44,7 @@ public:
         return { slot, createdSlot };
     }
 
-    // Drops references; the slot stays mapped (and terrain's active) until Reclaim.
+    // Drops references; the slot stays mapped until Reclaim.
     bool Release(br::render::MaterialBinKey key, unsigned int count = 1u)
     {
         if (count == 0u) {
@@ -118,13 +114,6 @@ public:
     const std::vector<br::render::MaterialBinKey>& GetActiveKeys() const { return m_activeKeys; }
 
 private:
-    static unsigned int FixedSlot(br::render::MaterialBinKey key)
-    {
-        if (key == br::render::kMaterialTerrainKey) return br::render::kMaterialBinTerrain;
-        if (key == br::render::kMaterialTerrainReyesKey) return br::render::kMaterialBinTerrainReyes;
-        return 0u;
-    }
-
     std::unordered_map<br::render::MaterialBinKey, unsigned int> m_slotMapping;
     std::vector<unsigned int> m_reclaimedSlots; // program bin slots given back, for the next program bin
     unsigned int m_nextSlot = br::render::kMaterialFirstProgramBin;

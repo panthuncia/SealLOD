@@ -55,7 +55,14 @@ uint4 MaterialsKernelGlintWords(MaterialsHostKernelInput input, MaterialsClosure
     float2 uv;
     float2 dUVdx;
     float2 dUVdy;
-    if ((c.flags & MATERIALS_CLOSURE_GLINT_COORD) != 0u)
+    if ((c.flags & (MATERIALS_CLOSURE_GLINT_COORD | MATERIALS_CLOSURE_GLINT_COORD_TEXTURE)) ==
+        (MATERIALS_CLOSURE_GLINT_COORD | MATERIALS_CLOSURE_GLINT_COORD_TEXTURE))
+    {
+        uv = c.glintUv;
+        dUVdx = c.glintGrad.xy;
+        dUVdy = c.glintGrad.zw;
+    }
+    else if ((c.flags & MATERIALS_CLOSURE_GLINT_COORD) != 0u)
     {
         uv = float2(c.glintUv.x, 1.0f - c.glintUv.y);
         dUVdx = float2(c.glintGrad.x, -c.glintGrad.y);

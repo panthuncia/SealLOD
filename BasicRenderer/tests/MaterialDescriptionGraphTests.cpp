@@ -33,7 +33,6 @@
 
 using br::materials::BuildMaterialDescriptionGraph;
 using br::materials::MaterialDescriptionGraph;
-namespace Gap = br::materials::DescriptionGraphGap;
 namespace Approx = br::materials::DescriptionGraphApproximation;
 
 namespace {
@@ -52,6 +51,18 @@ namespace {
 				slab::mg::ProviderRegistration p;
 				p.name = name;
 				p.type = { slab::mg::BaseType::Float, slab::mg::Space::None };
+				r.Register(std::move(p));
+			}
+			// The terrain program's nodes, as BasicRenderer registers them (BrMaterialPrograms.cpp ContentProgramProviders).
+			for (const char* name : { br::materials::kTerrainSurfaceNode, br::materials::kTerrainHeightNode, br::materials::kTerrainOcclusionNode }) {
+				slab::mg::ProviderRegistration p;
+				p.name = name;
+				p.type = { name == std::string(br::materials::kTerrainSurfaceNode) ? slab::mg::BaseType::Surface : slab::mg::BaseType::Float,
+					slab::mg::Space::None };
+				p.shape = slab::mg::ProviderShape::Function;
+				p.hlslFile = "MaterialsHost/terrain_surface_node.hlsli";
+				p.hlslFunction = std::string("Fn_") + name;
+				p.requirements.bits = slab::mg::kRequirePosition | slab::mg::kRequireNormal | slab::mg::kRequireColor;
 				r.Register(std::move(p));
 			}
 			return r;
@@ -561,9 +572,6 @@ namespace {
 		const slab::mg::GeneratedProgram guh = slab::mg::GenerateProgramHlsl(*guc.program, Host());
 		Require(guh.ok && guh.source.find("MATERIALS_CLOSURE_GLINT_COORD") != std::string::npos && guh.source.find(".glintGrad = float4(0.0f.xx") == std::string::npos,
 			"glints on a transformed UV set carry a coordinate with derivatives");
-		MaterialDescription terrain;
-		terrain.sourceFamily = MaterialSourceFamily::SarpTerrain;
-		Require(BuildMaterialDescriptionGraph(terrain).gaps == Gap::Terrain, "terrain is a gap");
 		MaterialDescription extra;
 		extra.additionalTextures.push_back({});
 		const MaterialDescriptionGraph extraGraph = BuildMaterialDescriptionGraph(extra);
@@ -591,10 +599,68 @@ namespace {
 		MaterialDescription glintKind = kind;
 		glintKind.glintEnabled = true;
 		Require(BuildMaterialDescriptionGraph(glintKind).approximations == Approx::KindAsBase, "a glint on a kind without glint inputs renders as the base");
-		Require(br::materials::DescribeDescriptionGraphGaps(Gap::Terrain) == "terrain", "gap names");
+		Require(br::materials::DescribeDescriptionGraphGaps(0u).empty(), "no gap names (terrain is a program since OP7.2)");
 		Require(br::materials::DescribeDescriptionGraphApproximations(Approx::KindAsBase | Approx::AdditionalTexturesIgnored) == "kind_as_base additional_textures_ignored",
 			"approximation names");
 		std::printf("[pass] gaps\n");
+	}
+
+	// The terrain program (OP7.2): a SarpTerrain description converts to the terrain graph, whatever else it says; its terrain set
+	// and sample flags are instance values, so every terrain row binds one program; the program is one Slab with a glint, opaque,
+	// one-sided, with no displacement slice, its occlusion and blend.height from the value nodes.
+	void TestTerrain() {
+		MaterialDescription terrain;
+		terrain.sourceFamily = MaterialSourceFamily::SarpTerrain;
+		terrain.roughness.factor = 0.9f;
+		terrain.enableGeometricDisplacement = true;
+		const MaterialDescriptionGraph a = BuildMaterialDescriptionGraph(terrain, { 3u, br::materials::kTerrainSampleGeometricDisplacement });
+		const MaterialDescriptionGraph b = BuildMaterialDescriptionGraph(terrain, { 7u, 0u });
+		Require(a.Covered() && a.terrain && b.terrain && a.approximations == 0u, "terrain converts to the terrain graph");
+		Require(a.graph.outputs.occlusion.Valid() && a.graph.outputs.blend.size() == 1 && a.graph.outputs.blend[0].name == "height" &&
+					!a.graph.outputs.displacement.Valid() && !a.graph.outputs.twoSided,
+			"the terrain graph's outputs: surface, occlusion and blend.height; no displacement; one-sided");
+		const slab::mg::CompileResult ca = slab::mg::CompileMaterial(a.graph, Host(), Options());
+		const slab::mg::CompileResult cb = slab::mg::CompileMaterial(b.graph, Host(), Options());
+		Require(ca.Ok() && cb.Ok() && !ca.proxy && ca.program && cb.program, "the terrain program compiles:\n" + slab::mg::FormatDiagnostics(ca.diagnostics));
+		Require(ca.program->hash.value == cb.program->hash.value, "the terrain set and sample flags are not program identity");
+		Require(ca.instance.block != cb.instance.block, "the terrain set and sample flags are instance values");
+		const slab::mg::SurfaceShape& shape = ca.program->surface;
+		Require(shape.closures == 1 && shape.customSurfaces == 1 && shape.glints == 1 && !shape.maySimple, "one Slab with a glint");
+		Require(ca.program->alphaMode == slab::mg::AlphaMode::Opaque && !ca.program->twoSided && ca.program->coverage.cls == slab::mg::CoverageClass::Opaque,
+			"the terrain program is opaque and one-sided");
+		const slab::mg::ProgramSlice* displacement = ca.program->FindSlice("displacement");
+		Require(!displacement || !displacement->present, "the terrain program has no displacement slice");
+		const slab::mg::GeneratedProgram hlsl = slab::mg::GenerateProgramHlsl(*ca.program, Host());
+		const auto count = [&](const std::string& what) {
+			size_t n = 0;
+			for (size_t at = hlsl.source.find(what); at != std::string::npos; at = hlsl.source.find(what, at + what.size())) ++n;
+			return n;
+		};
+		Require(hlsl.ok && count("#include \"MaterialsHost/terrain_surface_node.hlsli\"") == 1 &&
+					count(std::string("Fn_") + br::materials::kTerrainSurfaceNode + "(s, ") == 1 &&
+					count(std::string("Fn_") + br::materials::kTerrainOcclusionNode + "(s, ") >= 1 &&
+					count(std::string("Fn_") + br::materials::kTerrainHeightNode + "(s, ") == 1,
+			"the terrain program calls the surface and height nodes once (occlusion also in the occlusion-only entry) and includes their file\n" + hlsl.source);
+		{
+			// The surface and occlusion nodes share one terrain evaluation per sample (terrain_surface_node.hlsli), keyed by the
+			// position and the terrain set: in the surface entry both calls must pass the same set and flags expressions, or the
+			// compiler cannot fold the key and inlines a second evaluation.
+			const std::string surfaceCall = std::string("Fn_") + br::materials::kTerrainSurfaceNode + "(s, ";
+			const std::string occlusionCall = std::string("Fn_") + br::materials::kTerrainOcclusionNode + "(s, ";
+			const size_t s0 = hlsl.source.find(surfaceCall);
+			const size_t o0 = s0 == std::string::npos ? std::string::npos : hlsl.source.find(occlusionCall, s0);
+			std::string surfaceArgs, occlusionArgs;
+			if (s0 != std::string::npos && o0 != std::string::npos) {
+				const size_t sa = s0 + surfaceCall.size();
+				surfaceArgs = hlsl.source.substr(sa, hlsl.source.rfind(',', hlsl.source.find(';', sa)) - sa); // up to the out argument
+				const size_t oa = o0 + occlusionCall.size();
+				occlusionArgs = hlsl.source.substr(oa, hlsl.source.rfind(',', hlsl.source.find(';', oa)) - oa);
+			}
+			Require(!surfaceArgs.empty() && surfaceArgs == occlusionArgs,
+				"the terrain surface and occlusion nodes take the same inputs (one shared evaluation)\n" + surfaceArgs + "\n" + occlusionArgs + "\n" + hlsl.source);
+		}
+		Require(hlsl.source.find("flags &= ~(MATERIALS_CLOSURE_GLINT") == std::string::npos, "the terrain surface keeps its glint");
+		std::printf("[pass] terrain\n");
 	}
 
 	void TestFiles() {
@@ -633,7 +699,7 @@ namespace {
 int main() {
 	example_kinds::RegisterExampleKinds({}); // EXTERNAL_DIFFUSE and its schema (stage 4e)
 	int failed = 0;
-	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "files", &TestFiles }, std::pair{ "corpus and sweep", &TestCorpusAndSweep } }) {
+	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "corpus and sweep", &TestCorpusAndSweep } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

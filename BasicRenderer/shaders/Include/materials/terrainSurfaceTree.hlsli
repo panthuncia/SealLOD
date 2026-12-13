@@ -2,7 +2,8 @@
 #define __BR_TERRAIN_SURFACE_TREE_HLSLI__
 
 // The terrain's surface as a canonical tree (terrainMaterial.hlsli): one slab closure, the base layer with the OpenPBR defaults,
-// with the dominant layer's glint. Evaluation encodes it (terrainSurfaceWrite.hlsli); the path tracer lights it in registers.
+// with the dominant layer's glint, as the terrain surface node's closure (MaterialsHost/terrain_surface_node.hlsli). The path
+// tracer and the reflections' terrain shade light it in registers until OP7.3.
 //
 // The includer sets MATERIALS_FORM_MAX_CLOSURES (1 holds this tree) and the closure table loaders.
 
@@ -32,7 +33,7 @@ MaterialsTree BrTerrainSurfaceTree(TerrainSurface surface, float3 normalWS)
     {
         // The glint (P5b.2) at the layer's UV footprint; full strength.
         c.flags |= MATERIALS_CLOSURE_GLINT;
-        t.glintWords[0] = SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(surface.glintParameters), surface.glintUv,
+        t.glintWords[0] = SlabEncodeGlint(SlabGlintPrepare(SlabUnpackGlintParameters(float4(surface.glintDensity, surface.glintMicroRoughness, surface.glintFilterWidth, 0.0f)), surface.glintUv,
             surface.glintDUVdx, surface.glintDUVdy));
     }
     t.closures[0] = c;

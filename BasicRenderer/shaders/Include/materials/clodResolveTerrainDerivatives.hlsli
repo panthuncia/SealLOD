@@ -3,9 +3,9 @@
 
 #include "CLodShaders/include/clodScene.hlsli"
 
-// World-space derivatives from the terrain tangent plane, which stay stable across CLod triangles.
+// World-space derivatives from the terrain tangent plane, which stay stable across CLod triangles (the terrain surface node,
+// MaterialsHost/terrain_surface_node.hlsli, and the terrain's own resolve, clodResolveCommon.hlsli).
 
-#if defined(PSO_TERRAIN)
 void CLodResolveCameraRayWS(ClodCamera cam, float2 pixelCenter, float2 winSize, out float3 rayOriginWS, out float3 rayDirectionWS)
 {
     const float2 pixelUv = pixelCenter / winSize;
@@ -90,6 +90,5 @@ bool CLodResolveEstimateTerrainTangentPlaneDerivatives(
     dpdyWS = planePositionYWS - planePosition0WS;
     return all(isfinite(dpdxWS)) && all(isfinite(dpdyWS));
 }
-#endif
 
 #endif // CLOD_RESOLVE_TERRAIN_DERIVATIVES_HLSLI

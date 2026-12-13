@@ -179,8 +179,10 @@ namespace {
         result.roughnessScale = 1.0f;
         result.specularLevel = 0.04f;
         {
-            const DirectX::XMFLOAT4 glint = kDefaultPackedMaterialGlint;
-            result.glintParameters = { glint.x, glint.y, glint.z, glint.w };
+            const MaterialGlint glint{};
+            result.glintDensity = glint.density;
+            result.glintMicroRoughness = glint.microRoughness;
+            result.glintFilterWidth = glint.filterWidth;
         }
         return result;
     }
@@ -556,8 +558,9 @@ std::uint32_t TerrainManager::SetActiveTerrain(const TerrainMaterialDesc& desc, 
             layer.flags = source.flags;
             layer.roughnessScale = source.roughnessScale;
             layer.specularLevel = source.specularLevel;
-            const DirectX::XMFLOAT4 glint = PackMaterialGlint(source.glint);
-            layer.glintParameters = { glint.x, glint.y, glint.z, glint.w };
+            layer.glintDensity = source.glint.density;
+            layer.glintMicroRoughness = source.glint.microRoughness;
+            layer.glintFilterWidth = source.glint.filterWidth;
             if ((source.flags & TERRAIN_LAYER_FLAG_SNOW) != 0u) {
                 ++snowLayerCount;
             }

@@ -110,7 +110,9 @@ connected (`AnalyzeSlices`).
 (closures inside a Layer's top), layers, mixes, field surfaces, glints, extra bases (distinct closure normals beyond the
 first) and kinds. `recordBytes` = 4n + 16 per Slab + 8 per Fuzz + 32 per registered kind + 4 per extra basis + 16 per
 glint. `exceedsRecord` flags more than 4 closures or 3 extra bases: the fit (stage 2) must reduce those. `maySimple`: one
-Slab, no glint, F90 not connected.
+Slab, no glint, F90 not connected. A custom surface node (OP7.2) counts its declared closures and glints
+(`customSurfaces` counts the nodes), adds its own normal, and is never `maySimple` (its F90 is its own); see
+Materials_Codegen.md, "Custom surface nodes".
 
 ## 4. Identity
 

@@ -519,6 +519,12 @@ namespace materials::mtlx {
 					return BuildRow(scope, node, nodedef, row);
 				}
 				if (nodedef->getType() == "brsurface") {
+					// A brsurface definition with a brhlsl implementation is a custom surface node (OP7.2); without one, a kind.
+					for (const mx::InterfaceElementPtr& impl : m_doc->getMatchingImplementations(nodedef->getName())) {
+						if (const mx::ConstImplementationPtr i = impl->asA<mx::Implementation>(); i && i->getTarget() == "brhlsl") {
+							return BuildCustom(scope, node, nodedef, i);
+						}
+					}
 					return BuildKind(scope, node, nodedef);
 				}
 				mx::ConstNodeGraphPtr graph;
@@ -820,6 +826,17 @@ namespace materials::mtlx {
 						fo.name = o->getName();
 						fo.type = { ParseType(o->getType()), Space::None };
 						def.outputs.push_back(std::move(fo));
+					}
+					// A custom surface node's declared shape (OP7.2): brshape on the node definition (or on its implementation, beside
+					// the other registration attributes). Validation refuses a surface output without one, and shapes this stage does
+					// not build (W28).
+					const std::string shape = nodedef->hasAttribute("brshape") ? nodedef->getAttribute("brshape") : impl->getAttribute("brshape");
+					if (!shape.empty()) {
+						const std::optional<CustomSurfaceShape> parsed = ParseSurfaceShape(mx::trimSpaces(shape));
+						if (!parsed) {
+							Throw(DiagnosticCode::SurfaceShape, nodedef->getName(), "unknown brshape '" + shape + "' (slab or slab+glint)");
+						}
+						def.surface = *parsed;
 					}
 					index = m_b.AddCustomDef(std::move(def));
 					m_customDefs[nodedef->getName()] = index;

@@ -33,7 +33,9 @@ bool ShaderVariantRequestService::RequestShaderVariant(const ShaderVariantReques
 	const ShaderVariantRequest normalized = NormalizeShaderVariantRequest(request);
 	switch (normalized.kind) {
 	case ShaderVariantKind::MaterialEvaluation:
-		return br::render::RequestBrMaterialEvaluationProgram(normalized.materialBinKey).Ready();
+		// Only a program bin's key names a pipeline (terrain's fixed keys went in OP7.2).
+		return !br::render::IsMaterialProgramBinKey(normalized.materialBinKey) ||
+			br::render::RequestBrMaterialEvaluationProgram(normalized.materialBinKey).Ready();
 	case ShaderVariantKind::ClusterLODSoftwareRaster:
 		return clod::CLodRequestSoftwareRasterPipeline(normalized.materialRasterFlags, normalized.rasterOutputKind).Ready();
 	default:

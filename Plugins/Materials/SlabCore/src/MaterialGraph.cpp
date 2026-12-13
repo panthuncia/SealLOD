@@ -675,8 +675,52 @@ namespace slab::mg {
 		case DiagnosticCode::UnknownVersion: return "UnknownVersion";
 		case DiagnosticCode::ImageUnresolved: return "ImageUnresolved";
 		case DiagnosticCode::UnitConversion: return "UnitConversion";
+		case DiagnosticCode::SurfaceShape: return "SurfaceShape";
 		}
 		return "?";
+	}
+
+	// --- Custom surface shapes (OP7.2) ------------------------------------------------------------------------------------
+
+	uint32_t CustomSurfaceShape::Glints() const {
+		uint32_t n = 0;
+		for (const DeclaredClosure& c : closures) {
+			n += c.glint ? 1u : 0u;
+		}
+		return n;
+	}
+
+	std::optional<CustomSurfaceShape> ParseSurfaceShape(std::string_view text) {
+		CustomSurfaceShape shape;
+		if (text == "slab") {
+			shape.closures.push_back({ ClosureKind::Slab, false });
+		} else if (text == "slab+glint") {
+			shape.closures.push_back({ ClosureKind::Slab, true });
+		} else {
+			return std::nullopt;
+		}
+		return shape;
+	}
+
+	std::string SurfaceShapeName(const CustomSurfaceShape& shape) {
+		std::string out;
+		for (const DeclaredClosure& c : shape.closures) {
+			out += out.empty() ? "" : ", ";
+			out += c.kind == ClosureKind::Slab ? "slab" : (c.kind == ClosureKind::Fuzz ? "fuzz" : "kind " + std::to_string(static_cast<uint32_t>(c.kind)));
+			out += c.glint ? "+glint" : "";
+		}
+		return out.empty() ? std::string("none") : out;
+	}
+
+	std::string UnsupportedSurfaceShape(const CustomSurfaceShape& shape) {
+		if (shape.closures.size() != 1) {
+			return "a declared shape of " + std::to_string(shape.closures.size()) + " closures (" + SurfaceShapeName(shape) +
+				"): custom surface nodes declare exactly one closure (W28)";
+		}
+		if (shape.closures[0].kind != ClosureKind::Slab) {
+			return "a declared " + SurfaceShapeName(shape) + " closure: custom surface nodes declare one Slab closure (W28)";
+		}
+		return {};
 	}
 
 	bool HasErrors(std::span<const Diagnostic> diagnostics) {
@@ -1283,7 +1327,10 @@ namespace slab::mg {
 			for (size_t i = body.nodes.size(); i-- > 0;) {
 				const NodeId id = static_cast<NodeId>(i);
 				const slab::mg::Node& n = body.nodes[id];
-				if (coverageSurface[id] && (n.cls == NodeClass::External || n.cls == NodeClass::Call || n.cls == NodeClass::Custom)) {
+				// A custom surface node has no coverage slice (OP7.2, LS2 open): its root coverage is 1, so the coverage slice reads
+				// none of it.
+				const bool customSurface = n.cls == NodeClass::Custom && n.def < graph.customDefs.size() && graph.customDefs[n.def].IsSurface();
+				if (coverageSurface[id] && !customSurface && (n.cls == NodeClass::External || n.cls == NodeClass::Call || n.cls == NodeClass::Custom)) {
 					// A field surface or a function's surface: its whole cone, conservatively. A function's body is seeded per output
 					// below, so this covers only the call's arguments.
 					masks[id] |= kSliceCoverage;

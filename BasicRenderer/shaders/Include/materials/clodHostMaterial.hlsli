@@ -36,27 +36,19 @@ ClodHostMaterialRecord ClodHostLoadMaterialRecord(uint materialSlot)
 
 // The host bins' fixed slots (BasicRenderer/Pipeline/MaterialBinKeys.h; docs/material/Materials_Cutover.md stage 14f).
 #define BR_MATERIAL_BIN_NONE 0u
-#define BR_MATERIAL_BIN_TERRAIN 1u
-#define BR_MATERIAL_BIN_TERRAIN_REYES 2u
-#define BR_MATERIAL_BIN_REYES_FALLBACK 4u
+#define BR_MATERIAL_BIN_REYES_FALLBACK 2u
 
 // The material evaluation bin a visibility pixel lists under when its material is not bound to a compiled program
-// (materials_classify.hlsli tries the binding first): terrain's bins, or the fixed bins that are never evaluated. Every voxel
-// shares the voxel fallback bin, which the binning passes pass as VISBUF_VOXEL_MATERIAL_BIN_INDEX; a voxel needs no slot.
+// (materials_classify.hlsli tries the binding first): the fixed bins that are never evaluated. Every voxel shares the voxel
+// fallback bin, which the binning passes pass as VISBUF_VOXEL_MATERIAL_BIN_INDEX. The material row is not read: terrain is a
+// program since OP7.2.
 uint ClodHostMaterialBin(uint materialSlot, uint featureMask)
 {
     if ((featureMask & CLOD_GEOMETRY_FEATURE_VOXEL) != 0u)
     {
         return VISBUF_VOXEL_MATERIAL_BIN_INDEX;
     }
-    const bool reyesPatch = (featureMask & CLOD_GEOMETRY_FEATURE_REYES_PATCH) != 0u;
-    const ClodHostMaterialRecord record = ClodHostLoadMaterialRecord(materialSlot);
-    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    if ((materials[record.materialDataIndex].materialFlags & MATERIAL_TERRAIN) != 0u)
-    {
-        return reyesPatch ? BR_MATERIAL_BIN_TERRAIN_REYES : BR_MATERIAL_BIN_TERRAIN;
-    }
-    return reyesPatch ? BR_MATERIAL_BIN_REYES_FALLBACK : BR_MATERIAL_BIN_NONE;
+    return (featureMask & CLOD_GEOMETRY_FEATURE_REYES_PATCH) != 0u ? BR_MATERIAL_BIN_REYES_FALLBACK : BR_MATERIAL_BIN_NONE;
 }
 
 // The raster bucket a cluster is sorted into. The bucket's raster flags (published with the buckets) choose its PSO. A material

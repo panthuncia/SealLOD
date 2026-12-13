@@ -595,9 +595,6 @@ void Renderer::Update(float elapsedSeconds) {
         m_environmentWorkServices.PublishTelemetry();
     }
     updateData.clodRayTracingSystem = m_clodRayTracingSystem;
-    updateData.terrainRegionMaterialEvaluationEnabled =
-        SettingsManager::GetInstance().getSettingGetter<bool>(
-            "enableTerrainRegionMaterialEvaluation")();
     updateData.outputType = SettingsManager::GetInstance()
         .getSettingGetter<unsigned int>("outputType")();
     updateData.tonemapType = SettingsManager::GetInstance()
@@ -693,8 +690,6 @@ void Renderer::Update(float elapsedSeconds) {
     renderSnapshot.renderResolution = updateData.renderResolution;
     renderSnapshot.outputResolution = updateData.outputResolution;
     renderSnapshot.globalPSOFlags = updateData.globalPSOFlags;
-    renderSnapshot.terrainRegionMaterialEvaluationEnabled =
-        updateData.terrainRegionMaterialEvaluationEnabled;
     renderSnapshot.outputType = updateData.outputType;
     renderSnapshot.tonemapType = updateData.tonemapType;
     renderSnapshot.lightClusterSize = updateData.lightClusterSize;

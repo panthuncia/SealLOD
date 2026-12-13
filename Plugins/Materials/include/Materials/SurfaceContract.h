@@ -15,7 +15,7 @@
 // host's: it binds the exports to them (org::ModuleBindings), maps them in the evaluation passes it builds
 // (evaluation::Options::resourceName) and gives them to the helpers below that name host resources (SetHostNames).
 //
-// Writers, in frame order: material evaluation (canonicalSurface.hlsl, terrain region evaluation), then surface contributors
+// Writers, in frame order: material evaluation (materialEvaluate.hlsl's compiled programs), then surface contributors
 // (MaterialsWriteSurface through the materials.surface.write interface). The lighting passes read the surface after the last of
 // them.
 
@@ -91,7 +91,7 @@ enum class Group : uint32_t {
 
 // Who touches a plane, as flags.
 enum Use : uint32_t {
-    kEvaluationWrite = 1u << 0,  // material evaluation and terrain region evaluation write it (unordered access)
+    kEvaluationWrite = 1u << 0,  // material evaluation writes it (unordered access)
     kContributorWrite = 1u << 1, // MaterialsWriteSurface writes it (the materials.surface.write interface)
     kLightingRead = 1u << 2,     // the closure lighting reads it (the deferred, IBL and stochastic hosts' surface loads)
 };

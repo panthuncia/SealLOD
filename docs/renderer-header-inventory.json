@@ -515,6 +515,11 @@
     "owner": "API/Assets",
     "dependencies": []
   },
+  "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialOverlay.h": {
+    "category": "supported-public",
+    "owner": "API/Assets",
+    "dependencies": []
+  },
   "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialProgramBinding.h": {
     "category": "supported-public",
     "owner": "API/Assets",
@@ -2852,6 +2857,7 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Import/SceneManifest.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/Material.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialFlags.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialOverlay.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialProgramBinding.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/CLodPixelPick.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/CLodTelemetry.h",
@@ -3455,12 +3461,14 @@
       "BasicRenderer/BasicRenderer/src/Integrations/CLod/BrCLodRasterBuckets.h",
       "BasicRenderer/BasicRenderer/src/Integrations/CLod/BrCLodRuntime.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Programs/BrMaterialPrograms.h",
+      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Programs/BrProgramHostInterface.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Device/DeviceManager.h",
       "BasicRenderer/OpenRenderGraph/include/Render/Runtime/IDescriptorService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/DefaultModuleHost.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModuleHost.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ShaderInterfaceDeclare.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ShaderInterfaceService.h"
     ]
   },
@@ -3841,28 +3849,6 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/MaterialBinKeys.h"
     ]
   },
-  "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h": {
-    "category": "private",
-    "owner": "Integrations/Materials",
-    "dependencies": [
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/TechniqueDescriptor.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/IndirectCommand.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/RenderContext.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h",
-      "BasicRenderer/BasicRenderer/include/BasicRenderer/Runtime/Detail/MaterialEvaluationBuildInputs.h",
-      "BasicRenderer/BasicRenderer/shaders/PerPassRootConstants/visUtilRootConstants.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/CLod/BrCLodBindings.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialStateArtifacts.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Terrain/BrTerrain.h",
-      "BasicRenderer/BasicRenderer/src/Pipeline/PassSupport/RecordHelpers.h",
-      "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/CommandSignatureManager.h",
-      "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PipelineDescs.h",
-      "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
-      "BasicRenderer/BasicRenderer/src/Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h",
-      "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
-      "BasicRenderer/OpenRenderGraph/include/RenderPasses/Base/TypedRenderGraphPass.h"
-    ]
-  },
   "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionGraph.cpp": {
     "category": "private",
     "owner": "Integrations/Materials",
@@ -3883,6 +3869,7 @@
     "owner": "Integrations/Materials",
     "dependencies": [
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/CachePaths.h",
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialOverlay.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Diagnostics/ReadbackCaptures.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h",
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Pipeline/PSOFlags.h",
@@ -4692,6 +4679,7 @@
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/MaterialDescriptionGraph.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Programs/BrMaterialPrograms.h",
       "BasicRenderer/BasicRenderer/src/Lighting/PathTracing/PathTracePrograms.h",
+      "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PipelineDescs.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/PipelineState/PSOManager.h",
       "BasicRenderer/BasicRenderer/src/Pipeline/ShaderCompilation/RendererShaderStore.h",
       "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h"
@@ -5177,7 +5165,6 @@
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Scene/Components.h",
       "BasicRenderer/BasicRenderer/src/Integrations/CORTAO/BrCortao.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/BrMaterialEvaluation.h",
-      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Evaluation/RenderPasses/TerrainRegionMaterialEvaluationPasses.h",
       "BasicRenderer/BasicRenderer/src/Lighting/Clustered/RenderPasses/LightCullingPass.h",
       "BasicRenderer/BasicRenderer/src/Lighting/Environment/RenderPasses/brdfIntegrationPass.h",
       "BasicRenderer/BasicRenderer/src/Lighting/Environment/RenderPasses/SkyboxRenderPass.h",
@@ -5491,6 +5478,7 @@
       "BasicRenderer/BasicRenderer/src/Diagnostics/Telemetry/FrameTaskGraphTelemetry.h",
       "BasicRenderer/BasicRenderer/src/Integrations/CLod/GeometryBufferStateArtifacts.h",
       "BasicRenderer/BasicRenderer/src/Integrations/CLod/MeshManager.h",
+      "BasicRenderer/BasicRenderer/src/Integrations/Materials/Programs/BrMaterialPrograms.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialManager.h",
       "BasicRenderer/BasicRenderer/src/Integrations/Materials/Store/MaterialStateArtifacts.h",
       "BasicRenderer/BasicRenderer/src/Lighting/Environment/EnvironmentManager.h",
@@ -7447,6 +7435,13 @@
     "owner": "consumer-or-dependency",
     "dependencies": [
       "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialGlint.h"
+    ]
+  },
+  "BasicRenderer/BasicRenderer/tests/PublicHeaders/Assets_MaterialOverlay.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": [
+      "BasicRenderer/BasicRenderer/include/BasicRenderer/Assets/MaterialOverlay.h"
     ]
   },
   "BasicRenderer/BasicRenderer/tests/PublicHeaders/Assets_MaterialProgramBinding.cpp": {
@@ -23695,6 +23690,11 @@
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
+  "BasicRenderer/Plugins/Materials/include/Materials/OverlaySources.h": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": []
+  },
   "BasicRenderer/Plugins/Materials/include/Materials/ProgramFeedback.h": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -24219,6 +24219,11 @@
     "owner": "consumer-or-dependency",
     "dependencies": []
   },
+  "BasicRenderer/Plugins/Materials/src/OverlaySources.cpp": {
+    "category": "dependency",
+    "owner": "consumer-or-dependency",
+    "dependencies": []
+  },
   "BasicRenderer/Plugins/Materials/src/ProgramFeedback.cpp": {
     "category": "dependency",
     "owner": "consumer-or-dependency",
@@ -24478,6 +24483,7 @@
     "dependencies": [
       "BasicRenderer/OpenRenderGraph/include/Render/RenderGraph/RenderGraphExtension.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/HostFrame.h",
+      "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/ModulePipelineService.h",
       "BasicRenderer/ORGModuleServices/include/ORGModuleServices/Modules/SceneContracts.h"
     ]
   },

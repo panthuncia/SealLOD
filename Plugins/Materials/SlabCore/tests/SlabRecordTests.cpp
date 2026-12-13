@@ -288,7 +288,7 @@ namespace {
 		Require(DecodeRecordHeader(EncodeSlabHeader(SlabHeader{ 6, 1 })).layoutVersion == 6u, "layout 6 header version");
 	}
 
-	// A simple pixel's texels (as the fixed writer stored them until stage 14d; terrainSurfaceWrite.hlsli now), with layout 7's Emissive.a.
+	// A simple pixel's texels (as the fixed writer stored them until stage 14d, and terrain's until OP7.2), with layout 7's Emissive.a.
 	GuideTexels TodaysTexels(const SlabParameters& p, Vec3 normal, double opacity, double occlusion, Vec3 emission, double diffuseRoughness) {
 		const auto u8 = [](double v) { return uint8_t(std::lround(std::clamp(v, 0.0, 1.0) * 255.0)); };
 		const auto h = [](double v) { return FloatToHalf(float(v)); };

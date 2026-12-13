@@ -45,7 +45,14 @@ MaterialSurfaceWriteTargets MaterialsHostSurfaceWriteTargets()
 // material row).
 #define SURFACE_CONTRIBUTOR_NO_MATERIAL_ROW 0xFFFFFFFFu
 
-typedef SARPSurfaceRecordV1 MaterialsHostSurfaceIdentity;
+// A program bin pixel's identity as its resolve hands it on (MaterialsProgramPixel::identity): the indices its record is read
+// from. The hook (materials_program_pixel.hlsli MaterialsHostWriteSurfaceIdentity) reads the record after the evaluation, so
+// none of it is held across the program's sampling (as the terrain resolve read its identity after its sampling).
+struct MaterialsHostSurfaceIdentity
+{
+    uint instanceTransformIndex; // the stable scene id's instance transform (ClodFetchStableSceneId)
+    uint materialTableIndex;     // the material table row
+};
 
 // identity.y: the semantic family, the payload profile and the record's flags (the record's semanticFamilyAndPayload holds the
 // family in its low and the payload profile in its high 16 bits).
@@ -55,13 +62,19 @@ uint BrSurfaceIdentityWord(SARPSurfaceRecordV1 record)
         | ((record.flags & 0xffffu) << 16u);
 }
 
-// After a material evaluation writer's surface write: the pixel's identity and its record, in the targets the pass names under
-// the module's export names (the primary surface, or a ray hit pass's). One record for the lanes of a wave whose records are
+// Record flags a program's evaluation of this pixel adds to its identity: a custom surface node whose flags vary by pixel sets
+// them while it evaluates (the terrain's glint (bit 12) and metallic workflow (bit 8), terrain_surface_node.hlsli), and
+// MaterialsHostWriteSurfaceIdentity ORs them into the row's.
+static uint g_brSurfaceIdentityFlags = 0u;
+
+// After a material evaluation writer's surface write (MaterialsHostWriteSurfaceIdentity): the pixel's identity and its record, in
+// the targets the pass names under the module's export names (the primary surface, or a ray hit pass's). One record for the lanes of a wave whose records are
 // equal, kept at the lowest of their pixel indices: the contract indexes records through identity.x, not by pixel, and a record
 // a pixel was 32 of the 84 bytes material evaluation wrote a pixel. Each pass of the loop takes the first remaining lane's record
 // and retires the lanes that match it; waves hold a few distinct records.
-void MaterialsHostWriteSurfaceIdentity(uint2 pixel, MaterialsHostSurfaceIdentity record)
+void BrWriteSurfaceIdentityRecord(uint2 pixel, SARPSurfaceRecordV1 record)
 {
+    record.flags |= g_brSurfaceIdentityFlags;
     RWTexture2D<uint2> surfaceIdentity = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Identity)];
     RWStructuredBuffer<SARPSurfaceRecordV1> surfaceRecords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Records)];
     uint width;

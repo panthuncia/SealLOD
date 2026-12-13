@@ -91,7 +91,6 @@ struct RenderContext {
 	// recording worker must not enumerate the live ViewManager container.
 	uint32_t preparedRasterBucketCount = 0;
 	std::vector<MaterialRasterFlags> preparedRasterBucketFlags;
-	bool terrainRegionMaterialEvaluationEnabled = false;
 	unsigned int outputType = 0;
 	unsigned int tonemapType = 0;
 	DirectX::XMUINT3 lightClusterSize{}; // The light grid: tiles across, tiles down, depth slices (MakeLightGridShape).
@@ -156,7 +155,6 @@ struct UpdateContext {
 	std::vector<MaterialRasterFlags> preparedRasterBucketFlags;
 	// Generation/frame-selected configuration. Worker preparation must not
 	// consult SettingsManager after the frame has been accepted.
-	bool terrainRegionMaterialEvaluationEnabled = false;
 	unsigned int outputType = 0;
 	unsigned int tonemapType = 0;
 	DirectX::XMUINT3 lightClusterSize{}; // The light grid: tiles across, tiles down, depth slices (MakeLightGridShape).

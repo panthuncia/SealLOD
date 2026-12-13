@@ -12,7 +12,7 @@ namespace br::diagnostics {
 		uint32_t mainPixels = 0;      // visibility-buffer pixels in fixed variant bins (not voxel, Reyes or terrain)
 		uint32_t voxelPixels = 0;     // in fixed voxel bins
 		uint32_t reyesPixels = 0;     // in fixed Reyes patch bins
-		uint32_t terrainPixels = 0;   // in terrain bins (terrain keeps its evaluation, decision C5)
+		uint32_t terrainPixels = 0;   // always 0 since OP7.2: terrain is a program, with no bins of its own
 		uint32_t forward = 0;         // AVBOIT fragments shaded by the fixed forward branch
 		uint32_t deepVisibility = 0;  // deep visibility samples shaded by the fixed branch
 		uint32_t rayHits = 0;         // reflection hits shaded by the fixed hit shade
