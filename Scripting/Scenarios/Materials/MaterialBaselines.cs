@@ -57,6 +57,9 @@
 //             SLAB_COVERAGE_SOFTWARE=1 sends the card's clusters to the software rasterizer after the bind.
 //             SLAB_COVERAGE_LIVE=1 waits after the bind until a material row tests coverage through its program (class 3:
 //             the coverage buckets go live some frames after the bind, and the card shows its glTF coverage until then).
+//             SLAB_COVERAGE_KEYS=1 waits after the bind until a material row draws with its program's raster key (OP6.5:
+//             keys_card.glb, opaque and one-sided, under a masked two-sided program; the key bucket goes live some frames after
+//             the bind). A build without key_live_rows (the gate's pre side) does not wait.
 //             SLAB_COVERAGE_CLOSE=1 puts the camera 0.65 m in front of the card, which then fills the view's height (the
 //             coverage cost runs, OP6.3d).
 //
@@ -230,6 +233,7 @@ public sealed class MaterialBaselines : Scenario
                     },
                 });
             if (Environment.GetEnvironmentVariable("SLAB_COVERAGE_LIVE") == "1") await WaitForCoverageLive(ctx);
+            if (Environment.GetEnvironmentVariable("SLAB_COVERAGE_KEYS") == "1") await WaitForProgramsCount(ctx, "key_live_rows", "draws with its program's raster key");
             await ctx.Frames(30);
         }
 
@@ -279,14 +283,8 @@ public sealed class MaterialBaselines : Scenario
             // Accumulation stops at spp, so every path-traced capture holds exactly spp samples of the same random sequence.
             ctx.Settings.Set("pathTracingSampleLimit", mode.PathTraced && !profile ? (uint)spp : 0u);
             await ctx.WaitUntilStable();
-            if (layout == "displacement" && !mode.PathTraced) {
-                // Reyes again once raster is back: a build before D28's fix lost the layout's setting, made while path traced, and
-                // the restored raster recipe put it back on (W19). A no-op with the fix.
-                ctx.Settings.Set("clodDisableReyesRasterization", false);
-                await ctx.WaitUntilStable();
-                // The demo starts path traced, where no pass displaces: wait in each raster mode for its displacing passes.
-                await WaitForDisplacementLive(ctx, 2u);
-            }
+            // The demo starts path traced, where no pass displaces: wait in each raster mode for its displacing passes.
+            if (layout == "displacement" && !mode.PathTraced) await WaitForDisplacementLive(ctx, 2u);
             // temporal history (TAA, stochastic accumulation) settles; the mode's settings must still hold after it.
             for (int frame = 0; frame < 120; frame++) {
                 await ctx.NextFrame();
@@ -418,6 +416,24 @@ public sealed class MaterialBaselines : Scenario
             }
         }
         throw new TimeoutException("no material row tests coverage through its program after 600 frames");
+    }
+
+    // Until material.programs' `count` is nonzero; a build without it does not wait.
+    static async Task WaitForProgramsCount(ScenarioContext ctx, string count, string what)
+    {
+        for (int frame = 0; frame < 600; frame++) {
+            await ctx.NextFrame();
+            var programs = ctx.Commands.Invoke("material.programs");
+            if (!programs.TryGetProperty(count, out var live)) {
+                ctx.Log($"material.programs has no {count}: not waiting");
+                return;
+            }
+            if (live.GetUInt32() > 0) {
+                ctx.Log($"{count} nonzero after {frame + 1} frames");
+                return;
+            }
+        }
+        throw new TimeoutException($"no material row {what} after 600 frames");
     }
 
     static async Task WaitForAccumulating(ScenarioContext ctx, bool accumulating)

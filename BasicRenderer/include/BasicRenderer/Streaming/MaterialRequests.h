@@ -33,6 +33,9 @@ struct MaterialUsageBatchEntry {
     // The binding entries, unsorted (P3.3): the OpenPBR coat/fuzz textures and the program textures.
     std::vector<::materials::MaterialBindingSpanEntry> bindings;
     bool alphaTest = false; // the technique's: coverage keeps its alpha-tested textures' mips
+    // The technique's raster flags and whether it blends: a bound program's raster key is applied against them (OP6.5).
+    std::uint32_t techniqueRasterFlags = 0;
+    bool techniqueBlend = false;
     std::vector<std::shared_ptr<org::Resource>> retainedTextureResources;
     std::vector<MaterialTextureBindingDependencyDTO> textureBindings;
     // What the row offers to content programs when it lands (Materials_Cutover.md stage 2c): the material's description and

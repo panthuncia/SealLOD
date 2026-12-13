@@ -47,7 +47,8 @@ struct Trace {
         // first buffer's access after the barrier.
         uint32_t root = 0;
         uint64_t offset = 0;  // Indirect: the argument offset.
-        // Push: the constants. Dispatch: the groups. Barrier: the buffers.
+        // Push: the constants. Dispatch: the groups. Barrier: the buffers. Indirect: the most commands, the count
+        // resource and the count offset.
         std::vector<uint32_t> values;
     };
     std::vector<Event> events;
@@ -110,9 +111,10 @@ rhi::CommandList TraceList(Trace& trace)
             trace.events.push_back({Trace::Kind::Dispatch, trace.pipeline, 0, 0, {x, y, z}});
         };
         t.executeIndirect = +[](rhi::CommandList* list, rhi::CommandSignatureHandle signature,
-            rhi::ResourceHandle arguments, uint64_t offset, rhi::ResourceHandle, uint64_t, uint32_t count) noexcept {
-            static_cast<Trace*>(list->impl)->events.push_back(
-                {Trace::Kind::Indirect, arguments.index, signature.index, offset, {count}});
+            rhi::ResourceHandle arguments, uint64_t offset, rhi::ResourceHandle countBuffer, uint64_t countOffset,
+            uint32_t count) noexcept {
+            static_cast<Trace*>(list->impl)->events.push_back({Trace::Kind::Indirect, arguments.index, signature.index, offset,
+                {count, countBuffer.index, static_cast<uint32_t>(countOffset)}});
         };
         t.barriers = +[](rhi::CommandList* list, const rhi::BarrierBatch& batch) noexcept {
             Trace::Event event{Trace::Kind::Barrier};
@@ -826,6 +828,8 @@ void TestMaterialEvaluationRecording()
         const auto input = declared.Declare(Kind::ShaderResource, "Builtin::Test::MaterialInput");
         const auto arguments = declared.Declare(Kind::ShaderResource);
         bindings.commands = arguments.Resource();
+        const auto counts = declared.Declare(Kind::ShaderResource);
+        bindings.counts = counts.Resource();
         bindings.signature = br::tests::ModuleSignatureOf(Signature(4));
         PassFrame frame;
         frame.steps = {{br::tests::ModulePipelineOf(Pipeline(8, reflection)), 2}, {br::tests::ModulePipelineOf(Pipeline(9, reflection)), 5}};
@@ -857,6 +861,10 @@ void TestMaterialEvaluationRecording()
         Require(indirect.size() == 2 && indirect[0].offset == 2 * stride && indirect[1].offset == 5 * stride
             && indirect[0].handle == DeclaredFrame::ResourceIndex(arguments) && indirect[1].root == 4,
             "material evaluation lost its argument slots");
+        // Each step takes its command count (at most one) from its bin's pixel count, so an empty bin dispatches nothing.
+        Require(indirect[0].values == std::vector<uint32_t>{1, DeclaredFrame::ResourceIndex(counts), 2 * sizeof(uint32_t)}
+            && indirect[1].values == std::vector<uint32_t>{1, DeclaredFrame::ResourceIndex(counts), 5 * sizeof(uint32_t)},
+            "material evaluation lost its per-bin command counts");
         // Each step binds, pushes, then executes.
         std::vector<Trace::Kind> order;
         for (const auto& event : trace.events) order.push_back(event.kind);

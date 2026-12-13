@@ -48,6 +48,15 @@
 #include "BasicRenderer/Assets/Material.h"
 
 namespace {
+	// Whether a bound program's raster key replaces its material's (OP6.5; MaterialManager::UpdateRowRasterKeys): not a blended,
+	// displacing or programmable-coverage program, which draw in buckets of their own (forward, Reyes, coverage).
+	bool BrProgramKeyEligible(const slab::mg::Program& program) {
+		if (program.alphaMode == slab::mg::AlphaMode::Blend) return false;
+		if (program.alphaMode == slab::mg::AlphaMode::Mask && program.coverage.cls == slab::mg::CoverageClass::Programmable) return false;
+		const slab::mg::ProgramSlice* displacement = program.FindSlice("displacement");
+		return !(displacement && displacement->present);
+	}
+
 	constexpr uint32_t kTextureStreamingFlagEligible = 1u << 0;
 	constexpr uint32_t kTextureStreamingFlagEnabled = 1u << 1;
 	constexpr uint32_t kTextureStreamingFeedbackUnused = 0xffffffffu;
@@ -536,6 +545,7 @@ void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgram
 		coverage.mask = true;
 		coverage.alphaTest = true;
 		coverage.twoSided = binding.program->twoSided;
+		coverage.keyEligible = BrProgramKeyEligible(*binding.program);
 		m_contentProgramStats.coverageMasks += static_cast<uint32_t>(rows.size());
 		spdlog::info("Material programs: '{}' coverage is a baked mask ({}x{}, {}, UV set {}, cutoff {}) on {} row(s)", binding.material,
 			binding.coverageMask->width, binding.coverageMask->height, binding.coverageMask->wrap ? "wrap" : "clamp", coverage.row.uvSet,
@@ -917,6 +927,7 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	coverage.twoSided = program.twoSided;
 	coverage.textures = br::render::CoverageRowTextures(coverage.row, result.compiled.instance, result.converted.textures);
 	coverage.programmable = coverage.alphaTest && program.coverage.cls == slab::mg::CoverageClass::Programmable;
+	coverage.keyEligible = BrProgramKeyEligible(program);
 	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage); none for class 3.
 	if (const auto row = br::render::ProgramMaterialCoverage(program, coverage.row, coverage.textures))
 		coverage.ommIdentity = br::render::MaterialCoverageOmmIdentity(*row);
@@ -932,23 +943,24 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 			"class 1 projection", result.job.name);
 	}
 
-	// The variant keys from the program's metadata against the material's (its technique and flags).
+	// The raster key from the program's metadata against the material's technique (OP6.5: applied, UpdateRowRasterKeys).
 	const bool signatureValid = materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid;
 	if (signatureValid) {
-		const MaterialData& base = m_materialUploadSignatures[materialSlot].materialData;
+		const uint32_t material = m_materialUploadSignatures[materialSlot].techniqueRasterFlags;
+		const uint32_t keyFlags = br::render::BrMaterialProgramKeyFlags(coverage.alphaTest, coverage.twoSided);
 		std::vector<std::string> keys;
-		if (coverage.alphaTest != ((base.materialFlags & MaterialFlags::MATERIAL_ALPHA_TEST) != 0u)) {
+		if ((keyFlags & MaterialRasterFlagsAlphaTest) != (material & MaterialRasterFlagsAlphaTest)) {
 			++stats.keyAlphaTest;
 			keys.emplace_back("alpha test");
 		}
-		if (coverage.twoSided != ((base.materialFlags & MaterialFlags::MATERIAL_DOUBLE_SIDED) != 0u)) {
+		if ((keyFlags & MaterialRasterFlagsDoubleSided) != (material & MaterialRasterFlagsDoubleSided)) {
 			++stats.keyTwoSided;
 			keys.emplace_back("two-sided");
 		}
 		if (!keys.empty()) {
 			std::string list;
 			for (const std::string& key : keys) list += (list.empty() ? "" : ", ") + key;
-			spdlog::info("Material programs: '{}' variant keys differ from the material's: {}", result.job.name, list);
+			spdlog::info("Material programs: '{}' raster keys differ from the material's (drawn with the program's): {}", result.job.name, list);
 		}
 	}
 	SetSlotCoverage(materialSlot, std::move(coverage));
@@ -994,7 +1006,7 @@ void MaterialManager::LogContentProgramStats(bool force) {
 		stats.compileMicroseconds / 1000.0, stats.gapRows, gaps, stats.failedRows, stats.noDescription);
 	// Stage 10: alpha tests read the programs' coverage rows; the CLod raster flags come from the programs' metadata.
 	spdlog::info("Material programs (coverage): tested rows exact {}, class 1 projection {}; differ from the description {}, unresolved {}, "
-		"on a UV set other than 0 (applied) {}; variant keys differing from the material's: alpha test {}, two-sided {}; bound programs by "
+		"on a UV set other than 0 (applied) {}; raster keys differing from the material's (applied): alpha test {}, two-sided {}; bound programs by "
 		"coverage class: 0 opaque {}, 1 canonical {}, 2 bakeable {}, 3 programmable {}; rows on a baked coverage mask {}, class 2 rows "
 		"with no mask {}",
 		stats.coverageExact, stats.coverageProjected, stats.coverageDiffers, stats.coverageUnresolved, stats.coverageUvSet, stats.keyAlphaTest,
@@ -1254,6 +1266,8 @@ br::render::MaterialUsageCapture MaterialManager::CaptureMaterialUsage(
 	entry.base = CaptureMaterialData(material);
 	entry.bindings = BuildMaterialBindingEntries(material, *m_descriptorService, fallbacks);
 	entry.alphaTest = material.Technique().alphaTest;
+	entry.techniqueRasterFlags = static_cast<uint32_t>(material.Technique().rasterFlags);
+	entry.techniqueBlend = material.Technique().alphaBlend;
 	entry.programSource = material.GetProgramSource();
 	entry.name = material.GetName();
 	capture.textureServiceInputs = CollectMaterialTextureAssets(material);
@@ -1408,7 +1422,7 @@ MaterialManager::ReserveMaterialUsage(
 					const auto sourceRevision = ++m_materialRowSourceRevisions[entry.materialID];
 					if (!ApplyMaterialRowArtifactLocked({ entry.materialID, reservedEntry.slot, sourceRevision,
 						entry.base, entry.bindings, entry.programSource,
-						entry.name })) return false;
+						entry.name, entry.techniqueRasterFlags, entry.techniqueBlend })) return false;
 				}
 			}
 			for (auto& material : reserved) {
@@ -1480,6 +1494,11 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	signature.materialData = row.base;
 	signature.bindings = row.bindings;
 	signature.valid = true;
+	// The row carries its material's technique: a first use through a usage reservation applies the row before the material
+	// is active (m_activeMaterialsByID), so the active material cannot supply it.
+	signature.techniqueRasterFlags = row.techniqueRasterFlags;
+	signature.techniqueBlend = row.techniqueBlend;
+	UpdateRowRasterKeys(row.materialSlot);
 	// Terrain's two bins (MaterialBinKeys.h) are active from its first row on, both geometries: terrain evaluates outside
 	// programs until OP7. An empty bin's evaluation dispatches nothing (indirect).
 	if ((row.base.materialFlags & MaterialFlags::MATERIAL_TERRAIN) != 0u) {
@@ -1708,6 +1727,8 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		row->bindings = input->bindings;
 		row->programSource = material.GetProgramSource();
 		row->name = material.GetName();
+		row->techniqueRasterFlags = static_cast<uint32_t>(material.Technique().rasterFlags);
+		row->techniqueBlend = material.Technique().alphaBlend;
 		const auto weakLifetime = std::weak_ptr<void>(m_reservationLifetime);
 		input->reservation = std::make_shared<br::render::MaterialRowReservation>(
 			row, [this, weakLifetime, row](bool commit) {
@@ -2296,11 +2317,29 @@ void MaterialManager::SetSlotCoverage(unsigned int materialSlot, SlotCoverage co
 	}
 	if (!kept(coverage) && !kept(m_slotCoverage[materialSlot])) return;
 	m_slotCoverage[materialSlot] = std::move(coverage);
+	UpdateRowRasterKeys(materialSlot);
 	// The coverage table publishes with the other per-slot tables: a new write of the slot's row carries the change.
 	if (materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid) {
 		JournalMaterialRow(materialSlot);
 		ScheduleGpuVisibleSnapshotCommit(false);
 	}
+}
+
+void MaterialManager::UpdateRowRasterKeys(unsigned int materialSlot) {
+	if (!m_programTable) return;
+	std::optional<uint32_t> key;
+	constexpr uint32_t kKeyBits = uint32_t{ MaterialRasterFlagsAlphaTest } | uint32_t{ MaterialRasterFlagsDoubleSided };
+	if (materialSlot < m_slotCoverage.size() && materialSlot < m_materialUploadSignatures.size()) {
+		const SlotCoverage& coverage = m_slotCoverage[materialSlot];
+		const MaterialGpuUploadSignature& signature = m_materialUploadSignatures[materialSlot];
+		// The material's other raster bits (displacement) and a blended material's phases are not the program's to change.
+		if (coverage.bound && coverage.keyEligible && signature.valid && !signature.techniqueBlend
+			&& (signature.techniqueRasterFlags & ~kKeyBits) == 0u) {
+			const uint32_t program = br::render::BrMaterialProgramKeyFlags(coverage.alphaTest, coverage.twoSided);
+			if (program != (signature.techniqueRasterFlags & kKeyBits)) key = program;
+		}
+	}
+	m_programTable->SetRowRasterKeys(materialSlot, key);
 }
 
 void MaterialManager::EnsureMaterialBufferCapacity(unsigned int requiredSlots) {

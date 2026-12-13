@@ -214,7 +214,7 @@ namespace br::render {
                         frame.programs.push_back({ shaderKey, slot });
                     });
                 {
-                    // The step count (one pipeline and one indirect dispatch each, empty or not; Materials_Cutover.md P1), on change.
+                    // The step count (one pipeline and one indirect dispatch each; an empty bin's has a command count of 0 since OP6.5, Materials_Cutover.md P1), on change.
                     static std::atomic<uint64_t> logged{ ~0ull };
                     uint32_t programBins = 0;
                     for (const auto& program : frame.programs) programBins += IsMaterialProgramBinKey(program.key) ? 1u : 0u;

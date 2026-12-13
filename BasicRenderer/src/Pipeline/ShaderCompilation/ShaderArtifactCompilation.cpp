@@ -401,6 +401,24 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	}
 
 	// Programmable coverage's buckets (OP6.3b): every raster's pipeline, as the program table requests them at the first commit.
+	// Program raster keys (OP6.5): a row whose program's alpha test or two-sidedness gives other raster flags than its
+	// material's draws in that key's bucket with every raster's pipeline (BrMaterialProgramTable::CommitKeyBuckets). The
+	// preprocess does not see which rows differ, so it compiles every key, both geometry keys, as a coverage bucket's.
+	std::size_t keyFlagSets = 0;
+	if (!written.empty()) {
+		std::vector<uint32_t> keys;
+		for (const bool alphaTest : { false, true }) {
+			for (const bool twoSided : { false, true }) keys.push_back(br::render::BrMaterialProgramKeyFlags(alphaTest, twoSided));
+		}
+		std::ranges::sort(keys);
+		keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+		for (const uint32_t key : keys) {
+			for (const uint32_t skinned : { 0u, static_cast<uint32_t>(MaterialRasterFlagsSkinned) }) {
+				coverageFlags.emplace_back(key | skinned, "program raster key");
+				++keyFlagSets;
+			}
+		}
+	}
 	if (!coverageFlags.empty()) {
 		InitializeShaderArtifactCompiler();
 		std::atomic<std::size_t> coverageFailed{ 0 };
@@ -430,7 +448,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 					result.derivedFailures.push_back(std::format("coverage pipeline (raster flags {:#x}, kind {})", rasterFlags, kind));
 				}
 			});
-		result.coveragePrograms = coverageFlags.size() / 2u;
+		result.coveragePrograms = (coverageFlags.size() - keyFlagSets) / 2u;
 		result.coveragePipelines = coverageFlags.size() * kPerBucket - coverageFailed.load();
 	}
 

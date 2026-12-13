@@ -28,6 +28,7 @@ struct MaterialRowArtifact {
     MaterialData base{};
     std::vector<::materials::MaterialBindingSpanEntry> bindings; // MaterialUsageBatchEntry::bindings
     std::shared_ptr<const MaterialDescription> programSource; std::string name; // MaterialUsageBatchEntry::programSource, name
+    std::uint32_t techniqueRasterFlags = 0; bool techniqueBlend = false; // MaterialUsageBatchEntry::techniqueRasterFlags, techniqueBlend
 };
 
 // The host rows (PerMaterialCB), indexed by the material slot.

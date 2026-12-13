@@ -35,6 +35,9 @@ fixture's material identity is its file name. Standard library only; the outputs
     masked_card_uv1.glb    masked_card with its base colour (and so its coverage) on TEXCOORD_1, which holds the card's UVs
                            turned a quarter, halved and offset (4 x 4 checker cells, not 8 x 8): the coverage UV set (OP6.1)
     masked_card_uv1_twin.glb  the same card with those UVs as its only set, TEXCOORD_0: what masked_card_uv1 must look like
+    keys_card.glb          upright opaque one-sided quad facing -Z (its back toward the coverage camera), checker texture:
+                           a program's raster keys (OP6.5) show it
+    keys_card_twin.glb     the same card masked (cutoff 0.5) and two-sided: what keys_card must look like under one program
     floor.glb              20 m grey dielectric plane, roughness 0.7
     furnace.hdr            uniform environment of radiance 1 (white furnace)
     black.hdr              uniform environment of radiance 0 (sun-only lighting)
@@ -454,6 +457,17 @@ def main():
     emit("masked_card_uv1.glb", card_mesh, card_uv1, image=checker_png(), uvs1=turned)
     emit("masked_card_uv1_twin.glb", (card_mesh[0], card_mesh[1], turned, card_mesh[3]), card, image=checker_png())
     emit("floor.glb", quad(20.0, 20.0, upright=False), pbr((0.5, 0.5, 0.5), 0.7, 0.0))
+    # Raster keys from programs (OP6.5): a card facing away from the coverage scene's camera (-Z, its back seen), opaque and
+    # one-sided, so only a program's keys (alpha test, two-sided) show it; and its twin, masked and two-sided, whose material
+    # already has those keys. Bound to one masked two-sided program, the two must render alike.
+    positions, normals, uvs, _ = quad(1.2, 1.2)
+    back = (positions, [[0.0, 0.0, -1.0]] * 4, uvs, [0, 2, 1, 0, 3, 2])
+    keys = pbr((1.0, 1.0, 1.0), 0.6, 0.0)
+    keys["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+    emit("keys_card.glb", back, keys, image=checker_png())
+    keys_twin = json.loads(json.dumps(keys))
+    keys_twin.update({"alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
+    emit("keys_card_twin.glb", back, keys_twin, image=checker_png())
 
     # USD OpenPBR: the layered inputs glTF cannot carry here (the importer reads clearcoat factors, no sheen or coat tint).
     (here / "coat_checker.png").write_bytes(grey_checker_png())

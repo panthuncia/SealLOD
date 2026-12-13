@@ -169,6 +169,10 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
         for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
         const std::string commands = m_options.resourceName ? m_options.resourceName(res::Commands) : std::string(res::Commands);
         bindings.commands = builder.IndirectArguments(std::string_view{ commands });
+        // Each step's command count is its bin's pixel count, capped at one command (OP6.5, P1): the command processor skips an
+        // empty bin's dispatch instead of launching zero groups.
+        const std::string counts = m_options.resourceName ? m_options.resourceName(res::PixelCounts) : std::string(res::PixelCounts);
+        bindings.counts = builder.IndirectArguments(std::string_view{ counts });
         bindings.signature = m_pipelines->DeclareCommandSignature(
             org::modules::ConstantsDispatchCommandSignature(kCommandConstants, kCommandStride, "MaterialEvaluation"));
         break;
@@ -264,7 +268,8 @@ void Pass::Record(const PassBindings& bindings, const PassFrame& passFrame, org:
     for (const auto& [pipeline, bin] : passFrame.steps) {
         context.BindComputePipeline(pipeline.Bound(), options);
         org::modules::record::PushMiscConstants(context, constants);
-        context.ExecuteIndirect(signature, bindings.commands, uint64_t{ bin } * kCommandStride);
+        context.ExecuteIndirect(signature, bindings.commands, uint64_t{ bin } * kCommandStride, 1u, bindings.counts,
+            uint64_t{ bin } * sizeof(uint32_t));
     }
 }
 

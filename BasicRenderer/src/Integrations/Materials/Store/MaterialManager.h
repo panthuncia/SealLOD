@@ -296,6 +296,9 @@ private:
 		MaterialData materialData = {};
 		std::vector<::materials::MaterialBindingSpanEntry> bindings; // unsorted (BuildMaterialBindingEntries)
 		bool valid = false;
+		// The material's technique (OP6.5): its raster flags and whether it blends, for the program key (UpdateRowRasterKeys).
+		uint32_t techniqueRasterFlags = 0;
+		bool techniqueBlend = false;
 	};
 	std::vector<MaterialGpuUploadSignature> m_materialUploadSignatures;
 	void JournalMaterialRow(unsigned int materialSlot);
@@ -330,9 +333,15 @@ private:
 		// The bound program's coverage is programmable (class 3): ray hits run the program (OP6.3c), so the row has no micromaps,
 		// whether it is bound (content) or keeps the description's row (a scripted bind).
 		bool programmable = false;
+		// The program's raster key may replace the material's (OP6.5): a bound program that neither blends, displaces nor has
+		// programmable coverage (those draw in buckets of their own).
+		bool keyEligible = false;
 	};
 	std::vector<SlotCoverage> m_slotCoverage;
 	void SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage);
+	// The program table's raster key for the slot (OP6.5): the program's (alphaTest, twoSided) when they give other raster flags
+	// than the material's technique, else none.
+	void UpdateRowRasterKeys(unsigned int materialSlot);
 	PerMaterialCoverageCB BuildCoverageRow(unsigned int materialSlot, const MaterialData& base, bool* differs = nullptr) const;
 	// Written by the registry when it grows, read by the acceptance domain when
 	// it journals a row. Monotonic, so an atomic scalar is the whole contract.

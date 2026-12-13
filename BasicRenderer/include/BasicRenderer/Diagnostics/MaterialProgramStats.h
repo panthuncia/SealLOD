@@ -44,6 +44,7 @@ namespace br::diagnostics {
 		uint32_t rayHitPrograms = 0;         // programs whose ray hit variant is built (stage 7)
 		uint32_t rayHitLiveRows = 0;         // material rows whose reflection hits evaluate through their program
 		uint32_t coverageLiveRows = 0;       // material rows whose coverage tests run their program (class 3, OP6.3b)
+		uint32_t keyLiveRows = 0;            // material rows drawing in their program's raster key's bucket (OP6.5)
 		MaterialOldPathCounts oldPath;       // the last readback's fixed-path work (stage 14a)
 		MaterialOldPathCounts oldPathPeak;   // each count's largest value since launch (frames: the largest window; stage 14b)
 	};

@@ -112,6 +112,13 @@
 // published, each row live on the program moves into it (the row records' forwardBuckets). Until then the row draws in its own
 // bucket and tests its row (the description's coverage).
 //
+// Program raster keys (OP6.5; docs/material/Materials_Cutover.md stage 10, W21): a row whose program's alpha test and
+// two-sidedness give other raster flags than its material's technique (MaterialManager::UpdateRowRasterKeys) names that key
+// (SetRowRasterKeys). The table holds a bucket per key and geometry key with plain flags (BrMaterialProgramKeyFlags, no program
+// slot: the bucket materials with those flags draw in) and requests every raster's pipeline; once built and published, the
+// row's clusters draw in it (the row records' forwardBuckets), live or pending. Blended, displacing and class 3 programs name
+// no key: they have buckets of their own.
+//
 // Ray-traced reflections (stage 7; docs/material/Materials_Cutover.md): the table requests every program's ray hit variant
 // (kMaterialProgramRayHitGeometry, PSO_CLOD_RAY_HIT) at its first commit. The preprocess compiles it for every program and the
 // proxy. Once built, each row live on the program lists its hits under the program's bin in the hit classification
@@ -254,6 +261,9 @@ namespace br::render {
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramCoverageDefines(uint32_t slot);
 	uint32_t BrMaterialProgramCoverageFlags(bool twoSided, bool skinned, uint32_t slot);
 	uint32_t BrCoverageRasterSampleRequirements(const slab::mg::Program& program);
+	// A program's raster key (OP6.5): the MaterialRasterFlags its metadata gives a material row, by the rule the material's
+	// technique follows (PickTechnique): alpha test draws double-sided; two-sided draws double-sided.
+	uint32_t BrMaterialProgramKeyFlags(bool alphaTest, bool twoSided);
 	// Whether a program's coverage runs in coverage buckets: masked, programmable coverage, no displacement.
 	bool BrMaterialProgramHasCoverageBuckets(const slab::mg::Program& program, uint32_t displacementCase);
 	// The preprocess: a coverage slot for a programmable coverage's program, from its bin defines, so its bucket's pipelines
@@ -356,6 +366,11 @@ namespace br::render {
 		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
 		// Its instance rows are freed for reuse.
 		void UnbindRow(uint32_t materialRow);
+		// Acceptance domain. The raster key of a row whose program's raster flags differ from its material's (OP6.5): `flags` are
+		// the MaterialRasterFlags the program's metadata gives (BrMaterialProgramKeyFlags), nullopt when they match or the row has
+		// no such program. The row's clusters draw in that key's raster bucket once its pipelines are built (the row records'
+		// forwardBuckets, as forward and coverage buckets do). Uploaded with the next commit.
+		void SetRowRasterKeys(uint32_t materialRow, std::optional<uint32_t> flags);
 		// Acceptance domain. Sets (value) or clears (nullopt) a per-frame dynamic value of the material row: `slot` is the declaration
 		// name ("material.uvOffset"). The value follows the row to whichever program it binds; a program without that slot ignores
 		// it, and a slot never set reads the program's default. Components past the slot's type are ignored; integer and boolean
@@ -411,6 +426,8 @@ namespace br::render {
 		void CommitForwardBuckets(const RasterBuckets& buckets);
 		// Coverage buckets (OP6.3b): acquired, requested, live or released per program and geometry key.
 		void CommitCoverageBuckets(const RasterBuckets& buckets);
+		// Key buckets (OP6.5): the raster buckets of the rows' program keys (SetRowRasterKeys), held while a row names them.
+		void CommitKeyBuckets(const RasterBuckets& buckets);
 		// The programs the path tracer gives hit groups (BrMaterialPathTraceProgramSet), published when they change.
 		void PublishPathTracePrograms();
 		void Upload();
@@ -526,6 +543,21 @@ namespace br::render {
 		uint32_t m_rayHitLiveRows = 0;                                      // rows the last upload lists for the hit classification
 		uint32_t m_forwardLiveRows = 0;                                     // rows the last upload moved to a forward bucket
 		uint32_t m_coverageLiveRows = 0;                                    // rows the last upload moved to a coverage bucket
+		uint32_t m_keyLiveRows = 0;                                         // rows the last upload moved to a key bucket
+		// Key buckets (OP6.5): by raster flags (the program key, with MaterialRasterFlagsSkinned for skinned geometry). Plain
+		// flags, no program slot: a key bucket is the bucket every material with those flags draws in, and its pipelines are
+		// every raster's, as a coverage bucket's.
+		struct KeyBucket {
+			bool acquired = false;
+			uint32_t bucket = UINT32_MAX; // its index in the published buckets once its pipelines are built
+			std::array<org::modules::ModulePipeline, 2> visibility; // without and with CLOD_RASTER_SINGLE_VIEW
+			org::modules::ModulePipeline shadow, software, softwareShadow;
+			bool Ready() const {
+				return visibility[0].Ready() && visibility[1].Ready() && shadow.Ready() && software.Ready() && softwareShadow.Ready();
+			}
+		};
+		std::map<uint32_t, KeyBucket> m_keyBuckets;
+		std::unordered_map<uint32_t, uint32_t> m_rowKeyFlags; // material row: its program key (SetRowRasterKeys)
 		uint64_t m_activeDisplacementDispatch = 0; // the dispatch the displacing passes ran at the last commit
 		uint32_t m_displacementLiveRows = 0;       // rows the last upload marked live
 		uint64_t m_loggedDisplacementDispatch = 0; // the dispatch the live-rows log last named

@@ -338,6 +338,13 @@ namespace br::render {
 		return WithForwardProgram(flags, slot);
 	}
 
+	uint32_t BrMaterialProgramKeyFlags(bool alphaTest, bool twoSided) {
+		MaterialRasterFlags flags = MaterialRasterFlagsNone;
+		if (alphaTest) flags |= MaterialRasterFlagsAlphaTest | MaterialRasterFlagsDoubleSided;
+		if (twoSided) flags |= MaterialRasterFlagsDoubleSided;
+		return flags;
+	}
+
 	uint32_t BrCoverageRasterSampleRequirements(const slab::mg::Program& program) {
 		// CLodShaders/include/clodRasterSample.hlsli's bits.
 		constexpr uint32_t kSamplePosition = 0x1u, kSampleInstance = 0x2u, kSampleUvSet0 = 0x10u, kSampleUvSets = 0xF0u;
@@ -845,7 +852,20 @@ namespace br::render {
 		m_dirty = true;
 	}
 
+	void BrMaterialProgramTable::SetRowRasterKeys(uint32_t materialRow, std::optional<uint32_t> flags) {
+		const auto it = m_rowKeyFlags.find(materialRow);
+		if (!flags) {
+			if (it == m_rowKeyFlags.end()) return;
+			m_rowKeyFlags.erase(it);
+		} else {
+			if (it != m_rowKeyFlags.end() && it->second == *flags) return;
+			m_rowKeyFlags[materialRow] = *flags;
+		}
+		m_dirty = true;
+	}
+
 	void BrMaterialProgramTable::UnbindRow(uint32_t materialRow) {
+		SetRowRasterKeys(materialRow, std::nullopt);
 		DropPendingRow(materialRow);
 		ReleaseRowProxy(materialRow);
 		if (const auto target = m_rowInstances.find(materialRow); target != m_rowInstances.end()) {
@@ -906,6 +926,7 @@ namespace br::render {
 		for (const auto& program : m_programs) stats.rayHitPrograms += !program->retired && program->rayHitLive ? 1u : 0u;
 		stats.rayHitLiveRows = m_rayHitLiveRows;
 		stats.coverageLiveRows = m_coverageLiveRows;
+		stats.keyLiveRows = m_keyLiveRows;
 		stats.oldPath = m_oldPath;
 		stats.oldPathPeak = m_oldPathPeak;
 		return stats;
@@ -1097,6 +1118,8 @@ namespace br::render {
 		CommitForwardBuckets(buckets);
 		// Programmable coverage (OP6.3b): masked programs' coverage buckets.
 		CommitCoverageBuckets(buckets);
+		// Program keys (OP6.5): rows whose program's raster flags differ from their material's.
+		CommitKeyBuckets(buckets);
 		// Whether a live program stores 4-closure pixels (the specular IBL's class 5 draw, stochastic's wide class).
 		g_fourClosures.store(m_runtime.HasFourClosures([this](uint32_t q) { return ProgramLive(q); }), std::memory_order_release);
 		PublishPathTracePrograms();
@@ -1349,6 +1372,54 @@ namespace br::render {
 					coverage.bucket = bucket;
 					m_dirty = true;
 				}
+			}
+		}
+	}
+
+	void BrMaterialProgramTable::CommitKeyBuckets(const RasterBuckets& buckets) {
+		// The keys rows name, each with its skinned key once skinned geometry is drawn (CommitForwardBuckets kept that).
+		std::vector<uint32_t> wanted;
+		for (const auto& [row, flags] : m_rowKeyFlags) {
+			wanted.push_back(flags);
+			if (m_skinnedGeometry) wanted.push_back(flags | MaterialRasterFlagsSkinned);
+		}
+		std::ranges::sort(wanted);
+		wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+		// A key no row names any more gives its bucket back.
+		for (auto it = m_keyBuckets.begin(); it != m_keyBuckets.end();) {
+			if (std::ranges::binary_search(wanted, it->first)) {
+				++it;
+				continue;
+			}
+			if (it->second.acquired) buckets.releaseBucket(it->first);
+			it = m_keyBuckets.erase(it);
+			m_dirty = true;
+		}
+		for (const uint32_t flags : wanted) {
+			KeyBucket& key = m_keyBuckets[flags];
+			// Acquired with every raster's pipeline, so no raster meets the bucket without its pipeline (the bucket's flags are a
+			// material's, so these are the pipelines its materials draw with).
+			if (!key.acquired) {
+				buckets.acquireBucket(flags);
+				key.acquired = true;
+			}
+			for (uint32_t singleView = 0; singleView < 2u; ++singleView) {
+				if (!key.visibility[singleView])
+					key.visibility[singleView] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::VisibilityBuffer, flags, false, singleView != 0u);
+			}
+			if (!key.shadow) key.shadow = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::VirtualShadow, flags, false, false);
+			if (!key.software) key.software = clod::CLodRequestSoftwareRasterPipeline(flags, CLodRasterOutputKind::VisibilityBuffer);
+			if (!key.softwareShadow) key.softwareShadow = clod::CLodRequestSoftwareRasterPipeline(flags, CLodRasterOutputKind::VirtualShadow);
+			uint32_t bucket = UINT32_MAX;
+			if (key.Ready()) {
+				if (const auto found = std::ranges::find(m_publishedBucketFlags, flags); found != m_publishedBucketFlags.end())
+					bucket = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
+			}
+			if (bucket != key.bucket) {
+				if (bucket != UINT32_MAX && key.bucket == UINT32_MAX)
+					spdlog::info("Material programs: the program key 0x{:x} draws in raster bucket {}", flags, bucket);
+				key.bucket = bucket;
+				m_dirty = true;
 			}
 		}
 	}
@@ -1650,6 +1721,20 @@ namespace br::render {
 					++displacementLive;
 				}
 			}
+			// Rows whose program's raster key differs from their material's (OP6.5) draw in the key's bucket for their geometry key
+			// once it is built, whether their binding is live or pending: their raster flags (the coverage row) follow the program
+			// from the bind. Forward and coverage programs have buckets of their own and name no key (MaterialManager).
+			uint32_t keyLive = 0;
+			for (const auto& [row, flags] : m_rowKeyFlags) {
+				if (row >= forwardBuckets.size() || forwardBuckets[row].unskinned != 0u || forwardBuckets[row].skinned != 0u) continue;
+				if (const auto key = m_keyBuckets.find(flags); key != m_keyBuckets.end() && key->second.bucket != UINT32_MAX)
+					forwardBuckets[row].unskinned = key->second.bucket + 1u;
+				if (const auto key = m_keyBuckets.find(flags | MaterialRasterFlagsSkinned); key != m_keyBuckets.end() && key->second.bucket != UINT32_MAX)
+					forwardBuckets[row].skinned = key->second.bucket + 1u;
+				keyLive += forwardBuckets[row].unskinned != 0u || forwardBuckets[row].skinned != 0u ? 1u : 0u;
+			}
+			if (keyLive != m_keyLiveRows) spdlog::info("Material programs: {} material rows draw with their program's raster key", keyLive);
+			m_keyLiveRows = keyLive;
 			// Rows waiting for a blended program, with no live binding of their own on it: held in its bucket.
 			for (const auto& [row, target] : m_rowInstances) {
 				if (row >= forwardBuckets.size() || target.program >= m_programs.size() || !m_programs[target.program]->forward.eligible) continue;

@@ -162,6 +162,7 @@ struct PassBindings {
     org::modules::ModulePipeline pipeline; // all stages but Evaluate
     org::modules::ModuleCommandSignature signature; // Evaluate
     org::ResourceBindingToken commands{}; // Evaluate: the commands as indirect arguments
+    org::ResourceBindingToken counts{};   // Evaluate: the per-bin pixel counts, each step's command count (0 skips an empty bin)
     HostBindings host;
     bool appendRecords = false; // Reset: Options::appendRecords
 };
