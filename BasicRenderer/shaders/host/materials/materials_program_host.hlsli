@@ -51,6 +51,10 @@
 // without a height map. With MATERIALS_HOST_POINT_ONLY (CLod's dicing passes) the host has only points: it needs nothing of
 // CLod's visibility fetch.
 //
+// Overlay layers (MATERIALS_HOST_OVERLAY_LAYER; Materials_Overhaul_Plan.md OP7.5): a layer's program (a decal's) is evaluated on
+// the visible surface of a primary pixel inside its box (MaterialsHost/materials_overlay_layer.hlsli); every UV set reads the box's
+// projection there, with its gradients, so textures and the cotangent frames follow the layer. The rest is the pixel's surface.
+//
 // Raster samples (MATERIALS_HOST_RASTER_SAMPLE; Materials_Overhaul_Plan.md OP6.3b): a programmable coverage's raster buckets
 // (clodHostRasterMaterial.hlsli, BR_MATERIALS_COVERAGE_PROGRAM) evaluate the program's coverage at a rasterizer's sample, CLod's
 // raster sample (CLodShaders/include/clodRasterSample.hlsli), which holds only what the bucket asked for (the program's coverage
@@ -379,6 +383,12 @@ bool MaterialsProgramHasUvSet(MaterialsHostSample s, uint uvSet)
     return s.pointUvSet == MATERIALS_HOST_NOT_POINT || s.pointUvSet == uvSet;
 }
 
+#if defined(MATERIALS_HOST_OVERLAY_LAYER)
+// An overlay layer's samples (MaterialsShaders/materialOverlayAccumulate.hlsl; MaterialsHost/materials_overlay_layer.hlsli): every UV
+// set reads the layer's box projection at the pixel (MaterialsHostSetLayerUv).
+static MaterialsHostUv g_materialsHostLayerUv;
+#endif
+
 MaterialsHostUv MaterialsProgramUvSet(MaterialsHostSample s, uint uvSet)
 {
     MaterialsHostUv result = (MaterialsHostUv)0;
@@ -387,7 +397,9 @@ MaterialsHostUv MaterialsProgramUvSet(MaterialsHostSample s, uint uvSet)
         result.uv = s.pointUv;
         return result;
     }
-#if defined(MATERIALS_HOST_RASTER_SAMPLE)
+#if defined(MATERIALS_HOST_OVERLAY_LAYER)
+    result = g_materialsHostLayerUv;
+#elif defined(MATERIALS_HOST_RASTER_SAMPLE)
     result = s.geo.uvSets[min(uvSet, CLOD_RASTER_SAMPLE_MAX_UV_SETS - 1u)];
 #elif !defined(MATERIALS_HOST_POINT_ONLY)
 #if defined(PSO_CLOD_VOXEL)

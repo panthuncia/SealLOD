@@ -620,6 +620,14 @@ void MaterialManager::SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t,
 	});
 }
 
+void MaterialManager::SetMaterialOverlayLayer(uint64_t id, std::shared_ptr<const br::render::MaterialProgramBinding> binding,
+	br::render::MaterialOverlayLayer layer, std::function<void(std::string)> done) {
+	PostMaterialMutation([this, id, binding = std::move(binding), layer, done = std::move(done)] {
+		std::string error = m_programTable ? m_programTable->SetOverlayLayer(id, binding.get(), layer) : std::string("no program table");
+		if (done) done(std::move(error));
+	});
+}
+
 void MaterialManager::ScheduleDirtyMaterialFlush() {
 	bool expected = false;
 	if (!m_dirtyMaterialFlushScheduled.compare_exchange_strong(

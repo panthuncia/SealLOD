@@ -29,6 +29,7 @@ add_subdirectory(SlabCore)
 
 add_library(ORGMaterials STATIC
     include/Materials/ClosureLighting.h
+    include/Materials/ComposePlans.h
     include/Materials/MaterialBindingSpans.h
     include/Materials/MaterialDynamicRecord.h
     include/Materials/MaterialEvaluation.h
@@ -43,9 +44,11 @@ add_library(ORGMaterials STATIC
     include/Materials/ProgramSourceStore.h
     include/Materials/ProxyProgram.h
     include/Materials/RootConstants/materialClassifyRootConstants.h
+    include/Materials/RootConstants/materialOverlayRootConstants.h
     include/Materials/Materials.h
     include/Materials/ShaderRoots.h
     include/Materials/SurfaceContract.h
+    src/ComposePlans.cpp
     src/MaterialBindingSpans.cpp
     src/MaterialDynamicRecord.cpp
     src/MaterialEvaluation.cpp
@@ -81,6 +84,7 @@ endif()
 set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialClassification.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/include/Materials/RootConstants/materialClassifyRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/include/Materials/RootConstants/materialOverlayRootConstants.h"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialClosure.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDebug.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDynamicRecord.hlsli"
@@ -98,6 +102,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWrite.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlib.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlibDispatch.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/overlayLayers.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/overlayPlane.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabBindingSpan.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabClosureEval.hlsli"
@@ -128,7 +133,9 @@ set(MATERIALS_SHADER_INCLUDE_FILES
 # The module's own shaders (its passes' entry points), staged at the root of the shader folder.
 set(MATERIALS_SHADER_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/materialClassify.hlsl"
-    "${CMAKE_CURRENT_LIST_DIR}/shaders/materialEvaluate.hlsl")
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/materialEvaluate.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/materialOverlayAccumulate.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/materialOverlayCompose.hlsl")
 # The registered kinds' dispatch with none registered (P5b.5; SlabCore's GenerateRegisteredKindsHlsl, which SlabSurfaceTests checks
 # it against): staged beside the module's shader folder in MaterialsKinds/, the kKindsShaderPrefix root a host registers when no
 # module registered a kind (MaterialKinds.h).
@@ -171,7 +178,7 @@ add_executable(MaterialBindingSpanTests tests/MaterialBindingSpanTests.cpp src/M
 # record pool's policy is in SurfaceContract.h, which names ORGModuleServices' shader interface header (header-only here).
 add_executable(ProgramRuntimeTests tests/ProgramRuntimeTests.cpp src/ProgramRuntime.cpp src/MaterialInstanceData.cpp
     src/MaterialDynamicRecord.cpp src/MaterialBindingSpans.cpp src/MaterialProgramSources.cpp src/ProgramSourceStore.cpp
-    src/ProxyProgram.cpp src/ProgramFeedback.cpp src/OverlaySources.cpp)
+    src/ProxyProgram.cpp src/ProgramFeedback.cpp src/OverlaySources.cpp src/ComposePlans.cpp)
 target_link_libraries(ProgramRuntimeTests PRIVATE SlabCore SlabTablesBaked)
 target_include_directories(ProgramRuntimeTests PRIVATE "$<TARGET_PROPERTY:ORGModuleServices::ORGModuleServices,INTERFACE_INCLUDE_DIRECTORIES>")
 foreach(_test MaterialBindingSpanTests ProgramRuntimeTests)

@@ -10,6 +10,7 @@
 #include "PostProcessing/Bloom/RenderPasses/BloomBlendPass.h"
 #include "Scene/Views/RenderPasses/PrimaryDepthCopyPass.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include <Materials/SurfaceContract.h>
 #include "Lighting/Environment/RenderPasses/brdfIntegrationPass.h"
@@ -93,9 +94,36 @@ inline void BuildVisibilityMaterialBinningPipeline(org::RenderGraph* graph, cons
 
 inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt)
 {
-    graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt),
-        materials::evaluation::Stage::Evaluate);
+    const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt);
+    // The screen overlay (OP7.5): its target, the Overlay stage that accumulates the layers into it and the Compose stage that
+    // composes it over the evaluated surface, only while a layer (a decal) is published; the graph is rebuilt when that changes
+    // (RendererFrameUpdate.cpp), so a frame without layers pays nothing.
+    const bool overlay = br::render::BrMaterialOverlayLayersPresent();
+    if (overlay) {
+        const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+        org::TextureDescription desc;
+        desc.arraySize = 1;
+        desc.channels = 4;
+        desc.isCubemap = false;
+        desc.hasUAV = true;
+        desc.hasSRV = true;
+        desc.format = rhi::Format::R32G32B32A32_UInt;
+        desc.generateMipMaps = false;
+        desc.allowAlias = true;
+        desc.imageDimensions.push_back({ resolution.x * 2u, resolution.y * 2u, 0, 0 });
+        auto target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
+        org::memory::SetResourceUsageHint(*target, "Material evaluation");
+        target->SetName("Materials Screen Overlay");
+        graph->RegisterResource(materials::evaluation::res::OverlayTarget, target);
+        graph->BuildPass<materials::evaluation::Pass>("MaterialOverlayLayersPass", options, materials::evaluation::Stage::Overlay);
+        TagPassTechnique(graph, "MaterialOverlayLayersPass", "Primary Visibility::GBuffer Construction::Material Groups");
+    }
+    graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", options, materials::evaluation::Stage::Evaluate);
     TagPassTechnique(graph, "EvaluateMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Material Groups");
+    if (overlay) {
+        graph->BuildPass<materials::evaluation::Pass>("MaterialOverlayComposePass", options, materials::evaluation::Stage::Compose);
+        TagPassTechnique(graph, "MaterialOverlayComposePass", "Primary Visibility::GBuffer Construction::Material Groups");
+    }
 }
 
 inline void RegisterGTAOResources(org::RenderGraph* graph) {

@@ -94,6 +94,35 @@ uint MaterialsRecordPayloadWords(uint kind)
 // F90 of a simple pixel (SlabRecord.h F90FromF0).
 float3 MaterialsF90FromF0(float3 f0) { return saturate(f0 * 50.0f); }
 
+// The tree's simple projection: its guide closure alone, as a Slab at full weight (what the guide targets hold anyway). For a
+// pixel whose record does not fit (material evaluation, the compose pass). The closure is chosen with selects over constant
+// indices, so the tree stays in registers.
+MaterialsTree MaterialsTreeSimpleProjection(MaterialsTree t)
+{
+    const int guide = max(MaterialsTreeGuideClosure(t), 0);
+    MaterialsClosure c = t.closures[0];
+    [unroll]
+    for (uint i = 1; i < MATERIALS_TREE_CLOSURES; ++i)
+    {
+        if ((int)i == guide)
+        {
+            c = t.closures[i];
+        }
+    }
+    c.kind = 0u;
+    c.flags &= ~(MATERIALS_CLOSURE_GLINT | MATERIALS_CLOSURE_MEDIUM);
+    c.f90 = MaterialsF90FromF0(c.f0);
+    MaterialsTree p = MaterialsTreeEmpty();
+    p.count = t.count > 0u ? 1u : 0u;
+    p.closures[0] = c;
+    p.weight[0] = 1.0f;
+    p.coverage = t.coverage;
+    p.occlusion = t.occlusion;
+    p.emission = t.emission;
+    p.overlay = t.overlay;
+    return p;
+}
+
 // A medium closure's normal-incidence transmittance through its crossing (SlabRecord.cpp MediumTransmittance).
 float3 MaterialsRecordMediumTransmittance(MaterialsClosure c)
 {

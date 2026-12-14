@@ -1,0 +1,49 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Decals.cs: screen overlay layers (Materials_Overhaul_Plan.md §7, OP7.5). A decal is a program over a projected box; its UV is
+    the box's projection (u across, v down the box in D3D texture space; MaterialX's texcoord flips v).
+      M_decal_mark   a painted mark: a 4 x 4 checker of two colours across the box (from the decal's texcoord), so the image
+                     shows that the decal's UVs are the box's, glossier than the floor
+    The scenario's exactness steps use blend_programs.mtlx's M_blend_ground (a constant slab) as the decal.
+  -->
+  <nodegraph name="NG_mark">
+    <texcoord name="uv" type="vector2" />
+    <multiply name="uv4" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="float" value="4.0" />
+    </multiply>
+    <floor name="cell" type="vector2">
+      <input name="in" type="vector2" nodename="uv4" />
+    </floor>
+    <extract name="cu" type="float">
+      <input name="in" type="vector2" nodename="cell" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="cv" type="float">
+      <input name="in" type="vector2" nodename="cell" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <add name="sum" type="float">
+      <input name="in1" type="float" nodename="cu" />
+      <input name="in2" type="float" nodename="cv" />
+    </add>
+    <modulo name="parity" type="float">
+      <input name="in1" type="float" nodename="sum" />
+      <input name="in2" type="float" value="2.0" />
+    </modulo>
+    <mix name="colour" type="color3">
+      <input name="bg" type="color3" value="0.8, 0.15, 0.1" />
+      <input name="fg" type="color3" value="0.9, 0.85, 0.2" />
+      <input name="mix" type="float" nodename="parity" />
+    </mix>
+    <output name="colour_out" type="color3" nodename="colour" />
+  </nodegraph>
+  <br_slab name="mark" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_mark" output="colour_out" />
+    <input name="roughness" type="float" value="0.3" />
+  </br_slab>
+  <br_material name="M_decal_mark" type="material">
+    <input name="surface" type="brsurface" nodename="mark" />
+  </br_material>
+</materialx>

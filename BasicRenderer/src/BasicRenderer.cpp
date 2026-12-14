@@ -1609,7 +1609,9 @@ public:
                 for (const auto& [key, value] : readiness.values) {
                     blocking += key + "=" + std::to_string(value) + " ";
                 }
-                spdlog::info("BasicRenderer sampling: waiting for readiness ({}): {}", signature == m_readinessSignature ? "pending work" : "signature changed", blocking);
+                const auto scene = renderer.GetSamplingReadinessSnapshot();
+                spdlog::info("BasicRenderer sampling: waiting for readiness ({}): {}(last scene task queued {:.2f} ms, ran {:.2f} ms)",
+                    signature == m_readinessSignature ? "pending work" : "signature changed", blocking, scene.sceneTaskQueuedMs, scene.sceneTaskDurationMs);
             }
             m_readinessSignature = signature;
             if (m_readyStableFrames >= m_configuration->readyFrames) {
@@ -3346,6 +3348,72 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 delete subscription;
             });
             return nlohmann::json{ { "posted", true }, { "object", object }, { "source", what } };
+        });
+        // material.decal {id, file, name, center, size, direction, op, weight, thickness | id, clear:true}: sets (or removes) a screen
+        // overlay layer, a decal (docs/material/Materials_Overhaul_Plan.md §7, OP7.5; BasicRenderer/Assets/MaterialOverlay.h): the
+        // MaterialX material `name` of `file` (compiled as material.program compiles), accumulated over a box centred at `center`,
+        // `size` (width, height, depth) along its axes, projecting along `direction` (default straight down), with operator
+        // `op` ("mix", the default, or "layer"), `weight` scaling the program's coverage (default 1) and the LayerOver `thickness`.
+        // Objects show decals where they opt into the "decals" source (material.overlay {source: "decals"}).
+        m_commands.Register("material.decal", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const uint64_t id = request.args.value("id", uint64_t{ 1 });
+            const auto done = [id](std::string error) {
+                if (error.empty()) spdlog::info("material.decal: layer {} set", id);
+                else spdlog::error("material.decal: layer {}: {}", id, error);
+            };
+            if (request.args.value("clear", false)) {
+                renderer.SetMaterialOverlayLayer(id, nullptr, br::render::MaterialOverlayLayer{}, done);
+                return nlohmann::json{ { "posted", true }, { "id", id }, { "cleared", true } };
+            }
+#if BASICRENDERER_DEMO_HAS_MTLX
+            const std::string file = request.args.value("file", std::string());
+            const std::string name = request.args.value("name", std::string());
+            if (file.empty()) throw std::runtime_error("material.decal needs 'file' (or 'clear')");
+            static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
+                ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB);
+            if (!libraries) throw std::runtime_error("material.decal: cannot load the MaterialX libraries");
+            static const slab::mg::ProviderRegistry providers = [] {
+                slab::mg::ProviderRegistry registry;
+                slab::mg::RegisterHostProviders(registry);
+                return registry;
+            }();
+            const ::materials::mtlx::LoadResult loaded = ::materials::mtlx::LoadFile(*libraries, file);
+            const ::materials::mtlx::LoadedMaterial* source = nullptr;
+            for (const auto& candidate : loaded.materials) {
+                if (name.empty() || candidate.name == name) {
+                    source = &candidate;
+                    break;
+                }
+            }
+            if (!source) throw std::runtime_error("material.decal: no material '" + name + "' in '" + file + "'");
+            slab::mg::CompileOptions options;
+            options.tables = &slab::BakedSlabTables();
+            const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
+            if (!compiled.Ok()) throw std::runtime_error("material.decal: '" + source->name + "' does not compile");
+            auto binding = std::make_shared<br::render::MaterialProgramBinding>();
+            binding->material = "decal:" + source->name;
+            binding->program = compiled.program;
+            binding->instance = compiled.instance;
+            binding->source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
+            if (!binding->source.ok) throw std::runtime_error("material.decal: no HLSL for '" + source->name + "'");
+            const auto three = [&](const char* key, std::array<float, 3> fallback) {
+                if (!request.args.contains(key)) return fallback;
+                const auto& v = request.args.at(key);
+                if (!v.is_array() || v.size() != 3) throw std::runtime_error(std::string("material.decal '") + key + "' must be 3 numbers");
+                return std::array<float, 3>{ v[0].get<float>(), v[1].get<float>(), v[2].get<float>() };
+            };
+            br::render::MaterialOverlayLayer layer = br::render::MakeMaterialOverlayBox(three("center", { 0.0f, 0.0f, 0.0f }),
+                three("size", { 1.0f, 1.0f, 1.0f }), three("direction", { 0.0f, -1.0f, 0.0f }));
+            const std::string op = request.args.value("op", std::string("mix"));
+            if (op != "mix" && op != "layer") throw std::runtime_error("material.decal: op is 'mix' or 'layer'");
+            layer.op = op == "layer" ? 1u : 0u;
+            layer.weight = request.args.value("weight", 1.0f);
+            layer.thickness = request.args.value("thickness", 0.0f);
+            renderer.SetMaterialOverlayLayer(id, binding, layer, done);
+            return nlohmann::json{ { "posted", true }, { "id", id }, { "program", source->name } };
+#else
+            throw std::runtime_error("material.decal needs a build with BASICRENDERER_WITH_MATERIALX");
+#endif
         });
         m_commands.Register("material.programs", [](const br::diagnostics::ControlRequest&) {
             const auto stats = br::diagnostics::LastMaterialProgramStats();

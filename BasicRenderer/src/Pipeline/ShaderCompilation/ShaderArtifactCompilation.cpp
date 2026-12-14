@@ -373,6 +373,20 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				result.slowest = names[index];
 			}
 		});
+	// The screen overlay's own pipelines (OP7.5): its clear and the compose pass, which no program changes; a scene's first decal
+	// builds them.
+	if (!defines.empty()) {
+		for (const auto& desc : { ::materials::evaluation::OverlayClearPipelineDesc(), ::materials::evaluation::ComposePipelineDesc() }) {
+			ShaderInfoBundle info;
+			info.computeShader = ToShaderInfo(desc.shader);
+			try {
+				PrecompileDescription(desc, info);
+			} catch (const std::exception& error) {
+				spdlog::error("Content material programs: {} did not compile: {}", desc.name, error.what());
+				result.derivedFailures.push_back(desc.name);
+			}
+		}
+	}
 
 	// Blended programs' forward AVBOIT and deep visibility pipelines (stages 6, 14b): occupancy, capture, and shading for each
 	// switchable host flag set

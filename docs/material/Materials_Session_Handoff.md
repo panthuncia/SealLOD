@@ -5,32 +5,35 @@ once, then work from the plan.
 
 ## 1. Where things stand
 
-- **OP7.4 is done and gated** (2026-12-14); its changes are in the working trees for the orchestrator to commit, in the
-  order Plugins/Terrain, BasicRenderer, SARP (OP7.3 is committed: SARP `37c9212`). Nothing is pushed. Never push.
+- **OP7.5 is done and gated** (2026-12-14); its changes are in the working trees for the orchestrator to commit, in the
+  order BasicRenderer, SARP (OP7.4 is committed: SARP `27253fb`). Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7.1 (overlay sources and weight policies), OP7.2 (custom surface nodes, terrain
-  as a program, region path deleted), OP7.3 (terrain in rays and displacement, CLod's terrain special cases out) and OP7.4
-  (the terrain overlay source, compose variants per opted-in row, W22/W23 closed). Each has a row in the plan's §17.
+  as a program, region path deleted), OP7.3 (terrain in rays and displacement, CLod's terrain special cases out), OP7.4
+  (the terrain overlay source, compose variants per opted-in row) and OP7.5 (decals through the generic compose pass, R0;
+  W45 and D41 fixed). Each has a row in the plan's §17.
 - **Remaining:**
-  - OP7.5: decal accumulation, OP7's hdr-noise run and its close-out.
+  - OP7.6: the blend study's R1-R5 (`Field` sources through the compose pass, compose variants deleted, CS's look), gated
+    by the study's M1-M7, and OP7's close-out. §6 below is its handover.
   - Then OP8 (open extension) and OP9 (content).
-- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP7.4 and preprocessed.
-  `build/materials_gate/reference` is valid (the demo's references, the terrain fixture's, and the SaveLab terrain poses'
-  captures from OP7.4's start). `build/materials_gate/pre` is OP7.3's bundle. After OP7.4 is committed, and before editing:
-  deploy, build `BasicRendererDemo` (the `all` target does not relink the demo), preprocess, `pre-snapshot`, then
-  `savelab --poses terrain,terrain-pt,terrain-rays --sides pre,pre --update-captures`. The terrain blend scenarios are
-  `POST_ONLY` (their pre exe has no terrain source); from OP7.5 they can run on the pre side too (move them out of
-  `POST_ONLY` and take references).
+- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP7.5 and preprocessed.
+  `build/materials_gate/reference` is valid; OP7.5 wrote the `decals`, `decals-pt`, `terrain-blend`,
+  `terrain-blend-animated` and `terrain-blend-cs` references. `build/materials_gate/pre` is OP7.4's bundle. After OP7.5 is
+  committed, and before editing: deploy, build `BasicRendererDemo`, preprocess, `pre-snapshot`. From OP7.6 the pre side
+  has `material.decal`: empty `NO_PRE` in the harness.
 
 ## 2. Read these, in this order
 
 1. [Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md):
    - §11.2, OP7's stage table and gate columns.
    - §11.3, the Community Shaders mapping.
-   - §13, decisions OD1-OD32, LS1-LS6 and the three OP7.3 rulings (W40, W35, RVT telemetry; 2026-12-14).
-   - §17, the status rows, especially OP7.1 to OP7.4.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D42 and workarounds W1-W47. Next free numbers are **D43**
-   and **W48**.
-3. [Materials_Layered_Study.md](Materials_Layered_Study.md): the study behind LS1-LS6.
+   - §13, decisions OD1-OD32, LS1-LS6, the three OP7.3 rulings (W40, W35, RVT telemetry), "Blend approach" (the owner's
+     eight answers to the blend study) and W45 (all 2026-12-14).
+   - §17, the status rows, especially OP7.1 to OP7.5.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D45 and workarounds W1-W58. Next free numbers are **D46**
+   and **W59**.
+3. [Materials_Layered_Study.md](Materials_Layered_Study.md): the study behind LS1-LS6; and
+   [Materials_Blend_Approach_Study.md](Materials_Blend_Approach_Study.md): the study behind OP7.6 (its §7.1 R-plan, §7.2
+   measurements M1-M7, §9 the owner's answers).
 4. [Module_Boundary_Survey.md](Module_Boundary_Survey.md) and [Module_Resource_Ownership.md](Module_Resource_Ownership.md)
    for the module boundaries, decisions OD20-OD27.
 5. SARP's `AGENTS.md` and BasicRenderer's `AGENTS.md`, for build traps, code style and serialized-format rules.
@@ -90,6 +93,12 @@ commits and talks to the owner.
 - **W22/W23** were fixed in OP7.4: compose variants only for rows with an opted-in instance, sources register at any time.
   "Variants compiled up front" holds only where usage is known before run time: the demo's opt-ins are scripted, so its
   variants compile at the opt-in (W41).
+- **Blend approach (2026-12-14, every recommendation of the blend study accepted):** both looks become policies and CS's
+  is the target; opt-in or opt-out is a per-object setting defaulting to CS's opt-out; compose-after-fit accepted;
+  `blend.height` dropped until a material needs it; raster only for now (the path tracer's continuation ray later); CS-1
+  (terrain depth push near the camera through a host raster flag, a host-owned scene depth); decals through the compose
+  pass (done in OP7.5); the 1024-unit near limit a source parameter, default 1024.
+- **W45** accepted as fixed in OP7.5; the compose variants go in OP7.6's R3. **W41** stays open until R3.
 - **Accepted 2026-12-14 (OP7.3's recommendations):** W40, the terrain-rays reflections judged by their sum with a hit count
   per launch (done in OP7.4); W35, 8-bit capture targets judged by their mean difference; RVT telemetry warmed by the
   preprocess (done in OP7.4).
@@ -122,37 +131,44 @@ commits and talks to the owner.
   agent builds.
 - **GPU.** GPU tests are allowed, with one compute queue per process.
 
-## 6. Open items carried from OP7.4
+## 6. Handover to OP7.6 (from OP7.5)
 
-1. **W45, the composing pixel's cost.** Every compose variant's dispatch holds every registered source, so a pixel composing
-   over `demo.ground` pays for the terrain source's code: demo `blend` `EvaluateMaterialGroups` 2.20-2.25 ms with the terrain
-   source registered, 1.29 ms without (`blend-noterrain`), 0.74 ms not composing (OP7.3's process-wide compose: 1.43-1.47 ms).
-   Rows that do not opt in pay nothing (W22 closed). The fix is a variant keyed by the sources its rows opt into.
-2. **W41, compose variants compile at the opt-in.** No preprocess knows an opt-in; on a cold store a variant's program bins
-   take 14-21 s and the path tracer's library 17-57 s. The demo's blend scenarios pass on a warm store and retry once cold
-   (D39 fixed the retry for compiles logged after the store summary).
-3. **W44, terrain base heights.** The terrain source reads a per-region height lattice only `demo.terrain` supplies; SARP's
-   terrain has none, so nothing composes over it (moot until OD31 opens SARP blending).
-4. **W46, hidden-terrain RVT pages** are coarse under a mesh; path traced composed bands show RVT texel blocks.
-5. **D41:** the statistical profiler never starts with `demo.terrain` in the scene (`scene_task_in_flight` stays 1), so the
-   `terrain-blend` cost case has no samples; the terrain's compose cost is unmeasured.
-6. **D42:** SaveLab `terrain-pt` can fail the capture rule on `record-offset` alone (allocation order) while its records
-   match; judge that plane by its records.
-7. **W47, W43, W42:** how the terrain blend fixture is judged (raster's composed tiles by base colour against path tracing's
-   image; raster and traced in separate launches; tile terms widened by history noise in every blend scenario).
-8. **W40 done:** each SaveLab launch logs "Material programs: reflection hits: N bins with hits, M hits" and the harness judges
-   `sum reflections per Mhit` once every launch of the pose has one (from OP7.5, when the pre side is OP7.4's host). OP7.4's
-   post launches counted 939168 and 938912 hits in 6 bins.
-9. **Still open from OP7.3:** W31 (narrowed), the terrain and RVT debug views and RVT telemetry not checked live (telemetry
-   is now preprocessed), `OUTPUT_MATERIAL_EVAL_FEATURES` red channel 0 for terrain, W28-W30, W34, D33, D35, D36, D38.
+1. **The compose pass is the base for R2.** `materialOverlayCompose.hlsl` (`Stage::Compose`) reads the overlay target
+   (`overlayLayers.hlsli`), decodes the stored surface, composes, refits and re-encodes. To add a `Field` source: a sample
+   function per source returning a slab and weight at the pixel's position (the host's resolve hook), plans with that source's
+   id (`ComposePlans.h` `ComposePlan::source`; `ProgramComposePlans(program, source, sourceShape)`), and a pixel list from
+   classification instead of the full-screen scan (W48). The plan table is published with the program storage
+   (`Materials::Programs::ComposePlans`), so sources' plans join it per program.
+2. **Two paths in the pass.** `MaterialsComposeTree` composes a one-slab source over a stored tree of at most 3 closures
+   directly on the canonical tree (registers); anything over budget runs the form path with the plan (local memory). The
+   form path in the same shader sets the register count: 1.44 ms for a view-filling decal against 0.74 ms for evaluation
+   (W57). Split the planned pixels into their own dispatch with R2's list. A source of more than one closure needs the tree
+   path generalised (append a subtree, not a closure).
+3. **M1 is measured** (D41 fixed): demo `terrain-blend` cost case, `EvaluateMaterialGroupsPass` 6.525 ms none against 9.745 ms
+   blend (+49%), one post launch. M2-M7 are OP7.6's gate.
+4. **R3 deletes:** `ComposeProgram`, `EnsureComposeVariant` (now keyed by `RowComposeKey`, W45's subset), `RetargetRow`'s
+   retargeting, `AppendOverlayDefines`, `OverlaySourceSubset`, `MATERIALS_KERNEL_COMPOSE`, the `kOverlayPlan*` generation,
+   `materialOverlay.hlsli`'s kernel compose. W41, W43, W45 close with it; decide W27 (the `Screen` domain) then.
+5. **D43:** the path tracer's `blend` case is 0.33 ms dearer with the terrain source registered after W45's fix, unexplained;
+   R3 removes most candidates; compare the libraries if it survives.
+6. **Decal limits** (W48-W58): full-screen passes, a pipeline per decal program built on first use (W50), no Reyes, voxel
+   or grass receivers (W51), plan-less over-budget shapes left uncomposed (W52), emission times (1 - w) under both operators
+   (W56), the layer pass 2.0 ms for a view-filling box (W58).
+7. **D44:** SaveLab `terrain-rays` lit HDR is bimodal between launches (pre as far from the reference as post); judge it
+   against the run's pre launches until its cause is found. **D45:** one preprocess failure "bad function call" (passed on
+   rerun) and two locked outputs in full-build.
+8. **Still open from OP7.4:** W44 (terrain base heights only in `demo.terrain`), W46 (hidden-terrain RVT pages), D42
+   (judge `record-offset` by its records), W40-W43, W47.
+9. **Still open from OP7.3:** W31 (narrowed), the terrain and RVT debug views not checked live, `OUTPUT_MATERIAL_EVAL_FEATURES`
+   red channel 0 for terrain, W28-W30, W34, D33, D35, D36, D38.
 10. **Gate flakes.** Each passes on one retry: `BasicTelemetryTests` 0xc0000409 under -j16; "Failed to set DLSS
-    constants"; the GraphHost submission error in `custom-surface-pt` and D33 in `terrain-pt`; `growth` bindings not live in
-    8 s; "Static scene cut has owned groups but no selectable pages" (OP7.4's gate: a terrain-rays post launch); D31's
-    shutdown leak; C1 in `resize`; D20a and D20b in the Hair passes. Never take a reference from a launch that hit D20b.
-11. **Recorded bundles, unattended runs, program counts (D38):** as before; a 43 Hz demo run means a slept display.
-12. **Other open rows.**
-    - Defects: D8, D17, D20-D26, D29, D31, D33, D35, D36, D38, D41, D42 (D30 narrowed).
-    - Workarounds: W1, W2, W5-W8, W10-W18, W20, W21, W24-W47 (W31 narrowed; W22, W23 closed).
+    constants" (`coverage-program-sw` in OP7.5); the GraphHost submission error in `custom-surface-pt` and `blend-pt`, and
+    D33 in `terrain-pt`; `growth` bindings not live in 8 s; "Static scene cut has owned groups but no selectable pages"; D31's
+    shutdown leak; C1 in `resize`; D20a and D20b in the Hair passes; full-build's locked outputs (D45). Never take a
+    reference from a launch that hit D20b.
+11. **Other open rows.**
+    - Defects: D8, D17, D20-D26, D29, D31, D33, D35, D36, D38, D42-D45 (D30 narrowed; D41 fixed).
+    - Workarounds: W1, W2, W5-W8, W10-W18, W20, W21, W24-W44, W46-W58 (W31 narrowed; W22, W23, W45 closed).
 
 ## 7. Traps worth knowing before touching code
 

@@ -82,6 +82,7 @@ class SettingsSnapshot;
 namespace br::render {
 struct FrameBuild;
 struct MaterialProgramBinding;
+struct MaterialOverlayLayer;
 struct FrameBuildInputs;
 struct FrameBuildJob;
 struct FrameBuildOutputs;
@@ -218,6 +219,12 @@ public:
     // when the source is not registered).
     void SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::vector<uint32_t>>> objects,
         std::shared_ptr<const ::materials::OverlayBinding> binding, std::function<void(std::size_t)> done);
+    // Any thread: sets (binding) or removes (null) the screen overlay layer `id` (OP7.5; a decal): an instance of the binding's
+    // program accumulated over the layer's box (BasicRenderer/Assets/MaterialOverlay.h MakeMaterialOverlayBox) into the per-pixel
+    // overlay, which the compose pass applies to every primary pixel it covers. The graph builds the overlay's passes and target
+    // only while a layer is published. `done` runs on the material acceptance domain with an error, or empty.
+    void SetMaterialOverlayLayer(uint64_t id, std::shared_ptr<const br::render::MaterialProgramBinding> binding, const br::render::MaterialOverlayLayer& layer,
+        std::function<void(std::string)> done);
     // The same as RequestOutputSize (kept for hosts that call it from WM_SIZE).
     void OnResize(UINT newWidth, UINT newHeight) { RequestOutputSize(newWidth, newHeight); }
     void Update(float elapsedSeconds);
@@ -995,6 +1002,9 @@ private:
     mutable std::mutex m_sceneSnapshotMutex;
     bool m_hasCommittedSceneSnapshot = false;
     std::atomic<bool> m_sceneTaskInFlight = false;
+    // The previous frame's scene update task was still running when this frame came to schedule its own (sampling readiness):
+    // the task in flight right after the frame scheduled it is the overlap working, not pending work (D41).
+    std::atomic<bool> m_sceneTaskBacklogged = false;
     std::atomic<bool> m_sceneTaskCompleted = false;
     std::atomic<uint64_t> m_sceneOverlapEpoch = 1;
     uint64_t m_nextSceneSnapshotSequence = 1;
@@ -1002,6 +1012,7 @@ private:
     uint64_t m_lastCompletedSceneSnapshotSequence = 0;
     uint64_t m_lastCommittedSceneSourceFrame = 0;
     double m_lastSceneTaskDurationMs = 0.0;
+    double m_lastSceneTaskQueuedMs = 0.0;
 
     struct PendingSceneExplorerEdit {
         bool hasPosition = false;

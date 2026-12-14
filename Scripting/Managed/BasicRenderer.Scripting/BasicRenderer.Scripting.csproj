@@ -31,6 +31,7 @@
     <Compile Include="Api\CommandsApi.cs" />
     <Compile Include="Api\Entity.cs" />
     <Compile Include="Api\GuiApi.cs" />
+    <Compile Include="Api\MaterialsApi.cs" />
     <Compile Include="Api\Math.cs" />
     <Compile Include="Api\Scenario.cs" />
     <Compile Include="Api\ScenarioContext.cs" />

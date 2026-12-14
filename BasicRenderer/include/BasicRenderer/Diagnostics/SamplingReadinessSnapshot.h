@@ -19,6 +19,8 @@ struct SamplingReadinessSnapshot {
         std::string maxExecutionTask;
     };
     bool sceneTaskInFlight = false;
+    double sceneTaskQueuedMs = 0.0;   // the last scene update task's, from its submission to its start
+    double sceneTaskDurationMs = 0.0; // and its run
     bool hasCommittedSceneSnapshot = false;
     uint64_t committedSceneSnapshotSequence = 0;
     uint64_t pendingSceneSnapshotSequence = 0;

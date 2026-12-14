@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "Materials/ComposePlans.h"
 #include "Materials/MaterialDynamicRecord.h"
 #include "Materials/OverlaySources.h"
 #include "Materials/ProgramFeedback.h"
@@ -577,6 +578,45 @@ namespace {
 		Require(largest <= 12.0f / 1000.0f / 10.0f + 1e-5f, "height: continuous (step at most distance step / band)");
 	}
 
+	// The compose pass's plans (OP7.5, ComposePlans.h): none for a program whose pixels are simple; one per operator for a coated,
+	// fuzzed program; the table's entries point at their ops.
+	void TestComposePlans() {
+		using namespace materials;
+		const slab::NormalForm slabShape = OverlaySlabShape();
+		Require(ProgramComposePlans(*Plain().program, kComposeSourceScreen, slabShape).empty(), "compose plans: a simple program has none");
+
+		library::OpenPBRSurfaceArguments arguments;
+		arguments.name = "runtime_coated";
+		arguments.coat = true;
+		arguments.coatWeight = 0.5;
+		arguments.fuzz = true;
+		arguments.fuzzWeight = 0.5;
+		const ProgramSource coated = Make(library::BuildOpenPBRSurface(arguments), "coated");
+		const std::vector<ComposePlan> plans = ProgramComposePlans(*coated.program, kComposeSourceScreen, slabShape);
+		Require(plans.size() == 2, std::format("compose plans: a coated, fuzzed program has one per operator (got {})", plans.size()));
+		const uint32_t closures = plans[0].key.flags & 7u;
+		Require(closures >= 2 && closures <= 4, "compose plans: the key counts the stored closures");
+		Require(plans[0].key.shape == plans[1].key.shape && ((plans[0].key.flags ^ plans[1].key.flags) == (1u << 5)),
+			"compose plans: the operators' keys differ in the operator bit only");
+
+		std::vector<ComposePlan> twice = plans;
+		twice.insert(twice.end(), plans.begin(), plans.end());
+		const slab::FitBudget budget{ 4, 2, 96 };
+		const std::vector<uint32_t> table = ComposePlanTable(twice, budget);
+		Require(table.size() >= kComposeTableHeaderWords && table[0] == 2u, "compose plans: the table deduplicates by key and source");
+		Require(table[1] == budget.closures && table[2] == budget.covers && table[3] == budget.recordBytes, "compose plans: the table's budget");
+		size_t ops = 0;
+		for (uint32_t e = 0; e < table[0]; ++e) {
+			const uint32_t *entry = &table[kComposeTableHeaderWords + kComposeEntryWords * e];
+			const uint32_t first = entry[3] & 0xFFFFu, count = entry[3] >> 16;
+			Require(entry[0] == plans[e].key.shape && entry[1] == plans[e].key.flags && entry[2] == kComposeSourceScreen, "compose plans: an entry's key");
+			Require(count == plans[e].ops.size() && first + count <= table.size(), "compose plans: an entry's ops");
+			Require(std::equal(plans[e].ops.begin(), plans[e].ops.end(), table.begin() + first), "compose plans: an entry's op words");
+			ops += count;
+		}
+		Require(table.size() == kComposeTableHeaderWords + kComposeEntryWords * 2u + ops, "compose plans: the table's size");
+	}
+
 } // namespace
 
 int main() {
@@ -589,6 +629,7 @@ int main() {
 		TestProxy();
 		TestCoalescing();
 		TestFeedbackAndPool();
+		TestComposePlans();
 	} catch (const std::exception &e) {
 		std::fprintf(stderr, "FAIL: %s\n", e.what());
 		return 1;

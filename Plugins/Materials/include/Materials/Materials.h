@@ -54,6 +54,10 @@ namespace evaluation {
         // record), host-written; its record base, the exclusive scan of its records' words (BlockScan, BlockOffsets).
         inline constexpr std::string_view BinRecordWords = "Materials::Evaluation::BinRecordWords";    // per bin
         inline constexpr std::string_view RecordBases = "Materials::Evaluation::RecordBases";          // per bin
+        // The screen overlay (OP7.5; MaterialEvaluation.h Stage::Overlay and Stage::Compose): a 2D R32G32B32A32_UInt texture of
+        // twice the render extent with SRV and UAV (overlayLayers.hlsli has its layout). Only a host that builds those stages
+        // creates it.
+        inline constexpr std::string_view OverlayTarget = "Materials::Evaluation::OverlayTarget";
     } // namespace res
 } // namespace evaluation
 

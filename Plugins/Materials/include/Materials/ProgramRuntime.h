@@ -34,6 +34,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "Materials/ComposePlans.h"
 #include "Materials/MaterialBindingSpans.h"
 #include "Materials/MaterialInstanceData.h"
 #include "Materials/ModuleLog.h"
@@ -77,6 +78,8 @@ namespace materials {
 		uint32_t displacementCase = 0;           // its displacement case (ProgramSourceStore.h), 0: none
 		uint32_t coverageCase = 0;               // its coverage case (ProgramSourceStore.h: programmable coverage), 0: none
 		bool proxy = false;                      // the host's proxy program (MarkProxy): never retires, never coalesces or parents
+		// The compose pass's plans for its stored surface (ComposePlans.h; OP7.5): the screen overlay under each operator.
+		std::vector<ComposePlan> composePlans;
 		// Coalescing (Coalesce).
 		uint32_t pixels = 0;                     // its pixels at the last Coalesce
 		uint32_t smallReadbacks = 0;             // Coalesce calls in a row under the threshold, with pixels
@@ -101,6 +104,7 @@ namespace materials {
 		std::vector<uint32_t> dynamicOffsets;           // per instance: the first row of its dynamic record in `dynamic`, or ~0
 		std::vector<Row16> dynamic;                     // row 0 unused; then the dynamic and per-instance records
 		std::vector<Row16> instanceRecords;             // the (object, program) table (MaterialDynamicRecord.h)
+		std::vector<uint32_t> composePlans;             // the compose pass's plan table (ComposePlans.h), the live programs'
 	};
 
 	class ProgramRuntime {

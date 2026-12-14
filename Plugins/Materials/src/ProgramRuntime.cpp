@@ -37,6 +37,7 @@ namespace materials {
 			entry.closures = std::max(entry.closures, after.closures);
 		}
 		entry.recordWords = (recordBytes + 3u) / 4u;
+		entry.composePlans = ProgramComposePlans(program, kComposeSourceScreen, OverlaySlabShape());
 		entry.dynamicLayout = program.Constants(slab::mg::ConstantClass::PerFrameDynamic);
 		entry.instanceLayout = program.Constants(slab::mg::ConstantClass::PerInstance);
 		entry.feedback = source.source.feedback;
@@ -448,6 +449,19 @@ namespace materials {
 		if (!out.constants.empty()) std::memcpy(out.constants.data(), constants.data(), out.constants.size() * sizeof(ProgramStorage::Row16));
 		out.spans = m_instances.Spans();
 		BuildValueRecords(out);
+		// The compose plans of the live programs, under the high budget (the first program's high preset; OD5's otherwise).
+		std::vector<ComposePlan> plans;
+		slab::FitBudget budget = slab::mg::DefaultBudgetPresets().front().budget;
+		bool budgetSet = false;
+		for (const RuntimeProgram &p : m_programs) {
+			if (p.retired) continue;
+			if (!budgetSet && p.source.program && !p.source.program->fits.empty()) {
+				budget = p.source.program->fits.front().budget;
+				budgetSet = true;
+			}
+			plans.insert(plans.end(), p.composePlans.begin(), p.composePlans.end());
+		}
+		out.composePlans = ComposePlanTable(plans, budget);
 	}
 
 } // namespace materials

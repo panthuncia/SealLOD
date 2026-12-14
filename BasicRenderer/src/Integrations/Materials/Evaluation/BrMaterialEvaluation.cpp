@@ -54,6 +54,10 @@ namespace br::render {
                 && (kCLodFetchRootConstantMask & kMaterialsHostRootConstantMask) == 0u
                 && (kCLodMaterialResolveRootConstantMask & kMaterialsHostRootConstantMask) == 0u,
             "the material evaluation passes' root constant ranges overlap");
+        // The module's screen overlay constants (OP7.5) are past slot 31: a 64-bit mask.
+        static_assert((kMaterialsOverlayRootConstantMask & (uint64_t{ kMaterialsClassifyRootConstantMask } | kCLodFetchRootConstantMask
+                | kCLodMaterialResolveRootConstantMask | kMaterialsHostRootConstantMask)) == 0u,
+            "the screen overlay's root constants overlap the material evaluation passes' others");
 
         constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
 
@@ -193,6 +197,21 @@ namespace br::render {
                 frame.constants.emplace_back(MATERIALS_HOST_PROGRAM_BINDING_ROWS, BrMaterialProgramBindingRows(context.published));
                 return true;
             }
+            case Stage::Overlay: {
+                // The screen overlay's layers (OP7.5), with the evaluation's fetch constants: the layers' programs fetch as a bin does.
+                if (!update) return false;
+                frame.width = resolution.x;
+                frame.height = resolution.y;
+                if (const auto layers = BrMaterialOverlayLayers()) frame.layers = *layers;
+                frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, CLodReyesUseNormalMaps() ? 1u : 0u);
+                frame.constants.emplace_back(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT, std::bit_cast<uint32_t>(CLodReyesObjectNormalMapBlend()));
+                return true;
+            }
+            case Stage::Compose:
+                // The screen overlay composed over the stored surface (OP7.5): the module's shader, the render extent.
+                frame.width = resolution.x;
+                frame.height = resolution.y;
+                return true;
             case Stage::Evaluate: {
                 // Evaluation takes its programs from an update's publication only.
                 if (!update || !materials) return false;
@@ -400,6 +419,7 @@ namespace br::render {
             switch (stage) {
             case Stage::Histogram:
             case Stage::PixelList: return DeclareClassify(builder, views);
+            case Stage::Overlay:
             case Stage::Evaluate: return DeclareEvaluate(builder, inputs, terrainRvtEnabled);
             case Stage::Reset:
             case Stage::Commands: builder.ConstantBuffer(Builtin::PerFrameBuffer); return {};

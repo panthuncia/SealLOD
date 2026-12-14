@@ -1,6 +1,7 @@
 #include <Materials/MaterialEvaluation.h>
 
 #include <algorithm>
+#include <bit>
 #include <stdexcept>
 #include <utility>
 
@@ -8,6 +9,7 @@
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include <Materials/ClosureLighting.h>
 #include <Materials/Materials.h>
+#include <Materials/MaterialsModule.h>
 #include <Materials/SurfaceContract.h>
 
 #include "Render/PassExecutionContext.h"
@@ -18,6 +20,10 @@ namespace materials::evaluation {
 namespace {
     constexpr std::wstring_view kClassifyShader = L"MaterialsShaders/materialClassify.hlsl";
     constexpr std::wstring_view kEvaluateShader = L"MaterialsShaders/materialEvaluate.hlsl";
+    constexpr std::wstring_view kOverlayShader = L"MaterialsShaders/materialOverlayAccumulate.hlsl";
+    constexpr std::wstring_view kOverlayClearEntry = L"ClearOverlayCS";
+    constexpr std::wstring_view kComposeShader = L"MaterialsShaders/materialOverlayCompose.hlsl";
+    constexpr uint32_t kOverlayGroup = 8u; // materialOverlayAccumulate.hlsl, materialOverlayCompose.hlsl MATERIALS_OVERLAY_GROUP
 
     std::wstring EntryOf(Stage stage) {
         const std::string_view name = StageName(stage);
@@ -40,6 +46,8 @@ namespace {
         case Stage::PixelList: return { (frame.width + 7u) / 8u, (frame.height + 7u) / 8u, 1u };
         case Stage::BlockScan: return { BlockCount(frame.bins), 1u, 1u };
         case Stage::BlockOffsets: return { 1u, 1u, 1u };
+        case Stage::Overlay:
+        case Stage::Compose: return { (frame.width + kOverlayGroup - 1u) / kOverlayGroup, (frame.height + kOverlayGroup - 1u) / kOverlayGroup, 1u };
         case Stage::Evaluate: break;
         }
         return { 0u, 0u, 0u };
@@ -54,7 +62,9 @@ std::string_view StageName(Stage stage) {
     case Stage::BlockOffsets: return "BlockOffsetsCS";
     case Stage::PixelList: return "BuildPixelListCS";
     case Stage::Commands: return "BuildEvaluateIndirectArgsCS";
+    case Stage::Overlay: return "AccumulateOverlayCS";
     case Stage::Evaluate: return "EvaluateMaterialGroupCS";
+    case Stage::Compose: return "ComposeOverlayCS";
     }
     return {};
 }
@@ -76,6 +86,26 @@ org::modules::ComputePipelineDesc ProgramPipelineDesc(uint64_t key, std::vector<
     return desc;
 }
 
+org::modules::ComputePipelineDesc OverlayPipelineDesc(uint64_t key, std::vector<org::modules::PipelineShaderDefine> defines) {
+    auto desc = org::modules::ComputePipeline(std::wstring(kOverlayShader), EntryOf(Stage::Overlay),
+        "Materials.Overlay[" + std::to_string(key) + "]", std::move(defines));
+    desc.shader.target = L"cs_6_6";
+    return desc;
+}
+
+org::modules::ComputePipelineDesc OverlayClearPipelineDesc(std::string_view label) {
+    auto desc = org::modules::ComputePipeline(std::wstring(kOverlayShader), std::wstring(kOverlayClearEntry),
+        "Materials.ClearOverlayCS" + std::string(label), {});
+    desc.shader.target = L"cs_6_6";
+    return desc;
+}
+
+org::modules::ComputePipelineDesc ComposePipelineDesc(std::string_view label) {
+    auto desc = org::modules::ComputePipeline(std::wstring(kComposeShader), EntryOf(Stage::Compose), "Materials.ComposeOverlayCS" + std::string(label), {});
+    desc.shader.target = L"cs_6_6";
+    return desc;
+}
+
 ProgramCache::ProgramCache(org::modules::IModulePipelineService& pipelines,
     std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> programDefines)
     : m_pipelines(pipelines), m_programDefines(std::move(programDefines)) {
@@ -87,6 +117,13 @@ org::modules::ModulePipeline ProgramCache::Request(uint64_t key) {
     auto& program = m_programs[key];
     // A refused request (no pipeline library yet) is asked again on the next use.
     if (!program) program = m_pipelines.RequestPipeline(ProgramPipelineDesc(key, m_programDefines(key)));
+    return program;
+}
+
+org::modules::ModulePipeline ProgramCache::RequestOverlay(uint64_t key) {
+    std::scoped_lock lock(m_mutex);
+    auto& program = m_overlays[key];
+    if (!program) program = m_pipelines.RequestPipeline(OverlayPipelineDesc(key, m_programDefines(key)));
     return program;
 }
 
@@ -116,8 +153,8 @@ Pass::Pass(Options options, Stage stage) : m_options(std::move(options)), m_stag
     m_pipelines = &PipelineServiceOf(m_options);
     org::modules::RegisterModuleShaderRoot(*m_pipelines, kShaderPrefix, m_options.shaderDirectory, { std::string(kResourcePrefix) });
     if (!m_options.frame) throw std::invalid_argument("materials::evaluation::Pass: no frame function");
-    if (m_stage == Stage::Evaluate) {
-        if (!m_options.programDefines) throw std::invalid_argument("materials::evaluation::Pass: Evaluate needs program defines");
+    if (m_stage == Stage::Evaluate || m_stage == Stage::Overlay) {
+        if (!m_options.programDefines) throw std::invalid_argument("materials::evaluation::Pass: Evaluate and Overlay need program defines");
         m_programs = SharedProgramCache(m_options);
     }
 }
@@ -177,10 +214,33 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
             org::modules::ConstantsDispatchCommandSignature(kCommandConstants, kCommandStride, "MaterialEvaluation"));
         break;
     }
+    case Stage::Compose:
+        // The stored surface, read and written in place (a composed pixel's record from the pool's tail), the overlay, the plan
+        // table and the closure tables the fit reads.
+        for (const surface::Target& target : surface::Targets())
+            if ((target.uses & surface::kEvaluationWrite) != 0u) use(surface::ExportName({}, true, target), true);
+        for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
+        read({ programs::res::ComposePlans });
+        bindings.overlay = true;
+        bindings.overlayTarget = builder.ShaderResource(res::OverlayTarget);
+        break;
+    case Stage::Overlay:
+        bindings.overlay = true;
+        bindings.overlayTarget = builder.UnorderedAccess(res::OverlayTarget);
+        // The layers' programs read the closure tables (the fit's albedo tables) as Evaluate's do.
+        for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
+        break;
     }
     if (m_options.declare) bindings.host = m_options.declare(builder, m_stage);
     if (m_stage == Stage::Evaluate) {
         builder.PreferQueue(org::QueueKind::Compute).AutomaticQueueAssignment();
+    } else if (m_stage == Stage::Overlay) {
+        // The clear: the stage's own pipeline. The layers' are the programs' (ProgramCache::RequestOverlay).
+        builder.PreferQueue(org::QueueKind::Compute);
+        bindings.pipeline = m_pipelines->DeclarePipeline(OverlayClearPipelineDesc(m_options.label));
+    } else if (m_stage == Stage::Compose) {
+        builder.PreferQueue(org::QueueKind::Compute);
+        bindings.pipeline = m_pipelines->DeclarePipeline(ComposePipelineDesc(m_options.label));
     } else {
         builder.PreferQueue(org::QueueKind::Compute);
         bindings.pipeline = m_pipelines->DeclarePipeline(org::modules::ComputePipeline(std::wstring(kClassifyShader),
@@ -200,6 +260,13 @@ PassFrame Pass::MakeFrame(const org::IHostExecutionData* hostData) const {
         }
         if (made.steps.empty()) return {};
     }
+    if (m_stage == Stage::Overlay) {
+        // The layers whose programs are built; the clear runs whatever is built (the target must hold no stale overlay).
+        for (uint32_t layer = 0; layer < made.frame.layers.size(); ++layer) {
+            auto pipeline = m_programs->RequestOverlay(made.frame.layers[layer].key);
+            if (pipeline.Ready()) made.steps.emplace_back(std::move(pipeline), layer);
+        }
+    }
     return made;
 }
 
@@ -216,6 +283,12 @@ void Pass::Revision(std::vector<uint64_t>& out) const {
     out.push_back(frame.width);
     out.push_back(frame.height);
     for (const auto& [index, value] : frame.constants) out.push_back((uint64_t{ index } << 32) | value);
+    for (const OverlayLayer& layer : frame.layers) {
+        out.push_back(layer.key);
+        for (const float v : layer.worldToLayer) out.push_back(std::bit_cast<uint32_t>(v));
+        out.push_back((uint64_t{ layer.instanceRow } << 32) | layer.op);
+        out.push_back((uint64_t{ std::bit_cast<uint32_t>(layer.weight) } << 32) | std::bit_cast<uint32_t>(layer.thickness));
+    }
     for (const auto& [pipeline, bin] : m_taken.steps) {
         org::modules::AppendPipelineRevision(out, pipeline);
         out.push_back(bin);
@@ -250,12 +323,36 @@ Constants Pass::BuildConstants(const PassBindings& bindings, const Frame& frame,
         if (index >= constants.size()) throw std::out_of_range("materials::evaluation: a frame constant past the root constants");
         constants[index] = value;
     }
+    // The overlay target (OP7.5): the Overlay and Compose stages'.
+    if (bindings.overlay) constants[MATERIALS_OVERLAY_TARGET] = resolve(bindings.overlayTarget);
     return constants;
 }
 
 void Pass::Record(const PassBindings& bindings, const PassFrame& passFrame, org::PassRecordContext& context) {
     const Frame& frame = passFrame.frame;
     const auto constants = BuildConstants(bindings, frame, [&](const org::DeclaredViewToken& token) { return context.Index(token); });
+    if (bindings.stage == Stage::Overlay) {
+        // The clear (one thread per pixel's block), then each layer over the whole extent in order, a UAV barrier between them:
+        // a layer accumulates over the ones before it.
+        auto layerConstants = constants;
+        const auto groups = GroupsOf(Stage::Overlay, frame);
+        org::modules::record::DispatchCompute(context, bindings.pipeline, constants, groups[0], groups[1], groups[2]);
+        org::PassRecordContext::BindOptions options{};
+        options.absentPrefixes = bindings.host.absentPrefixes;
+        for (const auto& [pipeline, index] : passFrame.steps) {
+            const OverlayLayer& layer = frame.layers[index];
+            for (uint32_t k = 0; k < 12u; ++k) layerConstants[MATERIALS_OVERLAY_LAYER_M00 + k] = std::bit_cast<uint32_t>(layer.worldToLayer[k]);
+            layerConstants[MATERIALS_OVERLAY_LAYER_ROW] = layer.instanceRow;
+            layerConstants[MATERIALS_OVERLAY_LAYER_OP] = layer.op;
+            layerConstants[MATERIALS_OVERLAY_LAYER_WEIGHT] = std::bit_cast<uint32_t>(layer.weight);
+            layerConstants[MATERIALS_OVERLAY_LAYER_THICKNESS] = std::bit_cast<uint32_t>(layer.thickness);
+            context.UavBarrier();
+            context.BindComputePipeline(pipeline.Bound(), options);
+            org::modules::record::PushMiscConstants(context, layerConstants);
+            context.Commands().Dispatch(groups[0], groups[1], groups[2]);
+        }
+        return;
+    }
     if (bindings.stage != Stage::Evaluate) {
         const auto groups = GroupsOf(bindings.stage, frame);
         org::modules::record::DispatchCompute(context, bindings.pipeline, constants, groups[0], groups[1], groups[2]);

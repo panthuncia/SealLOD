@@ -86,6 +86,7 @@ struct SceneOverlapStatus {
     uint64_t lastCompletedSnapshotSequence = 0;
     uint64_t lastCommittedSourceFrame = 0;
     double lastTaskDurationMs = 0.0;
+    double lastTaskQueuedMs = 0.0; // from its submission to its start
 };
 
 } // namespace br::render

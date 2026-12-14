@@ -27,6 +27,9 @@ namespace br::render {
 	// (TERRAIN_RVT_TELEMETRY).
 	inline constexpr MaterialBinKey kMaterialProgramHostDebugViews = 1ull << 59;
 	inline constexpr MaterialBinKey kMaterialProgramHostRvtTelemetry = 1ull << 58;
+	// A program's screen overlay layer pipeline (OP7.5; materials::evaluation Stage::Overlay, MATERIALS_HOST_OVERLAY_LAYER): the
+	// program accumulated into the per-pixel overlay over a layer's box (a decal). It is not a bin.
+	inline constexpr MaterialBinKey kMaterialProgramOverlayLayer = 1ull << 57;
 
 	inline constexpr bool IsMaterialProgramBinKey(MaterialBinKey key) { return (key & kMaterialProgramBinFlag) != 0u; }
 

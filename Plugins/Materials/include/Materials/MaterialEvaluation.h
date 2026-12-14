@@ -27,6 +27,7 @@
 
 #include <Materials/Materials.h>
 #include <Materials/RootConstants/materialClassifyRootConstants.h>
+#include <Materials/RootConstants/materialOverlayRootConstants.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/ModuleRootAbi.h>
 
@@ -57,7 +58,9 @@ enum class Stage : uint32_t {
     BlockOffsets, // scan level two: the bins' offsets and the total
     PixelList,    // lists each pixel under its bin
     Commands,     // one evaluation command per bin
+    Overlay,      // the screen overlay: clears it, then accumulates each layer's program evaluations (OP7.5; built only with layers)
     Evaluate,     // evaluates each active bin's pixels into the surface
+    Compose,      // composes the screen overlay over the stored surface (OP7.5; built only with layers)
 };
 std::string_view StageName(Stage stage); // the entry point's
 
@@ -89,11 +92,31 @@ struct Program {
     bool operator==(const Program&) const = default;
 };
 
+// A screen overlay layer (OP7.5; Stage::Overlay, overlayLayers.hlsli): a program instance accumulated over a box into the per-pixel
+// overlay, which Stage::Compose composes over the stored surface of every pixel it covers. Decals are one use: a box projected
+// onto the scene, a program, an operator.
+//
+// The compose (materialOverlayCompose.hlsl; Materials_Blend_Approach_Study.md R0): after evaluation, each pixel the overlay covers
+// decodes its stored surface, composes the overlay's slab over it (MixOver or LayerOver at the overlay's coverage, the endpoints
+// exact), refits it with the plan for its stored shape from the plan table (Materials/ComposePlans.h; a shape with none composes
+// only within the high budget, else is left as it is), and stores it again with a record from the pool's tail. Ray consumers
+// never see the overlay. A later source (a Field one) joins the same pass with its own plans.
+struct OverlayLayer {
+    uint64_t key = 0;                    // the layer's program (the host's variant key; Options::programDefines)
+    std::array<float, 12> worldToLayer{}; // rows 0-2 of a 3x4: the layer is the unit box at the origin, projected along z
+    uint32_t instanceRow = 0;            // the program instance's row (Materials::Programs::Rows)
+    uint32_t op = 0;                     // 0 MixOver, 1 LayerOver (the pixels' operator: the last layer's)
+    float weight = 1.0f;                 // scales the program's coverage
+    float thickness = 0.0f;              // LayerOver: the top's thickness
+    bool operator==(const OverlayLayer&) const = default;
+};
+
 // A stage's work for one frame, from the host's frame.
 struct Frame {
     uint32_t bins = 0;                 // the bins in use: Reset, BlockScan, BlockOffsets, Commands
     uint32_t width = 0, height = 0;    // the visibility buffer: Histogram, PixelList
     std::vector<Program> programs;     // Evaluate, in the host's order
+    std::vector<OverlayLayer> layers;  // Overlay, in the order they accumulate (width and height: the render extent; Compose's too)
     // The host's per-frame root constants (index, value): its frame values the pixel resolve reads.
     std::vector<std::pair<uint32_t, uint32_t>> constants;
     bool operator==(const Frame&) const = default;
@@ -138,6 +161,12 @@ std::vector<org::modules::PipelineShaderDefine> ProgramBinDefines(std::string_vi
 
 // The pipeline of an evaluation program: materialEvaluate.hlsl with the host's defines for `key`. Hosts precompile it from this.
 org::modules::ComputePipelineDesc ProgramPipelineDesc(uint64_t key, std::vector<org::modules::PipelineShaderDefine> defines);
+// The pipeline of an overlay layer's program (Stage::Overlay): materialOverlayAccumulate.hlsl with the host's defines for `key`.
+org::modules::ComputePipelineDesc OverlayPipelineDesc(uint64_t key, std::vector<org::modules::PipelineShaderDefine> defines);
+// The screen overlay's own pipelines, which no program changes: the Overlay stage's clear and the Compose stage. Hosts precompile
+// them from these (`label`: Options::label).
+org::modules::ComputePipelineDesc OverlayClearPipelineDesc(std::string_view label = {});
+org::modules::ComputePipelineDesc ComposePipelineDesc(std::string_view label = {});
 
 // The evaluation programs of a host: requested on first use (built asynchronously; RequestProgram's handle is not Ready until
 // built), kept while the cache lives. Thread-safe. One per host; the Evaluate pass and the host's variant warm-up share it.
@@ -146,12 +175,15 @@ public:
     ProgramCache(org::modules::IModulePipelineService& pipelines,
         std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> programDefines);
     org::modules::ModulePipeline Request(uint64_t key);
+    // An overlay layer's (OverlayPipelineDesc), by the same defines.
+    org::modules::ModulePipeline RequestOverlay(uint64_t key);
 
 private:
     org::modules::IModulePipelineService& m_pipelines;
     std::function<std::vector<org::modules::PipelineShaderDefine>(uint64_t key)> m_programDefines;
     std::mutex m_mutex;
     std::unordered_map<uint64_t, org::modules::ModulePipeline> m_programs;
+    std::unordered_map<uint64_t, org::modules::ModulePipeline> m_overlays;
 };
 
 // The program cache Options' host and programDefines make, shared by every pass made with that host. Created on first use.
@@ -159,22 +191,25 @@ std::shared_ptr<ProgramCache> SharedProgramCache(const Options& options);
 
 struct PassBindings {
     Stage stage = Stage::Reset;
-    org::modules::ModulePipeline pipeline; // all stages but Evaluate
+    org::modules::ModulePipeline pipeline; // all stages but Evaluate (Overlay: its clear)
     org::modules::ModuleCommandSignature signature; // Evaluate
     org::ResourceBindingToken commands{}; // Evaluate: the commands as indirect arguments
     org::ResourceBindingToken counts{};   // Evaluate: the per-bin pixel counts, each step's command count (0 skips an empty bin)
     HostBindings host;
     bool appendRecords = false; // Reset: Options::appendRecords
+    // Overlay and Compose: the overlay target (Overlay's UAV, Compose's SRV).
+    bool overlay = false;
+    org::DeclaredViewToken overlayTarget{};
 };
 
 // What a stage records: the frame, and for Evaluate its programs' pipelines (those built).
 struct PassFrame {
     Frame frame;
-    std::vector<std::pair<org::modules::ModulePipeline, uint32_t>> steps; // Evaluate: (program, bin)
+    std::vector<std::pair<org::modules::ModulePipeline, uint32_t>> steps; // Evaluate: (program, bin); Overlay: (program, layer)
     bool operator==(const PassFrame& other) const;
 };
 
-// One stage. The host builds the seven in Stage order (RenderGraph::BuildPass<Pass>(name, options, stage)) where its frame
+// One stage. The host builds the seven (nine with the screen overlay: Overlay and Compose) in Stage order (RenderGraph::BuildPass<Pass>(name, options, stage)) where its frame
 // has the visibility buffer and before its readers of the surface. Every stage prefers the compute queue.
 class Pass final : public org::TypedRenderGraphPass<Pass, PassFrame, PassBindings> {
 public:

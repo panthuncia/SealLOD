@@ -62,12 +62,13 @@ namespace programs::res {
     inline constexpr std::string_view Dynamic = "Materials::Programs::Dynamic";               // dynamic and per-instance records
     inline constexpr std::string_view InstanceRecords = "Materials::Programs::InstanceRecords"; // the (object, program) table
     inline constexpr std::string_view Footprints = "Materials::Programs::Footprints";         // footprint feedback words
+    inline constexpr std::string_view ComposePlans = "Materials::Programs::ComposePlans";     // the compose pass's plan table (ComposePlans.h)
 } // namespace programs::res
 
-// The program storage and feedback buffers. The first seven are one group (PostProgramStorage); the last three are posted on
+// The program storage and feedback buffers. The first eight are one group (PostProgramStorage); the last three are posted on
 // their own.
 enum class ProgramBuffer : uint32_t {
-    Rows, Constants, Spans, DynamicOffsets, Dynamic, InstanceRecords, BinRecordWords, // the group
+    Rows, Constants, Spans, DynamicOffsets, Dynamic, InstanceRecords, ComposePlans, BinRecordWords, // the group
     Footprints, RecordPool, RecordCursor,                                             // GPU-modified, GPU-written, GPU-modified
     Count
 };

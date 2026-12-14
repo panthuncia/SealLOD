@@ -422,7 +422,13 @@ void Renderer::CommitCompletedSceneSnapshot() {
 
 void Renderer::ScheduleSceneUpdateTask(float elapsedSeconds) {
     ZoneScopedN("Renderer::ScheduleSceneUpdateTask");
-    if (!m_sceneRenderOverlapEnabled || !currentScene || m_sceneTaskInFlight.exchange(true)) {
+    if (!m_sceneRenderOverlapEnabled || !currentScene) {
+        m_sceneTaskBacklogged.store(false);
+        return;
+    }
+    const bool backlogged = m_sceneTaskInFlight.exchange(true);
+    m_sceneTaskBacklogged.store(backlogged);
+    if (backlogged) {
         return;
     }
 
@@ -434,11 +440,12 @@ void Renderer::ScheduleSceneUpdateTask(float elapsedSeconds) {
     const uint64_t overlapEpoch = m_sceneOverlapEpoch.load(std::memory_order_relaxed);
     const uint64_t snapshotSequence = m_nextSceneSnapshotSequence++;
     const uint64_t sourceFrameNumber = m_totalFramesRendered + 1;
+    const auto submitted = std::chrono::steady_clock::now();
 
     verticalAngle = 0.0f;
     horizontalAngle = 0.0f;
 
-    TaskSchedulerManager::GetInstance().Submit(TaskLane::Streaming, TaskDomain::General, "SceneUpdateOverlap", [this, scene, applyCameraInput, elapsedSeconds, movementSnapshot, verticalAngleSnapshot, horizontalAngleSnapshot, overlapEpoch, snapshotSequence, sourceFrameNumber]() mutable {
+    TaskSchedulerManager::GetInstance().Submit(TaskLane::Streaming, TaskDomain::General, "SceneUpdateOverlap", [this, scene, applyCameraInput, elapsedSeconds, movementSnapshot, verticalAngleSnapshot, horizontalAngleSnapshot, overlapEpoch, snapshotSequence, sourceFrameNumber, submitted]() mutable {
         ZoneScopedN("Renderer::SceneUpdateOverlap");
         const auto taskStart = std::chrono::steady_clock::now();
 
@@ -485,6 +492,7 @@ void Renderer::ScheduleSceneUpdateTask(float elapsedSeconds) {
             m_completedSceneSnapshot = std::move(snapshot);
             m_lastCompletedSceneSnapshotSequence = snapshotSequence;
             m_lastSceneTaskDurationMs = durationMs;
+            m_lastSceneTaskQueuedMs = std::chrono::duration<double, std::milli>(taskStart - submitted).count();
         }
 
         m_sceneTaskCompleted.store(true);
@@ -520,6 +528,7 @@ br::render::SceneOverlapStatus Renderer::GetSceneOverlapStatus() const {
     status.lastCompletedSnapshotSequence = m_lastCompletedSceneSnapshotSequence;
     status.lastCommittedSourceFrame = m_lastCommittedSceneSourceFrame;
     status.lastTaskDurationMs = m_lastSceneTaskDurationMs;
+    status.lastTaskQueuedMs = m_lastSceneTaskQueuedMs;
     if (m_completedSceneSnapshot) {
         status.pendingSnapshotSequence = m_completedSceneSnapshot->snapshotSequence;
     }

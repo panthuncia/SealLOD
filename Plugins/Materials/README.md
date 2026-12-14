@@ -59,6 +59,17 @@ program's compose variant (the program with its overlay plans, its own hash), th
 and moves the opted-in rows onto it with `ProgramRuntime::CopyInstance` (`MaterialInstancePool::Copy`); every other row keeps
 the plain program. A source's closures count their own normal basis in the plans (`ComposeOverlay`).
 
+The screen overlay (decals; plan §7, OP7.5) composes outside the program kernels. The host publishes layers (a program, a
+projected box, an operator and weight); the `Overlay` stage (`materialOverlayAccumulate.hlsl`) clears the overlay target and
+runs each layer's program over its box, accumulating one slab, coverage, operator and thickness per pixel
+(`shaders/include/overlayLayers.hlsli` has the target's layout). The `Compose` stage (`materialOverlayCompose.hlsl`), after
+evaluation, decodes each covered pixel's stored surface, composes the overlay by MixOver or LayerOver, refits with a plan read
+as data and re-encodes, its record from the pool's tail. The plans (`include/Materials/ComposePlans.h`) are built per program
+from its high-preset stored shape (`ProgramComposePlans`, two operators) and published as `Materials::Programs::ComposePlans`,
+found by the stored shape's key; a shape with no plan composes only when the composed form is within the high budget. A host
+builds the two stages and the target (`evaluation::res::OverlayTarget`) only while it has a layer, and precompiles their
+pipelines from `OverlayClearPipelineDesc` and `ComposePipelineDesc`. OP7.6 moves `Field` sources onto the same pass.
+
 Custom surface nodes (OP7.2; `SlabCore/MaterialGraph.h` `CustomNodeDef::surface`, MaterialX `brshape`) are custom nodes whose
 output is a surface with a declared shape (one Slab closure, with or without a glint): their HLSL function writes a
 `MaterialsClosure` (`bool F(s, inputs…, out MaterialsClosure c)`), which the program binds into its normal form as a leaf, like a

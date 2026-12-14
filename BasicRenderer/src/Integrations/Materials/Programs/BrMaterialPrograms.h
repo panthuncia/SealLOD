@@ -170,7 +170,9 @@
 #include <BasicRenderer/Assets/MaterialProgramBinding.h>
 #include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
 #include <ORGModuleServices/Modules/PublicationService.h>
+#include <BasicRenderer/Assets/MaterialOverlay.h>
 #include <Materials/MaterialBindingSpans.h>
+#include <Materials/MaterialEvaluation.h>
 #include <Materials/MaterialInstanceData.h>
 #include <Materials/MaterialsModule.h>
 #include <Materials/OverlaySources.h>
@@ -295,6 +297,11 @@ namespace br::render {
 		std::vector<BrMaterialPathTraceProgram> programs;
 	};
 	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet();
+	// The screen overlay's layers (OP7.5; BrMaterialProgramTable::SetOverlayLayer), as the evaluation's Overlay stage takes them
+	// (materials::evaluation::OverlayLayer: key = the program's key | kMaterialProgramOverlayLayer). Empty: the graph builds no
+	// Overlay stage and no target (BrMaterialOverlayLayersPresent). Thread-safe; updated each commit.
+	std::shared_ptr<const std::vector<::materials::evaluation::OverlayLayer>> BrMaterialOverlayLayers();
+	bool BrMaterialOverlayLayersPresent();
 	// The binding table's rows the classification may read in a frame that binds `state`'s publications: the bound binding
 	// table's entries (0 before the first publication, or without a program table).
 	uint32_t BrMaterialProgramBindingRows(const PublishedRendererState* state);
@@ -389,6 +396,12 @@ namespace br::render {
 		// rows keep their programs. False (and nothing set) when the source is not registered (MaterialOverlaySources). Uploaded
 		// with the next commit.
 		bool SetInstanceOverlay(uint64_t objectId, const ::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows);
+		// Acceptance domain. Sets (binding) or removes (null) the screen overlay layer `id` (OP7.5; BrMaterialOverlayLayers): an
+		// instance of the binding's program accumulated over `layer`'s box into the per-pixel overlay. The program is registered as
+		// any bound program is (its file, bin and variants); the layer holds an instance of it, with the fixture textures (as Bind's).
+		// Published from the commit after the next kInstanceGraceCommits, so frames bind the storage holding its instance. An error,
+		// or empty.
+		std::string SetOverlayLayer(uint64_t id, const MaterialProgramBinding* binding, const MaterialOverlayLayer& layer);
 
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
@@ -457,14 +470,15 @@ namespace br::render {
 		void WantVoxelVariant(uint32_t programIndex);
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
 		// With `compose`, the entry is a compose variant (OP7.4): its bins compose the instance's overlay over those sources.
-		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error, const ::materials::OverlaySourceSet* compose = nullptr,
-			uint32_t composeRevision = 0);
-		// Compose variants (OP7.4). Whether an object drawing the row opted into an overlay source; a program's compose variant for
-		// the current sources (made at the first call; the program itself when it has none: no sources, blended, the proxy); the
-		// program a row binds to; a row moved to the program its opt-ins ask for (a copy of its newest instance, pending until
-		// the program is live); a retired base registered again.
+		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error, const ::materials::OverlaySourceSet* compose = nullptr);
+		// Compose variants (OP7.4). Whether an object drawing the row opted into an overlay source; the sources the row's objects
+		// opt into (their names, sorted, '\n'-separated: the compose key, OP7.5, W45); a program's compose variant for a key
+		// (made at the first call; the program itself when it has none: no such sources, blended, the proxy); the program a row
+		// binds to; a row moved to the program its opt-ins ask for (a copy of its newest instance, pending until the program is
+		// live); a retired base registered again.
 		bool Composing(uint32_t materialRow) const;
-		uint32_t EnsureComposeVariant(uint32_t base);
+		std::string RowComposeKey(uint32_t materialRow) const;
+		uint32_t EnsureComposeVariant(uint32_t base, const std::string& key);
 		uint32_t ComposeTarget(uint32_t materialRow, uint32_t program);
 		void RetargetRow(uint32_t materialRow);
 		uint32_t EnsureLiveBase(uint32_t base);
@@ -495,8 +509,20 @@ namespace br::render {
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
 		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
 		std::unordered_map<uint32_t, uint32_t> m_rowProxies;     // material row -> its proxy instance row, while it is bound
-		std::unordered_map<uint64_t, std::vector<uint32_t>> m_objectOverlayRows; // opted-in object -> the material rows it draws (OP7.4)
-		std::unordered_map<uint32_t, uint32_t> m_composeRows;    // material row -> opted-in objects drawing it
+		struct ObjectOverlay {
+			std::string source;         // the source it opts into
+			std::vector<uint32_t> rows; // the material rows it draws (OP7.4)
+		};
+		std::unordered_map<uint64_t, ObjectOverlay> m_objectOverlayRows; // opted-in object -> its source and rows
+		std::unordered_map<uint32_t, std::map<std::string, uint32_t>> m_composeRows; // material row -> per source, opted-in objects drawing it
+		struct OverlayLayerEntry {
+			uint32_t program = 0;
+			uint32_t instanceRow = 0;
+			MaterialOverlayLayer layer;
+			uint32_t commits = 0; // commits since it was set
+		};
+		std::map<uint64_t, OverlayLayerEntry> m_overlayLayers; // by id, in id order
+		void PublishOverlayLayers();
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row

@@ -60,6 +60,7 @@ constexpr ProgramSpec kProgramGroup[] = {
     { ProgramBuffer::DynamicOffsets, sizeof(uint32_t), 64u },
     { ProgramBuffer::Dynamic, 16u, 16u },
     { ProgramBuffer::InstanceRecords, 16u, 16u },
+    { ProgramBuffer::ComposePlans, sizeof(uint32_t), 64u },
     { ProgramBuffer::BinRecordWords, sizeof(uint32_t), 256u },
 };
 
@@ -85,6 +86,7 @@ std::string ProgramBufferExportName(ProgramBuffer buffer)
     case ProgramBuffer::DynamicOffsets: return std::string(programs::res::DynamicOffsets);
     case ProgramBuffer::Dynamic: return std::string(programs::res::Dynamic);
     case ProgramBuffer::InstanceRecords: return std::string(programs::res::InstanceRecords);
+    case ProgramBuffer::ComposePlans: return std::string(programs::res::ComposePlans);
     case ProgramBuffer::BinRecordWords: return std::string(evaluation::res::BinRecordWords);
     case ProgramBuffer::Footprints: return std::string(programs::res::Footprints);
     case ProgramBuffer::RecordPool: return surface::ExportName(surface::plane::RecordPool);
@@ -256,6 +258,7 @@ void Module::PostProgramStorage(const ProgramStorage& storage, std::span<const u
     add(ProgramBuffer::DynamicOffsets, ImageIntent(std::span<const uint32_t>(storage.dynamicOffsets)));
     add(ProgramBuffer::Dynamic, ImageIntent(std::span<const ProgramStorage::Row16>(storage.dynamic), true));
     add(ProgramBuffer::InstanceRecords, ImageIntent(std::span<const ProgramStorage::Row16>(storage.instanceRecords), true));
+    add(ProgramBuffer::ComposePlans, ImageIntent(std::span<const uint32_t>(storage.composePlans), true));
     add(ProgramBuffer::BinRecordWords, ImageIntent(binRecordWords));
     m_publication->PostGroup(m_programGroup, std::move(hostIntents));
 }

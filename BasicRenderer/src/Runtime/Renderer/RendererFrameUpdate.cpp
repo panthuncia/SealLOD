@@ -297,6 +297,16 @@ void Renderer::Update(float elapsedSeconds) {
             if (!first) RequestGraphRebuild(std::format("material coverage dispatch {:016x}", id));
         }
     }
+    // O(1): the screen overlay's layers (OP7.5; decals) appeared or all went: the graph builds the Overlay stage and its target
+    // only while there are layers (RenderGraphBuildHelper.h BuildMaterialEvaluationPipeline).
+    {
+        static bool overlayLayers = false;
+        const bool present = br::render::BrMaterialOverlayLayersPresent();
+        if (present != overlayLayers) {
+            overlayLayers = present;
+            RequestGraphRebuild(present ? "screen overlay layers added" : "screen overlay layers removed");
+        }
+    }
     // A capture after a pass the graph has no copy for yet adds one: a structural change.
     if (m_readbackCaptures && m_readbackCaptures->ConsumeRebuildRequest()) RequestGraphRebuild("readback capture site added");
     // The consolidation point: a finished graph build is attached here, and the graph changes requested since the last build

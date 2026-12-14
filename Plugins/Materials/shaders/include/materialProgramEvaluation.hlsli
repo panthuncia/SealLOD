@@ -54,33 +54,6 @@ struct MaterialsProgramPixel
 
 #include "MaterialsHost/materials_program_pixel.hlsli"
 
-// The tree's simple projection: its guide closure alone, as a Slab at full weight (what the guide targets hold anyway). For a
-// pixel whose record does not fit. The closure is chosen with selects over constant indices, so the tree stays in registers.
-MaterialsTree MaterialProgramSimpleProjection(MaterialsTree t)
-{
-    const int guide = max(MaterialsTreeGuideClosure(t), 0);
-    MaterialsClosure c = t.closures[0];
-    [unroll]
-    for (uint i = 1; i < MATERIALS_TREE_CLOSURES; ++i)
-    {
-        if ((int)i == guide)
-        {
-            c = t.closures[i];
-        }
-    }
-    c.kind = 0u;
-    c.flags &= ~(MATERIALS_CLOSURE_GLINT | MATERIALS_CLOSURE_MEDIUM);
-    c.f90 = MaterialsF90FromF0(c.f0);
-    MaterialsTree p = MaterialsTreeEmpty();
-    p.count = t.count > 0u ? 1u : 0u;
-    p.closures[0] = c;
-    p.weight[0] = 1.0f;
-    p.coverage = t.coverage;
-    p.occlusion = t.occlusion;
-    p.emission = t.emission;
-    return p;
-}
-
 // One listed pixel: `indexInBin` of the bin's `binPixels`.
 void MaterialEvaluateProgramPixel(uint2 pixel, uint64_t visibility, uint bin, uint indexInBin, uint binPixels)
 {
@@ -108,7 +81,7 @@ void MaterialEvaluateProgramPixel(uint2 pixel, uint64_t visibility, uint bin, ui
     const bool fits = recordWords > 0u && base + binWords <= poolWords;
     if (!fits)
     {
-        tree = MaterialProgramSimpleProjection(tree);
+        tree = MaterialsTreeSimpleProjection(tree);
     }
     const uint offset = MaterialsRecordOffset(base, indexInBin, recordWords);
     const MaterialsEncodedSurface encoded = MaterialsEncodeTree(tree, offset);
