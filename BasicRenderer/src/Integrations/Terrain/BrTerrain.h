@@ -26,6 +26,13 @@ namespace br::render {
 	float BrTerrainReyesNormalBlend();
 	uint32_t BrTerrainReyesNormalMipBias();
 
+	// The terrain overlay source (OP7.4; MaterialsHost/terrain_overlay_source.hlsli): "terrain", a Field source composing the
+	// terrain's surface over the programs of the objects that opt in (Renderer::SetInstanceMaterialOverlay) with the MixOver
+	// operator. Registered once per process at renderer start; BR_TERRAIN_OVERLAY_SOURCE=0 leaves it out (the gate's cost case
+	// with no source). Registering it costs nothing until an object opts in (compose variants, BrMaterialPrograms.h).
+	inline constexpr const char* kTerrainOverlaySourceName = "terrain";
+	void RegisterBrTerrainOverlaySource();
+
 	// The module's frame (terrain::Frame) from an UpdateContext and the terrain settings: the primary camera, the switches, the
 	// RVT's per-frame settings and the published terrain's generation. Made once per frame by MakeBrModuleFrames.
 	std::shared_ptr<const terrain::Frame> MakeBrTerrainFrame(const UpdateContext& update);

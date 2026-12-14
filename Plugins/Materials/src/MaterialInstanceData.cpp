@@ -57,6 +57,38 @@ namespace materials {
 		return static_cast<uint32_t>(m_rows.size() - 1);
 	}
 
+	uint32_t MaterialInstancePool::Copy(uint32_t rowIndex, uint32_t programSlot) {
+		if (rowIndex >= m_rows.size() || m_free[rowIndex] != 0) {
+			throw std::invalid_argument("MaterialInstancePool::Copy: row " + std::to_string(rowIndex) + " is not in use");
+		}
+		const uint32_t blockSize = m_blockSizes[rowIndex];
+		const uint32_t roleCount = m_roleCounts[rowIndex];
+		uint32_t target = 0;
+		if (const auto freed = m_freeByLayout.find((uint64_t(blockSize) << 32u) | roleCount); freed != m_freeByLayout.end() && !freed->second.empty()) {
+			target = freed->second.back();
+			freed->second.pop_back();
+			m_free[target] = 0;
+		} else {
+			MaterialInstanceRow row;
+			row.constantOffset = static_cast<uint32_t>(m_constants.size());
+			m_constants.resize(m_constants.size() + ((size_t{blockSize} + 15) & ~size_t(15)), 0);
+			row.spanOffset = static_cast<uint32_t>(m_spans.size());
+			m_spans.resize(m_spans.size() + roleCount);
+			m_blockSizes.push_back(blockSize);
+			m_roleCounts.push_back(roleCount);
+			m_rows.push_back(row);
+			m_free.push_back(0);
+			target = static_cast<uint32_t>(m_rows.size() - 1);
+		}
+		const MaterialInstanceRow source = m_rows[rowIndex];
+		MaterialInstanceRow &row = m_rows[target];
+		std::copy_n(m_constants.begin() + source.constantOffset, blockSize, m_constants.begin() + row.constantOffset);
+		std::copy_n(m_spans.begin() + source.spanOffset, roleCount, m_spans.begin() + row.spanOffset);
+		row.program = programSlot;
+		row.flags = source.flags;
+		return target;
+	}
+
 	void MaterialInstancePool::Remove(uint32_t rowIndex) {
 		if (rowIndex >= m_rows.size() || m_free[rowIndex] != 0) {
 			throw std::invalid_argument("MaterialInstancePool::Remove: row " + std::to_string(rowIndex) + " is not in use");

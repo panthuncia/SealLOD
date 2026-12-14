@@ -2274,15 +2274,9 @@ namespace slab::mg {
 			return r;
 		}
 
-		uint64_t FinalHash(uint64_t structure, const Program &p, const CompileOptions &options) {
-			Hasher h(structure);
-			// The fit's presets and the overlay shapes: the plans they give are code the kernel runs (plan §5.1's Fit step).
-			h.U(0xF17).U(options.budgets.size());
-			for (const BudgetPreset &b : options.budgets) {
-				h.Str(b.name).U(b.budget.closures).U(b.budget.covers).U(b.budget.recordBytes);
-			}
-			h.U(options.overlays.size());
-			for (const OverlayShape &o : options.overlays) {
+		void HashOverlayShapes(Hasher &h, const std::vector<OverlayShape> &overlays) {
+			h.U(overlays.size());
+			for (const OverlayShape &o : overlays) {
 				h.Str(o.name).U(static_cast<uint64_t>(o.op)).U(o.shape.closures.size()).U(o.shape.splits.size());
 				for (const NormalFormSplit &sp : o.shape.splits) {
 					h.U(static_cast<uint64_t>(sp.kind));
@@ -2294,6 +2288,16 @@ namespace slab::mg {
 					}
 				}
 			}
+		}
+
+		uint64_t FinalHash(uint64_t structure, const Program &p, const CompileOptions &options) {
+			Hasher h(structure);
+			// The fit's presets and the overlay shapes: the plans they give are code the kernel runs (plan §5.1's Fit step).
+			h.U(0xF17).U(options.budgets.size());
+			for (const BudgetPreset &b : options.budgets) {
+				h.Str(b.name).U(b.budget.closures).U(b.budget.covers).U(b.budget.recordBytes);
+			}
+			HashOverlayShapes(h, options.overlays);
 			for (const ConstantLayout &l : p.layouts) {
 				h.U(0xB0).U(l.size).U(l.slots.size());
 				for (const ConstantSlot &s : l.slots) {
@@ -2515,6 +2519,33 @@ namespace slab::mg {
 			return std::nullopt;
 		}
 		return std::move(r.instance);
+	}
+
+	std::shared_ptr<const Program> ComposeProgram(const Program &program, const std::vector<OverlayShape> &overlays, const std::vector<BudgetPreset> &budgets) {
+		if (!program.fitted || overlays.empty()) {
+			return nullptr;
+		}
+		auto variant = std::make_shared<Program>(program);
+		variant->overlayFits.clear();
+		for (const OverlayShape &overlay : overlays) {
+			for (const BudgetPreset &preset : budgets) {
+				ProgramOverlayFit o;
+				o.source = overlay.name;
+				o.preset = preset.name;
+				o.op = overlay.op;
+				o.plan = PlanOverlayFit(variant->fitShape, overlay.shape, overlay.op, preset.budget);
+				variant->overlayFits.push_back(std::move(o));
+			}
+		}
+		variant->family = {};
+		Hasher h(program.hash.value);
+		h.U(0xC0B05E).U(budgets.size());
+		for (const BudgetPreset &b : budgets) {
+			h.Str(b.name).U(b.budget.closures).U(b.budget.covers).U(b.budget.recordBytes);
+		}
+		HashOverlayShapes(h, overlays);
+		variant->hash.value = h.Get();
+		return variant;
 	}
 
 	// --- The compile-evaluate check -------------------------------------------------------------------------------------------

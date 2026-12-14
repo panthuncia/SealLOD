@@ -692,6 +692,8 @@ bool MaterialsHostOverlayQuery(MaterialsHostSample s, out MaterialsOverlayQuery 
         return false;
     }
     q.positionWS = s.geo.positionWS;
+    q.dpdxWS = s.geo.dpdxWS;
+    q.dpdyWS = s.geo.dpdyWS;
     q.normalWS = s.geo.normalWS;
     q.pixel = s.geo.pixel;
     q.linearDepth = s.geo.linearDepth;

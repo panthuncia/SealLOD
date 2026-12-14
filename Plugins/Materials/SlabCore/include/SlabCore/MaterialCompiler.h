@@ -98,6 +98,14 @@ namespace slab::mg {
 	void FitProgram(Program &program, const Instance &instance, const ProviderRegistry &registry, const CompileOptions &options,
 					std::vector<Diagnostic> &diagnostics);
 
+	// A fitted program's compose variant (OP7.4): the same program with an overlay plan per source and preset (stage 7's, as
+	// FitProgram makes them with `overlays` in the options) and an identity of its own, the program's mixed with the shapes. A host
+	// compiles it for the rows whose objects opt into a source, so the program's own identity does not depend on the sources a
+	// process registers. Its family is dropped: a compose variant does not coalesce. Null when the program is not fitted or no
+	// source is given.
+	std::shared_ptr<const Program> ComposeProgram(const Program &program, const std::vector<OverlayShape> &overlays,
+												  const std::vector<BudgetPreset> &budgets = DefaultBudgetPresets());
+
 	// The fits' errors at an instance and a sample (per preset, then "surfacelite"). Empty when the program has no fit shape.
 	std::vector<FitError> MeasureFitErrors(const Program &program, const Instance &instance, const ProviderRegistry &registry, const SlabTables &tables,
 										   const std::optional<ReferenceInputs> &inputs = std::nullopt);

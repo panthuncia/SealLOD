@@ -384,9 +384,11 @@ namespace br::render {
 		// others ignore it. Values are encoded as SetDynamicValue's. Uploaded with the next commit.
 		void SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value);
 		// Acceptance domain. Sets (binding) or clears (null) one object's overlay opt-in (Materials/OverlaySources.h; OP7.1): its
-		// pixels compose the binding's source with its weight policy, whichever program draws them. False (and nothing set) when
-		// the source is not registered (MaterialOverlaySources). Uploaded with the next commit.
-		bool SetInstanceOverlay(uint64_t objectId, const ::materials::OverlayBinding* binding);
+		// pixels compose the binding's source with its weight policy, whichever program draws them. `materialRows`: the material
+		// rows the object draws, which bind to their programs' compose variants while an object drawing them opts in (OP7.4); other
+		// rows keep their programs. False (and nothing set) when the source is not registered (MaterialOverlaySources). Uploaded
+		// with the next commit.
+		bool SetInstanceOverlay(uint64_t objectId, const ::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows);
 
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
@@ -398,6 +400,9 @@ namespace br::render {
 		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts, the materials module's), read back
 		// for coalescing through the family's resolver (the newest published version).
 		void SetPixelCountResolver(std::shared_ptr<org::IResourceResolver> counts) { m_pixelCounts = std::move(counts); }
+		// The hit classification's per-bin counts (the reflection hits'), read back beside the pixel counts: their bins with hits
+		// and their total are logged when they change (a launch's reflection workload, which the gate compares launches by, W40).
+		void SetHitCountResolver(std::shared_ptr<org::IResourceResolver> counts) { m_hitCounts = std::move(counts); }
 
 		using Stats = BrMaterialProgramTableStats;
 		Stats GetStats() const;
@@ -451,11 +456,23 @@ namespace br::render {
 		void TakeVoxelGeometryRows();
 		void WantVoxelVariant(uint32_t programIndex);
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
-		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
+		// With `compose`, the entry is a compose variant (OP7.4): its bins compose the instance's overlay over those sources.
+		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error, const ::materials::OverlaySourceSet* compose = nullptr,
+			uint32_t composeRevision = 0);
+		// Compose variants (OP7.4). Whether an object drawing the row opted into an overlay source; a program's compose variant for
+		// the current sources (made at the first call; the program itself when it has none: no sources, blended, the proxy); the
+		// program a row binds to; a row moved to the program its opt-ins ask for (a copy of its newest instance, pending until
+		// the program is live); a retired base registered again.
+		bool Composing(uint32_t materialRow) const;
+		uint32_t EnsureComposeVariant(uint32_t base);
+		uint32_t ComposeTarget(uint32_t materialRow, uint32_t program);
+		void RetargetRow(uint32_t materialRow);
+		uint32_t EnsureLiveBase(uint32_t base);
 		// Instance rows are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
-		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances.
+		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances. `instance`: in place of
+		// the binding's (a compose variant's identity).
 		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const std::vector<std::string>& streams,
-			const ::materials::ResolveProgramTexture& resolve);
+			const ::materials::ResolveProgramTexture& resolve, const slab::mg::Instance* instance = nullptr);
 		// The displacement bound of an instance row's binding (OP6.4), for the row records' displacement entries.
 		void SetDisplacementBound(uint32_t instanceRow, const MaterialProgramBinding& binding);
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
@@ -478,6 +495,8 @@ namespace br::render {
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
 		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
 		std::unordered_map<uint32_t, uint32_t> m_rowProxies;     // material row -> its proxy instance row, while it is bound
+		std::unordered_map<uint64_t, std::vector<uint32_t>> m_objectOverlayRows; // opted-in object -> the material rows it draws (OP7.4)
+		std::unordered_map<uint32_t, uint32_t> m_composeRows;    // material row -> opted-in objects drawing it
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
@@ -526,6 +545,10 @@ namespace br::render {
 		std::shared_ptr<WordsReadback> m_pixelReadback;
 		uint32_t m_commitsSincePixelReadback = 0;
 		std::array<uint32_t, 4> m_loggedPixelKey{}; // the bins-with-pixels summary last logged
+		std::shared_ptr<org::IResourceResolver> m_hitCounts;
+		std::shared_ptr<WordsReadback> m_hitReadback = std::make_shared<WordsReadback>();
+		std::pair<uint32_t, uint64_t> m_loggedHits{}; // the reflection hits' bins and total last logged
+		void LogHitCounts();
 		// A forward entry's bit: the row is held in the bucket, not drawn (clodHostMaterial.hlsli BR_MATERIAL_FORWARD_BUCKET_HELD).
 		static constexpr uint32_t kForwardBucketHeld = 0x80000000u;
 		uint32_t m_forwardHeldRows = 0;

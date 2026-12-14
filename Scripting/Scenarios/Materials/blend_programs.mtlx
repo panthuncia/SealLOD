@@ -44,4 +44,93 @@
   <br_material name="M_blend_ground" type="material">
     <input name="surface" type="brsurface" nodename="ground" />
   </br_material>
+
+  <!--
+    TerrainBlend.cs (OP7.4): M_blend_layered, an over-budget program once composed: four slabs mixed by waves of u and v (no
+    endpoint folds), so the program has four closures, the high preset's budget, and a composed pixel (the program and the
+    terrain's slab) five: the compose variant's overlay plan fits it back to four. It exports the rock's blend_height.
+  -->
+  <nodegraph name="NG_layered">
+    <texcoord name="uv" type="vector2" />
+    <extract name="u" type="float">
+      <input name="in" type="vector2" nodename="uv" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="v" type="float">
+      <input name="in" type="vector2" nodename="uv" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <multiply name="u12" type="float">
+      <input name="in1" type="float" nodename="u" />
+      <input name="in2" type="float" value="12.0" />
+    </multiply>
+    <multiply name="v9" type="float">
+      <input name="in1" type="float" nodename="v" />
+      <input name="in2" type="float" value="9.0" />
+    </multiply>
+    <sin name="su" type="float">
+      <input name="in" type="float" nodename="u12" />
+    </sin>
+    <sin name="sv" type="float">
+      <input name="in" type="float" nodename="v9" />
+    </sin>
+    <multiply name="su_half" type="float">
+      <input name="in1" type="float" nodename="su" />
+      <input name="in2" type="float" value="0.4" />
+    </multiply>
+    <multiply name="sv_half" type="float">
+      <input name="in1" type="float" nodename="sv" />
+      <input name="in2" type="float" value="0.4" />
+    </multiply>
+    <add name="wu" type="float">
+      <input name="in1" type="float" nodename="su_half" />
+      <input name="in2" type="float" value="0.5" />
+    </add>
+    <add name="wv" type="float">
+      <input name="in1" type="float" nodename="sv_half" />
+      <input name="in2" type="float" value="0.5" />
+    </add>
+    <multiply name="height_l" type="float">
+      <input name="in1" type="float" nodename="su" />
+      <input name="in2" type="float" value="0.05" />
+    </multiply>
+    <output name="wu_out" type="float" nodename="wu" />
+    <output name="wv_out" type="float" nodename="wv" />
+    <output name="blend_height" type="float" nodename="height_l" />
+  </nodegraph>
+  <br_slab name="layer_a" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.78, 0.7" />
+    <input name="roughness" type="float" value="0.3" />
+  </br_slab>
+  <br_slab name="layer_b" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.3, 0.45, 0.6" />
+    <input name="roughness" type="float" value="0.6" />
+  </br_slab>
+  <br_slab name="layer_c" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.6, 0.3, 0.25" />
+    <input name="roughness" type="float" value="0.45" />
+  </br_slab>
+  <br_slab name="layer_d" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.2, 0.2, 0.22" />
+    <input name="roughness" type="float" value="0.2" />
+  </br_slab>
+  <br_mix name="mix_ab" type="brsurface">
+    <input name="bg" type="brsurface" nodename="layer_a" />
+    <input name="fg" type="brsurface" nodename="layer_b" />
+    <input name="mix" type="float" nodegraph="NG_layered" output="wu_out" />
+  </br_mix>
+  <br_mix name="mix_cd" type="brsurface">
+    <input name="bg" type="brsurface" nodename="layer_c" />
+    <input name="fg" type="brsurface" nodename="layer_d" />
+    <input name="mix" type="float" nodegraph="NG_layered" output="wu_out" />
+  </br_mix>
+  <br_mix name="layered" type="brsurface">
+    <input name="bg" type="brsurface" nodename="mix_ab" />
+    <input name="fg" type="brsurface" nodename="mix_cd" />
+    <input name="mix" type="float" nodegraph="NG_layered" output="wv_out" />
+  </br_mix>
+  <br_material name="M_blend_layered" type="material">
+    <input name="surface" type="brsurface" nodename="layered" />
+    <input name="blend_height" type="float" nodegraph="NG_layered" output="blend_height" />
+  </br_material>
 </materialx>

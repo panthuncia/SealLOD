@@ -9,7 +9,9 @@
 struct MaterialsOverlayQuery
 {
     float3 positionWS; // world
-    float3 normalWS;   // the shading normal before the program's (interpolated), unit, toward the viewer
+    float3 dpdxWS;     // its screen gradients (a ray's cone footprint; zero where the host has none), for sources that filter
+    float3 dpdyWS;
+    float3 normalWS;  // the shading normal before the program's (interpolated), unit, toward the viewer
     uint2 pixel;       // the sample's pixel (a ray's launch pixel)
     float linearDepth; // view depth (a ray's hit distance)
 };

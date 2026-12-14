@@ -602,12 +602,19 @@ void MaterialManager::SetInstanceMaterialValue(std::vector<uint64_t> objectIds, 
 	});
 }
 
-void MaterialManager::SetInstanceMaterialOverlay(std::vector<uint64_t> objectIds, std::shared_ptr<const ::materials::OverlayBinding> binding,
-	std::function<void(std::size_t)> done) {
-	PostMaterialMutation([this, objectIds = std::move(objectIds), binding = std::move(binding), done = std::move(done)] {
+void MaterialManager::SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::vector<uint32_t>>> objects,
+	std::shared_ptr<const ::materials::OverlayBinding> binding, std::function<void(std::size_t)> done) {
+	PostMaterialMutation([this, objects = std::move(objects), binding = std::move(binding), done = std::move(done)] {
 		std::size_t changed = 0;
 		if (m_programTable) {
-			for (const uint64_t objectId : objectIds) changed += m_programTable->SetInstanceOverlay(objectId, binding.get()) ? 1u : 0u;
+			for (const auto& [objectId, materialIds] : objects) {
+				// The rows of the object's materials in use (OP7.4: they bind to their programs' compose variants).
+				std::vector<uint32_t> rows;
+				for (const uint32_t materialID : materialIds) {
+					if (m_activeMaterialsByID.contains(materialID)) rows.push_back(GetMaterialSlot(materialID));
+				}
+				changed += m_programTable->SetInstanceOverlay(objectId, binding.get(), rows) ? 1u : 0u;
+			}
 		}
 		if (done) done(changed);
 	});
@@ -2420,6 +2427,7 @@ void MaterialManager::SetMaterialsModule(std::shared_ptr<::materials::Module> mo
 		if (const auto publication = br::render::GetModulePublicationService()) m_binCapacityRoot.store(publication->PostedRootRevision());
 		if (m_programTable) {
 			m_programTable->SetPixelCountResolver(module->BinResolver(0, ::materials::BinBuffer::PixelCounts));
+			m_programTable->SetHitCountResolver(module->BinResolver(1, ::materials::BinBuffer::PixelCounts)); // the hit classification's
 			m_programTable->EnsureBinCapacity(module->BinCapacity());
 		}
 	}

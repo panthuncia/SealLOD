@@ -77,6 +77,10 @@ namespace materials {
 		void Replace(uint32_t row, const slab::mg::Program &program, const slab::mg::Instance &instance, const slab::mg::GeneratedProgram &source,
 					 std::span<const std::string> meshStreams, const ResolveProgramTexture &resolve, bool proxy = false);
 
+		// A new row with row `row`'s data (its constant block, spans and flags) for program slot `programSlot` (a program of the
+		// same layout: a compose variant, OP7.4). Returns the new row's index.
+		uint32_t Copy(uint32_t row, uint32_t programSlot);
+
 		// Frees row `row`: a later Add of the same layout (constant block bytes and role count) takes it, packed in place. The row's
 		// data stays until then; the host must no longer reference it.
 		void Remove(uint32_t row);

@@ -70,6 +70,10 @@ struct TerrainRegionDesc
     std::uint32_t layerRefCount = 0;
     std::uint32_t weightBlockStart = 0;
     std::uint32_t weightSampleSide = 19;
+    // The region's base surface heights (the terrain overlay source's surface, OP7.4), when the host has them: 1 + the word in
+    // weightBlocks where they start (0: none). There, the lattice side N (at least 3), then N * N heights (float bits), rows along
+    // terrain Y, at ((i - 1) / (N - 3)) of the region: a one-sample gutter on each side.
+    std::uint32_t surfaceHeightStart = 0;
 };
 
 struct TerrainMaterialDesc

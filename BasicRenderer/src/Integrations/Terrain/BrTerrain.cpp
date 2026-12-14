@@ -16,8 +16,34 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
+#include <BasicRenderer/Assets/MaterialOverlay.h>
+
+#include <cstdlib>
+#include <mutex>
+#include <string>
+
+#include <spdlog/spdlog.h>
 
 namespace br::render {
+
+	void RegisterBrTerrainOverlaySource() {
+		static std::once_flag once;
+		std::call_once(once, [] {
+			if (const char* value = std::getenv("BR_TERRAIN_OVERLAY_SOURCE"); value && value[0] == '0') {
+				spdlog::info("Terrain: the terrain overlay source is not registered (BR_TERRAIN_OVERLAY_SOURCE=0)");
+				return;
+			}
+			::materials::OverlaySourceDesc source;
+			source.name = kTerrainOverlaySourceName;
+			source.domain = ::materials::OverlayDomain::Field;
+			source.op = slab::OverlayOperator::MixOver;
+			source.shape = ::materials::OverlaySlabShape();
+			source.include = "MaterialsHost/terrain_overlay_source.hlsli";
+			source.function = "BrTerrainOverlaySource";
+			std::string error;
+			if (!RegisterMaterialOverlaySource(std::move(source), &error)) spdlog::error("Terrain: the terrain overlay source: {}", error);
+		});
+	}
 
 	namespace {
 

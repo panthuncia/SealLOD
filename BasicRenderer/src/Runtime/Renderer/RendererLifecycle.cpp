@@ -40,6 +40,7 @@
 #include "Lighting/Environment/EnvironmentManager.h"
 #include "Lighting/Lights/LightManager.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
+#include "Integrations/Terrain/BrTerrain.h"
 #include <SlabCore/SlabReference.h>
 #include <BasicRenderer/Assets/CachePaths.h>
 #include "Assets/Textures/Streaming/TextureStreamingManager.h"
@@ -861,6 +862,7 @@ void Renderer::Initialize(
         m_pReadbackManager->RequestReadback(std::move(texture), std::move(outputFile), std::move(callback), cubemap);
     });
 	m_pMaterialManager = MaterialManager::CreateUnique();
+	br::render::RegisterBrTerrainOverlaySource(); // OP7.4: costs nothing until an object opts in
 	br::render::RegisterMaterialRowProducer(*m_asyncStateGraph);
 	br::render::RegisterMaterialUsageBatchProducer(*m_asyncStateGraph);
     m_pMaterialManager->SetRendererStateServices(

@@ -259,6 +259,7 @@ namespace {
             out.weightBlockStart = region.weightBlockStart;
             out.weightSampleSide = region.weightSampleSide;
             out.weightSamplesPerLayer = region.weightSampleSide * region.weightSampleSide;
+            out.surfaceHeightWord = region.surfaceHeightStart; // the source's until PackTerrainWeightBlocks moves it
         }
 
         return dense;
@@ -286,10 +287,27 @@ namespace {
         std::vector<std::uint32_t> result;
         result.reserve(packedBlocks.size());
 
+        // A region's base surface heights (TerrainRegionDesc::surfaceHeightStart): moved after the weights, whole words.
+        const auto packHeights = [&](TerrainRegionGPU& region) {
+            const std::uint32_t start = region.surfaceHeightWord;
+            region.surfaceHeightWord = 0u;
+            if (start == 0u || start - 1u >= packedBlocks.size()) {
+                return;
+            }
+            const std::uint32_t side = packedBlocks[start - 1u];
+            const std::size_t words = 1u + static_cast<std::size_t>(side) * side;
+            if (side < 3u || start - 1u + words > packedBlocks.size()) {
+                return;
+            }
+            region.surfaceHeightWord = static_cast<std::uint32_t>(result.size()) + 1u;
+            result.insert(result.end(), packedBlocks.begin() + (start - 1u), packedBlocks.begin() + (start - 1u + words));
+        };
+
         for (auto& region : regions) {
             const std::uint32_t sampleSide = region.weightSampleSide;
             const std::uint32_t samplesPerLayer = sampleSide * sampleSide;
             region.weightSamplesPerLayer = samplesPerLayer;
+            packHeights(region);
             if (region.layerRefCount == 0u || samplesPerLayer == 0u) {
                 region.weightBlockStart = 0u;
                 continue;
@@ -909,6 +927,7 @@ std::uint32_t TerrainManager::SetActiveTerrain(const TerrainMaterialDesc& desc, 
             region.weightBlockStart = 0u;
             region.weightSampleSide = 1u;
             region.weightSamplesPerLayer = 1u;
+            region.surfaceHeightWord = 0u;
         }
     }
     const auto weightBlockCount = (std::max)(

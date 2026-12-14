@@ -14,6 +14,8 @@
 #include <pix3.h>
 #include <stacktrace>
 #include <sstream>      // ostringstream for formatting
+#include <bit>
+#include <map>
 #include <unordered_map>
 #include <vector>
 #include <filesystem>
@@ -56,6 +58,7 @@
 #include <cstdio>
 
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
+#include "BasicRenderer/Assets/Geometry/MeshInstance.h"
 #include <BasicRenderer/Renderer.h>
 #include "BasicRenderer/Assets/Material.h"
 #include <BasicRenderer/Assets/MaterialFlags.h>
@@ -2928,6 +2931,23 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                                 }
                             }
                         }
+                        // The region's base surface (OP7.4: the terrain overlay source's height): the heightfield below at the
+                        // mesh's own spacing (64 cells per region at the default size), with a one-sample gutter.
+                        {
+                            constexpr std::uint32_t kCells = 64u, kHeightSide = kCells + 3u;
+                            const auto surface = [heightScale](float x, float z) {
+                                return heightScale * (std::sin(0.9f * x) * std::cos(0.7f * z) + 0.4f * std::sin(2.3f * x + 1.1f * z));
+                            };
+                            region.surfaceHeightStart = static_cast<std::uint32_t>(terrain.weightBlocks.size()) + 1u;
+                            terrain.weightBlocks.push_back(kHeightSide);
+                            for (std::uint32_t sy = 0; sy < kHeightSide; ++sy) {
+                                for (std::uint32_t sx = 0; sx < kHeightSide; ++sx) {
+                                    const float tx = (static_cast<float>(rx) + (static_cast<float>(sx) - 1.0f) / kCells) * terrain.regionSizeWorld;
+                                    const float ty = (static_cast<float>(ry) + (static_cast<float>(sy) - 1.0f) / kCells) * terrain.regionSizeWorld;
+                                    terrain.weightBlocks.push_back(std::bit_cast<std::uint32_t>(surface(tx, -ty)));
+                                }
+                            }
+                        }
                         terrain.regions.push_back(region);
                     }
                 }
@@ -3063,7 +3083,6 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             if (!source) throw std::runtime_error("material.program: no material '" + name + "' in '" + file + "' " + firstError(loaded.diagnostics));
             slab::mg::CompileOptions options;
             options.tables = &slab::BakedSlabTables();
-            options.overlays = br::render::MaterialOverlaySources().Shapes(); // the content programs' overlay plans (OP7.1)
             const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
             if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
             const auto fnv = [](std::string_view text) {
@@ -3255,7 +3274,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             if (!request.args.value("clear", false)) {
                 binding = std::make_shared<::materials::OverlayBinding>();
                 binding->source = request.args.value("source", std::string("demo.ground"));
-                if (!br::render::MaterialOverlaySources().Find(binding->source))
+                if (!br::render::MaterialOverlaySources()->Find(binding->source))
                     throw std::runtime_error("material.overlay: no overlay source '" + binding->source + "'");
                 const std::string policy = request.args.value("policy", std::string("constant"));
                 if (policy == "constant") binding->policy = ::materials::OverlayPolicy::Constant;
@@ -3277,35 +3296,52 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             }
             const std::string what = binding ? binding->source : std::string("(cleared)");
             const auto done = [what](std::size_t set) { spdlog::info("material.overlay: {} object(s) set to {}", set, what); };
+            std::vector<uint64_t> wantedIds;
             if (request.args.contains("id")) {
                 const auto parse = [](const nlohmann::json& id) {
                     return id.is_string() ? std::stoull(id.get<std::string>(), nullptr, 0) : id.get<uint64_t>();
                 };
-                std::vector<uint64_t> ids;
                 const auto& id = request.args.at("id");
-                if (id.is_array()) for (const auto& each : id) ids.push_back(parse(each));
-                else ids.push_back(parse(id));
-                renderer.SetInstanceMaterialOverlay(std::move(ids), binding, done);
-                return nlohmann::json{ { "posted", true }, { "source", what } };
+                if (id.is_array()) for (const auto& each : id) wantedIds.push_back(parse(each));
+                else wantedIds.push_back(parse(id));
             }
             const std::string object = request.args.value("object", std::string());
-            if (object.empty()) throw std::runtime_error("material.overlay needs 'object' or 'id'");
-            // Names resolve at the next scene mutation point, as material.instance's do.
+            if (object.empty() && wantedIds.empty()) throw std::runtime_error("material.overlay needs 'object' or 'id'");
+            // Objects resolve at the next scene mutation point, as material.instance's names do, with the materials their mesh
+            // instances draw (OP7.4: those rows draw through their programs' compose variants).
             auto* subscription = new br::render::SceneMutationSubscription();
-            *subscription = renderer.AddSceneMutationHook([&renderer, subscription, object, binding, done](Scene& scene) {
-                std::vector<uint64_t> ids;
-                std::function<void(flecs::entity)> collect = [&](flecs::entity entity) {
+            *subscription = renderer.AddSceneMutationHook([&renderer, subscription, object, wantedIds, binding, done](Scene& scene) {
+                std::map<uint64_t, std::vector<uint32_t>> objects;
+                const auto add = [&](flecs::entity entity) {
                     const auto* id = entity.try_get<Components::StableSceneID>();
-                    if (id && entity.has<Components::MeshInstances>()) ids.push_back(id->value);
+                    const auto* meshes = entity.try_get<Components::MeshInstances>();
+                    if (!id || !meshes) return;
+                    auto& materials = objects[id->value];
+                    for (const auto& meshInstance : meshes->meshInstances) {
+                        if (const auto material = meshInstance ? meshInstance->GetEffectiveMaterial() : nullptr) materials.push_back(material->GetMaterialID());
+                    }
+                };
+                std::function<void(flecs::entity)> collect = [&](flecs::entity entity) {
+                    add(entity);
                     entity.children([&](flecs::entity child) { collect(child); });
                 };
-                scene.GetRoot().world().each([&](flecs::entity entity, const Components::Name& name) {
-                    if (name.name == object) collect(entity);
-                });
-                std::sort(ids.begin(), ids.end());
-                ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
-                if (ids.empty()) spdlog::warn("material.overlay: no rendered object named '{}'", object);
-                else renderer.SetInstanceMaterialOverlay(std::move(ids), binding, done);
+                if (!object.empty()) {
+                    scene.GetRoot().world().each([&](flecs::entity entity, const Components::Name& name) {
+                        if (name.name == object) collect(entity);
+                    });
+                } else {
+                    scene.GetRoot().world().each([&](flecs::entity entity, const Components::StableSceneID& id) {
+                        if (std::find(wantedIds.begin(), wantedIds.end(), id.value) != wantedIds.end()) add(entity);
+                    });
+                }
+                std::vector<std::pair<uint64_t, std::vector<uint32_t>>> list;
+                for (auto& [id, materials] : objects) {
+                    std::sort(materials.begin(), materials.end());
+                    materials.erase(std::unique(materials.begin(), materials.end()), materials.end());
+                    list.emplace_back(id, std::move(materials));
+                }
+                if (list.empty()) spdlog::warn("material.overlay: no rendered object named '{}'", object.empty() ? std::string("(by id)") : object);
+                else renderer.SetInstanceMaterialOverlay(std::move(list), binding, done);
                 subscription->Reset();
                 delete subscription;
             });

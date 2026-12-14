@@ -114,11 +114,11 @@ public:
 	// `done` runs on the acceptance domain with the number of objects changed.
 	void SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::string slot, std::optional<std::array<float, 4>> value,
 		std::function<void(std::size_t)> done);
-	// Any thread: sets (binding) or clears (null) the overlay opt-in of each object in `objectIds` (stable scene ids;
-	// BrMaterialProgramTable::SetInstanceOverlay). `done` runs on the acceptance domain with the number of objects changed (0
-	// when the binding's source is not registered).
-	void SetInstanceMaterialOverlay(std::vector<uint64_t> objectIds, std::shared_ptr<const ::materials::OverlayBinding> binding,
-		std::function<void(std::size_t)> done);
+	// Any thread: sets (binding) or clears (null) the overlay opt-in of each object (its stable scene id, with the material ids
+	// its mesh instances draw; BrMaterialProgramTable::SetInstanceOverlay). `done` runs on the acceptance domain with the number
+	// of objects changed (0 when the binding's source is not registered).
+	void SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::vector<uint32_t>>> objects,
+		std::shared_ptr<const ::materials::OverlayBinding> binding, std::function<void(std::size_t)> done);
 
 	std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
 	std::vector<org::ResourceIdentifier> GetSupportedKeys() override;

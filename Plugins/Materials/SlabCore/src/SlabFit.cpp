@@ -976,6 +976,13 @@ namespace slab {
 	}
 
 	NormalForm ComposeOverlay(const NormalForm& program, const NormalForm& source, OverlayOperator op, double weight, double thickness) {
+		// A source's closures shade with the source's normals (the terrain's, a plane's), which the program's closures do not
+		// share: their bases are numbered after the program's, so the composed record has room for their normals (OP7.4: the
+		// kernel writes a basis per distinct normal, and a record sized for the program's bases alone overran its block).
+		uint32_t programBases = 0;
+		for (const NormalFormClosure& c : program.closures) programBases = (std::max)(programBases, c.basis + 1u);
+		NormalForm sourceOwn = source;
+		for (NormalFormClosure& c : sourceOwn.closures) c.basis += programBases;
 		NormalForm out;
 		if (op == OverlayOperator::MixOver) {
 			const double w = std::clamp(weight, 0.0, 1.0);
@@ -984,7 +991,7 @@ namespace slab {
 			const NormalFormStep a{ 0, 0 };
 			const NormalFormStep b{ 0, 1 };
 			AppendForm(out, CopyScaled(program, 1.0 - w, &a, 1, -1.0));
-			AppendForm(out, CopyScaled(source, w, &b, 1 + static_cast<uint32_t>(program.splits.size()), -1.0));
+			AppendForm(out, CopyScaled(sourceOwn, w, &b, 1 + static_cast<uint32_t>(program.splits.size()), -1.0));
 			return out;
 		}
 		const double c = std::clamp(weight, 0.0, 1.0);
@@ -992,7 +999,7 @@ namespace slab {
 		out.splits.push_back({ SplitKind::Layer, 1.0 });
 		const NormalFormStep t{ 0, 0 };
 		const NormalFormStep b{ 0, 1 };
-		AppendForm(out, CopyScaled(source, c, &t, 1, (std::max)(thickness, 0.0)));
+		AppendForm(out, CopyScaled(sourceOwn, c, &t, 1, (std::max)(thickness, 0.0)));
 		AppendForm(out, CopyScaled(program, 1.0, &b, 1 + static_cast<uint32_t>(source.splits.size()), -1.0));
 		return out;
 	}

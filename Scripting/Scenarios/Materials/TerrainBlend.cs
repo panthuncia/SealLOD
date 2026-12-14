@@ -1,0 +1,211 @@
+// Meshes blended into the terrain through the terrain overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.4). The
+// renderer's terrain integration registers the Field source "terrain" (MaterialsHost/terrain_overlay_source.hlsli: the terrain's
+// surface and its depth below the terrain's base heights). The demo's heightfield (demo.terrain, the four layers) holds two
+// spheres sunk into it:
+//   rock      dielectric_r40.glb bound to blend_programs.mtlx's M_blend_rock (one slab, a blend_height wave)
+//   layered   metal_r20.glb bound to M_blend_layered (four closures, the high budget: composed with the terrain's slab, five,
+//             which the compose variant's overlay plan fits back to four)
+// Only these two objects opt in: their rows draw through their programs' compose variants, every other row (the terrain's) keeps
+// its program. Steps (TB_STEPS=main, the default):
+//   none      no overlay
+//   blend     height policy over the band above the terrain: offset -0.25, band 0.25, the programs' blend_height added
+//             (height_scale 1) and the terrain's own blend height (its layers' height, source_a.y 0.1): the spheres take the
+//             terrain's surface where they meet it, fading out 0.25 above it, the edge waving with both heights
+// TB_STEPS=sweep (terrain-blend-animated): the blend with band 0.05, 0.15, 0.25, 0.35, 0.45 (offset -band; raster).
+// TB_STEPS=cs (terrain-blend-cs): Community Shaders' terrain blend (§11.3): the band above the terrain, no blend.height
+//   (offset -0.25, band 0.25, height_scale 0: w = 1 at the terrain's surface, 0 a band above it). Steps none and cs.
+//
+//   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
+//   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/TerrainBlend.cs --script-exit
+//
+// Environment: TB_DIR (default captures/terrain_blend), TB_MODES (comma list of deferred_vsm, stochastic, pathtraced; default
+// deferred_vsm), TB_PT_SPP (default 64), TB_PROFILE=1 (the gate's cost case: each step and mode profiled, labelled <mode>/<step>,
+// instead of captured; the launch's sampling config names the passes). Raster steps capture surface and hdr at a deterministic frame aligned to 256. The gate
+// (SARP scripts/materials_gate.py check_terrain_blend) judges the steps against each other and raster against path traced.
+using System.IO;
+using System.Linq;
+
+[Scenario("terrain-blend", TimeoutSeconds = 60, Description = "Materials OP7.4: meshes blended into the terrain by the terrain overlay source.")]
+public sealed class TerrainBlend : Scenario
+{
+    const string Rock = "dielectric_r40";
+    const string Layered = "metal_r20";
+    const double HeightScale = 0.35; // demo.terrain's default height
+    // The terrain's blend height scale (source_a.y): its layers' geometric height is in [0, 1], so 0.1 keeps it a wave of the
+    // band's edge (at 1 the whole sphere sat inside the band).
+    const double TerrainHeightScale = 0.1;
+
+    // demo.terrain's heightfield (BasicRenderer.cpp).
+    static double Height(double x, double z) => HeightScale * (Math.Sin(0.9 * x) * Math.Cos(0.7 * z) + 0.4 * Math.Sin(2.3 * x + 1.1 * z));
+
+    public override async Task Run(ScenarioContext ctx)
+    {
+        string here = ctx.ScenarioDirectory;
+        string file = Path.Combine(here, "blend_programs.mtlx");
+        string root = Path.GetFullPath(Environment.GetEnvironmentVariable("TB_DIR") ?? "captures/terrain_blend");
+        string[] modes = (Environment.GetEnvironmentVariable("TB_MODES") ?? "deferred_vsm").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        foreach (string mode in modes)
+            if (mode is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown mode '{mode}' in TB_MODES");
+        string steps = Environment.GetEnvironmentVariable("TB_STEPS") ?? "main";
+        if (steps is not ("main" or "sweep" or "cs")) throw new ArgumentException($"unknown TB_STEPS '{steps}'");
+        uint spp = uint.TryParse(Environment.GetEnvironmentVariable("TB_PT_SPP"), out var n) && n > 0 ? n : 64u;
+        SetMode(ctx, modes[0], spp);
+
+        var scene = ctx.Scene;
+        scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
+        (double x, double z) rockAt = (-0.9, 0.3), layeredAt = (0.9, 0.3);
+        var models = new List<Model> {
+            scene.Instantiate(Path.Combine(here, Rock + ".glb"), position: (rockAt.x, Height(rockAt.x, rockAt.z) + 0.2, rockAt.z), name: "rock"),
+            scene.Instantiate(Path.Combine(here, Layered + ".glb"), position: (layeredAt.x, Height(layeredAt.x, layeredAt.z) + 0.2, layeredAt.z), name: "layered"),
+        };
+        await Task.WhenAll(models.Select(m => m.WhenReady()));
+        ctx.Commands.Invoke("demo.terrain", new { name = "terrain", textures = here, flat = false });
+        ctx.Camera.Fov(45).LookAt(eye: (0, 1.7, 3.4), target: (0, 0.15, 0.2));
+
+        // The spheres' content programs and the terrain program: three rows live, none pending; then the scenario's programs.
+        await WaitForPrograms(ctx, 3);
+        await Bind(ctx, file, Rock, "M_blend_rock");
+        await Bind(ctx, file, Layered, "M_blend_layered");
+        // The sun alone: a black environment, switched after the start-up builds have settled (as Terrain.cs does).
+        await ctx.WaitUntilStable();
+        File.Copy(Path.Combine(here, "black.hdr"), Path.Combine(Path.GetDirectoryName(Environment.ProcessPath)!, "textures", "environment", "black.hdr"), overwrite: true);
+        scene.Environment("black");
+        await ctx.Frames(30);
+
+        await CaptureModes(ctx, root, "none", modes, spp);
+        if (steps == "cs") {
+            Overlay(ctx, Blend(offset: -0.25, band: 0.25, heightScale: 0.0, terrainHeight: 0.0));
+            await CaptureModes(ctx, root, "cs", modes, spp);
+        } else if (steps == "sweep") {
+            for (int k = 0; k < 5; k++) {
+                Overlay(ctx, Blend(offset: -(0.05 + 0.1 * k), band: 0.05 + 0.1 * k, heightScale: 1.0, terrainHeight: TerrainHeightScale));
+                await CaptureModes(ctx, root, $"band{k}", modes, spp);
+            }
+        } else {
+            Overlay(ctx, Blend(offset: -0.25, band: 0.25, heightScale: 1.0, terrainHeight: TerrainHeightScale));
+            await CaptureModes(ctx, root, "blend", modes, spp);
+        }
+        ctx.Log($"terrain-blend: captured ({string.Join(",", modes)}, {steps}); programs {ctx.Commands.Invoke("material.programs")}");
+    }
+
+    // Both spheres: the terrain source of set 0, the terrain's own blend height scaled by terrainHeight (a.y).
+    static IEnumerable<object> Blend(double offset, double band, double heightScale, double terrainHeight) =>
+        new[] { "rock", "layered" }.Select(name => (object)new
+        {
+            @object = name, source = "terrain", policy = "height", offset, band, height_scale = heightScale,
+            source_a = new[] { 0.0, terrainHeight },
+        });
+
+    static void Overlay(ScenarioContext ctx, IEnumerable<object> requests)
+    {
+        foreach (var args in requests) ctx.Log($"terrain-blend: {ctx.Commands.Invoke("material.overlay", args)}");
+    }
+
+    static void SetMode(ScenarioContext ctx, string mode, uint spp)
+    {
+        bool traced = mode == "pathtraced";
+        ctx.Settings.Set("enableShadows", true);
+        ctx.Settings.Set("enableStochasticLighting", mode == "stochastic");
+        ctx.Settings.Set("enablePathTracing", traced);
+        ctx.Settings.Set("pathTracingAccumulate", traced);
+        ctx.Settings.Set("pathTracingSampleLimit", traced ? spp : 0u);
+    }
+
+    static async Task WaitForPrograms(ScenarioContext ctx, int rows)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (int frame = 0; ; frame++) {
+            var stats = ctx.Commands.Invoke("material.programs");
+            if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= rows) {
+                ctx.Log($"terrain-blend: {stats.GetProperty("live_rows").GetInt32()} program rows live after {frame} frames");
+                return;
+            }
+            if (clock.Elapsed.TotalSeconds > 40) throw new TimeoutException("the terrain and sphere programs did not go live");
+            await ctx.NextFrame();
+        }
+    }
+
+    static async Task Bind(ScenarioContext ctx, string file, string material, string program)
+    {
+        ctx.Commands.Invoke("material.program", new { material, file, name = program });
+        await ctx.Frames(10);
+        for (int frame = 0; ; frame++) {
+            var stats = ctx.Commands.Invoke("material.programs");
+            int pending = stats.GetProperty("pending_rows").GetInt32();
+            if (pending == 0) { ctx.Log($"terrain-blend: {program} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); break; }
+            if (frame > 1500) throw new TimeoutException($"the program did not go live: {pending} pending");
+            await ctx.NextFrame();
+        }
+    }
+
+    static async Task CaptureModes(ScenarioContext ctx, string root, string step, string[] modes, uint spp)
+    {
+        // The overlay's rows move to their compose variants with the next commits: wait for them to go live.
+        await ctx.Frames(10);
+        for (int frame = 0; frame < 1500; frame++) {
+            if (ctx.Commands.Invoke("material.programs").GetProperty("pending_rows").GetInt32() == 0) break;
+            await ctx.NextFrame();
+        }
+        foreach (string mode in modes) {
+            SetMode(ctx, mode, spp);
+            if (Environment.GetEnvironmentVariable("TB_PROFILE") == "1") {
+                // The gate's cost case: one sampling experiment per step and mode instead of a capture, labelled <mode>/<step>.
+                await ctx.WaitUntilStable();
+                await ctx.Frames(120);
+                await Profile(ctx, $"{mode}/{step}");
+                continue;
+            }
+            await Capture(ctx, Path.Combine(root, mode, step), mode == "pathtraced" ? spp : 0u, $"{step} ({mode})");
+        }
+    }
+
+    static async Task Profile(ScenarioContext ctx, string label)
+    {
+        ctx.Commands.Invoke("profile.run", new { label });
+        double started = ctx.Time;
+        while (true) {
+            await ctx.NextFrame();
+            var status = ctx.Commands.Invoke("profile.status");
+            if (!status.GetProperty("active").GetBoolean()) {
+                ctx.Log($"terrain-blend: {label} profiled, {status.GetProperty("accepted_samples").GetInt64()} samples accepted, "
+                    + $"{status.GetProperty("stopping_reason").GetString()}");
+                return;
+            }
+            if (ctx.Time - started > 25.0) throw new TimeoutException($"profiling {label} did not finish in 25 s");
+        }
+    }
+
+    static async Task Capture(ScenarioContext ctx, string directory, uint pathTracedSpp, string what)
+    {
+        await ctx.Frames(10);
+        await ctx.WaitUntilStable();
+        await ctx.Frames(60);
+        if (pathTracedSpp != 0u) {
+            // A fresh accumulation of the step's scene (see ProgramInstance.cs).
+            ctx.Settings.Set("pathTracingAccumulate", false);
+            await WaitForAccumulating(ctx, false);
+            ctx.Settings.Set("pathTracingAccumulate", true);
+            await WaitForAccumulating(ctx, true);
+            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "accumulation.dds"), target = "accumulation",
+                spp = pathTracedSpp }, TimeSpan.FromSeconds(30));
+        } else {
+            var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
+            ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 255) / 256 * 256;
+            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },
+                at_frame = atFrame, timeout_seconds = 20.0 });
+            ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
+        }
+        ctx.Log($"terrain-blend: {what} captured to {directory}");
+    }
+
+    static async Task WaitForAccumulating(ScenarioContext ctx, bool accumulating)
+    {
+        for (int frame = 0; frame < 600; frame++) {
+            await ctx.NextFrame();
+            var state = ctx.Commands.Invoke("pathtracing.get");
+            if (state.GetProperty("accumulating").GetBoolean() == accumulating
+                && (!accumulating || state.GetProperty("accumulated_frames").GetUInt64() < 16)) return;
+        }
+        throw new TimeoutException($"path tracing accumulation did not become {(accumulating ? "active" : "inactive")}");
+    }
+}

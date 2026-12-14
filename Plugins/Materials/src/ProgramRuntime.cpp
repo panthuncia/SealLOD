@@ -224,6 +224,18 @@ namespace materials {
 		return reports;
 	}
 
+	uint32_t ProgramRuntime::CopyInstance(uint32_t row, uint32_t program) {
+		RuntimeProgram &entry = m_programs.at(program);
+		const uint32_t copy = m_instances.Copy(row, program);
+		if (copy >= m_uses.size()) m_uses.resize(copy + 1u, 0u);
+		++entry.instances;
+		entry.idleCommits = 0;
+		if (copy >= m_feedbackOffsets.size()) m_feedbackOffsets.resize(copy + 1u);
+		m_feedbackOffsets[copy] = row < m_feedbackOffsets.size() ? m_feedbackOffsets[row] : std::vector<float>{};
+		m_family.erase(copy);
+		return copy;
+	}
+
 	void ProgramRuntime::Retain(uint32_t row) { ++m_uses.at(row); }
 
 	void ProgramRuntime::Release(uint32_t row) {

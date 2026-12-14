@@ -54,6 +54,10 @@ parameters) is a record in the per-instance table under `kOverlayRecordProgram` 
 compose step (`materialOverlay.hlsli`, with `MATERIALS_KERNEL_COMPOSE` and `MATERIALS_OVERLAY_DISPATCH`) reads it, asks the host
 for the sample's position and normal (`MaterialsHostOverlayQuery`), samples the source and weighs it (`surfaceOverlayPolicy.hlsli`:
 `constant`, `height`; CPU twin `OverlayWeight`). `overlayPlane.hlsli` is a ready-made plane source (`PlaneOverlaySource`).
+Since OP7.4 a host composes only where an instance opts in: `slab::mg::ComposeProgram` (SlabCore `MaterialCompiler.h`) makes a
+program's compose variant (the program with its overlay plans, its own hash), the host registers it as another runtime program
+and moves the opted-in rows onto it with `ProgramRuntime::CopyInstance` (`MaterialInstancePool::Copy`); every other row keeps
+the plain program. A source's closures count their own normal basis in the plans (`ComposeOverlay`).
 
 Custom surface nodes (OP7.2; `SlabCore/MaterialGraph.h` `CustomNodeDef::surface`, MaterialX `brshape`) are custom nodes whose
 output is a surface with a declared shape (one Slab closure, with or without a glint): their HLSL function writes a

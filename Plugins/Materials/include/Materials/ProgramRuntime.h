@@ -153,6 +153,9 @@ namespace materials {
 		// Repacks an instance row in place with a new instance of `program` (the row's program or one of the same layout).
 		void ReplaceInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance, std::span<const std::string> streams,
 							 const ResolveProgramTexture &resolve);
+		// A new instance of `program` with row `row`'s data (MaterialInstancePool::Copy): `program` has the row's program's layout
+		// (its compose variant, OP7.4). Its footprint offsets are the row's; it keeps no family data. No use: the host retains it.
+		uint32_t CopyInstance(uint32_t row, uint32_t program);
 		void Retain(uint32_t row);
 		// The last release frees the row (after the grace).
 		void Release(uint32_t row);

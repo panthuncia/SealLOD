@@ -317,6 +317,13 @@ namespace {
 		const auto heights = runtime.DisplacementTextures(row);
 		Require(!heights.empty() && heights.front().second == materials::kFinestFootprint && heights.front().first >= 100u, "the height's textures at the finest footprint");
 
+		// A copy of the row (OP7.4: a compose variant's instance) is a new row of the given program with the row's data and no use.
+		const uint32_t copy = runtime.CopyInstance(row, 1u);
+		Require(copy != row && runtime.ProgramOf(copy) == 1u && runtime.Uses(copy) == 0u, "a copied row");
+		Require(runtime.FeedbackOffsets(copy) && runtime.FeedbackOffsets(row) && *runtime.FeedbackOffsets(copy) == *runtime.FeedbackOffsets(row),
+				"the copy keeps the footprint offsets");
+		Require(runtime.DisplacementTextures(copy) == heights, "the copy reads the row's textures");
+
 		// The offline compile's set seeds a new process's store: its first target already holds the case.
 		std::string error;
 		const std::vector<GeneratedProgram> sources{ plain.source, displacing.source, metal.source };

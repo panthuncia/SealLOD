@@ -271,14 +271,20 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		}
 		// The terrain program's debug views (MaterialBinKeys.h kMaterialProgramHostDebugViews, as BrMaterialEvaluationProgramDefines
 		// adds them), on both its geometries, as the terrain evaluation's warm list had them.
+		// The RVT telemetry variants too (kMaterialProgramHostRvtTelemetry, with and without the debug views; owner decision
+		// 2026-12-14: no first-use compile for the telemetry switch).
 		if (hostDebug.contains(hash)) {
 			for (const bool reyesPatch : { false, true }) {
-				auto debug = all;
-				if (reyesPatch) debug.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
-				debug.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
-				defines.push_back(std::move(debug));
-				names.push_back(source.fileName + (reyesPatch ? " (Reyes, debug views)" : " (debug views)"));
-				++result.debugVariants;
+				for (const uint32_t dims : { 1u, 2u, 3u }) {
+					auto debug = all;
+					if (reyesPatch) debug.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
+					if ((dims & 1u) != 0u) debug.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
+					if ((dims & 2u) != 0u) debug.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
+					defines.push_back(std::move(debug));
+					names.push_back(source.fileName + (reyesPatch ? " (Reyes" : " (") + (reyesPatch ? ", " : "") +
+						(dims == 1u ? "debug views)" : dims == 2u ? "RVT telemetry)" : "debug views, RVT telemetry)"));
+					++result.debugVariants;
+				}
 			}
 		}
 		// A two-sided program's voxel fetch variant (stage 5b): the runtime makes it at bind when a material row bound to the

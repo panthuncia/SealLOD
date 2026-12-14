@@ -383,8 +383,7 @@ namespace br::render {
             BrMaterialProgramDefines(shaderKey & ~(kMaterialProgramHostDebugViews | kMaterialProgramHostRvtTelemetry));
         // The evaluation's debug dimensions (VisitMaterialEvaluationPrograms): the host node's debug views
         // (MaterialsHost/terrain_surface_node.hlsli), and its samplers counting into the RVT's stats (terrain.hlsli
-        // TERRAIN_RVT_TELEMETRY). The preprocess compiles the debug views; the telemetry variant compiles on first use, as the
-        // terrain evaluation's did.
+        // TERRAIN_RVT_TELEMETRY). The preprocess compiles both, alone and together (ShaderArtifactCompilation.cpp, OP7.4).
         if ((shaderKey & kMaterialProgramHostDebugViews) != 0u) defines.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
         if ((shaderKey & kMaterialProgramHostRvtTelemetry) != 0u) defines.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
         return defines;
