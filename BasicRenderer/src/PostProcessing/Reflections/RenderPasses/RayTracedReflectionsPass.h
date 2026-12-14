@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Integrations/Terrain/BrTerrain.h"
 #include <bit>
 #include <mutex>
 
@@ -31,9 +30,9 @@
 //     scene it records no hits.
 //   - the hit classification (BrMaterialEvaluation.h MakeBrMaterialHitEvaluationOptions): hits on materials live on a program
 //     are listed by program and evaluated into the hit surface (the surface planes under BrRayHitResourceName).
-//   - Shade: the terrain hits' shade (rayTracedReflectionShade.hlsl, which resolves the terrain at the hit), then the program
-//     hits' shade, which lights the hit surface (rayTracedReflectionProgramShade.hlsl). This pass names the hit surface's planes
-//     under the surface's names, so the shared surface loads read them. Content hits have no fixed shade (stage 14c).
+//   - Shade: lights the hit surface (rayTracedReflectionProgramShade.hlsl). This pass names the hit surface's planes under the
+//     surface's names, so the shared surface loads read them. Every hit shades through its program, terrain's included
+//     (OP7.3); a hit whose row has no ray hit bin yet is not shaded.
 // The hit buffer holds one 80-byte record per pixel (rayTracedReflectionHitRecord.hlsli).
 inline constexpr uint32_t kRayTracedReflectionHitStride = 80u;
 
@@ -49,11 +48,8 @@ struct RayTracedReflectionsFrameData {
 struct RayTracedReflectionsBindings {
     bool trace = true;
     br::PipelineState tracePipeline, clearPipeline;                                    // Trace
-    br::PipelineState shadeTerrainPipeline, programShadePipeline; // Shade
+    br::PipelineState programShadePipeline;                                            // Shade
     org::DeclaredViewToken outputShader, outputCpu, hits;
-    // The RVT is declared only when the pipeline recipe has terrain RVT. Without it the terrain shading's RVT slots bind as
-    // absent, as material evaluation's do.
-    bool terrainRvt = false;
 };
 
 class RayTracedReflectionsPass
@@ -62,8 +58,8 @@ class RayTracedReflectionsPass
 public:
     enum class Mode { Trace, Shade };
 
-    RayTracedReflectionsPass(Mode mode, std::shared_ptr<org::Buffer> hits, std::shared_ptr<org::ResourceGroup> slabs, bool terrainRvt)
-        : m_mode(mode), m_hits(std::move(hits)), m_slabs(std::move(slabs)), m_terrainRvt(terrainRvt) {}
+    RayTracedReflectionsPass(Mode mode, std::shared_ptr<org::Buffer> hits, std::shared_ptr<org::ResourceGroup> slabs)
+        : m_mode(mode), m_hits(std::move(hits)), m_slabs(std::move(slabs)) {}
 
     // The hit buffer both passes and the hit classification share, at render resolution.
     static std::shared_ptr<org::Buffer> CreateHitBuffer() {
@@ -76,7 +72,6 @@ public:
     RayTracedReflectionsBindings Declare(org::PassBuilder& builder) {
         RayTracedReflectionsBindings bindings{};
         bindings.trace = m_mode == Mode::Trace;
-        bindings.terrainRvt = m_terrainRvt;
         // Ray queries against clusters need shader model 6.10.
         const auto sm610 = [](br::ComputePipelineDesc desc) {
             desc.shader.target = L"cs_6_10";
@@ -99,8 +94,6 @@ public:
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
         // Materials seen in reflections ask for their mips like any others.
         builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
-        // The terrain module's frame, the material rows and, with the RVT, its pages and requests.
-        br::render::DeclareBrTerrainSampling(builder, m_terrainRvt);
         bindings.hits = builder.UnorderedAccess(m_hits).View();
         clod::DeclareCLodRayTracing(builder);
         if (m_mode == Mode::Trace) {
@@ -126,13 +119,6 @@ public:
             builder.NameUse(org::ResourceIdentifier{ plane }, builder.ShaderResource(std::string_view{ host }));
         }
         builder.ShaderResource(br::render::program_res::RowRecords);
-        builder.UnorderedAccess(br::render::program_res::OldPathCounters); // the terrain shade's count (stage 14a)
-        // The terrain shade's defines: the terrain resolve.
-        const std::vector<br::PipelineShaderDefine> terrainDefines = {
-            { L"PSO_IMAGE_BASED_LIGHTING", L"1" }, { L"PSO_DEFERRED", L"1" }, { L"VISUTIL_COLOR_ONLY_GBUFFER_EVAL", L"1" }, { L"PSO_TERRAIN", L"1" },
-        };
-        bindings.shadeTerrainPipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(L"Shaders/Reflections/rayTracedReflectionShade.hlsl",
-            L"CLodRtReflectionShadeCS", "CLod.RayTracing.ReflectionShadeTerrain.PSO", terrainDefines)));
         bindings.programShadePipeline = br::render::DeclarePipeline(sm610(br::render::ComputePipeline(
             L"Shaders/Reflections/rayTracedReflectionProgramShade.hlsl", L"CLodRtReflectionProgramShadeCS", "CLod.RayTracing.ReflectionProgramShade.PSO",
             { { L"PSO_IMAGE_BASED_LIGHTING", L"1" }, { L"PSO_DEFERRED", L"1" } })));
@@ -176,14 +162,7 @@ public:
                     br::render::PushMiscConstants(recording, constants);
                     recording.Commands().Dispatch(groupsX, groupsY, 1u);
                 } else {
-                    // The terrain shade names the RVT's slots.
-                    static constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
-                    org::PassRecordContext::BindOptions options{};
-                    if (!bindings.terrainRvt) options.absentPrefixes = kRvtPrefixes;
-                    recording.BindComputePipeline(bindings.shadeTerrainPipeline, options);
-                    br::render::PushMiscConstants(recording, constants);
-                    recording.Commands().Dispatch(groupsX, groupsY, 1u);
-                    recording.BindComputePipeline(bindings.programShadePipeline, options);
+                    recording.BindComputePipeline(bindings.programShadePipeline);
                     br::render::PushMiscConstants(recording, constants);
                     recording.Commands().Dispatch(groupsX, groupsY, 1u);
                 }
@@ -202,5 +181,4 @@ private:
     Mode m_mode;
     std::shared_ptr<org::Buffer> m_hits;
     std::shared_ptr<org::ResourceGroup> m_slabs;
-    bool m_terrainRvt = false;
 };

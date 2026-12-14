@@ -30,8 +30,7 @@ float OpenPBRApplySpecularWeightToIor(float ior, float specularWeight)
 }
 
 // Closure 0: the slab's base layer (slabClosureSlab.hlsli: one GGX lobe with Schlick Fresnel from an RGB F0, F90 from F0, over an
-// EON diffuse), from a base colour, a metalness and OpenPBR's other parameters. The terrain's evaluation stores it and its ray hits fill
-// their fragment from it (terrainMaterial.hlsli FillFragmentInfoFromBase). Metalness mixes the endpoints' parameters (TG 8.1):
+// EON diffuse), from a base colour, a metalness and OpenPBR's other parameters. A host's own surface (a custom surface node) stores it. Metalness mixes the endpoints' parameters (TG 8.1):
 // with B = base_color * base_weight, the diffuse albedo is B (1 - m) and
 // F0 = lerp(specular_color * F0(ior, specular_weight applied), B * specular_color, m). The coat's F0 comes from coat_ior.
 struct SlabMaterialBase

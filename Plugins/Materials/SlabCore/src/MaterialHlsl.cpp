@@ -2492,6 +2492,7 @@ namespace slab::mg {
 				}
 			}
 			out.displacementUvSet = sets.size() == 1 ? sets.front() : kInvalid;
+			out.displacementUvSets = static_cast<uint32_t>(sets.size());
 		}
 		out.includes = gen.includes;
 

@@ -351,7 +351,7 @@ public sealed class MaterialBaselines : Scenario
                 ctx.Log($"{mode.Name} {repeat}: captured to {directory}");
             }
             if (exact && !mode.PathTraced) ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
-            // The program table's counts, the fixed path's work among them (old_path, old_path_peak: Materials_Cutover.md 14a, 14b).
+            // The program table's counts.
             ctx.Log($"{mode.Name}: programs {ctx.Commands.Invoke("material.programs")}");
         }
         ctx.Settings.Set("enablePathTracing", false);

@@ -138,29 +138,17 @@ struct LightInfo {
 };
 
 // The material table row (PerMaterialCB in ShaderBuffers.h; Materials_Cutover.md stage 14e): what hosts read beside a material's
-// program. The raster flags, the displacement switch and range with the description's height texture, the terrain set, the
-// opacity micromap identity, and the surface identity and record flags the program host and the terrain store.
+// program. The material flags, the opacity micromap identity, and the surface identity and record flags the program host
+// stores. Nothing a material evaluates with (OP7.3).
 struct MaterialInfo {
     uint materialFlags;
-    uint heightMapIndex; // the description's height texture, 0 while it has none
-    uint heightUvSetIndex;
-    uint terrainSetIndex;
-
-    float geometricDisplacementMin;
-    float geometricDisplacementMax;
-    uint geometricDisplacementEnabled;
     uint ommIdentity; // opacity micromaps baked for this material (CLodOpacityMicromapCache.h), else 0
+    uint surfaceFlags;
+    uint recordFlags; // surfaceFlags with the metallic (8), coat (9), fuzz (10) and glint (12) bits a program's pixel stores
 
     uint2 sourceMaterialId;
     uint semanticFamily;
-    uint surfaceFlags;
-
-    float4 glintParameters;
-
-    uint glintEnabled;
     uint diagnosticReason;
-    uint recordFlags; // surfaceFlags with the metallic (8), coat (9), fuzz (10) and glint (12) bits a program's pixel stores
-    uint pad0;
 };
 
 // A material's coverage row (PerMaterialCoverageCB in ShaderBuffers.h; docs/material/Materials_Cutover.md stage 10).

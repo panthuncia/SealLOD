@@ -1,6 +1,6 @@
 // Reflections, first stage: trace one mirror ray per pixel and record what it hit. Hits on a material live on a program are
-// classified and evaluated into the hit surface (stage 7), and rayTracedReflectionShade.hlsl lights them from it; the others it
-// shades with the fixed material resolve. Every pixel gets radiance here, because the composite
+// classified and evaluated into the hit surface (stage 7), and rayTracedReflectionProgramShade.hlsl lights them from it; a hit
+// on no live program gets the environment. Every pixel gets radiance here, because the composite
 // uses this texture in place of the environment: pixels that don't trace or don't hit get the environment itself.
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"

@@ -205,6 +205,8 @@ private:
 		// A terrain row's instance values (br::materials::TerrainGraphArguments), from its host row.
 		uint32_t terrainSet = 0;
 		uint32_t terrainSampleFlags = 0;
+		float terrainDisplacementMin = 0.0f; // both 0: the row does not displace
+		float terrainDisplacementMax = 0.0f;
 	};
 	struct ContentCompileResult;
 	bool ContentRowCurrent(const ContentCompileJob& job);

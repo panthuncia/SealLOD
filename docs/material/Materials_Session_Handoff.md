@@ -1,30 +1,34 @@
-# Materials overhaul: session handoff (2026-12-12)
+# Materials overhaul: session handoff (2026-12-14)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
 
 ## 1. Where things stand
 
-- **Paused by the owner** after OP7.2. Resume only when the owner says so.
-- **Last commits:**
+- **OP7.3 is done and gated** (2026-12-14); its changes are in the working trees for the orchestrator to commit, in the
+  order Plugins/ClusterLOD, Plugins/Terrain, BasicRenderer, SARP. Until then the last commits are OP7.2's:
 
   | Repo | Commit | What |
   |---|---|---|
   | Plugins/Terrain | `1e5058c` | Layer glint as named fields; region-binned evaluation dropped |
   | BasicRenderer | `d9effbb1` | Materials OP7.2: terrain as a compiled program |
-  | SARP | `53fd37c` | Bump BasicRenderer (OP7.2) and gate harness changes |
+  | SARP | `b4646f0` | Bump BasicRenderer: materials session handoff after OP7.2 |
 
   Nothing is pushed. Never push.
-- **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7.1 (overlay sources and weight policies) and OP7.2 (custom surface nodes, terrain
-  as a program, region path deleted). Each has a row in the plan's §17.
+- **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7.1 (overlay sources and weight policies), OP7.2 (custom surface nodes, terrain
+  as a program, region path deleted) and OP7.3 (terrain in rays and displacement, CLod's terrain special cases out,
+  `OldPathCounters` and `MaterialInfo`'s evaluation fields deleted). Each has a row in the plan's §17.
 - **Remaining:**
-  - OP7.3: terrain in rays and displacement; CLod's terrain special cases out; `OldPathCounters` deleted.
   - OP7.4: the terrain overlay source and mesh blending, plus the W22/W23 fix described in §4.
   - OP7.5: decal accumulation, OP7's hdr-noise run and its close-out.
   - Then OP8 (open extension) and OP9 (content).
-- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP7.2 and preprocessed.
-  `build/materials_gate/reference` is valid and includes the new terrain-pose reference. There is no valid pre bundle, so
-  take `pre-snapshot --git-head` before editing.
+- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP7.3 and preprocessed.
+  `build/materials_gate/reference` is valid: it has the demo terrain fixture's references (taken at OP7.3's start) and
+  SaveLab captures for the poses `terrain`, `terrain-pt` and `terrain-rays` (taken from OP7.3's own post launches, W35).
+  `build/materials_gate/pre` is OP7.2's bundle. After OP7.3 is committed, and before editing: deploy, build
+  `BasicRendererDemo` (the `all` target does not relink the demo), preprocess, `pre-snapshot`, then
+  `savelab --poses terrain,terrain-pt,terrain-rays --sides pre,pre --update-captures`, so the next stage has SaveLab images
+  and timings from its start. Empty `NO_PRE` (W32): the new pre bundle has the terrain fixture.
 
 ## 2. Read these, in this order
 
@@ -33,8 +37,8 @@ once, then work from the plan.
    - §11.3, the Community Shaders mapping.
    - §13, decisions OD1-OD32 and LS1-LS6.
    - §17, the status rows, especially OP6 close-out, OP7.1 and OP7.2.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D32 and workarounds W1-W31. Next free numbers are **D33**
-   and **W32**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D38 and workarounds W1-W40. Next free numbers are **D39**
+   and **W41**.
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md): the study behind LS1-LS6.
 4. [Module_Boundary_Survey.md](Module_Boundary_Survey.md) and [Module_Resource_Ownership.md](Module_Resource_Ownership.md)
    for the module boundaries, decisions OD20-OD27.
@@ -126,25 +130,29 @@ commits and talks to the owner.
   agent builds.
 - **GPU.** GPU tests are allowed, with one compute queue per process.
 
-## 6. Open items carried from OP7.2
+## 6. Open items carried from OP7.3
 
-1. **W31, until OP7.3.** Reyes still displaces terrain through the fixed terrain displacement, which reads `MaterialInfo`.
-   Reflections (`TERRAIN_SECONDARY_HITS`) and the path tracer's terrain hit groups still shade terrain hits themselves,
-   although the terrain program's ray-hit variant is built.
+1. **W31, narrowed.** Only `hostEvaluationDebug` is left on the terrain binding (the terrain and RVT debug views and the
+   RVT telemetry variant).
 2. **RVT telemetry.** The `kMaterialProgramHostRvtTelemetry` variant compiles on first use when the debug switch is on;
    the preprocess doesn't warm it. Decide whether this debug toggle is an exception to the no-first-use-compile rule, or
    warm it.
-3. **Not checked live:** the terrain and RVT debug views, and toggling RVT telemetry at runtime.
+3. **Not checked live:** the terrain and RVT debug views, toggling RVT telemetry at runtime, and the renamed settings
+   `terrainReyesNormalBlend`/`terrainReyesNormalMipBias` in the debug panel.
 4. **`OUTPUT_MATERIAL_EVAL_FEATURES`** shows 0 in its red channel for terrain.
-5. **`OldPathCounters.terrainPixels`** is always 0. OP7.3 deletes the counters (W3).
-6. **SaveLab program counts are one higher** than before OP7.2, because the terrain program is always bound.
-7. **W29.** The RVT bake calls the surface provider instead of the terrain program's surface slice.
-8. **W28.** A custom surface node's shape may only be one Slab, with or without a glint.
-9. **W30.** `check_blend` widens raster tile terms by the launch's history noise.
-10. **Gate flakes.** Each of these passes on one retry:
+5. **SaveLab images have no pre-change baseline yet (W35, D34).** `frame.capture` works again from OP7.3's host; OP7.4 is
+   the first stage that can compare SaveLab images across its change.
+6. **Terrain fixture noise (W34).** The sphere's sun highlight and the displaced terrain's RVT residency differ between
+   launches of one build; the gate judges them with rules of their own.
+7. **Cold demo launches (D35, D36).** `terrain-displacement` and `terrain-rays` can fail their first launch on a cold
+   shader store and pass the next. The gate's demo step retries once.
+8. **W29.** The RVT bake calls the surface provider instead of the terrain program's surface slice.
+9. **W28.** A custom surface node's shape may only be one Slab, with or without a glint.
+10. **W30.** `check_blend` widens raster tile terms by the launch's history noise.
+11. **Gate flakes.** Each of these passes on one retry:
     - `BasicTelemetryTests` 0xc0000409 under -j16;
     - "Failed to set DLSS constants";
-    - the GraphHost submission error in `custom-surface-pt`;
+    - the GraphHost submission error in `custom-surface-pt`, and D33's alias placement failure in `terrain-pt`;
     - `growth` bindings not live in 8 s;
     - "Static scene cut has owned groups but no selectable pages";
     - D31's shutdown leak;
@@ -152,13 +160,20 @@ commits and talks to the owner.
     - D20a and D20b in the Hair passes.
 
     Never take a reference from a launch that hit D20b.
-11. **Recorded bundles.** Pre-side launches record old keys into the compile manifest, so the post preprocess reports a few
-    dropped "failed" bundles. This is harmless; check those lines before calling one a defect.
-12. **Unattended runs** need the display kept awake (`SetThreadExecutionState`) and the session unlocked; otherwise demo
-    scenarios throttle to about 43 Hz and time out.
-13. **Other open rows.**
-    - Defects: D8, D17, D20-D26, D29 and D31 (D30 is narrowed; see its row).
-    - Workarounds: W1-W3, W5-W8, W10-W18, W20-W30.
+12. **Recorded bundles.** Pre-side launches record old keys into the compile manifest, so the post preprocess reports a few
+    dropped "failed" bundles (after OP7.3: the `PSO_TERRAIN` evaluation and `rayTracedReflectionShade.hlsl`). This is
+    harmless; check those lines before calling one a defect.
+13. **Unattended runs** need the display kept awake and the session unlocked; the harness calls
+    `SetThreadExecutionState` itself now. Demo scenarios that sit near 43 Hz are throttled: don't trust that run.
+14. **Reflection timing (W40).** OP7.3 moved terrain hit shading from `Ray Traced Reflections Pass` into
+    `ReflectionHitEvaluatePass`, and the SaveLab reflection workload varies between launches of one build (terrain hits 2.17M
+    against 3.42M over 8 frames in two pre launches). The gate judges the two passes' sum at the `terrain-rays` pose and
+    profiles `ReflectionHitHistogramPass` as the workload's measure; compare launches whose histogram times match.
+15. **Program counts vary (D38).** SaveLab counts 15, 16 or 18 programs between launches of one build, OP7.2's exe as well:
+    texture-override materials convert to different programs. Rows, objects and picks are stable.
+16. **Other open rows.**
+    - Defects: D8, D17, D20-D26, D29, D31, D33, D35, D36 and D38 (D30 is narrowed; see its row).
+    - Workarounds: W1, W2, W5-W8, W10-W18, W20-W40 (W31 narrowed).
 
 ## 7. Traps worth knowing before touching code
 
@@ -169,12 +184,23 @@ commits and talks to the owner.
 - **Prefix order is part of the shader store key.** Reordering it makes the next preprocess cold (about 4.5 min).
 - **Converter sources are fingerprinted.** `Material.cpp` and other converter sources are in the import fingerprint, so
   changing them rewrites NIF payloads. That makes the pre side's SaveLab invalid: judge post against the reference instead.
+- **The material row is not in the fingerprint.** `ShaderBuffers.h` is not a converter source: OP7.3 shrank
+  `PerMaterialCB` without rewriting payloads, and its pre side stayed valid. Check the `FILES` list
+  (`BasicRenderer/CMakeLists.txt`) before assuming a cold run.
+- **A displacement slice is evaluated a point at a time.** A node that needs its patch (the terrain's height samples three
+  corners from one RVT level) reads the host's point patch (`materials_program_host.hlsli`, W36). Keep the terrain's
+  point path free of raster footprints: a ray hit or a dicing pass has no screen derivatives.
+- **Shader comments don't change store keys.** A comment-only shader edit recompiled nothing in the preprocess.
 - **The shaders directory is a symlink.** BasicRenderer's `shaders` is a symlink, and the harness's pre side swaps shader
   trees (W12). Don't edit shaders while a gate runs.
 - **New files and the build-input audit.** New untracked files fail `RendererBuildInputAudit` until staged. Verify with a
   temporary `GIT_INDEX_FILE` and `git add -N`.
 - **Standalone DXC fails.** DXC run outside the renderer can't compile module shaders, because it lacks the renderer's
   generated resource-name prologue.
+- **The harness prunes run directories.** `--keep-runs` defaults to 3, and every invocation deletes the oldest beyond it,
+  a gate run included. Pass a larger value while a stage's results are still needed, and copy captures out first.
+- **The `all` target does not relink the demo.** `full-build` (`build.cmd 16 all`) leaves `BasicRendererDemo` stale; run
+  `build` (its default target is the demo) before a demo gate.
 - **Git Bash quirks.** Heredocs turn `\\` into `\`, and `sed -i` strips CR from CRLF files. Prefer the Edit tool.
 - **Register pressure.** The D32 lesson: values kept live across a program's sampling cost a lot in terrain. Read
   identity-like records after evaluation.

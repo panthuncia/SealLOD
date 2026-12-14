@@ -5,8 +5,8 @@
 //   - Programs: each bound program's file (MaterialProgramSources) under the host's generated root, and a copy in the archive root,
 //     which a host keeps beside its compile manifest so that an offline compile from another folder finds the file at the same
 //     logical path (RestoreArchived copies the archive back).
-//   - Displacement cases: a program with a displacement output (one that reads its height through one UV set:
-//     GeneratedProgram::displacementUvSet) is a case, numbered by the low 32 bits of its displacement slice's key
+//   - Displacement cases: a program with a displacement output a host can evaluate at a point (one that reads at most
+//     one UV set: GeneratedProgram::displacementUvSets) is a case, numbered by the low 32 bits of its displacement slice's key
 //     (GeneratedProgram::displacementKey, a hash of EvaluateDisplacement's text; DisplacementCase). Programs with equal slices
 //     share one case (OP6.4): the dispatch calls the first one's EvaluateDisplacement, whose text is theirs too.
 //     The dispatch is a generated file, MaterialsPrograms/d_<id>.hlsli (id a hash of its text), with one function over every

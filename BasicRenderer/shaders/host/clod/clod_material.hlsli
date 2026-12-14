@@ -30,6 +30,8 @@
 //   uint ClodHostRaySampleRequirements(uint rasterMaterial)           the raster sample bits a hit fills for the material
 //   bool ClodHostRayAlphaTransparent(CLodRasterSample sample, float footprintUv, bool testMip)   sample.uv: ClodHostCoverageUvSet's
 //   uint ClodHostOmmIdentity(uint rasterMaterial)                     the micromaps baked for the material (0: none)
+//   uint ClodHostRayHitGroupContribution(uint rasterMaterial)         what a ray tracing instance drawing the material adds to
+//                                                                     a ray's hit group index (0: the pipeline's first groups)
 //   void ClodHostRequestRayAlphaTestMips(uint rasterMaterial)         asks streaming for the mips ray alpha tests sample
 //
 // CLodHost/clod_material_displacement.hlsli: Reyes geometric displacement.

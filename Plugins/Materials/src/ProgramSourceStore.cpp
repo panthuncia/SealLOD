@@ -47,7 +47,8 @@ namespace materials {
 	} // namespace
 
 	uint32_t DisplacementCase(const slab::mg::GeneratedProgram &source) {
-		if (!source.ok || source.displacementUvSet == slab::mg::kInvalid || source.displacementRoles.empty() || source.displacementKey == 0u) return 0u;
+		// A slice a host can evaluate at a point: it reads one UV set, or none (a slice over positions or host nodes alone).
+		if (!source.ok || source.displacementUvSets > 1u || source.displacementKey == 0u) return 0u;
 		const uint32_t caseId = static_cast<uint32_t>(source.displacementKey);
 		return caseId != 0u ? caseId : 1u;
 	}

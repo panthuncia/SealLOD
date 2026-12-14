@@ -281,11 +281,8 @@ namespace br::staticimport
 						palette.reserve(paletteMaterials.size());
 						for (std::size_t entry = 0; entry < paletteMaterials.size(); ++entry) {
 							const auto& paletteMaterial = *paletteMaterials[entry];
-							CLodMaterialPaletteEntry row{};
-							row.materialDataIndex = request.paletteMaterialDataIndices[entry];
-							row.rasterBucketIndex = materialManager->AcquireRasterBucket(
-								ComposeDirectStaticRasterFlags(*request.mesh, paletteMaterial));
-							palette.push_back(row);
+							palette.push_back(MakeMaterialPaletteEntry({ request.paletteMaterialDataIndices[entry],
+								materialManager->AcquireRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, paletteMaterial)) }));
 						}
 					}
 					keys.push_back(request.key);

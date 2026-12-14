@@ -605,31 +605,32 @@ namespace {
 		std::printf("[pass] gaps\n");
 	}
 
-	// The terrain program (OP7.2): a SarpTerrain description converts to the terrain graph, whatever else it says; its terrain set
-	// and sample flags are instance values, so every terrain row binds one program; the program is one Slab with a glint, opaque,
-	// one-sided, with no displacement slice, its occlusion and blend.height from the value nodes.
+	// The terrain program (OP7.2): a SarpTerrain description converts to the terrain graph, whatever else it says; its terrain set,
+	// sample flags and displacement range are instance values, so every terrain row binds one program; the program is one Slab
+	// with a glint, opaque, one-sided, its occlusion and blend.height from the value nodes, and its displacement slice the height
+	// node over the range (OP7.3), a displacement case though it reads no UV set.
 	void TestTerrain() {
 		MaterialDescription terrain;
 		terrain.sourceFamily = MaterialSourceFamily::SarpTerrain;
 		terrain.roughness.factor = 0.9f;
 		terrain.enableGeometricDisplacement = true;
-		const MaterialDescriptionGraph a = BuildMaterialDescriptionGraph(terrain, { 3u, br::materials::kTerrainSampleGeometricDisplacement });
+		const MaterialDescriptionGraph a = BuildMaterialDescriptionGraph(terrain, { 3u, br::materials::kTerrainSampleGeometricDisplacement, -0.1f, 0.3f });
 		const MaterialDescriptionGraph b = BuildMaterialDescriptionGraph(terrain, { 7u, 0u });
 		Require(a.Covered() && a.terrain && b.terrain && a.approximations == 0u, "terrain converts to the terrain graph");
 		Require(a.graph.outputs.occlusion.Valid() && a.graph.outputs.blend.size() == 1 && a.graph.outputs.blend[0].name == "height" &&
-					!a.graph.outputs.displacement.Valid() && !a.graph.outputs.twoSided,
-			"the terrain graph's outputs: surface, occlusion and blend.height; no displacement; one-sided");
+					a.graph.outputs.displacement.Valid() && !a.graph.outputs.twoSided,
+			"the terrain graph's outputs: surface, occlusion, blend.height and displacement; one-sided");
 		const slab::mg::CompileResult ca = slab::mg::CompileMaterial(a.graph, Host(), Options());
 		const slab::mg::CompileResult cb = slab::mg::CompileMaterial(b.graph, Host(), Options());
 		Require(ca.Ok() && cb.Ok() && !ca.proxy && ca.program && cb.program, "the terrain program compiles:\n" + slab::mg::FormatDiagnostics(ca.diagnostics));
-		Require(ca.program->hash.value == cb.program->hash.value, "the terrain set and sample flags are not program identity");
+		Require(ca.program->hash.value == cb.program->hash.value, "the terrain set, sample flags and displacement range are not program identity");
 		Require(ca.instance.block != cb.instance.block, "the terrain set and sample flags are instance values");
 		const slab::mg::SurfaceShape& shape = ca.program->surface;
 		Require(shape.closures == 1 && shape.customSurfaces == 1 && shape.glints == 1 && !shape.maySimple, "one Slab with a glint");
 		Require(ca.program->alphaMode == slab::mg::AlphaMode::Opaque && !ca.program->twoSided && ca.program->coverage.cls == slab::mg::CoverageClass::Opaque,
 			"the terrain program is opaque and one-sided");
 		const slab::mg::ProgramSlice* displacement = ca.program->FindSlice("displacement");
-		Require(!displacement || !displacement->present, "the terrain program has no displacement slice");
+		Require(displacement && displacement->present, "the terrain program has a displacement slice");
 		const slab::mg::GeneratedProgram hlsl = slab::mg::GenerateProgramHlsl(*ca.program, Host());
 		const auto count = [&](const std::string& what) {
 			size_t n = 0;
@@ -639,8 +640,8 @@ namespace {
 		Require(hlsl.ok && count("#include \"MaterialsHost/terrain_surface_node.hlsli\"") == 1 &&
 					count(std::string("Fn_") + br::materials::kTerrainSurfaceNode + "(s, ") == 1 &&
 					count(std::string("Fn_") + br::materials::kTerrainOcclusionNode + "(s, ") >= 1 &&
-					count(std::string("Fn_") + br::materials::kTerrainHeightNode + "(s, ") == 1,
-			"the terrain program calls the surface and height nodes once (occlusion also in the occlusion-only entry) and includes their file\n" + hlsl.source);
+					count(std::string("Fn_") + br::materials::kTerrainHeightNode + "(s, ") == 2,
+			"the terrain program calls the surface node once, the height node in its blend and displacement entries (occlusion also in the occlusion-only entry) and includes their file\n" + hlsl.source);
 		{
 			// The surface and occlusion nodes share one terrain evaluation per sample (terrain_surface_node.hlsli), keyed by the
 			// position and the terrain set: in the surface entry both calls must pass the same set and flags expressions, or the

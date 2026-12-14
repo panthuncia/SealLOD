@@ -681,7 +681,6 @@ namespace {
 	// clodMaterialSlot.hlsli's CLOD_RASTER_FLAG_*: the raster flags CLod decides by, carried in the coverage row.
 	constexpr unsigned int kClodRasterFlagAlphaTest = 1u << 0u;
 	constexpr unsigned int kClodRasterFlagDoubleSided = 1u << 1u;
-	constexpr unsigned int kClodRasterFlagTerrain = 1u << 2u;
 
 	void AddCoverageRead(PerMaterialCoverageCB& row, DirectX::XMUINT4 read, unsigned int channel) {
 		const unsigned int index = row.reads & kMaterialCoverageReadCountMask;
@@ -697,7 +696,6 @@ namespace {
 		const unsigned int flags = base.materialFlags;
 		if ((flags & MaterialFlags::MATERIAL_ALPHA_TEST) != 0u) row.rasterFlags |= kClodRasterFlagAlphaTest;
 		if ((flags & MaterialFlags::MATERIAL_DOUBLE_SIDED) != 0u) row.rasterFlags |= kClodRasterFlagDoubleSided;
-		if ((flags & MaterialFlags::MATERIAL_TERRAIN) != 0u) row.rasterFlags |= kClodRasterFlagTerrain;
 		row.factor = base.baseColorFactor.w;
 		row.cutoff = base.alphaCutoff;
 		row.uvTransformLinearDelta = base.uvTransformLinearDelta;
@@ -758,6 +756,11 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 	offered.terrainSet = row.base.terrainSetIndex;
 	offered.terrainSampleFlags = (row.base.materialFlags & MaterialFlags::MATERIAL_GEOMETRIC_DISPLACEMENT) != 0u
 		? br::materials::kTerrainSampleGeometricDisplacement : 0u;
+	// A terrain row's geometric displacement range, when it displaces by enough to matter (as the fixed path decided it).
+	if (row.base.geometricDisplacementEnabled != 0u && row.base.geometricDisplacementMax - row.base.geometricDisplacementMin > 1e-5f) {
+		offered.terrainDisplacementMin = row.base.geometricDisplacementMin;
+		offered.terrainDisplacementMax = row.base.geometricDisplacementMax;
+	}
 	PostMaterialMutation([this, job = std::move(offered)]() mutable {
 		if (!ContentRowCurrent(job)) return;
 		if (!m_programTable->RowHasBinding(job.slot)) {
@@ -829,7 +832,8 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 		return result;
 	}
 	result.converted = br::materials::BuildMaterialDescriptionGraph(*source,
-		br::materials::TerrainGraphArguments{ result.job.terrainSet, result.job.terrainSampleFlags });
+		br::materials::TerrainGraphArguments{ result.job.terrainSet, result.job.terrainSampleFlags, result.job.terrainDisplacementMin,
+			result.job.terrainDisplacementMax });
 	if (result.converted.gaps != 0u) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
 		result.gaps = result.converted.gaps;
@@ -920,10 +924,12 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	binding.source = sourceIt->second;
 	// The displacement's bound comes from the library's arguments (OP6.4): the program has none of its own (W18).
 	binding.displacementBound = static_cast<float>(slab::mg::library::DisplacementBound(result.converted.arguments));
-	// The terrain program (OP7.2): its Reyes patches displace through the host's terrain displacement and its ray hits keep the
-	// terrain's own shading until OP7.3 (Materials_Cutover.md W31).
-	binding.reyesGeometry = result.converted.terrain;
-	binding.hostRayHits = result.converted.terrain;
+	// The terrain program (OP7.3): its displacement is the terrain's height over the row's range, so its bound is the range's
+	// larger end, and the renderer's scale for it the terrain one.
+	if (result.converted.terrain) {
+		binding.displacementBound = (std::max)(std::abs(result.job.terrainDisplacementMin), std::abs(result.job.terrainDisplacementMax));
+		binding.displacementScale = br::render::MaterialDisplacementScale::Terrain;
+	}
 	binding.hostEvaluationDebug = result.converted.terrain;
 	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve, result.proxy ? &*result.proxy : nullptr);
 	stats.compileMicroseconds += result.microseconds;
@@ -2295,8 +2301,7 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 		return DirectX::XMUINT4{ image ? image->GetSRVInfo(0).slot.index : fallbacks.white, texture->SamplerDescriptorIndex(*m_descriptorService), id, 0u };
 	};
 	PerMaterialCoverageCB row = description;
-	row.rasterFlags = (description.rasterFlags & kClodRasterFlagTerrain) | (slot.alphaTest ? kClodRasterFlagAlphaTest : 0u) |
-		(slot.twoSided ? kClodRasterFlagDoubleSided : 0u);
+	row.rasterFlags = (slot.alphaTest ? kClodRasterFlagAlphaTest : 0u) | (slot.twoSided ? kClodRasterFlagDoubleSided : 0u);
 	row.factor = static_cast<float>(slot.row.factor);
 	row.cutoff = static_cast<float>(slot.row.cutoff);
 	// The row's D3D transform u' = t0 u + t1 v + t2, v' = t3 u + t4 v + t5, as MaterialInfo encodes one (zero is the identity).

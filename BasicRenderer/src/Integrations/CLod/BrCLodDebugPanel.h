@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Integrations/Terrain/BrTerrain.h"
 #include "BasicRenderer/Extensions/SettingAccess.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <CLod/Runtime/CLodDiagnostics.h>
@@ -190,11 +191,11 @@ private:
     std::function<float()> getCLodReyesObjectNormalMapBlend;
     std::function<void(float)> setCLodReyesObjectNormalMapBlend;
 
-    float m_clodReyesTerrainNormalBlend = CLodReyesTerrainNormalBlendDefault;
+    float m_clodReyesTerrainNormalBlend = br::render::kTerrainReyesNormalBlendDefault;
     std::function<float()> getCLodReyesTerrainNormalBlend;
     std::function<void(float)> setCLodReyesTerrainNormalBlend;
 
-    int m_clodReyesTerrainNormalMipBias = static_cast<int>(CLodReyesTerrainNormalMipBiasDefault);
+    int m_clodReyesTerrainNormalMipBias = static_cast<int>(br::render::kTerrainReyesNormalMipBiasDefault);
     std::function<uint32_t()> getCLodReyesTerrainNormalMipBias;
     std::function<void(uint32_t)> setCLodReyesTerrainNormalMipBias;
 

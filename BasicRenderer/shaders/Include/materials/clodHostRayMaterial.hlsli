@@ -6,7 +6,7 @@
 //
 // A raster material is a row of BR's material tables (clodHostMaterial.hlsli). The alpha test reads the row's coverage
 // (MaterialCoverageInfo, docs/material/Materials_Cutover.md stage 10): the program's when the row is bound to one, else the
-// description's. Path hits (CLOD_RESOLVE_PATH_HIT, pathTracingHit.hlsli) record streaming feedback from primary hits here, as
+// description's. Path hits (CLOD_RESOLVE_PATH_HIT, pathTrace.lib.hlsl) record streaming feedback from primary hits here, as
 // before: CLod has no say in what streams.
 //
 // A programmable coverage (class 3; Materials_Overhaul_Plan.md OP6.3c, §16 item 6) cannot run a program of its own inside a ray
@@ -163,6 +163,13 @@ bool ClodHostRayAlphaTransparent(CLodRasterSample sample, float footprintUv, boo
 uint ClodHostOmmIdentity(uint rasterMaterial)
 {
     return ClodHostLoadCoverage(rasterMaterial).ommIdentity;
+}
+
+// What a ray tracing instance drawing the material adds to a ray's hit group index. BasicRenderer has one set of hit groups:
+// every material shades in its program's group, which ray generation selects (pathTrace.lib.hlsl PathTraceProgramGroup).
+uint ClodHostRayHitGroupContribution(uint rasterMaterial)
+{
+    return 0u;
 }
 
 void ClodHostRequestRayAlphaTestMip(uint textureIndex, uint streamingTextureID)

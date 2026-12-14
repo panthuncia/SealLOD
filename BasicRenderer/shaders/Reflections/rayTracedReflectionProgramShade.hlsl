@@ -1,7 +1,7 @@
 // Reflections, the program hits' shade (docs/material/Materials_Cutover.md stage 7): a hit whose material is live on a program
 // was classified into its program's bin and evaluated with ray-cone derivatives into the hit surface (layout 7, the surface
 // targets under their hit names, RayTracedReflectionsPass.h). This lights it from there, as the deferred pass lights a pixel:
-// FormSurfaceLoad, then the shared light loop. Hits on other materials are rayTracedReflectionShade.hlsl's.
+// FormSurfaceLoad, then the shared light loop. A hit with no bin (its row's ray hit variant is not live yet) is not shaded.
 // The pass names the hit surface's planes under the surface's names, so the surface loads read them.
 #define LIGHTING_SLAB_SURFACES 1
 #define LIGHTING_FORM_SURFACES 1
@@ -42,7 +42,7 @@ void CLodRtReflectionProgramShadeCS(uint3 id : SV_DispatchThreadID)
     GetFragmentInfoCanonicalSurface(id.xy, -hit.direction, positionVS, position, SCREEN_SPACE_AO_MODE_OFF, fragment);
 
     // This pass sets none of the lighting root switches, so it states its options: every light, and the sun's visibility by
-    // ray, as the fixed hit shade.
+    // ray.
     DirectLightingOptions lightingOptions = MakeDirectLightingOptions(true, SHADOWING_MODE_NONE);
     if (HasSunLight(perFrame)) {
         StructuredBuffer<LightInfo> lights = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::InfoBuffer)];

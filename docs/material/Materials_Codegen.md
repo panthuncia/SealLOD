@@ -155,7 +155,8 @@ includes `materialKernel.hlsli`.
 - The terrain program (OP7.2) is a graph of three custom nodes BasicRenderer registers as Function providers
   (`BrMaterialPrograms.cpp` `ContentProgramProviders`; graph `MaterialDescriptionGraph.cpp` `BuildTerrainMaterialGraph`):
   `ND_terrain_surface` (shape Slab with a glint) on `surface`, `ND_terrain_occlusion` on `occlusion` and `ND_terrain_height`
-  on `blend.height`. Each reads `Pworld` (passthrough, with its gradients), `Nworld`, `color0` and two integer instance
+  on `blend.height` and, scaled into the row's displacement range, on `displacement` (OP7.3: a displacing terrain row
+  displaces through this slice, which reads no UV set). Each reads `Pworld` (passthrough, with its gradients), `Nworld`, `color0` and two integer instance
   values (terrain set, sample flags), so one program serves every terrain set. Their HLSL is
   `MaterialsHost/terrain_surface_node.hlsli`; the surface and occlusion nodes share one terrain evaluation per sample. A
   node's glint coordinate may already be in D3D texture space (`MATERIALS_CLOSURE_GLINT_COORD_TEXTURE` with

@@ -98,16 +98,16 @@ void CLodDebugPanel::Initialize() {
     m_clodReyesObjectNormalMapBlend = getCLodReyesObjectNormalMapBlend();
     observerSetting(m_clodReyesObjectNormalMapBlend, CLodReyesObjectNormalMapBlendSettingName);
 
-    getCLodReyesTerrainNormalBlend = settingsManager.getSettingGetter<float>(CLodReyesTerrainNormalBlendSettingName);
-    setCLodReyesTerrainNormalBlend = settingsManager.getSettingSetter<float>(CLodReyesTerrainNormalBlendSettingName);
+    getCLodReyesTerrainNormalBlend = settingsManager.getSettingGetter<float>(br::render::kTerrainReyesNormalBlendSettingName);
+    setCLodReyesTerrainNormalBlend = settingsManager.getSettingSetter<float>(br::render::kTerrainReyesNormalBlendSettingName);
     m_clodReyesTerrainNormalBlend = getCLodReyesTerrainNormalBlend();
-    observerSetting(m_clodReyesTerrainNormalBlend, CLodReyesTerrainNormalBlendSettingName);
+    observerSetting(m_clodReyesTerrainNormalBlend, br::render::kTerrainReyesNormalBlendSettingName);
 
-    getCLodReyesTerrainNormalMipBias = settingsManager.getSettingGetter<uint32_t>(CLodReyesTerrainNormalMipBiasSettingName);
-    setCLodReyesTerrainNormalMipBias = settingsManager.getSettingSetter<uint32_t>(CLodReyesTerrainNormalMipBiasSettingName);
+    getCLodReyesTerrainNormalMipBias = settingsManager.getSettingGetter<uint32_t>(br::render::kTerrainReyesNormalMipBiasSettingName);
+    setCLodReyesTerrainNormalMipBias = settingsManager.getSettingSetter<uint32_t>(br::render::kTerrainReyesNormalMipBiasSettingName);
     m_clodReyesTerrainNormalMipBias = static_cast<int>(getCLodReyesTerrainNormalMipBias());
     m_settingSubscriptions.push_back(settingsManager.addObserver<uint32_t>(
-        CLodReyesTerrainNormalMipBiasSettingName,
+        br::render::kTerrainReyesNormalMipBiasSettingName,
         [this](const uint32_t& newValue) {
             m_clodReyesTerrainNormalMipBias = static_cast<int>(newValue);
         }));
@@ -409,11 +409,11 @@ void CLodDebugPanel::DrawRasterization() {
         m_clodReyesTerrainNormalBlend = std::clamp(m_clodReyesTerrainNormalBlend, 0.0f, 1.0f);
         setCLodReyesTerrainNormalBlend(m_clodReyesTerrainNormalBlend);
     }
-    if (ImGui::SliderInt("Reyes Terrain Normal Mip Bias", &m_clodReyesTerrainNormalMipBias, 0, static_cast<int>(CLodReyesTerrainNormalMipBiasMax))) {
+    if (ImGui::SliderInt("Reyes Terrain Normal Mip Bias", &m_clodReyesTerrainNormalMipBias, 0, static_cast<int>(br::render::kTerrainReyesNormalMipBiasMax))) {
         m_clodReyesTerrainNormalMipBias = std::clamp(
             m_clodReyesTerrainNormalMipBias,
             0,
-            static_cast<int>(CLodReyesTerrainNormalMipBiasMax));
+            static_cast<int>(br::render::kTerrainReyesNormalMipBiasMax));
         setCLodReyesTerrainNormalMipBias(static_cast<uint32_t>(m_clodReyesTerrainNormalMipBias));
     }
     if (ImGui::SliderFloat("Reyes Dice Rate Pixels", &m_clodReyesDiceRatePixels, CLodReyesDiceRatePixelsMin, CLodReyesDiceRatePixelsMax, "%.3f")) {

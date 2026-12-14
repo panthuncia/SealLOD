@@ -158,10 +158,12 @@ namespace slab::mg {
 		// What the displacement stage reads (docs/material/Materials_Cutover.md stage 4c), from the program's displacement slice, so
 		// a host can find the texture and UV set behind EvaluateDisplacement without the source: the binding roles it samples
 		// (Program::roles), the host values it reads (bound provider names: "uv<N>" for a UV set, positions, normals, named host
-		// values), and the one UV set N it reads, kInvalid when it reads none or several. Empty without a displacement output.
+		// values), the one UV set N it reads, kInvalid when it reads none or several, and how many it reads. Empty without a
+		// displacement output.
 		std::vector<uint32_t> displacementRoles;
 		std::vector<std::string> displacementInputs;
 		uint32_t displacementUvSet = kInvalid;
+		uint32_t displacementUvSets = 0;
 		// The displacement slice's key (OP6.4): a hash of EvaluateDisplacement's text, 0 without a displacement output. The text
 		// names no symbol of the program's namespace, so programs with equal keys displace alike (one displacement case).
 		uint64_t displacementKey = 0;

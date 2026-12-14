@@ -828,7 +828,7 @@ void TestMaterialEvaluationRecording()
         bindings.signature = br::tests::ModuleSignatureOf(Signature(4));
         PassFrame frame;
         frame.steps = {{br::tests::ModulePipelineOf(Pipeline(8, reflection)), 2}, {br::tests::ModulePipelineOf(Pipeline(9, reflection)), 5}};
-        frame.frame.constants = {{VISBUF_REYES_USE_NORMAL_MAPS, 0u}, {VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT, std::bit_cast<uint32_t>(0.25f)}};
+        frame.frame.constants = {{VISBUF_REYES_USE_NORMAL_MAPS, 0u}, {MATERIALS_HOST_REYES_TERRAIN_NORMAL_BLEND_AS_UINT, std::bit_cast<uint32_t>(0.25f)}};
         Trace trace;
         auto context = declared.Context(TraceList(trace));
         if (terrainRvt) {
@@ -850,7 +850,7 @@ void TestMaterialEvaluationRecording()
         Require(constants[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(visibleClusters)
             && constants[VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX] == UINT32_MAX
             && constants[VISBUF_REYES_PATCH_INDEX_BASE] == 777 && constants[VISBUF_REYES_USE_NORMAL_MAPS] == 0
-            && constants[VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT] == std::bit_cast<uint32_t>(0.25f),
+            && constants[MATERIALS_HOST_REYES_TERRAIN_NORMAL_BLEND_AS_UINT] == std::bit_cast<uint32_t>(0.25f),
             "material constants lost declared views or the frame's normal configuration");
         const auto indirect = trace.Of(Trace::Kind::Indirect);
         Require(indirect.size() == 2 && indirect[0].offset == 2 * stride && indirect[1].offset == 5 * stride

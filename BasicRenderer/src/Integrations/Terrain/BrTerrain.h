@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include <Terrain/Terrain.h>
@@ -10,9 +11,20 @@ struct UpdateContext;
 // BasicRenderer's use of the terrain module (Plugins/Terrain): the layered terrain material and its runtime virtual texture.
 // BasicRenderer publishes the material rows (TerrainManager, under terrain::res names), implements terrain.textures over its
 // texture streaming (shaders/host/terrain/terrain_textures.hlsli), makes each frame's terrain::Frame (the primary camera and the terrain settings), and its
-// material evaluation, path tracer and reflections call terrain.sample (shaders/Include/materials/terrainMaterial.hlsli). The
-// terrain keeps its own surface; its program's surface node turns it into a closure (MaterialsHost/terrain_surface_node.hlsli).
+// terrain program's nodes call terrain.sample (shaders/host/materials/terrain_surface_node.hlsli): the terrain keeps its own
+// surface and the program's surface node turns it into a closure, in every pass a program runs in (OP7.3).
 namespace br::render {
+
+	// A Reyes patch of the terrain shades with its micro-triangle's normal blended with the terrain's normal at a coarser mip
+	// (MaterialsHost/terrain_surface_node.hlsli): the blend (0 to 1) and the mip bias (0 to kTerrainReyesNormalMipBiasMax).
+	inline constexpr const char* kTerrainReyesNormalBlendSettingName = "terrainReyesNormalBlend";
+	inline constexpr const char* kTerrainReyesNormalMipBiasSettingName = "terrainReyesNormalMipBias";
+	inline constexpr float kTerrainReyesNormalBlendDefault = 0.35f;
+	inline constexpr uint32_t kTerrainReyesNormalMipBiasDefault = 2u;
+	inline constexpr uint32_t kTerrainReyesNormalMipBiasMax = 8u;
+	// The settings now, clamped.
+	float BrTerrainReyesNormalBlend();
+	uint32_t BrTerrainReyesNormalMipBias();
 
 	// The module's frame (terrain::Frame) from an UpdateContext and the terrain settings: the primary camera, the switches, the
 	// RVT's per-frame settings and the published terrain's generation. Made once per frame by MakeBrModuleFrames.

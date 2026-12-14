@@ -53,17 +53,21 @@ namespace br::materials {
 	// TerrainEvaluateSurface's sample flags (TerrainShaders/include/terrain.hlsli TERRAIN_SAMPLE_*).
 	inline constexpr uint32_t kTerrainSampleGeometricDisplacement = 1u << 0;
 
-	// A terrain row's instance values: its terrain set (Material::SetTerrainSetIndex) and sample flags (geometric displacement
-	// when the material has MATERIAL_GEOMETRIC_DISPLACEMENT). They are instance constants, not program identity: every terrain
-	// row binds the one terrain program.
+	// A terrain row's instance values: its terrain set (Material::SetTerrainSetIndex), its sample flags (geometric displacement
+	// when the material has MATERIAL_GEOMETRIC_DISPLACEMENT) and the range its geometric displacement maps the terrain's height
+	// onto (object units along the normal; both 0 for a row that does not displace). They are instance constants, not program
+	// identity: every terrain row binds the one terrain program.
 	struct TerrainGraphArguments {
 		uint32_t terrainSet = 0;
 		uint32_t sampleFlags = 0;
+		float displacementMin = 0.0f;
+		float displacementMax = 0.0f;
 	};
 
 	// The terrain program's graph: br_material's surface is terrain_surface, its occlusion terrain_occlusion and its blend.height
-	// terrain_height, each over the same inputs. Opaque, one-sided, no displacement slice: Reyes patches displace through the
-	// host's terrain displacement until OP7.3 (MaterialProgramBinding::reyesGeometry, Materials_Cutover.md W31).
+	// terrain_height, each over the same inputs. Its displacement is the height mapped onto the row's displacement range
+	// (mix(displacement_min, displacement_max, clamp(terrain_height, 0, 1))): Reyes patches displace through the program's
+	// displacement slice, as any displacing program's (OP7.3). Opaque, one-sided.
 	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain);
 	// The node definitions the terrain graph uses (BuildTerrainMaterialGraph), for registration and tests.
 	slab::mg::CustomNodeDef TerrainSurfaceNodeDef();

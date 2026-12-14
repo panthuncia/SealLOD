@@ -168,6 +168,17 @@ struct PerMeshCB {
     unsigned int materialDataIndex;
     unsigned int rasterBucketIndex;
 };
+// A hierarchy root's palette row is a material record: CLod carries its two words (CLodMaterialPaletteEntry::hostWords).
+static_assert(sizeof(CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
+inline CLodMaterialPaletteEntry MakeMaterialPaletteEntry(const PerMeshCB& record) {
+    CLodMaterialPaletteEntry entry;
+    entry.hostWords[0] = record.materialDataIndex;
+    entry.hostWords[1] = record.rasterBucketIndex;
+    return entry;
+}
+inline PerMeshCB MaterialPaletteRecord(const CLodMaterialPaletteEntry& entry) {
+    return { entry.hostWords[0], entry.hostWords[1] };
+}
 
 // CLod's mesh template row (CLod/Runtime/CLodSceneLayouts.h).
 using PerMeshInstanceCB = clod::CLodMeshTemplate;
@@ -282,52 +293,33 @@ struct MaterialData {
 };
 
 // The material table row (Builtin::PerMaterialDataBuffer; HLSL MaterialInfo in structs.hlsli), indexed by the material slot:
-// what hosts read beside a material's program (Materials_Cutover.md stage 14e). The raster flags, the displacement switch
-// and range with the description's height texture (CLod's dicing and culling, the program host's Reyes fetch), the terrain
-// set, the opacity micromap identity, and the surface identity and record flags the program host and the terrain store.
+// what hosts read beside a material's program (Materials_Cutover.md stage 14e). The material flags, the opacity micromap
+// identity, and the surface identity and record flags the program host stores. Nothing a material evaluates with: a row's
+// displacement is its program's (the row record's displacement entry) and a terrain row's terrain set and displacement range
+// are its program's instance values (OP7.3).
 struct PerMaterialCB {
     unsigned int materialFlags = 0u;
-    unsigned int heightMapIndex = 0u;    // the description's height texture, 0 while it has none (MaterialData::heightMapIndex)
-    unsigned int heightUvSetIndex = 0u;
-    unsigned int terrainSetIndex = 0u;
-
-    float geometricDisplacementMin = 0.0f;
-    float geometricDisplacementMax = 0.0f;
-    unsigned int geometricDisplacementEnabled = 0u;
     // CLodOpacityMicromapCache.h's OpacityMicromapIdentity of an alpha-tested material, else 0.
     unsigned int ommIdentity = 0u;
+    unsigned int surfaceFlags = 0u;
+    unsigned int recordFlags = 0u; // surfaceFlags with MaterialData::programRecordFlags: what a program's pixel stores
 
     DirectX::XMUINT2 sourceMaterialId = {};
     unsigned int semanticFamily = 0u;
-    unsigned int surfaceFlags = 0u;
-
-    DirectX::XMFLOAT4 glintParameters = { 1.0e6f, 0.02f, 1.0f, 0.0f }; // PackMaterialGlint (MaterialDescription.h)
-
-    unsigned int glintEnabled = 0u;
     unsigned int diagnosticReason = 0u;
-    unsigned int recordFlags = 0u; // surfaceFlags with MaterialData::programRecordFlags: what a program's pixel stores
-    unsigned int pad0 = 0u;
 };
-static_assert(sizeof(PerMaterialCB) == 80, "PerMaterialCB must match HLSL MaterialInfo stride.");
-static_assert(offsetof(PerMaterialCB, glintParameters) == 48, "PerMaterialCB layout mismatch.");
+static_assert(sizeof(PerMaterialCB) == 32, "PerMaterialCB must match HLSL MaterialInfo stride.");
+static_assert(offsetof(PerMaterialCB, sourceMaterialId) == 16, "PerMaterialCB layout mismatch.");
 
 inline PerMaterialCB MakePerMaterialCB(const MaterialData& data) {
     PerMaterialCB row;
     row.materialFlags = data.materialFlags;
-    row.heightMapIndex = data.heightMapIndex;
-    row.heightUvSetIndex = data.heightUvSetIndex;
-    row.terrainSetIndex = data.terrainSetIndex;
-    row.geometricDisplacementMin = data.geometricDisplacementMin;
-    row.geometricDisplacementMax = data.geometricDisplacementMax;
-    row.geometricDisplacementEnabled = data.geometricDisplacementEnabled;
     row.ommIdentity = data.ommIdentity;
+    row.surfaceFlags = data.surfaceFlags;
+    row.recordFlags = data.surfaceFlags | data.programRecordFlags;
     row.sourceMaterialId = data.sourceMaterialId;
     row.semanticFamily = data.semanticFamily;
-    row.surfaceFlags = data.surfaceFlags;
-    row.glintParameters = data.glintParameters;
-    row.glintEnabled = data.glintEnabled;
     row.diagnosticReason = data.diagnosticReason;
-    row.recordFlags = data.surfaceFlags | data.programRecordFlags;
     return row;
 }
 

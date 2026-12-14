@@ -1,13 +1,12 @@
 #ifndef BR_CLOD_HOST_DISPLACEMENT_HLSLI
 #define BR_CLOD_HOST_DISPLACEMENT_HLSLI
 
-// BasicRenderer's implementation of the CLod displacement interface (CLodHost/clod_material_displacement.hlsli). Terrain displaces
-// by its heights (the terrain RVT, else the direct terrain sample; reyesPatchCommon.hlsli's arithmetic, which these forward to).
-// Content (every row but terrain) displaces only through its material program's displacement output, once the program table
-// marks it live (clodProgramDisplacement.hlsli; only in passes compiled with the host's displacement variant,
-// MATERIALS_DISPLACEMENT_DISPATCH). Until then it is not displaced (stage 14b). The fixed object height atlas path went in 14d.
-// A live row's switch, bound and UV set come from its program displacement entry (clodProgramDisplacementEntry.hlsli; OP6.4):
-// only the fixed path, terrain, reads the material row.
+// BasicRenderer's implementation of the CLod displacement interface (CLodHost/clod_material_displacement.hlsli). A row displaces
+// only through its material program's displacement output, once the program table marks it live (clodProgramDisplacement.hlsli;
+// only in passes compiled with the host's displacement variant, MATERIALS_DISPLACEMENT_DISPATCH). Until then it is not displaced
+// (stage 14b). A live row's switch, bound, scale and UV set come from its program displacement entry
+// (clodProgramDisplacementEntry.hlsli; OP6.4): no displacing pass reads the material row. The fixed terrain displacement went
+// in OP7.3 (terrain displaces through its program's slice), the fixed object height atlas path in 14d.
 
 #include "include/structs.hlsli"
 #include "include/reyesPatchCommon.hlsli"
@@ -19,11 +18,11 @@
 // What Reyes holds for a patch's material while it splits, dices or rasterizes. CLod passes it back without reading it.
 struct ClodHostDisplacementMaterial
 {
-    MaterialInfo info;       // the fixed path's material row (terrain); zero for a row that displaces through its program
-    uint programCase;        // the displacement dispatch's case of the row's program; 0: not displaced (terrain: its heights)
+    uint programCase;        // the displacement dispatch's case of the row's program; 0: not displaced
     uint programInstanceRow; // the program table's instance row
     uint programUvSet;       // the UV set the program's displacement slice reads
     float programBound;      // the largest program displacement, object units, before the renderer's scale
+    float programScale;      // the renderer's scale for the row
 };
 
 // Distances from the camera over which displacement fades out (start: full, end: none): BR's frame settings.
@@ -40,8 +39,7 @@ float ClodHostDisplacementFadeEnd()
 }
 
 // Every pass reads the row's program displacement entry, so the culling, splitting and dicing passes agree on it with the
-// displacing passes (only those evaluate the program, with the dispatch). Terrain rows are never bound to a program: theirs is
-// 0, and they read the material row.
+// displacing passes (only those evaluate the program, with the dispatch).
 ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMaterial)
 {
     ClodHostDisplacementMaterial material;
@@ -50,45 +48,58 @@ ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMateria
     material.programInstanceRow = program.instanceRow;
     material.programUvSet = program.uvSet;
     material.programBound = program.bound;
-    material.info = (MaterialInfo)0;
-    if (program.caseId == 0u)
-    {
-        StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-        material.info = materials[rasterMaterial];
-    }
+    material.programScale = program.scale;
     return material;
-}
-
-// Whether the fixed path displaces the row: terrain only. Content displaces through its program (stage 14b).
-bool ClodHostDisplacesFixed(ClodHostDisplacementMaterial material)
-{
-    return material.programCase == 0u && (material.info.materialFlags & MATERIAL_TERRAIN) != 0u;
 }
 
 bool ClodHostDisplacementEnabled(ClodHostDisplacementMaterial material)
 {
-    return material.programCase != 0u || (ClodHostDisplacesFixed(material) && ReyesGeometricDisplacementEnabled(material.info));
+    return material.programCase != 0u;
 }
 
 // The largest object-space offset the material can displace a point by.
 float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial material)
 {
-    if (material.programCase != 0u)
-    {
-        return material.programBound * ClodProgramDisplacementScale();
-    }
-    return ClodHostDisplacesFixed(material) ? ReyesGeometricDisplacementMagnitude(material.info) : 0.0f;
+    return material.programCase != 0u ? material.programBound * material.programScale : 0.0f;
 }
 
 // The UV set displacement samples. A patch whose page has fewer sets is not displaced.
 uint ClodHostDisplacementUvSet(ClodHostDisplacementMaterial material)
 {
-    return material.programCase != 0u ? material.programUvSet : material.info.heightUvSetIndex;
+    return material.programUvSet;
+}
+
+// A patch micro-triangle's corners before displacement: patchBary composed through the patch domain into source barycentrics,
+// and the source triangle's positions there.
+void ClodHostPatchTriangleCorners(
+    float3 sourcePosition0,
+    float3 sourcePosition1,
+    float3 sourcePosition2,
+    float3 domain0,
+    float3 domain1,
+    float3 domain2,
+    float3 patchBary0,
+    float3 patchBary1,
+    float3 patchBary2,
+    out float3 sourceBary0,
+    out float3 sourceBary1,
+    out float3 sourceBary2,
+    out float3 patchPosition0,
+    out float3 patchPosition1,
+    out float3 patchPosition2)
+{
+    sourceBary0 = ReyesComposeSourceBarycentricsPoint(patchBary0, domain0, domain1, domain2);
+    sourceBary1 = ReyesComposeSourceBarycentricsPoint(patchBary1, domain0, domain1, domain2);
+    sourceBary2 = ReyesComposeSourceBarycentricsPoint(patchBary2, domain0, domain1, domain2);
+
+    patchPosition0 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary0);
+    patchPosition1 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary1);
+    patchPosition2 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary2);
 }
 
 #if defined(MATERIALS_DISPLACEMENT_DISPATCH)
-// The program path of ClodHostDisplacePatchTriangle: the fixed path's corners (ReyesEvaluateDisplacedPatchTriangle), each
-// displaced by the program's value (clodProgramDisplacement.hlsli). fadeOut false: the view-independent form (no fade).
+// The corners (ClodHostPatchTriangleCorners), each displaced by the program's value (clodProgramDisplacement.hlsli), evaluated
+// as one point patch. fadeOut false: the view-independent form (no fade, no footprint).
 void ClodHostProgramDisplacePatchTriangle(
     ClodHostDisplacementMaterial material,
     bool fadeOut,
@@ -118,13 +129,8 @@ void ClodHostProgramDisplacePatchTriangle(
     out float3 patchPosition1,
     out float3 patchPosition2)
 {
-    sourceBary0 = ReyesComposeSourceBarycentricsPoint(patchBary0, domain0, domain1, domain2);
-    sourceBary1 = ReyesComposeSourceBarycentricsPoint(patchBary1, domain0, domain1, domain2);
-    sourceBary2 = ReyesComposeSourceBarycentricsPoint(patchBary2, domain0, domain1, domain2);
-
-    patchPosition0 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary0);
-    patchPosition1 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary1);
-    patchPosition2 = ReyesInterpolateFloat3Precise(sourcePosition0, sourcePosition1, sourcePosition2, sourceBary2);
+    ClodHostPatchTriangleCorners(sourcePosition0, sourcePosition1, sourcePosition2, domain0, domain1, domain2, patchBary0, patchBary1,
+        patchBary2, sourceBary0, sourceBary1, sourceBary2, patchPosition0, patchPosition1, patchPosition2);
 
     const float3 patchNormal0 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary0));
     const float3 patchNormal1 = normalize(ReyesInterpolateFloat3Precise(sourceNormal0, sourceNormal1, sourceNormal2, sourceBary1));
@@ -138,13 +144,17 @@ void ClodHostProgramDisplacePatchTriangle(
 
     const MaterialsInstanceRow row = ClodProgramDisplacementRow(material.programInstanceRow);
     const uint uvSet = material.programUvSet;
-    const float scale = ClodProgramDisplacementScale();
+    const float scale = material.programScale;
+    ClodProgramBeginPatch(fadeOut, camera, patchPosition0WS, patchPosition1WS, patchPosition2WS);
     const float value0 = ClodProgramDisplacementValue(material.programCase, MaterialsHostMakePoint(material.programInstanceRow, row.program,
         patchPosition0, patchNormal0, patchPosition0WS, objectModelMatrix, uvSet, patchUv0), row);
+    ClodProgramPatchCorner(1u);
     const float value1 = ClodProgramDisplacementValue(material.programCase, MaterialsHostMakePoint(material.programInstanceRow, row.program,
         patchPosition1, patchNormal1, patchPosition1WS, objectModelMatrix, uvSet, patchUv1), row);
+    ClodProgramPatchCorner(2u);
     const float value2 = ClodProgramDisplacementValue(material.programCase, MaterialsHostMakePoint(material.programInstanceRow, row.program,
         patchPosition2, patchNormal2, patchPosition2WS, objectModelMatrix, uvSet, patchUv2), row);
+    ClodProgramEndPatch();
     const float fade0 = fadeOut ? CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition0WS) : 1.0f;
     const float fade1 = fadeOut ? CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition1WS) : 1.0f;
     const float fade2 = fadeOut ? CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition2WS) : 1.0f;
@@ -155,8 +165,8 @@ void ClodHostProgramDisplacePatchTriangle(
 #endif
 
 // A patch micro-triangle's corners: composes patchBary through the patch domain into source barycentrics, interpolates the
-// source triangle, and displaces along the interpolated normal when displacementEnabled. The view-dependent form chooses the
-// height mip and fades displacement with distance from the camera.
+// source triangle, and displaces along the interpolated normal when displacementEnabled. The view-dependent form gives the
+// program each corner's footprint and fades displacement with distance from the camera.
 void ClodHostDisplacePatchTriangle(
     ClodHostDisplacementMaterial material,
     bool displacementEnabled,
@@ -197,38 +207,11 @@ void ClodHostDisplacePatchTriangle(
         return;
     }
 #endif
-    ReyesEvaluateDisplacedPatchTriangle(
-        material.info,
-        displacementEnabled && ClodHostDisplacesFixed(material),
-        camera,
-        reyesFadeStartDistance,
-        reyesFadeEndDistance,
-        objectModelMatrix,
-        patchDepth,
-        sourcePosition0,
-        sourcePosition1,
-        sourcePosition2,
-        sourceNormal0,
-        sourceNormal1,
-        sourceNormal2,
-        sourceUv0,
-        sourceUv1,
-        sourceUv2,
-        domain0,
-        domain1,
-        domain2,
-        patchBary0,
-        patchBary1,
-        patchBary2,
-        sourceBary0,
-        sourceBary1,
-        sourceBary2,
-        patchPosition0,
-        patchPosition1,
-        patchPosition2);
+    ClodHostPatchTriangleCorners(sourcePosition0, sourcePosition1, sourcePosition2, domain0, domain1, domain2, patchBary0, patchBary1,
+        patchBary2, sourceBary0, sourceBary1, sourceBary2, patchPosition0, patchPosition1, patchPosition2);
 }
 
-// The view-independent form: the height map's base mip, no fade.
+// The view-independent form: no footprint (textures read their base mip), no fade.
 void ClodHostDisplacePatchTriangle(
     ClodHostDisplacementMaterial material,
     bool displacementEnabled,
@@ -266,30 +249,8 @@ void ClodHostDisplacePatchTriangle(
         return;
     }
 #endif
-    ReyesEvaluateDisplacedPatchTriangle(
-        material.info,
-        displacementEnabled && ClodHostDisplacesFixed(material),
-        sourcePosition0,
-        sourcePosition1,
-        sourcePosition2,
-        sourceNormal0,
-        sourceNormal1,
-        sourceNormal2,
-        sourceUv0,
-        sourceUv1,
-        sourceUv2,
-        domain0,
-        domain1,
-        domain2,
-        patchBary0,
-        patchBary1,
-        patchBary2,
-        sourceBary0,
-        sourceBary1,
-        sourceBary2,
-        patchPosition0,
-        patchPosition1,
-        patchPosition2);
+    ClodHostPatchTriangleCorners(sourcePosition0, sourcePosition1, sourcePosition2, domain0, domain1, domain2, patchBary0, patchBary1,
+        patchBary2, sourceBary0, sourceBary1, sourceBary2, patchPosition0, patchPosition1, patchPosition2);
 }
 
 #endif // BR_CLOD_HOST_DISPLACEMENT_HLSLI

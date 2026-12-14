@@ -11,7 +11,7 @@ class Mesh;
 class Material;
 
 // What drew one pixel of a CLodInspectionFrame, decoded on the CPU the way clodResolveMeshlet.hlsli's
-// LoadMeshletResolveData and clodResolveCommon.hlsli's CLodResolvePatchKey do on the GPU. Every index the shader walks is
+// LoadMeshletResolveData and clodFetch.hlsli's CLodResolvePatchKey do on the GPU. Every index the shader walks is
 // kept, so a wrong material can be traced to the table that chose it.
 namespace br::diagnostics {
 

@@ -269,10 +269,6 @@ namespace br::render {
 		// Ray-traced reflections (stage 7): the ray hit variant, requested at the first commit; live once built.
 		org::modules::ModulePipeline rayHit;
 		bool rayHitLive = false;
-		// From its first binding (MaterialProgramBinding, W31): its Reyes variant is wanted though it does not displace, and its
-		// rows' reflection hits keep the host's shading.
-		bool reyesGeometry = false;
-		bool hostRayHits = false;
 	};
 
 	namespace {
@@ -681,20 +677,10 @@ namespace br::render {
 			}
 			g_bindingsFamily.store(m_hostFamilies[kRowRecords], std::memory_order_release);
 			if (forced != 0u) spdlog::info("Material programs: published tables start at {} elements (BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY)", forced);
-			// The old-path counters: GPU-modified, set back to 0 by each readback's submission after its copy.
-			org::modules::BufferFamilyDesc counters;
-			counters.name = std::string(program_res::OldPathCounters);
-			counters.elementStride = sizeof(uint32_t);
-			counters.growth = org::services::GrowthPolicy::Doubling(kOldPathCounterWords);
-			counters.gpuModified = true;
-			m_oldPathFamily = m_publication->RegisterFamily(std::move(counters));
-			m_oldPathResolver = m_publication->Resolver(m_oldPathFamily);
-			m_publication->Post(m_oldPathFamily, ImageIntent(std::vector<uint32_t>(kOldPathCounterWords, 0u)));
 		}
 		// Every table starts zeroed: no binding, no bin with records.
 		m_binRecordWords.assign(256u, 0u);
 		m_pixelReadback = std::make_shared<WordsReadback>();
-		m_oldPathReadback = std::make_shared<WordsReadback>();
 		// The group's first images: no row bound, displacing, in a forward bucket, listing ray hits or with a proxy instance; no
 		// instance. Frames wait for their publication (BrModulePublicationService::Ready).
 		m_dirty = true;
@@ -706,7 +692,6 @@ namespace br::render {
 	void BrMaterialProgramTable::AddResources(ResourceMap&, ResolverMap& resolvers) const {
 		resolvers[program_res::RowRecords] = m_hostResolvers[kRowRecords];
 		resolvers[program_res::BucketFlags] = m_hostResolvers[kBucketFlags];
-		resolvers[program_res::OldPathCounters] = m_oldPathResolver;
 	}
 
 	void BrMaterialProgramTable::EnsureBinCapacity(uint32_t bins) {
@@ -773,8 +758,6 @@ namespace br::render {
 		auto program = std::make_unique<Program>();
 		program->rt = &m_runtime.Program(programIndex);
 		program->key = kMaterialProgramBinFlag | programIndex;
-		program->reyesGeometry = binding.reyesGeometry;
-		program->hostRayHits = binding.hostRayHits;
 		{
 			// The module's defines for the program (its file and namespace) and this host's (MATERIALS_PROGRAM_HOST_FILE, debug info).
 			auto& registry = Registry();
@@ -835,7 +818,7 @@ namespace br::render {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
 				// The runtime refreshes the instance's family data with it.
 				m_runtime.ReplaceInstance(found->second.instanceRow, programIndex, binding.instance, streams, resolve);
-				SetDisplacementBound(found->second.instanceRow, binding.displacementBound);
+				SetDisplacementBound(found->second.instanceRow, binding);
 				// A row live on a family parent repacks its instance there too (stage 5d).
 				if (m_runtime.HasFamilyData(found->second.instanceRow) && !binding.instance.familyBlock.empty()) {
 					if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
@@ -892,13 +875,18 @@ namespace br::render {
 	uint32_t BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
 		const std::vector<std::string>& streams, const ::materials::ResolveProgramTexture& resolve) {
 		const uint32_t instanceRow = m_runtime.AddInstance(programIndex, binding.instance, streams, resolve);
-		SetDisplacementBound(instanceRow, binding.displacementBound);
+		SetDisplacementBound(instanceRow, binding);
 		return instanceRow;
 	}
 
-	void BrMaterialProgramTable::SetDisplacementBound(uint32_t instanceRow, float bound) {
-		if (m_displacementBounds.size() <= instanceRow) m_displacementBounds.resize(instanceRow + 1u, 0.0f);
+	void BrMaterialProgramTable::SetDisplacementBound(uint32_t instanceRow, const MaterialProgramBinding& binding) {
+		if (m_displacementBounds.size() <= instanceRow) {
+			m_displacementBounds.resize(instanceRow + 1u, 0.0f);
+			m_displacementTerrainScale.resize(instanceRow + 1u, false);
+		}
+		const float bound = binding.displacementBound;
 		m_displacementBounds[instanceRow] = std::isfinite(bound) ? std::abs(bound) : 0.0f;
+		m_displacementTerrainScale[instanceRow] = binding.displacementScale == MaterialDisplacementScale::Terrain;
 	}
 
 	void BrMaterialProgramTable::AddInstanceUse(uint32_t instanceRow) { m_runtime.Retain(instanceRow); }
@@ -1050,8 +1038,6 @@ namespace br::render {
 		stats.rayHitLiveRows = m_rayHitLiveRows;
 		stats.coverageLiveRows = m_coverageLiveRows;
 		stats.keyLiveRows = m_keyLiveRows;
-		stats.oldPath = m_oldPath;
-		stats.oldPathPeak = m_oldPathPeak;
 		return stats;
 	}
 
@@ -1119,10 +1105,9 @@ namespace br::render {
 				m_dirty = true;
 			}
 		}
-		// A displacing program's Reyes variant is made when it is bound (D1), not on demand: a displaced material is a Reyes one. So
-		// is the Reyes variant of a program whose rows the host displaces (reyesGeometry: terrain's, W31).
+		// A displacing program's Reyes variant is made when it is bound (D1), not on demand: a displaced material is a Reyes one.
 		for (auto& program : m_programs) {
-			if (!program->retired && (program->DisplacementCase() != 0u || program->reyesGeometry)) program->geometryVariants[0].wanted = true;
+			if (!program->retired && program->DisplacementCase() != 0u) program->geometryVariants[0].wanted = true;
 		}
 		// The dispatch the displacing passes run now: a row's displacement goes live once it has the row's case.
 		{
@@ -1281,13 +1266,6 @@ namespace br::render {
 		m_footprintFeedback.Take(m_runtime, m_footprintSink);
 		m_footprintFeedback.Tick(m_footprintSink ? ReadbackRequest(m_module->ProgramResolver(::materials::ProgramBuffer::Footprints), slab::mg::kFootprintNone)
 												 : ::materials::WordsReadback::Request{});
-
-		// Old-path counters (stage 14a): the same cadence.
-		TakeOldPathCounters();
-		++m_commitsSinceOldPathReadback;
-		++m_commitsInOldPathWindow;
-		if (m_commitsSinceOldPathReadback >= 16u) m_oldPathReadback->inFlight.store(false, std::memory_order_release);
-		if (m_commitsSinceOldPathReadback >= 8u) RequestOldPathReadback();
 	}
 
 	void BrMaterialProgramTable::ReportDisplacementTextures(uint32_t instanceRow) {
@@ -1322,83 +1300,6 @@ namespace br::render {
 
 	void BrMaterialProgramTable::PostFootprints() {
 		m_module->PostFootprints(m_footprintFeedback.Words(), slab::mg::kFootprintNone);
-	}
-
-	void BrMaterialProgramTable::RequestOldPathReadback() {
-		auto* service = br::GetReadbackCaptureService();
-		if (!service || !m_oldPathResolver) return;
-		const auto resolved = m_oldPathResolver->Resolve();
-		if (resolved.empty() || !resolved.front()) return;
-		if (m_oldPathReadback->inFlight.exchange(true)) return;
-		m_commitsSinceOldPathReadback = 0;
-		// The words go back to 0 in the readback's submission, after its copy: the next readback holds what ran after this one
-		// (oldPathCounters.hlsli's order). The reset posts no version.
-		std::shared_ptr<org::Resource> counters = resolved.front();
-		org::Resource* raw = counters.get();
-		service->RequestReadbackAndFillAfterGraph(raw, 0u,
-			[readback = m_oldPathReadback, counters = std::move(counters)](ReadbackCaptureResult&& result) {
-			{
-				std::scoped_lock lock(readback->mutex);
-				readback->words.resize(result.data.size() / sizeof(uint32_t));
-				if (!readback->words.empty()) std::memcpy(readback->words.data(), result.data.data(), readback->words.size() * sizeof(uint32_t));
-				readback->fresh = true;
-			}
-			readback->inFlight.store(false, std::memory_order_release);
-		});
-	}
-
-	void BrMaterialProgramTable::NoteOldPathPeak() {
-		auto& p = m_oldPathPeak;
-		const auto& o = m_oldPath;
-		p.mainPixels = (std::max)(p.mainPixels, o.mainPixels);
-		p.voxelPixels = (std::max)(p.voxelPixels, o.voxelPixels);
-		p.reyesPixels = (std::max)(p.reyesPixels, o.reyesPixels);
-		p.terrainPixels = (std::max)(p.terrainPixels, o.terrainPixels);
-		p.forward = (std::max)(p.forward, o.forward);
-		p.deepVisibility = (std::max)(p.deepVisibility, o.deepVisibility);
-		p.rayHits = (std::max)(p.rayHits, o.rayHits);
-		p.rayHitsTerrain = (std::max)(p.rayHitsTerrain, o.rayHitsTerrain);
-		p.pathHits = (std::max)(p.pathHits, o.pathHits);
-		p.pathHitsTerrain = (std::max)(p.pathHitsTerrain, o.pathHitsTerrain);
-		p.frames = (std::max)(p.frames, o.frames);
-		const bool content = (o.mainPixels | o.voxelPixels | o.reyesPixels | o.forward | o.deepVisibility | o.rayHits | o.pathHits) != 0u;
-		if (content && !m_loggedFirstOldPath) {
-			m_loggedFirstOldPath = true;
-			spdlog::warn("Material programs (old path): first non-terrain work: bin pixels main {}, voxel {}, Reyes {}; over {} frames: "
-				"forward {}, deep visibility {}, reflection hits {}, path tracer hits {}", o.mainPixels, o.voxelPixels, o.reyesPixels,
-				o.frames, o.forward, o.deepVisibility, o.rayHits, o.pathHits);
-		}
-	}
-
-	void BrMaterialProgramTable::TakeOldPathCounters() {
-		std::vector<uint32_t> words;
-		{
-			std::scoped_lock lock(m_oldPathReadback->mutex);
-			if (!m_oldPathReadback->fresh) return;
-			m_oldPathReadback->fresh = false;
-			words.swap(m_oldPathReadback->words);
-		}
-		words.resize(kOldPathCounterWords, 0u);
-		m_oldPath.forward = words[0];
-		m_oldPath.deepVisibility = words[1];
-		m_oldPath.rayHits = words[2];
-		m_oldPath.rayHitsTerrain = words[3];
-		m_oldPath.pathHits = words[4];
-		m_oldPath.pathHitsTerrain = words[5];
-		m_oldPath.frames = m_commitsInOldPathWindow;
-		m_commitsInOldPathWindow = 0;
-		NoteOldPathPeak();
-		// Logged when the counts change, at most every 5 s.
-		auto comparable = m_oldPath;
-		comparable.frames = m_loggedOldPath.frames;
-		const auto now = std::chrono::steady_clock::now();
-		if (comparable == m_loggedOldPath || now - m_lastOldPathLog < std::chrono::seconds(5)) return;
-		m_loggedOldPath = m_oldPath;
-		m_lastOldPathLog = now;
-		const auto& o = m_oldPath;
-		spdlog::info("Material programs (old path): bin pixels main {}, voxel {}, Reyes {}, terrain {}; over {} frames: forward {}, deep "
-			"visibility {}, reflection hits {} (terrain {}), path tracer hits {} (terrain {})", o.mainPixels, o.voxelPixels, o.reyesPixels,
-			o.terrainPixels, o.frames, o.forward, o.deepVisibility, o.rayHits, o.rayHitsTerrain, o.pathHits, o.pathHitsTerrain);
 	}
 
 	void BrMaterialProgramTable::CommitForwardBuckets(const RasterBuckets& buckets) {
@@ -1657,14 +1558,6 @@ namespace br::render {
 			g_lastPixelCounts = counts;
 		}
 		const auto pixelsOf = [&](uint32_t bin) { return bin < counts.size() ? counts[bin] : 0u; };
-		// Old-path bin pixels (stage 14a): the host bins (MaterialBinKeys.h). Content without a live program lists under the
-		// none bin or a fallback. Terrain has no bin of its own since OP7.2 (a program's), so its counter stays 0 until OP7.3
-		// deletes the counters.
-		m_oldPath.mainPixels = pixelsOf(kMaterialBinNone);
-		m_oldPath.voxelPixels = pixelsOf(kMaterialBinVoxelFallback);
-		m_oldPath.reyesPixels = pixelsOf(kMaterialBinReyesFallback);
-		m_oldPath.terrainPixels = 0u;
-		NoteOldPathPeak();
 		// A program's pixels: its bin's and its geometry variants'.
 		uint32_t programBinsWithPixels = 0;
 		std::vector<uint32_t> programPixels(m_programs.size(), 0u);
@@ -1801,13 +1694,7 @@ namespace br::render {
 				if (programIndex >= m_programs.size()) continue;
 				// Its reflection hits evaluate through the program once its ray hit variant is built (stage 7), in the bin its pixels
 				// use.
-				// The host shades them itself when the row's program says so, live or still waiting on the proxy (terrain's hits until
-				// OP7.3, W31): no bin, so the hit classification skips them.
-				const auto target = m_rowInstances.find(row);
-				const bool hostRayHits = m_programs[programIndex]->hostRayHits ||
-					(target != m_rowInstances.end() && target->second.program < m_programs.size() && m_programs[target->second.program]->hostRayHits);
-				if (hostRayHits) {
-				} else if (m_programs[programIndex]->rayHitLive) {
+				if (m_programs[programIndex]->rayHitLive) {
 					rayHitBins[row] = entry.bin;
 					++rayHitLive;
 				} else if (proxyRayHit && m_rowProxies.contains(row)) {
@@ -1843,11 +1730,16 @@ namespace br::render {
 				// Its displacement is live once the passes run a dispatch with its case and its Reyes fetch variant is live, so the
 				// dicing (clodHostDisplacement.hlsli) and the fetch (materials_program_pixel.hlsli) read the same entry. The entry
 				// carries what the dicing needs beside the case (OP6.4): the UV set the slice reads (program metadata) and the
-				// binding's bound, so no displacing pass reads the material row for a program's displacement.
+				// binding's bound, so no displacing pass reads the material row for a program's displacement. A slice that reads
+				// no UV set names set 0: CLod's patches take a UV set whatever the slice reads (Materials_Cutover.md W33). Bit 31
+				// of the word: the binding's scale is the terrain one (kMaterialDisplacementTerrainScale, OP7.3).
 				const uint32_t caseId = m_programs[programIndex]->DisplacementCase();
 				if (caseId != 0u && variants[0].live && std::ranges::binary_search(activeCases, caseId)) {
 					const uint32_t instanceRow = entry.instance - 1u;
-					displacement[row] = { caseId, instanceRow, m_programs[programIndex]->rt->source.source.displacementUvSet,
+					const uint32_t sliceUvSet = m_programs[programIndex]->rt->source.source.displacementUvSet;
+					const bool terrainScale = instanceRow < m_displacementTerrainScale.size() && m_displacementTerrainScale[instanceRow];
+					displacement[row] = { caseId, instanceRow,
+						(sliceUvSet != slab::mg::kInvalid ? sliceUvSet : 0u) | (terrainScale ? kMaterialDisplacementTerrainScale : 0u),
 						instanceRow < m_displacementBounds.size() ? m_displacementBounds[instanceRow] : 0.0f };
 					++displacementLive;
 				}

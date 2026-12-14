@@ -14,6 +14,10 @@ using enum org::modules::abi::MiscUintRootConstant;
 // The fixed voxel fallback bin (MaterialBinKeys.h) the binning passes list voxel content without a live program under
 // (clodHostMaterial.hlsli).
 #define VISBUF_VOXEL_MATERIAL_BIN_INDEX UintRootConstant12
+// A Reyes patch of the terrain program (MaterialsHost/terrain_surface_node.hlsli): the blend of the terrain's coarser normal
+// into the patch's normal, as float bits, and the mip bias of that normal (BrTerrain.h's terrainReyesNormal* settings).
+#define MATERIALS_HOST_REYES_TERRAIN_NORMAL_BLEND_AS_UINT UintRootConstant14
+#define MATERIALS_HOST_REYES_TERRAIN_NORMAL_MIP_BIAS UintRootConstant15
 // The rows of the program bindings (the row records, Builtin::MaterialPrograms::RowRecords), 0 when no material is bound to a compiled program
 // (materials_classify.hlsli).
 #define MATERIALS_HOST_PROGRAM_BINDING_ROWS UintRootConstant18
@@ -24,7 +28,8 @@ using enum org::modules::abi::MiscUintRootConstant;
 #ifdef __cplusplus
 // The slots the host sets in the passes it shares with the module and CLod (BrMaterialEvaluation.cpp's static_assert).
 inline constexpr std::uint32_t kMaterialsHostRootConstantMask =
-	(1u << VISBUF_VOXEL_MATERIAL_BIN_INDEX) | (1u << MATERIALS_HOST_PROGRAM_BINDING_ROWS) | (1u << MATERIALS_HOST_RAY_HITS_BUFFER);
+	(1u << VISBUF_VOXEL_MATERIAL_BIN_INDEX) | (1u << MATERIALS_HOST_REYES_TERRAIN_NORMAL_BLEND_AS_UINT)
+	| (1u << MATERIALS_HOST_REYES_TERRAIN_NORMAL_MIP_BIAS) | (1u << MATERIALS_HOST_PROGRAM_BINDING_ROWS) | (1u << MATERIALS_HOST_RAY_HITS_BUFFER);
 #endif
 
 #endif // MATERIALS_HOST_ROOT_CONSTANTS_H

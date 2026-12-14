@@ -13,8 +13,8 @@
 #include "include/outputTypes.hlsli"
 #include "include/waveIntrinsicsHelpers.hlsli"
 // BasicRenderer's shading helpers: screen-space AO and the FragmentInfo the lighting passes read from the stored surface. Material
-// evaluation is the materials module's and is not included here: compiled programs evaluate in their own passes, and the
-// terrain's surface is terrainMaterial.hlsli's (Materials_Cutover.md stage 14d).
+// evaluation is the materials module's and is not included here: compiled programs evaluate in their own passes, the terrain's
+// among them (OP7.2).
 
 #define FLT_MAX 3.402823466e+38f
 

@@ -7,7 +7,7 @@
 // In BR a raster material is a row of the material tables (ClodHostRasterMaterial in clodHostMaterial.hlsli). The raster flags
 // and the alpha tests read the row's coverage (clodHostCoverage.hlsli; docs/material/Materials_Cutover.md stage 10): the
 // program's when the row is bound to one, else the description's. The displacement check reads the row's program displacement
-// entry (clodProgramDisplacementEntry.hlsli; OP6.4), and the PerMaterialDataBuffer row only for terrain, the fixed path.
+// entry (clodProgramDisplacementEntry.hlsli; OP6.4), not the material row.
 // The alpha tests ask texture streaming for nothing: what is seen asks through its material evaluation.
 //
 // A programmable coverage (class 3; Materials_Overhaul_Plan.md OP6.3b) is tested by its program: the program's coverage raster
@@ -47,21 +47,12 @@ uint ClodHostRasterFlags(uint rasterMaterial)
 }
 
 // Whether the material displaces its surface by enough to matter: Reyes takes the cluster, and ray tracing leaves it to raster.
-// A row displacing through its program: once the program table marks its displacement live, by its binding's bound (OP6.4).
-// Until then, and for a row with no displacing program, content is not displaced (stage 14b), so it is not a candidate: only
-// terrain is, by its material row.
+// A row displaces through its program: once the program table marks its displacement live, by its binding's bound (OP6.4).
+// Until then, and for a row with no displacing program, it is not displaced (stage 14b), so it is not a candidate.
 bool ClodHostHasMeaningfulDisplacement(uint rasterMaterial)
 {
     const ClodProgramDisplacement program = ClodLoadProgramDisplacement(rasterMaterial);
-    if (program.caseId != 0u)
-    {
-        return program.bound > 1e-5f;
-    }
-    StructuredBuffer<MaterialInfo> materialDataBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-    const MaterialInfo materialInfo = materialDataBuffer[rasterMaterial];
-    const bool terrainDisplacement = materialInfo.geometricDisplacementEnabled != 0u && (materialInfo.materialFlags & MATERIAL_TERRAIN) != 0u;
-    const float displacementSpan = max(0.0f, materialInfo.geometricDisplacementMax - materialInfo.geometricDisplacementMin);
-    return terrainDisplacement && displacementSpan > 1e-5f;
+    return program.caseId != 0u && program.bound > 1e-5f;
 }
 
 float4 SampleAlphaTestMaterialTexture2DGrad(

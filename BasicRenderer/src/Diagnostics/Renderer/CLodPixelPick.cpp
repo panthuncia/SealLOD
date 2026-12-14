@@ -210,12 +210,13 @@ namespace br::diagnostics {
 		pick.partVertexFlags = meshes.partVertexFlags;
 
 		const clod::CLodMaterialResolveDescription resolve =
-			clod::DescribeCLodMaterialResolve(pick.paletteBase, pick.paletteCount, pick.perMeshMaterialDataIndex, key, tables);
+			clod::DescribeCLodMaterialResolve(pick.paletteBase, pick.paletteCount, key, tables);
 		pick.paletteIndexUsed = resolve.paletteIndexUsed;
-		pick.resolvedMaterialDataIndex = resolve.resolvedMaterialDataIndex;
+		// A palette row is a BasicRenderer material record (PerMeshCB): the material table row and the raster bucket.
 		for (const auto& entry : resolve.palette) {
-			pick.palette.push_back({ entry.materialDataIndex, entry.rasterBucketIndex });
+			pick.palette.push_back({ entry.hostWords[0], entry.hostWords[1] });
 		}
+		pick.resolvedMaterialDataIndex = resolve.fromPalette ? resolve.palette[resolve.paletteIndexUsed].hostWords[0] : pick.perMeshMaterialDataIndex;
 
 		FillSource(pick.drawMeshIdentity, pick.drawMeshName, pick.drawCacheSource, pick.drawCachePrimPath, pick.drawCacheSubset, pick.drawMesh);
 		if (pick.partMeshIdentity != 0u && pick.partMeshIdentity != pick.drawMeshIdentity) {

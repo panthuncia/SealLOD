@@ -3,19 +3,19 @@
 
 // Reyes displacement through a material program (docs/material/Materials_Cutover.md stage 4c2). A material row whose program has
 // a displacement output displaces by the program's EvaluateDisplacement once the program table marks it live: the row record's
-// displacement (materialRowRecord.hlsli) holds, per material row, the case, the instance row, the UV set the slice reads and the
-// binding's bound (ClodProgramDisplacement below); case 0 the fixed row. The table marks a row only while its program is in the
-// displacement dispatch CLod's displacing passes run with (MATERIALS_DISPLACEMENT_DISPATCH, a host displacement variant) and its
-// Reyes fetch variant is live, so the dicing and the program fetch (MaterialsHost/materials_program_pixel.hlsli) read the same
-// entry and displace alike. Whether a row displaces, by how much at most and through which UV set come from that entry, that is
-// from the program's metadata and its binding, not from the material row (Materials_Overhaul_Plan.md OP6.4).
+// displacement (materialRowRecord.hlsli) holds, per material row, the case, the instance row, the UV set the slice reads, the
+// binding's bound and its scale (ClodProgramDisplacement); case 0: the row does not displace. The table marks a row only while
+// its program is in the displacement dispatch CLod's displacing passes run with (MATERIALS_DISPLACEMENT_DISPATCH, a host
+// displacement variant) and its Reyes fetch variant is live, so the dicing and the program fetch
+// (MaterialsHost/materials_program_pixel.hlsli) read the same entry and displace alike. Whether a row displaces, by how much at
+// most and through which UV set come from that entry, that is from the program's metadata and its binding, not from the
+// material row (Materials_Overhaul_Plan.md OP6.4). Every displaced row displaces this way, terrain's too (OP7.3).
 //
-// The arithmetic is the fixed path's (reyesPatchCommon.hlsli ReyesEvaluateDisplacedPatchTriangle, which since stage 14d displaces
-// only terrain; the object height atlas path it replaced did the same): each micro-triangle corner moves along its interpolated
-// normal by the program's value times the row's renderer scale (ReyesGeometricDisplacementGlobalScale) and the distance fade
+// The arithmetic: each micro-triangle corner moves along its interpolated normal by the program's value times the row's
+// renderer scale (the frame's object or terrain Reyes displacement scale, by the binding) and the distance fade
 // (CLodReyesDisplacementFade). The program evaluates at the corner as a point (materials_program_host.hlsli, Points): the
 // slice's UV set at the corner, zero gradients, so the base mip. A role with no texture displaces by 0 (the point host flags
-// it). The scale is the object one (objectReyesDisplacementScale): a program row is never terrain, whose rows keep the fixed path.
+// it). The three corners are evaluated as one point patch (ClodProgramBeginPatch), for host nodes that sample them together.
 //
 // The dicing passes include this through clodHostDisplacement.hlsli: with MATERIALS_DISPLACEMENT_DISPATCH, the host has only
 // points (MATERIALS_HOST_POINT_ONLY), and the dispatch file defines
@@ -49,6 +49,7 @@ float3 ClodProgramDisplaceCorner(float3 positionOS, float3 normalOS, float value
 #endif // MATERIALS_DISPLACEMENT_DISPATCH
 
 #include "include/materials/clodProgramDisplacementEntry.hlsli"
+#include "CLodShaders/include/clodReyesPatchCamera.hlsli"
 
 // The program table's buffers are read only where a program is (the dicing with a dispatch, the program fetch).
 #if defined(MATERIALS_MATERIAL_PROGRAM_HLSLI)
@@ -57,6 +58,42 @@ MaterialsInstanceRow ClodProgramDisplacementRow(uint instanceRow)
 {
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     return rows[instanceRow];
+}
+
+// The point patch of a micro-triangle's corners (materials_program_host.hlsli, A point's patch), from their world positions.
+// With footprint, each corner's stable footprint from the camera the patch is diced for; without (the view-independent form),
+// none. The caller names each corner before it evaluates it (ClodProgramPatchCorner) and ends the patch after.
+void ClodProgramBeginPatch(bool footprint, ClodCullingCamera camera, float3 position0WS, float3 position1WS, float3 position2WS)
+{
+    g_materialsHostPointPatchPosition[0] = position0WS;
+    g_materialsHostPointPatchPosition[1] = position1WS;
+    g_materialsHostPointPatchPosition[2] = position2WS;
+    g_materialsHostPointPatchFootprint = footprint;
+    if (footprint)
+    {
+        float3 dx;
+        float3 dy;
+        ReyesEstimateStableDerivatives(camera, position0WS, dx, dy);
+        g_materialsHostPointPatchDx[0] = dx;
+        g_materialsHostPointPatchDy[0] = dy;
+        ReyesEstimateStableDerivatives(camera, position1WS, dx, dy);
+        g_materialsHostPointPatchDx[1] = dx;
+        g_materialsHostPointPatchDy[1] = dy;
+        ReyesEstimateStableDerivatives(camera, position2WS, dx, dy);
+        g_materialsHostPointPatchDx[2] = dx;
+        g_materialsHostPointPatchDy[2] = dy;
+    }
+    g_materialsHostPointPatchCorner = 0u;
+}
+
+void ClodProgramPatchCorner(uint corner)
+{
+    g_materialsHostPointPatchCorner = corner;
+}
+
+void ClodProgramEndPatch()
+{
+    g_materialsHostPointPatchCorner = MATERIALS_HOST_NO_POINT_PATCH;
 }
 #endif
 

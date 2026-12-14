@@ -18,7 +18,7 @@
 #include "include/materials/clodReyesDisplace.hlsli"
 #include "include/materials/clodProgramDisplacement.hlsli"
 
-// A micro-triangle corner displaced by this program (clodProgramDisplacement.hlsli), as the dicing's program path
+// A micro-triangle corner displaced by this program (clodProgramDisplacement.hlsli), as the dicing
 // (clodHostDisplacement.hlsli ClodHostProgramDisplacePatchTriangle) displaced it.
 float3 MaterialsProgramDisplaceCorner(ClodGeometrySample geo, MaterialsInstanceRow row, uint instanceRow, uint uvSet, float scale,
     ClodCullingCamera camera, PerFrameBuffer perFrame, float3 position, float3 normal, float3 positionWS, float2 uv)
@@ -39,19 +39,24 @@ void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFr
     const ClodCullingCamera camera = ClodReyesCullingCamera(cam);
     const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, program.uvSet);
     const MaterialsInstanceRow row = ClodProgramDisplacementRow(instanceRow);
-    const float scale = ClodProgramDisplacementScale();
+    const float scale = program.scale;
     const uint uvSet = program.uvSet;
+    ClodProgramBeginPatch(true, camera, corners.position0WS, corners.position1WS, corners.position2WS);
     p0 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p0, corners.normal0OS, corners.position0WS, corners.uv0);
+    ClodProgramPatchCorner(1u);
     p1 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p1, corners.normal1OS, corners.position1WS, corners.uv1);
+    ClodProgramPatchCorner(2u);
     p2 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p2, corners.normal2OS, corners.position2WS, corners.uv2);
+    ClodProgramEndPatch();
 }
 #endif
 
 // The pixel's geometry. A Reyes patch is displaced as CLod's dicing displaced it: by this program's displacement
 // (EvaluateDisplacement) when the program table marks the row's program displacement live (the row record's displacement entry,
-// which the dicing reads too, with its UV set; docs/material/Materials_Cutover.md stage 4c2, OP6.4), otherwise by the fixed path's material row, through
-// the same code as the dicing (clodReyesDisplace.hlsli). The patch shades with the micro-triangle's normal while CLod's object normal map blend is below 1. A voxel comes complete from the fetch; it has no position derivatives, so they are estimated from its UV
-// density (a pixel's object-space size), for coordinate bases that read positions.
+// which the dicing reads too, with its UV set; docs/material/Materials_Cutover.md stage 4c2, OP6.4), otherwise not at all. The
+// patch shades with the micro-triangle's normal while CLod's object normal map blend is below 1. A voxel comes complete from the
+// fetch; it has no position derivatives, so they are estimated from its UV density (a pixel's object-space size), for coordinate
+// bases that read positions.
 bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out ClodGeometrySample geo)
 {
 #if defined(PSO_CLOD_RAY_HIT)
@@ -101,16 +106,6 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
     if (programDisplacement.caseId != 0u)
     {
         MaterialsProgramDisplacePatch(geo, cam, perFrame, programDisplacement, p0, p1, p2);
-    }
-    else
-    {
-        // Content displaces only through its program (stage 14b): the fixed atlas path is terrain's (as the dicing,
-        // clodHostDisplacement.hlsli ClodHostDisplacesFixed), which reads the material row.
-        StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
-        const MaterialInfo material = materials[materialRow];
-        ClodReyesDisplacePatch(geo, cam, perFrame,
-            material.geometricDisplacementEnabled != 0u && (material.materialFlags & MATERIAL_TERRAIN) != 0u, material.heightUvSetIndex,
-            material, p0, p1, p2);
     }
     const float objectNormalMapBlend = saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT));
     ClodFetchSurface(geo, cam, p0, p1, p2, true, objectNormalMapBlend < 0.999f);

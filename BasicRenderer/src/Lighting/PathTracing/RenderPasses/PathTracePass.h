@@ -185,16 +185,13 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
         { rhi::ShaderStage::Miss, "PathTraceRadianceMiss" },
         { rhi::ShaderStage::Miss, "PathTraceShadowMiss" },
         { rhi::ShaderStage::ClosestHit, "PathTraceUnboundClosestHit" },
-        { rhi::ShaderStage::ClosestHit, "PathTraceTerrainClosestHit" },
         { rhi::ShaderStage::AnyHit, "PathTraceRadianceAnyHit" },
         { rhi::ShaderStage::AnyHit, "PathTraceShadowAnyHit" },
     };
     state->recipe.hitGroups = {
-        // Content (general instances) shades in its program's group (PathTraceProgramGroup); a row with none ends its path.
+        // Every material shades in its program's group (PathTraceProgramGroup); a row with none ends its path.
         { "PathTraceGeneralRadiance", "PathTraceUnboundClosestHit", "PathTraceRadianceAnyHit" },
         { "PathTraceGeneralShadow", "", "PathTraceShadowAnyHit" },
-        { "PathTraceTerrainRadiance", "PathTraceTerrainClosestHit", "PathTraceRadianceAnyHit" },
-        { "PathTraceTerrainShadow", "", "PathTraceShadowAnyHit" },
     };
     // pathTrace.lib.hlsl: PathTracePayload, 23 words.
     state->recipe.maxPayloadBytes = 92u;
@@ -328,8 +325,8 @@ struct PathTraceBindings {
     org::DeclaredViewToken programGroups; // PathTracePrograms' group table.
     bool hasAccumulation = false;
     bool hasRayReconstructionGuides = false;
-    // The RVT is declared only when the pipeline recipe has terrain RVT. Without it the terrain hit shader's RVT slots bind
-    // as absent, as material evaluation's do.
+    // The RVT is declared only when the pipeline recipe has terrain RVT. Without it the terrain program's RVT slots bind as
+    // absent, as material evaluation's do.
     bool terrainRvt = false;
 };
 
@@ -374,7 +371,7 @@ public:
         // The physical lens (LensManager), declared whether or not it is on: the graph validates every name a shader uses.
         builder.ShaderResource(Builtin::RayTracing::LensData, Builtin::RayTracing::LensFocus);
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-        // Primary hits ask for the mips they see. Nothing past them does: see pathTracingHit.hlsli.
+        // Primary hits ask for the mips they see. Nothing past them does: see pathTrace.lib.hlsl.
         builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
         clod::DeclareCLodRayTracing(builder);
         if (m_system) m_system->DeclarePixelWatch(builder);

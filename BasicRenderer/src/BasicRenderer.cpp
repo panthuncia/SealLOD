@@ -60,6 +60,15 @@
 #include "BasicRenderer/Assets/Material.h"
 #include <BasicRenderer/Assets/MaterialFlags.h>
 #include <BasicRenderer/Assets/MaterialOverlay.h>
+#include <BasicRenderer/Assets/ClusterLODTypes.h>
+#include <CLod/CLodCacheIdentity.h>
+#include <CLod/CLodCacheStore.h>
+#include <BasicRenderer/Assets/Geometry/VertexLayout.h>
+#include <BasicRenderer/Assets/MaterialDescription.h>
+#include <BasicRenderer/Assets/TexturePipeline.h>
+#include <BasicRenderer/Scene/TerrainTypes.h>
+#include <BasicRenderer/Scene/VertexFlags.h>
+#include <BasicRenderer/Streaming/SceneAssetRequestService.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include <BasicRenderer/Pipeline/RendererSettings.h>
@@ -2801,6 +2810,221 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             });
             return nlohmann::json{ { "posted", true }, { "name", name } };
         });
+        // demo.terrain {name, textures, size, height, displacement}: the demo's terrain fixture (docs/material/
+        // Materials_Overhaul_Plan.md OP7.3; Materials_Overhaul_Storage.md "Blended-terrain scene"). A heightfield of rolling
+        // hills, `size` (default 8) units square about the origin in 2x2 terrain regions, with four layers whose weights are
+        // bilinear over the field (every pixel blends all four), published through the renderer's terrain API
+        // (SceneAssetRequestService::PublishTerrain) and drawn by a terrain material (MaterialSourceFamily::SarpTerrain), as a host
+        // with a landscape does. Layers: a green and a grey flat colour (the grey a rougher PBR layer), and two that sample
+        // `textures`/coat_checker.png at different scales (their height `textures`/bumps_height.png) when `textures` (a
+        // directory) is given. `displacement` > 0 asks for
+        // geometric (Reyes) displacement of that scale. The entity is named `name` (default "terrain"); it is created at the
+        // next scene mutation point. `flat`: every layer the same grey, no textures (the scenario's lighting reference: the
+        // image the layers divide by). `update`: republishes the terrain rows only (the heightfield and its material stay).
+        m_commands.Register("demo.terrain", [&renderer](const br::diagnostics::ControlRequest& request) {
+            const std::string name = request.args.value("name", std::string("terrain"));
+            const std::string textures = request.args.value("textures", std::string());
+            const float size = request.args.value("size", 8.0f);
+            const float heightScale = request.args.value("height", 0.35f);
+            const float displacement = request.args.value("displacement", 0.0f);
+            const bool flat = request.args.value("flat", false);
+            const bool update = request.args.value("update", false);
+            if (!(size > 0.0f)) throw std::runtime_error("demo.terrain: 'size' must be positive");
+            auto* subscription = new br::render::SceneMutationSubscription();
+            *subscription = renderer.AddSceneMutationHook([&renderer, subscription, name, textures, size, heightScale, displacement, flat, update](Scene& scene) {
+                const auto finish = [subscription]() { subscription->Reset(); delete subscription; };
+                auto* assets = renderer.GetSceneIngestionServices().sceneAssetRequests;
+                if (!assets || !assets->CanPublishTerrain()) {
+                    spdlog::error("demo.terrain: the renderer's terrain service is unavailable");
+                    finish();
+                    return;
+                }
+                // The material rows: four layers, 2x2 regions of half the field each, every region naming all four layers, and
+                // the weights on each region's 17x17 lattice with a one-sample gutter (19x19 bytes per layer, four to a word).
+                constexpr int kRegionsPerSide = 2;
+                constexpr std::uint32_t kLayers = 4u;
+                constexpr std::uint32_t kSide = 19u;
+                constexpr std::uint32_t kWordsPerLayer = (kSide * kSide + 3u) / 4u;
+                TerrainMaterialDesc terrain{};
+                terrain.regionSizeWorld = size / static_cast<float>(kRegionsPerSide);
+                terrain.layers.resize(kLayers);
+                terrain.layers[0].fallbackColor = { 0.16f, 0.32f, 0.10f, 1.0f };
+                terrain.layers[1].fallbackColor = { 0.42f, 0.30f, 0.20f, 1.0f };
+                terrain.layers[2].fallbackColor = { 0.45f, 0.45f, 0.47f, 1.0f };
+                terrain.layers[2].flags = TERRAIN_LAYER_FLAG_PBR;
+                terrain.layers[2].roughnessScale = 0.6f;
+                terrain.layers[3].fallbackColor = { 0.76f, 0.66f, 0.42f, 1.0f };
+                for (auto& layer : terrain.layers) layer.uvScale = 1.0f;
+                terrain.layers[3].uvScale = 0.5f;
+                if (flat) {
+                    for (auto& layer : terrain.layers) {
+                        layer.fallbackColor = { 0.4f, 0.4f, 0.4f, 1.0f };
+                        layer.flags = 0u;
+                        layer.roughnessScale = 1.0f;
+                    }
+                } else if (!textures.empty()) {
+                    const auto checker = std::filesystem::path(textures) / "coat_checker.png";
+                    if (std::filesystem::exists(checker)) {
+                        // Material textures (a mip chain, streamed) under a wrapping sampler, as a host's layer textures are.
+                        rhi::SamplerDesc wrap{};
+                        wrap.minFilter = rhi::Filter::Linear;
+                        wrap.magFilter = rhi::Filter::Linear;
+                        wrap.mipFilter = rhi::MipFilter::Linear;
+                        wrap.addressU = wrap.addressV = wrap.addressW = rhi::AddressMode::Wrap;
+                        wrap.maxLod = (std::numeric_limits<float>::max)();
+                        wrap.maxAnisotropy = 16;
+                        const auto sampler = org::Sampler::CreateSampler(wrap);
+                        br::textures::TextureRequest texture{};
+                        texture.source = br::textures::MakeFileTextureSource(checker);
+                        texture.processing = MakeMaterialTextureProcessingSettings(TextureSemantic::BaseColor, true);
+                        texture.preferSRGB = true;
+                        texture.sampler = sampler;
+                        texture.debugName = "demo.terrain checker";
+                        terrain.layers[1].diffuse = br::textures::RequestTexture(texture);
+                        terrain.layers[3].diffuse = terrain.layers[1].diffuse;
+                        // The textured layers' height (what a geometric displacement reads): the fixtures' bump field.
+                        const auto bumps = std::filesystem::path(textures) / "bumps_height.png";
+                        if (std::filesystem::exists(bumps)) {
+                            br::textures::TextureRequest height{};
+                            height.source = br::textures::MakeFileTextureSource(bumps);
+                            height.processing = MakeMaterialTextureProcessingSettings(TextureSemantic::Height, false);
+                            height.sampler = sampler;
+                            height.debugName = "demo.terrain height";
+                            terrain.layers[1].height = br::textures::RequestTexture(height);
+                            terrain.layers[3].height = terrain.layers[1].height;
+                        }
+                    } else {
+                        spdlog::warn("demo.terrain: no '{}'; the layers keep their flat colours", checker.string());
+                    }
+                }
+                const float half = 0.5f * size;
+                // Terrain XY is world (x, -z) (terrainCommon.hlsli TerrainXYFromWorldPosition); the field's weights are bilinear
+                // in (u, v) = terrain XY over the field.
+                const auto weights = [half, size](float tx, float ty) {
+                    const float u = std::clamp((tx + half) / size, 0.0f, 1.0f);
+                    const float v = std::clamp((ty + half) / size, 0.0f, 1.0f);
+                    return std::array<float, kLayers>{ (1.0f - u) * (1.0f - v), u * (1.0f - v), (1.0f - u) * v, u * v };
+                };
+                for (int ry = -kRegionsPerSide / 2; ry < kRegionsPerSide / 2; ++ry) {
+                    for (int rx = -kRegionsPerSide / 2; rx < kRegionsPerSide / 2; ++rx) {
+                        TerrainRegionDesc region{};
+                        region.regionX = rx;
+                        region.regionY = ry;
+                        region.layerRefStart = static_cast<std::uint32_t>(terrain.layerRefs.size());
+                        region.layerRefCount = kLayers;
+                        region.weightBlockStart = static_cast<std::uint32_t>(terrain.weightBlocks.size());
+                        region.weightSampleSide = kSide;
+                        for (std::uint32_t layer = 0; layer < kLayers; ++layer) terrain.layerRefs.push_back({ layer });
+                        terrain.weightBlocks.resize(terrain.weightBlocks.size() + kLayers * kWordsPerLayer, 0u);
+                        for (std::uint32_t sy = 0; sy < kSide; ++sy) {
+                            for (std::uint32_t sx = 0; sx < kSide; ++sx) {
+                                const float tx = (static_cast<float>(rx) + (static_cast<float>(sx) - 1.0f) / 16.0f) * terrain.regionSizeWorld;
+                                const float ty = (static_cast<float>(ry) + (static_cast<float>(sy) - 1.0f) / 16.0f) * terrain.regionSizeWorld;
+                                const auto w = weights(tx, ty);
+                                const std::size_t sample = static_cast<std::size_t>(sy) * kSide + sx;
+                                for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
+                                    const auto byte = static_cast<std::uint32_t>(std::lround(std::clamp(w[layer], 0.0f, 1.0f) * 255.0f));
+                                    terrain.weightBlocks[region.weightBlockStart + layer * kWordsPerLayer + sample / 4u] |= byte << ((sample & 3u) * 8u);
+                                }
+                            }
+                        }
+                        terrain.regions.push_back(region);
+                    }
+                }
+                const std::uint32_t terrainSet = assets->PublishTerrain(terrain);
+                if (update) {
+                    spdlog::info("demo.terrain: terrain set {} republished ({})", terrainSet, flat ? "flat" : "layers");
+                    finish();
+                    return;
+                }
+
+                MaterialDescription description{};
+                description.name = "Demo Terrain Material";
+                description.diffuseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+                description.roughness.factor = 0.9f;
+                description.metallic.factor = 0.0f;
+                if (displacement > 0.0f) {
+                    description.enableGeometricDisplacement = true;
+                    description.geometricDisplacementOptIn = true;
+                    description.heightMapScale = displacement;
+                    description.geometricDisplacementMin = -0.5f * displacement;
+                    description.geometricDisplacementMax = 0.5f * displacement;
+                }
+                auto material = Material::CreateShared(description, MaterialSourceFamily::SarpTerrain);
+                material->SetTerrainSetIndex(terrainSet, false);
+
+                // The heightfield: positions, normals from the height's gradient, a UV over the field, white vertex colour.
+                constexpr unsigned int vertexFlags = VertexFlags::VERTEX_NORMALS | VertexFlags::VERTEX_TEXCOORDS | VertexFlags::VERTEX_COLORS;
+                constexpr std::uint32_t kQuads = 128u;
+                const auto vertexSize = MeshVertexLayout::VertexSize(vertexFlags);
+                const auto height = [heightScale](float x, float z) {
+                    return heightScale * (std::sin(0.9f * x) * std::cos(0.7f * z) + 0.4f * std::sin(2.3f * x + 1.1f * z));
+                };
+                MeshIngestBuilder ingest(vertexSize, 0, vertexFlags);
+                std::vector<MeshUvSetData> uvSets;
+                uvSets.push_back(MeshUvSetData{ .name = "TEXCOORD_0" });
+                ingest.ReserveVertices(static_cast<std::size_t>(kQuads + 1u) * (kQuads + 1u));
+                for (std::uint32_t j = 0; j <= kQuads; ++j) {
+                    for (std::uint32_t i = 0; i <= kQuads; ++i) {
+                        const float u = static_cast<float>(i) / kQuads;
+                        const float v = static_cast<float>(j) / kQuads;
+                        const float x = -half + u * size;
+                        const float z = -half + v * size;
+                        constexpr float e = 1.0e-3f;
+                        const DirectX::XMFLOAT3 position{ x, height(x, z), z };
+                        DirectX::XMFLOAT3 normal{ -(height(x + e, z) - height(x - e, z)) / (2.0f * e), 1.0f, -(height(x, z + e) - height(x, z - e)) / (2.0f * e) };
+                        DirectX::XMStoreFloat3(&normal, DirectX::XMVector3Normalize(DirectX::XMLoadFloat3(&normal)));
+                        const DirectX::XMFLOAT2 uv{ u, v };
+                        const DirectX::XMFLOAT3 color{ 1.0f, 1.0f, 1.0f };
+                        std::array<std::byte, MeshVertexLayout::MaxVertexSize> bytes{};
+                        std::memcpy(bytes.data() + MeshVertexLayout::PositionOffset, &position, sizeof(position));
+                        std::memcpy(bytes.data() + MeshVertexLayout::NormalOffset, &normal, sizeof(normal));
+                        std::memcpy(bytes.data() + MeshVertexLayout::TexcoordOffset(vertexFlags), &uv, sizeof(uv));
+                        std::memcpy(bytes.data() + MeshVertexLayout::ColorOffset(vertexFlags), &color, sizeof(color));
+                        ingest.AppendVertexBytes(bytes.data(), vertexSize);
+                        uvSets.front().values.push_back(uv);
+                    }
+                }
+                std::vector<std::uint32_t> indices;
+                indices.reserve(static_cast<std::size_t>(kQuads) * kQuads * 6u);
+                for (std::uint32_t j = 0; j < kQuads; ++j) {
+                    for (std::uint32_t i = 0; i < kQuads; ++i) {
+                        const std::uint32_t a = j * (kQuads + 1u) + i, b = a + 1u, c = a + kQuads + 1u, d = c + 1u;
+                        // Counter-clockwise seen from above (+y), the winding the demo's glTF content has.
+                        indices.insert(indices.end(), { a, c, b, b, c, d });
+                    }
+                }
+                ingest.ReserveIndices(indices.size());
+                ingest.AppendIndices(indices.data(), indices.size());
+                ingest.SetUvSets(std::move(uvSets));
+                // Its cluster hierarchy comes from the CLod cache, as a host's landscape does (a mesh draws from disk-backed pages).
+                CLodCacheLoader::MeshCacheIdentity identity{};
+                identity.sourceIdentifier = std::format("demo-terrain://heightfield/v1/size/{}/height/{}/quads/{}", size, heightScale, kQuads);
+                identity.primPath = "/Demo/Terrain";
+                identity.subsetName = "heightfield";
+                auto prebuilt = CLodCacheLoader::TryLoadPrebuilt(identity);
+                if (!prebuilt) {
+                    ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
+                    ClusterLODPrebuiltData saved;
+                    if (CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &saved)) {
+                        prebuilt = CLodCacheLoader::TryLoadPrebuilt(identity);
+                        if (!prebuilt) prebuilt = std::move(saved);
+                    }
+                }
+                auto mesh = prebuilt ? ingest.Build(material, std::move(prebuilt)) : nullptr;
+                if (!mesh) {
+                    spdlog::error("demo.terrain: the heightfield mesh did not build");
+                    finish();
+                    return;
+                }
+                scene.CreateRenderableEntityECS(std::vector<std::shared_ptr<Mesh>>{ mesh }, std::wstring(name.begin(), name.end()));
+                spdlog::info("demo.terrain: '{}' created: terrain set {}, {} layers, {} regions of {} units, {} triangles{}", name, terrainSet,
+                    terrain.layers.size(), terrain.regions.size(), terrain.regionSizeWorld, indices.size() / 3u,
+                    displacement > 0.0f ? ", geometric displacement" : "");
+                finish();
+            });
+            return nlohmann::json{ { "posted", true }, { "name", name } };
+        });
         // material.program {material, file, name, expect, mask_size, mask_out}: compiles the MaterialX material `name` (default: the document's
         // first) of `file` and renders every material in use named `material` with it, through a program bin (docs/material/
         // Materials_Program_Bins.md). Textures the document names are procedural (the fixtures' placeholder files). The demo
@@ -3096,21 +3320,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 { "forward_programs", stats.forwardPrograms }, { "forward_buckets", stats.forwardBuckets },
                 { "forward_live_rows", stats.forwardLiveRows },
                 { "ray_hit_programs", stats.rayHitPrograms }, { "ray_hit_live_rows", stats.rayHitLiveRows }, { "coverage_live_rows", stats.coverageLiveRows },
-                { "key_live_rows", stats.keyLiveRows },
-                // Fixed-path work (Materials_Cutover.md stage 14a): bin pixels of one frame; fragments and hits over `frames`.
-                { "old_path", nlohmann::json{ { "main_pixels", stats.oldPath.mainPixels }, { "voxel_pixels", stats.oldPath.voxelPixels },
-                    { "reyes_pixels", stats.oldPath.reyesPixels }, { "terrain_pixels", stats.oldPath.terrainPixels },
-                    { "forward", stats.oldPath.forward }, { "deep_visibility", stats.oldPath.deepVisibility },
-                    { "ray_hits", stats.oldPath.rayHits }, { "ray_hits_terrain", stats.oldPath.rayHitsTerrain },
-                    { "path_hits", stats.oldPath.pathHits }, { "path_hits_terrain", stats.oldPath.pathHitsTerrain },
-                    { "frames", stats.oldPath.frames } } },
-                // Each count's largest value since launch (stage 14b's gate).
-                { "old_path_peak", nlohmann::json{ { "main_pixels", stats.oldPathPeak.mainPixels },
-                    { "voxel_pixels", stats.oldPathPeak.voxelPixels }, { "reyes_pixels", stats.oldPathPeak.reyesPixels },
-                    { "terrain_pixels", stats.oldPathPeak.terrainPixels }, { "forward", stats.oldPathPeak.forward },
-                    { "deep_visibility", stats.oldPathPeak.deepVisibility }, { "ray_hits", stats.oldPathPeak.rayHits },
-                    { "ray_hits_terrain", stats.oldPathPeak.rayHitsTerrain }, { "path_hits", stats.oldPathPeak.pathHits },
-                    { "path_hits_terrain", stats.oldPathPeak.pathHitsTerrain } } } };
+                { "key_live_rows", stats.keyLiveRows } };
         });
         // The modules' publication service: posts, roots and, with BR_MODULE_PUBLICATION_VALIDATE=1, what the frames bound.
         m_commands.Register("module.publications", [](const br::diagnostics::ControlRequest&) {

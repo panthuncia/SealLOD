@@ -21,7 +21,7 @@
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
 #include "PerPassRootConstants/visUtilRootConstants.h"
 
-// One BR material record. Its layout is CLodMaterialPaletteEntry's.
+// One BR material record (PerMeshCB). A palette row is one: CLod carries its two words (CLodMaterialPaletteEntry).
 struct ClodHostMaterialRecord
 {
     uint materialDataIndex;

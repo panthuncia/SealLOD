@@ -414,6 +414,13 @@ namespace br::materials {
 		out.surface = MaterialGraphBuilder::Out(surface);
 		out.occlusion = MaterialGraphBuilder::Out(occlusion);
 		out.blend.push_back({ "height", MaterialGraphBuilder::Out(height) });
+		// The geometric displacement: the height, saturated, over the row's range. The slice reads the height node alone.
+		const Port displacementMin = b.Constant(Value::Float(terrain.displacementMin), "displacement_min");
+		const Port displacementMax = b.Constant(Value::Float(terrain.displacementMax), "displacement_max");
+		const Port saturated = MaterialGraphBuilder::Out(b.Node("clamp", BaseType::Float,
+			{ Arg("in", MaterialGraphBuilder::Out(height)), Arg("low", b.Float(0.0)), Arg("high", b.Float(1.0)) }));
+		out.displacement = MaterialGraphBuilder::Out(b.Node("mix", BaseType::Float,
+			{ Arg("bg", displacementMin), Arg("fg", displacementMax), Arg("mix", saturated) }));
 		out.alphaMode = AlphaMode::Opaque;
 		out.twoSided = false;
 		return b.Build();

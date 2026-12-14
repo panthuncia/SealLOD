@@ -198,8 +198,8 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::unordered_set<uint64_t> blended;  // blended programs, by hash (their forward AVBOIT pipelines, below)
 	// Programmable coverage's programs, by hash (their coverage buckets' pipelines, below; OP6.3b).
 	std::map<uint64_t, std::shared_ptr<const slab::mg::Program>> coverage;
-	// Programs whose rows draw Reyes patches the host displaces (the terrain program: MaterialProgramBinding::reyesGeometry, W31).
-	std::unordered_set<uint64_t> hostReyes;
+	// Programs with the host's evaluation debug dimensions (the terrain program: MaterialProgramBinding::hostEvaluationDebug).
+	std::unordered_set<uint64_t> hostDebug;
 	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
 	// One more than the descriptions: the terrain program (OP7.2), which every terrain row binds whatever its description (its
 	// terrain set and sample flags are instance values), so the preprocess compiles it whether or not it saw a terrain.
@@ -232,7 +232,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				return;
 			}
 			std::scoped_lock lock(mutex);
-			if (converted.terrain) hostReyes.insert(compiled.program->hash.value);
+			if (converted.terrain) hostDebug.insert(compiled.program->hash.value);
 			if (compiled.program->twoSided) twoSided.insert(compiled.program->hash.value);
 			if (compiled.program->alphaMode == slab::mg::AlphaMode::Blend) blended.insert(compiled.program->hash.value);
 			if (br::render::BrMaterialProgramHasCoverageBuckets(*compiled.program, 0u)) coverage.emplace(compiled.program->hash.value, compiled.program);
@@ -261,8 +261,8 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		}
 		std::vector<org::modules::PipelineShaderDefine> all = programDefines;
 		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h), as BrMaterialProgramDefines
-		// adds it; and the terrain program's, whose Reyes patches the host displaces (W31).
-		if (::materials::DisplacementCase(source) != 0u || hostReyes.contains(hash)) {
+		// adds it (the terrain program's too: it displaces through its slice, OP7.3).
+		if (::materials::DisplacementCase(source) != 0u) {
 			auto reyes = all;
 			reyes.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
 			defines.push_back(std::move(reyes));
@@ -271,7 +271,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		}
 		// The terrain program's debug views (MaterialBinKeys.h kMaterialProgramHostDebugViews, as BrMaterialEvaluationProgramDefines
 		// adds them), on both its geometries, as the terrain evaluation's warm list had them.
-		if (hostReyes.contains(hash)) {
+		if (hostDebug.contains(hash)) {
 			for (const bool reyesPatch : { false, true }) {
 				auto debug = all;
 				if (reyesPatch) debug.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });

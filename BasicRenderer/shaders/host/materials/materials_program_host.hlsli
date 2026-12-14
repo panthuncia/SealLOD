@@ -109,6 +109,19 @@ uint MaterialsHostResolveTextureDescriptor(uint descriptor, uint streamingId)
 // Set when a point's evaluation sampled a texture role with no texture (see Points above).
 static bool g_materialsHostPointMissingTexture = false;
 
+// A point's patch (OP7.3): the three corners a Reyes micro-triangle displaces together. The caller sets it before it evaluates
+// the corners, in order from corner 0, names the corner before each evaluation and clears it after
+// (clodProgramDisplacement.hlsli ClodProgramBeginPatch, ClodProgramPatchCorner, ClodProgramEndPatch). A host node whose value
+// at a corner depends on the patch reads it (the terrain's height, which samples the three corners at one level at corner 0:
+// MaterialsHost/terrain_surface_node.hlsli); the program's inputs do not. Footprint: each corner's stable footprint, one pixel
+// along the view's axes at the corner's depth; absent in the view-independent form.
+#define MATERIALS_HOST_NO_POINT_PATCH 3u
+static uint g_materialsHostPointPatchCorner = MATERIALS_HOST_NO_POINT_PATCH;
+static bool g_materialsHostPointPatchFootprint = false;
+static float3 g_materialsHostPointPatchPosition[3];
+static float3 g_materialsHostPointPatchDx[3];
+static float3 g_materialsHostPointPatchDy[3];
+
 #if defined(MATERIALS_HOST_RASTER_SAMPLE)
 // The main camera's position (MaterialsProgramCameraPosition below), for the raster sample's normal.
 float3 MaterialsProgramCameraPositionForRaster()

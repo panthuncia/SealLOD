@@ -3,6 +3,7 @@
 // The caller compiles the program (SlabCore MaterialCompiler), makes one instance of it and generates its HLSL; the renderer
 // writes the file, builds the program's bin and lists the named materials' pixels under it.
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -11,6 +12,8 @@
 #include <SlabCore/MaterialProgram.h>
 
 namespace br::render {
+
+	enum class MaterialDisplacementScale : uint8_t { Object, Terrain };
 
 	// A compiled program and one instance of it, for the materials named `material`. A program with class 2 coverage
 	// (Materials_Overhaul_Plan.md §5.4) carries its coverage baked into a mask by the caller (slab::mg::BakeCoverageMask, with the
@@ -26,13 +29,9 @@ namespace br::render {
 		// Reyes takes a displacing row's clusters, and bounds and splits its patches, by it; 0: not displaced. The program has no
 		// bound of its own (Materials_Cutover.md W18): the caller knows its arguments (the library: DisplacementBound).
 		float displacementBound = 0.0f;
-		// The program's rows draw Reyes patches the host displaces itself (terrain's, through the fixed terrain displacement until
-		// OP7.3; Materials_Cutover.md W31): the program's Reyes geometry variant is made at bind, as a displacing program's is,
-		// though the program has no displacement slice. Program-wide: the first binding of the program sets it.
-		bool reyesGeometry = false;
-		// The program's rows keep the host's own ray hit shading (terrain's hit groups and reflection shade until OP7.3; W31): its
-		// reflection hits list under no program bin, neither its own nor the proxy's, though its ray hit variant is built.
-		bool hostRayHits = false;
+		// Which of the renderer's displacement scales multiplies the program's displacement (the frame's object and terrain Reyes
+		// displacement scales): a terrain row's is the terrain one.
+		MaterialDisplacementScale displacementScale = MaterialDisplacementScale::Object;
 		// The program's evaluation has a host node with debug outputs (terrain's views and RVT telemetry): its bins take the
 		// evaluation's debug dimensions (MaterialBinKeys.h kMaterialProgramHostDebugViews, kMaterialProgramHostRvtTelemetry).
 		bool hostEvaluationDebug = false;

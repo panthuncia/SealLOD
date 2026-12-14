@@ -360,7 +360,7 @@ inline void BuildRayTracedReflectionPasses(org::RenderGraph* graph, std::shared_
     auto hits = RayTracedReflectionsPass::CreateHitBuffer();
     // The hit surface, pixel list and total are the materials module's (its RayHits classification's exports, bound to
     // BrRayHitResourceName's names).
-    graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Pass", RayTracedReflectionsPass::Mode::Trace, hits, slabs, terrainRvt);
+    graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Pass", RayTracedReflectionsPass::Mode::Trace, hits, slabs);
     TagPassTechnique(graph, "Ray Traced Reflections Pass", "Ray Tracing::Reflections");
     {
         using materials::evaluation::Pass;
@@ -380,8 +380,7 @@ inline void BuildRayTracedReflectionPasses(org::RenderGraph* graph, std::shared_
             TagPassTechnique(graph, pass.name, "Ray Tracing::Reflections");
         }
     }
-    graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Shade Pass", RayTracedReflectionsPass::Mode::Shade, hits, std::move(slabs),
-        terrainRvt);
+    graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Shade Pass", RayTracedReflectionsPass::Mode::Shade, hits, std::move(slabs));
     TagPassTechnique(graph, "Ray Traced Reflections Shade Pass", "Ray Tracing::Reflections");
 
     graph->BuildPass<SpecularIBLPass>("Specular IBL & RT Reflections Composite Pass");

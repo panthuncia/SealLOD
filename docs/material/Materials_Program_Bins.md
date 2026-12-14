@@ -20,11 +20,12 @@ is a program like any other (its terrain bins and their fixed evaluation went), 
   `materials::evaluation::ProgramBinDefines` (`MATERIALS_EVALUATE_PROGRAM`, `MATERIAL_PROGRAM_FILE`, `MATERIAL_PROGRAM`,
   `MATERIALS_KERNEL_FIT`). `BrMaterialEvaluationProgramDefines` picks them by key.
 - **Terrain (OP7.2).** Every terrain row binds the one terrain program (`BuildTerrainMaterialGraph`, its custom nodes in
-  `shaders/host/materials/terrain_surface_node.hlsli`); its terrain set and sample flags are instance values. Its binding
-  asks for three host behaviours (`MaterialProgramBinding`, Materials_Cutover.md W31): a Reyes variant though it has no
-  displacement slice (`reyesGeometry`: the fetch displaces terrain patches through the fixed terrain displacement until
-  OP7.3), no ray hit bin (`hostRayHits`: terrain hits keep their own shading until OP7.3; the ray hit variant is still
-  built), and the evaluation's debug dimensions (`hostEvaluationDebug`): under a debug output type its bins evaluate with
+  `shaders/host/materials/terrain_surface_node.hlsli`); its terrain set, sample flags and displacement range are instance
+  values. Since OP7.3 it is a program in every pass: ray hits (reflections and the path tracer) take its ray hit bin, and
+  a displacing terrain row displaces through the program's displacement slice (`terrain.height` scaled into the row's
+  range), whose bound and scale kind come from the binding (`MaterialProgramBinding::displacementBound`,
+  `displacementScale`). One host behaviour is left on its binding (Materials_Cutover.md W31): the evaluation's debug
+  dimensions (`hostEvaluationDebug`): under a debug output type its bins evaluate with
   `kMaterialProgramHostDebugViews` (bit 59, `BR_MATERIALS_HOST_DEBUG_VIEWS`: the terrain and RVT debug views), and under the
   RVT telemetry switch with `kMaterialProgramHostRvtTelemetry` (bit 58, `TERRAIN_RVT_TELEMETRY`). The preprocess compiles the
   terrain program whether or not it saw a terrain, with its Reyes and debug view variants. (The terrain region evaluation

@@ -1,5 +1,6 @@
 #include "Integrations/Terrain/BrTerrain.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <utility>
@@ -71,6 +72,14 @@ namespace br::render {
 		};
 
 	} // namespace
+
+	float BrTerrainReyesNormalBlend() {
+		return std::clamp(SettingFloat(kTerrainReyesNormalBlendSettingName, kTerrainReyesNormalBlendDefault), 0.0f, 1.0f);
+	}
+
+	uint32_t BrTerrainReyesNormalMipBias() {
+		return (std::min)(SettingU32(kTerrainReyesNormalMipBiasSettingName, kTerrainReyesNormalMipBiasDefault), kTerrainReyesNormalMipBiasMax);
+	}
 
 	terrain::RvtConfig BrTerrainRvtConfig() {
 		terrain::RvtConfig config;

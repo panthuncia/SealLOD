@@ -2,8 +2,8 @@
 #define PATH_TRACING_PROGRAM_HLSLI
 
 // A material program at a path tracer hit (OP5 stage 9; docs/material/Materials_Cutover.md): pathTrace.lib.hlsl compiled with
-// PATH_TRACE_PROGRAM and one program's defines (MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM). The hit is fetched as the fixed closest
-// hit fetches it (clodFetchPathHit.hlsli: ray-cone derivatives), then the program's fitted kernel runs at preset 0, as the
+// PATH_TRACE_PROGRAM and one program's defines (MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM). The hit is fetched with ray-cone
+// derivatives (clodFetchPathHit.hlsli), then the program's fitted kernel runs at preset 0, as the
 // program's bin and its ray hit variant run it (materials_program_pixel.hlsli). The form stays in registers.
 //
 // The instance: the row's binding (its row record's binding), or with PATH_TRACE_PROGRAM_PROXY the row's proxy instance
@@ -26,6 +26,8 @@ struct PathTraceProgramHit
     MaterialsTree tree;        // the fitted tree, normals as the program made them
     float3 geometricNormalWS;  // on the interpolated normal's side
     float2 motionVector;       // primary hits only
+    uint materialSlot;         // the hit's material slot and its material table row, for the pixel watch
+    uint materialRow;
 };
 
 // False when the hit does not resolve, or its row has no instance for this program.
@@ -40,6 +42,8 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
         return false;
     }
     const uint materialRow = ClodHostMaterialDataIndex(input.geo.materialSlot);
+    hit.materialSlot = input.geo.materialSlot;
+    hit.materialRow = materialRow;
 #if defined(PATH_TRACE_PROGRAM_PROXY)
     // Ray generation takes the proxy's group only for a row with a proxy instance (PathTraceProgramGroup).
     const uint instance = MaterialsHostProgramProxyInstance(materialRow);
@@ -60,7 +64,7 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
     {
         hit.motionVector = ClodFetchPathHitMotionVector(input.geo);
     }
-    input.geo.positionWS = worldPosition; // the ray's, as the fixed closest hit shades at
+    input.geo.positionWS = worldPosition; // the ray's
     MaterialsHostTwoSidedFlip(input.geo, MATERIAL_PROGRAM::kTwoSided, input.geo.isBackface);
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], -rayDirection, 0u);

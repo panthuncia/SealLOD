@@ -25,6 +25,7 @@
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include <BasicRenderer/Pipeline/RendererSettings.h>
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
+#include "Integrations/Terrain/BrTerrain.h"
 #include "PostProcessing/ToneMapping/TonemapTypes.h"
 #include "Utilities/Utilities.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
@@ -424,6 +425,8 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<float>("terrainRvtSourceTexelsPerWorld", 24.0f);
     settingsManager.registerSetting<bool>("enableTerrainReyesDisplacement", false);
     settingsManager.registerSetting<float>("terrainReyesDisplacementScale", 8.0f);
+    settingsManager.registerSetting<float>(br::render::kTerrainReyesNormalBlendSettingName, br::render::kTerrainReyesNormalBlendDefault);
+    settingsManager.registerSetting<uint32_t>(br::render::kTerrainReyesNormalMipBiasSettingName, br::render::kTerrainReyesNormalMipBiasDefault);
     settingsManager.registerSetting<float>("terrainReyesDisplacementGlobalScale", 1.0f);
     settingsManager.registerSetting<float>("objectReyesDisplacementScale", 500.0f);
     settingsManager.registerSetting<float>("objectParallaxHeightScale", 1.0f);

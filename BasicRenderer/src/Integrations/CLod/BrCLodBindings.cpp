@@ -1,6 +1,7 @@
 #include <Terrain/Terrain.h>
 #include "Integrations/CLod/BrCLodBindings.h"
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 #include <utility>
@@ -117,8 +118,8 @@ namespace br::render {
 	// - clod.material.raster: compute culling, work graph culling, hardware and software raster, raster bucket histogram and
 	//   compaction, Reyes classification; ray traced visibility declares only its reads.
 	// - clod.material.ray: ray tracing TLAS build (with clod.material and clod.material.raster).
-	// - clod.material.displacement: work graph culling with Reyes, Reyes split, Reyes patch, deep visibility and shadow raster.
-	// - clod.material.displacement.terrain: work graph culling with Reyes, Reyes patch, deep visibility and shadow raster.
+	// - clod.material.displacement: work graph culling with Reyes, Reyes split, Reyes patch, deep visibility and shadow raster
+	//   (with the terrain module's sampling resources, which a terrain program's displacement slice reads; W38).
 	// - clod.material.resolve: deep visibility resolve, hardware raster, Reyes split.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
@@ -159,7 +160,10 @@ namespace br::render {
 			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 		}));
 		// With the program table's displacement dispatch (stage 4c2; clodProgramDisplacement.hlsli), the rows' program
-		// displacement and what a program's displacement reads: the program host's point resources (BrProgramHostInterface.h).
+		// displacement and what a program's displacement reads: the program host's point resources (BrProgramHostInterface.h)
+		// and, for the terrain program's height node (OP7.3), what sampling the terrain module (Plugins/Terrain) reads and writes:
+		// its frame, material rows and runtime virtual texture, from the module itself (terrain::SamplingInterfaceResources). The
+		// RVT's entries are optional, so a graph with the terrain RVT off builds its Reyes passes without them.
 		{
 			ShaderInterface displacement = MakeInterface(clod::kShaderInterfaceMaterialDisplacement, "CLodHost/clod_material_displacement.hlsli", {
 				Srv(Builtin::PerMeshBuffer),
@@ -170,21 +174,13 @@ namespace br::render {
 				Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
 			});
 			for (auto& resource : BrProgramHostPointResources()) displacement.resources.push_back(std::move(resource));
+			for (auto& resource : terrain::SamplingInterfaceResources(true)) {
+				const bool listed = std::ranges::any_of(displacement.resources, [&](const auto& have) { return have.name == resource.name; });
+				if (!listed) displacement.resources.push_back(std::move(resource));
+			}
 			service.RegisterInterface(std::move(displacement));
 		}
-		// The host's mesh and material rows, and what sampling the terrain module (Plugins/Terrain) reads and writes: its frame,
-		// material rows and runtime virtual texture, from the module itself (terrain::SamplingInterfaceResources).
-		// The RVT's entries are optional, so a graph with the terrain RVT off builds its Reyes passes without them.
-		{
-			ShaderInterface terrainDisplacement = MakeInterface(clod::kShaderInterfaceMaterialDisplacementTerrain,
-				"CLodHost/clod_material_displacement.hlsli", {
-					Srv(Builtin::PerMeshBuffer),
-					Cbv(Builtin::PerFrameBuffer),
-				});
-			for (auto& resource : terrain::SamplingInterfaceResources(true)) terrainDisplacement.resources.push_back(std::move(resource));
-			service.RegisterInterface(std::move(terrainDisplacement));
-		}
-		// BR's resolve family (include/materials/clodResolveCommon.hlsli) and utilities.hlsli read these directly.
+		// The host's resolve reads (clod_material_resolve.hlsli) and utilities.hlsli read these directly.
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolve, "CLodHost/clod_material_resolve.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),

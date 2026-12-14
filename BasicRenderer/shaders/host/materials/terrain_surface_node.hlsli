@@ -15,16 +15,20 @@
 // Materials_Cutover.md W26), and the host's part of the evaluation is CLod's and BasicRenderer's: on a raster pixel the
 // position gradients come from the terrain's tangent plane through the pixel's neighbours' camera rays (not the triangle's,
 // which jump at CLod's cluster seams); a Reyes patch blends in a coarser RVT normal by CLod's Reyes settings; CLod's normal
-// spread widens the roughness. The adapter keeps those, and turns the TerrainSurface into a closure as the ray hits do
-// (terrainSurfaceTree.hlsli). Where the evaluation is a pixel of the program's bin it also writes the terrain and RVT debug
+// spread widens the roughness. The adapter keeps those, and turns the TerrainSurface into a closure. Where the evaluation is a pixel of the program's bin it also writes the terrain and RVT debug
 // views (canonicalSurfaceDebug.hlsli) under a debug output type, and gives the pixel's record its per-pixel flags
 // (materials_surface.hlsli g_brSurfaceIdentityFlags). The RVT's feedback and telemetry are the module's, inside
 // TerrainEvaluateSurface (telemetry under TERRAIN_RVT_TELEMETRY: the bins' kMaterialProgramHostRvtTelemetry dimension).
 //
-// Points (MATERIALS_HOST_POINT_ONLY) and raster samples (MATERIALS_HOST_RASTER_SAMPLE) have no terrain: the terrain program has
-// no displacement or coverage slice, so their passes never call these; they return the defaults.
+// Points (materials_program_host.hlsli, Points): the terrain program's displacement slice reads the height node at a Reyes
+// micro-triangle's corners (OP7.3). The three corners of a patch share one RVT clip level, chosen from the largest of their
+// stable footprints, so that an edge point gets the same height in every patch that touches it: at a corner the node samples
+// the patch's three heights together (the host's point patch, MaterialsHostPointPatch*) and returns the corner's. The
+// view-independent form (no footprint) reads the direct terrain height. A point host (MATERIALS_HOST_POINT_ONLY, CLod's dicing
+// passes) has no surface: its surface and occlusion nodes return the defaults. Raster samples (MATERIALS_HOST_RASTER_SAMPLE)
+// have no terrain: the terrain program has no coverage slice, so their passes never call these.
 
-#if defined(MATERIALS_HOST_POINT_ONLY) || defined(MATERIALS_HOST_RASTER_SAMPLE)
+#if defined(MATERIALS_HOST_RASTER_SAMPLE)
 
 bool BrTerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out MaterialsClosure c)
@@ -47,8 +51,61 @@ void BrTerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 posit
 
 #else
 
-#include "include/clodHostScene.hlsli"
 #include "include/materials/terrainMaterial.hlsli"
+
+// The heights of the point patch's corners, sampled together at its first corner (the host evaluates the corners in order).
+static float3 g_brTerrainPatchHeights = 0.0f.xxx;
+
+// terrain.height: the blended layer height the geometric displacement reads (the RVT's height pages where resident, else
+// direct), at the sample's footprint; at a corner of a point patch, the patch's (see Points above).
+void BrTerrainHeightNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+    int terrainSet, int sampleFlags, out float height)
+{
+    const uint corner = g_materialsHostPointPatchCorner;
+    if (corner >= MATERIALS_HOST_NO_POINT_PATCH)
+    {
+        height = TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(uint(terrainSet), position, positionDx, positionDy);
+        return;
+    }
+    if (!g_materialsHostPointPatchFootprint)
+    {
+        height = TerrainSampleGeometricHeightDirect(uint(terrainSet), position);
+        return;
+    }
+    if (corner == 0u)
+    {
+        float height0;
+        float height1;
+        float height2;
+        TerrainSampleGeometricHeightRvtOnlyOrDirectFallback3(uint(terrainSet),
+            g_materialsHostPointPatchPosition[0], g_materialsHostPointPatchPosition[1], g_materialsHostPointPatchPosition[2],
+            g_materialsHostPointPatchDx[0], g_materialsHostPointPatchDy[0],
+            g_materialsHostPointPatchDx[1], g_materialsHostPointPatchDy[1],
+            g_materialsHostPointPatchDx[2], g_materialsHostPointPatchDy[2],
+            height0, height1, height2);
+        g_brTerrainPatchHeights = float3(height0, height1, height2);
+    }
+    height = g_brTerrainPatchHeights[corner];
+}
+
+#if defined(MATERIALS_HOST_POINT_ONLY)
+
+bool BrTerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+    int terrainSet, int sampleFlags, out MaterialsClosure c)
+{
+    c = MaterialsDefaultClosure();
+    return false;
+}
+
+void BrTerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+    int terrainSet, int sampleFlags, out float occlusion)
+{
+    occlusion = 1.0f;
+}
+
+#else
+
+#include "include/clodHostScene.hlsli"
 #include "include/materials/clodResolveTerrainDerivatives.hlsli"
 #include "include/materials/clodNormalSpreadApply.hlsli"
 // A program bin's pixel (not a ray hit, not the path tracer) in the bin's debug variant (BR_MATERIALS_HOST_DEBUG_VIEWS: the
@@ -99,7 +156,7 @@ TerrainSurface BrTerrainNodeSurface(MaterialsHostSample s, float3 position, floa
     // at a coarser mip.
     if (saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT)) < 0.999f)
     {
-        const float reyesTerrainNormalBlend = saturate(asfloat(VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT));
+        const float reyesTerrainNormalBlend = saturate(asfloat(MATERIALS_HOST_REYES_TERRAIN_NORMAL_BLEND_AS_UINT));
         if (reyesTerrainNormalBlend > 1.0e-4f)
         {
             float3 lowFrequencyTerrainNormalTS;
@@ -110,7 +167,7 @@ TerrainSurface BrTerrainNodeSurface(MaterialsHostSample s, float3 position, floa
             rvtBaseSample.local = surface.rvtLocal;
             rvtBaseSample.terrainClipCount = surface.rvtTerrainClipCount;
             if (TerrainRvtTrySampleNormalBiasedFromMaterialSample(uint(terrainSet), rvtBaseSample, s.geo.interpolatedNormalWS,
-                VISBUF_REYES_TERRAIN_NORMAL_MIP_BIAS, lowFrequencyTerrainNormalTS, lowFrequencyTerrainNormalWS))
+                MATERIALS_HOST_REYES_TERRAIN_NORMAL_MIP_BIAS, lowFrequencyTerrainNormalTS, lowFrequencyTerrainNormalWS))
             {
                 const float highFrequencyNormalLengthSq = dot(surface.normalWS, surface.normalWS);
                 const float3 highFrequencyTerrainNormalWS = highFrequencyNormalLengthSq > 1.0e-8f
@@ -172,14 +229,6 @@ bool BrTerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positio
     return true;
 }
 
-// terrain.height: the blended layer height the geometric displacement reads (the RVT's height pages where resident, else
-// direct), at the sample's footprint.
-void BrTerrainHeightNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
-    int terrainSet, int sampleFlags, out float height)
-{
-    height = TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(uint(terrainSet), position, positionDx, positionDy);
-}
-
 // The terrain's ambient occlusion, which the old evaluation stored with the surface.
 void BrTerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out float occlusion)
@@ -187,6 +236,8 @@ void BrTerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 posit
     occlusion = saturate(BrTerrainNodeSurface(s, position, positionDx, positionDy, normal, color, terrainSet, sampleFlags).ambientOcclusion);
 }
 
-#endif
+#endif // MATERIALS_HOST_POINT_ONLY
+
+#endif // MATERIALS_HOST_RASTER_SAMPLE
 
 #endif // HOST_MATERIALS_TERRAIN_SURFACE_NODE_HLSLI

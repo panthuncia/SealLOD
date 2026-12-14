@@ -431,8 +431,6 @@ void MeshManager::PrepareStaticMeshTemplateResources(const std::vector<br::rende
 
 // A palette row is a material record: palettes take consecutive rows of the mesh record table.
 static_assert(sizeof(CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
-static_assert(offsetof(CLodMaterialPaletteEntry, materialDataIndex) == offsetof(PerMeshCB, materialDataIndex));
-static_assert(offsetof(CLodMaterialPaletteEntry, rasterBucketIndex) == offsetof(PerMeshCB, rasterBucketIndex));
 
 // Palette rows are immutable and keyed by content, so every root with the same materials shares one range. Like
 // static templates themselves, they live as long as the manager.
@@ -465,7 +463,7 @@ static void NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequest& r
 			const auto& partAsset = parts[paletteParts[slot]]->GetCLodAsset();
 			voxels = partAsset && partAsset->VoxelPageCount() != 0u;
 		}
-		if (voxels) rows.push_back(request.palette[slot].materialDataIndex);
+		if (voxels) rows.push_back(MaterialPaletteRecord(request.palette[slot]).materialDataIndex);
 	}
 }
 

@@ -261,7 +261,6 @@ namespace br::render {
 	void PathTracePrograms::Declare(org::PassBuilder& builder) {
 		// The program host interface (BrProgramHostInterface.h).
 		org::modules::ShaderInterfaceDeclarer(builder).Declare(&BrProgramHostInterface());
-		builder.UnorderedAccess(program_res::OldPathCounters); // the fixed hits' count (stage 14a)
 	}
 
 } // namespace br::render

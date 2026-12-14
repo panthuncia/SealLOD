@@ -161,7 +161,7 @@ namespace br::render {
                          VISBUF_REYES_TESS_TABLE_TRIANGLES_DESCRIPTOR_INDEX })
                     bindings.constants.push_back(ValueConstant(index, UINT32_MAX));
             }
-            // clodResolveCommon.hlsli only decodes a visibility entry as a Reyes patch when the dice queue is bound and the entry's
+            // The fetch (materials_program_pixel.hlsli) only decodes a visibility entry as a Reyes patch when the dice queue is bound and the entry's
             // index is at or above the base. Without the dice queue, a patch entry is read as an ordinary visible cluster past
             // the end of that table, so geometry the patch rasterizer wrote is never shaded, and neither condition reports
             // itself: log the wiring once per declaration (the first few).
@@ -219,8 +219,8 @@ namespace br::render {
                 }
                 if (frame.programs.empty()) return true;
                 frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, CLodReyesUseNormalMaps() ? 1u : 0u);
-                frame.constants.emplace_back(VISBUF_REYES_TERRAIN_NORMAL_BLEND_AS_UINT, std::bit_cast<uint32_t>(CLodReyesTerrainNormalBlend()));
-                frame.constants.emplace_back(VISBUF_REYES_TERRAIN_NORMAL_MIP_BIAS, CLodReyesTerrainNormalMipBias());
+                frame.constants.emplace_back(MATERIALS_HOST_REYES_TERRAIN_NORMAL_BLEND_AS_UINT, std::bit_cast<uint32_t>(BrTerrainReyesNormalBlend()));
+                frame.constants.emplace_back(MATERIALS_HOST_REYES_TERRAIN_NORMAL_MIP_BIAS, BrTerrainReyesNormalMipBias());
                 frame.constants.emplace_back(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT, std::bit_cast<uint32_t>(CLodReyesObjectNormalMapBlend()));
                 return true;
             }

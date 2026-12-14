@@ -36,8 +36,6 @@
 //     coverage       uint2: (coverage case, raster sample bits) while the row is bound to a programmable coverage (OP6.3c,
 //                    below); (0, 0): the row's coverage row
 //   Builtin::MaterialPrograms::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap's skinned key)
-//   Builtin::MaterialPrograms::OldPathCounters  kOldPathCounterWords uints (stage 14a), GPU-modified, set back to 0 after each
-//                                   readback's copy
 // The module's:
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
 //   Materials::Programs::Constants  the constant pool, 16 bytes a row
@@ -204,15 +202,15 @@ namespace br::render {
 		// The table's own (above).
 		inline constexpr std::string_view RowRecords = "Builtin::MaterialPrograms::RowRecords";
 		inline constexpr std::string_view BucketFlags = "Builtin::MaterialPrograms::BucketFlags";
-		// Fixed-path work per consumer (stage 14a; include/materials/oldPathCounters.hlsli): kOldPathCounterWords uints.
-		inline constexpr std::string_view OldPathCounters = "Builtin::MaterialPrograms::OldPathCounters";
 	} // namespace program_res
-	inline constexpr uint32_t kOldPathCounterWords = 8u;
 
 	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases; its define value is
 	// MATERIALS_DISPLACEMENT_DISPATCH's.
 	using BrMaterialDisplacementDispatch = ::materials::ProgramDispatch;
 	inline constexpr const wchar_t* kMaterialDisplacementDispatchDefine = L"MATERIALS_DISPLACEMENT_DISPATCH";
+	// The row record's displacement entry, UV set word: the binding's displacement scale is the terrain one
+	// (MaterialProgramBinding::displacementScale; clodProgramDisplacementEntry.hlsli CLOD_PROGRAM_DISPLACEMENT_TERRAIN_SCALE).
+	inline constexpr uint32_t kMaterialDisplacementTerrainScale = 0x80000000u;
 	// The process's program sources: files under <shader source root>/generated/MaterialsPrograms (the MaterialsPrograms/ include
 	// prefix, BrModuleShaderRoots.cpp), archived beside the compile manifest (<cache root>/shaders/MaterialsPrograms).
 	::materials::ProgramSourceStore& BrMaterialProgramSources();
@@ -447,13 +445,8 @@ namespace br::render {
 			std::optional<uint32_t> fillAfter = {}) const;
 		// The GPU-modified footprint words' next version, posted only when the feedback grows: every word empty, at its size.
 		void PostFootprints();
-		// The old-path counters (stage 14a): the last readback taken and logged when it changed, then the next asked for.
-		void TakeOldPathCounters();
-		// Folds m_oldPath into the peaks; the first non-terrain work is logged at once, not rate limited (stage 14b's gate).
-		void NoteOldPathPeak();
 		// D13: a displacing row's height textures asked for at once, at bind and when it goes live, rather than after a readback.
 		void ReportDisplacementTextures(uint32_t instanceRow);
-		void RequestOldPathReadback();
 		// Rows noted with voxel geometry since the last commit: the programs bound to them want their voxel variant.
 		void TakeVoxelGeometryRows();
 		void WantVoxelVariant(uint32_t programIndex);
@@ -464,7 +457,7 @@ namespace br::render {
 		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const std::vector<std::string>& streams,
 			const ::materials::ResolveProgramTexture& resolve);
 		// The displacement bound of an instance row's binding (OP6.4), for the row records' displacement entries.
-		void SetDisplacementBound(uint32_t instanceRow, float bound);
+		void SetDisplacementBound(uint32_t instanceRow, const MaterialProgramBinding& binding);
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
 		// variants are live where a child's are.
 		bool ProgramLive(uint32_t programIndex) const;
@@ -490,6 +483,7 @@ namespace br::render {
 		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
 		std::vector<float> m_displacementBounds; // per instance row: its binding's displacement bound (OP6.4)
+		std::vector<bool> m_displacementTerrainScale; // per instance row: its binding's scale is the terrain one (OP7.3)
 		std::vector<uint32_t> m_binRecordWords; // per bin (the bin buffers' capacity), from the runtime's BinRecordWords
 		bool m_dirty = false;
 
@@ -518,8 +512,6 @@ namespace br::render {
 		std::shared_ptr<::materials::Module> m_module;
 		std::array<org::modules::IModulePublicationService::FamilyId, kHostFamilyCount> m_hostFamilies{};
 		std::array<std::shared_ptr<org::IResourceResolver>, kHostFamilyCount> m_hostResolvers;
-		org::modules::IModulePublicationService::FamilyId m_oldPathFamily = 0;
-		std::shared_ptr<org::IResourceResolver> m_oldPathResolver;
 		uint64_t m_storagePosts = 0;
 		::materials::FootprintFeedback m_footprintFeedback; // the buffer's words, its readback, the rows awaiting a footprint
 		::materials::RecordPoolGrowth m_recordPoolGrowth;   // the cursor's readback and the pool's next size
@@ -532,14 +524,6 @@ namespace br::render {
 		};
 		std::shared_ptr<org::IResourceResolver> m_pixelCounts;
 		std::shared_ptr<WordsReadback> m_pixelReadback;
-		std::shared_ptr<WordsReadback> m_oldPathReadback;
-		uint32_t m_commitsSinceOldPathReadback = 0;
-		uint32_t m_commitsInOldPathWindow = 0;
-		br::diagnostics::MaterialOldPathCounts m_oldPath;
-		br::diagnostics::MaterialOldPathCounts m_loggedOldPath;
-		br::diagnostics::MaterialOldPathCounts m_oldPathPeak;
-		bool m_loggedFirstOldPath = false;
-		std::chrono::steady_clock::time_point m_lastOldPathLog{};
 		uint32_t m_commitsSincePixelReadback = 0;
 		std::array<uint32_t, 4> m_loggedPixelKey{}; // the bins-with-pixels summary last logged
 		// A forward entry's bit: the row is held in the bucket, not drawn (clodHostMaterial.hlsli BR_MATERIAL_FORWARD_BUCKET_HELD).
