@@ -299,7 +299,7 @@ namespace {
 	// --- Every fixture ---
 
 	void TestAllFixtures() {
-		Require(g_args.fixtures.size() == 31, "expected the 31 fixtures, got " + std::to_string(g_args.fixtures.size()));
+		Require(g_args.fixtures.size() == 32, "expected the 32 fixtures, got " + std::to_string(g_args.fixtures.size()));
 		for (const std::string& path : g_args.fixtures) {
 			mtlx::LoadOptions options;
 			options.hostAttributes["texturesRoot"] = "C:/textures";
@@ -311,7 +311,8 @@ namespace {
 			for (const mtlx::LoadedMaterial& m : r.materials) {
 				Require(!m.proxy, name + " " + m.name + ":" + Report(m.diagnostics, &m.graph));
 				const ReferenceMaterial ref = Evaluate(m.graph);
-				Require(!ref.form.closures.empty(), name + " " + m.name + ": no closures");
+				// An empty material (fold.mtlx's parameter fold without a default, over an unregistered list) has coverage 0 and no closure.
+				Require(!ref.form.closures.empty() || ref.coverage == 0.0, name + " " + m.name + ": no closures");
 				Require(std::isfinite(ref.coverage), name + " " + m.name + ": coverage not finite");
 			}
 			// Every node graph output evaluates too (numeric_edges.mtlx is mostly outputs no material reads).

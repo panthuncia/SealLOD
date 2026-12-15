@@ -539,6 +539,9 @@ namespace materials::mtlx {
 						graph = impl->asA<mx::NodeGraph>();
 					}
 				}
+				if (graph && node->hasAttribute("brfold")) {
+					return BuildFold(scope, node, nodedef, graph);
+				}
 				if (graph) {
 					return Expand(scope, node, nodedef, graph);
 				}
@@ -716,6 +719,105 @@ namespace materials::mtlx {
 						Throw(DiagnosticCode::LoadFailed, node->getNamePath(), graph->getName() + " has no output " + o->getName());
 					}
 					out.outputs.emplace_back(o->getName(), Materialize(ResolveOutput(inner, impl), ParseType(o->getType()), impl->getNamePath()));
+				}
+				return out;
+			}
+
+			// A fold (OP9.3; MaterialGraph.h "Folds"; language reference §3.8): a call of a node-graph definition with brfold (the
+			// combine: sum, argmax, parameter, exact), brlist (the record list) and brmax (the bound). The definition is the
+			// body: an integer input `index` (the element's, never given), the outputs its combine needs. Its input `default`,
+			// when it has one, is also the fold's default (else the type's zero, or the empty surface).
+			// Whether a function's body reads its parameter `name` (a node input or an output).
+			static bool BodyReads(const GraphFunction& f, std::string_view name) {
+				for (NodeId id = 0; id < f.body.nodes.size(); ++id) {
+					const slab::mg::Node& n = f.body.nodes[id];
+					if (n.cls != NodeClass::Parameter || n.name != name) {
+						continue;
+					}
+					for (const FunctionOutput& o : f.outputs) {
+						if (o.port.node == id) {
+							return true;
+						}
+					}
+					for (const slab::mg::Input& in : f.body.inputs) {
+						if (in.source == InputSource::Connection && in.port.node == id) {
+							return true;
+						}
+					}
+				}
+				return false;
+			}
+
+			NodeOut BuildFold(int scope, const mx::ConstNodePtr& node, const mx::ConstNodeDefPtr& nodedef, const mx::ConstNodeGraphPtr& graph) {
+				const std::string where = node->getNamePath();
+				const std::optional<FoldCombine> combine = ParseFoldCombine(node->getAttribute("brfold"));
+				if (!combine) {
+					Throw(DiagnosticCode::LoadFailed, where, "brfold '" + node->getAttribute("brfold") + "' is not sum, argmax, parameter or exact");
+				}
+				const std::string list = node->getAttribute("brlist");
+				if (list.empty()) {
+					Throw(DiagnosticCode::LoadFailed, where, "a fold without brlist");
+				}
+				int32_t max = 0;
+				try {
+					max = std::stoi(node->getAttribute("brmax"));
+				} catch (const std::exception&) {
+					Throw(DiagnosticCode::LoadFailed, where, "a fold without an integer brmax");
+				}
+				if (node->getInput("index")) {
+					Throw(DiagnosticCode::LoadFailed, where, "a fold's index is the element's: it is not an input");
+				}
+				uint32_t function = kInvalid;
+				if (const auto known = m_foldFunctions.find(nodedef->getName()); known != m_foldFunctions.end()) {
+					function = known->second;
+				} else {
+					Loader body(m_libraries, m_doc, m_options, nodedef->getName());
+					std::vector<std::pair<std::string, Port>> outputs = body.LoadFunctionBody(nodedef, graph);
+					m_diagnostics.insert(m_diagnostics.end(), body.Diagnostics().begin(), body.Diagnostics().end());
+					function = m_b.AddFunction(nodedef->getName(), nodedef->getNodeString(), std::move(body.Builder()), std::move(outputs));
+					m_foldFunctions[nodedef->getName()] = function;
+				}
+				Gathered g = Gather(scope, node, nodedef, [&](const std::string& input) -> std::optional<BaseType> {
+					const mx::InputPtr declared = nodedef->getActiveInput(input);
+					return declared ? std::optional<BaseType>(ParseType(declared->getType())) : std::nullopt;
+				});
+				BaseType outType = BaseType::Invalid;
+				for (const mx::OutputPtr& o : nodedef->getActiveOutputs()) {
+					if (o->getName() == "out") {
+						outType = ParseType(o->getType());
+					}
+				}
+				std::variant<Port, Value> fallback = outType == BaseType::Surface ? Value::EmptySurface() : Value::Of(outType);
+				const Bound* given = g.Find("default");
+				if (given && given->kind == Bound::Kind::Connected) {
+					fallback = given->port;
+				} else if (given && given->kind == Bound::Kind::Literal) {
+					fallback = given->value;
+				} else if (const mx::InputPtr declared = nodedef->getActiveInput("default"); declared && declared->hasValueString()) {
+					fallback = Literal(scope, declared, outType, {}).value;
+				}
+				// The default is an argument only where the body reads it: an unread surface argument would still be read by the
+				// coverage slice (a call's arguments are, conservatively), so the fold's program would differ from its canonical graph's.
+				if (!BodyReads(m_b.Graph().functions[function], "default")) {
+					std::erase_if(g.inputs, [](const auto& entry) { return entry.first == "default"; });
+				}
+				std::vector<std::string> names;
+				for (const auto& entry : g.inputs) {
+					names.push_back(entry.first);
+				}
+				std::vector<Arg> args;
+				ToArgs(g, args, [&](const std::string& input) { return std::string_view(*std::find(names.begin(), names.end(), input)); });
+				const std::string name = NameOf(scope, node);
+				const NodeId count = m_b.ListCount(list, MissingPolicy::Default, name + ".count");
+				const NodeId id = m_b.FoldOver(function, Port{ count, 0 }, *combine, max, fallback, args, name);
+				NodeOut out;
+				const GraphFunction& f = m_b.Graph().functions[function];
+				for (const mx::OutputPtr& o : nodedef->getActiveOutputs()) {
+					for (uint32_t k = 0; k < f.outputs.size(); ++k) {
+						if (f.outputs[k].name == o->getName()) {
+							out.outputs.emplace_back(o->getName(), Port{ id, k });
+						}
+					}
 				}
 				return out;
 			}
@@ -1281,6 +1383,7 @@ namespace materials::mtlx {
 			std::deque<Scope> m_scopes;
 			std::map<std::string, int> m_compound;
 			std::map<std::string, uint32_t> m_customDefs;
+			std::map<std::string, uint32_t> m_foldFunctions; // a fold's body, by definition name
 		};
 
 		// Runs `body`, turning load errors and builder errors into a diagnostic. Returns false on error.

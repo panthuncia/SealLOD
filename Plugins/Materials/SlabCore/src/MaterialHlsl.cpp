@@ -689,7 +689,13 @@ namespace slab::mg {
 				m_val[n].assign(node.outputCount, string("0"));
 				m_grad[n].assign(node.outputCount, {string(), string()});
 				switch (node.cls) {
-				case NodeClass::Value: EmitValue(n); break;
+				case NodeClass::Value:
+					if (IsBrFoldCombineOp(GetNodeDef(node.def).op)) {
+						EmitFold(n);
+					} else {
+						EmitValue(n);
+					}
+					break;
 				case NodeClass::External: EmitExternal(n); break;
 				case NodeClass::Custom:
 					if (!m_g.customDefs[node.def].IsSurface()) {
@@ -1701,6 +1707,12 @@ namespace slab::mg {
 			// the cell's header, the provider's export and state named by their resources (each optional: absent, the list is empty).
 			// Returns the MaterialsList variable, or empty after reporting an addressing with no generated accessor.
 			string ListOpen(NodeId n, const ProviderRegistration &provider) {
+				// Once per list and coordinate in a scope (W104): the open is cached like an implicit input, so it is forgotten after
+				// the lazy block or loop it was first made in.
+				const string key = "list:" + provider.name;
+				if (const auto it = m_implicit.find(key); it != m_implicit.end()) {
+					return it->second;
+				}
 				const ViewAddressing addressing = ParseViewAddressing(provider.addressing);
 				const char *input = addressing == ViewAddressing::WorldPlanar ? "Pworld" : addressing == ViewAddressing::Uv ? "uv0" : nullptr;
 				if (!input) {
@@ -1716,6 +1728,7 @@ namespace slab::mg {
 				Line(std::format("{{ float4 c, cx, cy; if (MaterialsHostInput(s, MATERIALS_INPUT_HOST, 0x{:08x}u, {}u, c, cx, cy)) {{ {} = MaterialsListOpen({}u, c, "
 								 "OptionalResourceDescriptorIndex({}), OptionalResourceDescriptorIndex({}), {}u); }} }}",
 								 HlslInputId(input), slot, list, static_cast<uint32_t>(addressing), provider.exportName, provider.stateResource, provider.recordStride));
+				m_implicit[key] = list;
 				return list;
 			}
 
@@ -2029,6 +2042,282 @@ namespace slab::mg {
 				return c;
 			}
 
+			// --- Folds (OP9.3; MaterialGraph.h "Folds", Materials_Codegen.md "Folds") ---
+
+			// The nodes between fold index `index` and combining node `fold` that read the index: the loop's body (the reference's
+			// FoldRegion). An earlier combining node of the same index closes its own loop.
+			std::vector<NodeId> FoldRegion(NodeId index, NodeId fold) const {
+				std::vector<NodeId> region;
+				if (index >= fold) {
+					return region;
+				}
+				std::vector<bool> reads(fold, false);
+				reads[index] = true;
+				for (NodeId x = index + 1; x < fold; ++x) {
+					const Node &node = m_g.body.nodes[x];
+					const std::span<const Input> ins = m_g.InputsOf(m_g.body, x);
+					bool r = false;
+					for (const Input &in : ins) {
+						r = r || (in.source == InputSource::Connection && in.port.node < x && reads[in.port.node]);
+					}
+					if (r && node.cls == NodeClass::Value && IsBrFoldCombineOp(GetNodeDef(node.def).op) && !ins.empty() &&
+						ins[0].source == InputSource::Connection && ins[0].port.node == index) {
+						r = false;
+					}
+					reads[x] = r;
+					if (r) {
+						region.push_back(x);
+					}
+				}
+				return region;
+			}
+
+			// A closure leaf's variable ready to merge: a pending merge (a parameter mix in the body) is done in place; another shape
+			// is reported (validation admits one closure only).
+			string FoldLeaf(NodeId n, int t) {
+				if (t < 0) {
+					return {};
+				}
+				const STree &x = trees[t];
+				if (x.k == STree::K::Merged && x.pending) {
+					Line(std::format("MaterialsFitPendingMerge({}, {}, {});", x.var, x.source, x.m));
+					return x.var;
+				}
+				if (x.k == STree::K::Closure || x.k == STree::K::Field || x.k == STree::K::Merged) {
+					return x.var;
+				}
+				m_gen.Report(Severity::Error, n, "a parameter fold over a surface that is not one closure");
+				return {};
+			}
+
+			// A fold's loop: n = clamp(count, 0, max) elements, the body's nodes emitted inside the loop with the index reading the
+			// loop counter, their inputs from outside emitted before it (and the record lists they read opened before it, W104).
+			void EmitFold(NodeId n) {
+				const Node &node = m_g.body.nodes[n];
+				const NodeDef &def = GetNodeDef(node.def);
+				const uint32_t kIndex = def.InputIndex("index"), kValue = def.InputIndex("value"), kDefault = def.InputIndex("default");
+				const uint32_t kAux = def.op == Op::BrFoldArgmax ? def.InputIndex("key") : def.InputIndex("weight");
+				const Input &indexIn = In(n, kIndex);
+				if (indexIn.source != InputSource::Connection || GetNodeDef(m_g.body.nodes[indexIn.port.node].def).op != Op::BrFoldIndex) {
+					m_gen.Report(Severity::Error, n, "a fold whose index is not a br_fold_index");
+					return;
+				}
+				const NodeId index = indexIn.port.node;
+				const NodeDef &indexDef = GetNodeDef(m_g.body.nodes[index].def);
+				const Input &maxIn = In(index, indexDef.InputIndex("max"));
+				const int32_t max = maxIn.source == InputSource::Literal ? std::clamp(m_g.literals[maxIn.literal].i, 0, kFoldMaxLimit) : 0;
+				const std::vector<NodeId> region = FoldRegion(index, n);
+				std::vector<bool> inRegion(n + 1, false);
+				for (NodeId r : region) {
+					inRegion[r] = true;
+				}
+				inRegion[index] = true;
+
+				// Before the loop: the count, the default, and what the body reads from outside it.
+				const string count = Bcast(Raw(index, indexDef.InputIndex("count")), InType(index, indexDef.InputIndex("count")), BaseType::Integer);
+				const string fN = "fn" + std::to_string(n), fi = "fi" + std::to_string(n);
+				Line(std::format("const uint {} = uint(clamp({}, 0, {}));", fN, count, max));
+				const BaseType T = OutType(n, 0);
+				const bool surface = def.op == Op::BrFoldMix;
+				string defaultValue;
+				int defaultTree = -1;
+				if (surface) {
+					defaultTree = m_weightsOnly ? (In(n, kDefault).source == InputSource::Literal ? -1 : 0) : Tree(In(n, kDefault));
+				} else {
+					defaultValue = Raw(n, kDefault);
+				}
+				for (NodeId r : region) {
+					for (const Input &in : m_g.InputsOf(m_g.body, r)) {
+						if (in.source == InputSource::Connection && !inRegion[in.port.node]) {
+							const Node &src = m_g.body.nodes[in.port.node];
+							if (src.cls == NodeClass::Value || src.cls == NodeClass::External || src.cls == NodeClass::Custom) {
+								Emit(in.port.node);
+							}
+						}
+					}
+					const Node &rn = m_g.body.nodes[r];
+					if (rn.cls == NodeClass::External && rn.external < m_g.externals.size() && m_g.externals[rn.external].read == ExternalRead::ListField) {
+						const Binding *b = rn.external < m_gen.link.bindings.size() ? &m_gen.link.bindings[rn.external] : nullptr;
+						if (b && b->State(m_slice) == BindingState::Bound && b->provider && b->provider->IsRecordList()) {
+							ListOpen(r, *b->provider);
+						}
+					}
+				}
+
+				// Accumulators.
+				const string v0 = Var(n, 0), v1 = node.outputCount > 1 ? Var(n, 1) : string();
+				const bool dual = Dual(n) && IsFloatValued(T);
+				string has, acc, so;
+				bool emptyDefault = false;
+				switch (def.op) {
+				case Op::BrFoldSum:
+					Line(std::format("{} {} = {};", HlslType(T), v0, Bcast(defaultValue, InType(n, kDefault), T)));
+					if (dual) {
+						for (int axis = 0; axis < 2; ++axis) {
+							const string d = RawGrad(n, kDefault, axis);
+							Line(std::format("{} {} = {};", HlslType(T), GradVar(n, 0, axis), d.empty() ? Zero(T) : Bcast(d, InType(n, kDefault), T)));
+						}
+					}
+					break;
+				case Op::BrFoldArgmax:
+					Line(std::format("{} {} = {};", HlslType(T), v0, Bcast(defaultValue, InType(n, kDefault), T)));
+					Line(std::format("float {} = 0.0f;", v1));
+					has = "fh" + std::to_string(n);
+					Line(std::format("bool {} = false;", has));
+					if (dual) {
+						for (int axis = 0; axis < 2; ++axis) {
+							const string d = RawGrad(n, kDefault, axis);
+							Line(std::format("{} {} = {};", HlslType(T), GradVar(n, 0, axis), d.empty() ? Zero(T) : Bcast(d, InType(n, kDefault), T)));
+						}
+					}
+					break;
+				default: {
+					// A parameter fold: W, and (surface slice) the accumulated closure, the weights so far and whether an element came.
+					Line(std::format("float {} = 0.0f;", v1));
+					emptyDefault = defaultTree < 0;
+					if (!m_weightsOnly) {
+						m_gen.Include("MaterialsShaders/include/materialFold.hlsli");
+						acc = "fa" + std::to_string(n);
+						so = "fs" + std::to_string(n);
+						has = "fh" + std::to_string(n);
+						Line(std::format("MaterialsClosure {} = MaterialsDefaultClosure();", acc));
+						Line(std::format("float {} = 0.0f;", so));
+						Line(std::format("bool {} = false;", has));
+					}
+					break;
+				}
+				}
+
+				// The loop. The body's nodes are emitted inside it and forgotten after it (a second loop over the same index emits them
+				// again); so is anything else first emitted inside it.
+				const std::vector<bool> done = m_done;
+				const std::vector<int> treeState = m_tree;
+				const std::map<string, string> implicit = m_implicit;
+				const NodeId block = m_block;
+				const int blockSide = m_side;
+				Line(std::format("[loop] for (uint {0} = 0u; {0} < {1}; ++{0})", fi, fN));
+				Line("{");
+				m_indent += "\t";
+				m_block = n;
+				m_side = 2;
+				m_done[index] = true;
+				m_val[index].assign(1, std::format("int({})", fi));
+				m_grad[index].assign(1, {string(), string()});
+				switch (def.op) {
+				case Op::BrFoldSum: {
+					const string value = Bcast(Raw(n, kValue), InType(n, kValue), T);
+					Line(std::format("{} += {};", v0, value));
+					if (dual) {
+						for (int axis = 0; axis < 2; ++axis) {
+							const string d = RawGrad(n, kValue, axis);
+							if (!d.empty()) {
+								Line(std::format("{} += {};", GradVar(n, 0, axis), Bcast(d, InType(n, kValue), T)));
+							}
+						}
+					}
+					break;
+				}
+				case Op::BrFoldArgmax: {
+					const string value = Bcast(Raw(n, kValue), InType(n, kValue), T);
+					const string key = Bcast(Raw(n, kAux), InType(n, kAux), BaseType::Float);
+					const string kv = "fk" + std::to_string(n);
+					Line(std::format("const float {} = {};", kv, key));
+					Line(std::format("if (!{0} || {1} > {2})", has, kv, v1));
+					Line("{");
+					Line(std::format("\t{} = {};", v0, value));
+					Line(std::format("\t{} = {};", v1, kv));
+					Line(std::format("\t{} = true;", has));
+					if (dual) {
+						for (int axis = 0; axis < 2; ++axis) {
+							const string d = RawGrad(n, kValue, axis);
+							Line(std::format("\t{} = {};", GradVar(n, 0, axis), d.empty() ? Zero(T) : Bcast(d, InType(n, kValue), T)));
+						}
+					}
+					Line("}");
+					break;
+				}
+				default: {
+					const string w = "fw" + std::to_string(n);
+					Line(std::format("const float {} = max(MaterialsFinite({}, 0.0f), 0.0f);", w, Bcast(Raw(n, kAux), InType(n, kAux), BaseType::Float)));
+					Line(std::format("{} += {};", v1, w));
+					if (!m_weightsOnly) {
+						// The chain of pairwise merges: element i at w_i over the weights so far (c_i / C_i; the scale cancels).
+						const int t = Tree(In(n, kValue));
+						const string e = FoldLeaf(n, t);
+						if (!e.empty()) {
+							Line(std::format("{} += {};", so, w));
+							Line(std::format("if (!{0}) {{ {1} = {2}; {0} = true; }}", has, acc, e));
+							Line(std::format("else {{ MaterialsFoldMerge({}, {}, {} > 0.0f ? saturate({} / {}) : 0.0f); }}", acc, e, so, w, so));
+							if (m_foldTree.find(n) == m_foldTree.end()) {
+								STree leaf = trees[t];
+								leaf.k = STree::K::Closure;
+								leaf.pending = false;
+								leaf.var = acc;
+								leaf.label = "c" + std::to_string(n); // the merge is the fold's closure (MaterialReference.cpp MergeFold)
+								m_foldTree[n] = Push(leaf);
+							}
+						}
+					}
+					break;
+				}
+				}
+				m_indent.pop_back();
+				Line("}");
+				m_block = block;
+				m_side = blockSide;
+				m_implicit = implicit;
+				for (NodeId x = 0; x < m_done.size(); ++x) {
+					if (m_done[x] && !done[x]) {
+						m_done[x] = false;
+						m_val[x].clear();
+						m_grad[x].clear();
+					}
+				}
+				for (NodeId x = 0; x < m_tree.size(); ++x) {
+					if (x != n) {
+						m_tree[x] = treeState[x];
+					}
+				}
+				m_done[n] = true; // this node (Emit set it before the loop)
+
+				if (def.op == Op::BrFoldSum || def.op == Op::BrFoldArgmax) {
+					m_val[n][0] = v0;
+					if (def.op == Op::BrFoldArgmax) {
+						m_val[n][1] = v1;
+					}
+					if (dual) {
+						m_grad[n][0] = {GradVar(n, 0, 0), GradVar(n, 0, 1)};
+					}
+					return;
+				}
+				m_val[n][1] = v1;
+				if (m_weightsOnly) {
+					STree leaf;
+					leaf.k = STree::K::Closure;
+					leaf.node = n;
+					leaf.label = "c" + std::to_string(n);
+					m_foldTree[n] = Push(leaf);
+				}
+				const auto it = m_foldTree.find(n);
+				if (it == m_foldTree.end()) {
+					return;
+				}
+				if (emptyDefault) {
+					const string w = FloatVar("sw", std::format("MaterialsWeight01(min({}, 1.0f))", v1));
+					m_foldTree[n] = Weight(it->second, w, m_gen.Unique("u"), false);
+					return;
+				}
+				if (!m_weightsOnly) {
+					// The default last, at fill = max(0, 1 - W) / max(1, W) (the elements' coefficients and fill sum to 1); with no
+					// element, the default.
+					const string d = FoldLeaf(n, defaultTree);
+					if (!d.empty()) {
+						Line(std::format("if (!{}) {{ {} = {}; }}", has, acc, d));
+						Line(std::format("else {{ MaterialsFoldMerge({}, {}, max(1.0f - {}, 0.0f) / max({}, 1.0f)); }}", acc, d, v1, v1));
+					}
+				}
+			}
+
 			// --- The surface tree (MaterialReference.cpp Lower, Blend; SlabNormalForm.cpp Emit) ---
 
 			std::vector<STree> trees;
@@ -2224,6 +2513,11 @@ namespace slab::mg {
 					const NodeDef &def = GetNodeDef(node.def);
 					if ((def.op == Op::Dot || def.op == Op::Constant) && node.inputCount > 0) {
 						return Tree(In(n, 0));
+					}
+					if (def.op == Op::BrFoldMix) {
+						Emit(n); // the loop builds the leaf (EmitFold)
+						const auto it = m_foldTree.find(n);
+						return it != m_foldTree.end() ? it->second : -1;
 					}
 					break;
 				}
@@ -2551,6 +2845,7 @@ namespace slab::mg {
 			NodeId m_block = kInvalid; // the lazy block being emitted (its branch's first conditional) and its side
 			int m_side = -1;
 			std::map<NodeId, NodeId> m_alias; // a fused conditional -> the first conditional of its branch
+			std::map<NodeId, int> m_foldTree;  // a parameter fold's leaf (EmitFold)
 		};
 
 		string Signature(const char *ret, const char *name) {

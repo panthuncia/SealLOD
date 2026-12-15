@@ -40,6 +40,8 @@ Texture file names are placeholders: validation does not open them. Later phases
 | `derivative_rules.mtlx` | Derivatives: a flow-map dependent read, `fract` tiling, an integer cell path, a conditional on world position, `heighttonormal` from a sampled height (§3). | OP2 (against finite differences), OP3, OP5 (ray hits) |
 | `pom_texture_handle.mtlx` | Parallax occlusion as a custom node taking a texture handle (`filename` input), a uniform loop bound, and the document-level registration attributes `brpure`, `brderivative`, `brrequires`, `brstages` (§3.7, §3.8). | OP1, OP3, OP8 |
 | `object_triplanar.mtlx` | brlib's `br_object_triplanar` and `br_object_triplanar_normal`: functions written in MaterialX (`brlib_ng.mtlx`), expanded by the loader; their taps compile to lazy branches (Materials_Cutover.md stage 4d). | OP5 |
+| `record_list.mtlx` | Record lists (OP9.2): `br_list_count` and `br_list_get_<type>` over `test.splats`, a `filename` field sampled as a texture handle, and the valid, out-of-range, unregistered and unavailable cases. | OP9.2 (T1, WARP T2) |
+| `fold.mtlx` | Folds (OP9.3) over `test.splats`: `sum` and `argmax` of value bodies (`M_fold_values`), `Mix(Parameter)` of a surface body with a default (`M_fold_parameter`) and without (`M_fold_parameter_bare`), and `Mix(Exact)` with `max` 2 (`M_fold_exact`). | OP9.3 (T1 against the unrolled reference, WARP T2) |
 
 `invalid/` holds documents the validator must reject (a misspelt node; a type mismatch and an undeclared input). They run
 as `MaterialsMtlxRejects_*`, expected to fail, so the fixture test cannot pass by accepting everything.

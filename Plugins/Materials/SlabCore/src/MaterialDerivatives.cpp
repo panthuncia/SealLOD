@@ -127,7 +127,11 @@ namespace slab::mg {
 		switch (def.cls) {
 		case NodeDefClass::Texture: return GradientRule::None;
 		case NodeDefClass::Provider: return AnyFloatOutput(def) ? GradientRule::Seed : GradientRule::Zero;
-		case NodeDefClass::Brlib: return def.op == Op::BrExternal && AnyFloatOutput(def) ? GradientRule::Seed : GradientRule::Zero;
+		case NodeDefClass::Brlib:
+			if ((def.op == Op::BrFoldSum || def.op == Op::BrFoldArgmax) && AnyFloatOutput(def)) {
+				return GradientRule::Analytic; // a sum of its elements' gradients, or the selected element's (OP9.3)
+			}
+			return def.op == Op::BrExternal && AnyFloatOutput(def) ? GradientRule::Seed : GradientRule::Zero;
 		case NodeDefClass::Primitive: break;
 		}
 		if (!AnyFloatOutput(def) || IsPiecewiseConstant(def.op)) {
@@ -194,6 +198,9 @@ namespace slab::mg {
 					const Op op = GetNodeDef(n.def).op;
 					if ((op == Op::Ifgreater || op == Op::Ifgreatereq || op == Op::Ifequal) && (name == "value1" || name == "value2")) {
 						return false; // the condition carries none (§3.5)
+					}
+					if (IsBrFoldCombineOp(op)) {
+						return name == "value" || name == "default"; // a fold's key and index select, they carry none
 					}
 				}
 				return floatInput;
@@ -857,30 +864,108 @@ namespace slab::mg {
 			ev.diagnostics.push_back(std::move(d));
 		};
 		ev.nodes.resize(body.nodes.size());
-		const auto inputDual = [&](const Input &in) -> Dual {
-			if (in.source == InputSource::Literal) {
-				const Value &v = in.literal < graph.literals.size() ? graph.literals[in.literal] : Value();
-				return {v, {ZeroLike(v), ZeroLike(v)}};
-			}
-			if (in.port.node < ev.nodes.size() && in.port.output < ev.nodes[in.port.node].size()) {
-				return ev.nodes[in.port.node][in.port.output];
-			}
-			return {};
-		};
-		for (NodeId id = 0; id < body.nodes.size(); ++id) {
-			const Node &n = body.nodes[id];
+		// The duals of one node into `store` (ev.nodes, or a fold element's copy), its values from `valueOf`.
+		const auto sliceOf = [&](NodeId id) {
 			const uint32_t mask = id < slices.nodeSlices.size() ? slices.nodeSlices[id] : 0u;
-			const Slice slice = (mask & kSliceSurface) || mask == 0 ? Slice::Surface : (mask & kSliceCoverage) ? Slice::Coverage : Slice::Displacement;
-			std::vector<Dual> &outs = ev.nodes[id];
+			return (mask & kSliceSurface) || mask == 0 ? Slice::Surface : (mask & kSliceCoverage) ? Slice::Coverage : Slice::Displacement;
+		};
+		const std::function<void(NodeId, std::vector<std::vector<Dual>> &, const std::function<Value(Port, Slice)> &)> computeNode =
+			[&](NodeId id, std::vector<std::vector<Dual>> &store, const std::function<Value(Port, Slice)> &valueOf) {
+			const auto inputDual = [&](const Input &in) -> Dual {
+				if (in.source == InputSource::Literal) {
+					const Value &v = in.literal < graph.literals.size() ? graph.literals[in.literal] : Value();
+					return {v, {ZeroLike(v), ZeroLike(v)}};
+				}
+				if (in.port.node < store.size() && in.port.output < store[in.port.node].size()) {
+					return store[in.port.node][in.port.output];
+				}
+				return {};
+			};
+			const Node &n = body.nodes[id];
+			const Slice slice = sliceOf(id);
+			std::vector<Dual> &outs = store[id];
+			outs.clear();
 			for (uint32_t o = 0; o < n.outputCount; ++o) {
 				Dual d;
 				const ValueType t = body.outputTypes[n.firstOutput + o];
-				d.value = (t.base == BaseType::Surface || t.base == BaseType::Material) ? Value::EmptySurface() : reference.Evaluate({id, o}, slice);
+				d.value = (t.base == BaseType::Surface || t.base == BaseType::Material) ? Value::EmptySurface() : valueOf({id, o}, slice);
 				d.gradient = {ZeroLike(d.value), ZeroLike(d.value)};
 				outs.push_back(std::move(d));
 			}
 			if (!ev.plan.dual[id]) {
-				continue;
+				return;
+			}
+			if (n.cls == NodeClass::Value && IsBrFoldCombineOp(GetNodeDef(n.def).op)) {
+				// A fold's gradient (OP9.3): its body's duals per element, at the element's values (MaterialReference::EvaluateInFold),
+				// summed (br_fold_sum) or the selected element's (br_fold_argmax), on the default's.
+				const NodeDef &def = GetNodeDef(n.def);
+				const std::span<const Input> ins = graph.InputsOf(body, id);
+				const Input &indexIn = ins[def.InputIndex("index")];
+				const Dual fallback = inputDual(ins[def.InputIndex("default")]);
+				outs[0].gradient = fallback.gradient;
+				if (indexIn.source != InputSource::Connection) {
+					return;
+				}
+				const NodeId index = indexIn.port.node;
+				const NodeDef &indexDef = GetNodeDef(body.nodes[index].def);
+				const Input &countIn = graph.InputsOf(body, index)[indexDef.InputIndex("count")];
+				const Input &maxIn = graph.InputsOf(body, index)[indexDef.InputIndex("max")];
+				const int32_t max = maxIn.source == InputSource::Literal ? std::clamp(graph.literals[maxIn.literal].i, 0, kFoldMaxLimit) : 0;
+				const int32_t count = std::clamp(inputDual(countIn).value.i, 0, max);
+				std::vector<NodeId> region;
+				{
+					std::vector<bool> reads(id, false);
+					reads[index] = true;
+					for (NodeId x = index + 1; x < id; ++x) {
+						bool r = false;
+						for (const Input &in : graph.InputsOf(body, x)) {
+							r = r || (in.source == InputSource::Connection && in.port.node < x && reads[in.port.node]);
+						}
+						const Node &xn = body.nodes[x];
+						const std::span<const Input> xi = graph.InputsOf(body, x);
+						if (r && xn.cls == NodeClass::Value && IsBrFoldCombineOp(GetNodeDef(xn.def).op) && !xi.empty() && xi[0].source == InputSource::Connection &&
+							xi[0].port.node == index) {
+							r = false;
+						}
+						reads[x] = r;
+						if (r) {
+							region.push_back(x);
+						}
+					}
+				}
+				const uint32_t kValue = def.InputIndex("value");
+				const uint32_t kKey = def.InputIndex("key");
+				double bestKey = 0.0;
+				bool has = false;
+				for (int32_t i = 0; i < count; ++i) {
+					std::vector<std::vector<Dual>> local = store;
+					const auto at = [&](Port p, Slice sl) { return reference.EvaluateInFold(p, sl, index, i); };
+					local[index] = {Dual{Value::Integer(i), {Value::Integer(0), Value::Integer(0)}}};
+					for (NodeId r : region) {
+						computeNode(r, local, at);
+					}
+					const auto read = [&](uint32_t k) -> Dual {
+						const Input &in = ins[k];
+						if (in.source == InputSource::Connection && in.port.node < local.size() && in.port.output < local[in.port.node].size()) {
+							return local[in.port.node][in.port.output];
+						}
+						return inputDual(in);
+					};
+					const Dual v = read(kValue);
+					if (def.op == Op::BrFoldSum) {
+						for (uint32_t dir = 0; dir < 2; ++dir) {
+							outs[0].gradient[dir] = Offset(outs[0].gradient[dir], v.gradient[dir]);
+						}
+					} else if (def.op == Op::BrFoldArgmax) {
+						const double key = read(kKey).value.f[0];
+						if (!has || key > bestKey) {
+							has = true;
+							bestKey = key;
+							outs[0].gradient = v.gradient;
+						}
+					}
+				}
+				return;
 			}
 			const std::span<const Input> ins = graph.InputsOf(body, id);
 			std::vector<Dual> in;
@@ -1016,11 +1101,23 @@ namespace slab::mg {
 			case GradientRule::Zero:
 			case GradientRule::None: break;
 			}
+		};
+		const auto rootValue = [&](Port p, Slice sl) { return reference.Evaluate(p, sl); };
+		for (NodeId id = 0; id < body.nodes.size(); ++id) {
+			computeNode(id, ev.nodes, rootValue);
 		}
 		for (const GradientConsumer &c : ev.plan.consumers) {
 			const std::span<const Input> ins = graph.InputsOf(body, c.node);
 			if (c.input < ins.size()) {
-				ev.consumers.push_back({c, inputDual(ins[c.input])});
+				const Input &in = ins[c.input];
+				Dual d;
+				if (in.source == InputSource::Literal) {
+					d.value = in.literal < graph.literals.size() ? graph.literals[in.literal] : Value();
+					d.gradient = {ZeroLike(d.value), ZeroLike(d.value)};
+				} else if (in.port.node < ev.nodes.size() && in.port.output < ev.nodes[in.port.node].size()) {
+					d = ev.nodes[in.port.node][in.port.output];
+				}
+				ev.consumers.push_back({c, d});
 			}
 		}
 		return ev;

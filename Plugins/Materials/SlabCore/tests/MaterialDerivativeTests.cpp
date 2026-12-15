@@ -116,8 +116,8 @@ namespace {
 		const std::span<const NodeDef> defs = NodeDefs();
 		for (NodeDefId id = 0; id < defs.size(); ++id) {
 			const NodeDef &def = defs[id];
-			if (PrimitiveGradientRule(def) != GradientRule::Analytic) {
-				continue;
+			if (PrimitiveGradientRule(def) != GradientRule::Analytic || IsBrFoldCombineOp(def.op)) {
+				continue; // a fold's gradient is its loop's (EvaluateGradients; the fold tests check it)
 			}
 			++analytic;
 			uint32_t compared = 0;

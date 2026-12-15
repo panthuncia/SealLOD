@@ -720,7 +720,9 @@ namespace {
 					continue;
 				}
 				const std::optional<NormalForm> form = FitForm(*c.program, c.instance, Providers(), &BakedSlabTables(), std::nullopt);
-				if (!form || form->closures.empty()) {
+				// An empty surface (every closure at weight 0: fold.mtlx's parameter fold without a default, over an unregistered
+				// list) has nothing to sample.
+				if (!form || std::none_of(form->closures.begin(), form->closures.end(), [](const NormalFormClosure &cl) { return cl.weight > 0.0; })) {
 					continue;
 				}
 				Fixture f;

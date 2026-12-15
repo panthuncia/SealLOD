@@ -1,0 +1,331 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fold.cs: folds over the demo's record list demo.splats (Materials_Overhaul_Plan.md §11.5, OP9.3; language reference §3.8;
+    Layered Study LS4). The list covers x, z in [-8, 8] m in a 4 x 4 grid of 4 m tiles, 0 to 3 records a tile, each record a
+    texture handle (tex), a tint and a planar scale (BrDemoSplats.h). Every record is a layer: its texture, sampled at the world
+    x, z times its scale, is its height map (the red channel) and, times its tint, its colour.
+
+      M_fold_layers             the height blend (pattern C4) as two folds: an argmax fold finds the highest layer's height H at
+                                the point, then a parameter fold merges every layer into one closure at the weight
+                                saturate((h_i - H + depth) / depth): the highest layer whole, a lower one fading over `depth`.
+                                The base (mid grey) fills what the layers leave: everywhere while the list is unavailable.
+      M_fold_layers_stochastic  the stochastic alternative (pattern C5): one record per point, chosen by cell noise of the world
+                                position (stochastic_record, a node-graph definition), no fold.
+      M_fold_exact_budget       an exact fold over max 2 of a coated layer (a coat over the record's slab), each at weight 0.5:
+                                five closures with the base, over the high fit budget of four, so the fit plans the merges.
+  -->
+
+  <!-- The planar coordinate a record's texture is sampled at (world x, z). -->
+  <nodedef name="ND_fold_planar" node="fold_planar" nodegroup="texture2d">
+    <output name="out" type="vector2" />
+  </nodedef>
+  <nodegraph name="NG_fold_planar" nodedef="ND_fold_planar">
+    <position name="p_world" type="vector3">
+      <input name="space" type="string" value="world" />
+    </position>
+    <extract name="px" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="pz" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <combine2 name="planar" type="vector2">
+      <input name="in1" type="float" nodename="px" />
+      <input name="in2" type="float" nodename="pz" />
+    </combine2>
+    <output name="out" type="vector2" nodename="planar" />
+  </nodegraph>
+
+  <!-- Fold body: a layer's height (argmax: out and key the height). -->
+  <nodedef name="ND_fold_layer_height" node="fold_layer_height" nodegroup="texture2d">
+    <input name="index" type="integer" value="0" />
+    <input name="planar" type="vector2" value="0.0, 0.0" />
+    <output name="out" type="float" />
+    <output name="key" type="float" />
+  </nodedef>
+  <nodegraph name="NG_fold_layer_height" nodedef="ND_fold_layer_height">
+    <br_list_get name="tex" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" interfacename="index" />
+    </br_list_get>
+    <br_list_get name="scale" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" interfacename="index" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="uv" type="vector2">
+      <input name="in1" type="vector2" interfacename="planar" />
+      <input name="in2" type="float" nodename="scale" />
+    </multiply>
+    <image name="map" type="color3">
+      <input name="file" type="filename" nodename="tex" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+      <input name="default" type="color3" value="0.5, 0.5, 0.5" />
+    </image>
+    <extract name="height" type="float">
+      <input name="in" type="color3" nodename="map" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <output name="out" type="float" nodename="height" />
+    <output name="key" type="float" nodename="height" />
+  </nodegraph>
+
+  <!-- Fold body: a layer's closure and its height-blend weight against the highest layer's height `top`. -->
+  <nodedef name="ND_fold_layer_surface" node="fold_layer_surface" nodegroup="pbr">
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="brsurface" value="" doc="The fold's default (not read by the body)." />
+    <input name="planar" type="vector2" value="0.0, 0.0" />
+    <input name="top" type="float" value="0.0" />
+    <input name="depth" type="float" value="0.25" />
+    <output name="out" type="brsurface" />
+    <output name="weight" type="float" />
+  </nodedef>
+  <nodegraph name="NG_fold_layer_surface" nodedef="ND_fold_layer_surface">
+    <br_list_get name="tex" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" interfacename="index" />
+    </br_list_get>
+    <br_list_get name="tint" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" interfacename="index" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="scale" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" interfacename="index" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="uv" type="vector2">
+      <input name="in1" type="vector2" interfacename="planar" />
+      <input name="in2" type="float" nodename="scale" />
+    </multiply>
+    <image name="map" type="color3">
+      <input name="file" type="filename" nodename="tex" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+      <input name="default" type="color3" value="0.5, 0.5, 0.5" />
+    </image>
+    <extract name="height" type="float">
+      <input name="in" type="color3" nodename="map" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <subtract name="below" type="float">
+      <input name="in1" type="float" nodename="height" />
+      <input name="in2" type="float" interfacename="top" />
+    </subtract>
+    <add name="lifted" type="float">
+      <input name="in1" type="float" nodename="below" />
+      <input name="in2" type="float" interfacename="depth" />
+    </add>
+    <divide name="ramp" type="float">
+      <input name="in1" type="float" nodename="lifted" />
+      <input name="in2" type="float" interfacename="depth" />
+    </divide>
+    <clamp name="blend" type="float">
+      <input name="in" type="float" nodename="ramp" />
+    </clamp>
+    <multiply name="albedo" type="color3">
+      <input name="in1" type="color3" nodename="map" />
+      <input name="in2" type="color3" nodename="tint" />
+    </multiply>
+    <multiply name="smooth" type="float">
+      <input name="in1" type="float" nodename="height" />
+      <input name="in2" type="float" value="0.4" />
+    </multiply>
+    <subtract name="roughness" type="float">
+      <input name="in1" type="float" value="0.75" />
+      <input name="in2" type="float" nodename="smooth" />
+    </subtract>
+    <br_slab name="layer" type="brsurface">
+      <input name="diffuse_albedo" type="color3" nodename="albedo" />
+      <input name="roughness" type="float" nodename="roughness" />
+    </br_slab>
+    <output name="out" type="brsurface" nodename="layer" />
+    <output name="weight" type="float" nodename="blend" />
+  </nodegraph>
+
+  <!-- C5: a record chosen per point by cell noise of the world position, one of the first `count` (at most three). -->
+  <nodedef name="ND_stochastic_record" node="stochastic_record" nodegroup="procedural">
+    <input name="count" type="integer" value="0" />
+    <input name="cells" type="float" value="6.0" />
+    <output name="out" type="integer" />
+  </nodedef>
+  <nodegraph name="NG_stochastic_record" nodedef="ND_stochastic_record">
+    <position name="p_world" type="vector3">
+      <input name="space" type="string" value="world" />
+    </position>
+    <multiply name="cell" type="vector3">
+      <input name="in1" type="vector3" nodename="p_world" />
+      <input name="in2" type="float" interfacename="cells" />
+    </multiply>
+    <!-- Half a cell off the lattice: a floor at y = 0 would sit on a cell boundary, and a raster pixel's reconstructed
+         position and a ray's hit round to either side of it. -->
+    <add name="centred" type="vector3">
+      <input name="in1" type="vector3" nodename="cell" />
+      <input name="in2" type="float" value="0.5" />
+    </add>
+    <cellnoise3d name="noise" type="float">
+      <input name="position" type="vector3" nodename="centred" />
+    </cellnoise3d>
+    <convert name="count_f" type="float">
+      <input name="in" type="integer" interfacename="count" />
+    </convert>
+    <multiply name="pick" type="float">
+      <input name="in1" type="float" nodename="noise" />
+      <input name="in2" type="float" nodename="count_f" />
+    </multiply>
+    <ifgreater name="past_one" type="integer">
+      <input name="value1" type="float" nodename="pick" />
+      <input name="value2" type="float" value="1.0" />
+      <input name="in1" type="integer" value="1" />
+      <input name="in2" type="integer" value="0" />
+    </ifgreater>
+    <ifgreater name="chosen" type="integer">
+      <input name="value1" type="float" nodename="pick" />
+      <input name="value2" type="float" value="2.0" />
+      <input name="in1" type="integer" value="2" />
+      <input name="in2" type="integer" nodename="past_one" />
+    </ifgreater>
+    <output name="out" type="integer" nodename="chosen" />
+  </nodegraph>
+
+  <!-- Fold body: a coated layer (a clear coat over the record's slab) at weight 0.5. -->
+  <nodedef name="ND_fold_coated_layer" node="fold_coated_layer" nodegroup="pbr">
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="brsurface" value="" doc="The fold's default (not read by the body)." />
+    <input name="planar" type="vector2" value="0.0, 0.0" />
+    <output name="out" type="brsurface" />
+    <output name="weight" type="float" />
+  </nodedef>
+  <nodegraph name="NG_fold_coated_layer" nodedef="ND_fold_coated_layer">
+    <br_list_get name="tex" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" interfacename="index" />
+    </br_list_get>
+    <br_list_get name="tint" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" interfacename="index" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="scale" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" interfacename="index" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="uv" type="vector2">
+      <input name="in1" type="vector2" interfacename="planar" />
+      <input name="in2" type="float" nodename="scale" />
+    </multiply>
+    <image name="map" type="color3">
+      <input name="file" type="filename" nodename="tex" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="albedo" type="color3">
+      <input name="in1" type="color3" nodename="map" />
+      <input name="in2" type="color3" nodename="tint" />
+    </multiply>
+    <br_slab name="body" type="brsurface">
+      <input name="diffuse_albedo" type="color3" nodename="albedo" />
+      <input name="roughness" type="float" value="0.6" />
+    </br_slab>
+    <br_slab name="coat" type="brsurface">
+      <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+      <input name="roughness" type="float" value="0.08" />
+      <input name="medium" type="boolean" value="true" />
+      <input name="medium_transmittance" type="color3" value="0.9, 0.85, 0.7" />
+    </br_slab>
+    <br_layer name="coated" type="brsurface">
+      <input name="top" type="brsurface" nodename="coat" />
+      <input name="base" type="brsurface" nodename="body" />
+    </br_layer>
+    <constant name="half" type="float">
+      <input name="value" type="float" value="0.5" />
+    </constant>
+    <output name="out" type="brsurface" nodename="coated" />
+    <output name="weight" type="float" nodename="half" />
+  </nodegraph>
+
+  <fold_planar name="planar" type="vector2" />
+  <br_slab name="base" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.5, 0.5, 0.5" />
+    <input name="roughness" type="float" value="0.8" />
+  </br_slab>
+
+  <!-- C4: the highest layer's height, then the layers merged by height. -->
+  <fold_layer_height name="highest" type="multioutput" brfold="argmax" brlist="demo.splats" brmax="4">
+    <input name="planar" type="vector2" nodename="planar" />
+  </fold_layer_height>
+  <fold_layer_surface name="layers" type="multioutput" brfold="parameter" brlist="demo.splats" brmax="4">
+    <input name="planar" type="vector2" nodename="planar" />
+    <input name="top" type="float" nodename="highest" output="key" />
+    <input name="default" type="brsurface" nodename="base" />
+  </fold_layer_surface>
+  <br_material name="M_fold_layers" type="material">
+    <input name="surface" type="brsurface" nodename="layers" output="out" />
+  </br_material>
+
+  <!-- C5: one record per point. -->
+  <br_list_count name="count" type="integer">
+    <input name="name" type="string" value="demo.splats" />
+  </br_list_count>
+  <stochastic_record name="chosen" type="integer">
+    <input name="count" type="integer" nodename="count" />
+  </stochastic_record>
+  <br_list_get name="chosen_tex" type="filename">
+    <input name="name" type="string" value="demo.splats" />
+    <input name="field" type="string" value="tex" />
+    <input name="index" type="integer" nodename="chosen" />
+  </br_list_get>
+  <br_list_get name="chosen_tint" type="color3">
+    <input name="name" type="string" value="demo.splats" />
+    <input name="field" type="string" value="tint" />
+    <input name="index" type="integer" nodename="chosen" />
+    <input name="default" type="color3" value="0.5, 0.5, 0.5" />
+  </br_list_get>
+  <br_list_get name="chosen_scale" type="float">
+    <input name="name" type="string" value="demo.splats" />
+    <input name="field" type="string" value="scale" />
+    <input name="index" type="integer" nodename="chosen" />
+    <input name="default" type="float" value="1.0" />
+  </br_list_get>
+  <multiply name="chosen_uv" type="vector2">
+    <input name="in1" type="vector2" nodename="planar" />
+    <input name="in2" type="float" nodename="chosen_scale" />
+  </multiply>
+  <image name="chosen_map" type="color3">
+    <input name="file" type="filename" nodename="chosen_tex" />
+    <input name="texcoord" type="vector2" nodename="chosen_uv" />
+    <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+  </image>
+  <multiply name="chosen_albedo" type="color3">
+    <input name="in1" type="color3" nodename="chosen_map" />
+    <input name="in2" type="color3" nodename="chosen_tint" />
+  </multiply>
+  <br_slab name="stochastic" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodename="chosen_albedo" />
+    <input name="roughness" type="float" value="0.6" />
+  </br_slab>
+  <br_material name="M_fold_layers_stochastic" type="material">
+    <input name="surface" type="brsurface" nodename="stochastic" />
+  </br_material>
+
+  <!-- An exact fold over budget. -->
+  <fold_coated_layer name="coated_layers" type="multioutput" brfold="exact" brlist="demo.splats" brmax="2">
+    <input name="planar" type="vector2" nodename="planar" />
+    <input name="default" type="brsurface" nodename="base" />
+  </fold_coated_layer>
+  <br_material name="M_fold_exact_budget" type="material">
+    <input name="surface" type="brsurface" nodename="coated_layers" output="out" />
+  </br_material>
+</materialx>

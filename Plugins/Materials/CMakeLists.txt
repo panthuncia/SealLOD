@@ -94,6 +94,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDebug.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDynamicRecord.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialFootprint.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialFold.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialInputIds.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialKernel.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialOverlay.hlsli"
@@ -191,7 +192,11 @@ target_include_directories(ProgramRuntimeTests PRIVATE "$<TARGET_PROPERTY:ORGMod
 add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
     src/MaterialProgramSources.cpp)
 target_link_libraries(ProviderLibraryTests PRIVATE SlabCore)
-foreach(_test MaterialBindingSpanTests ProgramRuntimeTests ProviderLibraryTests)
+# Folds (OP9.3): each combine against its unrolled expansion, the endpoints, program identity, the gradient through a fold and
+# the generated loop's shape; over a record list from a provider library.
+add_executable(MaterialFoldTests tests/MaterialFoldTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp src/MaterialProgramSources.cpp)
+target_link_libraries(MaterialFoldTests PRIVATE SlabCore)
+foreach(_test MaterialBindingSpanTests ProgramRuntimeTests ProviderLibraryTests MaterialFoldTests)
     target_include_directories(${_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set_target_properties(${_test} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_test} PRIVATE NOMINMAX)
@@ -294,7 +299,8 @@ if(TARGET MaterialXFormat)
         derivative_rules.mtlx
         pom_texture_handle.mtlx
         object_triplanar.mtlx
-        record_list.mtlx)
+        record_list.mtlx
+        fold.mtlx)
     list(TRANSFORM MATERIALS_MTLX_FIXTURES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/")
     set(_materials_mtlx_args --mtlx-libraries "${_materials_mtlx_libraries}" --brlib "${MATERIALS_BRLIB_DIR}")
     add_test(NAME MaterialsMtlxFixtureTests COMMAND MaterialsMtlxValidate ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})

@@ -227,3 +227,16 @@ handles vary per world tile. `fold` (OP9.3) reads one element's fields once per 
 - `Mix(Exact)` folds pay their `max` everywhere the program runs; data-dependent shapes remain overlay sources.
 - No group-shared data in programs (LS5): a fold over per-region weights reads them per pixel, or from a provider pass's
   resource view.
+- (OP9.3) A `parameter` fold is a chain of pairwise merges in element order (each at `w_i / W_i`, the default last). The
+  fit's merge is not associative, so the result depends on the list's order where parameters differ much; the reference, the
+  unrolled expansion and the generated loop make the same chain, so they agree with each other, not with an N-way merge.
+- (OP9.3) A `parameter` fold merges in the program at the closure's own crossing (-1), not at the kernel's fit step: a
+  parameter fold in a Layer's top merges its media at the closure's own distance, not the layer's thickness. Its host needs the
+  fit tables where the surface slice runs (the CLod coverage hosts stub them, and a coverage slice merges nothing).
+- (OP9.3) A `parameter` fold's body is one closure: no mix, layer, weight or parameter-dependent structure.
+- (OP9.3) Folds do not nest (a body has no fold), and `exact` folds have `max` at most 4.
+- (OP9.3) The CPU gradient evaluator reports a fold body's texture samples at element 0's values only (the samples inside a
+  loop are one consumer); a sum fold's float result carries the summed gradient.
+- (OP9.3) The MaterialX form is a call with `brfold`, `brlist` and `brmax` attributes, not a `br_fold` node: MaterialX has
+  no function values, so the body is named by the calling node's definition.
+- (OP9.3) The loop's cost against the same material unrolled by hand is in the plan's §17 OP9.3 row (Fold.cs' cost case).

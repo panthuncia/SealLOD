@@ -237,6 +237,114 @@
     <output name="out" type="filename" />
   </nodedef>
 
+  <!-- Folds (OP9.3, plan §11.5, Materials_Layered_Study.md §4): the compiler's canonical form of a bounded fold over a record
+       list. A document does not write these: it calls a function in fold form (the brfold, brlist and brmax attributes on a
+       call, Materials_Language_Reference.md §3.8), and the compiler inlines the body once between br_fold_index, the loop's
+       element index, and the fold node that combines what the body gives per element. Nodes that read the index are
+       evaluated per element; everything else is loop-invariant. br_fold_index counts min(max(count, 0), max) elements. -->
+  <nodedef name="ND_br_fold_index" node="br_fold_index" nodegroup="application">
+    <input name="count" type="integer" value="0" />
+    <input name="max" type="integer" value="1" uniform="true" />
+    <output name="out" type="integer" />
+  </nodedef>
+  <!-- sum: default plus the sum of value over the elements. -->
+  <nodedef name="ND_br_fold_sum_float" node="br_fold_sum" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="float" value="0.0" />
+    <input name="default" type="float" value="0.0" />
+    <output name="out" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_fold_sum_color3" node="br_fold_sum" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="default" type="color3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodedef name="ND_br_fold_sum_color4" node="br_fold_sum" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="default" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    <output name="out" type="color4" />
+  </nodedef>
+  <nodedef name="ND_br_fold_sum_vector2" node="br_fold_sum" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="vector2" value="0.0, 0.0" />
+    <input name="default" type="vector2" value="0.0, 0.0" />
+    <output name="out" type="vector2" />
+  </nodedef>
+  <nodedef name="ND_br_fold_sum_vector3" node="br_fold_sum" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="vector3" value="0.0, 0.0, 0.0" />
+    <input name="default" type="vector3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="vector3" />
+  </nodedef>
+  <nodedef name="ND_br_fold_sum_vector4" node="br_fold_sum" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="vector4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="default" type="vector4" value="0.0, 0.0, 0.0, 0.0" />
+    <output name="out" type="vector4" />
+  </nodedef>
+  <!-- argmax: value of the first element with the largest key, and that key; no element: default, and key 0. -->
+  <nodedef name="ND_br_fold_argmax_float" node="br_fold_argmax" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="float" value="0.0" />
+    <input name="key" type="float" value="0.0" />
+    <input name="default" type="float" value="0.0" />
+    <output name="out" type="float" />
+    <output name="key" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_fold_argmax_color3" node="br_fold_argmax" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="key" type="float" value="0.0" />
+    <input name="default" type="color3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="color3" />
+    <output name="key" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_fold_argmax_color4" node="br_fold_argmax" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="key" type="float" value="0.0" />
+    <input name="default" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    <output name="out" type="color4" />
+    <output name="key" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_fold_argmax_vector2" node="br_fold_argmax" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="vector2" value="0.0, 0.0" />
+    <input name="key" type="float" value="0.0" />
+    <input name="default" type="vector2" value="0.0, 0.0" />
+    <output name="out" type="vector2" />
+    <output name="key" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_fold_argmax_vector3" node="br_fold_argmax" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="vector3" value="0.0, 0.0, 0.0" />
+    <input name="key" type="float" value="0.0" />
+    <input name="default" type="vector3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="vector3" />
+    <output name="key" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_fold_argmax_vector4" node="br_fold_argmax" nodegroup="application">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="vector4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="key" type="float" value="0.0" />
+    <input name="default" type="vector4" value="0.0, 0.0, 0.0, 0.0" />
+    <output name="out" type="vector4" />
+    <output name="key" type="float" />
+  </nodedef>
+  <!-- mix in Parameter mode: one closure, the N-way merge (SlabFit.h MergeClosures) of the elements' closures at their weights
+       w (clamped at 0) and of default at max(0, 1 - W), each over max(1, W), W the sum of the weights. An empty default
+       instead weights the merge of the elements by min(1, W). weight is W. -->
+  <nodedef name="ND_br_fold_mix_brsurface" node="br_fold_mix" nodegroup="pbr">
+    <input name="index" type="integer" value="0" />
+    <input name="value" type="brsurface" value="" />
+    <input name="weight" type="float" value="0.0" />
+    <input name="default" type="brsurface" value="" />
+    <output name="out" type="brsurface" />
+    <output name="weight" type="float" />
+  </nodedef>
+
   <!-- ======================================================================== -->
   <!-- Material (§3.6)                                                          -->
   <!-- ======================================================================== -->

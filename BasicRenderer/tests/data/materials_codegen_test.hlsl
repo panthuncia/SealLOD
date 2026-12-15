@@ -3,9 +3,13 @@
 // MaterialsCodegenGpuTests.cpp (RecordLayout): header, displacement, blends, closures, merges, splits, texture taps.
 
 StructuredBuffer<float4> fuzzTable : register(t8);
-#define SLAB_TABLE_GGX(i) (fuzzTable[i].xy)
-#define SLAB_TABLE_FON(i) (fuzzTable[i].x)
-#define SLAB_TABLE_AVERAGE(i) (fuzzTable[i])
+// t9 is the host's g_lists. The fit tables: a parameter fold merges in the program (materialFold.hlsli, OP9.3).
+StructuredBuffer<float2> ggxTable : register(t10);
+StructuredBuffer<float> fonTable : register(t11);
+StructuredBuffer<float4> averageTable : register(t12);
+#define SLAB_TABLE_GGX(i) ggxTable[i]
+#define SLAB_TABLE_FON(i) fonTable[i]
+#define SLAB_TABLE_AVERAGE(i) averageTable[i]
 #define SLAB_TABLE_FUZZ(i) (fuzzTable[i])
 
 // The test's program host (data/MaterialsCodegen/MaterialsHost/materials_program_host.hlsli).

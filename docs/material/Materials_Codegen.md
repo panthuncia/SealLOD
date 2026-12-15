@@ -131,13 +131,25 @@ includes `materialKernel.hlsli`.
 - (OP9.2) A record list read (`br_list_count`, `br_list_get_<type>`) opens the list at the sample's coordinate:
   `MaterialsListOpen(addressing, c, exportIndex, stateIndex, strideRows)` from `materialProviderView.hlsli`, with `c` the
   host input the provider's addressing names (`Pworld` or `uv0`). It reads the count, or `MaterialsListRow(list, index,
-  row)` for a field when the index is below the count. Otherwise it takes the default. Each read opens the list itself
-  (Cutover W104). A `filename` field becomes a `MaterialsTexture` through `MaterialsDataTexture(row)`, and an `image`
+  row)` for a field when the index is below the count. Otherwise it takes the default. A list is opened once per function and
+  coordinate: the first read emits the open into a variable the others share (OP9.3, W104 closed; generator version 16). A `filename` field becomes a `MaterialsTexture` through `MaterialsDataTexture(row)`, and an `image`
   whose `file` is one samples it with role `MATERIALS_ROLE_DATA`, or returns its `default` when the handle is not valid.
   The texture is not a binding role. `GeneratedProgram::lists` (an `HlslList` per provider) and `HlslSample::data` describe
   these to the host. A host can serve the buffers itself with `MATERIALS_HOST_LIST_LOADS`, and compile views out with
   `MATERIALS_HOST_NO_VIEWS` (the WARP codegen test does both, W108). A program with no list reads generates the same
   text as before, so the generator version did not move.
+- (OP9.3) A fold (`br_fold_sum_<T>`, `br_fold_argmax_<T>`, `br_fold_mix_brsurface` over `br_fold_index`; language reference
+  §3.8) is one `[loop]` over `n = clamp(count, 0, max)` (`fn<id>`), the canonical graph's loop region (the nodes between the
+  index and the combine that read the index) emitted inside it once per element. Before the loop it emits what the region reads
+  that is not per element (arguments, externals, custom node outputs) and opens every list the region reads, so an element
+  reads each field once per iteration (W104). Accumulators: a sum adds into `v<id>_0` (and its gradient variables), an
+  argmax keeps the first strictly greater key (`v<id>_0`, `v<id>_1`, `fh<id>`), and a parameter fold merges each element's
+  closure into `fa<id>` with `MaterialsFoldMerge(acc, e, w_i / W_i)` (`materialFold.hlsli`, included only by programs with a
+  parameter fold; W_i the weights so far), then the default last at `max(1 - W, 0) / max(W, 1)`, or, with an empty default,
+  weights the merge by `min(W, 1)`. The merged closure is labelled by the fold's node (`c<id>`), as the reference names it.
+  The merge runs in the program, at the closure's own crossing (not deferred to the kernel's fit step as a parameter mix's
+  pending merge is), so the program's host needs the fit tables (`SLAB_TABLE_*`); the coverage slice computes only the weights.
+  An exact fold never reaches code generation: the compiler unrolls it (`MaterialFold.h` `ExpandFolds`) before compiling.
 
 **Custom nodes.**
 - The node's definition or its provider names a file and a function. The file is added to the program's includes.

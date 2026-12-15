@@ -40,6 +40,8 @@ namespace slab::mg {
 		BrSlab, BrFuzz, BrMix, BrWeight, BrLayer, BrExternal, BrMaterial,
 		// brlib record lists (OP9.2): externals whose value is a list (MaterialGraph.h ExternalRead).
 		BrListCount, BrListGet,
+		// brlib folds (OP9.3): the compiler's canonical form of a bounded fold over a record list (MaterialFold.h).
+		BrFoldIndex, BrFoldSum, BrFoldArgmax, BrFoldMix,
 		Count,
 		Unknown = 0xffff,
 	};
@@ -49,6 +51,8 @@ namespace slab::mg {
 	inline bool IsPrimitiveOp(Op op) { return static_cast<uint32_t>(op) < kPrimitiveOpCount; }
 	// brlib's external declarations: br_external and the record list reads (br_list_count, br_list_get).
 	inline bool IsBrExternalOp(Op op) { return op == Op::BrExternal || op == Op::BrListCount || op == Op::BrListGet; }
+	// The fold's combining nodes (br_fold_sum, br_fold_argmax, br_fold_mix): read per element, evaluated after the loop.
+	inline bool IsBrFoldCombineOp(Op op) { return op == Op::BrFoldSum || op == Op::BrFoldArgmax || op == Op::BrFoldMix; }
 
 	enum class NodeDefClass : uint8_t {
 		Primitive = 0, // a value node the compiler implements

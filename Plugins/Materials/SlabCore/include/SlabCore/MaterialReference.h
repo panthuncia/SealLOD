@@ -70,6 +70,10 @@ namespace slab::mg {
 		// A custom surface node's closure (OP7.2), by node name, else by definition name: a constant twin. Without one the node is
 		// a default Slab (SlabParameters{}): its declared shape is what the fit needs, and a CPU twin is optional (LS2 open).
 		std::map<std::string, SlabParameters, std::less<>> customSurfaces;
+		// Tests only: evaluate a graph that chains parameter mixes (a parameter fold unrolled by hand, MaterialFold.h). Validation
+		// refuses the chain (ParameterStructure) because generated code merges one pair at a time; the reference merges it exactly
+		// as the fold's loop does, and this drops that refusal from the material's diagnostics instead of returning a proxy.
+		bool chainedParameterMixes = false;
 	};
 
 	// A closure as the reference built it, in lowering order (the order of the lowered graph's slabs).
@@ -114,6 +118,9 @@ namespace slab::mg {
 
 		// A root-body port's value in a slice (Surface by default). Surface values are not returned here (EvaluateMaterial).
 		Value Evaluate(Port port, Slice slice = Slice::Surface);
+		// The same inside a fold's loop (OP9.3): the canonical graph's br_fold_index node `foldIndex` reads `element` (the gradient
+		// evaluator's per-element values).
+		Value EvaluateInFold(Port port, Slice slice, NodeId foldIndex, int32_t element);
 		ReferenceMaterial EvaluateMaterial();
 		const std::vector<Diagnostic>& Diagnostics() const;
 

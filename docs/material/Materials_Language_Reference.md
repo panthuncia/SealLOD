@@ -574,6 +574,45 @@ Fixture (new): `pom_texture_handle.mtlx`: `fixture_pom` with a `filename` height
 registration attributes, and two samples at its output coordinate. `custom_node.mtlx` (existing) is the procedural case
 without handles.
 
+**Folds (OP9.3, Layered Study LS4).** A bounded loop over a record list is a *fold*: a call of a node-graph definition (the
+*body*) with three attributes on the calling node.
+
+```xml
+<fold_layer_surface name="layers" type="multioutput" brfold="parameter" brlist="demo.splats" brmax="4">
+  <input name="top" type="float" nodename="highest" output="key" />
+  <input name="default" type="brsurface" nodename="base" />
+</fold_layer_surface>
+```
+
+- `brlist` names the record list; `brmax` is the bound, a program constant (it enters program identity; the list's
+  contents and length do not). The loop runs `n = clamp(count, 0, max)` times, the count read at the sample.
+- The body's integer input `index` is the element's and is never given. Its other inputs are the fold's arguments, the same
+  for every element. Its `default` input, when it has one, is also the fold's result over no element (else the output
+  type's zero, or the empty surface); it is passed to the body only if the body reads it.
+- `brfold` is the combine, over the body's outputs by name:
+  - `sum` (output `out`, any float type): `default + sum of out_i`, in element order.
+  - `argmax` (outputs `out` and `key`): the `out` of the first element with the strictly largest `key`; with no element the
+    default and key 0.
+  - `parameter` (outputs `out`, one closure, and `weight`): one closure, the chain of pairwise parameter merges of the
+    elements' closures, each at `w_i / W_i` (`w_i = max(weight_i, 0)`, 0 when not finite; `W_i` the weights so far), then
+    the default merged last at `max(1 - W, 0) / max(W, 1)`. Weights are normalised by `max(1, W)`, so the default fills
+    what the weights leave. With an empty default the merge is weighted by `min(W, 1)`. The fold's `weight` output is `W`.
+    The body must be one closure (no mix, layer or weight), and the default must have its structure.
+  - `exact` (outputs `out` and `weight`): `max` at most 4 (`kFoldExactMaxLimit`). The same coefficients as `parameter`,
+    each a `Mix(Exact)`: every element's closures are kept (elements past the count at weight 0), so the program's shape is
+    the body's `max` times and the fit brings it to budget at compile time. The compiler unrolls it before compiling.
+- Limits: `max` at most 64 (`kFoldMaxLimit`); folds do not nest (a body has no fold).
+- Reference and derivatives: the f64 reference runs the body per element (an interpreter loop); a body's texture samples are
+  differentiated per element with the sample's seeds, and a sum fold's float result carries the gradient sum.
+
+**Pattern: normalising over a list (C4).** A combine does not normalise by a quantity it has not seen yet. Two folds do it:
+the first computes what the weights need (a `sum` of the weights, or an `argmax` for the largest height), the second takes it
+as an argument. The height blend of `Scripting/Scenarios/Materials/fold_layers.mtlx` is the second form: an argmax fold
+returns the highest layer's height `H`, then a parameter fold weights layer `i` by `saturate((h_i - H + depth) / depth)`.
+
+Fixture: `fold.mtlx` (a sum, an argmax, a parameter fold with and without a default, an exact fold of max 2 over
+`test.splats`).
+
 ### 3.9 Consistency with the other OP0 rules
 
 - **Feedback (findings item 11).** A coordinate base is a coordinate subgraph root with its own gradient: an affine

@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <unordered_map>
 
+#include "SlabCore/MaterialFold.h"
 #include "SlabCore/MaterialValidate.h"
 #include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabNormalForm.h"
@@ -348,6 +349,23 @@ namespace slab::mg {
 						out.push_back({p.name, p.type.base, p.uniform, false});
 					}
 					break;
+				case NodeClass::Fold: {
+					const GraphFunction &f = g.functions[n.def];
+					BaseType outType = BaseType::Invalid;
+					for (const FunctionOutput &o : f.outputs) {
+						if (o.name == "out") {
+							outType = o.type.base;
+						}
+					}
+					out.push_back({"count", BaseType::Integer, false, false});
+					out.push_back({"combine", BaseType::String, true, true});
+					out.push_back({"max", BaseType::Integer, true, true});
+					out.push_back({"default", outType, false, false});
+					for (const FunctionParameter &p : f.parameters) {
+						out.push_back({p.name, p.type.base, p.uniform, false});
+					}
+					break;
+				}
 				case NodeClass::Parameter:
 					break;
 				}
@@ -465,6 +483,10 @@ namespace slab::mg {
 						}
 						continue;
 					}
+					if (n.cls == NodeClass::Fold) {
+						refs[id] = ExpandFold(function, body, id, uid, connected, depth);
+						continue;
+					}
 
 					WNode w;
 					w.cls = n.cls;
@@ -527,6 +549,148 @@ namespace slab::mg {
 					for (uint32_t k = 0; k < n.outputCount; ++k) {
 						refs[id].push_back(WRef::Port(index, k));
 					}
+				}
+				return refs;
+			}
+
+			// A fold (OP9.3; MaterialGraph.h "Folds") as a loop: a br_fold_index node counting the elements, the body inlined once
+			// with its index parameter reading it, and the combining node (br_fold_sum, br_fold_argmax, br_fold_mix) reading the
+			// body's outputs. The nodes between the index and the combining node that read the index are the loop's body: the
+			// reference and the generated code evaluate them once per element (Materials_Codegen.md, "Folds"). Exact folds were
+			// unrolled before the front (MaterialFold.h).
+			template <class ConnectedFn>
+			std::vector<WRef> ExpandFold(uint32_t function, const GraphBody &body, NodeId id, uint64_t uid, const ConnectedFn &connected, uint32_t depth) {
+				const Node &n = body.nodes[id];
+				const GraphFunction &f = g.functions[n.def];
+				functions.insert(f.name + "@" + std::to_string(f.version));
+				++stats.inlinedCalls;
+				const std::span<const Input> inputs = g.InputsOf(body, id);
+				const std::vector<InputInfo> info = InfoOf(body, id);
+				const auto argument = [&](uint32_t k) -> WRef {
+					if (inputs[k].source == InputSource::Connection) {
+						return connected(inputs[k]);
+					}
+					const Value &v = g.literals[inputs[k].literal];
+					WLit lit;
+					lit.value = v;
+					lit.cls = Classify(info[k].type, info[k].uniform, info[k].kindStatic, info[k].name, false, v);
+					if (lit.cls == LitClass::Slot && (MarkedStatic(inputs[k].literal) || function != kInvalid)) {
+						lit.cls = LitClass::Static;
+					}
+					lit.token = Hasher(uid).U(k).Get();
+					if (IsFloatValued(info[k].type) && lit.cls != LitClass::Binding) {
+						return ConstantRef(std::move(lit), info[k].type, n.name + "." + info[k].name, Hasher(uid).U(k).U(0xa6).Get());
+					}
+					return WRef::Literal(std::move(lit));
+				};
+				const auto literalOf = [&](uint32_t k) -> Value {
+					return inputs[k].source == InputSource::Literal ? g.literals[inputs[k].literal] : Value{};
+				};
+				const std::optional<FoldCombine> combine = ParseFoldCombine(literalOf(kFoldInputCombine).s);
+				if (!combine || *combine == FoldCombine::Exact) {
+					throw std::runtime_error("fold " + n.name + ": an exact or unknown combine reached the front");
+				}
+				const int32_t max = std::clamp(literalOf(kFoldInputMax).i, 0, kFoldMaxLimit);
+
+				// The index: count and max, so two folds over one list with one max share it (CSE), and their loops each re-read
+				// their own body.
+				WNode index;
+				index.cls = NodeClass::Value;
+				index.def = FindNodeDef("ND_br_fold_index");
+				index.name = n.name + ".index";
+				index.uid = Hasher(uid).U(0xf01d).Get();
+				{
+					const NodeDef &def = GetNodeDef(index.def);
+					for (const NodeDefInput &d : def.inputs) {
+						WIn in;
+						in.name = d.name;
+						in.type = d.type;
+						in.uniform = d.uniform;
+						if (d.name == "count") {
+							in.ref = argument(kFoldInputCount);
+						} else {
+							WLit lit;
+							lit.value = Value::Integer(max);
+							lit.cls = LitClass::Static;
+							lit.token = Hasher(uid).U(kFoldInputMax).Get();
+							in.ref = WRef::Literal(std::move(lit));
+						}
+						index.in.push_back(std::move(in));
+					}
+					index.out.push_back({BaseType::Integer, Space::None});
+				}
+				const uint32_t indexNode = Push(std::move(index));
+
+				std::vector<WRef> callArgs;
+				for (uint32_t p = 0; p < f.parameters.size(); ++p) {
+					const uint32_t k = kFoldInputArguments + p;
+					callArgs.push_back(f.parameters[p].name == "index" ? WRef::Port(indexNode, 0) : (k < inputs.size() ? argument(k) : WRef::Literal({})));
+				}
+				const std::vector<std::vector<WRef>> inner = Expand(n.def, Hasher(uid).U(0xca11).Get(), callArgs, depth + 1);
+				const auto output = [&](std::string_view name) -> WRef {
+					for (const FunctionOutput &o : f.outputs) {
+						if (o.name == name && o.port.node < inner.size() && o.port.output < inner[o.port.node].size()) {
+							return inner[o.port.node][o.port.output];
+						}
+					}
+					return WRef::Literal({});
+				};
+				BaseType outType = BaseType::Invalid;
+				for (const FunctionOutput &o : f.outputs) {
+					if (o.name == "out") {
+						outType = o.type.base;
+					}
+				}
+				std::string defName;
+				std::string_view auxName;
+				switch (*combine) {
+				case FoldCombine::Sum: defName = std::string("ND_br_fold_sum_") + TypeName(outType); break;
+				case FoldCombine::Argmax:
+					defName = std::string("ND_br_fold_argmax_") + TypeName(outType);
+					auxName = "key";
+					break;
+				default:
+					defName = "ND_br_fold_mix_brsurface";
+					auxName = "weight";
+					break;
+				}
+				WNode c;
+				c.cls = NodeClass::Value;
+				c.def = FindNodeDef(defName);
+				if (c.def == kInvalid) {
+					throw std::runtime_error("fold " + n.name + ": no definition " + defName);
+				}
+				c.name = n.name;
+				c.uid = Hasher(uid).U(0xf02d).Get();
+				const NodeDef &def = GetNodeDef(c.def);
+				for (const NodeDefInput &d : def.inputs) {
+					WIn in;
+					in.name = d.name;
+					in.type = d.type;
+					in.uniform = d.uniform;
+					if (d.name == "index") {
+						in.ref = WRef::Port(indexNode, 0);
+					} else if (d.name == "value") {
+						in.ref = output("out");
+					} else if (d.name == "default") {
+						in.ref = argument(kFoldInputDefault);
+					} else {
+						in.ref = output(d.name);
+					}
+					c.in.push_back(std::move(in));
+				}
+				for (const NodeDefOutput &o : def.outputs) {
+					c.out.push_back({o.type, Space::None});
+				}
+				// The combined value is in the body's out space (sums and selections keep it).
+				const WRef value = output("out");
+				if (value.connected && value.node < nodes.size() && value.output < nodes[value.node].out.size()) {
+					c.out[0].space = nodes[value.node].out[value.output].space;
+				}
+				const uint32_t combined = Push(std::move(c));
+				std::vector<WRef> refs;
+				for (const FunctionOutput &o : f.outputs) {
+					refs.push_back(WRef::Port(combined, o.name == "out" ? 0u : (o.name == auxName ? 1u : 0u)));
 				}
 				return refs;
 			}
@@ -681,9 +845,13 @@ namespace slab::mg {
 						const int32_t mode = InputIndex(n, "mode");
 						parameterMix = mode >= 0 && !n.in[mode].ref.connected && n.in[mode].ref.lit.value.s == "parameter";
 					}
+					const bool foldMix = OpOf(n) == Op::BrFoldMix; // a parameter fold merges its operands as a parameter mix does
 					for (const WIn &in : n.in) {
 						if (!in.ref.connected || in.ref.node >= count) {
 							continue;
+						}
+						if (foldMix && (in.name == "value" || in.name == "default")) {
+							underParameter[in.ref.node] = true;
 						}
 						if ((parameterMix || underParameter[i]) && IsSurfaceOperandInput(n.cls, in.name)) {
 							underParameter[in.ref.node] = true;
@@ -814,6 +982,13 @@ namespace slab::mg {
 					}
 					return;
 				}
+				if (op == Op::BrFoldIndex) {
+					return; // never folded: its value is the loop's
+				}
+				if (IsBrFoldCombineOp(op)) {
+					SimplifyFold(i);
+					return;
+				}
 				if (def.cls != NodeDefClass::Primitive || op == Op::Constant) {
 					return;
 				}
@@ -872,6 +1047,46 @@ namespace slab::mg {
 					MakeConstant(i, std::move(lit));
 					++stats.folded;
 				}
+			}
+
+			// A fold over a count that is statically 0 (an unbound list, a max of 0) is its default and 0 (key or weight). A parameter
+			// fold with an empty default keeps its loop: its structure is the body's closure at weight 0.
+			void SimplifyFold(uint32_t i) {
+				const WNode &n = nodes[i];
+				const int32_t index = InputIndex(n, "index"), def = InputIndex(n, "default");
+				if (index < 0 || def < 0 || !n.in[index].ref.connected || n.in[index].ref.node >= nodes.size()) {
+					return;
+				}
+				WNode &counter = nodes[n.in[index].ref.node];
+				const int32_t count = InputIndex(counter, "count"), max = InputIndex(counter, "max");
+				if (count < 0 || max < 0) {
+					return;
+				}
+				const WLit *c = LiteralBehind(counter.in[count]);
+				const WLit *m = LiteralBehind(counter.in[max]);
+				const bool none = (c && c->cls == LitClass::Static && c->value.i <= 0) || (m && m->value.i <= 0);
+				if (!none) {
+					return;
+				}
+				if (OpOf(n) == Op::BrFoldMix && n.in[def].ref.IsEmptySurface()) {
+					return;
+				}
+				WRef out = n.in[def].ref;
+				const BaseType outType = n.out[0].base;
+				const std::string name = n.name;
+				const uint64_t uid = n.uid;
+				const size_t outputs = n.out.size();
+				if (!out.connected && !out.IsEmptySurface()) {
+					out = ConstantRef(out.lit, outType, name + ".default", Hasher(uid).U(0xd0).Get());
+				}
+				std::vector<WRef> alias{out};
+				if (outputs > 1) {
+					WLit zero;
+					zero.value = Value::Float(0.0);
+					alias.push_back(ConstantRef(std::move(zero), BaseType::Float, name + ".none", Hasher(uid).U(0xd1).Get()));
+				}
+				nodes[i].alias = std::move(alias);
+				++stats.folded;
 			}
 
 			// Which branch a conditional takes for the given selector values, found by evaluating it on marker branches.
@@ -1579,7 +1794,9 @@ namespace slab::mg {
 					}
 				}
 
-				p.providerVersions = f.link.boundVersions;
+				// The providers the program reads: the canonical graph's link, not the source's (a provider whose reads were folded away,
+				// such as a fold's body over an empty list, is not part of the program; D70).
+				p.providerVersions = link.boundVersions;
 				p.statistics = f.stats;
 				p.statistics.canonicalNodes = static_cast<uint32_t>(cg.body.nodes.size());
 				BuildSlices(p, slices, link, literalSlot, literalRole);
@@ -2518,12 +2735,26 @@ namespace slab::mg {
 
 	} // namespace
 
-	CompileResult CompileMaterial(const MaterialGraph &graph, const ProviderRegistry &registry, const CompileOptions &options) {
+	CompileResult CompileMaterial(const MaterialGraph &source, const ProviderRegistry &registry, const CompileOptions &options) {
 		CompileResult result;
-		result.diagnostics = ValidateGraph(graph);
+		result.diagnostics = ValidateGraph(source);
 		if (HasErrors(result.diagnostics)) {
 			return result;
 		}
+		// Exact folds are their unrolled chains (MaterialFold.h); the other folds are loops (the front's ExpandFold).
+		std::optional<MaterialGraph> unrolled;
+		try {
+			if (HasFolds(source)) {
+				unrolled = ExpandFolds(source, FoldExpansion::Exact);
+			}
+		} catch (const std::exception &e) {
+			Diagnostic d;
+			d.code = DiagnosticCode::InvalidReference;
+			d.message = std::string("the compiler failed: ") + e.what();
+			result.diagnostics.push_back(std::move(d));
+			return result;
+		}
+		const MaterialGraph &graph = unrolled ? *unrolled : source;
 		const LinkResult link = Link(graph, registry);
 		result.diagnostics.insert(result.diagnostics.end(), link.diagnostics.begin(), link.diagnostics.end());
 		result.proxy = link.proxy;

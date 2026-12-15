@@ -158,8 +158,28 @@ namespace slab::mg {
 		case NodeClass::Custom: return "custom";
 		case NodeClass::Parameter: return "parameter";
 		case NodeClass::Extension: return "extension";
+		case NodeClass::Fold: return "fold";
 		}
 		return "?";
+	}
+
+	const char* FoldCombineName(FoldCombine combine) {
+		switch (combine) {
+		case FoldCombine::Sum: return "sum";
+		case FoldCombine::Argmax: return "argmax";
+		case FoldCombine::Parameter: return "parameter";
+		case FoldCombine::Exact: return "exact";
+		}
+		return "?";
+	}
+
+	std::optional<FoldCombine> ParseFoldCombine(std::string_view text) {
+		for (FoldCombine c : { FoldCombine::Sum, FoldCombine::Argmax, FoldCombine::Parameter, FoldCombine::Exact }) {
+			if (text == FoldCombineName(c)) {
+				return c;
+			}
+		}
+		return std::nullopt;
 	}
 
 	const char* MissingPolicyName(MissingPolicy policy) {
@@ -642,6 +662,14 @@ namespace slab::mg {
 				}
 			}
 			break;
+		case NodeClass::Fold:
+			names = { "count", "combine", "max", "default" };
+			if (n.def < graph.functions.size()) {
+				for (const FunctionParameter& p : graph.functions[n.def].parameters) {
+					names.push_back(p.name);
+				}
+			}
+			break;
 		case NodeClass::Custom:
 			if (n.def < graph.customDefs.size()) {
 				for (const FunctionParameter& p : graph.customDefs[n.def].inputs) {
@@ -689,6 +717,7 @@ namespace slab::mg {
 		case NodeClass::Closure:
 		case NodeClass::Extension: out.push_back({ BaseType::Surface, Space::None }); break;
 		case NodeClass::Call:
+		case NodeClass::Fold:
 			if (n.def < graph.functions.size()) {
 				for (const FunctionOutput& o : graph.functions[n.def].outputs) {
 					out.push_back(o.type);
@@ -715,7 +744,8 @@ namespace slab::mg {
 	bool InferOutputTypes(const MaterialGraph& graph, const GraphBody& body, NodeId node, std::vector<ValueType>& types, std::string& error) {
 		types = DeclaredOutputTypes(graph, body, node);
 		const Node& n = body.nodes[node];
-		if (n.cls == NodeClass::Call || n.cls == NodeClass::Custom || n.cls == NodeClass::Parameter || n.cls == NodeClass::Closure || n.cls == NodeClass::Extension) {
+		if (n.cls == NodeClass::Call || n.cls == NodeClass::Fold || n.cls == NodeClass::Custom || n.cls == NodeClass::Parameter || n.cls == NodeClass::Closure ||
+			n.cls == NodeClass::Extension) {
 			return true;
 		}
 		if (n.def >= NodeDefs().size()) {
@@ -773,6 +803,13 @@ namespace slab::mg {
 				}
 			}
 			types[0].space = common;
+			return true;
+		}
+		case Op::BrFoldSum:
+		case Op::BrFoldArgmax: {
+			// The combined value is in the body's out space (the default's when the body's has none).
+			const Space v = spaceOfInput("value");
+			types[0].space = v != Space::None ? v : spaceOfInput("default");
 			return true;
 		}
 		default: break;
@@ -1399,7 +1436,7 @@ namespace slab::mg {
 				}
 			}
 			for (slab::mg::Node& n : b.nodes) {
-				if (n.cls == NodeClass::Call) {
+				if (n.cls == NodeClass::Call || n.cls == NodeClass::Fold) {
 					n.def += functionBase;
 				} else if (n.cls == NodeClass::Custom) {
 					n.def += customBase;
@@ -1482,6 +1519,84 @@ namespace slab::mg {
 			outputs.push_back(o.type);
 		}
 		return Append(NodeClass::Call, function, std::move(name), std::move(inputs), std::move(outputs), kWorkingColorSpace);
+	}
+
+	NodeId MaterialGraphBuilder::Fold(uint32_t function, std::string listName, FoldCombine combine, int32_t max,
+		std::variant<Port, slab::mg::Value> defaultValue, std::span<const Arg> args, std::string name) {
+		const NodeId count = ListCount(listName, MissingPolicy::Default, (name.empty() ? listName : name) + ".count");
+		return FoldOver(function, Out(count), combine, max, std::move(defaultValue), args, std::move(name));
+	}
+
+	NodeId MaterialGraphBuilder::FoldOver(uint32_t function, Port count, FoldCombine combine, int32_t max,
+		std::variant<Port, slab::mg::Value> defaultValue, std::span<const Arg> args, std::string name) {
+		if (function >= m_graph.functions.size()) {
+			Fail("Fold: no function " + std::to_string(function));
+		}
+		const GraphFunction& f = m_graph.functions[function];
+		if (std::none_of(f.parameters.begin(), f.parameters.end(), [](const FunctionParameter& p) { return p.name == "index"; })) {
+			Fail(f.name + ": a fold's body has an integer parameter index");
+		}
+		for (const Arg& arg : args) {
+			if (arg.name == "index" || std::none_of(f.parameters.begin(), f.parameters.end(), [&](const FunctionParameter& p) { return p.name == arg.name; })) {
+				Fail(f.name + ": no fold argument " + std::string(arg.name));
+			}
+		}
+		BaseType outType = BaseType::Invalid;
+		for (const FunctionOutput& o : f.outputs) {
+			if (o.name == "out") {
+				outType = o.type.base;
+			}
+		}
+		if (outType == BaseType::Invalid) {
+			Fail(f.name + ": a fold's body has an output out");
+		}
+		std::vector<Input> inputs(kFoldInputArguments);
+		inputs[kFoldInputCount].source = InputSource::Connection;
+		inputs[kFoldInputCount].port = count;
+		inputs[kFoldInputCombine].literal = AddLiteral(slab::mg::Value::String(FoldCombineName(combine)));
+		inputs[kFoldInputMax].literal = AddLiteral(slab::mg::Value::Integer(max));
+		{
+			const Arg given = std::holds_alternative<Port>(defaultValue) ? Arg("default", std::get<Port>(defaultValue))
+																		  : Arg("default", std::get<slab::mg::Value>(defaultValue));
+			const ResolvedArg r = ResolveArg(given, outType);
+			if (r.connected) {
+				inputs[kFoldInputDefault].source = InputSource::Connection;
+				inputs[kFoldInputDefault].port = r.port;
+			} else {
+				inputs[kFoldInputDefault].literal = AddLiteral(r.literal);
+			}
+		}
+		for (const FunctionParameter& p : f.parameters) {
+			const Arg* given = nullptr;
+			for (const Arg& arg : args) {
+				if (arg.name == p.name) {
+					given = &arg;
+				}
+			}
+			Input input;
+			if (p.name == "index") {
+				input.literal = AddLiteral(slab::mg::Value::Integer(0)); // the loop's
+			} else if (given) {
+				const ResolvedArg r = ResolveArg(*given, p.type.base);
+				if (r.connected) {
+					input.source = InputSource::Connection;
+					input.port = r.port;
+				} else {
+					input.literal = AddLiteral(r.literal);
+				}
+			} else if (!p.defaultGeomprop.empty()) {
+				input.source = InputSource::Connection;
+				input.port = Geomprop(p.defaultGeomprop);
+			} else {
+				input.literal = AddLiteral(p.defaultValue);
+			}
+			inputs.push_back(input);
+		}
+		std::vector<ValueType> outputs;
+		for (const FunctionOutput& o : f.outputs) {
+			outputs.push_back(o.type);
+		}
+		return Append(NodeClass::Fold, function, std::move(name), std::move(inputs), std::move(outputs), kWorkingColorSpace);
 	}
 
 	uint32_t MaterialGraphBuilder::AddCustomDef(CustomNodeDef def) {
@@ -1613,6 +1728,37 @@ namespace slab::mg {
 						seeds.coordinate = true;
 					}
 				}
+				// A fold (OP9.3): every output of the body feeds the combine, so each reads what the fold's outputs read. Its root
+				// coverage is the weights' (Parameter) or the elements' surfaces' under them (Exact).
+				bool foldSurfaceCoverage = false;
+				if (n.cls == NodeClass::Fold && n.def < graph.functions.size()) {
+					FunctionSeeds& seeds = functionSeeds[n.def];
+					const GraphFunction& f = graph.functions[n.def];
+					seeds.outputs.resize(f.outputs.size(), 0u);
+					seeds.coverageSurface.resize(f.outputs.size(), false);
+					const uint32_t kc = kFoldInputCombine;
+					const bool exact = kc < n.inputCount && body.inputs[n.firstInput + kc].source == InputSource::Literal &&
+						graph.literals[body.inputs[n.firstInput + kc].literal].s == "exact";
+					foldSurfaceCoverage = coverageSurface[id];
+					for (uint32_t o = 0; o < f.outputs.size(); ++o) {
+						seeds.outputs[o] |= masks[id];
+						if (foldSurfaceCoverage) {
+							if (f.outputs[o].name == "weight") {
+								seeds.outputs[o] |= kSliceCoverage;
+							} else if (f.outputs[o].name == "out" && exact) {
+								seeds.coverageSurface[o] = true;
+							}
+						}
+					}
+					if (foldSurfaceCoverage) {
+						masks[id] |= kSliceCoverage;
+					}
+					if (coordinate[id]) {
+						seeds.coordinate = true;
+					}
+				}
+				// The canonical fold mix (br_fold_mix): its root coverage reads the element weights and the default's coverage.
+				const bool foldMix = n.cls == NodeClass::Value && n.def < NodeDefs().size() && GetNodeDef(n.def).op == Op::BrFoldMix;
 				const std::vector<std::string> names = InputNamesOf(graph, body, id);
 				for (uint32_t k = 0; k < n.inputCount; ++k) {
 					const Input& in = body.inputs[n.firstInput + k];
@@ -1624,10 +1770,12 @@ namespace slab::mg {
 					ports.masks[{ src, in.port.output }] |= masks[id];
 					const std::string& name = k < names.size() ? names[k] : std::string();
 					if (coverageSurface[id]) {
-						if (IsSurfaceOperandInput(n.cls, name)) {
+						const bool foldOperand = (foldSurfaceCoverage || foldMix) && name == "default";
+						const bool foldWeight = (foldSurfaceCoverage && name != "default") || (foldMix && (name == "index" || name == "weight"));
+						if (IsSurfaceOperandInput(n.cls, name) || foldOperand) {
 							coverageSurface[src] = true;
 							ports.coverageSurface.insert({ src, in.port.output });
-						} else if ((n.cls == NodeClass::Mix && name == "mix") || (n.cls == NodeClass::Weight && name == "weight")) {
+						} else if ((n.cls == NodeClass::Mix && name == "mix") || (n.cls == NodeClass::Weight && name == "weight") || foldWeight) {
 							masks[src] |= kSliceCoverage;
 							ports.masks[{ src, in.port.output }] |= kSliceCoverage;
 						}
@@ -1756,6 +1904,7 @@ namespace slab::mg {
 				case NodeClass::Custom: out << (n.def < graph.customDefs.size() ? graph.customDefs[n.def].name : std::string("?")); break;
 				case NodeClass::Parameter: out << "#" << n.def; break;
 				case NodeClass::Extension: out << (n.def < ExtensionSchemaCount() ? GetExtensionSchema(n.def).node : std::string("?")); break;
+				case NodeClass::Fold: out << (n.def < graph.functions.size() ? graph.functions[n.def].name : std::string("?")); break;
 				}
 				out << " '" << n.name << "' ->";
 				for (uint32_t k = 0; k < n.outputCount; ++k) {

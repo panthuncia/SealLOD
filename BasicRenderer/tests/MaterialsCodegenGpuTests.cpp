@@ -903,7 +903,12 @@ namespace {
 					continue;
 				}
 				const std::string name = CanonicalName(program, g.surface.closures[i].label);
-				const auto it = std::find_if(mat.closures.begin(), mat.closures.end(), [&](const ReferenceClosure &r) { return r.node == name; });
+				// Closures of one name (one body's, called twice: an exact fold's elements) pair in lowering order.
+				size_t ordinal = 0;
+				for (uint32_t j = 0; j < i; ++j) {
+					ordinal += CanonicalName(program, g.surface.closures[j].label) == name ? 1u : 0u;
+				}
+				const auto it = std::find_if(mat.closures.begin(), mat.closures.end(), [&](const ReferenceClosure &r) { return r.node == name && ordinal-- == 0; });
 				if (it == mat.closures.end()) {
 					check.errors.push_back(std::format("point {} closure {} ({}) is not in the reference", p, g.surface.closures[i].label, name));
 					continue;
@@ -1037,7 +1042,11 @@ namespace {
 															 Bytes(points[0].dynamic),
 															 Bytes(params),
 															 Bytes(BakedSlabTables().fuzz),
-															 Bytes(points[0].lists)};
+															 Bytes(points[0].lists),
+															 // The slab tables (t10..t12): a parameter fold merges in the program (materialFold.hlsli).
+															 Bytes(BakedSlabTables().ggx),
+															 Bytes(BakedSlabTables().fon),
+															 Bytes(BakedSlabTables().average)};
 		const Layout layout = LayoutOf(g);
 		const size_t bytes = static_cast<size_t>(kPoints) * layout.Stride() * sizeof(float);
 		const std::vector<uint8_t> out = RunOnGpu(shader, buffers, bytes, kPoints);

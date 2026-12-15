@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-15, after OP9.2)
+# Materials overhaul: session handoff (2026-12-15, after OP9.3)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
@@ -19,20 +19,25 @@ once, then work from the plan.
   - OP8.5: D64 fixed (scripted binds outrank content offers); D65 found; READMEs for the three example modules and the Materials
     module; `docs/scripting.md` has the materials commands and switches; the plan's §8 extension table is as built;
     Materials_Storage_Layout.md §4.1, §10 current; the full gate.
-- **Commits.** OP9.1 is BR a13dff1a / SARP b070db9. OP9.2's changes are in the working tree for the orchestrator to commit
-  (BasicRenderer, then the SARP gitlink bump with `scripts/materials_gate.py`). Nothing is pushed. Never push.
+- **Commits.** OP9.1 is BR a13dff1a / SARP b070db9; OP9.2 is BR 366295af / SARP 7b6bf38. OP9.3's changes are in the
+  working tree for the orchestrator to commit (BasicRenderer, then the SARP gitlink bump with `scripts/materials_gate.py`).
+  Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
   decals will be revisited later").
 - **Next: OP9 (content)**, §8 below. It has no stage table yet: the first step is to plan it (a §11.5, as §11.2 and §11.4
   were), with owner questions.
-- **OP9.1 and OP9.2 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
+- **OP9.1, OP9.2 and OP9.3 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
   texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
-  libraries), plus the demo's `demo.splats` and W91. OP9.2's working tree goes to the orchestrator to commit. Next is
-  OP9.3 (`fold`, with W67's energy-correct `Sink`, plan §13 "OP9.1 follow-ups").
-- **Next free numbers:** **D70** and **W109** (OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108).
-- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP8.5 and preprocessed.
-  `build/materials_gate/reference` (with `reference/op84_grass`) and `build/materials_gate/pre` (OP8.4's bundle, taken at
-  OP8.5's start) are kept. After OP8.5 is committed and before editing: `pre-snapshot --git-head`.
+  libraries), plus the demo's `demo.splats` and W91. OP9.3 is the bounded `fold` (sum, `Mix(Parameter)`, argmax,
+  `Mix(Exact)` with max at most 4; language reference §3.8), with W104 closed (one list open per body and coordinate) and
+  generator version 16; W67's energy-correct `Sink` was attempted and not landed (Cutover W67). Next is **OP9.3b**
+  (reciprocal energy compensation in place of Slab's Turquin term, plan §11.5), then OP9.4.
+- **Next free numbers:** **D73** and **W111** (OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+  and W109-W110).
+- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.3 and preprocessed (generator 16); the
+  demo is not preprocessed (W66). `build/materials_gate/reference` (with `reference/op84_grass`) and `build/materials_gate/pre`
+  (OP9.1's executables with OP9.2's shaders, taken at OP9.3's start; two includes fixed by hand, D72) are kept. After OP9.3
+  is committed and before editing: `pre-snapshot --git-head`.
 
 ## 2. Read these, in this order
 
@@ -104,8 +109,15 @@ commits and talks to the owner.
 - **LS4:** the first `fold` combines are `sum`, `Mix(Parameter)` and `argmax`; `Mix(Exact)` only with an explicit max.
   Record every limitation this leaves.
 - **LS5:** programs stay per-pixel; materials that need sharing are custom-node use cases. Track terrain performance lost.
-- **LS6:** build both the fold-based `land` function and the custom-node terrain in OP9; measure both at the terrain pose
-  and keep whichever meets the 3% rule, preferring the graph if both do.
+- **LS6:** build both the fold-based `land` function and the custom-node terrain in OP9 and measure both at the terrain pose.
+  **Both are kept** (OP9 Q4, 2026-12-15), each with a somewhat complex example; the measurement is recorded, nothing deleted.
+- **OP9 Q1-Q3 (2026-12-15, plan §11.5 and §13):** Q1: only the Materials module links MaterialX at run time
+  (`ORGMaterialsMtlx`), so `.mtlx` documents load directly (amends OD14; W88 moves onto MaterialX in OP9.7); no other module
+  or library links it. Q2 (b): content caches store the material's source, the program set is its own archive keyed by
+  program identity and generator version (amends OD9). Q3 (a): today's eight glTF extensions plus iridescence and
+  anisotropy; `dispersion` and `diffuse_transmission` refused with a diagnostic; `KHR_materials_variants` out of scope.
+- **M1 compensation (2026-12-15):** Slab's Turquin multiple-scattering term is replaced by a reciprocal Kulla-Conty style
+  compensation, in OP9.3b, before OP9.4, so references are retaken once before the terrain work.
 - **Blend approach (2026-12-14):** both looks are policies and CS's is the target; opt-in default kept for now (W74); raster
   only (W59, W75); CS-1's depth push a global setting, off by default (W72).
 - **Open owner questions from OP7.6b**, unanswered, conservative options in place: the opt-out default (W74), the push as a
@@ -146,12 +158,16 @@ Materials_Cutover.md §7 has each row's reason and exit. Grouped:
   (CLod's attribute sets keep UV-set names), W93 (glTF `_name` attributes), W94 (screen and instance view addressing not
   built), W95 (only the demo registers the example modules), W97 (hair, §7 below), W98 (the defaults view in program bins
   only), W99 (the example contributor is raster only). D58 fixed in OP9.1 (the reciprocal sheen). W91 closed in OP9.2.
-- **OP9.1's:** W67 (Sink not energy-correct: residual recorded with the design), W100 (fuzz lobe furnace allowance), W101
+- **OP9.1's:** W67 (Sink not energy-correct: residual recorded with the design; OP9.3's two attempts recorded there), W100 (fuzz lobe furnace allowance), W101
   (closed-form layered albedo bound), W102 (GPU per-kind fit checks live in `MaterialsSurfaceGpuTests.registered`).
 - **OP9.2's:** W103 (2D handles only), W104 (a list is opened once per read), W105 (the coverage raster interface and
   hits declare the whole union), W106 (no streamed texture is read through a data handle yet), W107 and D69 (the
   `LoadTexture` callback never fires for a texture with no streaming id), W108 (the WARP codegen test serves lists
   from a bound buffer). W91 closed.
+- **OP9.3's:** W110 (call arguments are coverage-read conservatively; the loader drops a fold's unread `default`). D70 fixed
+  (identity from the canonical link's providers), W109 closed (the codegen test binds the real fit tables), W104 closed.
+  D71 (`ModulePublicationTests` failed once under -j16, passes alone), D72 fixed (the pre bundle mixed shader generations
+  after a stage that skipped deploy; `pre-snapshot --git-head` now brings the deployed module trees to HEAD).
 - **Gate state and flakes:** D60 (static streaming's "owned groups but no selectable pages", judged run-wide, W87), D62
   (demo launches failing at frame 2 after the first attach), D63 fixed 2026-12-15 (RVT pages baked from texture table rows not yet published: stand-in rows now record a deficit;
   watch the terrain poses), D65 (`program-kinds`' A/A pair above the 1% HDR rule in some launches, surfaces identical). Older flakes, each passing on one retry: `BasicTelemetryTests`
@@ -203,17 +219,18 @@ SARP's identity readers unchanged in output. Also OP9's by earlier decisions: th
 function measured against the custom-node terrain (LS6), terrain layers leaving terrain HLSL (OD28), SARP's grass opting
 into a coat if its content wants one (Q1), and the plan's §9 (Authoring and content).
 
-There is no §11.5 yet. Plan it before building, as §11.2 and §11.4 were planned, and ask the owner first:
-
-- **Scope against the 2026-12-14 note.** OP9 as written is mostly SARP content, which the owner put behind library
-  capability. Recommendation: stage the library-side items first (`fold` and the `land` function with LS6's measurement,
-  glTF `KHR_materials_*` and USD/UsdMtlx through the library, offline program sets and cache formats in BasicRenderer's
-  preprocess), and the Skyrim library and SARP lowering after, or as their own phase.
-- **The Skyrim library** (§9: one function per lighting-shader type) is the first time SARP content runs through library
-  graphs; it touches `AssetBridge`, the protocol path and SARP's caches, so it is where the preprocess and cache-identity
-  rules in SARP's `AGENTS.md` bite.
+OP9 is planned in the plan's §11.5 (re-scoped to the library side; the Skyrim library and SARP's lowering are OP10), with
+stages OP9.1 to OP9.8 and OP9.3b. The owner answered its questions Q1-Q4 on 2026-12-15 (§4 above). OP9.1 to OP9.3 are
+done. Next is OP9.3b (reciprocal energy compensation), then OP9.4 (the `land` function and LS6, both terrain forms kept);
+OP9.5 and OP9.6 may run before or after OP9.4.
 
 ## 9. Traps worth knowing before touching code
+
+- **Folds (OP9.3).** A parameter fold merges in program (`materialFold.hlsli` `MaterialsFoldMerge`, through the fit's
+  closure merge), so any host that runs such a program's surface slice needs the `SLAB_TABLE_*` fit tables bound. The fold
+  scenarios need `BR_DEMO_SPLATS=1`. Cellnoise lattices at integer coordinates put a flat floor on a cell boundary, where
+  raster and path tracing pick different cells (`fold_layers.mtlx` offsets its stochastic sample by half a cell). The
+  argmax glint is judged at 64 px tiles: glints alias at 16 px.
 
 - **Record lists in the demo (OP9.2).** `demo.splats` registers only with `BR_DEMO_SPLATS=1`. Without it a list read
   links unbound and takes its default: the card in `record-list-coverage` vanishes, and the floor in `record-list` shows

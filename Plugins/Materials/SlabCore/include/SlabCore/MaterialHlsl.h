@@ -50,8 +50,10 @@ namespace slab::mg {
 	// MaterialsClosure.extensions and extensionParameters, <ns>_EXTENSIONS and kClosureExtensionComponents; record inputs past
 	// four floats in record1). 14: OP8.3 (no stream presence bits: the host answers a stream per mesh; function providers call
 	// their own HLSL, resource views the generated accessor, materialProviderView.hlsli). 15: OP8.4 (a provider read that takes its
-	// default notes it, MATERIALS_PROGRAM_NOTE_DEFAULT, for the provider defaults debug view; a marker declaration always).
-	inline constexpr uint32_t kHlslGeneratorVersion = 15;
+	// default notes it, MATERIALS_PROGRAM_NOTE_DEFAULT, for the provider defaults debug view; a marker declaration always). 16:
+	// OP9.3 (folds: a fold is a [loop] over its list, materialFold.hlsli; a record list is opened once per function and
+	// coordinate and before a fold's loop, W104).
+	inline constexpr uint32_t kHlslGeneratorVersion = 16;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {

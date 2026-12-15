@@ -1,0 +1,231 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fold.cs' cost case (FOLD_PROFILE=1; Layered Study LS6): one material as a sum fold over demo.splats and the same material
+    unrolled by hand. The albedo is the base grey plus a third of each record's textured tint (its texture sampled at the world
+    x, z times its scale); a tile holds at most three records, so the unrolled form reads records 0 to 2, each gated on the
+    count. M_fold_sum over M_fold_sum_unrolled is what the loop costs.
+  -->
+  <nodedef name="ND_fold_cost_record" node="fold_cost_record" nodegroup="texture2d">
+    <input name="index" type="integer" value="0" />
+    <input name="planar" type="vector2" value="0.0, 0.0" />
+    <input name="default" type="color3" value="0.3, 0.3, 0.3" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodegraph name="NG_fold_cost_record" nodedef="ND_fold_cost_record">
+    <br_list_get name="tex" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" interfacename="index" />
+    </br_list_get>
+    <br_list_get name="tint" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" interfacename="index" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="scale" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" interfacename="index" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="uv" type="vector2">
+      <input name="in1" type="vector2" interfacename="planar" />
+      <input name="in2" type="float" nodename="scale" />
+    </multiply>
+    <image name="map" type="color3">
+      <input name="file" type="filename" nodename="tex" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="albedo" type="color3">
+      <input name="in1" type="color3" nodename="map" />
+      <input name="in2" type="color3" nodename="tint" />
+    </multiply>
+    <multiply name="share" type="color3">
+      <input name="in1" type="color3" nodename="albedo" />
+      <input name="in2" type="float" value="0.34" />
+    </multiply>
+    <output name="out" type="color3" nodename="share" />
+  </nodegraph>
+
+  <nodegraph name="NG_fold_cost_planar">
+    <position name="p_world" type="vector3">
+      <input name="space" type="string" value="world" />
+    </position>
+    <extract name="px" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="pz" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <combine2 name="planar" type="vector2">
+      <input name="in1" type="float" nodename="px" />
+      <input name="in2" type="float" nodename="pz" />
+    </combine2>
+    <fold_cost_record name="sum" type="color3" brfold="sum" brlist="demo.splats" brmax="3">
+      <input name="planar" type="vector2" nodename="planar" />
+    </fold_cost_record>
+    <output name="fold_out" type="color3" nodename="sum" />
+    <br_list_count name="count" type="integer">
+      <input name="name" type="string" value="demo.splats" />
+    </br_list_count>
+    <convert name="count_f" type="float">
+      <input name="in" type="integer" nodename="count" />
+    </convert>
+    <constant name="base" type="color3">
+      <input name="value" type="color3" value="0.3, 0.3, 0.3" />
+    </constant>
+    <br_list_get name="r0_tex" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" value="0" />
+    </br_list_get>
+    <br_list_get name="r0_tint" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" value="0" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="r0_scale" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" value="0" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="r0_uv" type="vector2">
+      <input name="in1" type="vector2" nodename="planar" />
+      <input name="in2" type="float" nodename="r0_scale" />
+    </multiply>
+    <image name="r0_map" type="color3">
+      <input name="file" type="filename" nodename="r0_tex" />
+      <input name="texcoord" type="vector2" nodename="r0_uv" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="r0_albedo" type="color3">
+      <input name="in1" type="color3" nodename="r0_map" />
+      <input name="in2" type="color3" nodename="r0_tint" />
+    </multiply>
+    <multiply name="r0_share" type="color3">
+      <input name="in1" type="color3" nodename="r0_albedo" />
+      <input name="in2" type="float" value="0.34" />
+    </multiply>
+    <add name="r0_sum" type="color3">
+      <input name="in1" type="color3" nodename="base" />
+      <input name="in2" type="color3" nodename="r0_share" />
+    </add>
+    <ifgreater name="r0_acc" type="color3">
+      <input name="value1" type="float" nodename="count_f" />
+      <input name="value2" type="float" value="0.5" />
+      <input name="in1" type="color3" nodename="r0_sum" />
+      <input name="in2" type="color3" nodename="base" />
+    </ifgreater>
+    <br_list_get name="r1_tex" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" value="1" />
+    </br_list_get>
+    <br_list_get name="r1_tint" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" value="1" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="r1_scale" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" value="1" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="r1_uv" type="vector2">
+      <input name="in1" type="vector2" nodename="planar" />
+      <input name="in2" type="float" nodename="r1_scale" />
+    </multiply>
+    <image name="r1_map" type="color3">
+      <input name="file" type="filename" nodename="r1_tex" />
+      <input name="texcoord" type="vector2" nodename="r1_uv" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="r1_albedo" type="color3">
+      <input name="in1" type="color3" nodename="r1_map" />
+      <input name="in2" type="color3" nodename="r1_tint" />
+    </multiply>
+    <multiply name="r1_share" type="color3">
+      <input name="in1" type="color3" nodename="r1_albedo" />
+      <input name="in2" type="float" value="0.34" />
+    </multiply>
+    <add name="r1_sum" type="color3">
+      <input name="in1" type="color3" nodename="r0_acc" />
+      <input name="in2" type="color3" nodename="r1_share" />
+    </add>
+    <ifgreater name="r1_acc" type="color3">
+      <input name="value1" type="float" nodename="count_f" />
+      <input name="value2" type="float" value="1.5" />
+      <input name="in1" type="color3" nodename="r1_sum" />
+      <input name="in2" type="color3" nodename="r0_acc" />
+    </ifgreater>
+    <br_list_get name="r2_tex" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" value="2" />
+    </br_list_get>
+    <br_list_get name="r2_tint" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" value="2" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="r2_scale" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" value="2" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="r2_uv" type="vector2">
+      <input name="in1" type="vector2" nodename="planar" />
+      <input name="in2" type="float" nodename="r2_scale" />
+    </multiply>
+    <image name="r2_map" type="color3">
+      <input name="file" type="filename" nodename="r2_tex" />
+      <input name="texcoord" type="vector2" nodename="r2_uv" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="r2_albedo" type="color3">
+      <input name="in1" type="color3" nodename="r2_map" />
+      <input name="in2" type="color3" nodename="r2_tint" />
+    </multiply>
+    <multiply name="r2_share" type="color3">
+      <input name="in1" type="color3" nodename="r2_albedo" />
+      <input name="in2" type="float" value="0.34" />
+    </multiply>
+    <add name="r2_sum" type="color3">
+      <input name="in1" type="color3" nodename="r1_acc" />
+      <input name="in2" type="color3" nodename="r2_share" />
+    </add>
+    <ifgreater name="r2_acc" type="color3">
+      <input name="value1" type="float" nodename="count_f" />
+      <input name="value2" type="float" value="2.5" />
+      <input name="in1" type="color3" nodename="r2_sum" />
+      <input name="in2" type="color3" nodename="r1_acc" />
+    </ifgreater>
+    <output name="unrolled_out" type="color3" nodename="r2_acc" />
+  </nodegraph>
+
+  <br_slab name="folded" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_fold_cost_planar" output="fold_out" />
+    <input name="roughness" type="float" value="0.7" />
+  </br_slab>
+  <br_material name="M_fold_sum" type="material">
+    <input name="surface" type="brsurface" nodename="folded" />
+  </br_material>
+  <br_slab name="unrolled" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_fold_cost_planar" output="unrolled_out" />
+    <input name="roughness" type="float" value="0.7" />
+  </br_slab>
+  <br_material name="M_fold_sum_unrolled" type="material">
+    <input name="surface" type="brsurface" nodename="unrolled" />
+  </br_material>
+</materialx>

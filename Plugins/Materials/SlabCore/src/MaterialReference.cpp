@@ -718,7 +718,7 @@ namespace slab::mg {
 
 		// --- Surfaces ---
 
-		enum class SurfKind : uint8_t { Closure, Mix, ParamMix, Weight, Layer };
+		enum class SurfKind : uint8_t { Closure, Mix, ParamMix, Weight, Layer, FoldMix };
 
 		struct SurfNode {
 			SurfKind kind = SurfKind::Closure;
@@ -730,6 +730,9 @@ namespace slab::mg {
 			uint64_t wId = 0;           // identity of w (0: unique)
 			double darkening = 1.0;
 			std::string label;          // a closure's lowered label: its outermost extension node's name, else empty (closure.node)
+			// FoldMix (a parameter fold, OP9.3): the closures merged and their coefficients; w: the coverage of the merge
+			// (min(1, W) without a default, else 1); closure.node: the fold's name.
+			std::vector<std::pair<uint32_t, double>> parts;
 		};
 
 		uint32_t HandleOf(const Value& v) { return v.type == BaseType::Surface ? static_cast<uint32_t>(v.i) : 0u; }
@@ -863,6 +866,15 @@ namespace slab::mg {
 				r.ids.push_back(frame.argIds[n.def]);
 				return r;
 			}
+			if (n.cls == NodeClass::Value && n.def < NodeDefs().size()) {
+				const Op op = GetNodeDef(n.def).op;
+				if (IsBrFoldCombineOp(op)) {
+					return CanonicalFold(frame, id); // its per-element inputs are read inside its loop
+				}
+				if (op == Op::BrFoldIndex) {
+					return Fresh({ Value::Integer(0) }); // read outside its fold's loop (CanonicalFold sets it inside)
+				}
+			}
 			Gather(frame, id, in, inIds);
 			switch (n.cls) {
 			case NodeClass::Value: return ValueNode(frame, id, in, inIds);
@@ -971,6 +983,7 @@ namespace slab::mg {
 				}
 				return Fresh(std::move(out));
 			}
+			case NodeClass::Fold: return SourceFold(frame, id, in, inIds);
 			case NodeClass::Parameter: break;
 			}
 			return Fresh({});
@@ -1359,6 +1372,11 @@ namespace slab::mg {
 			case SurfKind::Weight:
 				s.a = Apply(frame, id, s.a, e);
 				return Push(std::move(s));
+			case SurfKind::FoldMix:
+				for (auto& part : s.parts) {
+					part.first = Apply(frame, id, part.first, e);
+				}
+				return Push(std::move(s));
 			}
 			return h;
 		}
@@ -1369,6 +1387,9 @@ namespace slab::mg {
 			if (h != 0 && arena[h].kind == SurfKind::ParamMix) {
 				const SurfNode s = arena[h];
 				return Blend(frame, s.a, s.b, s.w, crossing);
+			}
+			if (h != 0 && arena[h].kind == SurfKind::FoldMix) {
+				return MergeFold(frame, h, crossing);
 			}
 			return h;
 		}
@@ -1489,9 +1510,294 @@ namespace slab::mg {
 				s.b = Blend(frame, A.b, B.b, m, crossing);
 				return Push(std::move(s));
 			}
-			case SurfKind::ParamMix: break; // resolved above
+			case SurfKind::ParamMix:
+			case SurfKind::FoldMix: break; // resolved above
 			}
 			return mismatch("operator");
+		}
+
+		// --- Folds (OP9.3; MaterialGraph.h "Folds") ---
+		//
+		// The source graph's Fold nodes run as an interpreter loop over the body function; the canonical graph's br_fold_* nodes
+		// re-evaluate the nodes between br_fold_index and the combining node once per element. Both combine here.
+
+		struct FoldElement {
+			Value value;
+			double aux = 0.0; // the weight (mixes) or the key (argmax)
+		};
+
+		static double FoldWeight(double w) { return FiniteInFloat(w) ? std::max(w, 0.0) : 0.0; }
+
+		// The combined outputs, by name: out, and weight (mixes) or key (argmax). prototype: an element evaluated at index 0 for
+		// the structure of a parameter fold with no element and an empty default (its weight is 0).
+		std::pair<Value, Value> CombineFold(Frame& frame, NodeId id, FoldCombine combine, const std::vector<FoldElement>& elements, const Value& def,
+			const std::function<FoldElement()>& prototype) {
+			switch (combine) {
+			case FoldCombine::Sum: {
+				Value r = def;
+				for (const FoldElement& e : elements) {
+					for (uint32_t c = 0; c < r.Components(); ++c) {
+						r.f[c] += e.value.f[c];
+					}
+				}
+				return { r, Value::Float(0.0) };
+			}
+			case FoldCombine::Argmax: {
+				int best = -1;
+				for (size_t k = 0; k < elements.size(); ++k) {
+					if (best < 0 || elements[k].aux > elements[best].aux) {
+						best = static_cast<int>(k);
+					}
+				}
+				return best < 0 ? std::pair<Value, Value>{ def, Value::Float(0.0) } : std::pair<Value, Value>{ elements[best].value, Value::Float(elements[best].aux) };
+			}
+			case FoldCombine::Parameter:
+			case FoldCombine::Exact: break;
+			}
+			double total = 0.0;
+			for (const FoldElement& e : elements) {
+				total += FoldWeight(e.aux);
+			}
+			const double scale = 1.0 / std::max(1.0, total);
+			const double fill = std::max(0.0, 1.0 - total) * scale;
+			const uint32_t defHandle = HandleOf(def);
+			if (combine == FoldCombine::Exact) {
+				// The unrolled chain (MaterialFold.h ExpandFolds): acc = Mix(acc, element_i, c_i / C_i) from the empty surface, C_i the
+				// coefficients so far, then Mix(acc, default, fill) (the coefficients and fill sum to 1).
+				uint32_t acc = 0;
+				double so = 0.0;
+				const auto mix = [&](uint32_t fg, double m) {
+					SurfNode s;
+					s.kind = SurfKind::Mix;
+					s.a = acc;
+					s.b = fg;
+					s.w = std::clamp(m, 0.0, 1.0);
+					s.wId = nextId++;
+					acc = Push(std::move(s));
+				};
+				for (const FoldElement& e : elements) {
+					const double c = FoldWeight(e.aux) * scale;
+					so += c;
+					mix(HandleOf(e.value), so > 0.0 ? c / so : 0.0);
+				}
+				mix(defHandle, fill);
+				return { SurfaceValue(acc), Value::Float(total) };
+			}
+			// Parameter: one closure, the chain of pairwise merges of the elements' (in order) and the default's (last, at fill), made
+			// where the surface is lowered (MergeFold).
+			SurfNode f;
+			f.kind = SurfKind::FoldMix;
+			f.closure.node = graph.Body(frame.function).nodes[id].name;
+			for (const FoldElement& e : elements) {
+				f.parts.push_back({ HandleOf(e.value), FoldWeight(e.aux) * scale });
+			}
+			if (defHandle != 0) {
+				f.parts.push_back({ defHandle, fill });
+			}
+			if (f.parts.empty() && prototype) {
+				f.parts.push_back({ HandleOf(prototype().value), 0.0 });
+			}
+			if (f.parts.empty()) {
+				return { Value::EmptySurface(), Value::Float(total) };
+			}
+			f.w = defHandle == 0 ? std::min(1.0, total) : 1.0; // no default: the merge covers min(1, W)
+			f.wId = nextId++;
+			return { SurfaceValue(Push(std::move(f))), Value::Float(total) };
+		}
+
+		// A parameter fold's merge (CombineFold): the chain of pairwise parameter-mode merges (Blend), part k at m = c_k / C_k with
+		// C_k the coefficients so far (the elements in order, the default last at fill), as the generated loop merges
+		// (materialFold.hlsli MaterialsFoldMerge). Merged at crossing -1, as the loop does: a fold in a Layer's top merges its media
+		// at the closures' own distance (LS4).
+		uint32_t MergeFold(Frame& frame, uint32_t h, double crossing) {
+			(void)crossing;
+			const SurfNode fold = arena[h];
+			uint32_t acc = 0;
+			double so = 0.0;
+			for (size_t k = 0; k < fold.parts.size(); ++k) {
+				const auto [handle, c] = fold.parts[k];
+				if (k == 0) {
+					acc = Resolve(frame, handle, -1.0);
+					so = c;
+					continue;
+				}
+				so += c;
+				acc = Blend(frame, acc, handle, so > 0.0 ? std::clamp(c / so, 0.0, 1.0) : 0.0, -1.0);
+			}
+			if (acc != 0 && arena[acc].kind == SurfKind::Closure) {
+				// The merge is the fold's closure, named by the fold node (as the generated code labels it), whatever merged into it.
+				SurfNode named = arena[acc];
+				named.closure.node = fold.closure.node;
+				named.label.clear();
+				acc = Push(std::move(named));
+			}
+			if (acc != 0 && fold.w < 1.0) {
+				SurfNode w;
+				w.kind = SurfKind::Weight;
+				w.a = acc;
+				w.w = fold.w;
+				w.wId = fold.wId;
+				acc = Push(std::move(w));
+			}
+			return acc;
+		}
+
+		// A source graph's Fold node: the body called per element (an Exact fold's for every i < max, the weights of those past the
+		// count 0, as the unrolled expansion has them).
+		Result SourceFold(Frame& frame, NodeId id, const std::vector<Value>& in, const std::vector<uint64_t>& inIds) {
+			const Node& n = graph.Body(frame.function).nodes[id];
+			const GraphFunction& f = graph.functions[n.def];
+			const std::optional<FoldCombine> combine = ParseFoldCombine(in[kFoldInputCombine].s);
+			if (!combine) {
+				Report(Severity::Error, DiagnosticCode::NotImplemented, frame, id, "a fold with an unknown combine: its default");
+				return Fresh({ in[kFoldInputDefault] });
+			}
+			const int32_t max = std::clamp(in[kFoldInputMax].i, 0, kFoldMaxLimit);
+			const int32_t count = std::clamp(in[kFoldInputCount].i, 0, max);
+			uint32_t indexParameter = kInvalid;
+			for (uint32_t p = 0; p < f.parameters.size(); ++p) {
+				if (f.parameters[p].name == "index") {
+					indexParameter = p;
+				}
+			}
+			const auto outputOf = [&](std::string_view name) -> uint32_t {
+				for (uint32_t o = 0; o < f.outputs.size(); ++o) {
+					if (f.outputs[o].name == name) {
+						return o;
+					}
+				}
+				return kInvalid;
+			};
+			const uint32_t outIndex = outputOf("out");
+			const uint32_t auxIndex = *combine == FoldCombine::Argmax ? outputOf("key") : outputOf("weight");
+			const auto element = [&](int32_t i) {
+				Frame inner;
+				inner.function = n.def;
+				inner.slice = frame.slice;
+				inner.args.assign(in.begin() + kFoldInputArguments, in.end());
+				inner.argIds.assign(inIds.begin() + kFoldInputArguments, inIds.end());
+				if (indexParameter < inner.args.size()) {
+					inner.args[indexParameter] = Value::Integer(i);
+					inner.argIds[indexParameter] = nextId++;
+				}
+				inner.memo.resize(f.body.nodes.size());
+				FoldElement e;
+				if (outIndex != kInvalid) {
+					const Result& r = Eval(inner, f.outputs[outIndex].port.node);
+					e.value = r.values[f.outputs[outIndex].port.output];
+				}
+				if (auxIndex != kInvalid) {
+					const Result& r = Eval(inner, f.outputs[auxIndex].port.node);
+					e.aux = r.values[f.outputs[auxIndex].port.output].f[0];
+				}
+				return e;
+			};
+			std::vector<FoldElement> elements;
+			const int32_t evaluated = *combine == FoldCombine::Exact ? max : count;
+			for (int32_t i = 0; i < evaluated; ++i) {
+				elements.push_back(element(i));
+				if (i >= count) {
+					elements.back().aux = 0.0;
+				}
+			}
+			const auto [out, aux] = CombineFold(frame, id, *combine, elements, in[kFoldInputDefault], [&] { return element(0); });
+			Result r;
+			for (const FunctionOutput& o : f.outputs) {
+				r.values.push_back(o.name == "out" ? out : aux);
+				r.ids.push_back(nextId++);
+			}
+			return r;
+		}
+
+		// The nodes of `body` between fold index node `index` and combining node `fold` that read the index: what one element
+		// re-evaluates. A combining node of the same index (an earlier fold over the same list) is closed: it does not.
+		std::vector<NodeId> FoldRegion(const GraphBody& body, NodeId index, NodeId fold) const {
+			std::vector<bool> reads(fold, false);
+			std::vector<NodeId> region;
+			if (index >= fold) {
+				return region;
+			}
+			reads[index] = true;
+			for (NodeId x = index + 1; x < fold; ++x) {
+				const Node& node = body.nodes[x];
+				const std::span<const Input> ins = graph.InputsOf(body, x);
+				bool r = false;
+				for (const Input& in : ins) {
+					r = r || (in.source == InputSource::Connection && in.port.node < x && reads[in.port.node]);
+				}
+				if (r && node.cls == NodeClass::Value && IsBrFoldCombineOp(GetNodeDef(node.def).op) && !ins.empty() &&
+					ins[0].source == InputSource::Connection && ins[0].port.node == index) {
+					r = false;
+				}
+				reads[x] = r;
+				if (r) {
+					region.push_back(x);
+				}
+			}
+			return region;
+		}
+
+		// A canonical br_fold_sum, br_fold_argmax or br_fold_mix: the loop its br_fold_index (input 0) counts.
+		Result CanonicalFold(Frame& frame, NodeId id) {
+			const GraphBody& body = graph.Body(frame.function);
+			const NodeDef& def = GetNodeDef(body.nodes[id].def);
+			const std::span<const Input> ins = graph.InputsOf(body, id);
+			const auto value = [&](uint32_t k) -> Value {
+				if (k == kInvalid || k >= ins.size()) {
+					return Value{};
+				}
+				if (ins[k].source == InputSource::Literal) {
+					return graph.literals[ins[k].literal];
+				}
+				return Eval(frame, ins[k].port.node).values[ins[k].port.output];
+			};
+			const FoldCombine combine = def.op == Op::BrFoldSum ? FoldCombine::Sum : def.op == Op::BrFoldArgmax ? FoldCombine::Argmax : FoldCombine::Parameter;
+			const uint32_t kValue = def.InputIndex("value");
+			const uint32_t kAux = combine == FoldCombine::Argmax ? def.InputIndex("key") : def.InputIndex("weight");
+			const Value fallback = value(def.InputIndex("default"));
+			const Input& indexInput = ins[def.InputIndex("index")];
+			std::vector<FoldElement> elements;
+			std::function<FoldElement()> prototype;
+			if (indexInput.source == InputSource::Connection && indexInput.port.node < id &&
+				GetNodeDef(body.nodes[indexInput.port.node].def).op == Op::BrFoldIndex) {
+				const NodeId index = indexInput.port.node;
+				const std::span<const Input> indexIns = graph.InputsOf(body, index);
+				const NodeDef& indexDef = GetNodeDef(body.nodes[index].def);
+				const Input& countIn = indexIns[indexDef.InputIndex("count")];
+				const Input& maxIn = indexIns[indexDef.InputIndex("max")];
+				const int32_t max = maxIn.source == InputSource::Literal ? std::clamp(graph.literals[maxIn.literal].i, 0, kFoldMaxLimit) : 0;
+				const int32_t count = std::clamp(countIn.source == InputSource::Literal ? graph.literals[countIn.literal].i
+																						: Eval(frame, countIn.port.node).values[countIn.port.output].i, 0, max);
+				const std::vector<NodeId> region = FoldRegion(body, index, id);
+				const auto element = [&](int32_t i) {
+					for (NodeId r : region) {
+						frame.memo[r].reset();
+					}
+					frame.memo[index] = Result{ { Value::Integer(i) }, { nextId++ } };
+					FoldElement e;
+					e.value = value(kValue);
+					e.aux = kAux != kInvalid ? value(kAux).f[0] : 0.0;
+					return e;
+				};
+				for (int32_t i = 0; i < count; ++i) {
+					elements.push_back(element(i));
+				}
+				std::optional<FoldElement> proto;
+				if (combine == FoldCombine::Parameter && elements.empty() && HandleOf(fallback) == 0) {
+					proto = element(0);
+				}
+				for (NodeId r : region) {
+					frame.memo[r].reset();
+				}
+				frame.memo[index].reset();
+				if (proto) {
+					prototype = [proto] { return *proto; };
+				}
+			} else {
+				Report(Severity::Error, DiagnosticCode::InvalidReference, frame, id, "a fold's index is not a br_fold_index: no elements");
+			}
+			const auto [out, aux] = CombineFold(frame, id, combine, elements, fallback, prototype);
+			return Fresh(combine == FoldCombine::Sum ? std::vector<Value>{ out } : std::vector<Value>{ out, aux });
 		}
 
 		// --- Lowering to a constant SlabGraph ---
@@ -1551,7 +1857,7 @@ namespace slab::mg {
 			if (h == 0) {
 				return kInvalidId;
 			}
-			if (arena[h].kind == SurfKind::ParamMix) {
+			if (arena[h].kind == SurfKind::ParamMix || arena[h].kind == SurfKind::FoldMix) {
 				return Lower(frame, L, Resolve(frame, h, crossing), crossing);
 			}
 			const SurfNode s = arena[h];
@@ -1581,7 +1887,8 @@ namespace slab::mg {
 				}
 				return L.b.Layer(top, base == kInvalidId ? StandIn(L) : base, WeightConstant(L, s.w, s.wId));
 			}
-			case SurfKind::ParamMix: break;
+			case SurfKind::ParamMix:
+			case SurfKind::FoldMix: break;
 			}
 			return kInvalidId;
 		}
@@ -1590,7 +1897,10 @@ namespace slab::mg {
 			ReferenceMaterial out;
 			out.diagnostics = link.diagnostics;
 			out.proxy = link.proxy;
-			const std::vector<Diagnostic> validation = ValidateGraph(graph);
+			std::vector<Diagnostic> validation = ValidateGraph(graph);
+			if (inputs.chainedParameterMixes) {
+				std::erase_if(validation, [](const Diagnostic& d) { return d.code == DiagnosticCode::ParameterStructure; });
+			}
 			out.diagnostics.insert(out.diagnostics.end(), validation.begin(), validation.end());
 			if (HasErrors(validation)) {
 				out.proxy = true;
@@ -1682,6 +1992,17 @@ namespace slab::mg {
 		if (!port.Valid() || port.node >= frame.memo.size()) {
 			return {};
 		}
+		return m_impl->Eval(frame, port.node).values[port.output];
+	}
+
+	Value MaterialReference::EvaluateInFold(Port port, Slice slice, NodeId foldIndex, int32_t element) {
+		Impl::Frame frame;
+		frame.slice = slice;
+		frame.memo.resize(m_impl->graph.body.nodes.size());
+		if (!port.Valid() || port.node >= frame.memo.size() || foldIndex >= frame.memo.size()) {
+			return {};
+		}
+		frame.memo[foldIndex] = Impl::Result{ { Value::Integer(element) }, { m_impl->nextId++ } };
 		return m_impl->Eval(frame, port.node).values[port.output];
 	}
 

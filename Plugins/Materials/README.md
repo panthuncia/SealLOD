@@ -131,6 +131,12 @@ grid. Graphs read a list with `br_list_count` and `br_list_get_<type>` (brlib RE
 `MaterialsListOpen`/`MaterialsListRow` in `materialProviderView.hlsli`, and the CPU twin reads `SampleInputs::lists`. The
 demo's `demo.splats` (`BasicRenderer/src/Integrations/DemoSplats`, `BR_DEMO_SPLATS=1`) is the example.
 
+A **fold** (OP9.3) runs a function body over a list's elements and combines the results: `sum`, `argmax` (first strictly
+largest key), `Mix(Parameter)` (one closure, merged in program by `MaterialsFoldMerge` in `materialFold.hlsli`, which needs
+the fit tables `SLAB_TABLE_*` bound where the surface slice runs) and `Mix(Exact)` (unrolled at compile time, `max` at
+most 4). The language reference §3.8 has the form and the semantics; the demo's `fold`, `fold-pt` scenarios
+(`Scripting/Scenarios/Materials/Fold.cs`) are the example.
+
 Where a provider's read has no value at a sample (a function or view returning false, a mesh without the stream) the program
 takes the declaration's default and notes it, as it does always for a `marker` declaration with no provider
 (`MATERIALS_PROGRAM_NOTE_DEFAULT`, `GeneratedProgram::notesDefaults`; OP8.4). A program bin compiled with

@@ -85,6 +85,7 @@ namespace slab::mg {
 					}
 					return true;
 				case NodeClass::Call:
+				case NodeClass::Fold:
 					if (n.def >= m_graph.functions.size() || (function != kInvalid && n.def >= function)) {
 						Error(DiagnosticCode::InvalidReference, function, id, kInvalid,
 							"call of function " + std::to_string(n.def) + ": a function calls only functions defined before it");
@@ -135,6 +136,23 @@ namespace slab::mg {
 						out.push_back({ p.type.base, p.uniform, nullptr });
 					}
 					break;
+				case NodeClass::Fold: {
+					const GraphFunction& f = m_graph.functions[n.def];
+					BaseType outType = BaseType::Invalid;
+					for (const FunctionOutput& o : f.outputs) {
+						if (o.name == "out") {
+							outType = o.type.base;
+						}
+					}
+					out.push_back({ BaseType::Integer, false, nullptr });
+					out.push_back({ BaseType::String, true, nullptr });
+					out.push_back({ BaseType::Integer, true, nullptr });
+					out.push_back({ outType, false, nullptr });
+					for (const FunctionParameter& p : f.parameters) {
+						out.push_back({ p.type.base, p.uniform, nullptr });
+					}
+					break;
+				}
 				case NodeClass::Custom:
 					for (const FunctionParameter& p : m_graph.customDefs[n.def].inputs) {
 						out.push_back({ p.type.base, p.uniform, nullptr });
@@ -344,7 +362,112 @@ namespace slab::mg {
 					}
 					break;
 				}
+				case NodeClass::Fold: FoldRules(function, id); break;
 				default: break;
+				}
+			}
+
+			// A fold (OP9.3; MaterialGraph.h "Folds"): the combine and its bound, the body's interface, no fold in the body.
+			void FoldRules(uint32_t function, NodeId id) {
+				const GraphBody& body = m_graph.Body(function);
+				const std::span<const slab::mg::Input> inputs = m_graph.InputsOf(body, id);
+				const GraphFunction& f = m_graph.functions[body.nodes[id].def];
+				const auto literal = [&](uint32_t k) -> const Value* {
+					return inputs[k].source == InputSource::Literal ? &m_graph.literals[inputs[k].literal] : nullptr;
+				};
+				const Value* combineText = literal(kFoldInputCombine);
+				const std::optional<FoldCombine> combine = combineText ? ParseFoldCombine(combineText->s) : std::nullopt;
+				if (!combine) {
+					Error(DiagnosticCode::TypeMismatch, function, id, kFoldInputCombine, "a fold's combine is sum, argmax, parameter or exact");
+					return;
+				}
+				const Value* max = literal(kFoldInputMax);
+				const int32_t bound = *combine == FoldCombine::Exact ? kFoldExactMaxLimit : kFoldMaxLimit;
+				if (!max || max->i < 1 || max->i > bound) {
+					Error(DiagnosticCode::TypeMismatch, function, id, kFoldInputMax,
+						std::string("a fold's max is an integer in [1, ") + std::to_string(bound) + "] for combine " + FoldCombineName(*combine));
+				}
+				uint32_t indexParameter = kInvalid;
+				for (uint32_t p = 0; p < f.parameters.size(); ++p) {
+					if (f.parameters[p].name == "index") {
+						indexParameter = p;
+					}
+				}
+				if (indexParameter == kInvalid || f.parameters[indexParameter].type.base != BaseType::Integer || f.parameters[indexParameter].uniform) {
+					Error(DiagnosticCode::TypeMismatch, function, id, kInvalid, f.name + ": a fold's body has a varying integer parameter index");
+				} else if (inputs[kFoldInputArguments + indexParameter].source != InputSource::Literal) {
+					Error(DiagnosticCode::TypeMismatch, function, id, kFoldInputArguments + indexParameter, "a fold supplies its body's index: it is not an argument");
+				}
+				std::vector<std::pair<std::string, BaseType>> expected;
+				const auto valueType = [](BaseType t) { return IsFloatValued(t) && !IsMatrix(t); };
+				BaseType outType = BaseType::Invalid;
+				for (const FunctionOutput& o : f.outputs) {
+					if (o.name == "out") {
+						outType = o.type.base;
+					}
+				}
+				switch (*combine) {
+				case FoldCombine::Sum: expected = { { "out", outType } }; break;
+				case FoldCombine::Argmax: expected = { { "out", outType }, { "key", BaseType::Float } }; break;
+				case FoldCombine::Parameter:
+				case FoldCombine::Exact: expected = { { "out", BaseType::Surface }, { "weight", BaseType::Float } }; break;
+				}
+				bool interface = f.outputs.size() == expected.size();
+				for (const auto& [name, type] : expected) {
+					interface = interface && std::any_of(f.outputs.begin(), f.outputs.end(), [&](const FunctionOutput& o) { return o.name == name && o.type.base == type; });
+				}
+				if ((*combine == FoldCombine::Sum || *combine == FoldCombine::Argmax) && !valueType(outType)) {
+					interface = false;
+				}
+				if (!interface) {
+					std::string want;
+					for (const auto& [name, type] : expected) {
+						want += (want.empty() ? "" : ", ") + name + (name == "out" && type != BaseType::Surface ? std::string(" (float, colour or vector)") : std::string(" ") + TypeName(type));
+					}
+					Error(DiagnosticCode::TypeMismatch, function, id, kInvalid, f.name + ": a " + FoldCombineName(*combine) + " fold's body has the outputs " + want);
+					return;
+				}
+				// No fold inside the body (nested folds are not built; Materials_Layered_Study.md §7).
+				std::vector<uint32_t> stack{ body.nodes[id].def };
+				std::vector<bool> seen(m_graph.functions.size(), false);
+				while (!stack.empty()) {
+					const uint32_t g = stack.back();
+					stack.pop_back();
+					if (g >= seen.size() || seen[g]) {
+						continue;
+					}
+					seen[g] = true;
+					for (const Node& inner : m_graph.functions[g].body.nodes) {
+						if (inner.cls == NodeClass::Fold) {
+							Error(DiagnosticCode::NotImplemented, function, id, kInvalid, f.name + ": a fold inside a fold's body (nested folds are not built)");
+							return;
+						}
+						if (inner.cls == NodeClass::Call) {
+							stack.push_back(inner.def);
+						}
+					}
+				}
+				if (*combine == FoldCombine::Parameter) {
+					// One closure per element, as a parameter-mode mix needs one structure.
+					Port out;
+					for (const FunctionOutput& o : f.outputs) {
+						if (o.name == "out") {
+							out = o.port;
+						}
+					}
+					const std::optional<std::string> s = SurfaceStructure(m_graph, body.nodes[id].def, out);
+					const bool one = s && *s != "E" && s->find("mix:") == std::string::npos && s->find("weight(") == std::string::npos &&
+						s->find("layer(") == std::string::npos && s->find("param#") == std::string::npos;
+					if (!one) {
+						Error(DiagnosticCode::ParameterStructure, function, id, kInvalid,
+							f.name + ": a parameter fold's body returns one closure (a closure node, with extension nodes over it)" + (s ? ", not " + *s : std::string()));
+					} else if (inputs[kFoldInputDefault].source == InputSource::Connection) {
+						const std::optional<std::string> d = SurfaceStructure(m_graph, function, inputs[kFoldInputDefault].port);
+						if (!d || *d != *s) {
+							Error(DiagnosticCode::ParameterStructure, function, id, kFoldInputDefault,
+								"a parameter fold's default is empty or the body's structure " + *s + (d ? ", not " + *d : std::string()));
+						}
+					}
 				}
 			}
 
@@ -497,13 +620,14 @@ namespace slab::mg {
 				}
 				const GraphBody& parentBody = graph.Body(ctx.parent->function);
 				const std::span<const Input> callInputs = graph.InputsOf(parentBody, ctx.call);
-				if (n.def >= callInputs.size()) {
+				const uint32_t k = n.def + (parentBody.nodes[ctx.call].cls == NodeClass::Fold ? kFoldInputArguments : 0u);
+				if (k >= callInputs.size()) {
 					return std::nullopt;
 				}
-				if (callInputs[n.def].source == InputSource::Literal) {
+				if (callInputs[k].source == InputSource::Literal) {
 					return std::string("E");
 				}
-				return Structure(graph, *ctx.parent, callInputs[n.def].port, depth + 1);
+				return Structure(graph, *ctx.parent, callInputs[k].port, depth + 1);
 			}
 			case NodeClass::Call: {
 				if (n.def >= graph.functions.size() || port.output >= graph.functions[n.def].outputs.size()) {
@@ -511,6 +635,20 @@ namespace slab::mg {
 				}
 				const CallContext inner{ n.def, port.node, &ctx };
 				return Structure(graph, inner, graph.functions[n.def].outputs[port.output].port, depth + 1);
+			}
+			case NodeClass::Fold: {
+				// A parameter fold is one closure of its body's structure; an exact fold keeps every element's.
+				if (n.def >= graph.functions.size() || port.output >= graph.functions[n.def].outputs.size() || inputs.size() <= kFoldInputCombine) {
+					return std::nullopt;
+				}
+				const std::string combine = inputs[kFoldInputCombine].source == InputSource::Literal ? graph.literals[inputs[kFoldInputCombine].literal].s : "?";
+				const CallContext inner{ n.def, port.node, &ctx };
+				const std::optional<std::string> element = Structure(graph, inner, graph.functions[n.def].outputs[port.output].port, depth + 1);
+				if (combine == "parameter" || !element) {
+					return element;
+				}
+				const int32_t max = inputs[kFoldInputMax].source == InputSource::Literal ? graph.literals[inputs[kFoldInputMax].literal].i : 0;
+				return "fold:" + combine + "#" + std::to_string(max) + "(" + *element + ")";
 			}
 			default: return std::nullopt;
 			}

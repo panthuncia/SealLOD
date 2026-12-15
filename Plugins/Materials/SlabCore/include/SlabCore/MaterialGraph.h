@@ -19,6 +19,8 @@
 //     brsurface).
 //   - Graph functions are bodies with typed parameters and outputs, called by Call nodes and inlined by the compiler. Custom
 //     nodes are function providers (plan §3.3, §3.4): a definition with an HLSL implementation and its registration.
+//   - A Fold node (OP9.3) calls a function once per element of a record list, its `index` parameter the element's index, and
+//     combines what each call gives (FoldCombine; MaterialFold.h, Materials_Language_Reference.md §3.8).
 //   - The material's named outputs (plan §3.6) are ports of the root body.
 //
 // No values fold here: a builder appends what it is told. Canonicalisation is the compiler's (plan §4.1 stage 2, OP2).
@@ -66,6 +68,8 @@ namespace slab::mg {
 		Custom,    // a custom node (def: index into MaterialGraph::customDefs)
 		Parameter, // inside a function body: a parameter (def: its index); no inputs, one output
 		Extension, // a registered extension kind (def: ExtensionSchemaId); inputs in (brsurface), then the kind's parameters
+		Fold,      // a bounded fold (def: index into MaterialGraph::functions, the body); inputs count, combine, max, default, then the
+		           // body's parameters (its `index` is the loop's); outputs the body's, combined (OP9.3)
 	};
 	const char* NodeClassName(NodeClass cls);
 
@@ -496,6 +500,28 @@ namespace slab::mg {
 
 	enum class MixMode : uint8_t { Exact = 0, Parameter = 1 };
 
+	// --- Folds (OP9.3; plan §11.5, Materials_Layered_Study.md §4, LS4) ---------------------------------------------------------
+	//
+	// fold(list, body, combine, max): the body (a graph function with an integer parameter `index`) is called for the elements
+	// i < n = min(max(count, 0), max) of a record list, count the list's br_list_count at the sample, and its outputs combined:
+	//   Sum        outputs {out}: default + the sum of out over the elements (float, colour and vector types).
+	//   Argmax     outputs {out, key}: out of the first element with the largest key, and that key; n = 0: default, key 0.
+	//   Parameter  outputs {out (a surface of one closure), weight}: the elements' closures at coefficients c_i = max(w_i, 0) /
+	//              max(1, W) and the default at fill = max(0, 1 - W) / max(1, W), W the sum of the clamped weights (a partition of
+	//              unity that fills with the default and normalises over 1), merged as a chain of parameter-mode merges: element
+	//              i at c_i / C_i (C_i the coefficients so far), the default last at fill. An empty default weights the merge of
+	//              the elements by min(1, W) instead. weight is W.
+	//   Exact      outputs {out (any surface), weight}: the same coefficients and chain mixed exactly, every element's closures
+	//              kept: the static shape is the body's times max (bounded by the budget's closure count, 4).
+	// max is a uniform integer in [1, kFoldMaxLimit]; it enters program identity, the list's contents do not.
+	enum class FoldCombine : uint8_t { Sum = 0, Argmax = 1, Parameter = 2, Exact = 3 };
+	const char* FoldCombineName(FoldCombine combine); // "sum", "argmax", "parameter", "exact"
+	std::optional<FoldCombine> ParseFoldCombine(std::string_view text);
+	inline constexpr int32_t kFoldMaxLimit = 64;
+	inline constexpr int32_t kFoldExactMaxLimit = 4; // an Exact fold's max: at most the high budget's closures (LS4)
+	// A Fold node's inputs before the body's parameters.
+	inline constexpr uint32_t kFoldInputCount = 0, kFoldInputCombine = 1, kFoldInputMax = 2, kFoldInputDefault = 3, kFoldInputArguments = 4;
+
 	// Appends nodes in topological order and fills every unset input. Throws std::invalid_argument for an unknown node, an
 	// argument the definition does not have, or a signature no definition matches; the message names the node. Type rules
 	// beyond resolution, and spaces, are validation's (ValidateGraph), so a builder can construct invalid graphs for tests.
@@ -553,6 +579,18 @@ namespace slab::mg {
 		NodeId Call(uint32_t function, std::initializer_list<Arg> args, std::string name = {}) {
 			return Call(function, std::span<const Arg>(args.begin(), args.size()), std::move(name));
 		}
+		// A fold of `function` over record list `listName` (a br_list_count node is appended for its count). The function has an
+		// integer parameter `index` (the element's index, never an argument) and the outputs the combine needs (FoldCombine);
+		// `defaultValue` has the type of its `out`. Throws std::invalid_argument for a function without `index`.
+		NodeId Fold(uint32_t function, std::string listName, FoldCombine combine, int32_t max, std::variant<Port, slab::mg::Value> defaultValue,
+			std::span<const Arg> args, std::string name = {});
+		NodeId Fold(uint32_t function, std::string listName, FoldCombine combine, int32_t max, std::variant<Port, slab::mg::Value> defaultValue,
+			std::initializer_list<Arg> args, std::string name = {}) {
+			return Fold(function, std::move(listName), combine, max, std::move(defaultValue), std::span<const Arg>(args.begin(), args.size()), std::move(name));
+		}
+		// The same over a count port the caller built (the MaterialX loader: a br_list_count it appended).
+		NodeId FoldOver(uint32_t function, Port count, FoldCombine combine, int32_t max, std::variant<Port, slab::mg::Value> defaultValue,
+			std::span<const Arg> args, std::string name = {});
 
 		uint32_t AddCustomDef(CustomNodeDef def);
 		NodeId Custom(uint32_t def, std::span<const Arg> args, std::string name = {});
