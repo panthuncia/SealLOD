@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-15, after OP8.5)
+# Materials overhaul: session handoff (2026-12-15, after OP9.2)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
@@ -19,13 +19,17 @@ once, then work from the plan.
   - OP8.5: D64 fixed (scripted binds outrank content offers); D65 found; READMEs for the three example modules and the Materials
     module; `docs/scripting.md` has the materials commands and switches; the plan's §8 extension table is as built;
     Materials_Storage_Layout.md §4.1, §10 current; the full gate.
-- **Commits.** OP8.4 is BR b2cba1ac / SARP 95ff7a5. OP8.5's changes are in the working tree for the orchestrator to commit
-  (BasicRenderer, then the SARP gitlink bump). Nothing is pushed. Never push.
+- **Commits.** OP9.1 is BR a13dff1a / SARP b070db9. OP9.2's changes are in the working tree for the orchestrator to commit
+  (BasicRenderer, then the SARP gitlink bump with `scripts/materials_gate.py`). Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
   decals will be revisited later").
 - **Next: OP9 (content)**, §8 below. It has no stage table yet: the first step is to plan it (a §11.5, as §11.2 and §11.4
   were), with owner questions.
-- **Next free numbers:** **D69** and **W103** (OP9.1 used D66-D68 and W100-W102).
+- **OP9.1 and OP9.2 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
+  texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
+  libraries), plus the demo's `demo.splats` and W91. OP9.2's working tree goes to the orchestrator to commit. Next is
+  OP9.3 (`fold`, with W67's energy-correct `Sink`, plan §13 "OP9.1 follow-ups").
+- **Next free numbers:** **D70** and **W109** (OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108).
 - **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP8.5 and preprocessed.
   `build/materials_gate/reference` (with `reference/op84_grass`) and `build/materials_gate/pre` (OP8.4's bundle, taken at
   OP8.5's start) are kept. After OP8.5 is committed and before editing: `pre-snapshot --git-head`.
@@ -138,12 +142,16 @@ Materials_Cutover.md §7 has each row's reason and exit. Grouped:
 
 - **OP8's own:** W77 (Fresnel and Frame extensions refused: no lighting dispatch), W80, W84 (kind and extension
   modelling limits; W78, W82, W85 and W86 closed in OP9.1), W88 (the provider library's XML subset reader), W89 (provider resources are the union over
-  the run's programs), W90 (the terrain graph is still C++), W91 (coverage ray hits declare no provider resources), W92
+  the run's programs), W90 (the terrain graph is still C++), W92
   (CLod's attribute sets keep UV-set names), W93 (glTF `_name` attributes), W94 (screen and instance view addressing not
   built), W95 (only the demo registers the example modules), W97 (hair, §7 below), W98 (the defaults view in program bins
-  only), W99 (the example contributor is raster only). D58 fixed in OP9.1 (the reciprocal sheen).
+  only), W99 (the example contributor is raster only). D58 fixed in OP9.1 (the reciprocal sheen). W91 closed in OP9.2.
 - **OP9.1's:** W67 (Sink not energy-correct: residual recorded with the design), W100 (fuzz lobe furnace allowance), W101
   (closed-form layered albedo bound), W102 (GPU per-kind fit checks live in `MaterialsSurfaceGpuTests.registered`).
+- **OP9.2's:** W103 (2D handles only), W104 (a list is opened once per read), W105 (the coverage raster interface and
+  hits declare the whole union), W106 (no streamed texture is read through a data handle yet), W107 and D69 (the
+  `LoadTexture` callback never fires for a texture with no streaming id), W108 (the WARP codegen test serves lists
+  from a bound buffer). W91 closed.
 - **Gate state and flakes:** D60 (static streaming's "owned groups but no selectable pages", judged run-wide, W87), D62
   (demo launches failing at frame 2 after the first attach), D63 fixed 2026-12-15 (RVT pages baked from texture table rows not yet published: stand-in rows now record a deficit;
   watch the terrain poses), D65 (`program-kinds`' A/A pair above the 1% HDR rule in some launches, surfaces identical). Older flakes, each passing on one retry: `BasicTelemetryTests`
@@ -207,6 +215,11 @@ There is no §11.5 yet. Plan it before building, as §11.2 and §11.4 were plann
 
 ## 9. Traps worth knowing before touching code
 
+- **Record lists in the demo (OP9.2).** `demo.splats` registers only with `BR_DEMO_SPLATS=1`. Without it a list read
+  links unbound and takes its default: the card in `record-list-coverage` vanishes, and the floor in `record-list` shows
+  no splats. The gate's `check_record_list` judges the coverage card by where it sits: its world x, rebuilt from linear
+  depth, must span -0.6 to 0. It also requires the virtual shadow map's and the rays' floor shadows to agree. A card that
+  looks whole in the image is already the cut card, since only the west half of the 1.2 m card is drawn.
 - **Scripted and content binds (D64, fixed in OP8.5).** A scripted `material.program` bind holds its rows against content
   offers until `material.unbind`. A test that wants a row's content program back must unbind first.
 - **The example modules are opt-in in the demo.** `BR_DEMO_EXAMPLE_PROVIDERS` (`startup`/`late`) and

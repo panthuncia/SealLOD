@@ -117,14 +117,25 @@ namespace slab::mg {
 		Geometric = 2, // a standard geometric or application node: the host's built-in providers
 	};
 
+	// What a declaration reads (OP9.2): a single value, or a record list's length or one field of one of its records (brlib's
+	// br_list_count and br_list_get; plan §11.5 "Record lists"). A list read binds only to a provider with a record schema
+	// (ProviderRegistration::record).
+	enum class ExternalRead : uint8_t {
+		Value = 0,
+		ListCount, // integer: the list's length at the sample; fallback 0
+		ListField, // one field (`field`) of record `index` (the node's input); outside [0, count): the node's default
+	};
+
 	// A value the graph reads but does not compute. Its default is the declaring node's `default` input when it has one
-	// (br_external, geompropvalue), else `fallback`.
+	// (br_external, geompropvalue, br_list_get), else `fallback`.
 	struct ExternalDecl {
 		std::string name;        // the registered name: "snow.depth", a stream name, or a geometric node's canonical name
 		ValueType type;          // with its space
 		ColorSpace colorSpace = kWorkingColorSpace; // the space the provider's value is decoded from
 		MissingPolicy missing = MissingPolicy::Default;
 		ExternalOrigin origin = ExternalOrigin::Declared;
+		ExternalRead read = ExternalRead::Value;
+		std::string field; // ListField: the record field's name
 		uint32_t function = kInvalid; // the body that declares it: kInvalid for the root, else a function index
 		NodeId node = kInvalid;
 		Value fallback;               // geometric nodes: MaterialX's value when the property is missing
@@ -508,6 +519,12 @@ namespace slab::mg {
 		// br_external: a declaration of `type`, defaulting to `defaultValue` (a literal or a port; Surface: a surface port or
 		// the empty surface).
 		NodeId External(std::string declName, ValueType type, std::variant<Port, slab::mg::Value> defaultValue, MissingPolicy missing = MissingPolicy::Default,
+			ColorSpace colorSpace = kWorkingColorSpace, std::string name = {});
+		// Record lists (OP9.2): br_list_count, and br_list_get of one field of record `index` (a filename field takes no default:
+		// absent, it is no texture).
+		NodeId ListCount(std::string listName, MissingPolicy missing = MissingPolicy::Default, std::string name = {});
+		NodeId ListGet(std::string listName, std::string field, BaseType type, std::variant<Port, int32_t> index,
+			std::optional<std::variant<Port, slab::mg::Value>> defaultValue = std::nullopt, MissingPolicy missing = MissingPolicy::Default,
 			ColorSpace colorSpace = kWorkingColorSpace, std::string name = {});
 		// geompropvalue.
 		NodeId GeomProp(std::string geomprop, BaseType type, std::variant<Port, slab::mg::Value> defaultValue, ColorSpace colorSpace = kWorkingColorSpace,

@@ -20,7 +20,7 @@ namespace slab::mg {
 			"transformpoint", "transformvector", "transpose", "unpremult", "worleynoise2d", "worleynoise3d",
 			"position", "normal", "tangent", "bitangent", "texcoord", "geomcolor", "geompropvalue", "geompropvalueuniform", "time", "frame",
 			"image", "hextiledimage", "hextilednormalmap", "heighttonormal",
-			"br_slab", "br_fuzz", "br_mix", "br_weight", "br_layer", "br_external", "br_material",
+			"br_slab", "br_fuzz", "br_mix", "br_weight", "br_layer", "br_external", "br_material", "br_list_count", "br_list_get",
 		};
 		static_assert(std::size(kOpNames) == static_cast<size_t>(Op::Count), "an Op without a name");
 

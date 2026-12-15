@@ -36,7 +36,8 @@
 // Fixture documents name placeholder files, so in-app fixtures render through it and match the CPU reference. Any other entry
 // is a bindless SRV and sampler, sampled with explicit gradients; a streamed texture's resident image is found by the entry's
 // streaming id (MaterialsHostResolveTextureDescriptor below). Samples record no streaming feedback: the kernel reports one footprint per
-// coordinate base (MATERIALS_PROGRAM_FOOTPRINTS), which the program table maps to the instance's textures. An entry with MATERIALS_SPAN_SRGB_VIEW reads
+// coordinate base (MATERIALS_PROGRAM_FOOTPRINTS), which the program table maps to the instance's textures; a texture handle from
+// data (role MATERIALS_ROLE_DATA, OP9.2) is not one of them and reports per texture at its sample. An entry with MATERIALS_SPAN_SRGB_VIEW reads
 // an sRGB view: the program skips its decode.
 //
 // The tangent frame: the cotangent frame of a UV set from the screen derivatives, as the variant evaluation built it
@@ -707,7 +708,20 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     Texture2D<float4> texture = ResourceDescriptorHeap[NonUniformResourceIndex(MaterialsHostResolveTextureDescriptor(entry.descriptorIndex, entry.streamingTextureID))];
     SamplerState sampler = SamplerDescriptorHeap[NonUniformResourceIndex(entry.samplerIndex)];
     // The resolved descriptor is the streamed texture's resident image, so the sample keeps to the resident mips. Streaming's
-    // demand comes from the kernel's footprint per coordinate base (MATERIALS_PROGRAM_FOOTPRINTS), not from samples.
+    // demand comes from the kernel's footprint per coordinate base (MATERIALS_PROGRAM_FOOTPRINTS), not from samples, except for a
+    // texture handle from data (MATERIALS_ROLE_DATA, a record list's field: OP9.2, LS3): it is none of the instance's textures,
+    // so the sample reports it, per texture, at the sample's gradients (where the kernel reports footprints: not at points or
+    // raster samples).
+#if !defined(MATERIALS_HOST_POINT_ONLY) && !defined(MATERIALS_HOST_RASTER_SAMPLE)
+    if (role == MATERIALS_ROLE_DATA && entry.streamingTextureID != 0u && s.pointUvSet == MATERIALS_HOST_NOT_POINT)
+    {
+        const TextureStreamingGPUInfo info = LoadTextureStreamingInfo(entry.streamingTextureID);
+        uint width, height, mips;
+        texture.GetDimensions(0u, width, height, mips);
+        const float2 scale = ResolveTextureStreamingTexelScale(info, width, height);
+        RecordTextureStreamingFeedback(info, entry.streamingTextureID, ddx * scale, ddy * scale);
+    }
+#endif
     return texture.SampleGrad(sampler, uv, ddx, ddy);
 }
 

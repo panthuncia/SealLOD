@@ -22,6 +22,10 @@
 //     brspace, colorspace   the value's space and colour space
 //     brfallback, brexport, brencoding, braddressing   a view's fallback resource, export, texel encoding and addressing
 //     brfile, brfunction    a br_external of shape "function": its HLSL (under the shader root)
+//     brstate         a view's state buffer
+//     brrecord        a record list (OP9.2): a view whose export holds records, "field:type, ..." (float, integer, boolean,
+//                     vector2-4, color3-4, and filename for a texture handle). Its `type` is integer and may be left out; graphs
+//                     read it with br_list_count and br_list_get (brlib), not br_external. No brfallback.
 // MaterialX itself is not linked (OD14): the library is read by a small XML reader that takes the elements and attributes
 // above and ignores others. MaterialsMtlxValidate runs MaterialX's validate() over a library in the host's tests.
 //

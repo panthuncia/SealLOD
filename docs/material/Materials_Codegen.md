@@ -128,13 +128,25 @@ includes `materialKernel.hlsli`.
   false the program takes the default and calls `MATERIALS_PROGRAM_NOTE_DEFAULT()`, and a `marker` declaration with no
   provider calls it unconditionally; the file defines the macro empty unless the host defined it first
   (`GeneratedProgram::notesDefaults`; the provider defaults debug view, `materialProgramEvaluation.hlsli`).
+- (OP9.2) A record list read (`br_list_count`, `br_list_get_<type>`) opens the list at the sample's coordinate:
+  `MaterialsListOpen(addressing, c, exportIndex, stateIndex, strideRows)` from `materialProviderView.hlsli`, with `c` the
+  host input the provider's addressing names (`Pworld` or `uv0`). It reads the count, or `MaterialsListRow(list, index,
+  row)` for a field when the index is below the count. Otherwise it takes the default. Each read opens the list itself
+  (Cutover W104). A `filename` field becomes a `MaterialsTexture` through `MaterialsDataTexture(row)`, and an `image`
+  whose `file` is one samples it with role `MATERIALS_ROLE_DATA`, or returns its `default` when the handle is not valid.
+  The texture is not a binding role. `GeneratedProgram::lists` (an `HlslList` per provider) and `HlslSample::data` describe
+  these to the host. A host can serve the buffers itself with `MATERIALS_HOST_LIST_LOADS`, and compile views out with
+  `MATERIALS_HOST_NO_VIEWS` (the WARP codegen test does both, W108). A program with no list reads generates the same
+  text as before, so the generator version did not move.
 
 **Custom nodes.**
 - The node's definition or its provider names a file and a function. The file is added to the program's includes.
 - Signature: `F(s, inputs…, outputs…)`. Under rule Provided, each float input is followed by its `dx, dy` and each
   output by its `dx, dy`.
-- A texture-handle input arrives as `MaterialsTexture` (`MaterialsRoleTexture(row, role)`). The function samples it with
-  `MaterialsHostSampleRole(s, t.entry, t.role, MATERIALS_SAMPLE_CUSTOM, …)`.
+- A texture-handle input arrives as `MaterialsTexture`: `MaterialsRoleTexture(row, role)` for a literal file, or a
+  handle from a list read (`MaterialsDataTexture`, or `MaterialsNullTexture()` when missing; test with
+  `MaterialsTextureValid`). The function samples it with `MaterialsHostSampleRole(s, t.entry, t.role,
+  MATERIALS_SAMPLE_CUSTOM, …)`.
 
 **Custom surface nodes (OP7.2, Materials_Layered_Study.md §5).**
 - A custom node whose one output has type `surface` declares a static shape (`CustomNodeDef::surface`, a

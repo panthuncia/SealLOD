@@ -121,6 +121,16 @@ instance are reported, W94), the export, its fallback texel when the state's ava
 the mesh's named CLod attribute sets), false where the mesh has none, so the declaration's default applies. The instance row
 carries no stream presence bits.
 
+A **record list** (OP9.2) is a resource view whose entry also has `brrecord="field:type, ..."` (with `brstate`). The
+fields are `float`, `integer`, `vector2`-`vector4`, `color3`, `color4` and `filename`, a texture handle laid out as a binding
+span entry (`MaterialBindingSpanEntry`: descriptor, sampler, streaming id, packed bits; both indices `0xFFFFFFFF` for none).
+`RecordLayout` packs fields into `uint4` rows without crossing one, and its row count is the stride. The export is a
+`StructuredBuffer<uint4>`: one header row per cell of the state's grid (`(first record row, count)`), then the records.
+The state's row 0 `.x` is the availability flag, rows 1 and 2 hold the world-planar U and V planes, and row 3 `.xy` the
+grid. Graphs read a list with `br_list_count` and `br_list_get_<type>` (brlib README). The generated accessor is
+`MaterialsListOpen`/`MaterialsListRow` in `materialProviderView.hlsli`, and the CPU twin reads `SampleInputs::lists`. The
+demo's `demo.splats` (`BasicRenderer/src/Integrations/DemoSplats`, `BR_DEMO_SPLATS=1`) is the example.
+
 Where a provider's read has no value at a sample (a function or view returning false, a mesh without the stream) the program
 takes the declaration's default and notes it, as it does always for a `marker` declaration with no provider
 (`MATERIALS_PROGRAM_NOTE_DEFAULT`, `GeneratedProgram::notesDefaults`; OP8.4). A program bin compiled with

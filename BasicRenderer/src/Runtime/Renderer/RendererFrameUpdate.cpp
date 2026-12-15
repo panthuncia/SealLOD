@@ -296,6 +296,8 @@ void Renderer::Update(float elapsedSeconds) {
         if (id != coverageDispatch) {
             const bool first = coverageDispatch == 0u && !currentRenderGraph;
             coverageDispatch = id;
+            // Its raster buckets declare the provider resource sets while there is a dispatch (W91).
+            br::render::RefreshBrCLodRasterInterface();
             if (!first) RequestGraphRebuild(std::format("material coverage dispatch {:016x}", id));
         }
     }
@@ -305,6 +307,7 @@ void Renderer::Update(float elapsedSeconds) {
     if (const uint64_t pending = br::render::BrProviderResourcesPending(); pending != 0u) {
         const auto requested = br::render::RequestBrProviderResources();
         br::render::RefreshBrCLodDisplacementInterface();
+        br::render::RefreshBrCLodRasterInterface();
         RequestGraphRebuild(std::format("material provider resources (revision {})", requested->revision));
     }
     // An overlay source registered (OP7.6): the compose pass's Field pipelines include every registered source's dispatch

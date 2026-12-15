@@ -1055,6 +1055,19 @@ namespace slab::mg {
 			if (outside) {
 				return fallback;
 			}
+			// A texture handle from data (OP9.2): an empty handle is no texture, and the image reads its default.
+			{
+				const GraphBody& body = graph.Body(frame.function);
+				const uint32_t k = def.InputIndex("file");
+				const std::span<const Input> ins = graph.InputsOf(body, id);
+				if (k < ins.size() && ins[k].source == InputSource::Connection) {
+					const Node& src = body.nodes[ins[k].port.node];
+					if (src.cls == NodeClass::External && src.external < graph.externals.size() &&
+						graph.externals[src.external].read == ExternalRead::ListField && args["file"].s.empty()) {
+						return fallback;
+					}
+				}
+			}
 			TextureQuery q;
 			q.file = args["file"].s;
 			q.colorSpace = n.colorSpace;
@@ -1088,6 +1101,33 @@ namespace slab::mg {
 				r.ids.push_back(defaultIndex != kInvalid ? inIds[defaultIndex] : nextId++);
 				return r;
 			};
+			if (decl.read != ExternalRead::Value) {
+				// A record list (OP9.2): the sample's fixture list, empty when absent (the frame case) or unbound (the compile case).
+				const std::vector<RecordValues>* list = nullptr;
+				if (state == BindingState::Bound) {
+					const auto it = inputs.sample.lists.find(decl.name);
+					list = it == inputs.sample.lists.end() ? nullptr : &it->second;
+				}
+				const int32_t count = list ? static_cast<int32_t>(list->size()) : 0;
+				if (decl.read == ExternalRead::ListCount) {
+					return Fresh({ Value::Integer(count) });
+				}
+				const uint32_t indexInput = def.InputIndex("index");
+				const int32_t index = indexInput != kInvalid ? in[indexInput].i : 0;
+				if (index < 0 || index >= count) {
+					return useDefault(); // the sample case: past the count
+				}
+				const auto field = (*list)[static_cast<size_t>(index)].find(decl.field);
+				if (field == (*list)[static_cast<size_t>(index)].end()) {
+					Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, "record " + std::to_string(index) + " of " + decl.name + " has no " +
+						decl.field + ": its default");
+					return useDefault();
+				}
+				if (decl.type.base == BaseType::Filename) {
+					return Fresh({ field->second });
+				}
+				return Fresh({ Decode(Reshape(field->second, decl.type.base), binding ? binding->sourceColorSpace : decl.colorSpace) });
+			}
 			if (decl.type.base == BaseType::Surface) {
 				if (state != BindingState::Bound) {
 					return useDefault();

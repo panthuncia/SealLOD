@@ -77,13 +77,40 @@ namespace slab::mg {
 
 	// The values one reference sample reads by name (MaterialReference.h): geometric values, streams, material.* and
 	// instance.* values, field values. Space matrices are named "matrix.<from>_to_<to>" (object_to_world, ...).
+	// One record of a record list as a fixture states it (OP9.2): its fields' values by name; a missing field reads the
+	// consumer's default.
+	using RecordValues = std::map<std::string, Value, std::less<>>;
+
 	struct SampleInputs {
 		std::map<std::string, Value, std::less<>> values;
+		// Record lists at the sample (the reference's CPU twin of a record list provider reads these): absent, the list is empty
+		// (count 0, every field its default), as on a frame the provider's resource is absent.
+		std::map<std::string, std::vector<RecordValues>, std::less<>> lists;
 		const Value* Find(std::string_view name) const {
 			const auto it = values.find(name);
 			return it == values.end() ? nullptr : &it->second;
 		}
 	};
+
+	// A record list's field (OP9.2; plan §11.5 "Record lists"): a name and a type, at a word offset in the record. Records are
+	// rows of four 32-bit words; LayoutRecord places the fields.
+	struct RecordField {
+		std::string name;
+		BaseType type = BaseType::Invalid;
+		uint32_t word = 0; // offset in 32-bit words from the record's first word (LayoutRecord)
+		bool operator==(const RecordField&) const = default;
+	};
+	// The words a field takes: 1 for float, integer and boolean; 2, 3, 4 for vector2, vector3 and color3, vector4 and color4; 4 for
+	// a texture handle (filename: descriptor index, sampler index, streaming texture id, packed role bits, as
+	// MaterialBindingSpanEntry). 0 for a type a record cannot hold.
+	uint32_t RecordFieldWords(BaseType type);
+	// Places the fields in order, each at the next word offset where it does not cross a four-word row (a handle starts a row),
+	// and returns the record's stride in rows (at least 1). Throws std::invalid_argument for a type a record cannot hold.
+	uint32_t LayoutRecord(std::vector<RecordField>& fields);
+	// "center:vector2, radius:float, texture:filename" (a provider library's brrecord); nullopt when a pair does not parse, a
+	// name repeats or a type is not one a record holds. The words are laid out.
+	std::optional<std::vector<RecordField>> ParseRecordSchema(std::string_view text);
+	std::string FormatRecordSchema(const std::vector<RecordField>& fields);
 
 	struct ProviderRegistration {
 		std::string name; // exact, or a prefix pattern "material.*"
@@ -114,6 +141,22 @@ namespace slab::mg {
 		// Resource sets its implementation reads beyond the program host: names a host maps to the resources the passes running
 		// a program that binds it declare (OP8.2; Materials_Overhaul_Plan.md §11.4), e.g. "terrain.sampling".
 		std::vector<std::string> resources;
+		// ResourceView with a record schema: a record list (OP9.2). Its `type` is integer (the count); br_list_count and br_list_get
+		// read it, a br_external does not. Its export is a StructuredBuffer<uint4>: per cell of its addressing, a header row
+		// (first record row, count), and the records, `recordStride` rows each. Its state's [3].xy is the cell grid (world-planar:
+		// the planar coordinate in [0, 1]^2 split into x by y cells; uv: UV set 0 likewise). No fallback resource: without the
+		// export or the state, or outside [0, 1]^2, the list is empty (materialProviderView.hlsli MaterialsListOpen).
+		std::vector<RecordField> record;
+		uint32_t recordStride = 0; // rows, from LayoutRecord
+		bool IsRecordList() const { return !record.empty(); }
+		const RecordField* FindField(std::string_view field) const {
+			for (const RecordField& f : record) {
+				if (f.name == field) {
+					return &f;
+				}
+			}
+			return nullptr;
+		}
 		std::string hlslFile; // Function: the implementation
 		std::string hlslFunction;
 		// The CPU twin the reference calls; empty: the reference reads SampleInputs under the declaration's name.

@@ -442,7 +442,10 @@ namespace materials {
 				slab::mg::ProviderRegistration p;
 				p.name = name;
 				bool ok = true;
-				const std::optional<slab::mg::BaseType> type = Type(e, name, "br_external " + name);
+				// A record list (brrecord, OP9.2) is counted: its type is integer, and may be left out.
+				const std::string* record = e.Attr("brrecord");
+				const std::optional<slab::mg::BaseType> type =
+					record && !e.Attr("type") ? std::optional<slab::mg::BaseType>(slab::mg::BaseType::Integer) : Type(e, name, "br_external " + name);
 				if (type) p.type = { *type, slab::mg::Space::None };
 				else ok = false;
 				const std::string shape = e.Get("brshape");
@@ -487,6 +490,21 @@ namespace materials {
 					}
 					if (addressing == slab::mg::ViewAddressing::WorldPlanar) p.requirements.bits |= slab::mg::kRequirePosition;
 					if (addressing == slab::mg::ViewAddressing::Uv) p.requirements.bits |= slab::mg::kRequireTexcoord;
+				}
+				if (record) {
+					// A record list: a view whose export holds records of this schema ("name:type, ..."; MaterialProviders.h
+					// ParseRecordSchema). ProviderRegistry::Register checks the rest (a view with an export and a state).
+					if (const std::optional<std::vector<slab::mg::RecordField>> fields = slab::mg::ParseRecordSchema(*record)) {
+						p.record = *fields;
+					} else {
+						Error(DiagnosticCode::ProviderInvalid, name, e.line,
+							"brrecord '" + *record + "' does not parse (\"field:type, ...\" with distinct names and record types)");
+						ok = false;
+					}
+					if (p.shape != slab::mg::ProviderShape::ResourceView) {
+						Error(DiagnosticCode::ProviderInvalid, name, e.line, "a brrecord list is a view (brshape=\"view\")");
+						ok = false;
+					}
 				}
 				if (p.shape == slab::mg::ProviderShape::Function) {
 					p.hlslFile = File(e.Get("brfile"));

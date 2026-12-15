@@ -148,6 +148,39 @@ namespace br::render {
 
 	void RefreshBrCLodDisplacementInterface() { RegisterBrCLodDisplacementInterface(clod::CLodShaderInterfaceService()); }
 
+	// What a coverage dispatch's raster buckets declare beyond the program host (the hit tests declare the same: BrCLodHost.cpp):
+	// the requested provider resource sets' resources (BrProviderResources.h) while there is a coverage dispatch, else none.
+	static std::vector<org::modules::ShaderInterfaceResource> BrCoverageProviderResources() {
+		// Only with a coverage dispatch: no programmable coverage, nothing (the passes of a scene without one declare what they did).
+		if (!BrMaterialCoverageDispatchTarget()) return {};
+		return BrProviderResourceList(*BrProviderResources());
+	}
+
+	// A programmable coverage's raster buckets (OP6.3b; include/materials/clodHostRasterMaterial.hlsli) evaluate the program's
+	// coverage slice in the rasterizers: the program host's resources (BrProgramHostInterface.h) but its footprint feedback,
+	// which a coverage test does not report, and the provider resource sets (OP9.2, W91: a coverage reading a record list or a
+	// view reads it in the rasterizers as in the hit tests) while there is a coverage dispatch.
+	void RegisterBrCLodRasterInterface(org::modules::IShaderInterfaceService& service) {
+		ShaderInterface raster = MakeInterface(clod::kShaderInterfaceMaterialRaster, "CLodHost/clod_material_raster.hlsli", {
+			Srv(Builtin::PerMeshBuffer),
+			Cbv(Builtin::PerFrameBuffer),
+			Srv(Builtin::PerMaterialDataBuffer),
+			Srv(kPerMaterialCoverageBuffer),
+			Srv(Builtin::Material::TextureStreamingMetadataBuffer),
+			Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
+			Srv(program_res::BucketFlags),
+		});
+		for (const auto& resource : BrProgramHostInterface().resources)
+			if (resource.name != program_res::Footprints) raster.resources.push_back(resource);
+		for (auto& resource : BrCoverageProviderResources()) {
+			const bool listed = std::ranges::any_of(raster.resources, [&](const auto& have) { return have.name == resource.name; });
+			if (!listed) raster.resources.push_back(std::move(resource));
+		}
+		service.RegisterInterface(std::move(raster));
+	}
+
+	void RefreshBrCLodRasterInterface() { RegisterBrCLodRasterInterface(clod::CLodShaderInterfaceService()); }
+
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
 		// The program host (materials::kProgramHostInterface), which the material interfaces below list.
@@ -161,23 +194,7 @@ namespace br::render {
 			Srv(program_res::RowRecords),
 			Srv(program_res::BucketFlags),
 		}));
-		// A programmable coverage's raster buckets (OP6.3b; include/materials/clodHostRasterMaterial.hlsli) evaluate the program's
-		// coverage slice in the rasterizers: the program host's resources (BrProgramHostInterface.h) but its footprint feedback,
-		// which a coverage test does not report.
-		{
-			ShaderInterface raster = MakeInterface(clod::kShaderInterfaceMaterialRaster, "CLodHost/clod_material_raster.hlsli", {
-				Srv(Builtin::PerMeshBuffer),
-				Cbv(Builtin::PerFrameBuffer),
-				Srv(Builtin::PerMaterialDataBuffer),
-				Srv(kPerMaterialCoverageBuffer),
-				Srv(Builtin::Material::TextureStreamingMetadataBuffer),
-				Uav(Builtin::Material::TextureStreamingFeedbackBuffer),
-				Srv(program_res::BucketFlags),
-			});
-			for (const auto& resource : BrProgramHostInterface().resources)
-				if (resource.name != program_res::Footprints) raster.resources.push_back(resource);
-			service.RegisterInterface(std::move(raster));
-		}
+		RegisterBrCLodRasterInterface(service);
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRay, "CLodHost/clod_material_ray.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),

@@ -57,6 +57,12 @@
     {
       "rule": "consumer-private",
       "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Integrations/DemoSplats/BrDemoSplats.h",
+      "reason": "The BasicRenderer demo is the host that composes the module plugins. The renderer-side plugin integrations (src/Integrations/*) have no public header; exposing them needs a public integration API for hosts, not an include-path change."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/BasicRenderer/src/BasicRenderer.cpp",
       "target": "BasicRenderer/BasicRenderer/src/Integrations/Transparency/BrOitBindings.h",
       "reason": "The BasicRenderer demo is the host that composes the module plugins. The renderer-side plugin integrations (src/Integrations/*) have no public header; exposing them needs a public integration API for hosts, not an include-path change."
     },

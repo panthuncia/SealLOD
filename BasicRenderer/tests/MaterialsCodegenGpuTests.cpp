@@ -202,9 +202,35 @@ namespace {
 			st.type = {BaseType::Vector2, Space::None};
 			st.requirements.bits = kRequireTexcoord;
 			r.Register(std::move(st));
+			// record_list.mtlx's record list (OP9.2): UV set 0 in kSplatGrid cells, served by the test host from g_lists
+			// (materials_program_host.hlsli: the state at row 0, the export at row 4). test.unregistered stays unregistered.
+			add("test.splat_index", BaseType::Integer);
+			ProviderRegistration splats;
+			splats.name = "test.splats";
+			splats.shape = ProviderShape::ResourceView;
+			splats.addressing = "uv";
+			splats.exportName = "TestSplatRecords";
+			splats.stateResource = "TestSplatState";
+			splats.requirements.bits = kRequireTexcoord;
+			splats.record = *ParseRecordSchema("tint:color3, weight:float, tex:filename");
+			if (HasErrors(r.Register(std::move(splats)))) {
+				throw std::runtime_error("test.splats does not register");
+			}
 			return r;
 		}();
 		return registry;
+	}
+
+	// record_list.mtlx's records per cell (test.splats): cell 0 holds two, cell 1 three, one without a texture.
+	constexpr uint32_t kSplatGrid[2] = {2, 1};
+	constexpr uint32_t kListStateRows = 4;
+	std::vector<std::vector<RecordValues>> SplatCells() {
+		const auto record = [](Value tint, double weight, const char *tex) {
+			return RecordValues{{"tint", tint}, {"weight", Value::Float(weight)}, {"tex", Value::Filename(tex)}};
+		};
+		return {{record(Value::Color3(0.8, 0.5, 0.3), 0.25, "C:/textures/splat_a.png"), record(Value::Color3(0.1, 0.9, 0.4), 0.75, "C:/textures/splat_b.png")},
+				{record(Value::Color3(0.6, 0.6, 0.2), 0.4, "C:/textures/splat_c.png"), record(Value::Color3(0.3, 0.2, 0.9), 0.6, ""),
+				 record(Value::Color3(0.5, 0.5, 0.5), 0.1, "C:/textures/splat_a.png")}};
 	}
 
 	constexpr uint32_t kPoints = 6;
@@ -333,6 +359,8 @@ namespace {
 		Instance instance;
 		GeneratedProgram generated;
 		std::string failure;
+		// The program's record lists are unavailable this frame (their state's [0].x is 0): every list is empty (OP9.2).
+		bool listsUnavailable = false;
 		// The run.
 		std::vector<float> values;
 		// Worst differences per slice.
@@ -456,6 +484,7 @@ namespace {
 		std::vector<std::array<uint32_t, 4>> dynamic;
 		std::array<uint32_t, 4> params{};
 		std::array<uint32_t, 4> instanceParams{}; // g_params[1]: the per-instance table's first row, object id, program
+		std::vector<std::array<uint32_t, 4>> lists; // g_lists: test.splats' state (kListStateRows), then its export
 	};
 
 	std::array<float, 4> Pad(const Value &v) {
@@ -488,7 +517,74 @@ namespace {
 			in.customSurfaces["ND_fixture_stripes"] = stripes;
 		}
 		library::AddLibraryCustomTwins(in);
+		// record_list.mtlx's fixture_list_probe (fixtureListProbe.hlsli): its texture handle argument sampled at its coordinate.
+		in.customTwins["ND_fixture_list_probe"] = [](const CustomNodeCall &call) -> std::optional<std::vector<Value>> {
+			const std::string &file = call.inputs[0].s;
+			if (file.empty()) {
+				return std::vector<Value>{Value::Color3(0.0, 0.0, 0.0)};
+			}
+			TextureQuery q;
+			q.file = file;
+			q.uv = {call.inputs[1].f[0], 1.0 - call.inputs[1].f[1]};
+			q.node = std::string(call.node);
+			const std::optional<std::array<double, 4>> t = call.texels(q);
+			return std::vector<Value>{t ? Value::Color3((*t)[0], (*t)[1], (*t)[2]) : Value::Color3(0.0, 0.0, 0.0)};
+		};
 		return in;
+	}
+
+	// g_lists for a program reading test.splats: the state (available unless `unavailable`; the cell grid), the cells' headers
+	// and the records as LayoutRecord places them; and each point's cell's records for the reference (none outside [0, 1]^2 or
+	// when unavailable). A texture handle is (the file's id, address modes 0: periodic, streaming id 0, packed bits 0), no
+	// texture both indices invalid.
+	std::vector<std::array<uint32_t, 4>> BuildLists(const GeneratedProgram &g, bool unavailable, std::vector<CaseInputs> &points) {
+		std::vector<std::array<uint32_t, 4>> rows(kListStateRows);
+		if (g.lists.empty()) {
+			return rows;
+		}
+		if (g.lists.size() != 1 || g.lists[0].provider != "test.splats") {
+			throw std::runtime_error("the test host serves only test.splats");
+		}
+		const HlslList &list = g.lists[0];
+		rows[0] = {unavailable ? 0u : 1u, 0u, 0u, 0u};
+		rows[3] = {kSplatGrid[0], kSplatGrid[1], 0u, 0u};
+		const std::vector<std::vector<RecordValues>> cells = SplatCells();
+		const size_t exportBase = rows.size();
+		rows.resize(exportBase + cells.size());
+		for (size_t c = 0; c < cells.size(); ++c) {
+			const uint32_t first = static_cast<uint32_t>(rows.size() - exportBase);
+			rows[exportBase + c] = {first, static_cast<uint32_t>(cells[c].size()), 0u, 0u};
+			for (const RecordValues &r : cells[c]) {
+				std::vector<uint32_t> words(4u * list.stride, 0u);
+				for (const RecordField &f : list.record) {
+					const Value &v = r.at(f.name);
+					if (f.type == BaseType::Filename) {
+						const bool none = v.s.empty();
+						words[f.word] = none ? 0xFFFFFFFFu : FileId(v.s);
+						words[f.word + 1] = none ? 0xFFFFFFFFu : 0u;
+						continue;
+					}
+					for (uint32_t k = 0; k < v.Components(); ++k) {
+						words[f.word + k] = std::bit_cast<uint32_t>(static_cast<float>(v.f[k]));
+					}
+				}
+				for (uint32_t row = 0; row < list.stride; ++row) {
+					rows.push_back({words[4 * row], words[4 * row + 1], words[4 * row + 2], words[4 * row + 3]});
+				}
+			}
+		}
+		for (uint32_t p = 0; p < kPoints; ++p) {
+			// The cell as MaterialsListOpen finds it, in float: UV set 0 read at (u, 1 - v).
+			const Value uv = TestValue("uv0", BaseType::Vector2, p);
+			const float u = static_cast<float>(uv.f[0]), v = 1.0f - static_cast<float>(uv.f[1]);
+			if (unavailable || u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) {
+				continue;
+			}
+			const uint32_t x = std::min(static_cast<uint32_t>(u * float(kSplatGrid[0])), kSplatGrid[0] - 1u);
+			const uint32_t y = std::min(static_cast<uint32_t>(v * float(kSplatGrid[1])), kSplatGrid[1] - 1u);
+			points[p].reference.sample.lists[list.provider] = cells[y * kSplatGrid[0] + x];
+		}
+		return rows;
 	}
 
 	std::vector<CaseInputs> BuildInputs(const Case &c) {
@@ -633,6 +729,7 @@ namespace {
 		points[0].dynamic = std::move(dynamic);
 		points[0].params = {kPoints, static_cast<uint32_t>(g.inputs.size()), dynamicRows[0], dynamicRows[1]};
 		points[0].instanceParams = {tableBase, static_cast<uint32_t>(kObjectId), static_cast<uint32_t>(kObjectId >> 32), kProgram};
+		points[0].lists = BuildLists(g, c.listsUnavailable, points);
 		return points;
 	}
 
@@ -939,7 +1036,8 @@ namespace {
 															 Bytes(points[0].fields),
 															 Bytes(points[0].dynamic),
 															 Bytes(params),
-															 Bytes(BakedSlabTables().fuzz)};
+															 Bytes(BakedSlabTables().fuzz),
+															 Bytes(points[0].lists)};
 		const Layout layout = LayoutOf(g);
 		const size_t bytes = static_cast<size_t>(kPoints) * layout.Stride() * sizeof(float);
 		const std::vector<uint8_t> out = RunOnGpu(shader, buffers, bytes, kPoints);
@@ -1078,7 +1176,14 @@ namespace {
 				Case c;
 				c.name = file + " " + m.name;
 				c.source = m.graph;
-				cases.push_back(std::move(c));
+				const bool lists = std::any_of(m.graph.externals.begin(), m.graph.externals.end(), [](const ExternalDecl &e) { return e.read != ExternalRead::Value; });
+				cases.push_back(c);
+				if (lists) {
+					// A material reading a record list runs again with its lists unavailable this frame (OP9.2's frame missing case).
+					c.name += " (lists unavailable)";
+					c.listsUnavailable = true;
+					cases.push_back(std::move(c));
+				}
 			}
 			for (const mtlx::LoadedValueGraph &v : r.valueGraphs) {
 				if (v.outputs.empty() || HasErrors(v.diagnostics)) {

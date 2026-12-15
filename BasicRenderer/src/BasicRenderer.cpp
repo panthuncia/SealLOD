@@ -47,6 +47,7 @@
 #include "Integrations/ExampleProviders/BrExampleProviders.h"
 #include <ExampleMaterialProviders/ExampleProviders.h>
 #include "Integrations/ExampleContributor/BrExampleContributor.h"
+#include "Integrations/DemoSplats/BrDemoSplats.h"
 #include <ExampleContributor/ExampleContributor.h>
 #include <Materials/ProviderLibrary.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
@@ -2159,6 +2160,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         if (exampleProvidersMode == "startup") br::example_providers::RegisterBrExampleProviders(exampleProvidersShaders);
         spdlog::info("Demo: example material providers ({})", exampleProvidersMode);
     }
+    // The demo's record list provider demo.splats (OP9.2: splat records holding texture handles over the ground near the origin),
+    // opt-in: BR_DEMO_SPLATS=1 registers its provider library now (before anything compiles) and adds its upload pass;
+    // demo.splats switches it and names its textures.
+    const bool demoSplats = [] {
+        const char* value = std::getenv("BR_DEMO_SPLATS");
+        return value && value[0] == '1';
+    }();
+    if (demoSplats) {
+        br::demo_splats::RegisterBrDemoSplats();
+        spdlog::info("Demo: record list provider demo.splats");
+    }
     br::BrModuleHost moduleHost({ &statisticalSampling.Commands(), {} });
     br::render::CLodModuleHostScope clodModuleHostScope(&moduleHost);
     if (auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>()) {
@@ -2224,6 +2236,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (exampleProviders) {
         br::example_providers::AddBrExampleProvidersExtensions(pipelineRecipe, &moduleHost, exampleProvidersShaders);
     }
+    if (demoSplats) br::demo_splats::AddBrDemoSplatsExtensions(pipelineRecipe);
     if (exampleContributor) {
         std::string error;
         if (!br::example_contributor::AddBrExampleContributorExtension(pipelineRecipe, &moduleHost, &error))
@@ -3500,6 +3513,27 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             return nlohmann::json{ { "registered", br::example_providers::BrExampleProvidersRegistered() }, { "wetness", runtime.wetness.load() },
                 { "phase", runtime.phase.load() }, { "frames", runtime.frames.load() }, { "available_frames", runtime.availableFrames.load() },
                 { "script_rebinds", ScriptPrograms().rebinds.load() }, { "missing_stream_pairs", br::diagnostics::LastMaterialProgramStats().missingStreamPairs } };
+        });
+        // demo.splats {available, textures}: the record list provider demo.splats (OP9.2; BR_DEMO_SPLATS=1): `available` sets the
+        // state's availability word (false: every read of the list is empty, count 0 and the defaults), `textures` ([paths], at most
+        // 3; the first loads as sRGB colour, the others linear) the textures records name (record k: texture k % 4, 3 none). Replies
+        // with the state; a script captures once uploaded_textures_ready == textures and uploaded_available == available.
+        m_commands.Register("demo.splats", [](const br::diagnostics::ControlRequest& request) {
+            namespace ds = br::demo_splats;
+            if (!ds::BrDemoSplatsRegistered()) throw std::runtime_error("demo.splats: not registered (BR_DEMO_SPLATS=1)");
+            if (request.args.contains("available")) ds::SetBrDemoSplatsAvailable(request.args.value("available", true));
+            if (request.args.contains("textures")) {
+                std::vector<std::filesystem::path> files;
+                for (const auto& file : request.args["textures"]) files.emplace_back(file.get<std::string>());
+                ds::SetBrDemoSplatsTextures(files);
+            }
+            const ds::BrDemoSplatsStatus s = ds::BrDemoSplatsState();
+            return nlohmann::json{ { "registered", s.registered }, { "available", s.available },
+                { "grid", { ds::kGridX, ds::kGridY } }, { "region", { ds::kRegionMin, ds::kRegionMin + ds::kRegionSize } },
+                { "tiles", s.tiles }, { "empty_tiles", s.emptyTiles }, { "records", s.records }, { "stride_rows", s.strideRows },
+                { "textures", s.textures }, { "textures_ready", s.texturesReady }, { "uploads", s.uploads },
+                { "uploaded_available", s.uploadedAvailable }, { "uploaded_textures_ready", s.uploadedTexturesReady },
+                { "texture_states", s.textureStates } };
         });
         // example.contributor {variant, spheres}: the example surface contributor (OP8.4; BR_DEMO_EXAMPLE_CONTRIBUTOR=1): `variant`
         // "plain", "coat" or "off" picks the program the pass runs (every variant's pipeline is declared with the pass), `spheres`

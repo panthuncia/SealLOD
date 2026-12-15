@@ -204,6 +204,21 @@ batches (every program bin samples its rows' textures through descriptor indices
 divergence. What they add is incremental: one handle load per fold element (a record read) and the extra samples per pixel a
 data-sized list costs. These are measured where handles from data are first used (the `fold` land function).
 
+**LS3's cost, measured (OP9.2, 2026-12-15).** The `record-list` cost case runs `RecordList.cs` with the statistical
+profiler on the demo floor (`demo.splats` world tiles of 0-3 records). It compares two materials:
+`M_record_list` (two texture handles read from records, plus tint and scale) and `M_record_list_const`, the same graph with
+constant handles.
+- Per element, the list program opens the list once per read: 7 `MaterialsListOpen` calls, which share their state and
+  header rows. It also makes 6 record-row loads, one `uint4` per field, two of them handles, and 2 samples through
+  data handles with `NonUniformResourceIndex`. The const program makes 2 role samples and no list loads.
+- `EvaluateMaterialGroups`: deferred 0.868 against 0.792 ms (+0.077, +9.7%), stochastic 0.869 against 0.806 ms (+0.063,
+  +7.8%).
+- `PathTrace`: 1.762 against 1.783 ms (within noise).
+- Every other pass is within noise.
+
+The cost is the list's loads and the opens repeated per read (Materials_Cutover.md W104), not divergence: the floor's
+handles vary per world tile. `fold` (OP9.3) reads one element's fields once per iteration, so it pays the open once.
+
 **Limitations the decisions leave** (kept current as they are found):
 
 - A custom surface node's shape is one Slab closure, with or without a glint (W28); several closures wait for a user.

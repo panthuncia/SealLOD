@@ -1902,6 +1902,7 @@ PRIVATE
     ORGExampleMaterialKinds::ExampleMaterialKinds  # registered at startup (RegisterExampleKinds)
     BasicRenderer::ExampleProvidersPlugin  # the example material providers (OP8.3), registered at startup or by example.providers
     BasicRenderer::ExampleContributorPlugin  # the example surface contributor (OP8.4), BR_DEMO_EXAMPLE_CONTRIBUTOR=1
+    BasicRenderer::DemoSplatsPlugin  # the record list provider demo.splats (OP9.2), BR_DEMO_SPLATS=1
     ${BASICRENDERER_SPDLOG_TARGET}
     imgui::imgui
     Pix::headers

@@ -61,8 +61,8 @@ namespace slab::mg {
 					const bool classMatches = n.cls == NodeClass::Mix ? op == Op::BrMix
 						: n.cls == NodeClass::Weight                  ? op == Op::BrWeight
 						: n.cls == NodeClass::Layer                   ? op == Op::BrLayer
-						: n.cls == NodeClass::External                ? (op == Op::BrExternal || GetNodeDef(n.def).cls == NodeDefClass::Provider)
-						                                              : (op != Op::Unknown && op != Op::BrMaterial && op != Op::BrExternal && op != Op::BrMix
+						: n.cls == NodeClass::External                ? (IsBrExternalOp(op) || GetNodeDef(n.def).cls == NodeDefClass::Provider)
+						                                              : (op != Op::Unknown && op != Op::BrMaterial && !IsBrExternalOp(op) && op != Op::BrMix
 						                                                    && op != Op::BrWeight && op != Op::BrLayer && op != Op::BrSlab && op != Op::BrFuzz
 						                                                    && GetNodeDef(n.def).cls != NodeDefClass::Provider);
 					if (!classMatches) {
@@ -224,7 +224,11 @@ namespace slab::mg {
 						const Node& src = body.nodes[in.port.node];
 						const bool uniformParameter =
 							src.cls == NodeClass::Parameter && function != kInvalid && m_graph.functions[function].parameters[src.def].uniform;
-						if (!uniformParameter) {
+						// A texture handle from data (OP9.2, LS3): a record list's handle field may feed a uniform handle input (an
+						// image's file, a custom node's handle); the compiler samples it per sample.
+						const bool dataHandle = IsTextureHandle(expected.type) && src.cls == NodeClass::External && src.external < m_graph.externals.size() &&
+							m_graph.externals[src.external].read == ExternalRead::ListField;
+						if (!uniformParameter && !dataHandle) {
 							Error(DiagnosticCode::UniformConnected, function, id, k, label + " is uniform (static) and cannot be connected");
 							return false;
 						}
@@ -361,6 +365,9 @@ namespace slab::mg {
 					}
 					if (body.outputTypes[body.nodes[e.node].firstOutput].base != e.type.base) {
 						Error(DiagnosticCode::BadExternal, e.function, e.node, kInvalid, "declaration " + e.name + " type differs from its node's");
+					}
+					if (e.read == ExternalRead::ListField && e.field.empty()) {
+						Error(DiagnosticCode::BadExternal, e.function, e.node, kInvalid, "a record list read of " + e.name + " names no field");
 					}
 					if (e.type.base == BaseType::Surface && e.colorSpace != kWorkingColorSpace) {
 						Error(DiagnosticCode::BadExternal, e.function, e.node, kInvalid, "a surface value has no colour space");

@@ -1,6 +1,7 @@
 #include "SlabCore/MaterialProviders.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace slab::mg {
 
@@ -20,6 +21,91 @@ namespace slab::mg {
 		if (name == "screen") return ViewAddressing::Screen;
 		if (name == "instance") return ViewAddressing::Instance;
 		return ViewAddressing::Invalid;
+	}
+
+	uint32_t RecordFieldWords(BaseType type) {
+		switch (type) {
+		case BaseType::Float:
+		case BaseType::Integer:
+		case BaseType::Boolean: return 1;
+		case BaseType::Vector2: return 2;
+		case BaseType::Vector3:
+		case BaseType::Color3: return 3;
+		case BaseType::Vector4:
+		case BaseType::Color4:
+		case BaseType::Filename: return 4;
+		default: return 0;
+		}
+	}
+
+	uint32_t LayoutRecord(std::vector<RecordField>& fields) {
+		uint32_t word = 0;
+		for (RecordField& f : fields) {
+			const uint32_t n = RecordFieldWords(f.type);
+			if (n == 0) {
+				throw std::invalid_argument("record field " + f.name + ": a record cannot hold " + TypeName(f.type));
+			}
+			if ((word % 4u) + n > 4u) {
+				word = (word + 3u) & ~3u;
+			}
+			f.word = word;
+			word += n;
+		}
+		return std::max(1u, (word + 3u) / 4u);
+	}
+
+	std::optional<std::vector<RecordField>> ParseRecordSchema(std::string_view text) {
+		std::vector<RecordField> fields;
+		const auto trim = [](std::string_view v) {
+			while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\n' || v.front() == '\r')) {
+				v.remove_prefix(1);
+			}
+			while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\n' || v.back() == '\r')) {
+				v.remove_suffix(1);
+			}
+			return v;
+		};
+		size_t at = 0;
+		while (at <= text.size()) {
+			const size_t comma = std::min(text.find(',', at), text.size());
+			const std::string_view pair = trim(text.substr(at, comma - at));
+			at = comma + 1;
+			if (pair.empty()) {
+				if (comma == text.size()) {
+					break;
+				}
+				return std::nullopt;
+			}
+			const size_t colon = pair.find(':');
+			if (colon == std::string_view::npos) {
+				return std::nullopt;
+			}
+			RecordField f;
+			f.name = std::string(trim(pair.substr(0, colon)));
+			f.type = ParseType(trim(pair.substr(colon + 1)));
+			if (f.name.empty() || RecordFieldWords(f.type) == 0) {
+				return std::nullopt;
+			}
+			for (const RecordField& g : fields) {
+				if (g.name == f.name) {
+					return std::nullopt;
+				}
+			}
+			fields.push_back(std::move(f));
+		}
+		if (fields.empty()) {
+			return std::nullopt;
+		}
+		LayoutRecord(fields);
+		return fields;
+	}
+
+	std::string FormatRecordSchema(const std::vector<RecordField>& fields) {
+		std::string s;
+		for (const RecordField& f : fields) {
+			s += (s.empty() ? "" : ", ") + f.name + ":" + TypeName(f.type);
+		}
+		return s;
 	}
 
 	const char* ProviderDomainName(ProviderDomain domain) {
@@ -93,10 +179,25 @@ namespace slab::mg {
 		if (r.name.empty()) {
 			invalid(DiagnosticCode::ProviderInvalid, "a provider without a name");
 		}
-		if (!r.anyType && r.type.base == BaseType::Invalid) {
+		if (!r.anyType && r.type.base == BaseType::Invalid && !r.IsRecordList()) {
 			invalid(DiagnosticCode::ProviderInvalid, "provider " + r.name + " has no type");
 		}
-		if (r.shape == ProviderShape::ResourceView && r.fallbackResource.empty()) {
+		if (r.IsRecordList()) {
+			// A record list (OP9.2): a view over an export and a state, laid out here; an empty list is its fallback.
+			if (r.shape != ProviderShape::ResourceView) {
+				invalid(DiagnosticCode::ProviderInvalid, "record list " + r.name + " is not a resource view");
+			}
+			if (r.exportName.empty() || r.stateResource.empty()) {
+				invalid(DiagnosticCode::ProviderInvalid, "record list " + r.name + " has no export or no state resource");
+			}
+			try {
+				r.recordStride = LayoutRecord(r.record);
+			} catch (const std::invalid_argument& e) {
+				invalid(DiagnosticCode::ProviderInvalid, "record list " + r.name + ": " + e.what());
+			}
+			r.type = { BaseType::Integer, Space::None };
+			r.anyType = false;
+		} else if (r.shape == ProviderShape::ResourceView && r.fallbackResource.empty()) {
 			invalid(DiagnosticCode::ProviderInvalid, "view " + r.name + " has no fallback resource");
 		}
 		if (r.shape == ProviderShape::Function && r.hlslFunction.empty()) {
@@ -288,7 +389,29 @@ namespace slab::mg {
 				result.bindings.push_back(std::move(b));
 				continue;
 			}
-			if (!p->anyType && p->type.base != e.type.base) {
+			if (e.read != ExternalRead::Value || p->IsRecordList()) {
+				// A record list read (OP9.2) binds only to a record list, and a value only to a value provider; a field read names a
+				// field of the provider's schema, of the read's type.
+				std::string why;
+				if (e.read == ExternalRead::Value) {
+					why = "provider " + p->name + " is a record list, read through br_list_count and br_list_get";
+				} else if (!p->IsRecordList()) {
+					why = "provider " + p->name + " is not a record list";
+				} else if (e.read == ExternalRead::ListField) {
+					const RecordField* f = p->FindField(e.field);
+					if (!f) {
+						why = "record list " + p->name + " has no field " + e.field;
+					} else if (f->type != e.type.base) {
+						why = "field " + e.field + " of " + p->name + " is " + TypeName(f->type) + ", the read " + TypeName(e.type.base);
+					}
+				}
+				if (!why.empty()) {
+					setRead(BindingState::Rejected);
+					report(Severity::Error, DiagnosticCode::ProviderTypeMismatch, e.function, e.node, e.name, why + ": the default");
+					result.bindings.push_back(std::move(b));
+					continue;
+				}
+			} else if (!p->anyType && p->type.base != e.type.base) {
 				setRead(BindingState::Rejected);
 				report(Severity::Error, DiagnosticCode::ProviderTypeMismatch, e.function, e.node, e.name,
 					"provider " + p->name + " is " + TypeName(p->type.base) + ", the declaration " + TypeName(e.type.base) + ": the default");

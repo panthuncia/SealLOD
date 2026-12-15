@@ -163,6 +163,80 @@
     <output name="out" type="brsurface" />
   </nodedef>
 
+  <!-- Record lists (OP9.2, plan §11.5): an external whose value at a sample is a list of records, each with the typed fields
+       its provider's record schema names (a resource view provider with brrecord). br_list_count is the list's length at the
+       sample (0 when no provider is registered, the provider's resource is absent this frame, or the sample is outside it).
+       br_list_get reads one field of record `index`; an index outside [0, count) reads `default`. A filename field is a
+       texture handle from data: it has no default (absent, it is no texture, and an image sampling it reads its own default). -->
+  <nodedef name="ND_br_list_count" node="br_list_count" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" doc="The registered record list, e.g. demo.splats." />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="integer" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_float" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" doc="The record field, by its name in the provider's schema." />
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="float" value="0.0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_integer" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="integer" value="0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="integer" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_color3" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_color4" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="color4" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_vector2" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="vector2" value="0.0, 0.0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="vector2" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_vector3" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="vector3" value="0.0, 0.0, 0.0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="vector3" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_vector4" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="default" type="vector4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="vector4" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_filename" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="filename" />
+  </nodedef>
+
   <!-- ======================================================================== -->
   <!-- Material (§3.6)                                                          -->
   <!-- ======================================================================== -->

@@ -108,6 +108,11 @@
 
 // MaterialsHostSampleRole's sampleId for a sample a custom node's function takes (not one of the program's samples).
 #define MATERIALS_SAMPLE_CUSTOM 0xFFFFFFFFu
+// MaterialsHostSampleRole's role for a texture handle from data (a record list's handle field, LS3), not a binding role of
+// the program. Its descriptor may differ per element: the host indexes it with NonUniformResourceIndex and reports its
+// streaming demand per texture (a program's footprint feedback is per binding role and does not cover it). No gradient
+// comes with it beyond the sample's own coordinate derivatives.
+#define MATERIALS_ROLE_DATA 0xFFFFFFFEu
 
 // A material instance row (plan §5.2; Materials/MaterialInstanceData.h InstanceRow): 16 bytes.
 struct MaterialsInstanceRow
@@ -385,6 +390,36 @@ MaterialsTexture MaterialsRoleTexture(MaterialsInstanceRow row, uint role)
     {
         t.entry = MaterialsRoleEntry(row, role);
     }
+    return t;
+}
+
+// No texture (a record list has no handle at this sample): an image sampling it reads its default.
+MaterialsTexture MaterialsNullTexture()
+{
+    MaterialsTexture t;
+    t.entry.descriptorIndex = MATERIAL_BINDING_INVALID_INDEX;
+    t.entry.samplerIndex = MATERIAL_BINDING_INVALID_INDEX;
+    t.entry.streamingTextureID = 0u;
+    t.entry.packedRole = 0u;
+    t.role = MATERIALS_ROLE_DATA;
+    return t;
+}
+
+bool MaterialsTextureValid(MaterialsTexture t)
+{
+    return t.entry.descriptorIndex != MATERIAL_BINDING_INVALID_INDEX && t.entry.samplerIndex != MATERIAL_BINDING_INVALID_INDEX;
+}
+
+// A texture handle from data: a record's four words laid out as a binding span entry (descriptor index, sampler index,
+// streaming texture id, packed bits: the constant address modes and the sRGB view, MATERIALS_SPAN_*).
+MaterialsTexture MaterialsDataTexture(uint4 words)
+{
+    MaterialsTexture t;
+    t.entry.descriptorIndex = words.x;
+    t.entry.samplerIndex = words.y;
+    t.entry.streamingTextureID = words.z;
+    t.entry.packedRole = words.w;
+    t.role = MATERIALS_ROLE_DATA;
     return t;
 }
 

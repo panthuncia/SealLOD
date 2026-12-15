@@ -293,7 +293,8 @@ if(TARGET MaterialXFormat)
         numeric_edges.mtlx
         derivative_rules.mtlx
         pom_texture_handle.mtlx
-        object_triplanar.mtlx)
+        object_triplanar.mtlx
+        record_list.mtlx)
     list(TRANSFORM MATERIALS_MTLX_FIXTURES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/")
     set(_materials_mtlx_args --mtlx-libraries "${_materials_mtlx_libraries}" --brlib "${MATERIALS_BRLIB_DIR}")
     add_test(NAME MaterialsMtlxFixtureTests COMMAND MaterialsMtlxValidate ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})

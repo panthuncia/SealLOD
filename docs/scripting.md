@@ -108,6 +108,7 @@ them (`--scenarios`). They use these demo commands (`ctx.Commands.Invoke`, also 
 | `material.set`, `material.time`, `material.dynamic`, `material.instance`, `material.overlay` | | Edits a material's base colour, holds the program time, sets a dynamic or per-instance value, opts an object into an overlay source. |
 | `example.providers` | `register`, `wetness`, `phase` | The example provider module (`Plugins/ExampleMaterialProviders`). `register: true` registers its provider library now, mid-run, so the programs that named its providers unbound recompile and rebind; `wetness` switches its view's producer pass (off: the view reads its fallback); `phase` moves the pattern. Replies with `registered`, `wetness`, `phase`, `frames`, `available_frames`, `script_rebinds` and `missing_stream_pairs`. |
 | `example.contributor` | `variant`, `spheres` | The example surface contributor (`Plugins/ExampleContributor`). `variant` is `plain` (one slab), `coat` (a coated program that stores records) or `off`; `spheres` is a list of at most 4 `{center: [x, y, z], radius, tint: [r, g, b]}`. Replies with the state, each variant's program (`name`, `key`, `record_words`, `closures`) and `frames`/`drawn_frames`. |
+| `demo.splats` | `available`, `textures` | The demo's record list `demo.splats` (OP9.2, `BasicRenderer/src/Integrations/DemoSplats`): `available: false` clears the state's availability flag, so every read finds an empty list (count 0, defaults); `textures` is a list of at most 3 image file paths (the first loaded as sRGB colour, the others as linear data) that the records' handles name. Replies with the state (`registered`, `available`, `grid`, `region`, `tiles`, `empty_tiles`, `records`, `stride_rows`, `textures`, `textures_ready`, `uploads`, `uploaded_available`, `uploaded_textures_ready`, `texture_states`). |
 | `surface.pick` | `x`, `y` | Decodes one pixel of the canonical surface (family, closures, records). |
 
 The example modules are opt-in, because their shader prefixes must be registered before anything compiles:
@@ -117,6 +118,7 @@ The example modules are opt-in, because their shader prefixes must be registered
 | `BR_DEMO_EXAMPLE_PROVIDERS=startup` | Registers the example providers' shader root and provider library at startup, with the wetness pass. |
 | `BR_DEMO_EXAMPLE_PROVIDERS=late` | Registers the shader root and the pass, but the library only when `example.providers {register: true}` asks (`providers`, `providers-pt`). |
 | `BR_DEMO_EXAMPLE_CONTRIBUTOR=1` | Registers the example contributor's shaders, view interface and pass (`contributor-coat`); `example.contributor` then switches it. |
+| `BR_DEMO_SPLATS=1` | Registers the demo record list `demo.splats` (its provider library and its upload pass) at startup (`record-list`, `record-list-pt`, `record-list-coverage`, `-rays`); `demo.splats` then switches it. |
 
 The example closure kinds (`Plugins/ExampleMaterialKinds`) need no switch: the demo registers them at startup.
 

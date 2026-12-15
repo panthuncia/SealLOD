@@ -574,6 +574,11 @@ namespace slab::mg {
 				if (!read || b.marker || decl.missing != MissingPolicy::Default) {
 					return std::nullopt;
 				}
+				if (decl.read == ExternalRead::ListField && IsTextureHandle(decl.type.base)) {
+					// A texture handle from data (OP9.2) stays a read: folded to a literal, an image's file would become a binding
+					// role. Unbound, it generates the null texture, and the image reads its default.
+					return std::nullopt;
+				}
 				const int32_t k = InputIndex(w, "default");
 				if (k >= 0) {
 					const WRef &r = w.in[k].ref;

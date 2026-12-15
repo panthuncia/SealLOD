@@ -588,6 +588,7 @@ add_subdirectory("Plugins/Hair")
 add_subdirectory("BasicRenderer/src/Integrations/Hair" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/Hair")
 add_subdirectory("BasicRenderer/src/Integrations/ExampleProviders" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/ExampleProviders")
 add_subdirectory("BasicRenderer/src/Integrations/ExampleContributor" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/ExampleContributor")
+add_subdirectory("BasicRenderer/src/Integrations/DemoSplats" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/DemoSplats")
 
 add_subdirectory("CLodCacheTool")
 add_subdirectory("LensCore")

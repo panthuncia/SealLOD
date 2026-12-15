@@ -532,6 +532,15 @@ namespace slab::mg {
 				return entry ? &*entry : nullptr;
 			}
 
+			void NoteList(const ProviderRegistration &provider, ViewAddressing addressing) {
+				for (const HlslList &l : out.lists) {
+					if (l.provider == provider.name) {
+						return;
+					}
+				}
+				out.lists.push_back({provider.name, provider.record, provider.recordStride, provider.exportName, provider.stateResource, addressing});
+			}
+
 			void Include(const string &file) {
 				if (!file.empty() && std::find(includes.begin(), includes.end(), file) == includes.end()) {
 					includes.push_back(file);
@@ -1431,6 +1440,10 @@ namespace slab::mg {
 				const BaseType T = OutType(n, 0);
 				const uint32_t kFile = def.InputIndex("file"), kDefault = def.InputIndex("default"), kUv = def.InputIndex("texcoord");
 				const string fallback = Bcast(Raw(n, kDefault), InType(n, kDefault), T);
+				if (const std::optional<string> h = DataHandle(n, kFile)) {
+					EmitDataImage(n, *h, fallback, kUv, T);
+					return;
+				}
 				const uint32_t literal = FileLiteral(n, kFile);
 				const auto role = m_gen.roleOfLiteral.find(literal);
 				if (literal == kInvalid || role == m_gen.roleOfLiteral.end()) {
@@ -1462,6 +1475,35 @@ namespace slab::mg {
 				m_val[n][0] = v;
 			}
 
+			// An image of a texture handle from data (OP9.2, LS3): sampled where the handle names a texture, through the host's
+			// MaterialsHostSampleRole with role MATERIALS_ROLE_DATA (the host indexes it non-uniformly and reports its streaming demand
+			// per texture). The handle's packed bits carry the constant address modes and the sRGB view as a span entry's do.
+			void EmitDataImage(NodeId n, const string &handle, const string &fallback, uint32_t kUv, BaseType T) {
+				const Node &node = m_g.body.nodes[n];
+				const string uv = Bcast(Raw(n, kUv), InType(n, kUv), BaseType::Vector2);
+				const string dx = RawGrad(n, kUv, 0), dy = RawGrad(n, kUv, 1);
+				const uint32_t id = m_gen.Sample(n, kInvalid, !dx.empty());
+				m_gen.out.samples[id].data = true;
+				const string v = Var(n, 0);
+				const string t = "t" + std::to_string(n), x = "x" + std::to_string(n);
+				Line(std::format("const float2 {} = {};", t, uv));
+				Line(std::format("{} {} = {};", HlslType(T), v, fallback));
+				Line(std::format("if (MaterialsTextureValid({}) && !MaterialsRoleOutside({}.entry, {}))", handle, handle, t));
+				Line("{");
+				const string gx = dx.empty() ? "0.0f.xx" : std::format("float2(({0}).x, -({0}).y)", dx);
+				const string gy = dy.empty() ? "0.0f.xx" : std::format("float2(({0}).x, -({0}).y)", dy);
+				Line(std::format("\tconst float4 {} = MaterialsHostSampleRole(s, {}.entry, {}.role, {}u, float2({}.x, 1.0f - {}.y), {}, {});", x, handle, handle, id, t,
+								 t, gx, gy));
+				if (node.colorSpace == ColorSpace::SrgbRec709 && IsColorType(T)) {
+					Line(std::format("\t{} = ({}.entry.packedRole & MATERIALS_SPAN_SRGB_VIEW) != 0u ? {} : {};", v, handle, FromFloat4(x, T),
+									 DecodeColor(FromFloat4(x, T), T, node.colorSpace)));
+				} else {
+					Line(std::format("\t{} = {};", v, DecodeColor(FromFloat4(x, T), T, node.colorSpace)));
+				}
+				Line("}");
+				m_val[n][0] = v;
+			}
+
 			// The default of an external value: its node's `default` input, else the declaration's fallback.
 			string ExternalDefault(NodeId n, BaseType T, std::array<string, 2> &grads) {
 				const NodeDef &def = GetNodeDef(m_g.body.nodes[n].def);
@@ -1481,6 +1523,10 @@ namespace slab::mg {
 				const Node &node = m_g.body.nodes[n];
 				const ExternalDecl &decl = m_g.externals[node.external];
 				const BaseType T = decl.type.base;
+				if (decl.read != ExternalRead::Value) {
+					EmitListRead(n);
+					return;
+				}
 				if (T == BaseType::Surface || !Emitted(T)) {
 					return; // surfaces: Tree(); strings are static
 				}
@@ -1571,6 +1617,122 @@ namespace slab::mg {
 				}
 			}
 
+			// A record list's read (OP9.2; plan §11.5 "Record lists"): br_list_count is the list's length at the sample, br_list_get one
+			// field of record `index`, its default outside [0, count). A texture handle field is a MaterialsTexture from data
+			// (MATERIALS_ROLE_DATA), the null texture where it has no record. Unbound (no provider, a rejected one): the count is 0 and
+			// every field its default (the compiler folds both; a marker declaration notes them).
+			void EmitListRead(NodeId n) {
+				const Node &node = m_g.body.nodes[n];
+				const ExternalDecl &decl = m_g.externals[node.external];
+				const BaseType T = decl.type.base;
+				const Binding *binding = node.external < m_gen.link.bindings.size() ? &m_gen.link.bindings[node.external] : nullptr;
+				const BindingState state = binding ? binding->State(m_slice) : BindingState::Missing;
+				const bool handle = IsTextureHandle(T);
+				if (!handle && !Emitted(T)) {
+					return;
+				}
+				const string v = Var(n, 0);
+				if (handle) {
+					Line(std::format("MaterialsTexture {} = MaterialsNullTexture();", v));
+				} else if (decl.read == ExternalRead::ListCount) {
+					Line(std::format("int {} = 0;", v));
+				} else {
+					std::array<string, 2> unused;
+					Line(std::format("{} {} = {};", HlslType(T), v, ExternalDefault(n, T, unused)));
+				}
+				m_val[n][0] = v;
+				const ProviderRegistration *provider = state == BindingState::Bound && binding ? binding->provider.get() : nullptr;
+				if (!provider || !provider->IsRecordList()) {
+					if (binding && binding->marker) {
+						Line("MATERIALS_PROGRAM_NOTE_DEFAULT();");
+						m_gen.out.notesDefaults = true;
+					}
+					return;
+				}
+				const string list = ListOpen(n, *provider);
+				if (list.empty()) {
+					return;
+				}
+				if (decl.read == ExternalRead::ListCount) {
+					Line(std::format("{} = int({}.count);", v, list));
+					return;
+				}
+				const RecordField *field = provider->FindField(decl.field);
+				if (!field) {
+					m_gen.Report(Severity::Error, n, "record list " + provider->name + " has no field " + decl.field);
+					return;
+				}
+				const NodeDef &def = GetNodeDef(node.def);
+				const uint32_t kIndex = def.InputIndex("index");
+				const string index = kIndex != kInvalid ? Bcast(Raw(n, kIndex), InType(n, kIndex), BaseType::Integer) : string("0");
+				const string i = m_gen.Unique("li");
+				const string r = m_gen.Unique("lr");
+				Line(std::format("const int {} = {};", i, index));
+				Line(std::format("if ({} >= 0 && uint({}) < {}.count)", i, i, list));
+				Line("{");
+				Line(std::format("\tconst uint4 {} = MaterialsListRow({}, uint({}), {}u);", r, list, i, field->word / 4u));
+				const uint32_t c = field->word % 4u;
+				const char *lanes = "xyzw";
+				const auto words = [&](uint32_t count) { return r + "." + std::string(lanes + c, count); };
+				string value;
+				switch (T) {
+				case BaseType::Float: value = "asfloat(" + words(1) + ")"; break;
+				case BaseType::Integer: value = "asint(" + words(1) + ")"; break;
+				case BaseType::Boolean: value = "(" + words(1) + " != 0u)"; break;
+				case BaseType::Vector2: value = "asfloat(" + words(2) + ")"; break;
+				case BaseType::Vector3:
+				case BaseType::Color3: value = "asfloat(" + words(3) + ")"; break;
+				case BaseType::Vector4:
+				case BaseType::Color4: value = "asfloat(" + words(4) + ")"; break;
+				case BaseType::Filename: value = "MaterialsDataTexture(" + r + ")"; break;
+				default:
+					m_gen.Report(Severity::Error, n, std::string("a record field of type ") + TypeName(T));
+					value = handle ? string("MaterialsNullTexture()") : Zero(T);
+					break;
+				}
+				if (IsColorType(T)) {
+					value = DecodeColor(value, T, binding->sourceColorSpace);
+				}
+				Line(std::format("\t{} = {};", v, value));
+				Line("}");
+			}
+
+			// Opens a record list at the sample (materialProviderView.hlsli MaterialsListOpen): the coordinate its addressing names,
+			// the cell's header, the provider's export and state named by their resources (each optional: absent, the list is empty).
+			// Returns the MaterialsList variable, or empty after reporting an addressing with no generated accessor.
+			string ListOpen(NodeId n, const ProviderRegistration &provider) {
+				const ViewAddressing addressing = ParseViewAddressing(provider.addressing);
+				const char *input = addressing == ViewAddressing::WorldPlanar ? "Pworld" : addressing == ViewAddressing::Uv ? "uv0" : nullptr;
+				if (!input) {
+					m_gen.Report(Severity::Error, n,
+								 std::format("record list {}: no accessor for addressing '{}' (world-planar and uv are generated)", provider.name, provider.addressing));
+					return {};
+				}
+				m_gen.Include("MaterialsShaders/include/materialProviderView.hlsli");
+				m_gen.NoteList(provider, addressing);
+				const uint32_t slot = m_gen.Input(input, HlslInputSource::Host, addressing == ViewAddressing::Uv ? BaseType::Vector2 : BaseType::Vector3, false, true);
+				const string list = m_gen.Unique("l");
+				Line(std::format("MaterialsList {} = MaterialsListEmpty();", list));
+				Line(std::format("{{ float4 c, cx, cy; if (MaterialsHostInput(s, MATERIALS_INPUT_HOST, 0x{:08x}u, {}u, c, cx, cy)) {{ {} = MaterialsListOpen({}u, c, "
+								 "OptionalResourceDescriptorIndex({}), OptionalResourceDescriptorIndex({}), {}u); }} }}",
+								 HlslInputId(input), slot, list, static_cast<uint32_t>(addressing), provider.exportName, provider.stateResource, provider.recordStride));
+				return list;
+			}
+
+			// The texture handle behind an image's or a custom node's handle input when it is a value from data (a record list's
+			// field, OP9.2), or nullopt for a binding role.
+			std::optional<string> DataHandle(NodeId n, uint32_t k) {
+				const Input &in = In(n, k);
+				if (in.source != InputSource::Connection) {
+					return std::nullopt;
+				}
+				const Node &src = m_g.body.nodes[in.port.node];
+				if (src.cls != NodeClass::External || src.external >= m_g.externals.size() || m_g.externals[src.external].read != ExternalRead::ListField) {
+					return std::nullopt;
+				}
+				return Port(in.port);
+			}
+
 			// A resource view's read (OP8.3; plan §3.3 "Resource view"): the coordinate its standard addressing names, read from the
 			// host (the world position, or UV set 0), then MaterialsViewRead over the provider's export, fallback and state, named by
 			// their resources (the slot scan binds them; each is optional: a pass whose graph lacks one reads it as absent). Returns
@@ -1624,6 +1786,10 @@ namespace slab::mg {
 				for (uint32_t k = 0; k < def.inputs.size(); ++k) {
 					const BaseType t = def.inputs[k].type.base;
 					if (IsTextureHandle(t)) {
+						if (const std::optional<string> h = DataHandle(n, k)) {
+							args.push_back(*h); // a handle from data (OP9.2): the function samples it as any MaterialsTexture
+							continue;
+						}
 						const uint32_t literal = FileLiteral(n, k);
 						const auto role = m_gen.roleOfLiteral.find(literal);
 						if (role == m_gen.roleOfLiteral.end()) {

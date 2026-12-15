@@ -300,8 +300,8 @@ namespace {
 
 	int RunFixtures() {
 		const auto start = std::chrono::steady_clock::now();
-		if (g_args.fixtures.size() != 30) {
-			std::printf("FAIL expected the 30 fixtures, got %zu\n", g_args.fixtures.size());
+		if (g_args.fixtures.size() != 31) {
+			std::printf("FAIL expected the 31 fixtures, got %zu\n", g_args.fixtures.size());
 			return EXIT_FAILURE;
 		}
 		std::vector<std::string> failures;

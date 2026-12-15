@@ -1,0 +1,90 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709_scene">
+  <!--
+    Fixture: record lists and texture handles from data (Materials_Overhaul_Plan.md §11.5, OP9.2; Layered Study LS3).
+    test.splats is a record list (a resource view with a record schema: tint:color3, weight:float, tex:filename), addressed
+    by UV set 0 in cells; a host's tests register it, other consumers leave it unbound (count 0, every field its default).
+    br_list_count reads the length at the sample, br_list_get a field of record `index` (test.splat_index, a host value):
+    its default outside [0, count). The tex field is a texture handle from data: an image samples it (its own default where
+    the record has no texture), and a custom node takes it as an argument. test.unregistered is never registered: compile
+    missing, count 0 and the defaults.
+  -->
+  <nodedef name="ND_fixture_list_probe" node="fixture_list_probe" nodegroup="texture2d" doc="Samples a texture handle argument at a coordinate; black without a texture.">
+    <input name="tex" type="filename" value="" uniform="true" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <implementation name="IM_fixture_list_probe_brhlsl" nodedef="ND_fixture_list_probe" target="brhlsl" file="FixtureShaders/fixtureListProbe.hlsli"
+    function="FixtureListProbe" brpure="true" brderivative="none" brrequires="texcoord" brstages="surface" />
+
+  <nodegraph name="NG_splats">
+    <br_external name="splat_index" type="integer">
+      <input name="name" type="string" value="test.splat_index" />
+    </br_external>
+    <br_list_count name="count" type="integer">
+      <input name="name" type="string" value="test.splats" />
+    </br_list_count>
+    <br_list_get name="tint" type="color3">
+      <input name="name" type="string" value="test.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" nodename="splat_index" />
+      <input name="default" type="color3" value="0.2, 0.3, 0.4" />
+    </br_list_get>
+    <br_list_get name="weight" type="float">
+      <input name="name" type="string" value="test.splats" />
+      <input name="field" type="string" value="weight" />
+      <input name="index" type="integer" nodename="splat_index" />
+      <input name="default" type="float" value="0.5" />
+    </br_list_get>
+    <br_list_get name="handle" type="filename">
+      <input name="name" type="string" value="test.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" nodename="splat_index" />
+    </br_list_get>
+    <br_list_get name="first_handle" type="filename">
+      <input name="name" type="string" value="test.splats" />
+      <input name="field" type="string" value="tex" />
+    </br_list_get>
+    <image name="tex" type="color3">
+      <input name="file" type="filename" nodename="handle" />
+      <input name="default" type="color3" value="0.9, 0.1, 0.1" />
+    </image>
+    <fixture_list_probe name="probe" type="color3">
+      <input name="tex" type="filename" nodename="first_handle" />
+    </fixture_list_probe>
+    <br_list_count name="missing_count" type="integer">
+      <input name="name" type="string" value="test.unregistered" />
+    </br_list_count>
+    <br_list_get name="missing_tint" type="color3">
+      <input name="name" type="string" value="test.unregistered" />
+      <input name="field" type="string" value="tint" />
+      <input name="default" type="color3" value="0.7, 0.6, 0.5" />
+    </br_list_get>
+    <convert name="count_f" type="float">
+      <input name="in" type="integer" nodename="count" />
+    </convert>
+    <convert name="missing_count_f" type="float">
+      <input name="in" type="integer" nodename="missing_count" />
+    </convert>
+    <multiply name="albedo" type="color3">
+      <input name="in1" type="color3" nodename="tint" />
+      <input name="in2" type="color3" nodename="tex" />
+    </multiply>
+    <output name="count_out" type="float" nodename="count_f" />
+    <output name="tint_out" type="color3" nodename="tint" />
+    <output name="weight_out" type="float" nodename="weight" />
+    <output name="tex_out" type="color3" nodename="tex" />
+    <output name="probe_out" type="color3" nodename="probe" />
+    <output name="missing_count_out" type="float" nodename="missing_count_f" />
+    <output name="missing_tint_out" type="color3" nodename="missing_tint" />
+    <output name="albedo_out" type="color3" nodename="albedo" />
+  </nodegraph>
+
+  <br_slab name="splatted" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_splats" output="albedo_out" />
+    <input name="roughness" type="float" nodegraph="NG_splats" output="weight_out" />
+  </br_slab>
+  <br_material name="M_record_list" type="material">
+    <input name="surface" type="brsurface" nodename="splatted" />
+  </br_material>
+</materialx>

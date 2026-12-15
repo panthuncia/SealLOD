@@ -38,6 +38,8 @@ namespace slab::mg {
 		Image, Hextiledimage, Hextilednormalmap, Heighttonormal,
 		// brlib.
 		BrSlab, BrFuzz, BrMix, BrWeight, BrLayer, BrExternal, BrMaterial,
+		// brlib record lists (OP9.2): externals whose value is a list (MaterialGraph.h ExternalRead).
+		BrListCount, BrListGet,
 		Count,
 		Unknown = 0xffff,
 	};
@@ -45,6 +47,8 @@ namespace slab::mg {
 	const char* OpName(Op op); // the MaterialX node name
 	Op OpFromName(std::string_view node);
 	inline bool IsPrimitiveOp(Op op) { return static_cast<uint32_t>(op) < kPrimitiveOpCount; }
+	// brlib's external declarations: br_external and the record list reads (br_list_count, br_list_get).
+	inline bool IsBrExternalOp(Op op) { return op == Op::BrExternal || op == Op::BrListCount || op == Op::BrListGet; }
 
 	enum class NodeDefClass : uint8_t {
 		Primitive = 0, // a value node the compiler implements

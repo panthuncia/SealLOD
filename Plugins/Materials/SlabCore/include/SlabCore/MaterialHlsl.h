@@ -81,6 +81,19 @@ namespace slab::mg {
 		NodeId node = kInvalid; // the canonical image node
 		uint32_t role = kInvalid;
 		bool gradients = false; // its coordinate carries a dual (else SampleGrad with zero gradients)
+		// A texture handle from data (OP9.2, LS3): the handle is a record list's field, not a binding role (role is kInvalid). The
+		// host samples it with NonUniformResourceIndex and reports streaming demand per texture (MATERIALS_ROLE_DATA).
+		bool data = false;
+	};
+
+	// A record list the program reads (OP9.2): its provider, its schema as laid out, and where its resources are named.
+	struct HlslList {
+		std::string provider;
+		std::vector<RecordField> record;
+		uint32_t stride = 0; // rows
+		std::string exportName;
+		std::string stateResource;
+		ViewAddressing addressing = ViewAddressing::WorldPlanar;
 	};
 
 	// A Parameter-mode Mix of two Slab or Fuzz closures: the merge (SlabFit.h MergeClosures, which needs the slab tables) is the
@@ -148,6 +161,7 @@ namespace slab::mg {
 		// debug view, materialDebug.hlsli): a provider's read (function, view, stream) or a marker declaration with no provider.
 		bool notesDefaults = false;
 		std::vector<HlslSample> samples;
+		std::vector<HlslList> lists; // record lists read (OP9.2), in first-read order
 		FeedbackPlan feedback; // footprint feedback: the bases FeedbackFootprint reports and each role's base and offset
 		HlslSurfaceLayout surface;
 		// The fit plans the file holds (kFitOps): one per preset in Program::fits order, then SurfaceLite's; none when the

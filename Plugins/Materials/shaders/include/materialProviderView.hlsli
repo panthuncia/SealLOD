@@ -16,6 +16,8 @@
 #define MATERIALS_VIEW_ADDRESSING_UV 1u           // ViewAddressing::Uv
 #define MATERIALS_VIEW_ABSENT 0xFFFFFFFFu
 
+// A host that serves no resource view (the codegen test, without a descriptor heap) defines MATERIALS_HOST_NO_VIEWS.
+#ifndef MATERIALS_HOST_NO_VIEWS
 float4 MaterialsViewTexel(Texture2D<float4> t, int2 p, int2 size)
 {
     return t.Load(int3(clamp(p, int2(0, 0), size - 1), 0));
@@ -83,6 +85,91 @@ bool MaterialsViewRead(uint addressing, float4 c, float4 cx, float4 cy, uint exp
     ddx = dU * uvx.x + dV * uvx.y;
     ddy = dU * uvy.x + dV * uvy.y;
     return true;
+}
+#endif
+
+// --- Record lists (OP9.2; Materials_Overhaul_Plan.md §11.5 "Record lists") ------------------------------------------------------
+// A record list is a resource view whose export is a StructuredBuffer<uint4>: rows [0, cells) are the cells' headers (x: the
+// cell's first record row, y: its record count), the records follow, `stride` rows each (SlabCore LayoutRecord). The state is
+// the view's ([0].x available this frame; [1], [2] the planar rows for world-planar) and [3].xy the cell grid over [0, 1]^2.
+// Without the state or the export, when unavailable, or outside [0, 1]^2, the list is empty (count 0: every field reads its
+// default). The generated code reads MaterialsListOpen once per read and MaterialsListRow for a field's row.
+//
+// A host may serve the buffers itself (the codegen test does): define MATERIALS_HOST_LIST_LOADS and
+// uint4 MaterialsHostListStateRow(uint stateIndex, uint row) and uint4 MaterialsHostListRow(uint exportIndex, uint row).
+
+#ifndef MATERIALS_HOST_LIST_LOADS
+uint4 MaterialsHostListStateRow(uint stateIndex, uint row)
+{
+    StructuredBuffer<uint4> state = ResourceDescriptorHeap[stateIndex];
+    return state[row];
+}
+
+uint4 MaterialsHostListRow(uint exportIndex, uint row)
+{
+    StructuredBuffer<uint4> records = ResourceDescriptorHeap[NonUniformResourceIndex(exportIndex)];
+    return records[row];
+}
+#endif
+
+struct MaterialsList
+{
+    uint records; // the export's descriptor index
+    uint first;   // the cell's first record row
+    uint count;   // records in the cell (0: empty)
+    uint stride;  // rows per record
+};
+
+MaterialsList MaterialsListEmpty()
+{
+    MaterialsList l;
+    l.records = MATERIALS_VIEW_ABSENT;
+    l.first = 0u;
+    l.count = 0u;
+    l.stride = 1u;
+    return l;
+}
+
+MaterialsList MaterialsListOpen(uint addressing, float4 c, uint exportIndex, uint stateIndex, uint strideRows)
+{
+    MaterialsList l = MaterialsListEmpty();
+    if (stateIndex == MATERIALS_VIEW_ABSENT || exportIndex == MATERIALS_VIEW_ABSENT)
+    {
+        return l;
+    }
+    if (MaterialsHostListStateRow(stateIndex, 0u).x == 0u)
+    {
+        return l;
+    }
+    float2 uv;
+    if (addressing == MATERIALS_VIEW_ADDRESSING_WORLD_PLANAR)
+    {
+        const float4 u = asfloat(MaterialsHostListStateRow(stateIndex, 1u));
+        const float4 v = asfloat(MaterialsHostListStateRow(stateIndex, 2u));
+        uv = float2(dot(float4(c.xyz, 1.0f), u), dot(float4(c.xyz, 1.0f), v));
+    }
+    else
+    {
+        uv = float2(c.x, 1.0f - c.y); // MaterialX texcoord, as MaterialsViewRead
+    }
+    if (any(uv < 0.0f) || any(uv > 1.0f))
+    {
+        return l;
+    }
+    const uint2 grid = max(MaterialsHostListStateRow(stateIndex, 3u).xy, uint2(1u, 1u));
+    const uint2 cell = min(uint2(uv * float2(grid)), grid - 1u);
+    const uint4 header = MaterialsHostListRow(exportIndex, cell.y * grid.x + cell.x);
+    l.records = exportIndex;
+    l.first = header.x;
+    l.count = header.y;
+    l.stride = max(strideRows, 1u);
+    return l;
+}
+
+// Row `row` of record `element` (the caller checks element < l.count).
+uint4 MaterialsListRow(MaterialsList l, uint element, uint row)
+{
+    return MaterialsHostListRow(l.records, l.first + element * l.stride + row);
 }
 
 #endif

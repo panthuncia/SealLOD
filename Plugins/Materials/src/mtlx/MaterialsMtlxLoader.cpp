@@ -671,6 +671,7 @@ namespace materials::mtlx {
 					break;
 				}
 				case Op::BrExternal:
+				case Op::BrListGet:
 					colorSpace = colour && node->hasColorSpace() ? ColorSpaceOf(node->getColorSpace(), where) : kWorkingColorSpace;
 					break;
 				default: break;

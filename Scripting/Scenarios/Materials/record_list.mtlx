@@ -1,0 +1,260 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    RecordList.cs: the demo's record list demo.splats (Materials_Overhaul_Plan.md §11.5, OP9.2; the demo's BR_DEMO_SPLATS=1,
+    BasicRenderer/src/Integrations/DemoSplats/BrDemoSplats.h). Splat records over x, z in [-8, 8] m in a 4 x 4 grid of 4 m tiles,
+    0 to 3 records a tile, each record a texture handle from data (tex), a tint and a planar scale. On the floor:
+      0 records   the base colour, mid grey (also everywhere while the list is unavailable, and outside the region)
+      1 record    record 0's texture, sampled at the world x, z times its scale, times its tint
+      2+ records  the average of records 0 and 1, each so
+    A record with no texture reads the image's default, white: its plain tint.
+  -->
+  <nodegraph name="NG_record_list">
+    <br_list_count name="count" type="integer">
+      <input name="name" type="string" value="demo.splats" />
+    </br_list_count>
+    <convert name="count_f" type="float">
+      <input name="in" type="integer" nodename="count" />
+    </convert>
+    <position name="p_world" type="vector3">
+      <input name="space" type="string" value="world" />
+    </position>
+    <extract name="px" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="pz" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <combine2 name="planar" type="vector2">
+      <input name="in1" type="float" nodename="px" />
+      <input name="in2" type="float" nodename="pz" />
+    </combine2>
+
+    <!-- Record 0 -->
+    <br_list_get name="tex0" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" value="0" />
+    </br_list_get>
+    <br_list_get name="tint0" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" value="0" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="scale0" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" value="0" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="uv0" type="vector2">
+      <input name="in1" type="vector2" nodename="planar" />
+      <input name="in2" type="float" nodename="scale0" />
+    </multiply>
+    <image name="image0" type="color3">
+      <input name="file" type="filename" nodename="tex0" />
+      <input name="texcoord" type="vector2" nodename="uv0" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="splat0" type="color3">
+      <input name="in1" type="color3" nodename="image0" />
+      <input name="in2" type="color3" nodename="tint0" />
+    </multiply>
+
+    <!-- Record 1 -->
+    <br_list_get name="tex1" type="filename">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tex" />
+      <input name="index" type="integer" value="1" />
+    </br_list_get>
+    <br_list_get name="tint1" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" value="1" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="scale1" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" value="1" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="uv1" type="vector2">
+      <input name="in1" type="vector2" nodename="planar" />
+      <input name="in2" type="float" nodename="scale1" />
+    </multiply>
+    <image name="image1" type="color3">
+      <input name="file" type="filename" nodename="tex1" />
+      <input name="texcoord" type="vector2" nodename="uv1" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="splat1" type="color3">
+      <input name="in1" type="color3" nodename="image1" />
+      <input name="in2" type="color3" nodename="tint1" />
+    </multiply>
+
+    <!-- 0, 1, 2+ records -->
+    <clamp name="has1" type="float">
+      <input name="in" type="float" nodename="count_f" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <subtract name="count_less1" type="float">
+      <input name="in1" type="float" nodename="count_f" />
+      <input name="in2" type="float" value="1.0" />
+    </subtract>
+    <clamp name="has2" type="float">
+      <input name="in" type="float" nodename="count_less1" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <mix name="one" type="color3">
+      <input name="fg" type="color3" nodename="splat0" />
+      <input name="bg" type="color3" value="0.5, 0.5, 0.5" />
+      <input name="mix" type="float" nodename="has1" />
+    </mix>
+    <mix name="pair" type="color3">
+      <input name="fg" type="color3" nodename="splat1" />
+      <input name="bg" type="color3" nodename="splat0" />
+      <input name="mix" type="float" value="0.5" />
+    </mix>
+    <mix name="albedo" type="color3">
+      <input name="fg" type="color3" nodename="pair" />
+      <input name="bg" type="color3" nodename="one" />
+      <input name="mix" type="float" nodename="has2" />
+    </mix>
+    <output name="out" type="color3" nodename="albedo" />
+  </nodegraph>
+
+  <br_slab name="surface" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_record_list" output="out" />
+    <input name="roughness" type="float" value="0.7" />
+  </br_slab>
+  <br_material name="M_record_list" type="material">
+    <input name="surface" type="brsurface" nodename="surface" />
+  </br_material>
+
+  <!-- RecordList.cs' cost case (RECORD_LIST_PROFILE=1; Layered Study LS3): the same graph with constant texture handles (binding
+       roles: coat_checker.png for record 0, bumps_height.png for record 1), every other read from the list as above. Its cost
+       against M_record_list is what handles from data add: their loads and the non-uniform descriptor indexing. -->
+  <nodegraph name="NG_record_list_const">
+    <br_list_count name="count" type="integer">
+      <input name="name" type="string" value="demo.splats" />
+    </br_list_count>
+    <convert name="count_f" type="float">
+      <input name="in" type="integer" nodename="count" />
+    </convert>
+    <position name="p_world" type="vector3">
+      <input name="space" type="string" value="world" />
+    </position>
+    <extract name="px" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="pz" type="float">
+      <input name="in" type="vector3" nodename="p_world" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <combine2 name="planar" type="vector2">
+      <input name="in1" type="float" nodename="px" />
+      <input name="in2" type="float" nodename="pz" />
+    </combine2>
+
+    <!-- Record 0 -->
+    <br_list_get name="tint0" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" value="0" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="scale0" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" value="0" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="uv0" type="vector2">
+      <input name="in1" type="vector2" nodename="planar" />
+      <input name="in2" type="float" nodename="scale0" />
+    </multiply>
+    <image name="image0" type="color3">
+      <input name="file" type="filename" value="coat_checker.png" />
+      <input name="texcoord" type="vector2" nodename="uv0" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="splat0" type="color3">
+      <input name="in1" type="color3" nodename="image0" />
+      <input name="in2" type="color3" nodename="tint0" />
+    </multiply>
+
+    <!-- Record 1 -->
+    <br_list_get name="tint1" type="color3">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="tint" />
+      <input name="index" type="integer" value="1" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </br_list_get>
+    <br_list_get name="scale1" type="float">
+      <input name="name" type="string" value="demo.splats" />
+      <input name="field" type="string" value="scale" />
+      <input name="index" type="integer" value="1" />
+      <input name="default" type="float" value="1.0" />
+    </br_list_get>
+    <multiply name="uv1" type="vector2">
+      <input name="in1" type="vector2" nodename="planar" />
+      <input name="in2" type="float" nodename="scale1" />
+    </multiply>
+    <image name="image1" type="color3">
+      <input name="file" type="filename" value="bumps_height.png" />
+      <input name="texcoord" type="vector2" nodename="uv1" />
+      <input name="default" type="color3" value="1.0, 1.0, 1.0" />
+    </image>
+    <multiply name="splat1" type="color3">
+      <input name="in1" type="color3" nodename="image1" />
+      <input name="in2" type="color3" nodename="tint1" />
+    </multiply>
+
+    <!-- 0, 1, 2+ records -->
+    <clamp name="has1" type="float">
+      <input name="in" type="float" nodename="count_f" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <subtract name="count_less1" type="float">
+      <input name="in1" type="float" nodename="count_f" />
+      <input name="in2" type="float" value="1.0" />
+    </subtract>
+    <clamp name="has2" type="float">
+      <input name="in" type="float" nodename="count_less1" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <mix name="one" type="color3">
+      <input name="fg" type="color3" nodename="splat0" />
+      <input name="bg" type="color3" value="0.5, 0.5, 0.5" />
+      <input name="mix" type="float" nodename="has1" />
+    </mix>
+    <mix name="pair" type="color3">
+      <input name="fg" type="color3" nodename="splat1" />
+      <input name="bg" type="color3" nodename="splat0" />
+      <input name="mix" type="float" value="0.5" />
+    </mix>
+    <mix name="albedo" type="color3">
+      <input name="fg" type="color3" nodename="pair" />
+      <input name="bg" type="color3" nodename="one" />
+      <input name="mix" type="float" nodename="has2" />
+    </mix>
+    <output name="out" type="color3" nodename="albedo" />
+  </nodegraph>
+
+  <br_slab name="surface_const" type="brsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_record_list_const" output="out" />
+    <input name="roughness" type="float" value="0.7" />
+  </br_slab>
+  <br_material name="M_record_list_const" type="material">
+    <input name="surface" type="brsurface" nodename="surface_const" />
+  </br_material>
+</materialx>

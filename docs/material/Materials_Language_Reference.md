@@ -544,11 +544,20 @@ MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping an
 
 - **Iterative techniques are custom nodes** that take the textures they march as **texture handles**: inputs of type
   `filename` (uniform, as MaterialX requires). A handle is a binding role of the program like an `image`'s `file`. The
-  instance layout carries it in the binding span. The generated call passes the span entry as a `MaterialsTexture2D`
-  value (descriptor index, sampler index, streaming id); the node samples through the module's helpers, never through a
+  instance layout carries it in the binding span. The generated call passes the span entry as a `MaterialsTexture`
+  value (descriptor index, sampler index, streaming id, packed bits, and the role); the node samples through the module's helpers, never through a
   raw descriptor.
-- A handle is uniform, so it cannot be selected per sample. A per-sample choice between textures is an array texture and
-  an index value (plan §3.2). Handle types beyond 2D (array, 3D, cube) need brlib types (brlib README, Open).
+- **Handles from data (OP9.2, LS3).** A handle can also come from a record list: `br_list_get_filename(name, field, index)`
+  reads a record's `filename` field. Connected to an `image`'s `file` or to a custom node's handle input, it selects a
+  texture per sample. Such a handle is not a binding role. It is the record's four words laid out as a span entry
+  (`MaterialsDataTexture`, role `MATERIALS_ROLE_DATA`), and it is sampled through `NonUniformResourceIndex` like every
+  texture. A missing handle (an unregistered list, an empty cell, an index past the count) is `MaterialsNullTexture()`:
+  an `image` returns its `default`, and a custom node can test it with `MaterialsTextureValid`. A handle from data has no
+  gradient of its own: the sample uses the coordinate's. The host reports streaming feedback for it per texture (plan
+  §11.5 OP9.2).
+- A literal handle is uniform. Besides a handle from data, a per-sample choice between textures is an array texture and
+  an index value (plan §3.2). Handle types beyond 2D (array, 3D, cube) need brlib types (brlib README, Open; Cutover W103).
+  In generated code the handle is a `MaterialsTexture` (span entry and role).
 - **Gradients.** An iterative node receives its coordinate as a dual and declares how its output coordinate is
   differentiated. For POM the rule is `passthrough:texcoord`: the marched coordinate takes the input's gradient, which
   is the usual practice and avoids mip pops along the march. Its internal height reads use `SampleGrad` with the input's

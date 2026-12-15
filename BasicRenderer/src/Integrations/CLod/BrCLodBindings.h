@@ -34,6 +34,11 @@ namespace br::render {
 	void RegisterBrCLodDisplacementInterface(org::modules::IShaderInterfaceService& service);
 	// The same on the service CLod uses now (clod::CLodShaderInterfaceService).
 	void RefreshBrCLodDisplacementInterface();
+	// clod.material.raster (a programmable coverage's raster buckets) likewise: with the provider resource sets the passes declare
+	// now while the material programs have a coverage dispatch (OP9.2, W91). The renderer refreshes it when the coverage dispatch
+	// or the sets change, before the graph is rebuilt for them.
+	void RegisterBrCLodRasterInterface(org::modules::IShaderInterfaceService& service);
+	void RefreshBrCLodRasterInterface();
 
 	// Whether an extension id is one of the renderer's CLod extensions: CLodOpaque, CLodAlpha, CLodShadow, CLodRayTracing,
 	// CLodStreamingTail.

@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    A programmable coverage (class 3) that reads a record list (Materials_Overhaul_Plan.md §11.5, OP9.2; Materials_Cutover.md W91):
+    MaterialBaselines.cs' coverage scene with SLAB_COVERAGE_PROGRAM naming this document and the demo's demo.splats
+    (BR_DEMO_SPLATS=1). The card stands in the z = 0 plane at the origin, where the list's tiles hold records west of x = 0 and
+    none east of it (BrDemoSplats.cpp kTileCounts): coverage is 1 where the sample's tile has a record, so the card keeps its
+    west half, in the rasterizers' coverage buckets and in the hit tests of the rays that cast its shadow alike. A pass that read
+    the list as absent (count 0) would drop the whole card.
+  -->
+  <nodegraph name="NG_list_coverage">
+    <br_list_count name="count" type="integer">
+      <input name="name" type="string" value="demo.splats" />
+    </br_list_count>
+    <convert name="count_f" type="float">
+      <input name="in" type="integer" nodename="count" />
+    </convert>
+    <ifgreater name="keep" type="float">
+      <input name="value1" type="float" nodename="count_f" />
+      <input name="value2" type="float" value="0.5" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <output name="coverage" type="float" nodename="keep" />
+  </nodegraph>
+
+  <br_slab name="hull" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.6, 0.3, 0.2" />
+    <input name="roughness" type="float" value="0.5" />
+  </br_slab>
+  <br_material name="M_record_list_coverage" type="material">
+    <input name="surface" type="brsurface" nodename="hull" />
+    <input name="coverage" type="float" nodegraph="NG_list_coverage" output="coverage" />
+    <input name="alpha_mode" type="string" value="mask" />
+    <input name="alpha_cutoff" type="float" value="0.5" />
+    <input name="two_sided" type="boolean" value="true" />
+  </br_material>
+</materialx>

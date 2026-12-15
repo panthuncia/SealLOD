@@ -30,6 +30,7 @@ see them.
 | `ND_br_weight` | `Weight(a, u)`: the surface covers fraction `weight` of the area. | §3.5, §6.1 |
 | `ND_br_layer` | `Layer(top, base, thickness)`: `top` over `base`. The top's leaves become one cover group (exclusive alternatives) above every closure of the base. `thickness` in meters is the distance the top's media are crossed. `darkening` is OpenPBR's `coat_darkening` for the dielectric covers this layer makes. | §3.5, §6.1, OD18 |
 | `ND_br_external_<type>` | An external value: a declaration of a value the graph reads but does not compute. `name` (the registered input, e.g. `snow.depth`), `default` (instance data), `missing` (`default`, `marker` or `required`). `vector3` and `vector4` add `space`. A colour's colour space is MaterialX's `colorspace` attribute on the node. One definition per type: `float`, `integer`, `boolean`, `color3`, `color4`, `vector2`, `vector3`, `vector4`, `matrix33`, `matrix44`, and `brsurface`. | §3.3, OD15, OD16 |
+| `ND_br_list_count`, `ND_br_list_get_<type>` | A record list read (OP9.2): `name` names a record list provider (a resource view with `brrecord`, the Materials README). `br_list_count(name)` is the records at the sample (an integer, 0 when the list is missing); `br_list_get_<type>(name, field, index, default)` is field `field` of record `index`, or `default` when the list is missing or `index` is at or past the count. Types: `float`, `integer`, `color3`, `color4`, `vector2`-`vector4` and `filename` (a texture handle from data, which has no `default`: missing is the null texture, and an `image` reading it returns its own default). `missing` as for an external. | §3.3, §11.5 OP9.2 |
 | `ND_br_external_brsurface` | A field surface: another module's surface as an operand (e.g. `terrain.surface`). Its default is a surface subgraph; unconnected, the empty surface. | §3.5, §7.2 (a) |
 | `ND_br_material` | The material: the graph's named outputs. `surface`; `coverage` (unconnected and without a value: the root coverage of `surface`) with `alpha_mode` and `alpha_cutoff`; `two_sided`; `displacement` along the normal in meters; `occlusion`; the export `blend_height`. | §3.6, §5.4, §5.5, §7.3 |
 | `ND_br_material_vector` | The same with `displacement_vector`, a tangent-frame vector in meters. | §3.6 |
@@ -71,7 +72,7 @@ loads it with brlib.
 - `blend.*` exports: only `blend_height` is defined. MaterialX input names cannot contain `.`, and a node definition's
   inputs are fixed, so each further export is a new optional input of `br_material` (a library change). An open-ended form
   (export nodes collected by name) is possible if more than a few exports appear.
-- Texture handles beyond 2D (array, 3D, cube, §3.1) and handles as values for iterative custom nodes (§16 item 8) have no
-  type here yet; they come with the image nodes (§4.3).
+- Texture handles beyond 2D (array, 3D, cube, §3.1) have no type here yet (Cutover W103). 2D handles are `filename`
+  values: literal (a binding role) or read from a record list (`br_list_get_filename`, OP9.2).
 - Feature bits beyond glints (anisotropy, second lobe, thin film, §3.5) add inputs to `ND_br_slab` when the kind grows.
 - Which inputs are `uniform` beyond the structural ones is §16 item 12.

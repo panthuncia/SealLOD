@@ -1071,6 +1071,21 @@ namespace slab::mg {
 				return &m_graph.literals[inputs[k].literal];
 			};
 			switch (def.op) {
+			case Op::BrListCount:
+			case Op::BrListGet: {
+				decl.origin = ExternalOrigin::Declared;
+				decl.read = def.op == Op::BrListCount ? ExternalRead::ListCount : ExternalRead::ListField;
+				const slab::mg::Value* n = literalOf("name");
+				decl.name = n ? n->s : std::string();
+				const slab::mg::Value* f = literalOf("field");
+				decl.field = f ? f->s : std::string();
+				const slab::mg::Value* missing = literalOf("missing");
+				const std::string policy = missing ? missing->s : std::string("default");
+				decl.missing = policy == "required" ? MissingPolicy::Required : (policy == "marker" ? MissingPolicy::Marker : MissingPolicy::Default);
+				// A count of an unread list is 0; a field without a default input (a texture handle) is no texture.
+				decl.fallback = decl.type.base == BaseType::Filename ? slab::mg::Value::Filename(std::string()) : slab::mg::Value::Of(decl.type.base);
+				break;
+			}
 			case Op::BrExternal: {
 				decl.origin = ExternalOrigin::Declared;
 				const slab::mg::Value* n = literalOf("name");
@@ -1144,7 +1159,9 @@ namespace slab::mg {
 		case Op::BrMix: cls = NodeClass::Mix; break;
 		case Op::BrWeight: cls = NodeClass::Weight; break;
 		case Op::BrLayer: cls = NodeClass::Layer; break;
-		case Op::BrExternal: cls = NodeClass::External; break;
+		case Op::BrExternal:
+		case Op::BrListCount:
+		case Op::BrListGet: cls = NodeClass::External; break;
 		case Op::BrSlab:
 		case Op::BrFuzz: return Closure(d.node, args, std::move(name));
 		case Op::BrMaterial: Fail("br_material is the graph's outputs (MaterialOutputs), not a node");
@@ -1182,6 +1199,40 @@ namespace slab::mg {
 			args.emplace_back("space", slab::mg::Value::String(SpaceName(type.space)));
 		}
 		return AppendDef(NodeClass::External, def, args, name.empty() ? declName : std::move(name), colorSpace);
+	}
+
+	NodeId MaterialGraphBuilder::ListCount(std::string listName, MissingPolicy missing, std::string name) {
+		const NodeDefId def = FindNodeDef("ND_br_list_count");
+		std::vector<Arg> args;
+		args.emplace_back("name", slab::mg::Value::String(listName));
+		args.emplace_back("missing", slab::mg::Value::String(MissingPolicyName(missing)));
+		return AppendDef(NodeClass::External, def, args, name.empty() ? listName + ".count" : std::move(name), kWorkingColorSpace);
+	}
+
+	NodeId MaterialGraphBuilder::ListGet(std::string listName, std::string field, BaseType type, std::variant<Port, int32_t> index,
+		std::optional<std::variant<Port, slab::mg::Value>> defaultValue, MissingPolicy missing, ColorSpace colorSpace, std::string name) {
+		const BaseType outputs[] = { type };
+		const NodeDefId def = ResolveNodeDef("br_list_get", outputs, {});
+		if (def == kInvalid) {
+			Fail(std::string("br_list_get has no definition of type ") + TypeName(type));
+		}
+		std::vector<Arg> args;
+		args.emplace_back("name", slab::mg::Value::String(listName));
+		args.emplace_back("field", slab::mg::Value::String(field));
+		if (const Port* p = std::get_if<Port>(&index)) {
+			args.emplace_back("index", *p);
+		} else {
+			args.emplace_back("index", slab::mg::Value::Integer(std::get<int32_t>(index)));
+		}
+		args.emplace_back("missing", slab::mg::Value::String(MissingPolicyName(missing)));
+		if (defaultValue) {
+			if (const Port* p = std::get_if<Port>(&*defaultValue)) {
+				args.emplace_back("default", *p);
+			} else {
+				args.emplace_back("default", std::get<slab::mg::Value>(*defaultValue));
+			}
+		}
+		return AppendDef(NodeClass::External, def, args, name.empty() ? listName + "." + field : std::move(name), colorSpace);
 	}
 
 	NodeId MaterialGraphBuilder::GeomProp(std::string geomprop, BaseType type, std::variant<Port, slab::mg::Value> defaultValue, ColorSpace colorSpace,
@@ -1738,7 +1789,9 @@ namespace slab::mg {
 		DumpBody(graph, graph.body, out, "  ");
 		for (size_t i = 0; i < graph.externals.size(); ++i) {
 			const ExternalDecl& e = graph.externals[i];
-			out << "  decl " << i << " '" << e.name << "' " << FormatType(e.type) << " missing=" << MissingPolicyName(e.missing) << " node "
+			out << "  decl " << i << " '" << e.name << "' " << FormatType(e.type)
+				<< (e.read == ExternalRead::ListCount ? " list count" : e.read == ExternalRead::ListField ? " list field '" + e.field + "'" : std::string())
+				<< " missing=" << MissingPolicyName(e.missing) << " node "
 				<< e.node << (e.function == kInvalid ? "" : " in function " + std::to_string(e.function)) << "\n";
 		}
 		for (size_t f = 0; f < graph.functions.size(); ++f) {

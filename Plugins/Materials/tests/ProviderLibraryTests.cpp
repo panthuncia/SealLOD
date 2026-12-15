@@ -20,6 +20,7 @@
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialProviders.h"
+#include "SlabCore/MaterialReference.h"
 
 using namespace slab::mg;
 
@@ -367,6 +368,151 @@ namespace {
 
 } // namespace
 
+namespace {
+
+	// Record lists (OP9.2; plan §11.5): a library's brrecord list, its record layout, the link's rules for list reads, the
+	// generated accessor, and the reference's three missing cases (compile: unregistered; frame: no list at the sample; sample:
+	// an index at or past the count), each its default.
+	constexpr const char* kRecordLibrary = R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <br_external name="splats" brshape="view" brexport="Splats::Records" brstate="Splats::State" braddressing="world-planar"
+               brresources="splats.frame" brrecord="center:vector2, radius:float, tint:color3, tex:filename, layer:integer">
+    <input name="name" type="string" value="splats.list" />
+  </br_external>
+  <br_external name="height" type="float" brshape="host">
+    <input name="name" type="string" value="splats.height" />
+  </br_external>
+</materialx>
+)";
+
+	void TestRecordLists() {
+		// The schema and its layout: a field does not cross a row.
+		const std::optional<std::vector<RecordField>> schema = ParseRecordSchema("a:float, b:vector3, c:filename, d:vector2, e:boolean");
+		Require(schema && schema->size() == 5u, "the schema parses");
+		std::vector<RecordField> laid = *schema;
+		const uint32_t stride = LayoutRecord(laid);
+		Require(laid[0].word == 0u && laid[1].word == 1u && laid[2].word == 4u && laid[3].word == 8u && laid[4].word == 10u && stride == 3u,
+			"the layout: " + FormatRecordSchema(laid) + " stride " + std::to_string(stride));
+		Require(!ParseRecordSchema("a:float, a:float") && !ParseRecordSchema("a:matrix44") && !ParseRecordSchema("a") && !ParseRecordSchema("a:surface"),
+			"repeated names, matrices, untyped and surface fields do not parse");
+
+		const materials::ProviderLibrary library = materials::ParseProviderLibrary(kRecordLibrary, "SplatsHost/", "splats.mtlx");
+		Require(!library.HasErrors() && library.providers.size() == 2u, "the record library:\n" + FormatDiagnostics(library.diagnostics));
+		const ProviderRegistration& list = library.providers[0];
+		Require(list.IsRecordList() && list.type.base == BaseType::Integer && list.record.size() == 5u && list.FindField("tex")
+				&& list.FindField("tex")->type == BaseType::Filename && (list.requirements.bits & kRequirePosition) != 0u,
+			"the record list: " + FormatRecordSchema(list.record));
+		ExpectRejected(Wrap(R"(<br_external name="e" brshape="host" brrecord="a:float"><input name="name" type="string" value="x.y" /></br_external>)"),
+			DiagnosticCode::ProviderInvalid, "a brrecord list is a view");
+		ExpectRejected(Wrap(R"(<br_external name="e" brshape="view" brrecord="a:float3"><input name="name" type="string" value="x.y" /></br_external>)"),
+			DiagnosticCode::ProviderInvalid, "brrecord 'a:float3' does not parse");
+		ProviderRegistry registry;
+		RegisterHostProviders(registry);
+		for (const ProviderRegistration& p : library.providers) Require(registry.Register(p).empty(), "registers " + p.name);
+		Require(registry.Find("splats.list")->recordStride == 4u, "the registered stride");
+		{
+			ProviderRegistration noState = list;
+			noState.name = "splats.nostate";
+			noState.stateResource.clear();
+			Require(Has(registry.Register(noState), DiagnosticCode::ProviderInvalid, Severity::Error, "no export or no state"), "a list without a state");
+		}
+
+		// A graph: the count, a tint at an index, a texture handle an image samples, and reads of an unregistered list.
+		const auto build = [](int32_t index) {
+			MaterialGraphBuilder b("splats_" + std::to_string(index));
+			const NodeId count = b.ListCount("splats.list", MissingPolicy::Default, "count");
+			const NodeId tint = b.ListGet("splats.list", "tint", BaseType::Color3, index, Value::Color3(0.2, 0.3, 0.4), MissingPolicy::Default, kWorkingColorSpace, "tint");
+			const NodeId tex = b.ListGet("splats.list", "tex", BaseType::Filename, index, std::nullopt, MissingPolicy::Default, kWorkingColorSpace, "tex");
+			const NodeId image = b.Node("image", BaseType::Color3, { Arg("file", MaterialGraphBuilder::Out(tex)), Arg("default", Value::Color3(0.9, 0.1, 0.1)) }, "image");
+			const NodeId gone = b.ListCount("splats.gone", MissingPolicy::Default, "gone");
+			const NodeId goneTint = b.ListGet("splats.gone", "tint", BaseType::Color3, 0, Value::Color3(0.7, 0.6, 0.5), MissingPolicy::Default, kWorkingColorSpace, "gone_tint");
+			const NodeId albedo = b.Node("multiply", BaseType::Color3, { Arg("in1", MaterialGraphBuilder::Out(tint)), Arg("in2", MaterialGraphBuilder::Out(image)) });
+			const NodeId s = b.Closure("br_slab", { Arg("diffuse_albedo", MaterialGraphBuilder::Out(albedo)), Arg("roughness", 0.5) });
+			b.Outputs().surface = MaterialGraphBuilder::Out(s);
+			MaterialGraph g = b.Build();
+			g.outputs.blend.push_back({ "count", MaterialGraphBuilder::Out(count) });
+			g.outputs.blend.push_back({ "tint", MaterialGraphBuilder::Out(tint) });
+			g.outputs.blend.push_back({ "image", MaterialGraphBuilder::Out(image) });
+			g.outputs.blend.push_back({ "gone", MaterialGraphBuilder::Out(gone) });
+			g.outputs.blend.push_back({ "gone_tint", MaterialGraphBuilder::Out(goneTint) });
+			return g;
+		};
+		const MaterialGraph graph = build(1);
+		const LinkResult link = Link(graph, registry);
+		Require(!HasErrors(link.diagnostics) && Has(link.diagnostics, DiagnosticCode::MissingProvider, Severity::Warning, "splats.gone"),
+			"the link: the unregistered list is missing (a warning)\n" + FormatDiagnostics(link.diagnostics));
+		ReferenceInputs inputs;
+		inputs.texels = [](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
+			return q.file == "C:/t/b.png" ? std::optional<std::array<double, 4>>({ 0.5, 0.25, 1.0, 1.0 }) : std::nullopt;
+		};
+		const auto record = [](double r, const char* tex) {
+			return RecordValues{ { "tint", Value::Color3(r, 0.5, 0.5) }, { "tex", Value::Filename(tex) } };
+		};
+		const auto blend = [&](const MaterialGraph& g, const LinkResult& l, const ReferenceInputs& in, const char* name) {
+			MaterialReference ref(g, l, in);
+			for (const auto& [n, port] : g.outputs.blend) {
+				if (n == name) return ref.Evaluate(port);
+			}
+			throw std::runtime_error(std::string("no blend output ") + name);
+		};
+		// Frame missing: no list at the sample.
+		Require(blend(graph, link, inputs, "count") == Value::Integer(0) && blend(graph, link, inputs, "tint") == Value::Color3(0.2, 0.3, 0.4)
+				&& blend(graph, link, inputs, "image") == Value::Color3(0.9, 0.1, 0.1),
+			"frame missing: count 0, the defaults");
+		// Present: record 1's tint and texture.
+		inputs.sample.lists["splats.list"] = { record(0.1, "C:/t/a.png"), record(0.8, "C:/t/b.png") };
+		Require(blend(graph, link, inputs, "count") == Value::Integer(2) && blend(graph, link, inputs, "tint") == Value::Color3(0.8, 0.5, 0.5)
+				&& blend(graph, link, inputs, "image") == Value::Color3(0.5, 0.25, 1.0),
+			"record 1's fields");
+		// Compile missing: the unregistered list's count is 0 and its field the default.
+		Require(blend(graph, link, inputs, "gone") == Value::Integer(0) && blend(graph, link, inputs, "gone_tint") == Value::Color3(0.7, 0.6, 0.5),
+			"compile missing: count 0, the default");
+		// Sample missing: an index at the count; and a record without a texture.
+		const MaterialGraph past = build(2);
+		const LinkResult pastLink = Link(past, registry);
+		Require(blend(past, pastLink, inputs, "tint") == Value::Color3(0.2, 0.3, 0.4) && blend(past, pastLink, inputs, "image") == Value::Color3(0.9, 0.1, 0.1),
+			"sample missing: the defaults");
+		inputs.sample.lists["splats.list"] = { record(0.1, ""), record(0.3, "") };
+		Require(blend(graph, link, inputs, "image") == Value::Color3(0.9, 0.1, 0.1), "a record without a texture: the image's default");
+
+		// The link rejects a list read of a value provider, a value read of a list, an unknown field and a field of another type.
+		{
+			MaterialGraphBuilder b("wrong");
+			const NodeId a = b.ListCount("splats.height", MissingPolicy::Default, "a");
+			const NodeId c = b.External("splats.list", { BaseType::Integer, Space::None }, Value::Integer(0), MissingPolicy::Default, kWorkingColorSpace, "c");
+			const NodeId d = b.ListGet("splats.list", "nope", BaseType::Float, 0, Value::Float(0.0), MissingPolicy::Default, kWorkingColorSpace, "d");
+			const NodeId e = b.ListGet("splats.list", "radius", BaseType::Color3, 0, Value::Color3(0.0, 0.0, 0.0), MissingPolicy::Default, kWorkingColorSpace, "e");
+			const NodeId s = b.Closure("br_slab", { Arg("roughness", 0.5) });
+			b.Outputs().surface = MaterialGraphBuilder::Out(s);
+			MaterialGraph g = b.Build();
+			for (const NodeId n : { a, c, d, e }) g.outputs.blend.push_back({ "w" + std::to_string(n), MaterialGraphBuilder::Out(n) });
+			const LinkResult l = Link(g, registry);
+			Require(Has(l.diagnostics, DiagnosticCode::ProviderTypeMismatch, Severity::Error, "splats.height is not a record list")
+					&& Has(l.diagnostics, DiagnosticCode::ProviderTypeMismatch, Severity::Error, "is a record list, read through br_list_count")
+					&& Has(l.diagnostics, DiagnosticCode::ProviderTypeMismatch, Severity::Error, "has no field nope")
+					&& Has(l.diagnostics, DiagnosticCode::ProviderTypeMismatch, Severity::Error, "field radius of splats.list is float"),
+				"the link's list rules:\n" + FormatDiagnostics(l.diagnostics));
+		}
+
+		// Generated: the accessor over the export and the state, the handle as data, the image sampling it as MATERIALS_ROLE_DATA.
+		MaterialGraph program = graph; // blend exports are float-valued: the counts are compared above, by the reference
+		std::erase_if(program.outputs.blend, [](const BlendExport& b) { return b.name == "count" || b.name == "gone"; });
+		const CompileResult compiled = CompileMaterial(program, registry);
+		Require(compiled.Ok(), "the list program compiles:\n" + FormatDiagnostics(compiled.diagnostics));
+		Require(compiled.program->roles.empty(), "a texture handle from data takes no binding role");
+		const GeneratedProgram g = GenerateProgramHlsl(*compiled.program, registry);
+		Require(g.ok, "the list program generates:\n" + FormatDiagnostics(g.diagnostics));
+		const auto has = [&](const std::string& text) { return g.source.find(text) != std::string::npos; };
+		Require(has("MaterialsListOpen(0u, c, OptionalResourceDescriptorIndex(Splats::Records), OptionalResourceDescriptorIndex(Splats::State), 4u)")
+				&& has("MaterialsDataTexture(") && has("MaterialsTextureValid(") && has(".role, ") && has("MaterialsNullTexture()"),
+			"the generated list reads:\n" + g.source);
+		Require(g.lists.size() == 1u && g.lists[0].provider == "splats.list" && g.lists[0].stride == 4u && g.resources == std::vector<std::string>({ "splats.frame" }),
+			"the program's lists and resource sets");
+		Require(g.samples.size() == 1u && g.samples[0].data, "the image's sample is from data");
+	}
+
+} // namespace
+
 int main() {
 	try {
 		TestParse();
@@ -374,6 +520,7 @@ int main() {
 		TestProviderShapes();
 		TestLateRegistration();
 		TestResourceSets();
+		TestRecordLists();
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "FAIL: %s\n", e.what());
 		return 1;

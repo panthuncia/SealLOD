@@ -31,6 +31,23 @@ StructuredBuffer<uint4> g_dynamic : register(t6);
 // [1] the per-instance table's first row in g_dynamic, then the sample's object id (low, high) and program.
 StructuredBuffer<uint4> g_params : register(t7);
 
+// Record lists (OP9.2): test.splats' state rows (kListStateRows), then its export (MaterialsCodegenGpuTests.cpp BuildLists). The
+// test names the resources TestSplatState and TestSplatRecords; any other resource is absent.
+StructuredBuffer<uint4> g_lists : register(t9);
+#define OptionalResourceDescriptorIndex(name) MATERIALS_TEST_RESOURCE_##name
+#define MATERIALS_TEST_RESOURCE_TestSplatState 0u
+#define MATERIALS_TEST_RESOURCE_TestSplatRecords 4u
+#define MATERIALS_HOST_LIST_LOADS
+#define MATERIALS_HOST_NO_VIEWS // no descriptor heap at cs_6_2: no resource view is served
+uint4 MaterialsHostListStateRow(uint stateIndex, uint row)
+{
+    return g_lists[stateIndex + row];
+}
+uint4 MaterialsHostListRow(uint exportIndex, uint row)
+{
+    return g_lists[exportIndex + row];
+}
+
 RWStructuredBuffer<float> g_out : register(u0);
 static uint g_tapBase = 0xFFFFFFFFu; // where the current point's texture taps go (the kernel sets it)
 
