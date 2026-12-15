@@ -891,10 +891,11 @@ coat. Instance ids are rows (W8). Displacing passes declare the terrain's resour
 | **OP8.1** The external kind per pixel; registered variant kinds stored | **Kinds:** the example module registers its kind through its own module registration (the demo's `BR_EXAMPLE_MATERIAL_KINDS` switch goes; the preprocess sees the kind, so its programs compile up front). A fixture `kind_mix.mtlx`: `Mix(EXTERNAL_DIFFUSE, Slab, w)` with `w` per pixel (a texture's channel and a procedural ramp), and `Layer(coat, Mix(...))`. **Storage (Q3):** a registered variant kind is stored: the closure's variant bit then names a variant payload whose first word carries its kind id (glint keeps its 16 bytes; a registered variant declares a 16-byte payload). A registered cover kind is stored as the cover role of a registered closure kind (the closure in a top answers through its kind's cover model), so covers stay payload-free; `RegisterCoverKind` standalone goes (Q3). The example module gains a variant kind (a mean-1 modulation of D with its CPU twin) used in the fixture. CPU encoder, decoder, `SlabRecordTests` and the GPU twin follow; `kSurfaceMax*` unchanged. | T1/T2: `SlabRecordTests` round trips with registered variants and registered kinds in tops; `SlabKindGenericGpuTests` over the new variant. T3: scenarios `kind-mix` and `kind-mix-pt`: endpoints (`w` 0 and 1) equal the single-kind programs, raster against path traced within the blend tolerance, deferred and stochastic, 0 compiles after preprocess. SaveLab unchanged. | OP7.6b |
 | **OP8.2** The provider API: modules declare, the host injects; terrain off W26 | **Module:** providers are declared as data a module ships, never as a call into Materials (no module links another; Q4): a provider library, a MaterialX document of `nodedef`s with `brhlsl` implementations (Function providers, as custom nodes load today) and `brlib` `external` declarations carrying the provider contract's terms (§3.3: shape, type and space, domain, stages, requirements, version, determinism, footprint, previous frame, and for a view its export name, encoding, addressing and fallback). `materials::RegisterProviderLibrary(path, shaderRoot)` loads one into the module's registry; the host calls it with the paths a module's options name. Registration may come after programs exist: the programs whose link recorded a newly bound name are recompiled and their rows rebound (`LinkResult::InvalidatedBy`), and the preprocess registers the same libraries first, so a warm run compiles nothing. **Per-program resource declarations (W38):** a program records the resources its providers read; evaluation, hit evaluation, displacement and the path tracer declare the union over the programs live in their dispatch, not a fixed list. **Terrain (W26, OD29):** ORG-TerrainRVT ships `terrain_providers.mtlx` beside its HLSL and its graph document; BasicRenderer passes the paths; `ContentProgramProviders` loses its terrain block; `clod.material.displacement` stops naming `terrain::SamplingInterfaceResources`. | Build, ctest (a module test registers a library after a program compiled with the name unbound and sees exactly that program recompile; a malformed library gives the stated diagnostics). Terrain demo scenarios and SaveLab terrain poses: images within the RULES, 0 compiles, `EvaluateMaterialGroupsPass` and the displacing passes within 3%. W26 and W38 closed. | OP8.1 |
 | **OP8.3** The example provider module: three shapes, four missing cases | **New in-tree module** `Plugins/ExampleMaterialProviders` (ORG module, links neither Materials nor BasicRenderer; its provider library and HLSL staged under its own prefix): a **Function** provider `example.ripple` (a pure procedural, with its CPU twin); a **resource view** `example.wetness`, a world-planar texture its own compute pass writes each frame (animated), exported through OP6b.1's exports with a fallback, its availability published per frame; a **geometry stream** `example.mask`, a named per-vertex stream on meshes that declare it (Q2). **Materials:** generated accessors for the standard view addressings (world-planar, UV set, screen, instance index) over the export's descriptor; the availability bit and fallback; the stream table. **Host:** BasicRenderer's fetch answers `View` and named `Stream` sources through the module's accessors and the mesh's stream table. **Fixture:** `providers.mtlx` reading all three into one material, scenarios `providers` and `providers-pt`, each missing case driven by the scenario: compile (the module's library not registered: the defaults and one diagnostic per material, then registered mid-run: exactly those programs recompile, from the preprocess's set), instance registration (a mesh without `example.mask`: the default on that mesh only, one diagnostic per material and mesh), frame (the producer pass switched off: the fallback, the availability counter), sample (outside the view's region, and `example.ripple` returning false: the default per sample, the debug view's marker). | Every case's image against its expected default within the RULES; raster against path traced within tolerance; the producer pass ordered before evaluation by the graph (no manual order); 0 compiles after preprocess except the stated mid-run registration, whose programs the preprocess compiled; the module's boundary audit (no Materials or BasicRenderer include). SaveLab unchanged. | OP8.2 |
-| **OP8.4** Contributors as a module API; full surfaces; grass with a coat | **Module:** `materials::RegisterContributorProgram(graph, providers, options)` in the Materials module: any graph (not only `br_openpbr_surface`), the host's registry injected; BasicRenderer's function becomes a thin adapter over it, and the hair and grass callers keep working (hair's code is not touched). A contributor may write a full surface: `materialSurfaceWrite.hlsli` gains the record path (the pool and cursor, as evaluation's tail records), so a contributor's pixel can be any normal form within the budget. **W8:** the runtime's instance ids become opaque handles (row and generation); a stale handle is refused. **Grass with a coat (Q1):** the example module's contributor pass (a procedural card field drawn by its own compute raster, writing the surface through the module) with a coated program, in the demo; SARP's grass keeps its program unless the owner wants SARP grass coated too. | Scenario `contributor-coat` (and `-pt` if the contributor has ray hits; otherwise raster only, stated): the coated pixels decode to two closures with the coat's values, lit in deferred and stochastic; a test that a stale handle is refused; SaveLab: grass pixels unchanged (raster+stochastic pose), counts exact, 0 compiles. W8 closed. | OP8.3 |
+| **OP8.4** Contributors as a module API; full surfaces; grass with a coat | **Module:** `materials::RegisterContributorProgram(graph, providers, options)` in the Materials module: any graph (not only `br_openpbr_surface`), the host's registry injected; BasicRenderer's function becomes a thin adapter over it, and the hair and grass callers keep working (hair's code is not touched). A contributor may write a full surface: `materialSurfaceWrite.hlsli` gains the record path (the pool and cursor, as evaluation's tail records), so a contributor's pixel can be any normal form within the budget. **W8:** the runtime's instance ids become opaque handles (row and generation); a stale handle is refused. **Grass with a coat (Q1):** the example module's contributor pass (a procedural card field drawn by its own compute raster, writing the surface through the module) with a coated program, in the demo; SARP's grass moves to the module API and stays one slab (Q1 answered (b)). | Scenario `contributor-coat` (and `-pt` if the contributor has ray hits; otherwise raster only, stated): the coated pixels decode to two closures with the coat's values, lit in deferred and stochastic; a test that a stale handle is refused; SaveLab: grass pixels unchanged (raster+stochastic pose), counts exact, 0 compiles. W8 closed. | OP8.3 |
 | **OP8.5** Close-out | READMEs (Materials, the two example modules, Terrain), `docs/scripting.md` for new commands, the handoff, §8's extension table brought to what exists, Materials_Storage_Layout.md §5 and §10. `hdr-noise` once. | The full gate; hdr-noise; the OP8 close-out row in §17 against §11's goals. | OP8.4 |
 
-**Owner questions for OP8** (asked 2026-12-14; recommendations in the last column):
+**Owner questions for OP8** (asked 2026-12-14; recommendations in the last column). Answered 2026-12-14: Q1 (b), Q4 (a)
+(§13). Q2 and Q3 were sent back for the design notes below: Q2 returns to the owner, the orchestrator decides Q3.
 
 | ID | Question | Recommendation |
 |---|---|---|
@@ -902,6 +903,156 @@ coat. Instance ids are rows (W8). Displacing passes declare the terrain's resour
 | Q2 | How a named geometry stream reaches a mesh, and where its absence is detected. (a) A named stream aliases one of a mesh's generic channels (colour 0-1, UV 1-3), named per mesh when the mesh is made (a per-mesh stream table); the host's fetch checks the table per mesh (constant per cluster), and the CPU reports each material and mesh pair at instance registration; §3.3's "presence bit in the instance row" becomes "the mesh's stream table", since one material row serves meshes with different streams. (b) As (a), but presence stays in the instance row: a material drawn on meshes with different stream sets gets one instance row per stream set (more rows, a row per (material, stream set) in CLod's palette). (c) New vertex streams in CLod's cluster pages (a cache format change). | (a): no CLod format change, no extra rows; the detection is still per draw and still reported on the CPU. (c) when a real stream outgrows the spare channels. |
 | Q3 | "Cover and variant kinds stored". The normal form gives covers no payload (a cover is its closure's interface). (a) A registered cover kind is the cover role of a registered closure kind (a closure kind may declare one, used when it sits in a top); standalone `RegisterCoverKind` goes. A registered variant kind is stored after its closure with its kind id in the payload, 16 bytes. (b) Covers get their own payloads (a normal-form change). (c) Store only variants now; covers wait for a kind that needs one. | (a): keeps the normal form's rule and the record's size classes; registered records stay 16 bytes (a declared size per kind waits for a kind that needs more). |
 | Q4 | The form of the provider API for modules that must not link Materials (W26). (a) A module ships a provider library (MaterialX `nodedef`s with `brhlsl` implementations and `brlib` `external` declarations with the contract's terms), and the host hands its path to `materials::RegisterProviderLibrary`. (b) A header-only data contract from the Materials module that provider modules include (a source dependency, no link). (c) Keep host-side C++ registration per module (W26 stays). | (a): MaterialX is already the authoring and interchange form (§9) and loads custom nodes this way; no module includes another's headers; the host only routes paths. |
+
+#### Design note: named geometry streams (Q2, 2026-12-14)
+
+**Constraints (owner).** Materials is not tied to CLod and CLod is not tied to Materials, and CLod should eventually support
+custom mesh streams.
+
+**What exists.**
+- *Materials.* A `geompropvalue` binds to a `GeometryStream` provider, which the link leaves `Deferred`. The generated code reads
+  it as `MaterialsStreamPresent(row, k) && MaterialsHostInput(s, Stream, id, slot, …)`. `MaterialsStreamPresent` tests one of 24
+  presence bits in the instance row, which `materials::StreamPresence` sets from the streams the host names at
+  `AddInstance`. BasicRenderer passes the program's own list, so every stream reads as present. The bits are per material row,
+  and one row is drawn on many meshes, so the instance row cannot carry per-mesh presence.
+- *CLod.* A triangle page has a fixed attribute mask (normal, joints, weights, RGBA8 colour, tangent frame, plus CLod's own
+  blocks) and `uvSetCount` **UV sets**. A UV set is already a generic, named stream: the ingest takes
+  `UvSetData{name, float2 values}`, the simplifier carries each set as attributes with a weight, and the replacement vertices
+  re-solve it. Each set is quantised per meshlet (`CLodMeshletUvDescriptor`: bit offset, min and scale, `uvBits` = bitsU:8 |
+  bitsV:8, with the upper 16 bits free). It is decoded on demand per set (`ClodFetchUvSet`), and a set the page does not have
+  decodes to zero. Only set 0 has meaning to CLod (the UV remap and normal spread blocks hang off its descriptor). The raster
+  sample, the resolve, Reyes (through the source triangle) and path hits all read sets through the same `ClodGeometrySample`.
+  Voxels carry one UV and a colour per cube, and point samples (displacement) carry one UV set.
+
+**Options.**
+- **(a) Spare-channel aliasing.** A named stream rides in an existing colour or UV slot, and the host keeps a per-mesh table
+  from name to slot.
+  - *Coupling:* none.
+  - *Cost:* no format change.
+  - *Weakness:* it hijacks meanings. A mask in a UV slot is weighted as a UV by the simplifier and counted by the appearance
+    channel, and colour is 8-bit. Slots are scarce and collide with real UV sets.
+- **(b) Instance rows per stream set.** Presence stays in the instance row, with a row per (material, stream set).
+  - *Weakness:* it multiplies rows and CLod palette entries for a per-mesh fact, and it does not supply the data.
+- **(c) CLod attribute sets.** CLod's UV sets become **attribute sets**: named, indexed, quantised streams of 1-4 components,
+  each with its own simplification weight. CLod knows only a name, a component count and a weight. The component count goes
+  in `uvBits`' free upper bits, and 0 means 2, so every existing cache reads unchanged and only meshes that carry a custom
+  set write new data. 3-4 components take two bitstreams under one descriptor, or two sets in a first cut.
+  - *Presence:* per mesh, from the host's table of name to set index (built from the ingest's names, as `MeshUvSetData` is
+    today). CLod's `uvSetCount` is the bounds guard.
+  - *Supply:* the host's `MaterialsHostInput` answers a `Stream` id by looking up the mesh's set index. One table load is
+    uniform per cluster, and the set's decode costs what a UV set read costs.
+  - *Missing streams:* a mesh without the stream returns false, so the program takes the default. Missing streams are found
+    at the fetch, per mesh, and are reported on the CPU per (material, mesh) pair when the host binds a mesh. The instance
+    row's presence bits go: a host whose presence really is per row answers false the same way.
+- **(d) Host-side streams outside CLod pages.** The host keeps a side buffer per source vertex.
+  - *Weakness:* LOD clusters re-index and replace vertices, so the mapping is CLod's to know. This puts CLod's internals into
+    the host, or CLod's into Materials.
+
+**Comparison.**
+
+| | (a) aliasing | (b) rows per set | (c) attribute sets | (d) side buffers |
+|---|---|---|---|---|
+| Either library names the other's concepts | no | no | no (CLod: names and component counts; Materials: names and host answers) | CLod vertex identity leaks to the host |
+| Per-mesh presence | host table | extra rows | host table + page guard | host |
+| Fetch | a UV/colour read | unchanged | one table load + a UV-like decode | an extra indirection per corner |
+| Memory | none extra (steals a slot) | rows | about 1-2 B per vertex per scalar at 8-16 bits | full precision side data |
+| Cache format | none | none | backward compatible (count in free bits); new data only where used | none in CLod, new host caches |
+| Reyes / path traced | as UV | as before | free: same fetch through the source triangle / hit | per consumer |
+| Voxels, point samples | absent unless aliased into their single UV | – | absent (default) until CLod's voxel builder averages sets into cube samples and points carry a requested set: later work in CLod's own terms | – |
+| Non-CLod geometry (contributors, terrain lattice) | each program host answers `Stream` ids from its own data; Materials needs nothing more | | same | same |
+| Migration | – | – | from (a): only the host table's targets change (slot to set index); content and Materials unchanged | – |
+
+**Recommendation: (c).** The contract between the libraries is the host's per-mesh table from stream name to attribute set.
+Materials asks by name, CLod stores named sets without meaning, and neither names the other. It reuses CLod's tested UV-set
+path (quantisation, simplification, replacement vertices, every consumer's fetch), so a custom stream costs what a UV set
+costs, and existing caches stay valid.
+
+Staging inside OP8.3:
+1. CLod: rename UV sets to attribute sets in its API, add the per-set weight, and support 1-2 components. No format change for
+   existing data.
+2. The host: the per-mesh table, the `Stream` answer, and the CPU report.
+3. Materials: drop the instance-row presence bits.
+4. Later, in CLod's terms: 3-4 components, and voxels averaging sets into cube samples.
+
+(a) is not built, since (c)'s first step costs about the same and leaves nothing to migrate.
+
+#### Design note: storing cover and variant kinds (Q3, 2026-12-14)
+
+**Goal.** A library that can represent what is needed: Substrate-like layered materials, coats with their own parameters,
+sheen and fuzz, thin films, glints, and contributor layers. Judged on expressiveness, record size and budget (OD5), fit
+behaviour, compose and refit, lighting cost and code complexity.
+
+**What exists.**
+- *Covers.* A cover is derived from its closure: every closure in a `Layer`'s top is a cover leaf, and its interface is its
+  closure's (normal form §2). A medium Slab closure gives a dielectric cover, a Fuzz closure a fuzz cover, and an opaque
+  closure a cover that transmits nothing. Covers cost no bytes (storage §7: a coat over a base is 44 B; 4 closures with
+  2 covers are 80 B).
+- *Variants.* Bit 31 of a closure's first word means "a glint payload follows" (16 B). `CoverKindModel` and
+  `VariantKindModel` can be registered (P5b.5) but nothing stores them.
+- *Registered closure kinds.* A Slab base plus a 16-byte record (32 B). The fit's last resorts are to drop the variant, then
+  `ToSlab` a registered kind.
+
+**Options.**
+- **(a) Covers as a closure kind's role; variants stored with a kind id.** A closure kind, built-in or registered, declares
+  how it acts in a top. Its cover role answers transmission, interreflection, top roughness and mean round trip from the
+  closure's own payload, as the Slab and Fuzz kinds already do. A standalone `RegisterCoverKind` goes. Variants keep their
+  per-closure slot, with the kind id in the payload's first bits.
+- **(b) Covers with their own payloads.** Every `Layer` group stores a cover kind and payload apart from its top's closures.
+- **(c) (a), with "variants" generalised to per-closure extensions** (recommended). A closure carries up to two typed
+  extensions. Each has a kind id, a declared size in 16-byte units (1 or 2) and an interface naming what it modulates: D
+  (glint, a registered microstructure), Fresnel (thin film: iridescence changes F, not D, so it cannot be a D variant), or the
+  tangent frame (anisotropy needs a tangent, which the basis table lacks; storage §10). Registered closure kinds also declare
+  their record size, 16 or 32 B, for the subsurface or scattering slab of the optical extensions (§11). The record's
+  decoders read sizes from the kind table, so storage needs no per-kind code.
+
+**Each criterion.**
+- *Expressiveness.*
+  - The Substrate slab is one interface plus a medium (and its features), stacked vertically and mixed horizontally. That is
+    exactly a closure whose kind supplies both its reflection and its cover role, under `Layer` and `Mix`. A coat with its
+    own parameters is a medium closure in a top, and a registered coat kind is a registered closure kind with a cover role.
+  - (b) adds only a cover whose transmission is not its own interface's: a top that transmits by rules unrelated to how it
+    reflects. No known material needs that, and it breaks the normal form's identity that a top's leaves are its cover
+    (N2's exact product and sum rules over leaves).
+  - Thin film, anisotropy and per-closure microstructure need typed extensions, which (a) cannot store and (c) can.
+- *Record size and OD5.*
+  - (a) and (c) add nothing to covers. A coat over a base stays 44 B within medium's 48 B, and four layers with four
+    normals stay 92 B within 96 B.
+  - (b) adds at least 16 B a group: the coat is 60 B, over medium's cap, so every coated pixel at medium would be fitted.
+    Fuzz over coat over a Mix is 108 B, over high's cap.
+  - (c)'s extensions cost only where used: a thin film at about 8-16 B, as a glint is 16 B today.
+- *Fit, compose and refit.*
+  - The fit's moves (Merge, Sink, Fold, `ToSlab`, drop variant) act on closures. Covers follow their leaves, so a merged or
+    sunk closure carries its cover role with it.
+  - (b) needs cover-level merges and sinks, a second fit over groups, and compose plans that map source covers onto
+    destination groups. That roughly doubles the fit's case table, and D46 shows the cover moves are already its least exact
+    part.
+  - (c)'s extensions add one last-resort move per interface, the generalisation of "drop the variant": drop or bake the
+    extension (a thin film baked into F0 and F90 at the view-averaged angle), in a fixed order.
+- *Lighting cost.*
+  - (a) and (c) dispatch the cover role through the kind switch lighting already runs, and the registered dispatch is one
+    more case.
+  - (b) adds a cover decode per group.
+  - (c)'s extensions cost one bit test where absent. Where present they run in the lobe they modulate (D in the specular
+    evaluation, F in the Fresnel term), so a Fresnel extension costs about what a glint costs.
+- *Complexity.*
+  - (a) is a small change: the cover-role interface on closure kinds, and the variant id in storage.
+  - (c) adds the extension table and the size-by-kind decode. It replaces the special cases glint has today (the bit 31
+    meaning, glint-only drop), so the storage code is about as large but uniform.
+  - (b) touches the normal form, encoder, decoder, fit, compose plans and lighting's cover walk.
+
+**Recommendation: (c).**
+- Covers remain each closure kind's role. This is the Substrate model and costs nothing in OD5.
+- The glint-only variant slot becomes typed per-closure extensions (D, Fresnel and frame interfaces, declared sizes).
+- Registered closure kinds declare a record size of 16 or 32 B.
+- OP8.1 builds:
+  - the cover role on closure kinds (built-ins expressed through it, `RegisterCoverKind` removed);
+  - the extension slot with glint moved onto it, and a registered D extension from the example module (the gate's stored
+    variant);
+  - declared record sizes, exercised by the example kind.
+- Later, each as a feature through this slot with no storage work of its own: a thin film (Fresnel interface), anisotropy
+  (frame interface plus a tangent in the basis table), and the optical extensions of §11.
+- This changes storage's layout (layout 8) and `SlabRecordTests`. Records are written each frame by generated code, so as far as read no cache
+  version changes; the shader store recompiles the encoders once (to confirm in OP8.1).
 
 ## 12. Substrate as a reference
 
@@ -966,6 +1117,9 @@ coat. Instance ids are rows (W8). Displacing passes declare the terrain's resour
 | W45 (OP7.4, fixed OP7.5) | The terrain source's code in every compose variant | Accepted 2026-12-14 as fixed in OP7.5 (a row's compose variant holds only the sources its instances opt into); the variants themselves go in OP7.6's R3. |
 | RVT telemetry (OP7.3) | The `kMaterialProgramHostRvtTelemetry` variant compiled on first use | Accepted 2026-12-14: the preprocess warms it (with the debug views, alone and together); no exception to the no-first-use-compile rule. Done in OP7.4. |
 | OP7.6b questions | The opt-out default (W74), the push's scope (W72), D46's bound split (W67), the SaveLab push | Answered 2026-12-14, every recommendation accepted: (1) blending stays opt-in now; it becomes opt-out later, after a classification that lists only pixels within the near limit (W74); (2) the depth push stays one global CLod setting, off by default, until a host needs it; then it becomes the terrain source's parameter (W72); (3) the 0.11 bound for plans with a cover move is accepted now; an energy-correct Sink waits for fit work (D46, W67); (4) the SaveLab push stays off, and `terrain-push` is a measurement-only pose. |
+| OP8 Q1 | Grass with a coat (§11.4) | Answered 2026-12-14: (b). Contributors get full surfaces, proven by an in-tree example contributor with a coat; SARP's grass moves to the new API but stays one slab. |
+| OP8 Q4 | The form of the provider API (§11.4) | Answered 2026-12-14: (a). MaterialX provider libraries, loaded from paths the host passes (`materials::RegisterProviderLibrary`); no module links or includes another. |
+| OP8 Q2, Q3 | Named geometry streams; storing cover and variant kinds | Sent back 2026-12-14 for design notes (§11.4). Q2's note recommends CLod attribute sets behind a host name table (owner to decide); Q3's recommends covers as each closure kind's role plus typed per-closure extensions and declared kind record sizes (orchestrator to decide). |
 | Decals as geometry (2026-12-14) | The decal stage planned after OP7.6b (§11.2, [Materials_Decal_Review.md](Materials_Decal_Review.md) S2) | Deferred by the owner 2026-12-14: the approach to decals will be revisited later. OP8 follows OP7 directly. |
 
 ## 14. Risks
@@ -1101,7 +1255,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP7.6b (the blend study's R4 and R5; OP7's close-out) | Done 2026-12-14 | **R4:** the `view_depth` policy (`OverlayPolicy::ViewDepth`, `MATERIALS_OVERLAY_POLICY_VIEW_DEPTH`): the depth below the source surface along the view ray, d * n.y / max(n.v, 1e-3), then the height ramp; the CPU twin `OverlayPolicyDistance`, tested against the GPU on WARP (`MaterialsSurfaceGpuTests.compose`'s policy cases, 4 normals x 6 views x 17 depths) and on the CPU (`ProgramRuntimeTests`). A source's distance function returns the source's normal; the query carries the view direction. The terrain source carries vertex colour (W44's half): the base lattice holds optional RGBA8 colours (`TERRAIN_SURFACE_FLAG_COLORS`, `TerrainSampleSurface`), passed to `TerrainEvaluateSurface`. **R5:** CS's look is a policy beside ours (`view_depth` with `light_at_source`), both selectable per instance (`Renderer::SetInstanceMaterialOverlay`, `material.overlay`). CS-1: a host raster flag (`MaterialRasterFlagsDepthOffset`, set on terrain rows when `clodRasterDepthOffset` is above 0) maps to CLod's `CLodRasterBucketTraitDepthOffset`, which pushes visibility depth back by b below a near depth n (default 1024) and fades it out over [n, n+2b] in the hardware and software visibility writers; CLod names no terrain. The host-owned scene depth: BR's evaluation resolves the primary linear depth back for pushed rows (`BrResolvePushedDepth`, in the identity hook: the classification runs before CLod's late depth copy), and composed `light_at_source` pixels write the source surface's depth (`MaterialsHostComposeLitAt`), so they light at the terrain. Raster only: the path tracer shows neither look and the push changes nothing there (W75). The opt-out default is not built (W74, owner question); the push is a global setting, off by default (W72). Demo: `terrain-blend-cs` is CS's look (step `cs`, the buried skirt revealed and faded into a tinted terrain) beside band-above (step `above`). **Gate fixes:** D44 (SaveLab captures at a fixed frame after a prime capture, RGB-only judging of float targets, references retaken), D46 (cover-move plans held to the fit's bound, W67). **Measured** (statistical profiler): Item C (W61): the view-filling `blend` composes 2,051,083 pixels in 1.85 ms deferred (about 0.9 ns a pixel; early-return probes: list, object, query and weight 10%, the source 7%, decode/compose/encode/store 83%, W69); `terrain-blend` 157,230 composed pixels (138,374 complex), Compose 1.24 + ComposeForm 1.30 ms, about 15.9 ns a composed pixel. M6: records with `blend` opted +2.82M words over none (OP7.5 in-kernel +1.52M; W68). M4 (OP7.5 reference against OP7.6, terrain-blend, by identity; confounded by OP7.5's `blend.height`, W65): the plain row 12.8% HDR mean, the layered row 23.1%. M7, demo (`terrain-blend-cs` cost case, post): none Evaluate 6.666 ms; above Compose 0.677 + ComposeForm 1.253; cs Compose 0.404 + ComposeForm 0.363, Evaluate +0.062 (the resolve), Raster2 0.010 against 0.002. M7, SaveLab terrain pose, push 16 against off (one launch each, 120 samples): HierarchicalCulling1 0.461/0.457, Culling2 0.193/0.197, Raster1 0.380/0.395, Raster2 0.004/0.004, SW raster 1 0.344/0.345, SW raster 2 0.021/0.020, Evaluate 1.283/1.228 (+4.5%, the resolve); the pose compiles the pushed bucket's 2 raster pipelines (W73); culling counts are not in the harness's output. Push off: SaveLab within 3% of the stage start (below). R4's compose additions: `blend` Compose +6.5%, `terrain-blend` ComposeForm +13% pre to post (W76); `blend-off` Evaluate 0.745/0.744. The opt-out default was not built: its list and front-half cost over SaveLab's object pixels is estimated near or above 3% (W74). **Gate** (run 20261214_220006, follow-ups 20261214_225150 to 20261214_231331): deploy, preprocess (896 s cold: 653 static import shaders, 2 recorded compose bundles of the old dispatch dropped; 38 programs, 0 gaps) and full-build PASS; ctest 175/176, `OpenRenderGraphExternalResourceTests` failed under -j16 and passed alone (D53); demo: every scenario PASS on its judgment except `displacement` (HDR 1.96%, base colour), which passed on its retry (D54); blend, terrain-blend, terrain-blend-cs steps PASS (above 2.9%, cs 0.9-1.0% of tiles); `MaterialsSurfaceGpuTests` all PASS (D46's split). SaveLab: Material.cpp is in the converter fingerprint, so the pre side read rewritten payloads (874 rows against 3813) and is not a comparison; post was judged against the reference and the stage start. The gate's post launches failed timing (Evaluate +9 to +20%, D52); fixed and re-measured post against the stage start: census Evaluate 1.054/1.078 against 1.087/1.082, terrain 1.259/1.275 against 1.229/1.254 (+0.4%), terrain-pt PathTrace 10.661/10.697 against 10.507/10.573 (+0.8%), terrain-rays Evaluate -3.7%, reflections passes within 3%; 0 compiles everywhere. Captures against the reference at frame 1500 PASS except terrain post2 and its retry (the whole terrain's normals, D50); terrain-rays post2 in the gate, base colour 31% (D50). hdr-noise PASS (pre-pre tile_max 0.812 mean 0.46%; post-post 0.499, 0.39%; post-pre 0.421, 0.36%; post-pre2 0.780, 0.37%). New rows D48-D54, W67-W76; closed D44, D46. |
 | OP7 close-out | Done 2026-12-14 | **Delivered against OP7's goals (§11, §11.2):** overlay sources and weight policies as module data (OP7.1); custom surface nodes, terrain as a program with the RVT as its cache (OP7.2); terrain in rays and displacement, CLod's terrain special cases out (OP7.3); the terrain overlay source (OP7.4); the generic compose pass (OP7.5, R0); `Field` sources through it with compose variants deleted and opt-in as data (OP7.6a); the `view_depth` policy, vertex colour and CS's look through a CLod depth-offset trait (OP7.6b). The module expresses Community Shaders' terrain blending as data and policies (§11.3), raster only. The screen decal path was built and deleted (OD32 superseded): decals become geometry. **Open:** the opt-out default (W74) and the push as a per-source parameter (W72), owner questions; the path tracer's continuation ray (W59, W75) and reflection hits (W60); compose cost (W61, W69: store/encode dominates; W76: R4's additions) and tail-record growth (W68); the push's readers before the resolve (W70, W71, W73); D48-D51 and D53-D54 (capture noise, denoiser restart, RVT and terrain-normal bimodality, OP7.5's ctest record, two gate flakes); SARP opts nothing in (OD31). **Next:** Decals as geometry (§11.2), then OP8. (Decals as geometry deferred by the owner 2026-12-14: OP8 is next, §11.4.) |
 | Decals as geometry | Deferred 2026-12-14 (owner) | The decal stage of §11.2 (Materials_Decal_Review.md S2) is not built: the approach to decals will be revisited later. |
-| OP8 staging | Planned 2026-12-14; owner questions Q1-Q4 open | Five stages in §11.4: OP8.1 the external kind per pixel in a `Mix`, registered variant kinds stored (and covers as a registered closure kind's role); OP8.2 the provider API (module-shipped provider libraries, host-injected; W26 and W38 closed, terrain moved onto it); OP8.3 the in-tree example provider module (Function, resource view written by its own compute pass through OP6b.1's exports, geometry stream; the four missing cases each); OP8.4 contributors as a Materials module API with full surfaces (W8 closed; a coated contributor); OP8.5 close-out. OD27 (i): no C forms. Waiting on Q1 (grass with a coat), Q2 (named mesh streams), Q3 (cover and variant storage), Q4 (provider API form). |
+| OP8 staging | Planned 2026-12-14; Q1 (b) and Q4 (a) answered; Q2 and Q3 design notes written (§11.4), decisions pending | Five stages in §11.4: OP8.1 the external kind per pixel in a `Mix`, registered variant kinds stored (and covers as a registered closure kind's role); OP8.2 the provider API (module-shipped provider libraries, host-injected; W26 and W38 closed, terrain moved onto it); OP8.3 the in-tree example provider module (Function, resource view written by its own compute pass through OP6b.1's exports, geometry stream; the four missing cases each); OP8.4 contributors as a Materials module API with full surfaces (W8 closed; a coated contributor); OP8.5 close-out. OD27 (i): no C forms. Q1 answered (b), Q4 (a); waiting on Q2 (named mesh streams: the note recommends CLod attribute sets behind a host name table) and Q3 (cover and variant storage: the note recommends covers as a closure kind's role plus typed per-closure extensions). OP8.1's and OP8.3's scope follow those answers. |
 
 Open issues (not blocking a gate):
 
