@@ -3,7 +3,7 @@
 
 StructuredBuffer<float2> ggxTable : register(t1);
 StructuredBuffer<float> fonTable : register(t2);
-StructuredBuffer<float4> averageTable : register(t3);
+StructuredBuffer<float2> averageTable : register(t3);
 StructuredBuffer<float4> fuzzTable : register(t4);
 #define SLAB_TABLE_GGX(i) ggxTable[i]
 #define SLAB_TABLE_FUZZ(i) fuzzTable[i]

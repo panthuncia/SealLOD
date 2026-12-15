@@ -45,7 +45,7 @@ struct SlabCoverDielectric : ISlabCoverKind
         top.f90 = saturate(c.p2.rgb);
         top.alpha = SlabRoughnessToAlpha(c.p0.w);
         top.diffuseRoughness = 0.0f;
-        const float3 reflected = SlabSpecularAlbedo(top, SlabLookupGgx(c.p0.w, m));
+        const float3 reflected = SlabSpecularAlbedo(top, SlabLookupGgx(c.p0.w, m), SlabLookupGgxAverage(c.p0.w));
         const float ior = SlabCoverDielectricIor(c);
         const float inside = max(sqrt(max(0.0f, 1.0f - (1.0f - m * m) / (ior * ior))), 1.0e-6f);
         return saturate(1.0f - reflected) * pow(saturate(c.p0.rgb), 1.0f / inside);

@@ -23,7 +23,7 @@ namespace slab {
 		double minRoughness = kMinPerceptualRoughness;
 		std::vector<std::array<float, 2>> ggx;     // [roughness][mu]: GGX single-scattering albedo split (a, b)
 		std::vector<float> fon;                    // [sigma][mu]: E_FON for rho = 1
-		std::vector<std::array<float, 4>> average; // [roughness]: 2 int mu (a, b, a k, b k) dmu, k = (1 - Ess) / Ess
+		std::vector<std::array<float, 2>> average; // [roughness]: 2 int mu (a, b) dmu; their sum is E_avg, Ess's cosine-weighted average
 		// The fuzz (sheen) lobe: Zeltner, Burley and Chiang 2022's LTC fit as OpenPBR publishes it (openpbr-bsdf
 		// impl/data/openpbr_ltc_data.h), [fuzz roughness][mu] on its own axes (both [0, 1], endpoints included): the inverse
 		// transform (aInv, bInv), the LTC lobe's directional albedo R, and in w the directional albedo A = (R + X) / 2 of the
@@ -36,8 +36,9 @@ namespace slab {
 	};
 
 	// Builds the tables in parallel. grid is the visible-normal (and cosine) quadrature grid per node, momentSteps the
-	// midpoint steps of the moments; the defaults are the ones SlabComposeGpuTests measured its tolerance with.
-	SlabTables BuildSlabTables(uint32_t grid = 64, uint32_t momentSteps = 256);
+	// midpoint steps of the moments. The grid is the f64 reference's (GgxDirectionalAlbedoTermsDirect's default, 128): the
+	// compensation lobe reads 1 - Ess, whose quadrature error at 64 was 2% at roughness 0.35, mu 0.95 (OP9.3b).
+	SlabTables BuildSlabTables(uint32_t grid = 128, uint32_t momentSteps = 256);
 
 	// The tables the renderer uploads: BuildSlabTables' output baked into SlabCore/src/SlabTablesBaked.inc by
 	// tools/SlabTablesBake.cpp, which SlabCore compiles (its own lookups read these). SlabSurfaceGpuTests checks them against a
@@ -47,7 +48,10 @@ namespace slab {
 	// The tables as slabTables.hlsli reads them: bilinear, clamped to the axes.
 	GgxAlbedoTerms LookupGgx(const SlabTables& tables, double roughness, double mu);
 	double LookupFon(const SlabTables& tables, double sigma, double mu);
-	// The compensated specular albedo's cosine-weighted average: F0 A + F90 B + F0^2 C + F0 F90 D over the moments.
+	// The single-scattering albedo split's cosine-weighted averages (A, B) at a roughness, linear in roughness: E_avg = A + B.
+	GgxAlbedoTerms LookupGgxAverage(const SlabTables& tables, double roughness);
+	// The compensated specular albedo's cosine-weighted average: F0 A + F90 B + F_ms (1 - E_avg) (SlabKindMath.h
+	// MultipleScatteringFresnel).
 	Vec3 LookupSpecularAverage(const SlabTables& tables, Vec3 f0, Vec3 f90, double roughness);
 
 	// The fuzz table from OpenPBR's data, the reciprocal lobe's albedo and its averages (BuildSlabTables and BakedSlabTables both

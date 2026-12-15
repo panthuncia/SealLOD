@@ -6,7 +6,7 @@
 // buffers:
 //   SLAB_TABLE_GGX(index)     float2: GGX single-scattering albedo split (a, b) at [roughness][mu]
 //   SLAB_TABLE_FON(index)     float:  E_FON(sigma, mu) at [sigma][mu]
-//   SLAB_TABLE_AVERAGE(index) float4: per roughness, 2 x the mu-weighted moments of a, b, a k and b k, k = (1 - Ess) / Ess
+//   SLAB_TABLE_AVERAGE(index) float2: per roughness, 2 x the mu-weighted moments of a and b (their sum is Ess_avg)
 //   SLAB_TABLE_FUZZ(index)    float4: the fuzz LTC lobe's (aInv, bInv), its albedo R and the reciprocal lobe's albedo A at
 //                             [fuzz roughness][mu]; then one row, x the cosine-weighted average of A per fuzz roughness
 //                             (SlabCore SlabTables::fuzz)
@@ -49,6 +49,13 @@ float SlabRoughnessToAlpha(float roughness)
     return r * r;
 }
 
+// 1 - (a + b) of one node, exact in float for the stored a and b: (1 - a) - b subtracts without rounding where a lies in
+// [0.5, 1] and b is near 1 - a (Sterbenz), which is where 1 - Ess is small.
+float SlabGgxComplement(float2 node)
+{
+    return (1.0f - node.x) - node.y;
+}
+
 SlabGgxAlbedo SlabLookupGgx(float roughness, float mu)
 {
     uint r0;
@@ -66,6 +73,7 @@ SlabGgxAlbedo SlabLookupGgx(float roughness, float mu)
     SlabGgxAlbedo albedo;
     albedo.a = v.x;
     albedo.b = v.y;
+    albedo.complement = lerp(lerp(SlabGgxComplement(v00), SlabGgxComplement(v01), tm), lerp(SlabGgxComplement(v10), SlabGgxComplement(v11), tm), tr);
     return albedo;
 }
 
@@ -114,15 +122,26 @@ float SlabFonAverage(float sigma)
     return a * (1.0f + b * sigma);
 }
 
-// The compensated specular albedo's cosine-weighted average, 2 int E(mu) mu dmu with
-// E = (1 + F0 k)(F0 a + F90 b): expanded, F0 A + F90 B + F0^2 C + F0 F90 D over the table's moments.
-float3 SlabSpecularAverage(float3 f0, float3 f90, float roughness)
+// The albedo split's cosine-weighted averages (A, B) at a roughness, linear in roughness.
+SlabGgxAlbedo SlabLookupGgxAverage(float roughness)
 {
     uint r0;
     float tr;
     SlabTableCell(SlabClampRoughness(roughness), SLAB_MIN_ROUGHNESS, 1.0f, SLAB_TABLE_ROUGHNESS, r0, tr);
-    const float4 m = lerp(SLAB_TABLE_AVERAGE(r0), SLAB_TABLE_AVERAGE(r0 + 1u), tr);
-    return f0 * m.x + f90 * m.y + f0 * f0 * m.z + f0 * f90 * m.w;
+    const float2 m0 = SLAB_TABLE_AVERAGE(r0);
+    const float2 m1 = SLAB_TABLE_AVERAGE(r0 + 1u);
+    const float2 m = lerp(m0, m1, tr);
+    SlabGgxAlbedo average;
+    average.a = m.x;
+    average.b = m.y;
+    average.complement = lerp(SlabGgxComplement(m0), SlabGgxComplement(m1), tr);
+    return average;
+}
+
+// The compensated specular albedo's cosine-weighted average at a roughness (SlabSpecularAverageOf).
+float3 SlabSpecularAverage(float3 f0, float3 f90, float roughness)
+{
+    return SlabSpecularAverageOf(f0, f90, SlabLookupGgxAverage(roughness));
 }
 
 // A cover's interreflection (SlabCore SlabCompose.h CoverInterreflection, which derives it): from the cover's mean specular
@@ -155,7 +174,8 @@ SlabClosureTerms SlabLookupTerms(SlabClosure closure, float roughness, float muL
     SlabClosureTerms terms;
     terms.ggxV = SlabLookupGgx(roughness, muV);
     terms.ggxL = SlabLookupGgx(roughness, muL);
-    terms.specularAverage = SlabSpecularAverage(closure.f0, closure.f90, roughness);
+    terms.ggxAverage = SlabLookupGgxAverage(roughness);
+    terms.specularAverage = SlabSpecularAverageOf(closure.f0, closure.f90, terms.ggxAverage);
     terms.fonV = SlabLookupFon(closure.diffuseRoughness, muV);
     terms.fonL = SlabLookupFon(closure.diffuseRoughness, muL);
     terms.fonAverage = SlabFonAverage(closure.diffuseRoughness);

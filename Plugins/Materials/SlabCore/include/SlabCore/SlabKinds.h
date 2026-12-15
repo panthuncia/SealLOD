@@ -276,8 +276,8 @@ namespace slab {
 	// PayloadOf and Encode. With no registered kind it is the module's checked-in stub.
 	std::string GenerateRegisteredKindsHlsl();
 
-	// The Slab closure kind: the slab BSDF (GGX specular with Turquin's compensation over EON diffuse scaled by the specular's
-	// energy complement). Payload: (diffuseAlbedo, roughness) (f0, diffuseRoughness) (f90, 0).
+	// The Slab closure kind: the slab BSDF (GGX specular with Kulla and Conty's reciprocal multiple-scattering compensation over
+	// EON diffuse scaled by the specular's energy complement). Payload: (diffuseAlbedo, roughness) (f0, diffuseRoughness) (f90, 0).
 	SurfaceClosure MakeSlabClosure(const SlabParameters& p, Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0, int cover = kSurfaceNoCover);
 	SlabParameters SlabClosureParameters(const SurfaceClosure& c);
 

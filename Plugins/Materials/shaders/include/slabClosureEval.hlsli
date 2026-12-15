@@ -5,8 +5,10 @@
 // (SlabGpuTests). Local frame, shading normal +z, directions unit length.
 //
 //   f = f_spec + f_diff
-//   f_spec = D G2 F / (4 mu_l mu_v) * (1 + F0 (1 - Ess(mu_v)) / Ess(mu_v))      GGX, height-correlated Smith, Schlick F0/F90,
-//                                                                              Turquin's multiple-scattering compensation
+//   f_spec = D G2 F / (4 mu_l mu_v)                                            GGX, height-correlated Smith, Schlick F0/F90
+//          + F_ms (1 - Ess(mu_l)) (1 - Ess(mu_v)) / (pi (1 - Ess_avg))         Kulla and Conty's reciprocal multiple-scattering
+//                                                                              compensation, F_ms = F_avg^2 Ess_avg /
+//                                                                              (1 - F_avg (1 - Ess_avg)), F_avg = F0 + (F90 - F0) / 21
 //   f_diff = EON(rho, sigma) * (1 - Es(mu_l)) (1 - Es(mu_v)) / (1 - Es_avg)    energy-preserving Oren-Nayar, albedo-scaled
 //
 // The directional albedos (the GGX single-scattering split and EON's E_FON) are inputs, SlabClosureTerms: the renderer reads
@@ -25,18 +27,23 @@ struct SlabClosure
     float diffuseRoughness; // EON sigma in [0, 1]
 };
 
-// The GGX single-scattering lobe's directional albedo at one mu, split by Schlick's weights: E = F0 a + F90 b, Ess = a + b.
+// The GGX single-scattering lobe's directional albedo at one mu, split by Schlick's weights: E = F0 a + F90 b, Ess = a + b; and
+// 1 - Ess, which the compensation reads, kept apart: in float, 1 - (a + b) loses its digits where a smooth lobe loses little
+// energy (slabTables.hlsli interpolates it from each node's exact (1 - a) - b). The same split's cosine-weighted averages
+// (A, B) are one too, with Ess_avg = A + B.
 struct SlabGgxAlbedo
 {
     float a;
     float b;
+    float complement; // 1 - Ess
 };
 
 struct SlabClosureTerms
 {
     SlabGgxAlbedo ggxV;
     SlabGgxAlbedo ggxL;
-    float3 specularAverage; // cosine-weighted hemispherical average of the compensated specular albedo
+    SlabGgxAlbedo ggxAverage; // the split's cosine-weighted averages at the closure's roughness
+    float3 specularAverage;   // cosine-weighted hemispherical average of the compensated specular albedo
     float fonV;             // E_FON(sigma, mu_v) for rho = 1
     float fonL;
     float fonAverage;
@@ -78,17 +85,25 @@ float3 SlabSchlickFresnel(float3 f0, float3 f90, float cosTheta)
     return f0 + (f90 - f0) * (m2 * m2 * m);
 }
 
-// Turquin's compensation factor, 1 + F0 (1 - Ess) / Ess.
-float3 SlabSpecularCompensation(SlabClosure closure, SlabGgxAlbedo albedo)
+// Kulla and Conty's F_ms = F_avg^2 Ess_avg / (1 - F_avg (1 - Ess_avg)): the energy that leaves after the second and later
+// bounces, each reflecting Schlick's cosine-weighted average F_avg = F0 + (F90 - F0) / 21 (SlabCore SlabKindMath.h).
+float3 SlabMultipleScatteringFresnel(float3 f0, float3 f90, SlabGgxAlbedo average)
 {
-    const float ess = max(albedo.a + albedo.b, 1.0e-6f);
-    return 1.0f + closure.f0 * ((1.0f - ess) / ess);
+    const float complement = saturate(average.complement);
+    const float3 fAvg = f0 + (f90 - f0) * (1.0f / 21.0f);
+    return fAvg * fAvg * (1.0f - complement) / (1.0f - fAvg * complement);
 }
 
-// The compensated specular lobe's directional albedo at the direction whose terms are given.
-float3 SlabSpecularAlbedo(SlabClosure closure, SlabGgxAlbedo albedo)
+// The compensated specular lobe's directional albedo at the direction whose terms are given: F0 a + F90 b + F_ms (1 - Ess).
+float3 SlabSpecularAlbedo(SlabClosure closure, SlabGgxAlbedo albedo, SlabGgxAlbedo average)
 {
-    return SlabSpecularCompensation(closure, albedo) * (closure.f0 * albedo.a + closure.f90 * albedo.b);
+    return closure.f0 * albedo.a + closure.f90 * albedo.b + SlabMultipleScatteringFresnel(closure.f0, closure.f90, average) * max(albedo.complement, 0.0f);
+}
+
+// Its cosine-weighted average, 2 int E(mu) mu dmu = F0 A + F90 B + F_ms (1 - Ess_avg), from the split's averages.
+float3 SlabSpecularAverageOf(float3 f0, float3 f90, SlabGgxAlbedo average)
+{
+    return f0 * average.a + f90 * average.b + SlabMultipleScatteringFresnel(f0, f90, average) * max(average.complement, 0.0f);
 }
 
 float3 SlabEvaluateSpecular(SlabClosure closure, SlabClosureTerms terms, float3 l, float3 v)
@@ -101,7 +116,8 @@ float3 SlabEvaluateSpecular(SlabClosure closure, SlabClosureTerms terms, float3 
     const float d = SlabGgxD(closure.alpha, h);
     const float g2 = SlabSmithG2(closure.alpha, l.z, v.z);
     const float3 f = SlabSchlickFresnel(closure.f0, closure.f90, dot(l, h));
-    return f * SlabSpecularCompensation(closure, terms.ggxV) * (d * g2 / (4.0f * l.z * v.z));
+    const float shape = max(terms.ggxL.complement, 0.0f) * max(terms.ggxV.complement, 0.0f) * SLAB_INV_PI / max(terms.ggxAverage.complement, 1.0e-6f);
+    return f * (d * g2 / (4.0f * l.z * v.z)) + SlabMultipleScatteringFresnel(closure.f0, closure.f90, terms.ggxAverage) * shape;
 }
 
 // Energy-preserving Oren-Nayar (OpenPBR's EON): Fujii's single scattering plus a multiple-scattering term.
@@ -129,8 +145,8 @@ float3 SlabEvaluateDiffuse(SlabClosure closure, SlabClosureTerms terms, float3 l
     {
         return 0.0f.xxx;
     }
-    const float3 complementL = 1.0f - SlabSpecularAlbedo(closure, terms.ggxL);
-    const float3 complementV = 1.0f - SlabSpecularAlbedo(closure, terms.ggxV);
+    const float3 complementL = 1.0f - SlabSpecularAlbedo(closure, terms.ggxL, terms.ggxAverage);
+    const float3 complementV = 1.0f - SlabSpecularAlbedo(closure, terms.ggxV, terms.ggxAverage);
     const float3 averageComplement = max(1.0f - terms.specularAverage, 1.0e-6f);
     return SlabEonDiffuse(closure, terms, l, v) * complementL * complementV / averageComplement;
 }

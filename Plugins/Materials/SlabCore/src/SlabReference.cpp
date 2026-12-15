@@ -317,7 +317,13 @@ namespace slab {
 		double b = 0.0;
 		for (uint32_t j = 0; j < gridSize; ++j) {
 			for (uint32_t i = 0; i < gridSize; ++i) {
-				const double u1 = (double(i) + 0.5) / double(gridSize);
+				// The visible-normal disk's radius parameter u1 warped toward its rim, u1 = 1 - (1 - t)^4 (Jacobian 4 (1 - t)^3):
+				// the energy a smooth lobe loses (1 - Ess) lives in a thin ring there (u1 above 0.996 at roughness 0.25, mu 1),
+				// which a uniform grid resolved to 30-80% (OP9.3b: the compensation lobe reads 1 - Ess).
+				const double t = (double(i) + 0.5) / double(gridSize);
+				const double rim = 1.0 - t;
+				const double u1 = 1.0 - rim * rim * rim * rim;
+				const double jacobian = 4.0 * rim * rim * rim;
 				const double u2 = (double(j) + 0.5) / double(gridSize);
 				const Vec3 h = SampleGgxVisibleNormal(v, alpha, u1, u2);
 				const double vDotH = Dot(v, h);
@@ -326,7 +332,7 @@ namespace slab {
 					continue;
 				}
 				// f cos / pdf for visible-normal sampling is F G2 / G1(V).
-				const double weight = SmithG2HeightCorrelated(alpha, l.z, v.z) / g1v;
+				const double weight = SmithG2HeightCorrelated(alpha, l.z, v.z) / g1v * jacobian;
 				const double m = 1.0 - std::clamp(vDotH, 0.0, 1.0);
 				const double m5 = (m * m) * (m * m) * m;
 				a += (1.0 - m5) * weight;
@@ -385,8 +391,16 @@ namespace slab {
 		m_alpha = PerceptualRoughnessToAlpha(m_parameters.roughness);
 		m_fonAverage = FonAverageAlbedo(m_parameters.diffuseRoughness);
 
-		// Es_avg = 2 * integral of Es(mu) mu dmu, midpoint rule.
+		// Ess_avg and Es_avg = 2 * integral of Ess(mu) mu dmu and of Es(mu) mu dmu, midpoint rule.
 		constexpr uint32_t kSteps = 4096;
+		double ggxSum = 0.0;
+		for (uint32_t i = 0; i < kSteps; ++i) {
+			const double mu = (double(i) + 0.5) / double(kSteps);
+			ggxSum += GgxDirectionalAlbedoTerms(m_alpha, mu).Ess() * mu;
+		}
+		m_ggxAverage = std::clamp(ggxSum * (2.0 / double(kSteps)), 0.0, 1.0);
+		const Vec3 fAvg = m_parameters.f0 + (m_parameters.f90 - m_parameters.f0) * (1.0 / 21.0);
+		m_multipleFresnel = fAvg * fAvg * m_ggxAverage / (Splat(1.0) - fAvg * (1.0 - m_ggxAverage));
 		Vec3 sum;
 		for (uint32_t i = 0; i < kSteps; ++i) {
 			const double mu = (double(i) + 0.5) / double(kSteps);
@@ -397,12 +411,10 @@ namespace slab {
 
 	Vec3 SlabReferenceModel::SpecularDirectionalAlbedo(double mu) const {
 		const GgxAlbedoTerms terms = GgxDirectionalAlbedoTerms(m_alpha, mu);
-		const double ess = (std::max)(terms.Ess(), 1.0e-12);
-		const Vec3 compensation = Splat(1.0) + m_parameters.f0 * ((1.0 - ess) / ess);
-		return compensation * (m_parameters.f0 * terms.a + m_parameters.f90 * terms.b);
+		return m_parameters.f0 * terms.a + m_parameters.f90 * terms.b + m_multipleFresnel * (std::max)(1.0 - terms.Ess(), 0.0);
 	}
 
-	Vec3 SlabReferenceModel::EvaluateSpecular(Vec3 l, Vec3 v) const {
+	Vec3 SlabReferenceModel::EvaluateSpecularSingle(Vec3 l, Vec3 v) const {
 		if (l.z <= 0.0 || v.z <= 0.0) {
 			return {};
 		}
@@ -410,10 +422,20 @@ namespace slab {
 		const double d = GgxD(m_alpha, h.z);
 		const double g2 = SmithG2HeightCorrelated(m_alpha, l.z, v.z);
 		const Vec3 f = SchlickFresnel(m_parameters.f0, m_parameters.f90, Dot(l, h));
-		const GgxAlbedoTerms terms = GgxDirectionalAlbedoTerms(m_alpha, v.z);
-		const double ess = (std::max)(terms.Ess(), 1.0e-12);
-		const Vec3 compensation = Splat(1.0) + m_parameters.f0 * ((1.0 - ess) / ess);
-		return f * compensation * (d * g2 / (4.0 * l.z * v.z));
+		return f * (d * g2 / (4.0 * l.z * v.z));
+	}
+
+	Vec3 SlabReferenceModel::EvaluateSpecularMultiple(Vec3 l, Vec3 v) const {
+		if (l.z <= 0.0 || v.z <= 0.0) {
+			return {};
+		}
+		const double cl = (std::max)(1.0 - GgxDirectionalAlbedoTerms(m_alpha, l.z).Ess(), 0.0);
+		const double cv = (std::max)(1.0 - GgxDirectionalAlbedoTerms(m_alpha, v.z).Ess(), 0.0);
+		return m_multipleFresnel * (cl * cv * kInvPi / (std::max)(1.0 - m_ggxAverage, 1.0e-12));
+	}
+
+	Vec3 SlabReferenceModel::EvaluateSpecular(Vec3 l, Vec3 v) const {
+		return EvaluateSpecularSingle(l, v) + EvaluateSpecularMultiple(l, v);
 	}
 
 	Vec3 SlabReferenceModel::EonDiffuse(Vec3 l, Vec3 v) const {
@@ -468,10 +490,11 @@ namespace slab {
 					// Visible-normal density of L: G1(V) D(H) / (4 V.z).
 					const double pdf = g1v * GgxD(m_alpha, h.z) / (4.0 * v.z);
 					if (pdf > 0.0) {
-						specular += EvaluateSpecular(l, v) * specularWeight(l) * (l.z / pdf);
+						specular += EvaluateSpecularSingle(l, v) * specularWeight(l) * (l.z / pdf);
 					}
 				}
 				const Vec3 ld = CosineDirection(u1, u2);
+				specular += EvaluateSpecularMultiple(ld, v) * specularWeight(ld) * kPi;
 				diffuse += EvaluateDiffuse(ld, v) * diffuseWeight(ld) * kPi;
 			}
 		}

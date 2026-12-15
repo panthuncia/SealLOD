@@ -1752,8 +1752,8 @@ namespace {
 											  cases, pool, views, size_t(threads) * 12, threads);
 		const auto luminance = [](Vec3 c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; };
 		// Reciprocity through the lighting mode, each pair both ways: kReciprocity upper directions l per view, on a Fibonacci spiral.
-		// NormalFormModel's own at the same pairs: the model is reciprocal but for the Slab BSDF's GGX multiple-scattering
-		// compensation (Turquin's, at the view only: small for a dielectric, up to 0.56 for a rough metal; Materials_Cutover.md M1).
+		// NormalFormModel's own at the same pairs: the model is reciprocal, the Slab BSDF's GGX multiple-scattering compensation
+		// included since OP9.3b (Materials_Cutover.md M1).
 		constexpr uint32_t kReciprocity = 16;
 		std::vector<std::pair<Vec3, Vec3>> reciprocityPairs; // (l, v), per view
 		for (uint32_t v = 0; v < viewCount; ++v) {
@@ -1788,18 +1788,16 @@ namespace {
 				c = (std::max)(c, relative(model.Evaluate(l, v), model.Evaluate(v, l)));
 			}
 		});
-		Worst bias, furnace, pdfMass, reciprocity, modelReciprocityWorst, modelReciprocityNoMetal, reciprocityNoMetal, reciprocityExcess;
+		Worst bias, furnace, pdfMass, reciprocity, modelReciprocityWorst, reciprocityExcess;
 		double pdfLow = 2.0;
 		std::string pdfLowWhere;
 		uint32_t compared = 0, missed = 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			// The quadrature resolves lobes of roughness 0.4 and up; sharper surfaces are checked by the furnace bound alone.
 			double roughness = 1.0;
-			bool metal = false; // a closure whose GGX compensation is large (F0 above 0.1)
 			for (const NormalFormClosure &c : decoded[i].form.closures) {
 				if (c.weight > 0.0) {
 					roughness = (std::min)(roughness, c.parameters.roughness);
-					metal = metal || (c.parameters.kind != ClosureKind::Fuzz && (std::max)({c.parameters.f0.x, c.parameters.f0.y, c.parameters.f0.z}) > 0.1);
 				}
 			}
 			for (uint32_t v = 0; v < viewCount; ++v) {
@@ -1820,10 +1818,6 @@ namespace {
 				furnace.Add((std::max)({sampled.x, sampled.y, sampled.z}) - 4.0 * sigma, where);
 				reciprocity.Add(gpuReciprocity[i * viewCount + v], where);
 				modelReciprocityWorst.Add(cpuReciprocity[i * viewCount + v], where);
-				if (!metal) {
-					modelReciprocityNoMetal.Add(cpuReciprocity[i * viewCount + v], where);
-					reciprocityNoMetal.Add(gpuReciprocity[i * viewCount + v], where);
-				}
 				reciprocityExcess.Add(gpuReciprocity[i * viewCount + v] - cpuReciprocity[i * viewCount + v], where);
 				if (roughness >= 0.4) {
 					++compared;
@@ -1843,10 +1837,8 @@ namespace {
 		std::printf("  white furnace: largest sampled albedo channel less 4 sigma %.4f (%s)\n", furnace.value, furnace.where.c_str());
 		std::printf("  pdf integral: %.4f to %.4f (%s; %s)\n", pdfLow, pdfMass.value, pdfLowWhere.c_str(), pdfMass.where.c_str());
 		std::printf("  quadrature directions with f cos > 0 and pdf 0: %u\n", missed);
-		std::printf("  reciprocity, largest relative difference: GPU %.3g (%s), NormalFormModel %.3g (%s); without a metal GPU %.3g (%s), NormalFormModel %.3g "
-					"(%s); GPU beyond the model %.3g (%s)\n",
-					reciprocity.value, reciprocity.where.c_str(), modelReciprocityWorst.value, modelReciprocityWorst.where.c_str(), reciprocityNoMetal.value,
-					reciprocityNoMetal.where.c_str(), modelReciprocityNoMetal.value, modelReciprocityNoMetal.where.c_str(), reciprocityExcess.value,
+		std::printf("  reciprocity, largest relative difference: GPU %.3g (%s), NormalFormModel %.3g (%s); GPU beyond the model %.3g (%s)\n",
+					reciprocity.value, reciprocity.where.c_str(), modelReciprocityWorst.value, modelReciprocityWorst.where.c_str(), reciprocityExcess.value,
 					reciprocityExcess.where.c_str());
 		// A device that runs the shader wrongly can return zeros, which pass every bound above.
 		if (compared == 0 || pdfLow < 0.9) {
@@ -1864,11 +1856,11 @@ namespace {
 		if (missed > 0) {
 			Fail(std::format("sampling: {} quadrature directions with f cos > 0 the sampler cannot reach", missed));
 		}
-		// Reciprocity with a limit (M1): surfaces without a metal, fuzz included, are reciprocal but for a dielectric's small GGX
-		// compensation (measured 0.0156, a rough dielectric, the model's own); with a metal the compensation's asymmetry is M1's
-		// residual, and the GPU must add none of its own.
-		if (reciprocityNoMetal.value > 2.0e-2) {
-			Fail(std::format("sampling: GPU lighting not reciprocal without a metal: {:.3g} ({})", reciprocityNoMetal.value, reciprocityNoMetal.where));
+		// Reciprocity with a limit (M1): every surface, metals and fuzz included, since OP9.3b's reciprocal compensation (before it,
+		// metals were left out: Turquin's compensation reached 0.56 on a rough metal), to the CPU kinds' 1e-3 (worst 3.9e-7); the
+		// GPU must add none of its own.
+		if (reciprocity.value > 1.0e-3) {
+			Fail(std::format("sampling: GPU lighting not reciprocal: {:.3g} ({})", reciprocity.value, reciprocity.where));
 		}
 		if (reciprocityExcess.value > 3.0e-2) {
 			Fail(std::format("sampling: GPU lighting less reciprocal than NormalFormModel by {:.3g} ({})", reciprocityExcess.value, reciprocityExcess.where));

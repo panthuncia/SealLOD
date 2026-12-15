@@ -56,16 +56,40 @@ bool MaterialsFitTransmits(MaterialsClosure c) { return MaterialsFitHasMedium(c)
 
 float3 MaterialsFitSpecularAverage(MaterialsClosure c) { return SlabSpecularAverage(saturate(c.f0), saturate(c.f90), c.roughness); }
 
-// LookupSpecularAverage = F0 A + F90 B + F0^2 C + F0 F90 D: the table row at the roughness.
-float4 MaterialsFitMoments(float roughness)
+// SlabFit.cpp SpecularTerms: a specular albedo E = a F0 + b F90 + c F_ms(F_avg) at one mu (a, b the albedo split, c = 1 - Ess)
+// or on average (A, B, 1 - E_avg), with 1 - E_avg.
+struct MaterialsFitSpecularTerms
 {
-    uint r0;
-    float tr;
-    SlabTableCell(SlabClampRoughness(roughness), SLAB_MIN_ROUGHNESS, 1.0f, SLAB_TABLE_ROUGHNESS, r0, tr);
-    return lerp(SLAB_TABLE_AVERAGE(r0), SLAB_TABLE_AVERAGE(r0 + 1u), tr);
+    float a;
+    float b;
+    float complement;
+    float averageComplement;
+};
+
+MaterialsFitSpecularTerms MaterialsFitDirectionalTerms(float roughness, float mu)
+{
+    const SlabGgxAlbedo g = SlabLookupGgx(roughness, mu);
+    const SlabGgxAlbedo average = SlabLookupGgxAverage(roughness);
+    MaterialsFitSpecularTerms m;
+    m.a = g.a;
+    m.b = g.b;
+    m.complement = max(g.complement, 0.0f);
+    m.averageComplement = saturate(average.complement);
+    return m;
 }
 
-float3 MaterialsFitSpecularAlbedo(float3 f0, float3 f90, SlabGgxAlbedo g)
+MaterialsFitSpecularTerms MaterialsFitAverageTerms(float roughness)
+{
+    const SlabGgxAlbedo average = SlabLookupGgxAverage(roughness);
+    MaterialsFitSpecularTerms m;
+    m.a = average.a;
+    m.b = average.b;
+    m.averageComplement = saturate(average.complement);
+    m.complement = m.averageComplement;
+    return m;
+}
+
+float3 MaterialsFitSpecularAlbedo(float3 f0, float3 f90, SlabGgxAlbedo g, SlabGgxAlbedo average)
 {
     SlabClosure c;
     c.diffuseAlbedo = 0.0f.xxx;
@@ -73,7 +97,7 @@ float3 MaterialsFitSpecularAlbedo(float3 f0, float3 f90, SlabGgxAlbedo g)
     c.f90 = f90;
     c.alpha = 0.0f;
     c.diffuseRoughness = 0.0f;
-    return SlabSpecularAlbedo(c, g);
+    return SlabSpecularAlbedo(c, g, average);
 }
 
 // SlabFit.cpp SetTransmittance: the medium flag and the leaf transmittance T, crossed over the closure's crossing (1 m where
@@ -91,45 +115,45 @@ void MaterialsFitSetTransmittance(inout MaterialsClosure c, bool medium, float3 
     c.mediumTransmittance = saturate(transmittance);
 }
 
-// SlabFit.cpp QuadraticRoot: the larger root of qa x^2 + qb x + qc = 0 (qa >= 0, qb > 0) as -2 qc / (qb + sqrt(disc)), which
-// keeps its digits in float when qa is small against qb (the textbook form cancels; Materials_Cutover.md D66).
-float MaterialsFitQuadraticRoot(float qa, float qb, float qc, float otherwise)
+// SlabFit.cpp FresnelAverageRoot: the F_avg u where p - q u = k u^2 / (1 - e u) (k = c E_avg, e = 1 - E_avg), the root that
+// tends to p / q, as 2 p / ((p e + q) + sqrt((p e - q)^2 + 4 k p)), which keeps its digits in float (D66). The denominator is
+// returned so a caller can take `otherwise` where it vanishes.
+float3 MaterialsFitFresnelAverageRoot(float3 p, float q, float k, float e, out float3 denominator)
 {
-    const float denominator = qb + sqrt(max(qb * qb - 4.0f * qa * qc, 0.0f));
-    return denominator > 1.0e-12f ? -2.0f * qc / denominator : otherwise;
+    denominator = (p * e + q) + sqrt(max((p * e - q) * (p * e - q) + 4.0f * k * p, 0.0f));
+    return 2.0f * p / max(denominator, 1.0e-30f);
 }
 
-float3 MaterialsFitQuadraticRoot3(float qa, float3 qb, float3 qc)
+// SlabFit.cpp SolveF90: E = goal with F0 given, solved for F90 (= 21 F_avg - 20 F0).
+float3 MaterialsFitSolveF90(MaterialsFitSpecularTerms m, float3 f0, float3 goal, float3 otherwise)
 {
-    const float3 denominator = qb + sqrt(max(qb * qb - 4.0f * qa * qc, 0.0f));
-    return select(denominator > 1.0e-12f, -2.0f * qc / max(denominator, 1.0e-30f), 0.0f.xxx);
+    float3 denominator;
+    const float3 u = MaterialsFitFresnelAverageRoot(goal - m.a * f0 + 20.0f * m.b * f0, 21.0f * m.b, m.complement * (1.0f - m.averageComplement),
+        m.averageComplement, denominator);
+    return select(denominator > 1.0e-12f, 21.0f * u - 20.0f * f0, otherwise);
+}
+
+// SlabFit.cpp SolveF0: E = goal with F90 given, solved for F0 (= (21 F_avg - F90) / 20).
+float3 MaterialsFitSolveF0(MaterialsFitSpecularTerms m, float3 f90, float3 goal, float3 otherwise)
+{
+    float3 denominator;
+    const float3 u = MaterialsFitFresnelAverageRoot(goal + m.a * f90 / 20.0f - m.b * f90, 21.0f * m.a / 20.0f, m.complement * (1.0f - m.averageComplement),
+        m.averageComplement, denominator);
+    return select(denominator > 1.0e-12f, (21.0f * u - f90) / 20.0f, otherwise);
 }
 
 // SlabFit.cpp MatchSpecular: the specular average to `target` per channel with F90 free; where F90 leaves [0, 1] it is
 // clamped and F0 solved.
 void MaterialsFitMatchSpecular(inout MaterialsClosure c, float3 target)
 {
-    const float4 m = MaterialsFitMoments(c.roughness);
-    [unroll]
-    for (uint i = 0; i < 3u; ++i)
-    {
-        const float goal = saturate(target[i]);
-        const float f0 = saturate(c.f0[i]);
-        const float denominator = m.y + f0 * m.w;
-        float f90 = denominator > 1.0e-12f ? (goal - f0 * m.x - f0 * f0 * m.z) / denominator : saturate(c.f90[i]);
-        float g0 = f0;
-        if (f90 < 0.0f || f90 > 1.0f)
-        {
-            f90 = saturate(f90);
-            const float qa = m.z;
-            const float qb = m.x + m.w * f90;
-            const float qc = m.y * f90 - goal;
-            g0 = MaterialsFitQuadraticRoot(qa, qb, qc, f0);
-            g0 = saturate(g0);
-        }
-        c.f0[i] = g0;
-        c.f90[i] = f90;
-    }
+    const MaterialsFitSpecularTerms m = MaterialsFitAverageTerms(c.roughness);
+    const float3 goal = saturate(target);
+    const float3 f0 = saturate(c.f0);
+    float3 f90 = MaterialsFitSolveF90(m, f0, goal, saturate(c.f90));
+    const bool3 outside = f90 != saturate(f90);
+    f90 = saturate(f90);
+    c.f0 = select(outside, saturate(MaterialsFitSolveF0(m, f90, goal, f0)), f0);
+    c.f90 = f90;
 }
 
 // SlabFit.cpp MatchDiffuse in closed form (the CPU bisects the same monotone function).
@@ -213,10 +237,8 @@ MaterialsClosure MaterialsFitToSlab(MaterialsClosure c)
     const float roughness = clamp(SlabClosureKindShape(k).roughness, SLAB_MIN_ROUGHNESS, 1.0f);
     const SlabSurfaceResponse normal = SlabClosureKindAlbedo(k, 1.0f);
     const float3 average = SlabClosureKindAverageAlbedo(k).specular;
-    const SlabGgxAlbedo g1 = SlabLookupGgx(roughness, 1.0f);
-    const float ess = max(g1.a + g1.b, 1.0e-6f);
-    const float k1 = (1.0f - ess) / ess;
-    const float4 m = MaterialsFitMoments(roughness);
+    const MaterialsFitSpecularTerms m1 = MaterialsFitDirectionalTerms(roughness, 1.0f);
+    const MaterialsFitSpecularTerms m = MaterialsFitAverageTerms(roughness);
 
     MaterialsClosure result = c;
     result.kind = 0u;
@@ -233,19 +255,15 @@ MaterialsClosure MaterialsFitToSlab(MaterialsClosure c)
     [loop]
     for (uint it = 0; it < MATERIALS_FIT_TO_SLAB_ITERATIONS; ++it)
     {
-        // (1 + f0 k1)(f0 a1 + f90 b1) = s1
-        const float qa = k1 * g1.a;
-        const float3 qb = g1.a + k1 * f90 * g1.b;
-        const float3 qc = f90 * g1.b - s1;
-        f0 = MaterialsFitQuadraticRoot3(qa, qb, qc);
-        f0 = saturate(f0);
-        // f0 A + f90 B + f0^2 C + f0 f90 D = savg
-        const float3 denominator = m.y + f0 * m.w;
-        f90 = select(denominator > 1.0e-12f, saturate((savg - f0 * m.x - f0 * f0 * m.z) / max(denominator, 1.0e-30f)), f0);
+        // f0 a1 + f90 b1 + (1 - Ess(1)) F_ms = s1
+        f0 = saturate(MaterialsFitSolveF0(m1, f90, s1, 0.0f.xxx));
+        // f0 A + f90 B + (1 - E_avg) F_ms = savg, capped by the normal incidence's own F90 where F0 is 0 (SlabFit.cpp ToSlab)
+        const float3 cap = select(f0 <= 0.0f, MaterialsFitSolveF90(m1, 0.0f.xxx, s1, 1.0f.xxx), 1.0f.xxx);
+        f90 = saturate(min(MaterialsFitSolveF90(m, f0, savg, f0), cap));
     }
     result.f0 = f0;
     result.f90 = f90;
-    const float3 spec1 = MaterialsFitSpecularAlbedo(saturate(f0), saturate(f90), g1);
+    const float3 spec1 = MaterialsFitSpecularAlbedo(saturate(f0), saturate(f90), SlabLookupGgx(roughness, 1.0f), SlabLookupGgxAverage(roughness));
     const float fon1 = SlabLookupFon(0.0f, 1.0f);
     result.diffuseAlbedo = saturate(normal.diffuse / max(fon1 * (1.0f - spec1), 1.0e-6f));
     // Never more diffuse on average than the kind (SlabFit.cpp ToSlab, D68).
@@ -381,8 +399,8 @@ MaterialsClosure MaterialsFitFoldCover(MaterialsClosure top, MaterialsClosure ba
     }
     else
     {
-        const float et = SlabLuminance(MaterialsFitSpecularAlbedo(saturate(st.f0), saturate(st.f90), SlabLookupGgx(st.roughness, 1.0f)));
-        const float eb = SlabLuminance(MaterialsFitSpecularAlbedo(saturate(sb.f0), saturate(sb.f90), SlabLookupGgx(sb.roughness, 1.0f)) * twice * g.specular);
+        const float et = SlabLuminance(MaterialsFitSpecularAlbedo(saturate(st.f0), saturate(st.f90), SlabLookupGgx(st.roughness, 1.0f), SlabLookupGgxAverage(st.roughness)));
+        const float eb = SlabLuminance(MaterialsFitSpecularAlbedo(saturate(sb.f0), saturate(sb.f90), SlabLookupGgx(sb.roughness, 1.0f), SlabLookupGgxAverage(sb.roughness)) * twice * g.specular);
         const float rt = st.roughness * st.roughness;
         const float rb = sb.roughness * sb.roughness;
         const float sum = et + eb;

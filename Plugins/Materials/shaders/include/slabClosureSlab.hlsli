@@ -1,8 +1,8 @@
 #ifndef SLAB_CLOSURE_SLAB_HLSLI
 #define SLAB_CLOSURE_SLAB_HLSLI
 
-// The Slab closure kind (SLAB_CLOSURE_KIND_SLAB): the slab BSDF, GGX specular with Turquin's compensation over EON diffuse
-// scaled by the specular's energy complement (slabClosureEval.hlsli). CPU twin: SlabCore SlabKinds.cpp
+// The Slab closure kind (SLAB_CLOSURE_KIND_SLAB): the slab BSDF, GGX specular with Kulla and Conty's reciprocal compensation
+// over EON diffuse scaled by the specular's energy complement (slabClosureEval.hlsli). CPU twin: SlabCore SlabKinds.cpp
 // SlabClosureKindModel. Included by slabKinds.hlsli; needs slabSurface.hlsli's types and helpers.
 //
 // Payload: p0 = (diffuse albedo, perceptual roughness), p1 = (F0, EON sigma), p2 = (F90, unused).
@@ -68,7 +68,7 @@ struct SlabClosureSlab : ISlabClosureKind
             return r;
         }
         const SlabClosure closure = SlabClosureSlabParameters(c);
-        const float3 specular = SlabSpecularAlbedo(closure, SlabLookupGgx(SlabClosureSlabRoughness(c), muV));
+        const float3 specular = SlabSpecularAlbedo(closure, SlabLookupGgx(SlabClosureSlabRoughness(c), muV), SlabLookupGgxAverage(SlabClosureSlabRoughness(c)));
         r.specular = specular;
         const float sigma = closure.diffuseRoughness;
         const float3 rho = closure.diffuseAlbedo;
@@ -102,7 +102,8 @@ struct SlabClosureSlab : ISlabClosureKind
         return lobe == SLAB_LOBE_SPECULAR || max(c.p0.x, max(c.p0.y, c.p0.z)) > 0.0f;
     }
 
-    // The specular: a visible-normal GGX reflection; the diffuse: cosine.
+    // The specular: a visible-normal GGX reflection, whose density covers the compensation lobe too (SlabCore
+    // SlabClosureKindModel::SampleLocal); the diffuse: cosine.
     float3 SampleLocal(SlabSurfaceClosure c, float3 v, float2 u, uint lobe)
     {
         if (lobe == SLAB_LOBE_SPECULAR)

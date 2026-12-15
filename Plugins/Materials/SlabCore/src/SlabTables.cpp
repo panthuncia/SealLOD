@@ -6,6 +6,8 @@
 #include <numeric>
 #include <stdexcept>
 
+#include "SlabKindMath.h"
+
 namespace slab {
 
 	namespace {
@@ -147,19 +149,15 @@ namespace slab {
 				const GgxAlbedoTerms terms = GgxDirectionalAlbedoTermsDirect(alpha, TableMu(t, m), grid);
 				t.ggx[size_t(r) * t.muCount + m] = { float(terms.a), float(terms.b) };
 			}
-			double moments[4] = {};
+			double moments[2] = {};
 			for (uint32_t i = 0; i < momentSteps; ++i) {
 				const double mu = (double(i) + 0.5) / double(momentSteps);
 				const GgxAlbedoTerms terms = GgxDirectionalAlbedoTermsDirect(alpha, mu, grid);
-				const double ess = (std::max)(terms.Ess(), 1.0e-12);
-				const double k = (1.0 - ess) / ess;
 				moments[0] += terms.a * mu;
 				moments[1] += terms.b * mu;
-				moments[2] += terms.a * k * mu;
-				moments[3] += terms.b * k * mu;
 			}
 			const double scale = 2.0 / double(momentSteps);
-			t.average[r] = { float(moments[0] * scale), float(moments[1] * scale), float(moments[2] * scale), float(moments[3] * scale) };
+			t.average[r] = { float(moments[0] * scale), float(moments[1] * scale) };
 		});
 		return t;
 	}
@@ -191,13 +189,18 @@ namespace slab {
 		return lo + (hi - lo) * ts;
 	}
 
-	Vec3 LookupSpecularAverage(const SlabTables& t, Vec3 f0, Vec3 f90, double roughness) {
+	GgxAlbedoTerms LookupGgxAverage(const SlabTables& t, double roughness) {
 		uint32_t r0;
 		double tr;
 		Cell(ClampRoughness(t, roughness), t.minRoughness, 1.0, t.roughnessCount, r0, tr);
-		double m[4];
-		for (int c = 0; c < 4; ++c) m[c] = t.average[r0][c] + (t.average[r0 + 1][c] - t.average[r0][c]) * tr;
-		return f0 * m[0] + f90 * m[1] + f0 * f0 * m[2] + f0 * f90 * m[3];
+		GgxAlbedoTerms m;
+		m.a = t.average[r0][0] + (t.average[r0 + 1][0] - t.average[r0][0]) * tr;
+		m.b = t.average[r0][1] + (t.average[r0 + 1][1] - t.average[r0][1]) * tr;
+		return m;
+	}
+
+	Vec3 LookupSpecularAverage(const SlabTables& t, Vec3 f0, Vec3 f90, double roughness) {
+		return detail::SpecularAverage(f0, f90, LookupGgxAverage(t, roughness));
 	}
 
 } // namespace slab

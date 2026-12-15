@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-15, after OP9.3)
+# Materials overhaul: session handoff (2026-12-15, after OP9.3b)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
@@ -19,7 +19,7 @@ once, then work from the plan.
   - OP8.5: D64 fixed (scripted binds outrank content offers); D65 found; READMEs for the three example modules and the Materials
     module; `docs/scripting.md` has the materials commands and switches; the plan's §8 extension table is as built;
     Materials_Storage_Layout.md §4.1, §10 current; the full gate.
-- **Commits.** OP9.1 is BR a13dff1a / SARP b070db9; OP9.2 is BR 366295af / SARP 7b6bf38. OP9.3's changes are in the
+- **Commits.** OP9.1 is BR a13dff1a / SARP b070db9; OP9.2 is BR 366295af / SARP 7b6bf38; OP9.3 is BR d5b3039f / SARP f484c33. OP9.3b's changes are in the
   working tree for the orchestrator to commit (BasicRenderer, then the SARP gitlink bump with `scripts/materials_gate.py`).
   Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
@@ -30,14 +30,18 @@ once, then work from the plan.
   texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
   libraries), plus the demo's `demo.splats` and W91. OP9.3 is the bounded `fold` (sum, `Mix(Parameter)`, argmax,
   `Mix(Exact)` with max at most 4; language reference §3.8), with W104 closed (one list open per body and coordinate) and
-  generator version 16; W67's energy-correct `Sink` was attempted and not landed (Cutover W67). Next is **OP9.3b**
-  (reciprocal energy compensation in place of Slab's Turquin term, plan §11.5), then OP9.4.
-- **Next free numbers:** **D73** and **W111** (OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
-  and W109-W110).
-- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.3 and preprocessed (generator 16); the
-  demo is not preprocessed (W66). `build/materials_gate/reference` (with `reference/op84_grass`) and `build/materials_gate/pre`
-  (OP9.1's executables with OP9.2's shaders, taken at OP9.3's start; two includes fixed by hand, D72) are kept. After OP9.3
-  is committed and before editing: `pre-snapshot --git-head`.
+  generator version 16; W67's energy-correct `Sink` was attempted and not landed (Cutover W67). **OP9.3b is done**
+  (2026-12-15, §17 row): Slab's Turquin compensation replaced by Kulla and Conty's reciprocal lobe (M1 fixed; every kind
+  reciprocal to 1e-3 on the CPU and the GPU), the average table reduced to two columns, the demo and SaveLab references
+  retaken (old set in `build/materials_gate/reference_backup_20261215_op93`). Next is **OP9.4**.
+- **Next free numbers:** **D73** and **W112** (OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+  and W109-W110; OP9.3b used W111).
+- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.3b and preprocessed (generator 16); the
+  demo is not preprocessed (W66: its first launch after a shader change compiles on demand, and `baselines`, `dynamic` and
+  `program-kinds` failed on it in OP9.3b's demo run and passed warm). `build/materials_gate/reference` (retaken at OP9.3b, with
+  `reference/op84_grass`), its backup `build/materials_gate/reference_backup_20261215_op93` (OP9.3's set; delete when OP9.4 no
+  longer needs it) and `build/materials_gate/pre` (taken at OP9.3b's start with `--git-head`) are kept. After OP9.3b is
+  committed and before editing: `pre-snapshot --git-head`.
 
 ## 2. Read these, in this order
 
@@ -117,7 +121,8 @@ commits and talks to the owner.
   program identity and generator version (amends OD9). Q3 (a): today's eight glTF extensions plus iridescence and
   anisotropy; `dispersion` and `diffuse_transmission` refused with a diagnostic; `KHR_materials_variants` out of scope.
 - **M1 compensation (2026-12-15):** Slab's Turquin multiple-scattering term is replaced by a reciprocal Kulla-Conty style
-  compensation, in OP9.3b, before OP9.4, so references are retaken once before the terrain work.
+  compensation, in OP9.3b, before OP9.4, so references are retaken once before the terrain work. Done (OP9.3b); Slab's
+  specular sampling stayed pure VNDF (the plan's cosine-share mixture measured worse, §17 OP9.3b).
 - **Blend approach (2026-12-14):** both looks are policies and CS's is the target; opt-in default kept for now (W74); raster
   only (W59, W75); CS-1's depth push a global setting, off by default (W72).
 - **Open owner questions from OP7.6b**, unanswered, conservative options in place: the opt-out default (W74), the push as a
@@ -178,7 +183,7 @@ Materials_Cutover.md §7 has each row's reason and exit. Grouped:
   `upscaled-hdr` is reported, not judged (D48); `terrain-rays` stays bimodal (D50, D51).
 - **From OP7:** W59-W66 and W75 (the path tracer composes nothing; reflection hits not composed), W61, W68, W69, W76
   (compose cost), W70-W74 (the depth push), D42, D43, D46, D49.
-- **Earlier:** W28-W31, W34, W40, W42, W44, W46, W47; D33, D35, D36, D38; the M1 reciprocity item (OP9.1: sheen fixed, Slab's Turquin compensation left for an owner decision).
+- **Earlier:** W28-W31, W34, W40, W42, W44, W46, W47; D33, D35, D36, D38; the M1 reciprocity item (OP9.1: sheen fixed; OP9.3b: the compensation fixed). W111 (OP9.3b's two loosened GPU bounds).
 
 ## 7. Hair onto the module API (W97), for the hair session
 

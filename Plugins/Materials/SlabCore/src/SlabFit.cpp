@@ -26,19 +26,41 @@ namespace slab {
 			return LookupSpecularAverage(t, Clamp01(p.f0), Clamp01(p.f90), p.roughness);
 		}
 
-		// The coefficients of LookupSpecularAverage = F0 A + F90 B + F0^2 C + F0 F90 D at one roughness.
-		struct SpecularMoments {
-			double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+		// A specular albedo E = a F0 + b F90 + c F_ms(F_avg) as the fit solves it, at one mu (a, b the albedo split, c = 1 - Ess) or
+		// on average (A, B, 1 - E_avg): F_avg = (20 F0 + F90) / 21 and F_ms = E_avg F_avg^2 / (1 - (1 - E_avg) F_avg)
+		// (SlabKindMath.h MultipleScatteringFresnel).
+		struct SpecularTerms {
+			double a = 0.0, b = 0.0, complement = 0.0, averageComplement = 0.0; // complement 1 - Ess (or 1 - E_avg), 1 - E_avg
 		};
-		SpecularMoments MomentsOf(const SlabTables& t, double roughness) {
-			const auto e = [&](double f0, double f90) { return LookupSpecularAverage(t, Splat(f0), Splat(f90), roughness).x; };
-			SpecularMoments m;
-			const double e10 = e(1.0, 0.0);
-			m.a = 4.0 * e(0.5, 0.0) - e10;
-			m.c = e10 - m.a;
-			m.b = e(0.0, 1.0);
-			m.d = e(1.0, 1.0) - m.a - m.b - m.c;
-			return m;
+		SpecularTerms DirectionalTermsOf(const SlabTables& t, double roughness, double mu) {
+			const GgxAlbedoTerms g = LookupGgx(t, roughness, mu), avg = LookupGgxAverage(t, roughness);
+			return { g.a, g.b, (std::max)(1.0 - g.Ess(), 0.0), std::clamp(1.0 - avg.Ess(), 0.0, 1.0) };
+		}
+		SpecularTerms AverageTermsOf(const SlabTables& t, double roughness) {
+			const GgxAlbedoTerms avg = LookupGgxAverage(t, roughness);
+			const double averageComplement = std::clamp(1.0 - avg.Ess(), 0.0, 1.0);
+			return { avg.a, avg.b, averageComplement, averageComplement };
+		}
+
+		// The F_avg u where p - q u = k u^2 / (1 - e u) (k = c E_avg, e = 1 - E_avg): the root of (q e - k) u^2 - (p e + q) u + p
+		// that tends to p / q as k and e vanish, in the form without cancellation, 2 p / ((p e + q) + sqrt((p e - q)^2 + 4 k p)).
+		// It is the one in [0, 1 / e) where p > 0 (g(u) = q u + k u^2 / (1 - e u) rises there from 0). `otherwise` where the
+		// denominator vanishes.
+		double FresnelAverageRoot(double p, double q, double k, double e, double otherwise) {
+			const double denominator = (p * e + q) + std::sqrt((std::max)((p * e - q) * (p * e - q) + 4.0 * k * p, 0.0));
+			return denominator > 1.0e-12 ? 2.0 * p / denominator : otherwise;
+		}
+		// E = goal with F0 given, solved for F90 (= 21 F_avg - 20 F0).
+		double SolveF90(const SpecularTerms& m, double f0, double goal, double otherwise) {
+			const double u = FresnelAverageRoot(goal - m.a * f0 + 20.0 * m.b * f0, 21.0 * m.b, m.complement * (1.0 - m.averageComplement),
+				m.averageComplement, std::nan(""));
+			return std::isnan(u) ? otherwise : 21.0 * u - 20.0 * f0;
+		}
+		// E = goal with F90 given, solved for F0 (= (21 F_avg - F90) / 20).
+		double SolveF0(const SpecularTerms& m, double f90, double goal, double otherwise) {
+			const double u = FresnelAverageRoot(goal + m.a * f90 / 20.0 - m.b * f90, 21.0 * m.a / 20.0, m.complement * (1.0 - m.averageComplement),
+				m.averageComplement, std::nan(""));
+			return std::isnan(u) ? otherwise : (21.0 * u - f90) / 20.0;
 		}
 
 		// A closure as the kinds see it.
@@ -75,32 +97,19 @@ namespace slab {
 		double Mean(double a, double b, double wa, double wb, double s) { return (a * wa + b * wb) / s; }
 		Vec3 Mean(Vec3 a, Vec3 b, double wa, double wb, double s) { return (a * wa + b * wb) * (1.0 / s); }
 
-		// The larger root of qa x^2 + qb x + qc = 0 (qa >= 0, qb > 0), in the form without cancellation: -2 qc / (qb + sqrt(disc)).
-		// The textbook (-qb + sqrt(disc)) / (2 qa) loses every digit in float when qa is small against qb (ToSlab's qa = k1 a1 is
-		// about 1e-6, MatchSpecular's qa = C about 3e-4), so the GPU fit read F0 0.78 for 0.94 (Materials_Cutover.md D66).
-		// `otherwise` where qb + sqrt(disc) vanishes.
-		double QuadraticRoot(double qa, double qb, double qc, double otherwise) {
-			const double denominator = qb + std::sqrt((std::max)(qb * qb - 4.0 * qa * qc, 0.0));
-			return denominator > 1.0e-12 ? -2.0 * qc / denominator : otherwise;
-		}
-
-		// Sets the specular average per channel to `target` (A F0 + B F90 + C F0^2 + D F0 F90) with F90 as the free parameter, so
+		// Sets the specular average per channel to `target` (A F0 + B F90 + (1 - E_avg) F_ms) with F90 as the free parameter, so
 		// F0 (normal incidence) is kept. Where F90 would leave [0, 1], F90 is clamped and F0 solved instead (within [0, 1]).
 		// Continuous in the target and in F0.
 		void MatchSpecular(const SlabTables& t, SlabParameters& p, Vec3 target) {
-			const SpecularMoments m = MomentsOf(t, p.roughness);
+			const SpecularTerms m = AverageTermsOf(t, p.roughness);
 			for (int i = 0; i < 3; ++i) {
 				const double goal = std::clamp(target[i], 0.0, 1.0);
 				const double f0 = std::clamp(p.f0[i], 0.0, 1.0);
-				const double denominator = m.b + f0 * m.d;
-				double f90 = denominator > 1.0e-12 ? (goal - f0 * m.a - f0 * f0 * m.c) / denominator : std::clamp(p.f90[i], 0.0, 1.0);
+				double f90 = SolveF90(m, f0, goal, std::clamp(p.f90[i], 0.0, 1.0));
 				double g0 = f0;
 				if (f90 < 0.0 || f90 > 1.0) {
-					// C F0^2 + (A + D F90) F0 + B F90 - goal = 0 at the clamped F90.
 					f90 = std::clamp(f90, 0.0, 1.0);
-					const double qa = m.c, qb = m.a + m.d * f90, qc = m.b * f90 - goal;
-					g0 = QuadraticRoot(qa, qb, qc, f0);
-					g0 = std::clamp(g0, 0.0, 1.0);
+					g0 = std::clamp(SolveF0(m, f90, goal, f0), 0.0, 1.0);
 				}
 				p.f0[i] = g0;
 				p.f90[i] = f90;
@@ -734,10 +743,8 @@ namespace slab {
 		const double roughness = std::clamp(model.Shape(tables, k).roughness, tables.minRoughness, 1.0);
 		const SurfaceResponse normal = model.Albedo(tables, k, 1.0);
 		const Vec3 average = model.AverageAlbedo(tables, k).specular;
-		const GgxAlbedoTerms g1 = LookupGgx(tables, roughness, 1.0);
-		const double ess = (std::max)(g1.a + g1.b, 1.0e-6);
-		const double k1 = (1.0 - ess) / ess;
-		const SpecularMoments m = MomentsOf(tables, roughness);
+		const SpecularTerms m1 = DirectionalTermsOf(tables, roughness, 1.0);
+		const SpecularTerms m = AverageTermsOf(tables, roughness);
 
 		NormalFormClosure out = c;
 		SlabParameters& p = out.parameters;
@@ -751,20 +758,19 @@ namespace slab {
 			const double savg = std::clamp(average[i], 0.0, 1.0);
 			double f0 = s1, f90 = s1;
 			for (int it = 0; it < 24; ++it) {
-				// (1 + f0 k1)(f0 a1 + f90 b1) = s1
-				const double qa = k1 * g1.a;
-				const double qb = g1.a + k1 * f90 * g1.b;
-				const double qc = f90 * g1.b - s1;
-				f0 = QuadraticRoot(qa, qb, qc, 0.0);
-				f0 = std::clamp(f0, 0.0, 1.0);
-				// f0 A + f90 B + f0^2 C + f0 f90 D = savg
-				const double denominator = m.b + f0 * m.d;
-				f90 = denominator > 1.0e-12 ? std::clamp((savg - f0 * m.a - f0 * f0 * m.c) / denominator, 0.0, 1.0) : f0;
+				// f0 a1 + f90 b1 + (1 - Ess(1)) F_ms = s1
+				f0 = std::clamp(SolveF0(m1, f90, s1, 0.0), 0.0, 1.0);
+				// f0 A + f90 B + (1 - E_avg) F_ms = savg. Where F0 is clamped at 0, F90 alone still compensates at mu 1 (F_ms rises
+				// with F_avg), so F90 is capped by the normal incidence's own: a lobe bright only at grazing (a sheen) keeps its
+				// normal albedo and gives up some average instead. (Only there: elsewhere the next F0 meets mu 1, and the cap's
+				// (s1 - a1 F0) / b1 would amplify float error by 1 / b1 on a smooth lobe.)
+				const double cap = f0 <= 0.0 ? SolveF90(m1, 0.0, s1, 1.0) : 1.0;
+				f90 = std::clamp((std::min)(SolveF90(m, f0, savg, f0), cap), 0.0, 1.0);
 			}
 			p.f0[i] = f0;
 			p.f90[i] = f90;
 		}
-		const Vec3 spec1 = SpecularAlbedo(Clamp01(p.f0), Clamp01(p.f90), g1);
+		const Vec3 spec1 = SpecularAlbedo(Clamp01(p.f0), Clamp01(p.f90), LookupGgx(tables, roughness, 1.0), LookupGgxAverage(tables, roughness));
 		const double fon1 = LookupFon(tables, 0.0, 1.0);
 		for (int i = 0; i < 3; ++i) {
 			p.diffuseAlbedo[i] = std::clamp(normal.diffuse[i] / (std::max)(fon1 * (1.0 - spec1[i]), 1.0e-6), 0.0, 1.0);
@@ -859,8 +865,9 @@ namespace slab {
 		} else if (roughness == FoldRoughness::Top) {
 			p.roughness = pt.roughness;
 		} else {
-			const double et = detail::Luminance(SpecularAlbedo(Clamp01(pt.f0), Clamp01(pt.f90), LookupGgx(tables, pt.roughness, 1.0)));
-			const double eb = detail::Luminance(SpecularAlbedo(Clamp01(pb.f0), Clamp01(pb.f90), LookupGgx(tables, pb.roughness, 1.0)) * twice * g.specular);
+			const double et = detail::Luminance(SpecularAlbedo(Clamp01(pt.f0), Clamp01(pt.f90), LookupGgx(tables, pt.roughness, 1.0), LookupGgxAverage(tables, pt.roughness)));
+			const double eb = detail::Luminance(SpecularAlbedo(Clamp01(pb.f0), Clamp01(pb.f90), LookupGgx(tables, pb.roughness, 1.0), LookupGgxAverage(tables, pb.roughness))
+				* twice * g.specular);
 			const auto r4 = [](double r) { return r * r * r * r; };
 			const double sum = et + eb;
 			p.roughness = sum > 1.0e-12 ? std::sqrt(std::sqrt((et * r4(pt.roughness) + eb * r4(pb.roughness)) / sum)) : pt.roughness;

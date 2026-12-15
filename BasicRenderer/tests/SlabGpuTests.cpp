@@ -85,7 +85,7 @@ namespace {
 										put(c.l, l, 0.0);
 										put(c.v, v, 0.0);
 										c.ggx[0] = float(tv.a); c.ggx[1] = float(tv.b); c.ggx[2] = float(tl.a); c.ggx[3] = float(tl.b);
-										put(c.specularAverage, average, 0.0);
+										put(c.specularAverage, average, 1.0 - model.GgxAverageAlbedo());
 										c.fon[0] = float(FonDirectionalAlbedo(sigma, v.z));
 										c.fon[1] = float(FonDirectionalAlbedo(sigma, l.z));
 										c.fon[2] = float(FonAverageAlbedo(sigma));

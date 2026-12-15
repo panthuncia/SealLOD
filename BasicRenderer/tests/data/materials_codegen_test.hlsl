@@ -6,7 +6,7 @@ StructuredBuffer<float4> fuzzTable : register(t8);
 // t9 is the host's g_lists. The fit tables: a parameter fold merges in the program (materialFold.hlsli, OP9.3).
 StructuredBuffer<float2> ggxTable : register(t10);
 StructuredBuffer<float> fonTable : register(t11);
-StructuredBuffer<float4> averageTable : register(t12);
+StructuredBuffer<float2> averageTable : register(t12);
 #define SLAB_TABLE_GGX(i) ggxTable[i]
 #define SLAB_TABLE_FON(i) fonTable[i]
 #define SLAB_TABLE_AVERAGE(i) averageTable[i]

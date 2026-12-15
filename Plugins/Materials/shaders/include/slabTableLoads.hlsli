@@ -24,9 +24,9 @@ float SlabLightingLoadFon(uint i)
     return table.Load(int3(i % SLAB_TABLE_MU, i / SLAB_TABLE_MU, 0));
 }
 
-float4 SlabLightingLoadAverage(uint i)
+float2 SlabLightingLoadAverage(uint i)
 {
-    Texture2D<float4> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::SpecularMoments)];
+    Texture2D<float2> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::SpecularMoments)];
     return table.Load(int3(i, 0, 0));
 }
 

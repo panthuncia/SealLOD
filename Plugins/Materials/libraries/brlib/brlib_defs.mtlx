@@ -25,9 +25,10 @@
   <!-- Closure nodes (§3.5)                                                     -->
   <!-- ======================================================================== -->
 
-  <!-- The Slab closure kind (SlabCore SlabDesc, kind id 0). The slab BSDF: GGX specular with Turquin's compensation over EON
-       diffuse scaled by the specular's energy complement. With a medium (medium = true) the slab is a transmissive interface
-       over an absorbing medium and has no diffuse lobe; on a Layer's top that is what becomes a dielectric cover. -->
+  <!-- The Slab closure kind (SlabCore SlabDesc, kind id 0). The slab BSDF: GGX specular with Kulla and Conty's reciprocal
+       multiple-scattering compensation over EON diffuse scaled by the specular's energy complement. With a medium
+       (medium = true) the slab is a transmissive interface over an absorbing medium and has no diffuse lobe; on a Layer's top
+       that is what becomes a dielectric cover. -->
   <nodedef name="ND_br_slab" node="br_slab" nodegroup="pbr" doc="The Slab closure kind: one slab interface with an optional absorbing medium.">
     <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" doc="Diffuse albedo, linear RGB." />
     <input name="f0" type="color3" value="0.04, 0.04, 0.04" doc="Reflectance at normal incidence." />

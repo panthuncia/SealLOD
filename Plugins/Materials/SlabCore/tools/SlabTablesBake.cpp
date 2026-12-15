@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
 	std::fprintf(out, "};\nstatic const float kSlabBakedAverage[] = {\n");
 	for (uint32_t r = 0; r < t.roughnessCount; ++r) {
 		const auto& v = t.average[r];
-		std::fprintf(out, "%.6af,%.6af,%.6af,%.6af,\n", v[0], v[1], v[2], v[3]);
+		std::fprintf(out, "%.6af,%.6af,\n", v[0], v[1]);
 	}
 	std::fprintf(out, "};\n");
 	std::fclose(out);

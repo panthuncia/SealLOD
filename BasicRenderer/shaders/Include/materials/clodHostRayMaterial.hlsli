@@ -38,7 +38,7 @@
 #ifndef SLAB_TABLE_GGX
 #define SLAB_TABLE_GGX(i) (0.0f).xx
 #define SLAB_TABLE_FON(i) (0.0f)
-#define SLAB_TABLE_AVERAGE(i) (0.0f).xxxx
+#define SLAB_TABLE_AVERAGE(i) (0.0f).xx
 #define SLAB_TABLE_FUZZ(i) (0.0f).xxxx
 #endif
 #ifndef MATERIALS_PROGRAM_HOST_FILE

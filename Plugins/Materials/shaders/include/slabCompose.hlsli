@@ -313,7 +313,7 @@ float3 SlabCoverTransmission(SlabCover cover, float mu)
     top.f90 = cover.f90;
     top.alpha = SlabRoughnessToAlpha(cover.roughness);
     top.diffuseRoughness = 0.0f;
-    const float3 reflected = SlabSpecularAlbedo(top, SlabLookupGgx(cover.roughness, m));
+    const float3 reflected = SlabSpecularAlbedo(top, SlabLookupGgx(cover.roughness, m), SlabLookupGgxAverage(cover.roughness));
     const float ior = SlabF0ToIorCapped((cover.f0.r + cover.f0.g + cover.f0.b) * (1.0f / 3.0f));
     const float inside = max(sqrt(max(0.0f, 1.0f - (1.0f - m * m) / (ior * ior))), 1.0e-6f);
     return saturate(1.0f - reflected) * pow(saturate(cover.transmittance), 1.0f / inside);

@@ -19,7 +19,7 @@ namespace slab {
 			t.fon.assign(std::begin(kSlabBakedFon), std::end(kSlabBakedFon));
 			t.average.resize(t.roughnessCount);
 			for (size_t i = 0; i < t.average.size(); ++i) {
-				t.average[i] = { kSlabBakedAverage[4 * i], kSlabBakedAverage[4 * i + 1], kSlabBakedAverage[4 * i + 2], kSlabBakedAverage[4 * i + 3] };
+				t.average[i] = { kSlabBakedAverage[2 * i], kSlabBakedAverage[2 * i + 1] };
 			}
 			t.fuzz = BuildFuzzTable(t.fuzzRoughnessCount, t.fuzzMuCount);
 			return t;

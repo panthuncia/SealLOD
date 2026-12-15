@@ -20,7 +20,7 @@ StructuredBuffer<uint> second : register(t2);
 StructuredBuffer<uint> counts : register(t3);
 StructuredBuffer<float2> ggxTable : register(t4);
 StructuredBuffer<float> fonTable : register(t5);
-StructuredBuffer<float4> averageTable : register(t6);
+StructuredBuffer<float2> averageTable : register(t6);
 StructuredBuffer<float4> fuzzTable : register(t7);
 RWStructuredBuffer<uint> results : register(u0);
 #define SLAB_TABLE_GGX(i) ggxTable[i]

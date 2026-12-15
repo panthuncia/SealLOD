@@ -9,7 +9,7 @@ struct SlabGpuCase
     float4 l;                   // xyz
     float4 v;                   // xyz
     float4 ggx;                 // a(v), b(v), a(l), b(l)
-    float4 specularAverage;     // rgb
+    float4 specularAverage;     // rgb, 1 - Ess_avg
     float4 fon;                 // fon(v), fon(l), fon average
 };
 
@@ -37,6 +37,11 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     terms.ggxV.b = c.ggx.y;
     terms.ggxL.a = c.ggx.z;
     terms.ggxL.b = c.ggx.w;
+    terms.ggxV.complement = (1.0f - c.ggx.x) - c.ggx.y;
+    terms.ggxL.complement = (1.0f - c.ggx.z) - c.ggx.w;
+    terms.ggxAverage.a = 1.0f - c.specularAverage.w; // the split's sum and complement are all the closure reads
+    terms.ggxAverage.b = 0.0f;
+    terms.ggxAverage.complement = c.specularAverage.w;
     terms.specularAverage = c.specularAverage.rgb;
     terms.fonV = c.fon.x;
     terms.fonL = c.fon.y;

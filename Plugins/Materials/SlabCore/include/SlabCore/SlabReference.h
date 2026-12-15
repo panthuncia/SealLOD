@@ -7,9 +7,11 @@
 //
 //   f(L, V) = f_spec(L, V) + f_diff(L, V)
 //
-//   f_spec  = D G2 F / (4 mu_l mu_v) * (1 + F0 (1 - Ess(mu_v)) / Ess(mu_v))
-//             GGX D with alpha = r^2, height-correlated Smith G2, Schlick F with F0 and F90, Turquin's multiple-scattering
-//             compensation [Turquin 2019]. Ess is the directional albedo of the single-scattering lobe with F = 1.
+//   f_spec  = D G2 F / (4 mu_l mu_v) + F_ms (1 - Ess(mu_l)) (1 - Ess(mu_v)) / (pi (1 - Ess_avg))
+//             GGX D with alpha = r^2, height-correlated Smith G2, Schlick F with F0 and F90, and Kulla and Conty's reciprocal
+//             multiple-scattering compensation [Kulla and Conty 2017]. Ess is the directional albedo of the single-scattering
+//             lobe with F = 1, Ess_avg its cosine-weighted average, F_ms = F_avg^2 Ess_avg / (1 - F_avg (1 - Ess_avg)) with
+//             F_avg = F0 + (F90 - F0) / 21 Schlick's cosine-weighted average.
 //
 //   f_diff  = EON(rho, sigma)(L, V) * (1 - Es(mu_l)) (1 - Es(mu_v)) / (1 - Es_avg)
 //             Energy-preserving Oren-Nayar [OpenPBR's EON], albedo-scaled under the specular so the pair conserves energy
@@ -115,14 +117,19 @@ namespace slab {
 		// BRDF value (not multiplied by the cosine). Zero when either direction is below the horizon.
 		Vec3 Evaluate(Vec3 l, Vec3 v) const;
 		Vec3 EvaluateSpecular(Vec3 l, Vec3 v) const;
+		// The specular's two parts: the single-scattering microfacet lobe and the compensation lobe.
+		Vec3 EvaluateSpecularSingle(Vec3 l, Vec3 v) const;
+		Vec3 EvaluateSpecularMultiple(Vec3 l, Vec3 v) const;
 		Vec3 EvaluateDiffuse(Vec3 l, Vec3 v) const;
 
 		// Closed-form (from the memoized terms) directional albedo of the compensated specular lobe at mu.
 		Vec3 SpecularDirectionalAlbedo(double mu) const;
 		Vec3 SpecularAverageAlbedo() const { return m_specularAverage; }
+		// Ess_avg: the cosine-weighted average of the single-scattering lobe's albedo with F = 1.
+		double GgxAverageAlbedo() const { return m_ggxAverage; }
 
 		// Integral of f(L, V) cos(theta_L) over the hemisphere, computed generically from Evaluate with importance
-		// sampling (visible normals for the specular, cosine for the diffuse). Independent of SpecularDirectionalAlbedo's
+		// sampling (visible normals for the specular's microfacet lobe, cosine for its compensation lobe and the diffuse). Independent of SpecularDirectionalAlbedo's
 		// shortcut, so the two checking each other tests D, G and the sampling densities.
 		Vec3 DirectionalAlbedo(Vec3 v, uint32_t gridSize = 192) const;
 		// The same integral of f(L, V) w(L) cos(theta_L), for a per-light weight w (a covering layer's transfer).
@@ -137,6 +144,8 @@ namespace slab {
 		SlabParameters m_parameters;
 		double m_alpha = 0.25;
 		Vec3 m_specularAverage;
+		double m_ggxAverage = 1.0; // Ess_avg
+		Vec3 m_multipleFresnel;    // F_ms
 		double m_fonAverage = 1.0;
 	};
 

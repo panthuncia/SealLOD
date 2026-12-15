@@ -156,12 +156,10 @@ namespace {
 
 	// Reciprocity (Materials_Cutover.md M1): max over channels of |f(l, v) - f(v, l)| / (max f + 0.02), over 16 lights on a
 	// Fibonacci spiral at three views, as MaterialsSurfaceGpuTests' sampling part measures the lighting; each closure alone and
-	// under every cover example. Every kind and cover is reciprocal (measured 0 but float noise) but for the Slab BSDF's GGX
-	// multiple-scattering compensation (Turquin's, which scales by 1 / E(mu_v) at the view only): 0.0017 for a dielectric,
-	// 0.19 for the metal example (rougher metals reach 0.56; M1's residual, an owner decision). The Slab kind and TEST_VEIL,
-	// whose BSDF is the Slab kind's, are held to that residual; everything else to 1e-3.
+	// under every cover example. Every kind and cover is reciprocal, the Slab BSDF's GGX multiple-scattering compensation
+	// included since OP9.3b (Kulla and Conty's lobe, (1 - E(mu_l)) (1 - E(mu_v)) symmetric; Turquin's 1 / E(mu_v) factor had
+	// left 0.19 on the metal example, M1), so every kind is held to 1e-3.
 	Worst g_reciprocity{ "reciprocity", 1.0e-3 };
-	Worst g_reciprocityCompensated{ "reciprocity (GGX compensation)", 0.2 };
 
 	template <class Evaluate>
 	double Asymmetry(Evaluate&& f) {
@@ -383,7 +381,7 @@ namespace {
 				}
 			}
 			// Reciprocity of the closure alone and under each cover kind's examples (SlabSurfaceModel's Evaluate is f cos).
-			Worst& reciprocity = kind.Id() == ClosureKind::Slab || kind.Id() == kTestVeil.Id() ? g_reciprocityCompensated : g_reciprocity;
+			Worst& reciprocity = g_reciprocity;
 			reciprocity.Add(Asymmetry([&](Vec3 l, Vec3 v) { return kind.EvaluateLocal(t, c, l, v).Total(); }), name);
 			for (const CoverKindModel* coverKind : CoverKinds()) {
 				for (const SurfaceCover& cover : coverKind->ExampleCovers()) {
@@ -590,7 +588,7 @@ int main() {
 			std::printf("  EXAMPLE_BRUSH tilted frame: along %.6f across %.6f parallel %.6f\n", along, across, parallel);
 		}
 		for (const Worst* w : { &g_albedo, &g_histogram, &g_average, &g_furnace, &g_layeredAlbedo, &g_meanRoundTrip, &g_toSlabNormal, &g_toSlabDirectional,
-				 &g_toSlabAverage, &g_mergeAverage, &g_mergeDirectional, &g_reciprocity, &g_reciprocityCompensated }) {
+				 &g_toSlabAverage, &g_mergeAverage, &g_mergeDirectional, &g_reciprocity }) {
 			std::printf("  %-16s worst %.3g (tolerance %.3g) at %s\n", w->name, w->worst, w->tolerance, w->where.c_str());
 		}
 		std::printf("%zu closure, %zu cover, %zu extension kinds\n", closures, covers, extensions);

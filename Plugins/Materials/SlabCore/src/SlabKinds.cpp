@@ -24,8 +24,8 @@ namespace slab {
 			p[row * 4 + 3] = w;
 		}
 
-		// The slab BSDF (slabClosureSlab.hlsli): GGX with Turquin's compensation over EON scaled by the specular's energy
-		// complement at both directions.
+		// The slab BSDF (slabClosureSlab.hlsli): GGX with Kulla and Conty's reciprocal multiple-scattering compensation over EON
+		// scaled by the specular's energy complement at both directions.
 		class SlabClosureKindModel final : public ClosureKindModel {
 		public:
 			ClosureKind Id() const override { return ClosureKind::Slab; }
@@ -57,10 +57,12 @@ namespace slab {
 				const Vec3 f0 = Clamp01(p.f0), f90 = Clamp01(p.f90);
 				const GgxAlbedoTerms ggxL = LookupGgx(t, p.roughness, l.z);
 				const GgxAlbedoTerms ggxV = LookupGgx(t, p.roughness, v.z);
-				// Specular: D G2 F / (4 mu_l mu_v) with Turquin's compensation.
+				const GgxAlbedoTerms ggxAverage = LookupGgxAverage(t, p.roughness);
+				// Specular: D G2 F / (4 mu_l mu_v) plus the compensation lobe F_ms f_ms(l, v), both reciprocal.
 				const Vec3 h = Normalize(l + v);
 				const double g2 = 1.0 / (1.0 + Lambda(alpha, l.z) + Lambda(alpha, v.z));
-				r.specular = Schlick(f0, f90, Dot(l, h)) * Compensation(f0, ggxV) * (GgxDLocal(alpha, h) * g2 / (4.0 * l.z * v.z));
+				r.specular = Schlick(f0, f90, Dot(l, h)) * (GgxDLocal(alpha, h) * g2 / (4.0 * l.z * v.z))
+					+ MultipleScatteringFresnel(f0, f90, ggxAverage) * MultipleScatteringShape(ggxL, ggxV, ggxAverage);
 				// Diffuse: EON scaled by the specular's energy complement at both directions.
 				const double sigma = std::clamp(p.diffuseRoughness, 0.0, 1.0);
 				const Vec3 rho = p.diffuseAlbedo;
@@ -77,7 +79,8 @@ namespace slab {
 				}
 				const Vec3 average = LookupSpecularAverage(t, f0, f90, p.roughness);
 				const Vec3 averageComplementSpec = { (std::max)(1.0 - average.x, 1.0e-6), (std::max)(1.0 - average.y, 1.0e-6), (std::max)(1.0 - average.z, 1.0e-6) };
-				r.diffuse = eon * (Splat(1.0) - SpecularAlbedo(f0, f90, ggxL)) * (Splat(1.0) - SpecularAlbedo(f0, f90, ggxV)) / averageComplementSpec;
+				r.diffuse = eon * (Splat(1.0) - SpecularAlbedo(f0, f90, ggxL, ggxAverage)) * (Splat(1.0) - SpecularAlbedo(f0, f90, ggxV, ggxAverage))
+					/ averageComplementSpec;
 				return r;
 			}
 
@@ -86,7 +89,7 @@ namespace slab {
 				if (muV <= 0.0) return r;
 				const SlabParameters p = SlabClosureParameters(c);
 				const Vec3 f0 = Clamp01(p.f0), f90 = Clamp01(p.f90);
-				const Vec3 specular = SpecularAlbedo(f0, f90, LookupGgx(t, p.roughness, muV));
+				const Vec3 specular = SpecularAlbedo(f0, f90, LookupGgx(t, p.roughness, muV), LookupGgxAverage(t, p.roughness));
 				r.specular = specular;
 				// EON's own albedo is exact: rho E_FON(mu_v) + rho_ms (1 - E_FON(mu_v)). The specular complement at L is replaced
 				// by its average, which is exact when the diffuse is Lambertian in L.
@@ -113,6 +116,9 @@ namespace slab {
 				return lobe == kSpecularLobe || MaxComponent(PayloadVec3(c.payload, 0)) > 0.0;
 			}
 
+			// The specular: a visible-normal GGX reflection, whose density is positive wherever the compensation lobe is, so it
+			// samples f_ms too (unbiased; a cosine share in the mixture made AlbedoThroughput's nine fixed points miss covered
+			// albedos by 5-8%, OP9.3b). The diffuse: cosine.
 			Vec3 SampleLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 v, double u0, double u1, uint32_t lobe) const override {
 				if (lobe == kSpecularLobe) {
 					const Vec3 h = SampleGgxVisibleNormal(v, Alpha(t, PayloadW(c.payload, 0)), u0, u1);
@@ -160,7 +166,7 @@ namespace slab {
 			Vec3 Transmission(const SlabTables& t, const SurfaceCover& c, double mu) const override {
 				const DielectricCoverParameters p = DielectricCoverParametersOf(c);
 				const double m = std::clamp(mu, 1.0e-6, 1.0);
-				const Vec3 reflected = SpecularAlbedo(Clamp01(p.f0), Clamp01(p.f90), LookupGgx(t, p.roughness, m));
+				const Vec3 reflected = SpecularAlbedo(Clamp01(p.f0), Clamp01(p.f90), LookupGgx(t, p.roughness, m), LookupGgxAverage(t, p.roughness));
 				const double ior = IorCapped((p.f0.x + p.f0.y + p.f0.z) / 3.0);
 				const double inside = (std::max)(std::sqrt((std::max)(0.0, 1.0 - (1.0 - m * m) / (ior * ior))), 1.0e-6);
 				return Clamp01(Splat(1.0) - reflected) * PowVec(Clamp01(p.transmittance), 1.0 / inside);

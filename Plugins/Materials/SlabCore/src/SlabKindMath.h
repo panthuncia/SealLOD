@@ -38,13 +38,32 @@ namespace slab::detail {
 		return f0 + (f90 - f0) * m5;
 	}
 
-	inline Vec3 Compensation(Vec3 f0, const GgxAlbedoTerms& terms) {
-		const double ess = (std::max)(terms.a + terms.b, 1.0e-6);
-		return Splat(1.0) + f0 * ((1.0 - ess) / ess);
+	// Kulla and Conty's 2017 multiple-scattering energy compensation, reciprocal:
+	//   f_ms(l, v) = F_ms (1 - Ess(mu_l)) (1 - Ess(mu_v)) / (pi (1 - E_avg))
+	// whose directional albedo is F_ms (1 - Ess(mu_v)), so with F = 1 (F_ms = 1) the lobe and the single scattering sum to 1 at
+	// every view. F_ms = F_avg^2 E_avg / (1 - F_avg (1 - E_avg)) is the energy that leaves after the second and later bounces,
+	// each reflecting F_avg, Schlick's cosine-weighted average F0 + (F90 - F0) / 21. average holds the albedo split's
+	// cosine-weighted averages (LookupGgxAverage): E_avg = average.Ess().
+	inline Vec3 MultipleScatteringFresnel(Vec3 f0, Vec3 f90, const GgxAlbedoTerms& average) {
+		const double eAvg = std::clamp(average.Ess(), 0.0, 1.0);
+		const Vec3 fAvg = f0 + (f90 - f0) * (1.0 / 21.0);
+		return fAvg * fAvg * eAvg / (Splat(1.0) - fAvg * (1.0 - eAvg));
 	}
 
-	inline Vec3 SpecularAlbedo(Vec3 f0, Vec3 f90, const GgxAlbedoTerms& terms) {
-		return Compensation(f0, terms) * (f0 * terms.a + f90 * terms.b);
+	// The lobe's shape, (1 - Ess(mu_l)) (1 - Ess(mu_v)) / (pi (1 - E_avg)), to be multiplied by F_ms.
+	inline double MultipleScatteringShape(const GgxAlbedoTerms& l, const GgxAlbedoTerms& v, const GgxAlbedoTerms& average) {
+		const double cl = (std::max)(1.0 - l.Ess(), 0.0), cv = (std::max)(1.0 - v.Ess(), 0.0);
+		return cl * cv * kInvPi / (std::max)(1.0 - average.Ess(), 1.0e-6);
+	}
+
+	// The compensated specular's directional albedo at the direction whose terms are given: F0 a + F90 b + F_ms (1 - Ess).
+	inline Vec3 SpecularAlbedo(Vec3 f0, Vec3 f90, const GgxAlbedoTerms& terms, const GgxAlbedoTerms& average) {
+		return f0 * terms.a + f90 * terms.b + MultipleScatteringFresnel(f0, f90, average) * (std::max)(1.0 - terms.Ess(), 0.0);
+	}
+
+	// Its cosine-weighted average: F0 A + F90 B + F_ms (1 - E_avg).
+	inline Vec3 SpecularAverage(Vec3 f0, Vec3 f90, const GgxAlbedoTerms& average) {
+		return f0 * average.a + f90 * average.b + MultipleScatteringFresnel(f0, f90, average) * (std::max)(1.0 - average.Ess(), 0.0);
 	}
 
 	inline double FonAverage(double sigma) {
