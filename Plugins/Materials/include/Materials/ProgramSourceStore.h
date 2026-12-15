@@ -22,6 +22,10 @@
 //     item 6). Unlike the displacement dispatch there is none over no case (CoverageTarget is null).
 //   - The overlay dispatch (OP7.1, Materials/OverlaySources.h): MaterialsPrograms/o_<id>.hlsli over a host's overlay sources,
 //     written once from the source set's text (WriteOverlayDispatch).
+//   - Provider resource sets (OP8.2, Materials/ProviderLibrary.h): the resource sets the bound programs' providers read
+//     (GeneratedProgram::resources), whose union a host declares on the passes that run programs (Resources). The set only grows
+//     and starts from the one the last offline compile wrote (WriteResourceSet). WriteResourceSlots writes a host's file naming
+//     a set's resources, MaterialsPrograms/r_<id>.hlsli, for a shader library whose slot list must hold them.
 //
 // Thread-safe. CPU-only and free of renderer types.
 
@@ -48,6 +52,9 @@ namespace materials {
 		std::string includePath;     // "MaterialsPrograms/d_<id>.hlsli"
 		std::vector<uint32_t> cases; // sorted
 		std::wstring defineValue;    // the quoted include path, for a host's define
+		// The provider resource set's revision (ResourceSet::revision) when it was made: its cases read no set that joined later,
+		// so a host runs it on passes declared at that revision or later (OP8.2).
+		uint64_t resourceRevision = 0;
 	};
 
 	// Whether a generated program is a displacement case, and its case (0: not one).
@@ -95,6 +102,25 @@ namespace materials {
 		// MaterialsPrograms/o_<id>.hlsli (and its archive copy). Null with `error` set when it cannot be written.
 		std::shared_ptr<const ProgramDispatch> WriteOverlayDispatch(const std::string &body, size_t sources, std::string &error);
 
+		// Provider resource sets (OP8.2; Materials/ProviderLibrary.h): the union of GeneratedProgram::resources over every program
+		// the store wrote (Ensure), which a host declares on the passes that run programs. It only grows; it starts from the set
+		// the last offline compile wrote (WriteResourceSet), so a warm launch declares what that compile's programs read.
+		struct ResourceSet {
+			uint64_t revision = 0;          // increments when a name joins; 1 after a non-empty seed
+			std::vector<std::string> names; // sorted
+			std::map<std::string, uint64_t, std::less<>> joined; // the revision each name joined at
+			// The revision covering `names` (the latest at which one of them joined); 0 for none, or a name not in the set.
+			uint64_t Covering(std::span<const std::string> names) const;
+		};
+		std::shared_ptr<const ResourceSet> Resources();
+		// Adds resource set names (Ensure adds each program's); returns the revision that covers them.
+		uint64_t AddResources(std::span<const std::string> names);
+		// The offline compile: the union over `sources`, written to the archive as the set a runtime starts with.
+		bool WriteResourceSet(std::span<const slab::mg::GeneratedProgram> sources, std::string &error);
+		// A host's generated file over a resource set (`body`: HLSL naming its resources, for a library whose slot scan must list
+		// them): MaterialsPrograms/r_<id>.hlsli, written once, and its archive copy. Null with `error` set when it cannot be written.
+		std::shared_ptr<const ProgramDispatch> WriteResourceSlots(const std::string &body, size_t names, std::string &error);
+
 		const std::filesystem::path &GeneratedRoot() const { return m_generated.Root(); }
 		std::filesystem::path GeneratedDirectory() const { return m_generated.Directory(); }
 		std::filesystem::path ArchiveDirectory() const { return m_archive.Directory(); }
@@ -132,6 +158,10 @@ namespace materials {
 		mutable std::mutex m_mutex;
 		Set m_displacement;
 		Set m_coverage;
+		void SeedResourcesLocked();
+		uint64_t AddResourcesLocked(std::span<const std::string> names);
+		bool m_resourcesSeeded = false;
+		std::shared_ptr<const ResourceSet> m_resources = std::make_shared<const ResourceSet>();
 	};
 
 } // namespace materials

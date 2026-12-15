@@ -14,7 +14,7 @@ using enum org::modules::abi::MiscUintRootConstant;
 // The fixed voxel fallback bin (MaterialBinKeys.h) the binning passes list voxel content without a live program under
 // (clodHostMaterial.hlsli).
 #define VISBUF_VOXEL_MATERIAL_BIN_INDEX UintRootConstant12
-// A Reyes patch of the terrain program (MaterialsHost/terrain_surface_node.hlsli): the blend of the terrain's coarser normal
+// A Reyes patch of the terrain program (TerrainHost/terrain_material_nodes.hlsli): the blend of the terrain's coarser normal
 // into the patch's normal, as float bits, and the mip bias of that normal (BrTerrain.h's terrainReyesNormal* settings).
 #define MATERIALS_HOST_REYES_TERRAIN_NORMAL_BLEND_AS_UINT UintRootConstant14
 #define MATERIALS_HOST_REYES_TERRAIN_NORMAL_MIP_BIAS UintRootConstant15

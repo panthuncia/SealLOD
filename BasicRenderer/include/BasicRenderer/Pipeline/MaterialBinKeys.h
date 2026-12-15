@@ -23,7 +23,7 @@ namespace br::render {
 	inline constexpr MaterialBinKey kMaterialProgramRayHitGeometry = 1ull << 60;
 	// Evaluation dimensions a program bin's pipeline adds when it is dispatched; they are not bins. Only a program whose binding
 	// has a host debug node (MaterialProgramBinding::hostEvaluationDebug: the terrain's) takes them: a debug output type (its
-	// debug views: MaterialsHost/terrain_surface_node.hlsli BR_MATERIALS_HOST_DEBUG_VIEWS) and the RVT telemetry debug switch
+	// debug views: TerrainHost/terrain_material_nodes.hlsli BR_MATERIALS_HOST_DEBUG_VIEWS) and the RVT telemetry debug switch
 	// (TERRAIN_RVT_TELEMETRY).
 	inline constexpr MaterialBinKey kMaterialProgramHostDebugViews = 1ull << 59;
 	inline constexpr MaterialBinKey kMaterialProgramHostRvtTelemetry = 1ull << 58;

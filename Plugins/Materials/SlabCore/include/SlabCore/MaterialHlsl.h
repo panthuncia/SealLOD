@@ -175,6 +175,9 @@ namespace slab::mg {
 		// names no symbol of the program's namespace, so programs with equal keys displace alike (one displacement case).
 		uint64_t displacementKey = 0;
 		std::vector<std::string> includes; // custom nodes' and function providers' files, in include order
+		// What the program's bound providers read beyond the program host (ProviderRegistration::resources: resource set names a
+		// host declares on the passes that run the program; OP8.2), sorted and unique. Not part of the file or its key.
+		std::vector<std::string> resources;
 		std::vector<Diagnostic> diagnostics;
 	};
 

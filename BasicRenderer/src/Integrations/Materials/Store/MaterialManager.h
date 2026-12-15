@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Materials/ProviderLibrary.h>
 #include <array>
 #include <optional>
 #include <atomic>
@@ -215,6 +216,12 @@ private:
 	static ContentCompileResult CompileContentProgram(ContentCompileJob job);
 	void ApplyContentCompileResult(const ContentCompileResult& result);
 	void ApplyContentCoverage(const ContentCompileResult& result);
+	// Late provider registration (OP8.2; Materials/ProviderLibrary.h): a row whose program left provider names unbound is noted
+	// with its job; a registration of one of them (the module registry's listener) recompiles exactly those rows.
+	void RecompileForProviders(const std::vector<std::string>& registered);
+	::materials::ProviderDependents m_providerDependents;
+	std::unordered_map<uint32_t, ContentCompileJob> m_providerWaitingJobs; // by material slot (acceptance domain)
+	uint64_t m_providerListener = 0;
 	tbb::concurrent_queue<ContentCompileJob> m_contentCompileJobs;
 	std::atomic<uint32_t> m_contentCompileWorkers{ 0 };
 	void LogContentProgramStats(bool force);
@@ -248,6 +255,7 @@ private:
 		std::unordered_map<uint32_t, uint32_t> gaps; // gap bit -> rows
 		std::unordered_map<uint32_t, uint32_t> approximations; // approximation bit -> rows bound without the feature (stage 14a)
 		uint64_t compileMicroseconds = 0;
+		uint32_t providerRecompiles = 0; // rows recompiled because a provider of a name they left unbound registered (OP8.2)
 	} m_contentProgramStats;
 	std::chrono::steady_clock::time_point m_lastContentProgramLog{};
 	std::array<uint32_t, 23> m_lastContentProgramKey{};

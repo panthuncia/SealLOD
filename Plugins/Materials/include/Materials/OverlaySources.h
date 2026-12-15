@@ -71,6 +71,9 @@ namespace materials {
 		std::string distanceFunction; // the distance function (see the top of this file)
 		std::string surfaceFunction;  // the surface function (see the top of this file)
 		float nearLimit = 1024.0f;    // the deepest pixel it composes over (linear view depth, world units)
+		// The provider resource sets its functions read (as ProviderRegistration::resources; OP8.2): the host declares them on the
+		// compose pass while the source is registered.
+		std::vector<std::string> resources;
 	};
 
 	// An instance's opt-in.

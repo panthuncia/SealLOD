@@ -1,0 +1,130 @@
+#pragma once
+// Provider libraries (Materials_Overhaul_Plan.md §11.4, OP8.2; owner answer Q4 (a)): how a module that does not link the
+// materials module declares the providers its HLSL implements. A module ships a provider library, a MaterialX document, beside
+// its shaders; the host passes its path to RegisterProviderLibrary, which loads it into the module's registry (Providers()).
+// No module links or includes another: the library is data, and the host only routes paths.
+//
+// A provider library holds, under <materialx>:
+//   - Function providers: a <nodedef> (its inputs, outputs and brshape, as a custom node's; brlib README) with an
+//     <implementation target="brhlsl"> naming its HLSL `file` (under the shader root the host passes) and `function`. A graph's
+//     custom node of the definition's name with no file of its own binds to it by name (slab::mg::Link).
+//   - External-value providers: a <br_external> with `type` and its `name` input (the declaration name it provides, as
+//     a consumer's br_external names it), its shape in `brshape` ("host", "function", "view", "stream").
+// Each carries the provider contract's terms (plan §3.3) as attributes, on the implementation or the br_external:
+//     brrequires      requirement names, comma-separated (MaterialProviders.h ParseRequirement)
+//     brstages        "surface,coverage", "all" (slab::mg::ParseStages)
+//     brdomain        "surface" (default), "field", "screen"
+//     brversion       a positive integer (default 1): enters the identity of every program that binds it
+//     brdeterministic "true" (default) or "false"; brtimedependent, brfootprint, brgradient, brprevious: "true" or "false"
+//     brresources     resource sets its implementation reads, comma-separated (ProviderRegistration::resources): names the
+//                     host maps to resources declared on the passes that run programs binding it
+//     brslot          "perframe" or "perinstance" (a host value's slot class)
+//     brspace, colorspace   the value's space and colour space
+//     brfallback, brexport, brencoding, braddressing   a view's fallback resource, export, texel encoding and addressing
+//     brfile, brfunction    a br_external of shape "function": its HLSL (under the shader root)
+// MaterialX itself is not linked (OD14): the library is read by a small XML reader that takes the elements and attributes
+// above and ignores others. MaterialsMtlxValidate runs MaterialX's validate() over a library in the host's tests.
+//
+// Late registration (§11.4): a program's link records the names it could not bind (CompileResult::unboundNames). Registering a
+// library tells the registry's listeners which names it added; a host recompiles exactly the programs whose unbound names one
+// of them matches (ProviderDependents) and rebinds their rows. Hosts register their libraries before their preprocess compiles
+// anything, so a warm run compiles nothing.
+//
+// CPU-only and free of renderer types. Thread-safe where stated.
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialProviders.h"
+
+namespace materials {
+
+	// One library, read but not registered.
+	struct ProviderLibrary {
+		std::string origin; // its path, for diagnostics
+		std::vector<slab::mg::ProviderRegistration> providers;
+		// The node definitions of its Function providers as custom node definitions (no file: they bind by name), for a host that
+		// builds graphs calling them.
+		std::vector<slab::mg::CustomNodeDef> nodes;
+		std::vector<slab::mg::Diagnostic> diagnostics; // reading and parsing (LoadFailed, ProviderInvalid); warnings for skips
+		bool HasErrors() const { return slab::mg::HasErrors(diagnostics); }
+		const slab::mg::CustomNodeDef* FindNode(std::string_view name) const;
+	};
+
+	// Reads a library from text. `shaderRoot` is the include prefix its implementation files resolve under ("TerrainHost/"): a
+	// provider's hlslFile is shaderRoot + file. `origin` names it in diagnostics. A library with an error registers nothing.
+	ProviderLibrary ParseProviderLibrary(std::string_view text, std::string_view shaderRoot, std::string_view origin = {});
+	// Reads one from a file (LoadFailed when it does not read).
+	ProviderLibrary LoadProviderLibrary(const std::filesystem::path& path, std::string_view shaderRoot);
+
+	// A registry that grows: copy-on-write snapshots for compiles on any thread, and listeners told of each registration.
+	// Thread-safe.
+	class ProviderSet {
+	  public:
+		// What a registration added: the provider names, and why nothing was (all or nothing per call).
+		struct Registered {
+			std::vector<std::string> names;
+			std::vector<slab::mg::Diagnostic> diagnostics;
+			bool Ok() const { return !slab::mg::HasErrors(diagnostics); }
+		};
+		using Listener = std::function<void(const std::vector<std::string>& names)>;
+
+		ProviderSet();
+		// The registry as of now: a program compiles and generates against one snapshot.
+		std::shared_ptr<const slab::mg::ProviderRegistry> Snapshot() const;
+		// Increments on every registration that added a provider.
+		uint64_t Revision() const;
+		// Registers one provider (a host's own).
+		Registered Register(slab::mg::ProviderRegistration registration);
+		// Registers a library's providers, all or none: a library with errors, or one of whose names is taken, adds nothing.
+		Registered Register(const ProviderLibrary& library);
+		// Registers every provider of a registry (a host's built-ins: slab::mg::RegisterHostProviders), all or none.
+		Registered Register(const slab::mg::ProviderRegistry& registry);
+		// Calls `listener` after each registration that added names, on the registering thread, outside the set's lock. Returns
+		// an id for Unlisten.
+		uint64_t Listen(Listener listener);
+		void Unlisten(uint64_t id);
+
+	  private:
+		Registered Add(std::vector<slab::mg::ProviderRegistration> registrations, std::vector<slab::mg::Diagnostic> diagnostics);
+		mutable std::mutex m_mutex;
+		std::shared_ptr<const slab::mg::ProviderRegistry> m_registry;
+		uint64_t m_revision = 0;
+		std::map<uint64_t, std::shared_ptr<const Listener>> m_listeners;
+		uint64_t m_nextListener = 1;
+	};
+
+	// The module's registry: one per process, what every program a host compiles links against. Starts empty: a host adds its
+	// own providers (slab::mg::RegisterHostProviders and the values it answers) before its libraries.
+	ProviderSet& Providers();
+	// Loads a library and registers it in Providers(). The host calls it with the paths a module's options name, before it
+	// compiles programs (and in its preprocess, first).
+	ProviderSet::Registered RegisterProviderLibrary(const std::filesystem::path& path, std::string_view shaderRoot);
+
+	// Which of a host's compiles a registration invalidates: each compile noted with the names its link could not bind
+	// (CompileResult::unboundNames). Keys are the host's (a material row, a program). Thread-safe.
+	class ProviderDependents {
+	  public:
+		// Records (or replaces) a compile's unbound names; empty names forget the key.
+		void Note(uint64_t key, std::vector<std::string> unboundNames);
+		void Forget(uint64_t key);
+		// The keys whose unbound names one of `registered` matches (exactly, or as a "prefix.*" pattern), in key order; they are
+		// forgotten (their recompile notes them again).
+		std::vector<uint64_t> TakeInvalidated(std::span<const std::string> registered);
+		size_t Size() const;
+
+	  private:
+		mutable std::mutex m_mutex;
+		std::map<uint64_t, std::vector<std::string>> m_unbound;
+	};
+
+} // namespace materials

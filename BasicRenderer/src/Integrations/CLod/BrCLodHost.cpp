@@ -20,6 +20,7 @@
 #include "BasicRenderer/Modules/BrModuleHost.h"
 #include "Integrations/BrModuleShaderRoots.h"
 #include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Integrations/CLod/BrCLodDebugPanel.h"
 #include "Integrations/CLod/BrCLodFrameSource.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"
@@ -67,6 +68,9 @@ namespace br::render {
 			const auto dispatch = BrMaterialDisplacementDispatchTarget();
 			if (!dispatch) return nullptr;
 			std::scoped_lock lock(mutex);
+			// A dispatch whose cases read provider resource sets the attached graph's displacing passes do not declare yet waits for
+			// that graph (BrProviderResources.h, OP8.2); the passes keep the last one.
+			if (last && last->id != dispatch->id && dispatch->resourceRevision > BrProviderResourcesAttached()) return last;
 			if (!last || last->id != dispatch->id) {
 				auto variant = std::make_shared<clod::CLodDisplacementVariant>();
 				variant->id = dispatch->id;

@@ -11,6 +11,7 @@
 
 #include "BuiltinResources.h"
 #include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Camera/Lens/LensManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Render/PassBuilders.h"
@@ -208,6 +209,10 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
     // shaders and the inline shadow rays. Ahead of the lens's defines (CurrentTable), as the preprocess compiles the library
     // (PrecompilePathTraceProgramLibraries). A new dispatch rebuilds the graph, which makes a new state.
     for (auto& define : br::render::CLodRtHitDefines()) state->recipe.defines.emplace_back(std::move(define.name), std::move(define.value));
+    // The provider resource sets the passes declare (BrProviderResources.h, OP8.2): the library's slot scan names their resources,
+    // so a program's closest hit that reads them finds them in its slot list. After the coverage dispatch's, as the preprocess
+    // compiles it. A new set rebuilds the graph, which makes a new state.
+    for (auto& define : br::render::BrProviderResources()->slotDefines) state->recipe.defines.emplace_back(std::move(define.name), std::move(define.value));
     state->recipe.debugName = "PathTrace.PSO";
     state->arguments = CreateAliasedUnmaterializedRawBuffer(sizeof(rhi::RayTracingDispatchRaysArguments), true, false);
     state->arguments->SetName("Path trace dispatch arguments");
@@ -376,8 +381,9 @@ public:
         clod::DeclareCLodRayTracing(builder);
         if (m_system) m_system->DeclarePixelWatch(builder);
         bindings.terrainRvt = m_terrainRvt;
-        // The terrain module's frame, the material rows and, with the RVT, its pages and requests.
-        br::render::DeclareBrTerrainSampling(builder, m_terrainRvt);
+        // What the programs' providers read (BrProviderResources.h): the terrain program's, the terrain module's frame, material
+        // rows and, with the RVT, its pages and requests.
+        br::render::DeclareBrProviderResources(builder);
         bindings.arguments = builder.IndirectArguments(m_state->arguments);
         // Material programs' hit groups: the selection in ray generation and their closest hits (PathTracePrograms.h).
         br::render::PathTracePrograms::Declare(builder);

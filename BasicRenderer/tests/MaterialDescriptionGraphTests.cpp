@@ -23,6 +23,7 @@
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "ExampleMaterialKinds/ExampleKinds.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Materials/ProviderLibrary.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialLibrary.h"
@@ -43,6 +44,16 @@ namespace {
 		}
 	}
 
+	// The terrain module's provider library (Plugins/Terrain/shaders/terrain_providers.mtlx), under the host's TerrainHost/ root.
+	const ::materials::ProviderLibrary& TerrainLibrary() {
+		static const ::materials::ProviderLibrary library = [] {
+			auto l = ::materials::LoadProviderLibrary(TERRAIN_PROVIDER_LIBRARY, "TerrainHost/");
+			Require(!l.HasErrors() && l.providers.size() == 3u, "the terrain provider library does not load:\n" + slab::mg::FormatDiagnostics(l.diagnostics));
+			return l;
+		}();
+		return library;
+	}
+
 	slab::mg::ProviderRegistry& Host() {
 		static slab::mg::ProviderRegistry registry = [] {
 			slab::mg::ProviderRegistry r;
@@ -53,18 +64,9 @@ namespace {
 				p.type = { slab::mg::BaseType::Float, slab::mg::Space::None };
 				r.Register(std::move(p));
 			}
-			// The terrain program's nodes, as BasicRenderer registers them (BrMaterialPrograms.cpp ContentProgramProviders).
-			for (const char* name : { br::materials::kTerrainSurfaceNode, br::materials::kTerrainHeightNode, br::materials::kTerrainOcclusionNode }) {
-				slab::mg::ProviderRegistration p;
-				p.name = name;
-				p.type = { name == std::string(br::materials::kTerrainSurfaceNode) ? slab::mg::BaseType::Surface : slab::mg::BaseType::Float,
-					slab::mg::Space::None };
-				p.shape = slab::mg::ProviderShape::Function;
-				p.hlslFile = "MaterialsHost/terrain_surface_node.hlsli";
-				p.hlslFunction = std::string("Fn_") + name;
-				p.requirements.bits = slab::mg::kRequirePosition | slab::mg::kRequireNormal | slab::mg::kRequireColor;
-				r.Register(std::move(p));
-			}
+			// The terrain program's nodes, from the terrain module's provider library as BasicRenderer registers it (OP8.2; BrTerrain.cpp
+			// RegisterBrTerrainProviders).
+			for (const auto& p : TerrainLibrary().providers) r.Register(p);
 			return r;
 		}();
 		return registry;
@@ -623,6 +625,23 @@ namespace {
 		const slab::mg::CompileResult ca = slab::mg::CompileMaterial(a.graph, Host(), Options());
 		const slab::mg::CompileResult cb = slab::mg::CompileMaterial(b.graph, Host(), Options());
 		Require(ca.Ok() && cb.Ok() && !ca.proxy && ca.program && cb.program, "the terrain program compiles:\n" + slab::mg::FormatDiagnostics(ca.diagnostics));
+		// The graph's custom node definitions are the terrain module's (its provider library, OP8.2): the same names, inputs (their
+		// types, geometric defaults, and values where no geometric default stands in), outputs, surface shape and derivative rule.
+		for (const slab::mg::CustomNodeDef& graphDef : { br::materials::TerrainSurfaceNodeDef(), br::materials::TerrainValueNodeDef(br::materials::kTerrainHeightNode),
+				 br::materials::TerrainValueNodeDef(br::materials::kTerrainOcclusionNode) }) {
+			const slab::mg::CustomNodeDef* def = TerrainLibrary().FindNode(graphDef.name);
+			Require(def && def->node == graphDef.node && def->surface == graphDef.surface && def->derivative == graphDef.derivative &&
+						def->derivativeInput == graphDef.derivativeInput && def->inputs.size() == graphDef.inputs.size() &&
+						def->outputs.size() == graphDef.outputs.size() && def->outputs[0].type == graphDef.outputs[0].type,
+				graphDef.name + " differs from the terrain module's definition");
+			for (size_t i = 0; i < def->inputs.size(); ++i) {
+				const auto& x = def->inputs[i];
+				const auto& y = graphDef.inputs[i];
+				Require(x.name == y.name && x.type == y.type && x.defaultGeomprop == y.defaultGeomprop &&
+							(!x.defaultGeomprop.empty() || x.defaultValue == y.defaultValue),
+					graphDef.name + " input " + y.name + " differs from the terrain module's definition");
+			}
+		}
 		Require(ca.program->hash.value == cb.program->hash.value, "the terrain set, sample flags and displacement range are not program identity");
 		Require(ca.instance.block != cb.instance.block, "the terrain set and sample flags are instance values");
 		const slab::mg::SurfaceShape& shape = ca.program->surface;
@@ -637,17 +656,18 @@ namespace {
 			for (size_t at = hlsl.source.find(what); at != std::string::npos; at = hlsl.source.find(what, at + what.size())) ++n;
 			return n;
 		};
-		Require(hlsl.ok && count("#include \"MaterialsHost/terrain_surface_node.hlsli\"") == 1 &&
-					count(std::string("Fn_") + br::materials::kTerrainSurfaceNode + "(s, ") == 1 &&
-					count(std::string("Fn_") + br::materials::kTerrainOcclusionNode + "(s, ") >= 1 &&
-					count(std::string("Fn_") + br::materials::kTerrainHeightNode + "(s, ") == 2,
+		const auto fn = [](const char* node) { return Host().Find(node)->hlslFunction; };
+		Require(hlsl.ok && count("#include \"TerrainHost/terrain_material_nodes.hlsli\"") == 1 &&
+					count(fn(br::materials::kTerrainSurfaceNode) + "(s, ") == 1 &&
+					count(fn(br::materials::kTerrainOcclusionNode) + "(s, ") >= 1 &&
+					count(fn(br::materials::kTerrainHeightNode) + "(s, ") == 2,
 			"the terrain program calls the surface node once, the height node in its blend and displacement entries (occlusion also in the occlusion-only entry) and includes their file\n" + hlsl.source);
 		{
-			// The surface and occlusion nodes share one terrain evaluation per sample (terrain_surface_node.hlsli), keyed by the
+			// The surface and occlusion nodes share one terrain evaluation per sample (terrain_material_nodes.hlsli), keyed by the
 			// position and the terrain set: in the surface entry both calls must pass the same set and flags expressions, or the
 			// compiler cannot fold the key and inlines a second evaluation.
-			const std::string surfaceCall = std::string("Fn_") + br::materials::kTerrainSurfaceNode + "(s, ";
-			const std::string occlusionCall = std::string("Fn_") + br::materials::kTerrainOcclusionNode + "(s, ";
+			const std::string surfaceCall = fn(br::materials::kTerrainSurfaceNode) + "(s, ";
+			const std::string occlusionCall = fn(br::materials::kTerrainOcclusionNode) + "(s, ";
 			const size_t s0 = hlsl.source.find(surfaceCall);
 			const size_t o0 = s0 == std::string::npos ? std::string::npos : hlsl.source.find(occlusionCall, s0);
 			std::string surfaceArgs, occlusionArgs;

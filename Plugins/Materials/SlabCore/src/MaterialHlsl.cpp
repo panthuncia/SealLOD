@@ -2788,7 +2788,16 @@ namespace slab::mg {
 				}
 			}
 		}
-		return fusible ? GenerateProgramPass(program, registry, nullptr, &record) : first;
+		GeneratedProgram out = fusible ? GenerateProgramPass(program, registry, nullptr, &record) : first;
+		// The bound providers' resource sets (OP8.2): what a pass running the program declares beside the program host's.
+		for (const auto &[name, version] : program.providerVersions) {
+			if (const std::shared_ptr<const ProviderRegistration> p = registry.Find(name)) {
+				out.resources.insert(out.resources.end(), p->resources.begin(), p->resources.end());
+			}
+		}
+		std::sort(out.resources.begin(), out.resources.end());
+		out.resources.erase(std::unique(out.resources.begin(), out.resources.end()), out.resources.end());
+		return out;
 	}
 
 } // namespace slab::mg

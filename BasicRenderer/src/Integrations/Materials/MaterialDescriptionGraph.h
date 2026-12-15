@@ -45,7 +45,7 @@ namespace br::materials {
 	inline constexpr const char* kParallaxFadeInput = "br.parallax_fade";
 
 	// The terrain program's custom nodes (Materials_Overhaul_Plan.md OP7.2, OD28): BasicRenderer registers each as a Function
-	// provider (BrMaterialPrograms.cpp ContentProgramProviders; MaterialsHost/terrain_surface_node.hlsli). Each takes the world
+	// provider (BrMaterialPrograms.cpp ContentProgramProviders; TerrainHost/terrain_material_nodes.hlsli). Each takes the world
 	// position with its gradients (passthrough), the shading normal, vertex colour 0, the terrain set and the sample flags.
 	inline constexpr const char* kTerrainSurfaceNode = "ND_terrain_surface";     // surface, one Slab with a glint
 	inline constexpr const char* kTerrainHeightNode = "ND_terrain_height";       // float, blend.height

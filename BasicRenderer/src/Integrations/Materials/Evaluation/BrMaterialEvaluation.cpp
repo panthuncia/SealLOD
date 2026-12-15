@@ -4,6 +4,7 @@
 #include <atomic>
 #include <bit>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -27,6 +28,7 @@
 #include "Integrations/Materials/BrSurfaceNames.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Programs/BrProgramHostInterface.h"
+#include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -119,9 +121,10 @@ namespace br::render {
 
         // What the program host and CLod's fetch read in both evaluations (pixels and ray hits): CLod's pages and frame, the
         // geometry and skinning, the material rows and texture streaming, the program tables and their footprint feedback, the
-        // debug target and the terrain module's sampling.
+        // debug target and the provider resource sets of the programs (BrProviderResources.h; OP8.2: the terrain module's sampling
+        // where a terrain program is held), with `extraSets` (the compose pass's overlay sources').
         void DeclareProgramHostReads(org::PassBuilder& builder, const std::shared_ptr<org::ResourceGroup>& clodSlabs, bool terrainRvtEnabled,
-            HostBindings& bindings) {
+            HostBindings& bindings, std::span<const std::string> extraSets = {}) {
             if (clodSlabs) builder.ShaderResource(ResourceGroupResolver(clodSlabs));
             builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
             builder.ShaderResource(Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
@@ -137,15 +140,16 @@ namespace br::render {
             org::modules::ShaderInterfaceDeclarer(builder).Declare(&BrProgramHostInterface());
             builder.UnorderedAccess(Builtin::DebugVisualization, Builtin::Material::TextureStreamingFeedbackBuffer);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
-            // The terrain module's frame, the material rows and, with the RVT, its pages and requests. Without the RVT the
-            // programs still name the Terrain::Rvt* slots; they bind as absent.
-            DeclareBrTerrainSampling(builder, terrainRvtEnabled);
+            // What the programs' providers read (the terrain program's: the terrain module's frame, material rows and, with the RVT,
+            // its pages and requests). Without the RVT the programs still name the Terrain::Rvt* slots; they bind as absent.
+            DeclareBrProviderResources(builder, extraSets);
             if (!terrainRvtEnabled) bindings.absentPrefixes = kRvtPrefixes;
         }
 
         // Evaluation: everything CLod's resolve and the material code read (DeclareProgramHostReads), with the visibility
         // buffer and the Reyes resolve's tables.
-        HostBindings DeclareEvaluate(org::PassBuilder& builder, const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled) {
+        HostBindings DeclareEvaluate(org::PassBuilder& builder, const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled,
+            std::span<const std::string> extraSets = {}) {
             HostBindings bindings;
             bindings.constants.push_back(ViewConstant(VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, builder.ShaderResource(inputs.visibleClusters)));
             bindings.constants.push_back(ViewConstant(VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX,
@@ -179,7 +183,7 @@ namespace br::render {
             // BrResolvePushedDepth), after CLod's last depth copy; a composed pixel lit at its source gets the source's depth
             // (materials_compose.hlsli MaterialsHostComposeLitAt). Nothing here reads it.
             builder.UnorderedAccess(Builtin::PrimaryCamera::LinearDepthMap);
-            DeclareProgramHostReads(builder, inputs.clodSlabResources, terrainRvtEnabled, bindings);
+            DeclareProgramHostReads(builder, inputs.clodSlabResources, terrainRvtEnabled, bindings, extraSets);
             return bindings;
         }
 
@@ -399,7 +403,7 @@ namespace br::render {
         std::vector<org::modules::PipelineShaderDefine> defines =
             BrMaterialProgramDefines(shaderKey & ~(kMaterialProgramHostDebugViews | kMaterialProgramHostRvtTelemetry));
         // The evaluation's debug dimensions (VisitMaterialEvaluationPrograms): the host node's debug views
-        // (MaterialsHost/terrain_surface_node.hlsli), and its samplers counting into the RVT's stats (terrain.hlsli
+        // (TerrainHost/terrain_material_nodes.hlsli), and its samplers counting into the RVT's stats (terrain.hlsli
         // TERRAIN_RVT_TELEMETRY). The preprocess compiles both, alone and together (ShaderArtifactCompilation.cpp, OP7.4).
         if ((shaderKey & kMaterialProgramHostDebugViews) != 0u) defines.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
         if ((shaderKey & kMaterialProgramHostRvtTelemetry) != 0u) defines.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
@@ -423,7 +427,13 @@ namespace br::render {
             case Stage::PixelList: return DeclareClassify(builder, views);
             case Stage::Evaluate: return DeclareEvaluate(builder, inputs, terrainRvtEnabled);
             case Stage::Compose:
-            case Stage::ComposeForm: return DeclareEvaluate(builder, inputs, terrainRvtEnabled); // a Field source's pixels fetch as a bin's (materials_compose.hlsli)
+            case Stage::ComposeForm: {
+                // A Field source's pixels fetch as a bin's (materials_compose.hlsli), and its functions read its own resource sets.
+                std::vector<std::string> sourceSets;
+                for (const auto& source : MaterialOverlaySources()->Sources())
+                    sourceSets.insert(sourceSets.end(), source.resources.begin(), source.resources.end());
+                return DeclareEvaluate(builder, inputs, terrainRvtEnabled, sourceSets);
+            }
             case Stage::Reset:
             case Stage::Commands: builder.ConstantBuffer(Builtin::PerFrameBuffer); return {};
             default: return {};

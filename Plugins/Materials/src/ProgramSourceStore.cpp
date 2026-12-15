@@ -1,5 +1,6 @@
 #include "Materials/ProgramSourceStore.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -13,6 +14,7 @@ namespace materials {
 		// The sets the last offline compile wrote, beside the archived program files.
 		constexpr const char *kDisplacementSetFile = "displacement_set.txt";
 		constexpr const char *kCoverageSetFile = "coverage_set.txt";
+		constexpr const char *kResourceSetFile = "resource_set.txt";
 
 		bool ReadFileBytes(const std::filesystem::path &file, std::string &bytes) {
 			std::ifstream in(file, std::ios::binary);
@@ -71,6 +73,7 @@ namespace materials {
 		}
 		result.ok = true;
 		result.includePath = written.includePath;
+		AddResources(source.resources);
 		// The archive only lets a later offline compile warm the program; the binding does not depend on it.
 		if (const auto archived = m_archive.Ensure(source); !archived.ok) result.archiveError = archived.error;
 		return result;
@@ -86,8 +89,9 @@ namespace materials {
 		for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
 			const std::filesystem::path &file = it->path();
 			const std::wstring name = file.filename().wstring();
-			// Program files and displacement and coverage dispatches.
-			if (!it->is_regular_file() || !(name.starts_with(L"p_") || name.starts_with(L"d_") || name.starts_with(L"c_")) || file.extension() != L".hlsli")
+			// Program files, displacement and coverage dispatches, and resource slot files.
+			if (!it->is_regular_file() || !(name.starts_with(L"p_") || name.starts_with(L"d_") || name.starts_with(L"c_") || name.starts_with(L"r_")) ||
+				file.extension() != L".hlsli")
 				continue;
 			std::string bytes;
 			if (!ReadFileBytes(file, bytes)) continue;
@@ -175,6 +179,86 @@ namespace materials {
 		return WriteDispatchFileLocked("o", "MATERIALS_OVERLAY_DISPATCH", "overlay", sources, body, error);
 	}
 
+	// --- Provider resource sets (OP8.2) --------------------------------------------------------------------------------------
+
+	uint64_t ProgramSourceStore::ResourceSet::Covering(std::span<const std::string> wanted) const {
+		uint64_t revision = 0;
+		for (const std::string &name : wanted) {
+			const auto found = joined.find(name);
+			if (found == joined.end()) return 0u;
+			revision = (std::max)(revision, found->second);
+		}
+		return revision;
+	}
+
+	void ProgramSourceStore::SeedResourcesLocked() {
+		if (m_resourcesSeeded) return;
+		m_resourcesSeeded = true;
+		std::ifstream in(m_archive.Directory() / kResourceSetFile, std::ios::binary);
+		std::vector<std::string> names;
+		for (std::string line; std::getline(in, line);) {
+			while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+			if (!line.empty()) names.push_back(std::move(line));
+		}
+		if (!names.empty()) {
+			AddResourcesLocked(names);
+			Log(LogLevel::Info, std::format("Material programs: {} provider resource set(s) from the preprocess", names.size()));
+		}
+	}
+
+	uint64_t ProgramSourceStore::AddResourcesLocked(std::span<const std::string> names) {
+		std::vector<std::string> added;
+		for (const std::string &name : names) {
+			if (!name.empty() && !m_resources->joined.contains(name) && std::find(added.begin(), added.end(), name) == added.end()) added.push_back(name);
+		}
+		if (!added.empty()) {
+			auto next = std::make_shared<ResourceSet>(*m_resources);
+			++next->revision;
+			for (std::string &name : added) {
+				next->joined.emplace(name, next->revision);
+				next->names.push_back(std::move(name));
+			}
+			std::sort(next->names.begin(), next->names.end());
+			m_resources = std::move(next);
+		}
+		return m_resources->Covering(names);
+	}
+
+	std::shared_ptr<const ProgramSourceStore::ResourceSet> ProgramSourceStore::Resources() {
+		std::scoped_lock lock(m_mutex);
+		SeedResourcesLocked();
+		return m_resources;
+	}
+
+	uint64_t ProgramSourceStore::AddResources(std::span<const std::string> names) {
+		std::scoped_lock lock(m_mutex);
+		SeedResourcesLocked();
+		const uint64_t before = m_resources->revision;
+		const uint64_t covering = AddResourcesLocked(names);
+		if (m_resources->revision != before) {
+			std::string list;
+			for (const std::string &name : m_resources->names) list += (list.empty() ? "" : ", ") + name;
+			Log(LogLevel::Info, std::format("Material programs: provider resource sets now {} (revision {})", list, m_resources->revision));
+		}
+		return covering;
+	}
+
+	bool ProgramSourceStore::WriteResourceSet(std::span<const slab::mg::GeneratedProgram> sources, std::string &error) {
+		std::vector<std::string> names;
+		for (const auto &source : sources) names.insert(names.end(), source.resources.begin(), source.resources.end());
+		std::sort(names.begin(), names.end());
+		names.erase(std::unique(names.begin(), names.end()), names.end());
+		std::string text;
+		for (const std::string &name : names) text += name + "\n";
+		std::scoped_lock lock(m_mutex);
+		return WriteFileAtomically(m_archive.Directory() / kResourceSetFile, text, error);
+	}
+
+	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::WriteResourceSlots(const std::string &body, size_t names, std::string &error) {
+		std::scoped_lock lock(m_mutex);
+		return WriteDispatchFileLocked("r", "MATERIALS_RESOURCE_SLOTS", "resource slot", names, body, error);
+	}
+
 	void ProgramSourceStore::RetargetLocked(Kind kind) {
 		Set &set = SetOf(kind);
 		const char *what = kind == Kind::Coverage ? "coverage" : "displacement";
@@ -189,6 +273,13 @@ namespace materials {
 			Log(LogLevel::Error, std::format("Material programs: cannot write the {} dispatch over {} programs ({}); the passes keep {:016x}", what,
 											 set.cases.size(), error, set.target ? set.target->id : 0u));
 			return;
+		}
+		{
+			// A case's program read its resource sets before its case was added (Ensure adds them): the set now covers them all.
+			SeedResourcesLocked();
+			auto stamped = std::make_shared<ProgramDispatch>(*dispatch);
+			stamped->resourceRevision = m_resources->revision;
+			dispatch = std::move(stamped);
 		}
 		set.made[dispatch->id] = dispatch;
 		if (!set.target || set.target->id != dispatch->id) {

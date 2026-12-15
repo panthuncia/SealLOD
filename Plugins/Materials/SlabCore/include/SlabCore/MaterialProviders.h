@@ -92,6 +92,13 @@ namespace slab::mg {
 		bool previousFrame = false;     // reads the previous frame's resource (temporal)
 		SlotClass slotClass = SlotClass::None;
 		std::string fallbackResource; // ResourceView: what a sample reads when the producer did not run (required)
+		// ResourceView: the export the view reads (the producer's published name), its texel encoding and its addressing
+		// ("world_planar", "uv", "screen", "instance"; plan §3.3). Carried for the host; OP8.3 generates the accessors.
+		std::string exportName;
+		std::string encoding;
+		std::string addressing;
+		// Resource sets its implementation reads beyond the program host: names a host maps to the resources the passes running
+		// a program that binds it declare (OP8.2; Materials_Overhaul_Plan.md §11.4), e.g. "terrain.sampling".
 		std::vector<std::string> resources;
 		std::string hlslFile; // Function: the implementation
 		std::string hlslFunction;

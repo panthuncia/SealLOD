@@ -20,7 +20,7 @@ is a program like any other (its terrain bins and their fixed evaluation went), 
   `materials::evaluation::ProgramBinDefines` (`MATERIALS_EVALUATE_PROGRAM`, `MATERIAL_PROGRAM_FILE`, `MATERIAL_PROGRAM`,
   `MATERIALS_KERNEL_FIT`). `BrMaterialEvaluationProgramDefines` picks them by key.
 - **Terrain (OP7.2).** Every terrain row binds the one terrain program (`BuildTerrainMaterialGraph`, its custom nodes in
-  `shaders/host/materials/terrain_surface_node.hlsli`); its terrain set, sample flags and displacement range are instance
+  `shaders/host/terrain/terrain_material_nodes.hlsli`); its terrain set, sample flags and displacement range are instance
   values. Since OP7.3 it is a program in every pass: ray hits (reflections and the path tracer) take its ray hit bin, and
   a displacing terrain row displaces through the program's displacement slice (`terrain.height` scaled into the row's
   range), whose bound and scale kind come from the binding (`MaterialProgramBinding::displacementBound`,

@@ -2,7 +2,7 @@
 #define CANONICAL_SURFACE_DEBUG_HLSLI
 
 // The debug views of a terrain pixel (BasicRenderer output types other than OUTPUT_COLOR): the terrain surface node writes them
-// from its sample and surface when its program evaluates a pixel (MaterialsHost/terrain_surface_node.hlsli). The geometry views
+// from its sample and surface when its program evaluates a pixel (TerrainHost/terrain_material_nodes.hlsli). The geometry views
 // read the sample's visible cluster (a Reyes patch's source cluster); the terrain's own views its TerrainSurface. Requires
 // CLod's fetch (ClodGeometrySample) and the visibility root constants (visUtilRootConstants.h).
 

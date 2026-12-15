@@ -28,6 +28,12 @@ namespace br::render {
 	// service CLod uses (CLodShaderInterfaceService): the module host's before the renderer builds its graph; CLod's own service
 	// registers these itself.
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service);
+	// Registers (again) clod.material.displacement alone, with the provider resource sets the passes declare now
+	// (BrProviderResources.h): the renderer calls it on the current module host's service when it requests a new set, before
+	// the graph is rebuilt for it (RefreshBrCLodDisplacementInterface).
+	void RegisterBrCLodDisplacementInterface(org::modules::IShaderInterfaceService& service);
+	// The same on the service CLod uses now (clod::CLodShaderInterfaceService).
+	void RefreshBrCLodDisplacementInterface();
 
 	// Whether an extension id is one of the renderer's CLod extensions: CLodOpaque, CLodAlpha, CLodShadow, CLodRayTracing,
 	// CLodStreamingTail.

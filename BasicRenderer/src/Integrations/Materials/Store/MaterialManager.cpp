@@ -222,7 +222,7 @@ namespace {
 	// The material's data with the record flags a program's pixel stores besides the surface's (MakePerMaterialCB folds them
 	// into the host row's recordFlags): metallic workflow (bit 8), coat (9), fuzz (10), glint (12), as the fixed writer
 	// (deleted in stage 14d) stored them, from the material's factors. Terrain's vary by pixel: its surface node sets them
-	// (MaterialsHost/terrain_surface_node.hlsli, OP7.2), so its row carries none.
+	// (TerrainHost/terrain_material_nodes.hlsli, OP7.2), so its row carries none.
 	MaterialData CaptureMaterialData(const Material& material) {
 		MaterialData data = material.GetData();
 		const OpenPBRMaterialParameters& openPbr = material.GetOpenPBRMaterial();
@@ -327,6 +327,10 @@ void MaterialManager::DrainPostedMaterialMutations() {
 MaterialManager::MaterialManager() {
 	m_snapshotCommitScope = TaskSchedulerManager::GetInstance().CreateScope(
 		"MaterialManager::SnapshotCommit");
+	// A provider registered after rows compiled (OP8.2): the rows that left its name unbound recompile, on the acceptance domain.
+	m_providerListener = ::materials::Providers().Listen([this](const std::vector<std::string>& names) {
+		PostMaterialMutation([this, names] { RecompileForProviders(names); });
+	});
 	auto& rm = ::ResourceManager::GetInstance();
 
 	m_materialBufferCapacity = kInitialMaterialBufferCapacity;
@@ -370,6 +374,7 @@ MaterialManager::MaterialManager() {
 }
 
 MaterialManager::~MaterialManager() {
+	if (m_providerListener != 0u) ::materials::Providers().Unlisten(m_providerListener);
 	m_reservationLifetime.reset();
 	if (m_snapshotCommitScope.Valid()) m_snapshotCommitScope.CancelAndWait();
 }
@@ -745,6 +750,7 @@ struct MaterialManager::ContentCompileResult {
 	enum class Outcome { NoDescription, Gap, Failed, Compiled } outcome = Outcome::NoDescription;
 	uint32_t gaps = 0;
 	br::materials::MaterialDescriptionGraph converted;
+	std::shared_ptr<const slab::mg::ProviderRegistry> providers; // the snapshot it compiled against (OP8.2)
 	slab::mg::CompileResult compiled;
 	std::optional<slab::mg::Instance> proxy; // the proxy program's instance (stage 5c), until the program goes live
 	slab::mg::CoverageRow coverage;          // the program's coverage row (stage 10)
@@ -847,14 +853,29 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 		finish();
 		return result;
 	}
-	result.compiled = slab::mg::CompileMaterial(result.converted.graph, br::render::ContentProgramProviders(), br::render::ContentProgramOptions());
+	result.providers = br::render::ContentProgramProviders();
+	result.compiled = slab::mg::CompileMaterial(result.converted.graph, *result.providers, br::render::ContentProgramOptions());
 	result.proxy = br::render::MakeBrMaterialProxyInstance(result.converted.arguments);
 	result.outcome = result.compiled.Ok() && !slab::mg::HasErrors(result.compiled.diagnostics)
 		? ContentCompileResult::Outcome::Compiled : ContentCompileResult::Outcome::Failed;
 	if (result.outcome == ContentCompileResult::Outcome::Compiled)
-		result.coverage = slab::mg::DeriveCoverageRow(*result.compiled.program, result.compiled.instance, br::render::ContentProgramProviders());
+		result.coverage = slab::mg::DeriveCoverageRow(*result.compiled.program, result.compiled.instance, *result.providers);
 	finish();
 	return result;
+}
+
+void MaterialManager::RecompileForProviders(const std::vector<std::string>& registered) {
+	// Exactly the rows whose program left one of the registered names unbound (ProviderDependents), still current.
+	for (const uint64_t key : m_providerDependents.TakeInvalidated(registered)) {
+		const auto waiting = m_providerWaitingJobs.find(static_cast<uint32_t>(key));
+		if (waiting == m_providerWaitingJobs.end()) continue;
+		ContentCompileJob job = std::move(waiting->second);
+		m_providerWaitingJobs.erase(waiting);
+		if (!ContentRowCurrent(job)) continue;
+		++m_contentProgramStats.providerRecompiles;
+		spdlog::info("Material programs: '{}' recompiles: a provider it left unbound registered", job.name);
+		EnqueueContentCompile(std::move(job));
+	}
 }
 
 void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& result) {
@@ -863,6 +884,30 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	ZoneScopedN("MaterialManager::ApplyContentCompileResult");
 	ContentProgramStats& stats = m_contentProgramStats;
 	const unsigned int materialSlot = result.job.slot;
+	// Names its link left unbound (OP8.2): a registration of one of them recompiles the row. One registered since this compile's
+	// snapshot was taken (the registration's recompile may have run before this result landed) recompiles it now.
+	{
+		const std::vector<std::string>& unbound = result.compiled.unboundNames;
+		const bool compiled = result.outcome == ContentCompileResult::Outcome::Compiled || result.outcome == ContentCompileResult::Outcome::Failed;
+		if (compiled && !unbound.empty()) {
+			const auto current = br::render::ContentProgramProviders();
+			const bool boundSince = current != result.providers
+				&& std::ranges::any_of(unbound, [&](const std::string& name) { return current->Find(name) != nullptr; });
+			if (boundSince) {
+				m_providerDependents.Forget(materialSlot);
+				m_providerWaitingJobs.erase(materialSlot);
+				++stats.providerRecompiles;
+				spdlog::info("Material programs: '{}' compiled before a provider it reads registered; compiling it again", result.job.name);
+				EnqueueContentCompile(result.job);
+			} else {
+				m_providerDependents.Note(materialSlot, unbound);
+				m_providerWaitingJobs.insert_or_assign(materialSlot, result.job);
+			}
+		} else {
+			m_providerDependents.Forget(materialSlot);
+			m_providerWaitingJobs.erase(materialSlot);
+		}
+	}
 	const std::string& name = result.job.name;
 	// A role's texture: the asset's SRV (the white fallback until it has an image; streamed images resolve on the GPU by the
 	// streaming id), its sampler, and whether its view decodes sRGB (the asset was loaded as sRGB).
@@ -922,7 +967,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	}
 	auto sourceIt = m_contentSources.find(compiled.program->hash.value);
 	if (sourceIt == m_contentSources.end()) {
-		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, br::render::ContentProgramProviders())).first;
+		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, *result.providers)).first;
 	}
 	br::render::MaterialProgramBinding binding;
 	binding.material = name;

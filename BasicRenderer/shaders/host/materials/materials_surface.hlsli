@@ -63,7 +63,7 @@ uint BrSurfaceIdentityWord(SARPSurfaceRecordV1 record)
 }
 
 // Record flags a program's evaluation of this pixel adds to its identity: a custom surface node whose flags vary by pixel sets
-// them while it evaluates (the terrain's glint (bit 12) and metallic workflow (bit 8), terrain_surface_node.hlsli), and
+// them while it evaluates (the terrain's glint (bit 12) and metallic workflow (bit 8), terrain_material_nodes.hlsli), and
 // MaterialsHostWriteSurfaceIdentity ORs them into the row's.
 static uint g_brSurfaceIdentityFlags = 0u;
 

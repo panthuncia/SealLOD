@@ -1,21 +1,24 @@
-#ifndef HOST_MATERIALS_TERRAIN_SURFACE_NODE_HLSLI
-#define HOST_MATERIALS_TERRAIN_SURFACE_NODE_HLSLI
+#ifndef HOST_TERRAIN_MATERIAL_NODES_HLSLI
+#define HOST_TERRAIN_MATERIAL_NODES_HLSLI
 
-// The terrain program's nodes (Materials_Overhaul_Plan.md OP7.2, OD28): BasicRenderer's Function providers of the terrain
-// graph's custom nodes (MaterialDescriptionGraph.cpp TerrainGraph; registered in BrMaterialPrograms.cpp ContentProgramProviders):
-//   ND_terrain_surface    BrTerrainSurfaceNode    one Slab with the dominant layer's glint (brshape slab+glint)
-//   ND_terrain_height     BrTerrainHeightNode     the blended layer height (blend.height), sampled on its own
-//   ND_terrain_occlusion  BrTerrainOcclusionNode  the layers' ambient occlusion (br_material's occlusion)
+// The terrain's surface nodes (Materials_Overhaul_Plan.md OP7.2, OD28; OP8.2), as the terrain module declares them in its
+// provider library (Plugins/Terrain/shaders/terrain_providers.mtlx, which names this file under TerrainHost/): BasicRenderer's
+// implementations, which the terrain graph's custom nodes bind (MaterialDescriptionGraph.cpp BuildTerrainMaterialGraph; the
+// library is registered by BrTerrain.cpp RegisterBrTerrainProviders):
+//   ND_terrain_surface    TerrainSurfaceNode    one Slab with the dominant layer's glint (brshape slab+glint)
+//   ND_terrain_height     TerrainHeightNode     the blended layer height (blend.height), sampled on its own
+//   ND_terrain_occlusion  TerrainOcclusionNode  the layers' ambient occlusion (br_material's occlusion)
 // Each takes the world position with its screen gradients (passthrough), the shading normal (Nworld), vertex colour 0 and, as
 // instance values, the terrain set and TerrainEvaluateSurface's sample flags (TERRAIN_SAMPLE_*). The surface is the terrain
 // module's terrain.sample (TerrainEvaluateSurface: the RVT's pages where resident, the direct layer evaluation where not),
-// evaluated once per sample and shared by the surface and occlusion nodes.
+// evaluated once per sample and shared by the surface and occlusion nodes. What they read is the library's resource set
+// terrain.sampling (terrain::SamplingInterfaceResources), which the passes running them declare (BrProviderResources.h).
 //
-// Why here and not in TerrainShaders/: the terrain module names no materials type (its boundary audit, OD29 and
-// Materials_Cutover.md W26), and the host's part of the evaluation is CLod's and BasicRenderer's: on a raster pixel the
-// position gradients come from the terrain's tangent plane through the pixel's neighbours' camera rays (not the triangle's,
-// which jump at CLod's cluster seams); a Reyes patch blends in a coarser RVT normal by CLod's Reyes settings; CLod's normal
-// spread widens the roughness. The adapter keeps those, and turns the TerrainSurface into a closure. Where the evaluation is a pixel of the program's bin it also writes the terrain and RVT debug
+// Why the host implements them: the terrain module names no materials type (its boundary audit, OD29), and the host's part of
+// the evaluation is CLod's and BasicRenderer's: on a raster pixel the position gradients come from the terrain's tangent plane
+// through the pixel's neighbours' camera rays (not the triangle's, which jump at CLod's cluster seams); a Reyes patch blends in
+// a coarser RVT normal by CLod's Reyes settings; CLod's normal spread widens the roughness. The adapter keeps those, and turns the
+// TerrainSurface into a closure. Where the evaluation is a pixel of the program's bin it also writes the terrain and RVT debug
 // views (canonicalSurfaceDebug.hlsli) under a debug output type, and gives the pixel's record its per-pixel flags
 // (materials_surface.hlsli g_brSurfaceIdentityFlags). The RVT's feedback and telemetry are the module's, inside
 // TerrainEvaluateSurface (telemetry under TERRAIN_RVT_TELEMETRY: the bins' kMaterialProgramHostRvtTelemetry dimension).
@@ -30,20 +33,20 @@
 
 #if defined(MATERIALS_HOST_RASTER_SAMPLE)
 
-bool BrTerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+bool TerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out MaterialsClosure c)
 {
     c = MaterialsDefaultClosure();
     return false;
 }
 
-void BrTerrainHeightNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+void TerrainHeightNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out float height)
 {
     height = 0.0f;
 }
 
-void BrTerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+void TerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out float occlusion)
 {
     occlusion = 1.0f;
@@ -58,7 +61,7 @@ static float3 g_brTerrainPatchHeights = 0.0f.xxx;
 
 // terrain.height: the blended layer height the geometric displacement reads (the RVT's height pages where resident, else
 // direct), at the sample's footprint; at a corner of a point patch, the patch's (see Points above).
-void BrTerrainHeightNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+void TerrainHeightNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out float height)
 {
     const uint corner = g_materialsHostPointPatchCorner;
@@ -90,14 +93,14 @@ void BrTerrainHeightNode(MaterialsHostSample s, float3 position, float3 position
 
 #if defined(MATERIALS_HOST_POINT_ONLY)
 
-bool BrTerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+bool TerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out MaterialsClosure c)
 {
     c = MaterialsDefaultClosure();
     return false;
 }
 
-void BrTerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+void TerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out float occlusion)
 {
     occlusion = 1.0f;
@@ -206,7 +209,7 @@ TerrainSurface BrTerrainNodeSurface(MaterialsHostSample s, float3 position, floa
 
 // terrain.surface: the terrain's closure 0, the slab's base layer with the OpenPBR defaults (BrTerrainSlabBase), with the
 // dominant glint layer's glint at its UV footprint (D3D texture space: MATERIALS_CLOSURE_GLINT_COORD_TEXTURE).
-bool BrTerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+bool TerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out MaterialsClosure c)
 {
     const TerrainSurface surface = BrTerrainNodeSurface(s, position, positionDx, positionDy, normal, color, terrainSet, sampleFlags);
@@ -230,7 +233,7 @@ bool BrTerrainSurfaceNode(MaterialsHostSample s, float3 position, float3 positio
 }
 
 // The terrain's ambient occlusion, which the old evaluation stored with the surface.
-void BrTerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
+void TerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, float3 color,
     int terrainSet, int sampleFlags, out float occlusion)
 {
     occlusion = saturate(BrTerrainNodeSurface(s, position, positionDx, positionDy, normal, color, terrainSet, sampleFlags).ambientOcclusion);
@@ -240,4 +243,4 @@ void BrTerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 posit
 
 #endif // MATERIALS_HOST_RASTER_SAMPLE
 
-#endif // HOST_MATERIALS_TERRAIN_SURFACE_NODE_HLSLI
+#endif // HOST_TERRAIN_MATERIAL_NODES_HLSLI

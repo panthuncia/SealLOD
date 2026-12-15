@@ -1,0 +1,65 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <ORGModuleServices/Modules/ShaderInterfaceService.h>
+#include <ORGModuleServices/Modules/ModulePipelineService.h>
+
+namespace org { class RenderPassBuilder; using PassBuilder = RenderPassBuilder; }
+
+// Provider resource sets (Materials_Overhaul_Plan.md §11.4, OP8.2; closes Materials_Cutover.md W38). A provider names the
+// resource sets its HLSL reads (a provider library's brresources, slab::mg::ProviderRegistration::resources); a program records
+// the sets of the providers it binds (GeneratedProgram::resources), and the program sources' store keeps their union over the
+// programs it holds (ProgramSourceStore::Resources: bound this run, or archived by the preprocess). BasicRenderer maps each set to
+// the resources it stands for (RegisterBrProviderResourceInterface; the terrain module's terrain.sampling is
+// terrain::SamplingInterfaceResources), and the passes that run programs declare the union's resources: material evaluation, hit
+// evaluation, the compose pass (with its overlay sources' sets), the path tracer and CLod's displacing passes (the
+// clod.material.displacement interface). The path tracer's library also names them (a generated slot file,
+// MATERIALS_PROVIDER_RESOURCE_SLOTS), as its programs' closest hits take its slot list.
+//
+// The declared set is the requested one: the union when it was last asked for (RequestBrProviderResources). When the union
+// grows (a program reading a new set is bound) the renderer asks for it and rebuilds the graph; until a build declaring it is
+// attached (NoteBrProviderResourcesAttached) a program reading the new set is held (BrProviderResourcesLive): its bins, ray hit
+// variant, geometry variants, buckets and path tracer closest hit wait, and the displacement dispatch stays on the last one the
+// attached passes declare. A warm launch starts from the preprocess's set, so it declares everything once and holds nothing.
+namespace br::render {
+
+	// Maps a resource set name to its resources. Process-wide; a host registers its sets before programs compile.
+	void RegisterBrProviderResourceInterface(std::string name, std::vector<org::modules::ShaderInterfaceResource> resources);
+
+	struct BrProviderResourceSet {
+		uint64_t revision = 0;                                      // the store's set revision it was taken at
+		std::vector<std::string> names;                             // the set names, sorted
+		org::modules::ShaderInterface resources;                   // their resources, each once (id "br.provider-resources")
+		std::vector<std::string> unmapped;                          // names no RegisterBrProviderResourceInterface gave
+		std::vector<org::modules::PipelineShaderDefine> slotDefines; // MATERIALS_PROVIDER_RESOURCE_SLOTS (the path tracer's library)
+	};
+	// The requested set: what passes declare now. The first call takes the store's union (the preprocess's set on a warm launch).
+	std::shared_ptr<const BrProviderResourceSet> BrProviderResources();
+	// The store's union when it is newer than the requested set, else 0.
+	uint64_t BrProviderResourcesPending();
+	// Takes the store's union as the requested set (the renderer, before it rebuilds the graph for it).
+	std::shared_ptr<const BrProviderResourceSet> RequestBrProviderResources();
+	// The renderer, when a frame build attaches: the requested set's revision when that build started.
+	void NoteBrProviderResourcesAttached(uint64_t revision);
+	uint64_t BrProviderResourcesAttached();
+	// Whether passes declaring `sets` are attached: every set mapped and in the store's union at a revision the attached graph
+	// declares. No sets: true.
+	bool BrProviderResourcesLive(std::span<const std::string> sets);
+
+	// Declares the requested set's resources on a pass, with `extraSets` (an overlay source's, on the compose pass). Optional
+	// resources (the terrain RVT's) only when the graph has them.
+	void DeclareBrProviderResources(org::PassBuilder& builder, std::span<const std::string> extraSets = {});
+	// A set's resources, for a shader interface that lists them (CLod's displacement interface).
+	std::vector<org::modules::ShaderInterfaceResource> BrProviderResourceList(const BrProviderResourceSet& set);
+
+	// The slot file's define for a union of set names (empty for none): the path tracer's library includes it, and the
+	// preprocess compiles that library with the preprocess's union (ShaderArtifactCompilation.cpp).
+	std::vector<org::modules::PipelineShaderDefine> BrProviderResourceSlotDefines(std::span<const std::string> sets);
+
+} // namespace br::render

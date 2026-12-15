@@ -11,12 +11,12 @@ struct UpdateContext;
 // BasicRenderer's use of the terrain module (Plugins/Terrain): the layered terrain material and its runtime virtual texture.
 // BasicRenderer publishes the material rows (TerrainManager, under terrain::res names), implements terrain.textures over its
 // texture streaming (shaders/host/terrain/terrain_textures.hlsli), makes each frame's terrain::Frame (the primary camera and the terrain settings), and its
-// terrain program's nodes call terrain.sample (shaders/host/materials/terrain_surface_node.hlsli): the terrain keeps its own
+// terrain program's nodes call terrain.sample (shaders/host/terrain/terrain_material_nodes.hlsli): the terrain keeps its own
 // surface and the program's surface node turns it into a closure, in every pass a program runs in (OP7.3).
 namespace br::render {
 
 	// A Reyes patch of the terrain shades with its micro-triangle's normal blended with the terrain's normal at a coarser mip
-	// (MaterialsHost/terrain_surface_node.hlsli): the blend (0 to 1) and the mip bias (0 to kTerrainReyesNormalMipBiasMax).
+	// (TerrainHost/terrain_material_nodes.hlsli): the blend (0 to 1) and the mip bias (0 to kTerrainReyesNormalMipBiasMax).
 	inline constexpr const char* kTerrainReyesNormalBlendSettingName = "terrainReyesNormalBlend";
 	inline constexpr const char* kTerrainReyesNormalMipBiasSettingName = "terrainReyesNormalMipBias";
 	inline constexpr float kTerrainReyesNormalBlendDefault = 0.35f;
@@ -52,8 +52,10 @@ namespace br::render {
 	// feedback.
 	void DeclareBrTerrainTextures(org::PassBuilder& builder);
 
-	// On a BasicRenderer pass whose shaders sample the terrain: terrain::DeclareSampling (the material passes declare the texture
-	// interface's resources themselves, as they always read them).
-	void DeclareBrTerrainSampling(org::PassBuilder& builder, bool rvt);
+	// The terrain module's provider library (OP8.2; Plugins/Terrain/shaders/terrain_providers.mtlx, staged in TerrainShaders/):
+	// registered once, with TerrainHost/ as the root its files resolve under (shaders/host/terrain/terrain_material_nodes.hlsli),
+	// and its resource set terrain.sampling mapped to terrain::SamplingInterfaceResources(true) (BrProviderResources.h). Called
+	// by EnsureBrMaterialProviders, before anything compiles.
+	void RegisterBrTerrainProviders();
 
 } // namespace br::render

@@ -11,14 +11,17 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BuiltinResources.h"
 #include "Integrations/BrModuleShaderRoots.h"
+#include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Render/PassBuilders.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Assets/MaterialOverlay.h>
+#include <Materials/ProviderLibrary.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <mutex>
 #include <string>
 
@@ -40,8 +43,25 @@ namespace br::render {
 			source.include = "MaterialsHost/terrain_overlay_source.hlsli";
 			source.distanceFunction = "BrTerrainOverlayDistance";
 			source.surfaceFunction = "BrTerrainOverlaySurface";
+			source.resources = { std::string(terrain::kSamplingResources) };
 			std::string error;
 			if (!RegisterMaterialOverlaySource(std::move(source), &error)) spdlog::error("Terrain: the terrain overlay source: {}", error);
+		});
+	}
+
+	void RegisterBrTerrainProviders() {
+		static std::once_flag once;
+		std::call_once(once, [] {
+			// What the nodes read: the module's sampling resources, the RVT's among them (optional: declared where the graph has it).
+			RegisterBrProviderResourceInterface(std::string(terrain::kSamplingResources), terrain::SamplingInterfaceResources(true));
+			const std::filesystem::path library = BrModuleShaderDirectory(terrain::kShaderPrefix) / std::string(terrain::kProviderLibrary);
+			const auto registered = ::materials::RegisterProviderLibrary(library, terrain::kHostShaderPrefix);
+			if (!registered.Ok()) {
+				spdlog::error("Terrain: the provider library {} does not register; terrain renders through the proxy:\n{}", library.string(),
+					slab::mg::FormatDiagnostics(registered.diagnostics));
+				return;
+			}
+			spdlog::info("Terrain: provider library {} registered ({} providers)", library.string(), registered.names.size());
 		});
 	}
 
@@ -136,10 +156,6 @@ namespace br::render {
 		builder.ConstantBuffer(Builtin::PerFrameBuffer);
 		builder.ShaderResource(Builtin::Material::TextureStreamingMetadataBuffer);
 		builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
-	}
-
-	void DeclareBrTerrainSampling(org::PassBuilder& builder, bool rvt) {
-		terrain::DeclareSampling(builder, rvt);
 	}
 
 	std::shared_ptr<const terrain::Frame> MakeBrTerrainFrame(const UpdateContext& update) {

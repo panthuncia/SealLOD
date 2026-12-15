@@ -42,6 +42,7 @@ add_library(ORGMaterials STATIC
     include/Materials/ProgramFeedback.h
     include/Materials/ProgramRuntime.h
     include/Materials/ProgramSourceStore.h
+    include/Materials/ProviderLibrary.h
     include/Materials/ProxyProgram.h
     include/Materials/RootConstants/materialClassifyRootConstants.h
     include/Materials/RootConstants/materialOverlayRootConstants.h
@@ -60,6 +61,7 @@ add_library(ORGMaterials STATIC
     src/ProgramFeedback.cpp
     src/ProgramRuntime.cpp
     src/ProgramSourceStore.cpp
+    src/ProviderLibrary.cpp
     src/ProxyProgram.cpp
     src/Materials.cpp
     src/ShaderRoots.cpp
@@ -180,7 +182,12 @@ add_executable(ProgramRuntimeTests tests/ProgramRuntimeTests.cpp src/ProgramRunt
     src/ProxyProgram.cpp src/ProgramFeedback.cpp src/OverlaySources.cpp src/ComposePlans.cpp)
 target_link_libraries(ProgramRuntimeTests PRIVATE SlabCore SlabTablesBaked)
 target_include_directories(ProgramRuntimeTests PRIVATE "$<TARGET_PROPERTY:ORGModuleServices::ORGModuleServices,INTERFACE_INCLUDE_DIRECTORIES>")
-foreach(_test MaterialBindingSpanTests ProgramRuntimeTests)
+# Provider libraries (OP8.2): reading one, a malformed one's diagnostics, a late registration recompiling exactly the programs
+# that left its names unbound, and the store's provider resource sets.
+add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
+    src/MaterialProgramSources.cpp)
+target_link_libraries(ProviderLibraryTests PRIVATE SlabCore SlabTablesBaked)
+foreach(_test MaterialBindingSpanTests ProgramRuntimeTests ProviderLibraryTests)
     target_include_directories(${_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set_target_properties(${_test} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_test} PRIVATE NOMINMAX)

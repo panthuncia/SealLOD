@@ -2,7 +2,7 @@
 #define __BR_TERRAIN_MATERIAL_HLSLI__
 
 // BasicRenderer's terrain material: the terrain module's terrain.sample (Plugins/Terrain, TerrainShaders/include/terrain.hlsli)
-// for the terrain program's nodes (MaterialsHost/terrain_surface_node.hlsli). Terrain keeps its own surface, TerrainSurface:
+// for the terrain program's nodes (TerrainHost/terrain_material_nodes.hlsli). Terrain keeps its own surface, TerrainSurface:
 // material parameters and its RVT lookup's debug state (Materials_Cutover.md C5). Its closure is the slab's base layer with the
 // OpenPBR defaults (terrain has no OpenPBR row, materialSurface.hlsli), which the surface node builds.
 

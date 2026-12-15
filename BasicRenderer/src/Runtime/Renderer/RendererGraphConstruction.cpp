@@ -38,6 +38,7 @@
 #include "Pipeline/PipelineState/PipelineLibrary.h"
 #include "Runtime/GraphIntegration/FrameGraphExtensions.h"
 #include "OpenRenderGraph/GraphHost.h"
+#include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Render/RenderGraph/FramePlacement.h"
 #include "Runtime/Resources/ResourceManager.h"
 #include <BasicRenderer/Streaming/TaskScheduler.h>
@@ -476,6 +477,7 @@ std::shared_ptr<br::render::FrameBuildJob> Renderer::StartFrameBuild(br::render:
     job->requests = std::move(requests);
     job->reason = job->requests.Empty() ? std::string("renderer graph rebuild") : job->requests.Describe();
     job->serial = ++m_frameBuildSerial;
+    job->providerResources = br::render::BrProviderResources()->revision;
     if (m_resolutionBuildRequested) {
         m_resolutionBuildRequested = false;
         job->resolution = true;
@@ -894,6 +896,7 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
     if (!currentRenderGraph) throw std::runtime_error("the frame graph host has no graph after its attach");
     m_frameBuild = job->build;
     m_frameBuildSerialAttached = job->serial;
+    br::render::NoteBrProviderResourcesAttached(job->providerResources);
     RecordAttachedBuildSet(job->serial, attachedHosts);
     m_frameEpochCheckDeferred = job->epochCheckDeferred;
     m_graphBuildSettings = frameBuild.inputs.settings;

@@ -79,9 +79,10 @@ namespace br::render {
 		if (!source) return DescriptionMaterialCoverage(material);
 		const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialDescriptionGraph(*source);
 		if (converted.gaps != 0u) return DescriptionMaterialCoverage(material);
-		const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, ContentProgramProviders(), ContentProgramOptions());
+		const auto providers = ContentProgramProviders();
+		const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, *providers, ContentProgramOptions());
 		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) return DescriptionMaterialCoverage(material);
-		const slab::mg::CoverageRow row = slab::mg::DeriveCoverageRow(*compiled.program, compiled.instance, ContentProgramProviders());
+		const slab::mg::CoverageRow row = slab::mg::DeriveCoverageRow(*compiled.program, compiled.instance, *providers);
 		const auto textures = CoverageRowTextures(row, compiled.instance, converted.textures);
 		MaterialCoverage description = DescriptionMaterialCoverage(material);
 		auto coverage = ProgramMaterialCoverage(*compiled.program, row, textures);

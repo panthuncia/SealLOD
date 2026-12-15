@@ -399,7 +399,7 @@ namespace br::materials {
 		const Port normal = b.Geomprop("Nworld");
 		const Port color = MaterialGraphBuilder::Out(b.GeomProp("color0", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)));
 		// One node per instance value, shared by the three nodes: each node reads the same instance slot, so the shared terrain
-		// evaluation's key (terrain_surface_node.hlsli) is provably equal between the surface and occlusion nodes and the
+		// evaluation's key (terrain_material_nodes.hlsli) is provably equal between the surface and occlusion nodes and the
 		// compiler keeps one evaluation (per-node literals gave each node its own slot and a second inlined evaluation).
 		const Port terrainSet = b.Constant(Value::Integer(static_cast<int32_t>(terrain.terrainSet)), "terrain_set");
 		const Port sampleFlags = b.Constant(Value::Integer(static_cast<int32_t>(terrain.sampleFlags)), "sample_flags");

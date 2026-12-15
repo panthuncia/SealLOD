@@ -400,6 +400,7 @@ set(SOURCES
     "src/Lighting/Lights/LightStateArtifacts.cpp"
     "src/Integrations/Materials/Evaluation/BrMaterialEvaluation.cpp"
     "src/Integrations/Materials/Programs/BrMaterialPrograms.cpp"
+    "src/Integrations/Materials/Programs/BrProviderResources.cpp"
     "src/Integrations/Materials/Store/MaterialStateArtifacts.cpp"
     "src/Scene/Objects/ObjectBufferStateArtifacts.cpp"
     "src/Runtime/Publication/PersistentRendererPublication.cpp"
@@ -2077,6 +2078,8 @@ target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} Slab
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_features(MaterialDescriptionGraphTests PRIVATE cxx_std_23)
+target_compile_definitions(MaterialDescriptionGraphTests PRIVATE
+    "TERRAIN_PROVIDER_LIBRARY=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders/terrain_providers.mtlx\"")
 target_include_directories(MaterialOwnershipGuardTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(MaterialOwnershipGuardTests PRIVATE cxx_std_23)
 target_link_libraries(VirtualShadowBudgetTests PRIVATE ${PROJECT_NAME})
@@ -2129,6 +2132,13 @@ add_test(NAME PipelineRecipeTests COMMAND PipelineRecipeTests)
 add_test(NAME RendererShaderStoreTests COMMAND RendererShaderStoreTests)
 add_test(NAME MaterialBinTests COMMAND MaterialBinTests)
 add_test(NAME MaterialDescriptionGraphTests COMMAND MaterialDescriptionGraphTests)
+# The terrain module's provider library (OP8.2) is a valid MaterialX document over brlib.
+if(TARGET MaterialsMtlxValidate)
+    get_property(_terrain_mtlx_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
+    get_target_property(_terrain_source_dir ORGTerrain SOURCE_DIR)
+    add_test(NAME TerrainProviderLibraryValidate
+        COMMAND MaterialsMtlxValidate ${_terrain_mtlx_args} "${_terrain_source_dir}/shaders/terrain_providers.mtlx")
+endif()
 add_test(NAME MaterialOwnershipGuardTests COMMAND MaterialOwnershipGuardTests)
 add_test(NAME VirtualShadowBudgetTests COMMAND VirtualShadowBudgetTests)
 add_test(NAME BoundedSpscQueueTests COMMAND BoundedSpscQueueTests)

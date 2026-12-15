@@ -24,6 +24,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "Lighting/PathTracing/PathTracePrograms.h"
@@ -202,6 +203,8 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	// Programs with the host's evaluation debug dimensions (the terrain program: MaterialProgramBinding::hostEvaluationDebug).
 	std::unordered_set<uint64_t> hostDebug;
 	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
+	// The providers, the modules' provider libraries among them (OP8.2: registered before anything compiles), as one snapshot.
+	const auto providers = br::render::ContentProgramProviders();
 	// One more than the descriptions: the terrain program (OP7.2), which every terrain row binds whatever its description (its
 	// terrain set and sample flags are instance values), so the preprocess compiles it whether or not it saw a terrain.
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size() + 1u,
@@ -217,7 +220,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				gaps.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}
-			const auto compiled = slab::mg::CompileMaterial(converted.graph, br::render::ContentProgramProviders(),
+			const auto compiled = slab::mg::CompileMaterial(converted.graph, *providers,
 				br::render::ContentProgramOptions());
 			if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || !compiled.program || !compiled.program->fitted) {
 				failed.fetch_add(1, std::memory_order_relaxed);
@@ -227,7 +230,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				std::scoped_lock lock(mutex);
 				if (programs.contains(compiled.program->hash.value)) return;
 			}
-			auto source = slab::mg::GenerateProgramHlsl(*compiled.program, br::render::ContentProgramProviders());
+			auto source = slab::mg::GenerateProgramHlsl(*compiled.program, *providers);
 			if (!source.ok) {
 				failed.fetch_add(1, std::memory_order_relaxed);
 				return;
@@ -501,13 +504,30 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		result.derivedFailures.push_back("coverage dispatch: " + error);
 	}
 
+	// The provider resource sets the written programs read (OP8.2, BrProviderResources.h): written as the set a runtime starts
+	// with, so a warm launch declares them from its first graph and holds no program. The path tracer's library names their
+	// resources (its slot file), after the coverage dispatch's defines, as the runtime compiles it (MakePathTraceState).
+	std::vector<std::pair<std::wstring, std::wstring>> pathTraceLeading = leading;
+	{
+		std::string resourceError;
+		if (!br::render::BrMaterialProgramSources().WriteResourceSet(written, resourceError)) {
+			spdlog::error("Content material programs: the provider resource set was not written: {}", resourceError);
+			result.derivedFailures.push_back("provider resource set: " + resourceError);
+		}
+		std::vector<std::string> sets;
+		for (const auto& source : written) sets.insert(sets.end(), source.resources.begin(), source.resources.end());
+		std::sort(sets.begin(), sets.end());
+		sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
+		for (auto& define : br::render::BrProviderResourceSlotDefines(sets)) pathTraceLeading.emplace_back(std::move(define.name), std::move(define.value));
+	}
+
 	// Each program's and the proxy's path tracer closest hit (stage 9: compiled at runtime when the program appears,
 	// PathTracePrograms.h), against the path tracer's default library and against its library for each polynomial lens, which
 	// a setting turns on at runtime (stage 10), each with the coverage dispatch's defines first (OP6.3c2).
 	if (!pathTraceDefines.empty()) {
 		InitializeShaderArtifactCompiler();
 		auto pathTrace = br::render::PrecompilePathTraceProgramLibraries(pathTraceDefines, pathTraceProxy,
-			br::lens::LensManager::PolynomialShaderDefineSets(), leading);
+			br::lens::LensManager::PolynomialShaderDefineSets(), pathTraceLeading);
 		result.pathTraceHits = pathTrace.compiled;
 		for (auto& failure : pathTrace.failed) result.derivedFailures.push_back("path tracer closest hit " + std::move(failure));
 	}

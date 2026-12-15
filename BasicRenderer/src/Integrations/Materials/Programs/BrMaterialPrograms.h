@@ -330,8 +330,12 @@ namespace br::render {
 	std::optional<slab::mg::Instance> MakeBrMaterialProxyInstance(const slab::mg::library::OpenPBRSurfaceArguments& arguments);
 
 	// The providers and compile options of content programs (MaterialManager's content binding, and the preprocess that warms
-	// them: br::assets::PrecompileContentMaterialPrograms).
-	slab::mg::ProviderRegistry& ContentProgramProviders();
+	// them: br::assets::PrecompileContentMaterialPrograms). The providers are the materials module's registry (materials::Providers,
+	// Materials/ProviderLibrary.h) as of now: a program compiles and generates against one snapshot. EnsureBrMaterialProviders
+	// registers, once, the host's own providers and the modules' provider libraries (the terrain module's, BrTerrain.h
+	// RegisterBrTerrainProviders; OP8.2); ContentProgramProviders calls it.
+	void EnsureBrMaterialProviders();
+	std::shared_ptr<const slab::mg::ProviderRegistry> ContentProgramProviders();
 	const slab::mg::CompileOptions& ContentProgramOptions();
 	// Writes a generated program's file to this process's generated folder and to the archive beside the compile manifest, as
 	// a binding does, and returns the program bin's shader defines without the renderer's base defines

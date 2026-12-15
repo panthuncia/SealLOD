@@ -113,7 +113,7 @@ static bool g_materialsHostPointMissingTexture = false;
 // the corners, in order from corner 0, names the corner before each evaluation and clears it after
 // (clodProgramDisplacement.hlsli ClodProgramBeginPatch, ClodProgramPatchCorner, ClodProgramEndPatch). A host node whose value
 // at a corner depends on the patch reads it (the terrain's height, which samples the three corners at one level at corner 0:
-// MaterialsHost/terrain_surface_node.hlsli); the program's inputs do not. Footprint: each corner's stable footprint, one pixel
+// TerrainHost/terrain_material_nodes.hlsli); the program's inputs do not. Footprint: each corner's stable footprint, one pixel
 // along the view's axes at the corner's depth; absent in the view-independent form.
 #define MATERIALS_HOST_NO_POINT_PATCH 3u
 static uint g_materialsHostPointPatchCorner = MATERIALS_HOST_NO_POINT_PATCH;

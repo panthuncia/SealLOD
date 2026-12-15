@@ -18,6 +18,7 @@
 #include <Materials/MaterialDynamicRecord.h>
 #include <Materials/MaterialEvaluation.h>
 #include <Materials/Materials.h>
+#include <Materials/ProviderLibrary.h>
 #include <Materials/ProxyProgram.h>
 #include <Materials/SurfaceContract.h>
 #include <SlabCore/MaterialLibrary.h>
@@ -29,6 +30,8 @@
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Materials/Programs/BrProgramHostInterface.h"
+#include "Integrations/Materials/Programs/BrProviderResources.h"
+#include "Integrations/Terrain/BrTerrain.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Runtime/Publication/BrModulePublicationService.h"
@@ -187,6 +190,9 @@ namespace br::render {
 		org::modules::ModulePipeline pipeline;
 		bool retired = false;      // the runtime retired it: bin released, pipeline dropped; the index is never reused
 		bool live = false;         // a binding into its bin went live
+		// Its providers read resource sets the attached graph's passes do not declare yet (BrProviderResources.h; OP8.2): nothing
+		// of it is requested or goes live until they do.
+		bool held = false;
 		bool hostEvaluationDebug = false; // its binding's (MaterialProgramBinding::hostEvaluationDebug)
 		// The Reyes patch and voxel variants (stage 3f), made at bind (stage 5b): Reyes for a displacing program, voxel for a
 		// program bound to a material row whose CLod geometry has voxels (NoteBrMaterialVoxelGeometryRows).
@@ -446,10 +452,12 @@ namespace br::render {
 
 	size_t RestoreArchivedMaterialProgramSources() { return BrMaterialProgramSources().RestoreArchived(); }
 
-	slab::mg::ProviderRegistry& ContentProgramProviders() {
-		static slab::mg::ProviderRegistry registry = [] {
-			slab::mg::ProviderRegistry r;
-			slab::mg::RegisterHostProviders(r);
+	void EnsureBrMaterialProviders() {
+		static std::once_flag once;
+		std::call_once(once, [] {
+			auto& providers = ::materials::Providers();
+			slab::mg::ProviderRegistry host;
+			slab::mg::RegisterHostProviders(host);
 			// BasicRenderer's own per-sample values (materials_program_host.hlsli MaterialsHostInput): the parallax scale and fade
 			// the converter names in br_openpbr_surface's arguments (MaterialDescriptionGraph.h).
 			for (const char* name : { br::materials::kParallaxScaleInput, br::materials::kParallaxFadeInput }) {
@@ -457,30 +465,19 @@ namespace br::render {
 				p.name = name;
 				p.type = { slab::mg::BaseType::Float, slab::mg::Space::None };
 				p.requirements.bits = slab::mg::kRequireView | slab::mg::kRequirePosition;
-				r.Register(std::move(p));
+				host.Register(std::move(p));
 			}
-			// The terrain program's nodes (OP7.2, OD28): Function providers of the terrain graph's custom node definitions
-			// (MaterialDescriptionGraph.h kTerrain*Node), implemented in MaterialsHost/terrain_surface_node.hlsli over the terrain
-			// module's terrain.sample. BasicRenderer registers them: the terrain module names no materials type (W26).
-			const std::pair<const char*, const char*> terrainNodes[] = {
-				{ br::materials::kTerrainSurfaceNode, "BrTerrainSurfaceNode" },
-				{ br::materials::kTerrainHeightNode, "BrTerrainHeightNode" },
-				{ br::materials::kTerrainOcclusionNode, "BrTerrainOcclusionNode" },
-			};
-			for (const auto& [name, function] : terrainNodes) {
-				slab::mg::ProviderRegistration p;
-				p.name = name;
-				p.type = { name == std::string_view(br::materials::kTerrainSurfaceNode) ? slab::mg::BaseType::Surface : slab::mg::BaseType::Float,
-					slab::mg::Space::None };
-				p.shape = slab::mg::ProviderShape::Function;
-				p.hlslFile = "MaterialsHost/terrain_surface_node.hlsli";
-				p.hlslFunction = function;
-				p.requirements.bits = slab::mg::kRequirePosition | slab::mg::kRequireNormal | slab::mg::kRequireColor | slab::mg::kRequireGradients;
-				r.Register(std::move(p));
-			}
-			return r;
-		}();
-		return registry;
+			if (const auto registered = providers.Register(host); !registered.Ok())
+				spdlog::error("Material programs: the host's providers do not register:\n{}", slab::mg::FormatDiagnostics(registered.diagnostics));
+			// The modules' provider libraries (OP8.2): the paths their options name, loaded before anything compiles, here and in
+			// the preprocess. The terrain module's surface nodes (W26).
+			RegisterBrTerrainProviders();
+		});
+	}
+
+	std::shared_ptr<const slab::mg::ProviderRegistry> ContentProgramProviders() {
+		EnsureBrMaterialProviders();
+		return ::materials::Providers().Snapshot();
 	}
 
 	const slab::mg::CompileOptions& ContentProgramOptions() {
@@ -550,14 +547,15 @@ namespace br::render {
 
 	ContributorProgram RegisterContributorProgram(const slab::mg::library::OpenPBRSurfaceArguments& arguments) {
 		ContributorProgram result;
+		const auto providers = ContentProgramProviders();
 		const slab::mg::CompileResult compiled =
-			slab::mg::CompileMaterial(slab::mg::library::BuildOpenPBRSurface(arguments), ContentProgramProviders(), ContentProgramOptions());
+			slab::mg::CompileMaterial(slab::mg::library::BuildOpenPBRSurface(arguments), *providers, ContentProgramOptions());
 		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || compiled.proxy) {
 			result.error = "the program does not compile";
 			for (const auto& diagnostic : compiled.diagnostics) result.error += "; " + diagnostic.message;
 			return result;
 		}
-		const slab::mg::GeneratedProgram source = slab::mg::GenerateProgramHlsl(*compiled.program, ContentProgramProviders());
+		const slab::mg::GeneratedProgram source = slab::mg::GenerateProgramHlsl(*compiled.program, *providers);
 		if (!source.ok) {
 			result.error = "the program's HLSL was not generated";
 			return result;
@@ -587,7 +585,7 @@ namespace br::render {
 		struct ProxyProgramState {
 			::materials::ProxyProgram program;
 			MaterialProgramBinding binding;
-			ProxyProgramState() : program(ContentProgramProviders(), ContentProgramOptions()) {
+			ProxyProgramState() : program(*ContentProgramProviders(), ContentProgramOptions()) {
 				if (!program.Ok()) return;
 				const ::materials::ProgramSource& source = program.Source();
 				binding = { source.material, source.program, source.instance, source.source };
@@ -1078,9 +1076,20 @@ namespace br::render {
 			program->retired = true;
 			program->live = false;
 		}
-		// New programs: their bins, their records' size, their pipelines.
+		// Programs whose providers' resource sets the attached graph does not declare yet (OP8.2) wait for it.
 		for (auto& program : m_programs) {
 			if (program->retired) continue;
+			const bool held = !BrProviderResourcesLive(program->rt->source.source.resources);
+			if (held != program->held) {
+				if (held) spdlog::info("Material programs: {} waits for a graph declaring its provider resources", program->rt->name);
+				else if (program->requested || program->bin != UINT32_MAX) spdlog::info("Material programs: {} provider resources declared", program->rt->name);
+				program->held = held;
+				m_dirty = true;
+			}
+		}
+		// New programs: their bins, their records' size, their pipelines.
+		for (auto& program : m_programs) {
+			if (program->retired || program->held) continue;
 			const auto flags = program->key;
 			if (program->bin == UINT32_MAX) {
 				program->bin = acquireSlot(flags);
@@ -1101,7 +1110,7 @@ namespace br::render {
 		}
 		// A displacing program's Reyes variant is made when it is bound (D1), not on demand: a displaced material is a Reyes one.
 		for (auto& program : m_programs) {
-			if (!program->retired && program->DisplacementCase() != 0u) program->geometryVariants[0].wanted = true;
+			if (!program->retired && !program->held && program->DisplacementCase() != 0u) program->geometryVariants[0].wanted = true;
 		}
 		// The dispatch the displacing passes run now: a row's displacement goes live once it has the row's case.
 		{
@@ -1118,7 +1127,7 @@ namespace br::render {
 		TakeVoxelGeometryRows();
 		// Reyes and voxel variants wanted: their bins and pipelines; live once built and published.
 		for (auto& program : m_programs) {
-			if (program->retired) continue;
+			if (program->retired || program->held) continue;
 			for (auto& variant : program->geometryVariants) {
 				if (!variant.wanted) continue;
 				const auto flags = program->key | variant.flag;
@@ -1192,7 +1201,7 @@ namespace br::render {
 		}();
 		for (auto it = m_pending.begin(); it != m_pending.end();) {
 			const Program& program = *m_programs[it->program];
-			if (it->program == m_proxyProgram || !program.pipeline.Ready() || !published(program.key)
+			if (it->program == m_proxyProgram || program.held || !program.pipeline.Ready() || !published(program.key)
 				|| it->commits++ < liveDelay) {
 				++it;
 				continue;
@@ -1309,7 +1318,7 @@ namespace br::render {
 		const uint32_t shadingFlags = g_forwardShadingFlags.load(std::memory_order_acquire);
 		const auto sets = BrSwitchableHostPipelineFlagSets();
 		for (auto& program : m_programs) {
-			if (program->retired || !program->forward.eligible) continue;
+			if (program->retired || program->held || !program->forward.eligible) continue;
 			for (uint32_t key = 0; key < program->forward.buckets.size(); ++key) {
 				auto& forward = program->forward.buckets[key];
 				// The bucket at the program's first commit (the skinned one once skinned geometry is drawn), so its pipelines build
@@ -1357,7 +1366,7 @@ namespace br::render {
 	void BrMaterialProgramTable::CommitCoverageBuckets(const RasterBuckets& buckets) {
 		// CommitForwardBuckets kept the published flags and the skinned key.
 		for (auto& program : m_programs) {
-			if (program->retired || !program->coverage.eligible) continue;
+			if (program->retired || program->held || !program->coverage.eligible) continue;
 			for (uint32_t key = 0; key < program->coverage.buckets.size(); ++key) {
 				auto& coverage = program->coverage.buckets[key];
 				// At the program's first commit (the skinned one once skinned geometry is drawn), with every raster's pipeline, so
@@ -1650,7 +1659,7 @@ namespace br::render {
 	void BrMaterialProgramTable::PublishPathTracePrograms() {
 		std::vector<uint32_t> key;
 		for (uint32_t index = 0; index < m_programs.size(); ++index) {
-			if (!m_programs[index]->retired) key.push_back(index);
+			if (!m_programs[index]->retired && !m_programs[index]->held) key.push_back(index);
 		}
 		if (key == m_pathTraceProgramKey) return;
 		m_pathTraceProgramKey = key;

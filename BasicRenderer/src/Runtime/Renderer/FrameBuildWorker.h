@@ -26,6 +26,8 @@ struct FrameBuildJob {
     FrameRevisions::Pending requests;
     std::string reason;
     uint64_t serial = 0;
+    // The provider resource sets' revision its passes declare at least (BrProviderResources.h; OP8.2), noted at its attach.
+    uint64_t providerResources = 0;
     bool onRenderThread = false;
     // It answers a resolution request (Renderer::ApplyResolutionRequest): at most one such build is in flight.
     bool resolution = false;

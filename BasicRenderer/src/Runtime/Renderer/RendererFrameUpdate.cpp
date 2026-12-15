@@ -41,6 +41,8 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Integrations/Materials/Programs/BrProviderResources.h"
+#include "Integrations/CLod/BrCLodBindings.h"
 #include "Runtime/Resources/ResourceManager.h"
 #include "Lighting/Environment/RenderPasses/EnvironmentFilterPass.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
@@ -296,6 +298,14 @@ void Renderer::Update(float elapsedSeconds) {
             coverageDispatch = id;
             if (!first) RequestGraphRebuild(std::format("material coverage dispatch {:016x}", id));
         }
+    }
+    // O(1) but for a growth: the material programs' provider resource sets grew (OP8.2, BrProviderResources.h): a program reading
+    // a set the passes do not declare was bound. The passes declare the new union from the next graph, CLod's displacement
+    // interface first; until it is attached the table holds the program and the displacement dispatch stays.
+    if (const uint64_t pending = br::render::BrProviderResourcesPending(); pending != 0u) {
+        const auto requested = br::render::RequestBrProviderResources();
+        br::render::RefreshBrCLodDisplacementInterface();
+        RequestGraphRebuild(std::format("material provider resources (revision {})", requested->revision));
     }
     // An overlay source registered (OP7.6): the compose pass's Field pipelines include every registered source's dispatch
     // (BrMaterialComposeFieldDefines). An object opting in or out changes no graph.

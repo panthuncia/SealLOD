@@ -83,9 +83,13 @@ static uint g_clodRtHitTransformIndex = 0xFFFFFFFFu;
 #include "include/materials/materialRowRecord.hlsli"
 #endif
 #if !defined(PATH_TRACE_PROGRAM)
-// The terrain module's sampling, for the slot scan only (PathTraceProgramSlots): the terrain program's closest hit reads it.
-#include "include/materials/terrainMaterial.hlsli"
+// For the slot scan only (PathTraceProgramSlots): CLod's normal spread, which the terrain's surface node applies at a hit, and the
+// provider resource sets the passes declare (MATERIALS_PROVIDER_RESOURCE_SLOTS, BasicRenderer's BrProviderResources.h: a
+// generated file naming each set's resources, MaterialsProviderResourceSlotScan).
 #include "include/materials/clodNormalSpreadApply.hlsli"
+#if defined(MATERIALS_PROVIDER_RESOURCE_SLOTS)
+#include MATERIALS_PROVIDER_RESOURCE_SLOTS
+#endif
 #endif
 #include "include/pathTracingBsdf.hlsli"
 #include "include/pathTracingLights.hlsli"
@@ -305,15 +309,18 @@ void PathTraceProgramSlots(inout PathTraceProgramSlotsParameters parameters)
     parameters.value = ResourceDescriptorIndex(Materials::Programs::Constants) + ResourceDescriptorIndex(Materials::Programs::Spans)
         + ResourceDescriptorIndex(Materials::Programs::DynamicOffsets) + ResourceDescriptorIndex(Materials::Programs::Dynamic)
         + ResourceDescriptorIndex(Materials::Programs::InstanceRecords) + ResourceDescriptorIndex(Materials::Programs::Footprints);
-    // What the terrain program's nodes read at a hit (MaterialsHost/terrain_surface_node.hlsli): the terrain module's surface
-    // and height, and CLod's normal spread.
-    TerrainSurface terrain = BrTerrainSurfaceEmpty();
-    TerrainEvaluateSurface(0u, 0u, 0.0f.xxx, 0.0f.xxx, 0.0f.xxx, float3(0.0f, 1.0f, 0.0f), 1.0f.xxx, terrain);
-    parameters.value += uint(TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(0u, 0.0f.xxx, 0.0f.xxx, 0.0f.xxx));
+    // What programs' providers read at a hit: the provider resource sets (OP8.2; the terrain program's surface nodes read the
+    // terrain module's sampling resources), and CLod's normal spread, which the terrain's surface node applies
+    // (TerrainHost/terrain_material_nodes.hlsli).
+#if defined(MATERIALS_PROVIDER_RESOURCE_SLOTS)
+    parameters.value += MaterialsProviderResourceSlotScan();
+#endif
     ClodGeometrySample geo = (ClodGeometrySample)0;
+    float roughness = 0.5f;
+    float metallic = 0.0f;
     float noCoatRoughness = 0.0f;
-    CLodApplyNormalSpread(geo, terrain.roughness, terrain.metallic, noCoatRoughness);
-    parameters.value += uint(terrain.roughness);
+    CLodApplyNormalSpread(geo, roughness, metallic, noCoatRoughness);
+    parameters.value += uint(roughness + metallic);
 }
 
 [shader("raygeneration")]

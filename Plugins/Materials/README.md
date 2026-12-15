@@ -81,6 +81,18 @@ output is a surface with a declared shape (one Slab closure, with or without a g
 field surface's ([Materials_Codegen.md](../../docs/material/Materials_Codegen.md), "Custom surface nodes"). A node is implemented by
 its own file and function or by a registered `Function` provider of its definition's name, as value custom nodes are.
 
+Provider libraries (`include/Materials/ProviderLibrary.h`; plan §11.4, OP8.2) are how a module that does not link this one
+declares its providers: a MaterialX document of `nodedef`s with `brhlsl` implementations and `br_external` declarations, the
+provider contract's terms as `br*` attributes (the header lists them). The host passes each library's path and shader root to
+`materials::RegisterProviderLibrary`, which loads it into the process-wide `Providers()` set (all or nothing per library, with
+line diagnostics). Programs compile against a snapshot; a program's link records the names it left unbound, and a later
+registration tells the set's listeners which names it added, so a host recompiles exactly those programs (`ProviderDependents`).
+A provider's `brresources` names the resource sets its HLSL reads; a generated program carries the union over its providers
+(`GeneratedProgram::resources`) and `ProgramSourceStore` keeps the union over the programs it has written (`Resources()`,
+archived in the preprocess as `resource_set.txt`), which the host declares on the passes that run programs. The library is read
+by a small XML reader, not MaterialX (OD14); `MaterialsMtlxValidate` checks it in the host's tests. `ProviderLibraryTests` covers
+parsing, the stated diagnostics and late registration. The terrain module's `terrain_providers.mtlx` is the first user.
+
 `tools/MaterialsNodeImport.py` translates MaterialX's genglsl function bodies to HLSL. It writes three checked-in files:
 `shaders/include/mxStdlib.hlsli` (the library), `shaders/include/mxStdlibDispatch.hlsli` (call any of them by table index)
 and `SlabCore/src/MaterialNodeImport.inc` (the table). Do not edit them by hand: rerun the tool. SlabCore compiles the

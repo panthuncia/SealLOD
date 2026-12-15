@@ -5,6 +5,9 @@ once, then work from the plan.
 
 ## 1. Where things stand
 
+- **OP8.1 and OP8.2 are done** (2026-12-15): the external kind per pixel and typed closure extensions (OP8.1); the provider
+  API, provider libraries registered by path with late registration, per-program resource declarations, terrain on it
+  (OP8.2; plan §17). Next: OP8.3, the example provider module.
 - **OP7 is done** (2026-12-14): OP7.1-OP7.5, OP7.6a and OP7.6b (the blend study's R4 and R5, and OP7's close-out). OP7.6b's
   changes are in the working trees for the orchestrator to commit: ClusterLOD and Terrain (submodules), then BasicRenderer,
   then SARP. Nothing is pushed. Never push.
@@ -55,6 +58,19 @@ commits and talks to the owner.
   - Between substeps, validate locally only: a targeted build plus one test of the changed behaviour.
   - Run the full gate once per plan stage: full-build, ctest, preprocess, demo set, SaveLab pre,post,pre,post, and timing.
   - Run hdr-noise once per phase.
+- **Gate scope per stage (owner, 2026-12-15).** A stage runs only the gate parts that could catch a regression in what it
+  touches. The agent writes down what the stage touches first, picks the checks, and says why each skipped one is skipped.
+  - Always: build, ctest, and the demo scenarios that exercise changed code, plus a quick smoke of the remaining demo set
+    when program compilation or binding changed.
+  - SaveLab only if the change reaches what SaveLab renders, with the poses that cover it, and one pre,post pair unless that
+    pair is within about 1.5x of the 3% threshold.
+  - Cost cases and hdr-noise only if the stage changes per-pixel work.
+  - The full gate runs at a phase's close-out (OP8.5 for OP8). Add small harness options when they make this easier
+    (`--scenarios`, `--poses`).
+- **Known non-materials errors are judged run-wide (owner, 2026-12-15; Cutover W87).** A post launch's error counts as
+  pre-existing only if the same normalised message appears on a pre launch of the same run and it is a known non-materials
+  error: D60's static-streaming message (`RUN_WIDE_KNOWN_ERRORS` in `materials_gate.py`). Post-only, or a post rate above
+  2x pre's, fails. Every occurrence is reported (`savelab errors D60`). All other errors keep the per-pose rule.
   - The agent hands back once per stage, with commit material.
 - **Committing** is the orchestrator's job, never the agent's.
   - Order: submodules first, then BasicRenderer, then the SARP gitlink bump.
