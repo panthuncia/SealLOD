@@ -629,7 +629,7 @@ has no per-kind `Merge`, and `ToSlab` is generic (`SlabFitTests` and `MaterialFi
   extensions, `TerrainLayer`, triplanar and parallax addressing, normal blending.
 - **Importers produce graphs.** glTF, USD and NIF call library functions. `MaterialDescription` survives only as an
   argument struct to `OpenPBRSurface`, if the importers find it convenient (OD10).
-- **SARP.** A Skyrim library with one function per lighting-shader type (default, environment map, glow, parallax,
+- **SARP** (OP10, §11.5). A Skyrim library with one function per lighting-shader type (default, environment map, glow, parallax,
   multilayer parallax, skin, hair, eye, tree, LOD, land). Vertex colour and vertex alpha become inputs and multilayer
   parallax a real `Layer`. `AssetBridge` and the protocol path call it. The static path lowers offline: caches store
   the graph's program hash and the instance block, and the preprocessor compiles the program set (OD9). The surface
@@ -677,7 +677,8 @@ Each phase ends in a gate with recorded evidence. Work inside a phase may be par
 | **OP6b** Module runtime and resources | Module resource ownership in ORG and ORGModuleServices ([Module_Resource_Ownership.md](Module_Resource_Ownership.md)), the program runtime into the module, Materials' resources by lifetime class, identity out of the module, the program host as one interface (§11.1). | §11.1; the survey's counts re-measured. |
 | **OP7** Run-time composition | Overlay source registration, weight policies and `blend.*` exports, terrain as a program (registered through the module's runtime), the RVT as its cache, the terrain overlay source and mesh blending, decal accumulation. CLod's terrain special cases and the terrain evaluation hooks go; `OldPathCounters` is deleted (§11.1). | The §7.1 properties as tests (energy, endpoints, continuity under an animated weight, raster against path tracer); a SARP scene with blended meshes inside the performance gates; §11.1. |
 | **OP8** Open extension | Kind registration with schemas and storage from outside the module, cover and variant kinds stored, providers of all three shapes from another module (the resource-view provider through OP6b's exports), contributor registration as a module API. Grass and hair already run as contributors (OP5 stages 11 and 12). | The external example kind used per pixel in a `Mix`; an example module that supplies one value as a function, one as a resource view written by its own compute pass, and one as a mesh stream, each with its four missing cases exercised; grass with a coat. |
-| **OP9** Content | The Skyrim library and SARP's lowering, offline program sets in the preprocessor, cache formats, glTF and USD extensions through the library. SARP binds its surface names and identity through OP6b.4's host hook. | SARP statics and protocol materials render through library graphs; cache trees verified as the preprocessing doc describes; SARP's identity readers unchanged in output. |
+| **OP9** Content: the library side (re-scoped 2026-12-15, §11.5) | Kind and fit correctness (D58, M1, the energy-correct Sink); texture handles as values and record lists; the bounded `fold`; the terrain's `land` function measured against the custom-node terrain (LS6); glTF and USD materials through library functions (MaterialX's surface shaders, `KHR_materials_*`, MaterialX networks in USD); offline program sets and cache formats, with a BasicRenderer preprocess. | Each stage's gate in §11.5. At the close-out: every new fixture in deferred, stochastic and the path tracer; LS6 decided by measurement; warm demo and SaveLab runs compile nothing; cache trees verified as SARP's preprocessing doc describes. |
+| **OP10** Skyrim content (split from OP9 on 2026-12-15) | The Skyrim library and SARP's lowering (§9), SARP's static and protocol materials through library graphs and OP9.7's program sets, SARP's cache formats, SARP's grass opting into a coat if its content wants one (OP8 Q1). SARP binds its surface names and identity through OP6b.4's host hook (§11.1). Planned after OP9's close-out. | SARP statics and protocol materials render through library graphs; cache trees verified as the preprocessing doc describes; SARP's identity readers unchanged in output. |
 
 Optical extensions (anisotropy, haze lobe, thin scattering medium, subsurface) follow as kind features, each with the
 per-feature template of slab plan Phase 6. They no longer need storage or compiler work of their own.
@@ -713,7 +714,7 @@ interleave after OP5c; OP6.3 waits for OP6b.2.
 | **OP6b.5** The program host as one interface | The program host registers as one shader interface with its resource list (as `DeclareCLodShaderInterfaces` does), declared by evaluation, hit evaluation, forward/AVBOIT, the path tracer and ray-hit passes. The storage hooks get module defaults over its own tables, with an inline-block variant for contributors; the host keeps a stable-scene-id hook and a default glint UV hook. One module call registers the module's shader roots (`MaterialsShaders/`, `MaterialsPrograms/`, `MaterialsKinds/`). | The survey's counts re-measured: about 12 hooks, 2 host-made resources, 1 host prefix; images bit-identical. | OP6b.3 |
 | **OP7** additions | Terrain as a program registers through the module's runtime. CLod's terrain special cases become host hooks or generic paths: `CLOD_RASTER_FLAG_TERRAIN` and its hit-group contribution `2u` (a host contribution hook), `CLOD_GEOMETRY_FEATURE_TERRAIN`/`PSO_TERRAIN` in the fetch, `VISBUF_REYES_TERRAIN_*`, `clod.material.displacement.terrain`; `CLodMaterialPaletteEntry` becomes an opaque payload. The terrain evaluation hooks (`materials_evaluation.hlsli`, `MATERIALS_HOST_SURFACE_WRITE`, `materialEvaluation.hlsli`, `materialHostSurfaceWrite.hlsli`), the terrain region scan copy (`materialPrefixSum.hlsl`) and `TerrainLayerInfo.glintParameters` go. `OldPathCounters` and `oldPathCounters.hlsli` are deleted (S4). | OP7's gate; no CLod public header names terrain or a host bin; no `MaterialInfo` evaluation field left. | OP6b.2 |
 | **OP8** additions | `RegisterContributorProgram` becomes a module API with host-injected providers; the resource-view provider of the example module uses OP6b.1's exports. The external route (OD27): an out-of-tree module reaches these features only through ORG's C contributor ABI, so each feature it needs gets a C form queried through `ORGRenderGraphAPI::QueryService` with an id, a service version and `structSize`: a shader service that compiles the module's HLSL against the host's registered prefixes and interfaces, and answers whether an interface id is present; the root ABI version in `ORGPipelineService` (its reserved field); exports and published buffers as C descriptors. `ORGContributorSample` exercises them. Whether OP8's example module must load as a DLL is OD27's second part. | OP8's gate; if the example loads as a DLL, it registers, compiles HLSL that calls a host interface, and is refused cleanly when its API version or a struct size is wrong. | OP6b.5 |
-| **OP9** additions | SARP binds the surface names and implements identity through OP6b.4's hook in its own lowering. | OP9's gate. | OP6b.4 |
+| **OP10** additions (OP9's until 2026-12-15, §11.5) | SARP binds the surface names and implements identity through OP6b.4's hook in its own lowering. | OP10's gate. | OP6b.4 |
 
 **The program runtime split (OP6b.2, OD20).** The module gets what depends only on programs and instances; BasicRenderer
 keeps what depends on the material row, the geometry representation or a consumer's pipeline. Pieces are named as in
@@ -1064,6 +1065,394 @@ behaviour, compose and refit, lighting cost and code complexity.
   compiles one extension slot (`SLAB_EXTENSION_SLOTS` 1) and 16 B records (`SLAB_REGISTERED_RECORD_WORDS` 4), so SaveLab
   keeps the glint slot it had.
 
+### 11.5 OP9 stages: content, the library side (planned 2026-12-15)
+
+**Scope.** The owner's standing rule of 2026-12-14 puts library and renderer capability, proven by demo fixtures, ahead of
+Skyrim and SARP work: the goal is a material library that can represent everything needed. The OP8 close-out recommended
+staging OP9's library items first, and the orchestrator accepted that under the owner's delegation (2026-12-15, §13
+"OP9 scope"). OP9 is therefore the library side of §11's old OP9 row:
+
+- the bounded `fold`, and the `land` function measured against the custom-node terrain (LS1, LS4, LS6);
+- glTF and USD materials through library functions;
+- offline program sets and cache formats.
+
+The Skyrim library and SARP's lowering (§9's SARP bullet, the rest of the old row and §11.1's surface-name and identity
+row) become **OP10**, planned after OP9's close-out with its own owner questions. Decals as geometry stay deferred by the
+owner and are not in OP9 (§13).
+
+**Standing rules that shape the stages.**
+- No on-demand compiles: every new program, variant and pipeline compiles up front from known usage.
+- Modules do not depend on each other: the terrain and example modules ship data and HLSL, and the host registers them.
+- Materials knows no geometry representation.
+- No versioned names: interfaces change in place.
+- Each stage's gate is scoped to what the stage touches, and says why each skipped check is skipped (handoff §3). The full
+  gate runs once, at OP9.8.
+
+**What exists (2026-12-15, OP8 closed).**
+- *Language.*
+  - `MaterialGraph`, the f64 reference, and the MaterialX loader `ORGMaterialsMtlx`, which is import side only (OD14). The
+    loader brings MaterialX's surface shaders in as small stand-in graphs (§17, OP1 stage 2).
+  - `brlib` functions written in MaterialX reach the renderer as checked-in node tables (`MaterialLibraryFunctions.inc`,
+    written by a build-time tool).
+  - Module provider libraries are read by the module's XML subset reader (W88).
+  - Graphs have no loops. A texture is an instance constant of one `Sample` node, not a value. An external is a single
+    value.
+  - A custom surface node is one Slab closure (W28).
+- *Terrain.*
+  - A thin C++ graph over `terrain.surface`, `terrain.height` and the occlusion node (W90). The layers stay terrain HLSL
+    (`TerrainEvaluateSurface`): the per-region layer loop, group-shared weights, stochastic tiling, parallax and the dominant
+    glint (the study's C1-C7).
+  - The RVT bake calls the surface provider (W29).
+  - SaveLab terrain pose `EvaluateMaterialGroupsPass`: about 1.23-1.26 ms (OP8.5).
+- *Importers.*
+  - glTF reads `KHR_materials_clearcoat`, `sheen`, `specular`, `ior`, `transmission`, `volume`, `emissive_strength`,
+    `unlit` and `KHR_texture_transform` into `MaterialDescription`.
+  - USD reads UsdShade networks (UsdPreviewSurface, OpenPBR inputs) into `MaterialDescription`, and NIF does the same.
+  - All three lower at load through `BuildMaterialDescriptionGraph` to `br_openpbr_surface`.
+  - The caches store `MaterialDescription` under the import converter fingerprint: NIF payloads (version 56), USD material
+    manifests (version 12) and the glTF scene cache.
+- *Kinds and fit.*
+  - Extensions dispatch Distribution only (W77).
+  - `ToSlab` is generic, and there are no per-kind `Merge`/`ToSlab` checks (§8).
+  - Plans with a cover move are held to the fit's 0.11 bound (W67).
+  - The Fuzz cover over a white base exceeds the furnace (D58), and the model is not reciprocal (M1: 0.36 with fuzz).
+- *Program sets.*
+  - SARP's preprocess compiles the content program set from its static descriptions
+    (`PrecompileContentMaterialPrograms`), the archive replay, `resource_set.txt` and `displacement_set.txt`.
+  - BasicRenderer has no preprocess, so the demo compiles new programs, compose pipelines and Reyes variants on first use
+    (W66, D35, D36).
+  - Each generator bump makes SARP's preprocess cold. OP8 had three (12 to 15), each 669-939 s.
+
+| Stage | Delivers | Depends on |
+|---|---|---|
+| **OP9.1** Kind and fit correctness | D58, M1, the energy-correct Sink (W67), per-kind `Merge`/`ToSlab` checks, W78, W82, W85, W86 | OP8 |
+| **OP9.2** Handle values and record lists | Texture handles as graph values (LS3); the record list as a resource-view provider form; W91 | OP9.1 |
+| **OP9.3** `fold` | The bounded `fold` with LS4's combines, its reference, twin and code generation | OP9.2 |
+| **OP9.4** The `land` function; LS6 | Terrain layers as a library over `fold`; both terrain forms measured; W90, W29 | OP9.3, Q1, Q4 |
+| **OP9.5** glTF through the library | MaterialX surface shaders and `KHR_materials_*` as library functions; Fresnel and Frame extensions (W77); `KHR_texture_procedurals` | OP9.1, Q1, Q3 |
+| **OP9.6** USD through the library | UsdPreviewSurface, OpenPBR and MaterialX networks in USD as graphs; primvars as named streams (W93's USD half) | OP9.5 |
+| **OP9.7** Offline program sets and cache formats | The program-set archive; BasicRenderer's preprocess (W66, D35, D36); content caches per Q2; W88's route per Q1 | OP9.4, OP9.6, Q2 |
+| **OP9.8** Close-out | Docs, the handoff for OP10, the full gate, the OP9 close-out row | OP9.7 |
+
+OP9.4 and OP9.5 to OP9.6 are independent after OP9.3 and OP9.1, so they may run in either order. They share nothing but the
+build.
+
+#### OP9.1 Kind and fit correctness
+
+Fix the library's known energy and reciprocity errors before new content reaches them: glTF sheen is a fuzz over a base,
+and `Mix(Exact)` folds and over-budget imports go through the fit's cover moves.
+
+- **Scope.**
+  - D58: find the term in the Fuzz cover's transfer or interreflection that puts a white Lambertian base at 1.017 of the
+    furnace, and fix it in the model, the closure HLSL and the CPU twin. Then W86: EXTERNAL_TWO_TONE gets its white case
+    (A = B = 1) back.
+  - M1 (owner wants it fixed): find the terms that break light-view symmetry, fuzz layering and albedo-scaled transmission
+    first, and fix them. Reciprocity becomes a test with a limit, on the CPU and on WARP.
+  - The energy-correct Sink (W67; the owner's answer of 2026-12-14 left it for fit work): renormalise the sunk closure's
+    weight so that plans with a cover move meet the merges' bound. If the bound is not reached, record the residual.
+  - The per-kind checks §8 planned: for every built-in and registered kind, `ToSlab`'s albedo error against the reference,
+    and the energy of a merge of two `Mix` siblings of that kind. A registered kind is then checked as a built-in is.
+  - W78: a plan records the extension kind it drops (a `DropExtension` before the merge), so that the shape and the values
+    name the same survivors. The GPU fit follows bit for bit.
+  - W82 and W85: callers pass their `SlabTables` down, the lazy table build goes, and TEST_VEIL gets a Slab-like BSDF again.
+- **Exit gate.**
+  - T1 and T2:
+    - The layered furnace within 1e-3 for every kind under every cover, white bases included.
+    - The reciprocity test within its stated limit, fuzz included.
+    - `MaterialsSurfaceGpuTests.compose` with one bound for every plan (W67 closed), or the residual recorded in W67.
+    - The per-kind checks in `SlabKindGenericTests` and `SlabKindGenericGpuTests`; `SlabFitTests` and
+      `MaterialFitCompileTests` updated.
+  - T3: images change only where fuzz or a cover-move plan is. Those changes are attributed against the reference and judged
+    raster against path traced within the blend tolerance. The scenarios: `kind-mix`, `kind-mix-pt`, `program-kinds`,
+    `contributor-coat` and the fuzz and coat baselines. New references are taken.
+  - SaveLab unchanged (it has no fuzz and no coats).
+- **Gate scope.**
+  - Touches: SlabCore's model and fit, and the closure HLSL, so every lighting shader.
+  - Runs: build, ctest, and the whole demo set (lighting changed everywhere).
+  - SaveLab census and terrain poses, one pre,post pair, to show nothing changed. SlabCore is in the import converter
+    fingerprint, so the preprocess is cold and the pre side's images are not a comparison: post is judged against the
+    reference.
+  - Cost: the coverage and deferred cases only if the fix adds per-pixel work.
+  - hdr-noise: skipped (no change to history or noise).
+
+#### OP9.2 Handle values and record lists (LS3)
+
+- **Scope.**
+  - *Handle values.* Texture handles become graph values, with a type per dimension (§3.1's handle types), legal in instance
+    data, in records and as node arguments:
+    - `Sample` takes a handle value, with `NonUniformResourceIndex` where the compiler cannot prove the handle is uniform;
+    - custom nodes take handle arguments (§16 item 8; the parallax march is the first case);
+    - streaming feedback reports per texture for handles from data (§16 item 11);
+    - a handle from data carries no gradient.
+  - *Record lists.* An external whose value is a list: a count and typed per-element fields, texture handles among them, at
+    a sample. It is a resource-view provider with a generated accessor, `Count(s)` and `Get(s, i)`, declared in provider
+    libraries (a `br_external` with a record schema). This extends §3.3's view rows, and is not a fourth shape.
+    - Missing cases: compile (unregistered: the declaration's default); frame (no resource: the fallback, a count of 0);
+      sample (an index at or past the count: the default).
+    - The CPU twin reads fixture lists.
+  - *Fixture.* `demo.splats`, a demo host record list (BasicRenderer's demo only, as `demo.ground` is) whose records hold
+    handles to the demo's textures, read per world tile. The example modules stay as they are.
+  - *W91.* The fixture gives a coverage program a list read (a splat with alpha holes), so the coverage dispatch's hit
+    tests declare the provider resource union, as evaluation does (W91's exit).
+- **Exit gate.**
+  - T1: handle and list types through validation, link and the reference.
+  - T2: generated code against the reference on WARP, for handle samples and list reads.
+  - The three missing cases each give their stated default.
+  - Scenarios `record-list` and `record-list-pt`: raster against path traced within the blend tolerance; the coverage read
+    in rays (W91 closed).
+  - LS3's incremental cost, measured on a cost case against the same material with constant handles: the handle loads per
+    element and the samples per pixel.
+  - Programs without handles generate the same text (a diff of the program archive).
+  - Demo compiles: first use only, none repeated (the demo has no preprocess until OP9.7).
+- **Gate scope.**
+  - Touches: the compiler, code generation, the provider library reader and the coverage dispatch's declarations.
+  - Runs: build, ctest, the new scenarios, and a smoke of the demo set (program compilation changed).
+  - SaveLab census only if the generator version moves, for 0 compiles and exact counts.
+  - Cost: the new case only.
+  - hdr-noise: skipped.
+
+#### OP9.3 `fold` (LS1, LS4)
+
+- **Scope.**
+  - `fold(list, body, combine, max)` as a `brlib` node, `br_fold`. For a fixed `max` its MaterialX reference is the
+    unrolled expansion (the study's §4). It needs:
+    - graph IR and validation;
+    - the optimiser inside loops (constant folding stops at per-element data; slices still split, so a coverage slice folds
+      only the coverage);
+    - the derivative plan (the body's gradients are the sample's);
+    - code generation (`[loop]` with an early exit at the count);
+    - the CPU twin, an interpreter loop, and the f64 reference.
+  - Combines (LS4):
+    - `sum`;
+    - `Mix(Parameter)`, one closure set;
+    - `argmax(key)`;
+    - `Mix(Exact)`, only with an explicit `max` of at most the budget's closure count. Its static shape is the body's times
+      `max`, brought to budget at compile time by the fit of OP9.1.
+  - Normalisation over a list (the study's C4) is two folds, a `sum` of the weights and then the body. This is documented in
+    the language reference as the pattern, not as a combine.
+  - Fixtures:
+    - `fold_layers.mtlx`: a vertex-painted four-layer wall. A fold over `demo.splats` records, with a height blend (C4) and
+      the stochastic sample as a custom node (C5).
+    - `fold_argmax.mtlx`: the dominant record's glint (C7).
+    - An Exact fold with `max` 2 over budget.
+  - Each limitation found is recorded in the study's §7 and in §13 (LS4).
+- **Exit gate.**
+  - T1:
+    - Every combine against the unrolled reference.
+    - Identity stable: `max` enters identity, the list's contents do not.
+    - Derivatives against finite differences.
+  - T2: per slice on WARP.
+  - Scenarios `fold` and `fold-pt`:
+    - endpoints: a list of one equals the body alone, and a count of 0 gives the default;
+    - raster against path traced within the blend tolerance, in deferred and stochastic.
+  - Cost: a fold program against the same material unrolled by hand as a graph. The loop's overhead is reported (it feeds
+    LS6).
+- **Gate scope.**
+  - Touches: the compiler and code generation. Programs without `fold` generate the same text (archive diff).
+  - Runs: build, ctest, the fold scenarios, and a smoke of the demo set.
+  - SaveLab only if the generator version moves (0 compiles, exact counts).
+  - Cost: the fold cases.
+  - hdr-noise: skipped.
+
+#### OP9.4 The `land` function and LS6
+
+- **Scope.**
+  - *The land library.* The terrain module (ORG-TerrainRVT) ships its layers as a library, in the run-time form Q1 decides:
+    - `LandLayer`, a function from a layer record and the sample to slab inputs and a height, using the stochastic sample
+      custom node (C5);
+    - `land`: `fold(terrain.layers, LandLayer, Mix(Parameter), 8)`, after a first fold for the height blend (C4), with
+      `argmax` for the dominant glint (C7) and parallax as a custom node over the blended height with handle arguments
+      (C6);
+    - `terrain.layers`: a record list of the region's layer references, with handles from the layer table;
+    - the weights: first a Function provider that reads the region blocks per sample (the cooperative load is lost,
+      LS5's tracked cost). A `terrain.weights` resource view, whose producer pass loads cooperatively, is built only if the
+      3% rule needs it.
+  - *The terrain graph as a document the module ships (W90).* BasicRenderer registers it (OD29); the C++ graph goes.
+  - *The RVT bake.* It runs the kept form: the program's surface slice in a `Field` context if the graph is kept (W29's
+    exit), the provider otherwise.
+  - *LS6.* Both forms are built and selectable for the measurement. Then Q4 decides what stays.
+  - *Kept behaviour, either way:*
+    - the overlay source's surface (`terrain-blend*`);
+    - Reyes displacement through `terrain.height`;
+    - ray hits;
+    - the terrain and RVT debug views through the host's debug hook (W31 stays open);
+    - identity (family Terrain).
+- **Exit gate.**
+  - T1 and T2: `land` against its unrolled reference with fixture layer tables. `LandLayer`'s stochastic node has no twin,
+    so it is checked by path tracer agreement, and the report says so.
+  - Demo `terrain`, `terrain-pt`, `terrain-rays`, `terrain-displacement`, `terrain-blend` and `terrain-blend-cs`: images
+    within the RULES against the custom node's references, with differences attributed against the reference.
+  - SaveLab terrain, terrain-pt, terrain-rays and terrain-grass:
+    - 0 compiles, counts and picks equal;
+    - RVT page counts and telemetry equal;
+    - captures within the RULES against the reference.
+  - LS6: `EvaluateMaterialGroupsPass` and the RVT bake passes at the terrain pose, the graph against the custom node,
+    interleaved pre,post,pre,post. The graph is kept if it is within 3%. The result is recorded in §13 under LS6.
+  - W90 closed. W29 closed if the graph is kept.
+- **Gate scope.**
+  - Touches: the terrain module, its library and BasicRenderer's terrain registration.
+  - Runs: build, ctest, the terrain demo scenarios, and the SaveLab poses above, pre,post,pre,post.
+  - The census pose once (8.6% of its pixels are terrain).
+  - Cost: the demo `terrain` case.
+  - hdr-noise: skipped.
+  - D63 (terrain read wrong over the whole frame in some post launches) is reported as in OP8.5. LS6's timing pairs leave
+    out launches that show its signature.
+  - If the GPU layer table's layout changes and SARP's terrain material cache layout with it, `kTerrainMaterialCacheVersion`
+    is bumped (SARP's `AGENTS.md`).
+
+#### OP9.5 glTF through the library
+
+- **Scope.**
+  - *MaterialX's surface shaders as library functions*, replacing the loader's stand-ins: `gltf_pbr` and
+    `open_pbr_surface`, then `standard_surface`. They are written in MaterialX where they can be, and reach the run time as
+    `brlib`'s functions do.
+  - *The glTF importer builds graphs.* It calls a base library function and one function per extension, so
+    `MaterialDescription` leaves the glTF path (OD10). The extensions are:
+    - today's eight and `KHR_texture_transform`;
+    - `KHR_materials_iridescence`, a thin film through a Fresnel extension;
+    - `KHR_materials_anisotropy`, through a Frame extension and a tangent in the basis table.
+  - Extensions refused with a diagnostic (their base is kept) are set by Q3.
+  - *W77.* A dispatch per interface in the generated kinds file, and the lighting that applies it (Fresnel in the specular
+    term, the frame before the closure's local frame) in deferred, stochastic, forward/AVBOIT and the path tracer. Each
+    gets a CPU twin and a drop-or-bake fit move.
+  - *`KHR_texture_procedurals`.* MaterialX graphs in glTF's JSON are walked into a `MaterialGraph` through the node table
+    (nodes are named by their `nodedef`). This needs no MaterialX at run time.
+  - The glTF scene cache stores what Q2 decides, with its version bumped.
+  - *Fixtures.* Generated glTF files (`make_fixtures.py`), one per extension with a parameter sweep, and the scene
+    `gltf-extensions`.
+- **Exit gate.**
+  - T1: each library function against the reference at fixture values; the Fresnel and Frame extensions in `SlabRecordTests`
+    and the generic tests (encoding, CPU against WARP).
+  - Scenarios `gltf-extensions` and `gltf-extensions-pt`:
+    - raster against path traced within the blend tolerance per row;
+    - an extension at weight 0 equals the base material.
+  - The existing glTF content in the demo set: images within the RULES against the reference.
+  - A `KHR_texture_procedurals` material equals the same graph loaded from `.mtlx` (identity equal, surface planes
+    identical).
+- **Gate scope.**
+  - Touches: the importer, the library and the kinds dispatch. Every slab-lighting shader gains the per-interface
+    dispatch.
+  - Runs: build, ctest, the whole demo set, and the SaveLab census pose, one pre,post pair (SaveLab registers no Fresnel or
+    Frame extension, so: unchanged, 0 compiles).
+  - Cost: the coverage and AVBOIT cases (the lighting dispatch changed).
+  - hdr-noise: skipped.
+  - If `MaterialDescription.h` or another fingerprinted converter source changes, the NIF payloads are rewritten, and
+    SaveLab post is judged against the reference.
+
+#### OP9.6 USD through the library
+
+- **Scope.**
+  - USD material conversion builds graphs:
+    - UsdPreviewSurface as a library function (MaterialX's `UsdPreviewSurface` definition);
+    - OpenPBR networks through OP9.5's function;
+    - any UsdShade network of MaterialX nodes (`info:id` `ND_*`, the UsdMtlx form), walked into a `MaterialGraph` through
+      the node table, like `KHR_texture_procedurals`.
+  - `.mtlx` files referenced from USD take Q1's route.
+  - Primvar reads (`geompropvalue`, primvar readers) bind as named geometry streams, CLod attribute sets behind the host's
+    per-mesh table, when a network reads a non-UV primvar. This is W93's USD half.
+  - The USD material manifest (`USDMaterialCache`) stores what Q2 decides, with its version bumped.
+  - *Fixtures.* Small generated USD files: a UsdPreviewSurface, an OpenPBR, and a MaterialX network with a procedural and
+    a primvar read. Scenarios `usd-materials` and `usd-materials-pt`.
+- **Exit gate.**
+  - A USD network's graph equals the equivalent `.mtlx` document's (identity equal, surfaces identical).
+  - Raster against path traced within the blend tolerance.
+  - Existing USD content: images within the RULES.
+  - Stale manifests are rejected and rebuilt, not misread.
+  - `CLodCacheTool` still loads no `d3d12.dll` or `dxgi.dll`.
+- **Gate scope.**
+  - Touches: the USD importer and its cache.
+  - Runs: build, ctest, the USD scenarios, and a smoke of the demo set.
+  - SaveLab census, one post launch against the reference: the USD conversion sources are in the import converter
+    fingerprint, so NIF payloads are rewritten. The check is 0 compiles and exact counts.
+  - Cost and hdr-noise: skipped (no per-pixel change).
+
+#### OP9.7 Offline program sets and cache formats
+
+- **Scope.**
+  - *The program-set archive, a Materials format.* It holds:
+    - per program: its source and identity, and the variants its known usage needs (Reyes, voxel, ray hit, debug views,
+      each registered source's compose pipelines);
+    - the generator version, the kind and extension registry's identity and the provider libraries' identities;
+    - the resource union and the displacement set, today's `resource_set.txt` and `displacement_set.txt`.
+
+    It is versioned: a mismatch is rejected and rebuilt, never misread.
+  - *BasicRenderer's preprocess.* A device-free entry (DXC only) that lowers the content it is given, compiles the set and
+    writes the archive and the shader store. Its inputs:
+    - glTF and USD scenes and `.mtlx` documents;
+    - the demo scenarios' fixture lists;
+    - registered module libraries and overlay sources.
+
+    The demo and `deploy_demo.ps1` run it, so a demo gate launch compiles nothing. W66, D35 and D36 close.
+  - *SARP's `PrecompileContentMaterialPrograms`* moves onto the same API, with the same output for SaveLab. SARP's lowering
+    itself is OP10's.
+  - *Content caches.* glTF scene cache, USD manifest and NIF payload store the form Q2 decides. Versions are bumped and
+    fingerprint lists updated (both `AGENTS.md`s).
+  - *W88.* Q1's route: if any module library needs MaterialX features, the preprocess reads it with MaterialX and archives
+    the registrations.
+- **Exit gate.**
+  - Cache trees verified as SARP's `docs/preprocessing.md` "Verifying a change" describes, a cold tree against a warm one,
+    for BasicRenderer's caches and SARP's.
+  - The demo set and SaveLab: 0 compiles after their preprocess, counts and program counts equal.
+  - A stale archive or cache is rejected and rebuilt.
+  - Under Q2 (b): a generator bump recompiles programs and leaves content caches warm. Load-time lowering at SaveLab scale
+    (about 1,044 materials in a frame) is measured and reported.
+- **Gate scope.**
+  - Touches: caches, the preprocess and program loading.
+  - Runs: deploy, preprocess cold then warm, full-build, ctest, the whole demo set, and the SaveLab census and terrain
+    poses, one pre,post pair, judged against the reference (converter fingerprints move).
+  - Cost and hdr-noise: skipped (no per-pixel change).
+
+#### OP9.8 Close-out
+
+- **Docs:**
+  - the language reference (handles, record lists, `fold`), and the layered study's §7 limitations;
+  - the Terrain, Materials and example-module READMEs, and `docs/scripting.md` for new commands;
+  - SARP's `docs/preprocessing.md` (the program-set archive, the cache formats);
+  - Materials_Storage_Layout.md if a layout changed, and §8's table as built;
+  - the handoff, with OP10's planning as its next step.
+- **The full gate:** `pre-snapshot --git-head` first, then deploy, preprocess, full-build, ctest, the demo set, SaveLab
+  `--sides pre,post,pre,post` on every pose (`terrain-grass` included), cost and hdr-noise, with `--keep-runs 20` or more.
+- **The OP9 close-out row** in §17, against §11's OP9 row and this section.
+
+#### Open rows folded in, and those left out
+
+**In OP9:**
+- OP9.1: D58, W86, M1, W67 (D46's follow-up), the per-kind checks of §8, W78, W82, W85.
+- OP9.2: W91.
+- OP9.4: W90, W29.
+- OP9.5: W77.
+- OP9.6: W93's USD half.
+- OP9.7: W66, D35, D36, and W88 by Q1's route.
+
+**Left out, and why:**
+
+| Rows | Why not in OP9 |
+|---|---|
+| W80, W84 | Registered kinds with their own cover role: no content or kind needs them. W84's exit changes every program's text, and W80 changes `SurfaceClosure`. Revisit when a kind needs them. |
+| W89 | Needs ORG to rebind a pass's optional resources without a graph rebuild (ORG core work). OP9.7's archive seeds the union, so a warm run does not grow it. |
+| W92 | The rename waits for the next CLod cache layout bump. OP9 plans none. |
+| W93 (glTF half) | Needs CLod's set list to stop treating set 0 as the texture set (a CLod change). The USD half is in OP9.6. |
+| W94 | No provider needs screen or instance addressing. Its exit is the first user; OP10's per-object values (§16 item 5) are the likely one. |
+| W95 | Needs an ORG extension option, and only if a second module needs it. |
+| W97 | The hair session's (handoff §7). |
+| W98, W31 | Debug program variants (taps, §16 item 14) have no OP9 user. Terrain debug views keep their host hook. |
+| W99 | A hit-side contributor write has no user until a contributor is traced (hair). |
+| W28 | Custom surface nodes of several closures have no user: `land` is a fold, and its custom nodes are value nodes. |
+| W59-W65, W68-W76, W44, W46 | Composition and its cost. Raster only by the owner's answer; W72 and W74 are answered; SARP opts nothing in (OD31). The continuation ray is later. |
+| W30, W34, W40, W42, W47, W87 | Gate harness rules. They change when a check needs them. |
+| D33, D38, D42, D43, D48-D51, D53, D54, D60, D62, D63, D65 | Launch state and flakes, fixed when they block a gate. D63 is handled in OP9.4's gate scope. |
+| D49 | The stochastic denoiser's restart (StochasticLighting), not materials. |
+| Decals as geometry | Deferred by the owner (2026-12-14). |
+
+**Owner questions for OP9** (asked 2026-12-15; recommendations in the last column). Each one changes what gets built.
+
+| ID | Question | Recommendation |
+|---|---|---|
+| Q1 | How MaterialX documents reach a renderer that does not link MaterialX (OD14): module libraries with node graphs (the `land` function), and `.mtlx` content files. (a) Graph tables: the node tables the build-time tool already writes for `brlib` (`MaterialLibraryFunctions.inc`), made a versioned file format. MaterialX-linked tools write them (the host's build for module libraries, the preprocess for content), and Materials reads them at run time. (b) Grow the module's XML subset reader (W88) into a MaterialX graph reader at run time. (c) Link MaterialXCore and MaterialXFormat into the renderer's import side, amending OD14. | (a). It keeps OD14 and gives one reader, a table loader rather than a reimplementation of MaterialX. A document's programs must compile up front anyway (no on-demand compiles), so the offline step adds no new constraint. UsdShade networks and `KHR_texture_procedurals` are walked through the node table and need none of this. The cost: a `.mtlx` file dropped into a run that was not preprocessed renders its proxy, with a diagnostic. |
+| Q2 | What content caches hold (OD9). (a) As OD9 reads: the compiled side, the program hash and the instance block. (b) The material's source: a library call with its argument block (what `MaterialDescription` is today, made generic), or a graph table for document materials. Programs and identities are derived at load, and the program set is its own archive keyed by program identity and generator version (OP9.7). | (b), amending OD9. Under (a), every generator bump (three in OP8, each a 669-939 s cold preprocess) would also rewrite every content cache. Under (b), it recompiles programs only, and caches stay readable and testable as importer output. The cost is lowering at load: OP9.7 measures it at SaveLab scale, and if it is visible in load time, the program identity is cached beside the source as a hint, still validated. |
+| Q3 | glTF extensions in OP9.5. (a) Today's eight, plus iridescence and anisotropy through W77's Fresnel and Frame extensions. Refused with a diagnostic (base kept): `dispersion` and `diffuse_transmission`. Out of scope: `KHR_materials_variants`, which switches materials and is not a material feature. (b) As (a), plus `diffuse_transmission` as a new built-in closure kind (thin translucency), the first of §11's optical extensions. (c) Today's eight through the library only, with W77 waiting. | (a). The extension slot was designed for exactly these (OP8 Q3's note), and W77 is otherwise open with no user. Diffuse transmission is an optical-extension kind with its own template (§11); it is better built when OP10 knows what Skyrim's foliage needs, since masked foliage is 18% of SaveLab's pixels. |
+| Q4 | After LS6's measurement, the terrain form that loses. (a) Delete it: one terrain path, with the measurement recorded in §13 (LS5's comparison point kept as a number). (b) Keep both, selectable by a terrain module option. (c) Keep the loser as a test fixture only. | (a). Two terrain paths double the work for every later terrain change and gate. If the custom node wins, `fold` stays proven by OP9.3's fixtures. |
+
 ## 12. Substrate as a reference
 
 | Substrate (public documentation, SIGGRAPH 2023) | Here |
@@ -1133,6 +1522,7 @@ behaviour, compose and refit, lighting cost and code complexity.
 | OP8 Q2 | Named geometry streams (§11.4 design note) | Decided by the owner 2026-12-15: (c), CLod attribute sets: named, indexed, quantised streams of 1-4 components in CLod (no material concept), the host's per-mesh table from stream name to set, presence per mesh at the fetch, the CPU report per (material, mesh) pair; the instance-row presence bits go. Built in OP8.3. |
 | OP8 Q2, Q3 | Named geometry streams; storing cover and variant kinds | Sent back 2026-12-14 for design notes (§11.4). Q2's note recommends CLod attribute sets behind a host name table (owner to decide); Q3's recommends covers as each closure kind's role plus typed per-closure extensions and declared kind record sizes (orchestrator to decide). |
 | Decals as geometry (2026-12-14) | The decal stage planned after OP7.6b (§11.2, [Materials_Decal_Review.md](Materials_Decal_Review.md) S2) | Deferred by the owner 2026-12-14: the approach to decals will be revisited later. OP8 follows OP7 directly. |
+| OP9 scope (2026-12-15) | OP9 as written was mostly SARP content, which the owner's 2026-12-14 rule puts behind library capability | Decided 2026-12-15 by the orchestrator under the owner's delegation, as the OP8 close-out recommended: OP9 is the library side (the bounded `fold` and the `land` function with LS6's measurement, glTF and USD through the library, offline program sets and cache formats, plus the kind and fit fixes they rest on), staged in §11.5. The Skyrim library and SARP's lowering become OP10, a later phase. Owner questions OP9 Q1-Q4 are in §11.5. |
 
 ## 14. Risks
 
@@ -1274,6 +1664,8 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP8.4 (contributors as a module API; full contributor surfaces; W8) | Done 2026-12-15 | **Module:** `Materials/ContributorProgram.h`: `materials::RegisterContributorProgram(graph, providers, options)` compiles any surface graph against the host's providers and writes it through the host's `ProgramSourceStore` (`ContributorOptions`: compile options, store, host defines, `records`); it returns the pipeline's defines (the module's program defines, then the host's), the constant block, roles, instance slots, `recordWords` and `closures`. With `records`, a program that is not one simple slab defines `MATERIALS_CONTRIBUTOR_RECORD_WORDS`, and the pass writes its full surface with `MaterialsWriteSurfaceForm` (`materialSurfaceWriteForm.hlsli`, interface `materials.surface.write.records`, `SurfaceContract::kContributorRecordWrite` on the record offset, pool and cursor): the kernel's form encoded, the record taken from the pool's tail (cursor word 0, as the compose does). It is a file beside `materialSurfaceWrite.hlsli` rather than a path inside it, so one-slab contributors (grass, hair) declare no record resources. **BasicRenderer:** `GetContributorProgramHost()` (its providers, compile options, store and host defines); the OpenPBR-arguments entry stays as a compatibility path for hair (W97). **SARP:** grass calls the module API, one slab. **Example contributor (Q1):** `Plugins/ExampleContributor` (target `ORGExampleContributor`, boundary audit `ExampleContributorModuleBoundaryAudit`; host side `src/Integrations/ExampleContributor`, `shaders/host/example_contributor`): a compute pass that ray-casts up to four spheres per pixel against the scene depth and writes each hit's surface through the module, after material evaluation; variants plain (one slab) and coat (coat weight 1, roughness 0.1, IOR 1.6 over a 0.6 base: two closures, 10 record words). Deviation from the row: spheres, not a card field drawn by its own raster (the record write is what is proved; the geometry is the contributor's own either way). Raster only (W99): no ray hits. Demo: `BR_DEMO_EXAMPLE_CONTRIBUTOR=1`, command `example.contributor`. Scenario `contributor-coat` (deferred_vsm and stochastic; harness `check_contributor`). **W8 closed:** `materials::InstanceHandle` (row and generation); a stale handle is refused by every call (`ProgramRuntimeTests` `TestStaleHandles`). **D61 fixed:** a row artifact older than the row's applied source revision retires quietly and re-dirties the material (`MaterialManager::ApplyMaterialRowArtifact`); W96 closed (the twin fixture has the same clay again). **OP8.3's open criteria:** the provider defaults debug view (`MATERIALS_DEBUG_VIEW_PROVIDER_DEFAULTS`, output type 80): generator 15 notes each provider read that takes its default and every read of an unbound `marker` declaration (`MATERIALS_PROGRAM_NOTE_DEFAULT`, `GeneratedProgram::notesDefaults`), shown by the program bins' debug variant, which such programs now take (W98). `providers.mtlx`'s ripple is `marker`; `Providers.cs` adds the `outside` step and a defaults view capture per raster step; `check_providers` judges the outside sample (defaults), the view per step and raster against path traced. **Gate:** passed 2026-12-15. Builds clean (all targets, BasicRendererDemo); ctest 258 of 258 (BasicTelemetryTests alone, C6; the build-input audit with the new files intent-added in a temporary index). Demo: `providers`, `providers-pt` and `contributor-coat` pass (outside sample at the default: green/red 1.00x, blue/red 5.21x raster and 4.46x path traced; defaults view as expected per step; raster vs path traced 14 ratios, worst 0.168 against 0.2; coated pixels 2 closures, coat roughness 0.1, plain 1 closure, 520042 px per mode, lit in deferred and stochastic); the whole demo set 61 of 64, the rest passing in a rerun or known: `coverage-program-rays` once (D64), `blend-pt` (D62), `custom-surface` w1 tile_max 0.0596 against 0.0592 once; 98 compiles, none repeated. `ProgramRuntimeTests` refuses a stale handle. Preprocess cold (generator 15): 669 s, 38 programs, 0 gaps. SaveLab: census pass (0 compiled, counts exact, -1.2%); terrain pass in a second pair (+1.4%, capture matches) after one outlier launch (D63); grass (pose `terrain-grass`): 0 compiled, grass pixels 16738 against 16737, base colour, normal-roughness, slab headers and identity equal on all common grass pixels, lit HDR mean 0.08%, one slab per grass pixel. Next: OP8.5. |
 | OP8.5 (close-out) | Done 2026-12-15, gate passed but for two known-defect lines | **D64 fixed:** scripted binds outrank content offers. `BrMaterialProgramTable` records the rows a scripted `Bind` holds (`IsScriptedRow`), cleared only by `UnbindRow`; `MaterialManager::ApplyContentCompileResult` and `OfferRowToContentPrograms` leave such rows alone, so a late content compile no longer drops a pending scripted binding through `DropPendingRow` (Materials_Cutover.md D64). No unit test (the table needs the publication service; the race is timing-dependent); `coverage-program-rays` and the whole demo set are the check. **Docs:** `docs/scripting.md` "The materials scenarios" (the `material.*`, `example.providers`, `example.contributor` and `surface.pick` commands, `BR_DEMO_EXAMPLE_PROVIDERS`/`_CONTRIBUTOR`, output type 80); READMEs for `Plugins/ExampleContributor`, `Plugins/ExampleMaterialProviders`, `Plugins/ExampleMaterialKinds` (none existed); `Plugins/Materials/README.md` (registered kinds, the example modules, the contributor host and W97); `Plugins/Terrain/README.md` checked, current since OP8.2; §8's extension table as built; Materials_Storage_Layout.md §2 (contributor complex pixels), §4.1 (the tail allocation built), §10 (the GPU twin done); the handoff rewritten; W97's exact hair change written down (handoff §7). **Gate** (full, `--keep-runs 25`): `pre-snapshot --git-head` first (OP8.4's exes, 0 shader files taken from HEAD; no converter-fingerprint file changed, so the pre side is valid). Deploy, BasicRendererDemo, preprocess (warm: 38 programs, 0 gaps, 0 failed, 128 s), full-build, ctest 181 of 181 (run 20261215_080700). Demo, all 40 scenarios (run 20261215_081129): 37 pass, 0 compiled; `dynamic` (HDR mean_rel 1.009% against 1%, surfaces identical) and `terrain-blend` (9612 C1 "stale timeline handle" errors) passed on rerun (run 20261215_082550); `program-kinds`' A/A steps failed twice (1.12%, 1.46%; surfaces identical) and passed in a clean launch of the same exe outside the harness (0.53%; pre exe 0.56%): D65, not reachable by OP8.5's change (no scripted bind before its step 2). `coverage-program-rays` passed; `custom-surface` w1 tile_max 0.0255 (allowance about 0.059); providers, providers-pt and contributor-coat pass as in OP8.4. SaveLab pre,post,pre,post on census, terrain, terrain-pt, terrain-rays, terrain-push and terrain-grass (run 20261215_082911): 0 compiled in all 24 launches; objects 16873 everywhere, rows 3813-3816 by load order; picks match; every timed pass within the pre launches' spread (`EvaluateMaterialGroupsPass` census pre 1.040/1.066 post 1.041/1.059; terrain pre 1.235/1.260 post 1.248/1.226; terrain-grass pre 1.233/1.225 post 1.227/1.217; `PathTracePass` pre 11.86/10.66 post 11.90/10.63; terrain-rays reflections sum pre 4.86/3.46 post 4.84/4.87, D50's bimodality; terrain-push CLod passes within spread). Captures: `terrain-post1` failed (lit HDR mean_rel 18.6% against noise 1.8%) and `terrain-grass-post2` was as wrong against `reference/op84_grass` (the harness has no grass reference set; judged by hand, lit 23.3%, base colour 0 on 54% of pixels): D63 recurred, two of four post launches of those poses, none of the four pre; OP8.5's code is inert in SaveLab (no scripted bind logged), see D63. `terrain-post2`, `terrain-grass-post1` and every terrain-pt and terrain-rays capture match. D60/W87: the static-streaming message in 1 of 12 pre launches (terrain-push-pre2) and 0 of 12 post; the publication message in 11 of 12 pre and 12 of 12 post, reported only. Cost (coverage, avboit; pre,post,pre,post, run 20261215_084423): every pass within spread; hdr-noise post-pre 0.23% and 0.47%, against pre-pre 0.46% and post-post 0.42%. **Found:** D65. **Open:** D63 (now evidenced as a terrain surface read wrong over the whole frame at the capture), W97 (hair's move, for the hair session). |
 | OP8 close-out | Done 2026-12-15 | **Work (§11's OP8 row, with §11.1's "OP8 additions"), delivered:** kind registration with schemas and storage from outside the module (`materials::RegisterClosureKind`, `RegisterExtensionKind`, `RegisteredKindSchema`; registered closure records of 16 or 32 B, layout 8; OP8.1); "cover and variant kinds stored" as decided in Q3 (c): a cover is its closure kind's role and stores nothing of its own (by design: the normal form gives covers no payload), and the glint-only variant bit became typed closure extensions stored in the record's extension table, up to two per closure, with drop-or-bake fit moves (OP8.1); providers of all three shapes from another module, the resource view through OP6b.1's exports (OP8.2's provider libraries, OP8.3's example module); contributor registration as a module API with host-injected providers (`materials::RegisterContributorProgram`, OP8.4). **Gate criteria:** (1) *The external example kind used per pixel in a `Mix`*: met. `kind-mix`, `kind-mix-stochastic` and `kind-mix-pt` (`Mix(EXTERNAL_DIFFUSE, Slab, w)` with w per pixel from a texture channel and a ramp, and `Layer(coat, Mix)`): endpoints equal the single-kind programs, raster against path traced within the blend tolerance (OP8.1, and every later gate). (2) *An example module that supplies one value as a function, one as a resource view written by its own compute pass, and one as a mesh stream, each with its four missing cases exercised*: met where a case applies to the shape, not literally "each with four". The compile case (the library unregistered: defaults, then a mid-run registration recompiling exactly the dependents) is exercised for all three; the instance-registration case (a mesh without the stream: the default on that mesh only, one reported pair) applies to the stream only; the frame case (the producer pass off: the fallback, availability counted) to the view only; the sample case (outside the view's region, and the ripple returning false past its radius: defaults per sample, marked by the defaults view) to the function and the view. A function has no per-mesh or per-frame presence and a stream no per-sample one, so those combinations do not exist. Not covered: screen and instance-index view addressing (W94), a coverage program reading a view (W91). (3) *Grass with a coat*: met as the owner reinterpreted it (Q1 (b)): an in-tree example contributor whose coated program stores a full surface (two closures, 10 record words, lit in deferred and stochastic, `contributor-coat`), and SARP's grass moved to the module API and stays one slab (SaveLab `terrain-grass`: grass pixels equal). Deviations: spheres ray cast by a compute pass rather than a card field drawn by its own raster (the record write is what is proved), and raster only (W99). (4) §11.1's DLL criterion does not apply: OD27 (i) kept the example modules in-tree, so the C forms of the services (C shader service, root ABI version, exports as C descriptors, `ORGContributorSample`) were not built and wait for the first out-of-tree module. **Also closed in OP8:** W8 (opaque instance handles), W26 (terrain providers as a library), W38 (per-program resource declarations), D61, D64. **Not met or open:** hair still registers through BasicRenderer's OpenPBR overload (W97; the exact change is in the handoff §7, for the hair session); Fresnel and Frame extensions are refused (W77: lighting dispatches only Distribution); the planned per-kind `Merge` and `ToSlab` checks of §8 were not added (the fit's `ToSlab` is generic and covered by `SlabFitTests`); the provider library is read by a subset reader, not MaterialX (W88), and provider resources are the union over the run's programs (W89); the terrain graph is still C++ (W90); CLod's attribute sets keep UV-set names (W92); only the demo registers the example modules (W95); the defaults view only in program bins (W98); D58 (the Fuzz cover over a white Lambertian at 1.017 of the furnace) and the gate's flakes and launch-state defects D60, D62, D63 (recurred in OP8.5's gate) and D65. **Next:** OP9 (content), which needs its stage plan (a §11.5) and the owner's scope call first (handoff §8). Decals as geometry stay deferred by the owner. |
+| OP9 staging | Planned 2026-12-15; owner questions OP9 Q1-Q4 open | Re-scoped to the library side (§13 "OP9 scope"); the Skyrim library and SARP's lowering are OP10. Eight stages in §11.5: OP9.1 kind and fit correctness (D58, M1, the energy-correct Sink W67, per-kind `Merge`/`ToSlab` checks, W78, W82, W85, W86); OP9.2 texture handles as graph values and record lists (LS3; W91); OP9.3 the bounded `fold` (LS4); OP9.4 the terrain's `land` function over `fold` and LS6's measurement against the custom-node terrain (W90, W29); OP9.5 glTF through library functions, with MaterialX's surface shaders, `KHR_materials_*`, iridescence and anisotropy through Fresnel and Frame extensions (W77), and `KHR_texture_procedurals`; OP9.6 USD through the library (UsdPreviewSurface, OpenPBR and MaterialX networks; primvars as named streams); OP9.7 the program-set archive, BasicRenderer's preprocess and content cache formats (W66, D35, D36; W88 by Q1's route); OP9.8 close-out with the full gate. Open rows left out are listed with reasons in §11.5. Questions: Q1 the run-time form of MaterialX documents (recommended: graph tables written offline); Q2 what content caches hold (recommended: the material's source, amending OD9); Q3 which glTF extensions (recommended: today's eight plus iridescence and anisotropy); Q4 the terrain form that loses LS6 (recommended: deleted). |
+| OP10 (Skyrim content) | Not planned | Follows OP9's close-out, with its own §11.x and owner questions (§11's OP10 row). |
 
 Open issues (not blocking a gate):
 
