@@ -1,7 +1,7 @@
 # Mesh-into-terrain blending: is the current design the right one?
 
 Written 2026-12-14, during OP7.5, as a read-only study: nothing was built or run. The owner answered §8 the same day,
-accepting every recommendation (§9); R0 was built in OP7.5 and R1-R5 are stage OP7.6 (Materials_Overhaul_Plan.md §11.2). It
+accepting every recommendation (§9); R0 was built in OP7.5, R1-R3 in OP7.6a and R4-R5 in OP7.6b (Materials_Overhaul_Plan.md §11.2, §17; the opt-out default of answer 2 is not built, W74). It
 answers the owner's question of 2026-12-14:
 
 > The goal is to be able to run something very similar to CS's terrain blending feature. The current approach requires upfront

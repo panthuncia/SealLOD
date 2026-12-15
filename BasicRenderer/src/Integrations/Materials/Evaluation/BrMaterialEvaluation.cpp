@@ -174,7 +174,11 @@ namespace br::render {
                 spdlog::info("EvaluateMaterialGroups Reyes resolve bindings: diceQueue={} tessTables={} patchIndexBase={} visibleClusterCapacity={}",
                     inputs.reyesDiceQueue != nullptr, tessTables, patchIndexBase, inputs.visibleClusterCapacity);
             }
-            builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::PrimaryCamera::LinearDepthMap);
+            builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture);
+            // Written (OP7.6b, R5's CS-1): a depth-pushed row's pixels get their true depth back (materials_program_pixel.hlsli
+            // BrResolvePushedDepth), after CLod's last depth copy; a composed pixel lit at its source gets the source's depth
+            // (materials_compose.hlsli MaterialsHostComposeLitAt). Nothing here reads it.
+            builder.UnorderedAccess(Builtin::PrimaryCamera::LinearDepthMap);
             DeclareProgramHostReads(builder, inputs.clodSlabResources, terrainRvtEnabled, bindings);
             return bindings;
         }

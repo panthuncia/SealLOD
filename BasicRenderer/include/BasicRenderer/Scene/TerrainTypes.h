@@ -16,6 +16,9 @@ inline constexpr std::uint32_t TERRAIN_LAYER_FLAG_SNOW = 1u << 0;
 inline constexpr std::uint32_t TERRAIN_LAYER_FLAG_HEIGHT_FROM_DIFFUSE_ALPHA = 1u << 1;
 inline constexpr std::uint32_t TERRAIN_LAYER_FLAG_PBR = 1u << 2;
 inline constexpr std::uint32_t TERRAIN_LAYER_FLAG_GLINT = 1u << 3;
+// The base surface lattice's side word (TerrainRegionDesc::surfaceHeightStart; the terrain module's TerrainGpuTypes.h twins).
+inline constexpr std::uint32_t TERRAIN_SURFACE_SIDE_MASK = 0xffffu;
+inline constexpr std::uint32_t TERRAIN_SURFACE_FLAG_COLORS = 1u << 16;
 inline constexpr std::uint32_t TERRAIN_STOCHASTIC_FLAG_DIFFUSE = 1u << 0;
 inline constexpr std::uint32_t TERRAIN_STOCHASTIC_FLAG_NORMAL = 1u << 1;
 inline constexpr std::uint32_t TERRAIN_STOCHASTIC_FLAG_DIFFUSE_COLOR_SPACE = 1u << 2;
@@ -70,9 +73,11 @@ struct TerrainRegionDesc
     std::uint32_t layerRefCount = 0;
     std::uint32_t weightBlockStart = 0;
     std::uint32_t weightSampleSide = 19;
-    // The region's base surface heights (the terrain overlay source's surface, OP7.4), when the host has them: 1 + the word in
-    // weightBlocks where they start (0: none). There, the lattice side N (at least 3), then N * N heights (float bits), rows along
-    // terrain Y, at ((i - 1) / (N - 3)) of the region: a one-sample gutter on each side.
+    // The region's base surface lattice (the terrain overlay source's surface, OP7.4), when the host has one: 1 + the word in
+    // weightBlocks where it starts (0: none). There, the side word: the lattice side N (at least 3) in the low 16 bits, with
+    // TERRAIN_SURFACE_FLAG_COLORS when the surface's vertex colours follow (OP7.6b); then N * N heights (float bits), rows along
+    // terrain Y, at ((i - 1) / (N - 3)) of the region: a one-sample gutter on each side; then, with the flag, N * N colours (RGBA8
+    // unorm, linear, r in the low byte) in the same order.
     std::uint32_t surfaceHeightStart = 0;
 };
 

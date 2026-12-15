@@ -20,4 +20,7 @@ enum MaterialFlags {
     MATERIAL_HEIGHT_FROM_BASE_ALPHA = 1 << 16,
     MATERIAL_OBJECT_SPACE_NORMAL_MAP = 1 << 17,
     MATERIAL_OBJECT_TRIPLANAR_STOCHASTIC = 1 << 18,
+    // The row draws in a depth-offset raster bucket (MaterialRasterFlagsDepthOffset): its visibility depth is pushed back, and the
+    // classification writes the linear depth map's true depth back (materials_classify.hlsli).
+    MATERIAL_DEPTH_OFFSET = 1 << 19,
 };

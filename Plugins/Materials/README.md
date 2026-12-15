@@ -48,11 +48,15 @@ host and no device.
 
 Overlay sources (`include/Materials/OverlaySources.h`; plan §7, OP7.1, OP7.6) are run-time composition's second operand: a
 source has a name, an operator, a static shape, a near limit (the deepest pixel it composes over, default 1024) and two HLSL
-functions: its signed distance at a sample and its surface there. The weight comes first (`surfaceOverlayPolicy.hlsli`:
-`constant`, `height`; CPU twin `OverlayWeight`), so the surface is evaluated only where the weight is above 0 (the blend study's R1).
+functions: its signed distance at a sample with its surface normal there, and its surface there. The weight comes first
+(`surfaceOverlayPolicy.hlsli`: `constant`, `height`, and `view_depth`, the distance along the view ray to the source's surface
+taken locally as the plane of its normal, OP7.6b; CPU twins `OverlayPolicyDistance` and `OverlayWeight`), so the surface is
+evaluated only where the weight is above 0 (the blend study's R1).
 `OverlaySourceSet` generates the dispatch (`ProgramSourceStore::WriteOverlayDispatch`, `MaterialsPrograms/o_<id>.hlsli`).
 An instance's binding (source, weight policy, parameters) is a record in the per-instance table under `kOverlayRecordProgram`
-(`ProgramRuntime::SetObjectOverlay`). `overlayPlane.hlsli` is a ready-made plane source (`PlaneOverlaySource`). Programs compile
+(`ProgramRuntime::SetObjectOverlay`); its flags may ask for a composed pixel to be lit at the source
+(`kOverlayFlagLightAtSource`, the view-depth policy: the host's optional `MaterialsHostComposeLitAt` hook gets the distance to
+the source along the view). `overlayPlane.hlsli` is a ready-made plane source (`PlaneOverlaySource`). Programs compile
 without sources: no program, bin or ray-hit pipeline depends on them.
 
 Composition (plan §7; OP7.6) of `Field` sources runs outside the program kernels, after evaluation, in the `Compose` and

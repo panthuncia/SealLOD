@@ -31,6 +31,9 @@ uint32_t BrCLodRasterBucketTraits(uint32_t hostRasterFlags)
 	if ((hostRasterFlags & MaterialRasterFlagsSkinned) != 0u) {
 		traits |= CLodRasterBucketTraitSkinned;
 	}
+	if ((hostRasterFlags & MaterialRasterFlagsDepthOffset) != 0u) {
+		traits |= CLodRasterBucketTraitDepthOffset;
+	}
 	// A material's own bucket has no surface in AVBOIT and deep visibility, which skip it: a blended row shades in its program's
 	// forward bucket, and draws nothing there until it has one (clodHostMaterial.hlsli; Materials_Cutover.md stage 14f).
 	if (GetForwardProgram(static_cast<MaterialRasterFlags>(hostRasterFlags)) != 0u && (hostRasterFlags & MaterialRasterFlagsCoverageProgram) == 0u) {

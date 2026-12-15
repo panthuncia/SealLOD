@@ -175,8 +175,31 @@ bool MaterialsHostResolveProgramPixel(uint2 pixel, uint64_t visibility, out Mate
     return true;
 }
 
+#if !defined(PSO_CLOD_RAY_HIT) && !defined(PSO_CLOD_REYES_PATCH) && !defined(PSO_CLOD_VOXEL)
+// The terrain's depth push (Materials_Overhaul_Plan.md OP7.6b, R5's CS-1; MaterialRasterFlagsDepthOffset): a depth-pushed row's
+// triangle pixel has its visibility depth pushed back (CLod's ClodRasterDepthOffset), which CLod's depth copies and culling's
+// depth pyramid keep; the evaluation, after the last copy, writes its true depth into the linear depth map lighting reads.
+void BrResolvePushedDepth(uint2 pixel, uint materialTableIndex)
+{
+    ConstantBuffer<ClodFrameConstants> clodFrame = ClodFrame();
+    [branch] if (!(clodFrame.depthOffset > 0.0f))
+    {
+        return;
+    }
+    StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
+    [branch] if ((materials[materialTableIndex].materialFlags & MATERIAL_DEPTH_OFFSET) == 0u)
+    {
+        return;
+    }
+    Texture2D<uint64_t> visibility = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PrimaryCamera::VisibilityTexture)];
+    RWTexture2D<float> linearDepth = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PrimaryCamera::LinearDepthMap)];
+    linearDepth[pixel] = ClodRasterDepthOffsetInverse(UnpackVisKeyDepth(visibility[pixel]));
+}
+#endif
+
 // The identity hook (MATERIALS_HOST_SURFACE_IDENTITY; called after the program's surface write): the pixel's record, read now
-// from the indices the resolve kept, then written (materials_surface.hlsli BrWriteSurfaceIdentityRecord).
+// from the indices the resolve kept, then written (materials_surface.hlsli BrWriteSurfaceIdentityRecord); and a depth-pushed
+// row's true depth (BrResolvePushedDepth).
 void MaterialsHostWriteSurfaceIdentity(uint2 pixel, MaterialsHostSurfaceIdentity identity)
 {
     StructuredBuffer<MaterialInfo> materials = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerMaterialDataBuffer)];
@@ -192,6 +215,12 @@ void MaterialsHostWriteSurfaceIdentity(uint2 pixel, MaterialsHostSurfaceIdentity
     record.flags = material.recordFlags | SURFACE_FLAG_SLAB;
     record.diagnosticReason = material.diagnosticReason;
     BrWriteSurfaceIdentityRecord(pixel, record);
+#if !defined(PSO_CLOD_RAY_HIT) && !defined(PSO_CLOD_REYES_PATCH) && !defined(PSO_CLOD_VOXEL)
+    // Last, behind a uniform test, with the row's flags read here. A test on the record's `material.materialFlags` before the
+    // record's loads cost +20% EvaluateMaterialGroupsPass at SaveLab's terrain pose with the push off (OP7.6b; not inspected,
+    // likely the record's loads hoisted across the program's evaluation); this form measures as without the hook.
+    BrResolvePushedDepth(pixel, identity.materialTableIndex);
+#endif
 }
 
 #endif // HOST_MATERIALS_PROGRAM_PIXEL_HLSLI

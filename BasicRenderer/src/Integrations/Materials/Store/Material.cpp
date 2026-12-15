@@ -2,6 +2,8 @@
 #include "BasicRenderer/Assets/Material.h"
 #include "Assets/Textures/TextureFactory.h"
 #include "Runtime/Resources/ResourceManager.h"
+#include "Runtime/Settings/SettingsManager.h"
+#include <CLod/Runtime/CLodCommon.h>
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -460,6 +462,17 @@ void Material::MergeReyesUvDensity(DirectX::XMFLOAT2 density) {
 
 void Material::SetTerrainSetIndex(uint32_t index, bool terrainParallaxCapable) {
     m_materialData.materialFlags |= MaterialFlags::MATERIAL_TERRAIN;
+    // The terrain's depth push (MaterialRasterFlagsDepthOffset; OP7.6b, R5's CS-1), while CLod's depth offset is set.
+    float depthOffset = 0.0f;
+    try {
+        depthOffset = SettingsManager::GetInstance().getSettingGetter<float>(CLodRasterDepthOffsetSettingName)();
+    } catch (const std::exception&) {
+        depthOffset = 0.0f;
+    }
+    if (std::isfinite(depthOffset) && depthOffset > 0.0f) {
+        m_materialData.materialFlags |= MaterialFlags::MATERIAL_DEPTH_OFFSET;
+        m_technique.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsDepthOffset;
+    }
     m_materialData.terrainSetIndex = index;
     m_materialData.reyesUvDensity.x = std::max(m_materialData.reyesUvDensity.x, 1.0f);
     m_materialData.reyesUvDensity.y = std::max(m_materialData.reyesUvDensity.y, 1.0f);

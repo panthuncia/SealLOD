@@ -74,9 +74,30 @@ bool MaterialsHostComposeQuery(uint2 pixel, out MaterialsOverlayQuery q)
     q.dpdxWS = geo.dpdxWS;
     q.dpdyWS = geo.dpdyWS;
     q.normalWS = geo.normalWS;
+    const float3 toViewer = cam.positionWorldSpace.xyz - geo.positionWS;
+    const float toViewerLengthSq = dot(toViewer, toViewer);
+    q.viewWS = toViewerLengthSq > 1.0e-12f ? toViewer * rsqrt(toViewerLengthSq) : geo.normalWS;
     q.pixel = pixel;
     q.linearDepth = geo.linearDepth;
     return true;
+}
+
+// A composed pixel lit at its source (OP7.6b, R5's CS-1: the terrain's surface where the view ray meets it): the linear depth map,
+// which lighting reconstructs the position from, takes that point's view depth. Along one view ray the linear depth is
+// proportional to the distance from the eye, so the point viewDistance nearer the eye has the sample's depth scaled by what is
+// left of the distance.
+#define MATERIALS_HOST_COMPOSE_LIT_AT 1
+void MaterialsHostComposeLitAt(uint2 pixel, MaterialsOverlayQuery q, float viewDistance)
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
+    const float eyeDistance = length(cameras[perFrame.mainCameraIndex].positionWorldSpace.xyz - q.positionWS);
+    if (!(eyeDistance > 0.0f))
+    {
+        return;
+    }
+    RWTexture2D<float> linearDepth = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PrimaryCamera::LinearDepthMap)];
+    linearDepth[pixel] = q.linearDepth * saturate(1.0f - viewDistance / eyeDistance);
 }
 
 #endif // HOST_MATERIALS_COMPOSE_HLSLI

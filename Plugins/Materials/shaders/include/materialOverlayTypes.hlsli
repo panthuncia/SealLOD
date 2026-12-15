@@ -10,9 +10,12 @@ struct MaterialsOverlayQuery
     float3 dpdxWS;     // its screen gradients (a ray's cone footprint; zero where the host has none), for sources that filter
     float3 dpdyWS;
     float3 normalWS;  // the shading normal before the program's (interpolated), unit, toward the viewer
+    float3 viewWS;    // unit, from the sample toward the viewer (the view-depth policy's ray)
     uint2 pixel;       // the sample's pixel
     float linearDepth; // view depth
 };
+
+#define MATERIALS_OVERLAY_FLAG_LIGHT_AT_SOURCE 1u // Materials/OverlaySources.h kOverlayFlagLightAtSource
 
 // An overlay record (PackOverlayRecord): row 0 (source id, policy, flags, thickness), row 1 the policy's (weight, offset, band,
 // 0), rows 2 and 3 the source's parameters.

@@ -4,8 +4,10 @@
 // The terrain overlay source (Materials_Overhaul_Plan.md §7, OP7.4): a Field source BasicRenderer's terrain integration
 // registers as "terrain" (BrTerrain.cpp). Its two functions (Materials/OverlaySources.h; OP7.6's R1: the weight first):
 //   distance  the sample's depth below the terrain: the base surface's height (TerrainSampleSurfaceHeight) plus the terrain's
-//             blend height (its layers' geometric height, TerrainSampleGeometricHeight*, times a.y), minus the sample's height
-//   surface   the terrain's surface at the sample's position projected onto the base surface, one Slab closure (the terrain
+//             blend height (its layers' geometric height, TerrainSampleGeometricHeight*, times a.y), minus the sample's height;
+//             the normal the base surface's (the view-depth policy's local plane)
+//   surface   the terrain's surface at the sample's position projected onto the base surface, under the base surface's vertex
+//             colour (TerrainSampleSurface; OP7.6b, R4: the terrain's tint where the band shows it), one Slab closure (the terrain
 //             module's TerrainEvaluateSurface: the RVT's pages where resident, the direct layer evaluation where not; the dominant
 //             layer's glint is dropped, the source's shape is one slab). The closure's normal is the terrain's (the RVT's normal
 //             over the base surface's), so the composed pixel takes the terrain's normal where the terrain wins.
@@ -17,9 +19,10 @@
 
 #if defined(MATERIALS_HOST_RASTER_SAMPLE) || defined(MATERIALS_HOST_POINT_ONLY)
 
-bool BrTerrainOverlayDistance(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance)
+bool BrTerrainOverlayDistance(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance, out float3 normal)
 {
     distance = 0.0f;
+    normal = float3(0.0f, 1.0f, 0.0f);
     return false;
 }
 
@@ -33,9 +36,10 @@ bool BrTerrainOverlaySurface(MaterialsOverlayQuery q, MaterialsOverlayRecord r, 
 
 #include "include/materials/terrainMaterial.hlsli"
 
-bool BrTerrainOverlayDistance(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance)
+bool BrTerrainOverlayDistance(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance, out float3 normal)
 {
     distance = 0.0f;
+    normal = float3(0.0f, 1.0f, 0.0f);
     const uint terrainSet = uint(max(r.a.x, 0.0f));
     float surfaceHeight;
     float3 surfaceNormal;
@@ -50,6 +54,7 @@ bool BrTerrainOverlayDistance(MaterialsOverlayQuery q, MaterialsOverlayRecord r,
         terrainBlendHeight = r.a.y * TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(terrainSet, position, q.dpdxWS, q.dpdyWS);
     }
     distance = surfaceHeight + terrainBlendHeight - q.positionWS.y;
+    normal = surfaceNormal;
     return true;
 }
 
@@ -59,14 +64,15 @@ bool BrTerrainOverlaySurface(MaterialsOverlayQuery q, MaterialsOverlayRecord r, 
     const uint terrainSet = uint(max(r.a.x, 0.0f));
     float surfaceHeight;
     float3 surfaceNormal;
-    if (!TerrainSampleSurfaceHeight(terrainSet, q.positionWS, surfaceHeight, surfaceNormal))
+    float3 vertexColor;
+    if (!TerrainSampleSurface(terrainSet, q.positionWS, surfaceHeight, surfaceNormal, vertexColor))
     {
         return false;
     }
     // The terrain at the sample's position projected onto it (world +Y), its gradients the sample's.
     const float3 position = float3(q.positionWS.x, surfaceHeight, q.positionWS.z);
     TerrainSurface surface = BrTerrainSurfaceEmpty();
-    TerrainEvaluateSurface(0u, terrainSet, position, q.dpdxWS, q.dpdyWS, surfaceNormal, 1.0f.xxx, surface);
+    TerrainEvaluateSurface(0u, terrainSet, position, q.dpdxWS, q.dpdyWS, surfaceNormal, vertexColor, surface);
     const SlabMaterialBase base = BrTerrainSlabBase(surface);
     MaterialsClosure c = MaterialsDefaultClosure();
     c.kind = 0u;

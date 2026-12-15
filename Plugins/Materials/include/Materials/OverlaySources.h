@@ -8,8 +8,9 @@
 //     near limit: pixels deeper than it (linear view depth, world units; Community Shaders' 1024) do not compose.
 //   - Its HLSL is two functions in an include file (OP7.6, the blend study's R1: the weight first, the surface only where the
 //     weight is above 0):
-//         bool <distanceFunction>(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance)
-//     the sample's signed distance below the source's surface (what the height policy reads); false: no source here;
+//         bool <distanceFunction>(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance, out float3 normal)
+//     the sample's signed vertical distance below the source's surface (world +Y; what the policies read) and the source's
+//     surface normal there (world, unit; the view-depth policy's local plane); false: no source here;
 //         bool <surfaceFunction>(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out MaterialsTree t)
 //     the source's surface at the sample (a canonical tree; MaterialsTreeFromClosure for one closure).
 //     materialOverlayTypes.hlsli declares the types; the set writes the dispatch over its sources (DispatchText), which a host
@@ -22,10 +23,20 @@
 //
 // Weight policies (OverlayWeight is the CPU twin of surfaceOverlayPolicy.hlsli):
 //   Constant  w = weight
-//   Height    w = weight * saturate((d - offset) / band), a step at 0 when band <= 0; d the sample's distance below the
-//             source's surface. offset 0 fades a mesh in over `band` below the source's surface (Community Shaders' terrain
-//             blend); offset -band over `band` above it (a deposit). (The program's blend.height export is not read: owner
-//             answer 4, until a material needs it.)
+//   Height    w = weight * saturate((d - offset) / band), a step at 0 when band <= 0; d the sample's vertical distance below
+//             the source's surface. offset -band fades the source in over `band` above its surface (the band-above look, a
+//             deposit). (The program's blend.height export is not read: owner answer 4, until a material needs it.)
+//   ViewDepth the same ramp of d_v, the distance from the sample to the source's surface along the view ray (OP7.6b, R4; the
+//             blend study §5.2): d_v = d n.y / (n . v), the source locally the plane of its normal n at the sample, v toward the
+//             viewer (OverlayViewDistance). Exact on a flat source, approximate on a curved one within a band. offset 0 and a
+//             band b give Community Shaders' terrain blend: the source over the part of an object that lies up to b behind its
+//             surface along the view, the object above it untouched (the CS look; it needs that buried part visible: the host's
+//             depth push, BasicRenderer's terrain near the camera).
+//
+// Record flags (row 0's flags word, OverlayBinding::flags):
+//   kOverlayFlagLightAtSource  the composed pixel is lit where the view ray meets the source's surface (ViewDepth only): the
+//                              compose pass gives the host that position (MaterialsHostComposeResolve), which a host with a
+//                              resolved scene depth writes there (the CS look's buried part lit as the terrain in front of it).
 //
 // CPU-only; depends on SlabCore alone.
 
@@ -39,7 +50,12 @@
 
 namespace materials {
 
-	enum class OverlayPolicy : uint32_t { Constant = 0, Height = 1 };
+	enum class OverlayPolicy : uint32_t { Constant = 0, Height = 1, ViewDepth = 2 };
+
+	// Overlay record flags (row 0's third word).
+	inline constexpr uint32_t kOverlayFlagLightAtSource = 1u;
+	// The view-depth policy's floor on n . v (surfaceOverlayPolicy.hlsli MATERIALS_OVERLAY_VIEW_COSINE_FLOOR).
+	inline constexpr float kOverlayViewCosineFloor = 1.0e-3f;
 
 	// The program key of overlay records in the per-instance record table (no program slot reaches it).
 	inline constexpr uint32_t kOverlayRecordProgram = 0xFFFFFFFEu;
@@ -65,6 +81,7 @@ namespace materials {
 		float offset = 0.0f;      // Height
 		float band = 0.0f;        // Height
 		float thickness = 0.0f;   // LayerOver: the top's thickness (meters)
+		uint32_t flags = 0u;      // kOverlayFlag*
 		std::array<float, 4> sourceA{};
 		std::array<float, 4> sourceB{};
 	};
@@ -72,7 +89,11 @@ namespace materials {
 	uint32_t OverlaySourceId(std::string_view name);
 	// The binding's record (kOverlayRecordRows rows).
 	std::vector<std::array<uint32_t, 4>> PackOverlayRecord(const OverlayBinding &binding);
-	// The policy's weight (see the top of this file), float arithmetic as the GPU's.
+	// The distance a policy ramps over (see the top of this file), float arithmetic as the GPU's
+	// (surfaceOverlayPolicy.hlsli MaterialsOverlayPolicyDistance): the vertical distance d for Constant and Height, d_v along the
+	// view for ViewDepth. normal is the source's (unit), view the unit vector from the sample toward the viewer.
+	float OverlayPolicyDistance(OverlayPolicy policy, float distance, std::array<float, 3> normal, std::array<float, 3> view);
+	// The policy's weight at a policy distance (OverlayPolicyDistance), float arithmetic as the GPU's.
 	float OverlayWeight(OverlayPolicy policy, float weight, float offset, float band, float distance);
 
 	// One opaque dielectric slab: the shape of a source that is one slab (overlayPlane.hlsli's).
@@ -91,7 +112,7 @@ namespace materials {
 		// The dispatch's text: the sources' includes and
 		//     float MaterialsOverlayNearLimit(uint sourceId)      the source's near limit; 0: no such source
 		//     bool MaterialsOverlayDistance(uint sourceId, MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance,
-		//         out uint op)
+		//         out float3 normal, out uint op)
 		//     bool MaterialsOverlaySurface(uint sourceId, MaterialsOverlayQuery q, MaterialsOverlayRecord r, out MaterialsTree t)
 		std::string DispatchText() const;
 

@@ -12,8 +12,16 @@
 //             layers' height, source_a.y 0.1): the spheres take the terrain's surface where they meet it, fading out 0.25
 //             above it, the edge waving with the terrain's height (the programs' blend.height is not read: OP7.6, owner answer 4)
 // TB_STEPS=sweep (terrain-blend-animated): the blend with band 0.05, 0.15, 0.25, 0.35, 0.45 (offset -band; raster).
-// TB_STEPS=cs (terrain-blend-cs): Community Shaders' terrain blend (§11.3): the band above the terrain, no terrain height
-//   (offset -0.25, band 0.25: w = 1 at the terrain's surface, 0 a band above it). Steps none and cs.
+// TB_STEPS=cs (terrain-blend-cs): Community Shaders' terrain blend (OP7.6b, R5) beside the band above, over a tinted terrain
+//   (demo.terrain tint: the base surface carries the heightfield's vertex colours, which the source's surface takes, R4). The
+//   terrain's rows draw with the depth push (clodRasterDepthOffset set as the terrain is made; MaterialRasterFlagsDepthOffset).
+//   Steps:
+//     none    push off (offset 0), no overlay
+//     above   push off: the band above the terrain, no terrain height (offset -0.25, band 0.25: w = 1 at the terrain's surface, 0
+//             a band above it)
+//     cs      Community Shaders' look: push on (CsBand), the view-depth policy (offset 0, band CsBand) lit at the source: the
+//             sphere's surface above the terrain is untouched, the terrain fades in over its buried skirt along the view, and
+//             the composed pixels light at the terrain's surface
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/TerrainBlend.cs --script-exit
@@ -34,6 +42,8 @@ public sealed class TerrainBlend : Scenario
     // The terrain's blend height scale (source_a.y): its layers' geometric height is in [0, 1], so 0.1 keeps it a wave of the
     // band's edge (at 1 the whole sphere sat inside the band).
     const double TerrainHeightScale = 0.1;
+    // The cs step's depth push and view-depth band (world units).
+    const float CsBand = 0.25f;
 
     // demo.terrain's heightfield (BasicRenderer.cpp).
     static double Height(double x, double z) => HeightScale * (Math.Sin(0.9 * x) * Math.Cos(0.7 * z) + 0.4 * Math.Sin(2.3 * x + 1.1 * z));
@@ -59,7 +69,9 @@ public sealed class TerrainBlend : Scenario
             scene.Instantiate(Path.Combine(here, Layered + ".glb"), position: (layeredAt.x, Height(layeredAt.x, layeredAt.z) + 0.2, layeredAt.z), name: "layered"),
         };
         await Task.WhenAll(models.Select(m => m.WhenReady()));
-        ctx.Commands.Invoke("demo.terrain", new { name = "terrain", textures = here, flat = false });
+        // The cs steps: the terrain's rows take the depth push as they are made, which is then off until the cs step.
+        if (steps == "cs") ctx.Settings.Set("clodRasterDepthOffset", CsBand);
+        ctx.Commands.Invoke("demo.terrain", new { name = "terrain", textures = here, flat = false, tint = steps == "cs" });
         ctx.Camera.Fov(45).LookAt(eye: (0, 1.7, 3.4), target: (0, 0.15, 0.2));
 
         // The spheres' content programs and the terrain program: three rows live, none pending; then the scenario's programs.
@@ -72,9 +84,13 @@ public sealed class TerrainBlend : Scenario
         scene.Environment("black");
         await ctx.Frames(30);
 
+        if (steps == "cs") ctx.Settings.Set("clodRasterDepthOffset", 0.0f);
         await CaptureModes(ctx, root, "none", modes, spp);
         if (steps == "cs") {
             Overlay(ctx, Blend(offset: -0.25, band: 0.25, terrainHeight: 0.0));
+            await CaptureModes(ctx, root, "above", modes, spp);
+            ctx.Settings.Set("clodRasterDepthOffset", CsBand);
+            Overlay(ctx, ViewDepth(band: CsBand));
             await CaptureModes(ctx, root, "cs", modes, spp);
         } else if (steps == "sweep") {
             for (int k = 0; k < 5; k++) {
@@ -94,6 +110,14 @@ public sealed class TerrainBlend : Scenario
         {
             @object = name, source = "terrain", policy = "height", offset, band,
             source_a = new[] { 0.0, terrainHeight },
+        });
+
+    // Both spheres: the view-depth policy over the band below the terrain along the view, lit at the terrain's surface.
+    static IEnumerable<object> ViewDepth(double band) =>
+        new[] { "rock", "layered" }.Select(name => (object)new
+        {
+            @object = name, source = "terrain", policy = "view_depth", offset = 0.0, band, light_at_source = true,
+            source_a = new[] { 0.0, 0.0 },
         });
 
     static void Overlay(ScenarioContext ctx, IEnumerable<object> requests)

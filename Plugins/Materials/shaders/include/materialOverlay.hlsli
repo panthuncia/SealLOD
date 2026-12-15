@@ -46,21 +46,31 @@ bool MaterialsOverlayFindRecord(uint2 stableSceneId, out MaterialsOverlayRecord 
 // The record's source's weight at the query (above 0) and its operator; false: not composed here (beyond the near limit, no
 // source, the w = 0 endpoint). The weight comes first: a pixel the policy gives 0 keeps its surface and evaluates no source
 // surface.
-bool MaterialsOverlayWeightAt(MaterialsOverlayRecord r, MaterialsOverlayQuery q, out float weight, out uint op)
+// policyDistance: the distance the policy ramped (MaterialsOverlayPolicyDistance; for ViewDepth, along the view ray to the source).
+bool MaterialsOverlayWeightAt(MaterialsOverlayRecord r, MaterialsOverlayQuery q, out float weight, out uint op, out float policyDistance)
 {
     weight = 0.0f;
     op = 0u;
+    policyDistance = 0.0f;
     if (!(q.linearDepth <= MaterialsOverlayNearLimit(r.sourceId)))
     {
         return false;
     }
     float distance;
-    if (!MaterialsOverlayDistance(r.sourceId, q, r, distance, op))
+    float3 normal;
+    if (!MaterialsOverlayDistance(r.sourceId, q, r, distance, normal, op))
     {
         return false;
     }
-    weight = MaterialsOverlayWeight(r.policy, r.policyParams, distance);
+    policyDistance = MaterialsOverlayPolicyDistance(r.policy, distance, normal, q.viewWS);
+    weight = MaterialsOverlayWeight(r.policy, r.policyParams, policyDistance);
     return weight > 0.0f;
+}
+
+bool MaterialsOverlayWeightAt(MaterialsOverlayRecord r, MaterialsOverlayQuery q, out float weight, out uint op)
+{
+    float policyDistance;
+    return MaterialsOverlayWeightAt(r, q, weight, op, policyDistance);
 }
 
 // The record's source's surface at the query; false: none here.

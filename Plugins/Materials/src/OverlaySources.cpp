@@ -17,7 +17,7 @@ namespace materials {
 	std::vector<std::array<uint32_t, 4>> PackOverlayRecord(const OverlayBinding &binding) {
 		const auto f = [](float v) { return std::bit_cast<uint32_t>(v); };
 		std::vector<std::array<uint32_t, 4>> rows(kOverlayRecordRows);
-		rows[0] = {OverlaySourceId(binding.source), static_cast<uint32_t>(binding.policy), 0u, f(binding.thickness)};
+		rows[0] = {OverlaySourceId(binding.source), static_cast<uint32_t>(binding.policy), binding.flags, f(binding.thickness)};
 		rows[1] = {f(binding.weight), f(binding.offset), f(binding.band), 0u};
 		for (size_t k = 0; k < 4; ++k) {
 			rows[2][k] = f(binding.sourceA[k]);
@@ -26,9 +26,17 @@ namespace materials {
 		return rows;
 	}
 
+	float OverlayPolicyDistance(OverlayPolicy policy, float distance, std::array<float, 3> normal, std::array<float, 3> view) {
+		if (policy != OverlayPolicy::ViewDepth) return distance;
+		// The source locally the plane of its normal: the perpendicular depth d n.y, along the view ray over n . v (a ray that
+		// never meets the plane, n . v <= 0, is as far as kOverlayViewCosineFloor allows: deep behind it).
+		const float cosine = (std::max)(normal[0] * view[0] + normal[1] * view[1] + normal[2] * view[2], kOverlayViewCosineFloor);
+		return distance * normal[1] / cosine;
+	}
+
 	float OverlayWeight(OverlayPolicy policy, float weight, float offset, float band, float distance) {
 		const auto saturate = [](float x) { return std::clamp(x, 0.0f, 1.0f); };
-		if (policy != OverlayPolicy::Height) return saturate(weight);
+		if (policy != OverlayPolicy::Height && policy != OverlayPolicy::ViewDepth) return saturate(weight);
 		const float x = distance - offset;
 		const float ramp = band > 0.0f ? saturate(x / band) : (x >= 0.0f ? 1.0f : 0.0f);
 		return saturate(weight) * ramp;
@@ -93,7 +101,7 @@ namespace materials {
 			}
 			const uint32_t id = OverlaySourceId(s.name);
 			nearLimits += std::format("    case 0x{:08x}u: // {}\n        return asfloat(0x{:08x}u);\n", id, s.name, std::bit_cast<uint32_t>(s.nearLimit));
-			distances += std::format("    case 0x{:08x}u: // {}\n        op = {}u;\n        return {}(q, r, distance);\n", id, s.name, static_cast<uint32_t>(s.op),
+			distances += std::format("    case 0x{:08x}u: // {}\n        op = {}u;\n        return {}(q, r, distance, normal);\n", id, s.name, static_cast<uint32_t>(s.op),
 									 s.distanceFunction);
 			surfaces += std::format("    case 0x{:08x}u: // {}\n        return {}(q, r, t);\n", id, s.name, s.surfaceFunction);
 		}
@@ -102,9 +110,10 @@ namespace materials {
 			   "float MaterialsOverlayNearLimit(uint sourceId)\n"
 			   "{\n    switch (sourceId)\n    {\n" +
 			   nearLimits + "    default:\n        return 0.0f;\n    }\n}\n"
-			   "\n// The source's distance at the query and its operator; false: no such source (or none here).\n"
-			   "bool MaterialsOverlayDistance(uint sourceId, MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance, out uint op)\n"
-			   "{\n    distance = 0.0f;\n    op = 0u;\n    switch (sourceId)\n    {\n" +
+			   "\n// The source's distance at the query, its surface normal there and its operator; false: no such source (or none here).\n"
+			   "bool MaterialsOverlayDistance(uint sourceId, MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance, out float3 normal,\n"
+			   "                              out uint op)\n"
+			   "{\n    distance = 0.0f;\n    normal = float3(0.0f, 1.0f, 0.0f);\n    op = 0u;\n    switch (sourceId)\n    {\n" +
 			   distances + "    default:\n        return false;\n    }\n}\n"
 			   "\n// The source's surface at the query; false: none here.\n"
 			   "bool MaterialsOverlaySurface(uint sourceId, MaterialsOverlayQuery q, MaterialsOverlayRecord r, out MaterialsTree t)\n"

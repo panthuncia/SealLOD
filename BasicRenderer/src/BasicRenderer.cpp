@@ -2826,6 +2826,8 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
         // geometric (Reyes) displacement of that scale. The entity is named `name` (default "terrain"); it is created at the
         // next scene mutation point. `flat`: every layer the same grey, no textures (the scenario's lighting reference: the
         // image the layers divide by). `update`: republishes the terrain rows only (the heightfield and its material stay).
+        // `tint`: the heightfield's vertex colour varies over the field (white otherwise), and the base surface lattice carries
+        // the same colours (OP7.6b, R4: the terrain overlay source's vertex colour), so a composed band takes the terrain's tint.
         m_commands.Register("demo.terrain", [&renderer](const br::diagnostics::ControlRequest& request) {
             const std::string name = request.args.value("name", std::string("terrain"));
             const std::string textures = request.args.value("textures", std::string());
@@ -2834,9 +2836,10 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             const float displacement = request.args.value("displacement", 0.0f);
             const bool flat = request.args.value("flat", false);
             const bool update = request.args.value("update", false);
+            const bool tint = request.args.value("tint", false);
             if (!(size > 0.0f)) throw std::runtime_error("demo.terrain: 'size' must be positive");
             auto* subscription = new br::render::SceneMutationSubscription();
-            *subscription = renderer.AddSceneMutationHook([&renderer, subscription, name, textures, size, heightScale, displacement, flat, update](Scene& scene) {
+            *subscription = renderer.AddSceneMutationHook([&renderer, subscription, name, textures, size, heightScale, displacement, flat, update, tint](Scene& scene) {
                 const auto finish = [subscription]() { subscription->Reset(); delete subscription; };
                 auto* assets = renderer.GetSceneIngestionServices().sceneAssetRequests;
                 if (!assets || !assets->CanPublishTerrain()) {
@@ -2903,6 +2906,11 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                     }
                 }
                 const float half = 0.5f * size;
+                // The vertex colour (linear) at world (x, z): white, or the `tint` pattern.
+                const auto vertexColor = [tint](float x, float z) {
+                    if (!tint) return std::array<float, 3>{ 1.0f, 1.0f, 1.0f };
+                    return std::array<float, 3>{ 0.75f + 0.25f * std::sin(1.3f * x), 0.8f + 0.2f * std::cos(0.9f * z), 0.6f + 0.4f * std::sin(0.7f * (x + z)) };
+                };
                 // Terrain XY is world (x, -z) (terrainCommon.hlsli TerrainXYFromWorldPosition); the field's weights are bilinear
                 // in (u, v) = terrain XY over the field.
                 const auto weights = [half, size](float tx, float ty) {
@@ -2934,19 +2942,35 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                             }
                         }
                         // The region's base surface (OP7.4: the terrain overlay source's height): the heightfield below at the
-                        // mesh's own spacing (64 cells per region at the default size), with a one-sample gutter.
+                        // mesh's own spacing (64 cells per region at the default size), with a one-sample gutter; with `tint`,
+                        // its vertex colours after the heights.
                         {
                             constexpr std::uint32_t kCells = 64u, kHeightSide = kCells + 3u;
                             const auto surface = [heightScale](float x, float z) {
                                 return heightScale * (std::sin(0.9f * x) * std::cos(0.7f * z) + 0.4f * std::sin(2.3f * x + 1.1f * z));
                             };
                             region.surfaceHeightStart = static_cast<std::uint32_t>(terrain.weightBlocks.size()) + 1u;
-                            terrain.weightBlocks.push_back(kHeightSide);
+                            terrain.weightBlocks.push_back(kHeightSide | (tint ? TERRAIN_SURFACE_FLAG_COLORS : 0u));
+                            const auto latticeXZ = [&](std::uint32_t sx, std::uint32_t sy) {
+                                const float tx = (static_cast<float>(rx) + (static_cast<float>(sx) - 1.0f) / kCells) * terrain.regionSizeWorld;
+                                const float ty = (static_cast<float>(ry) + (static_cast<float>(sy) - 1.0f) / kCells) * terrain.regionSizeWorld;
+                                return std::array<float, 2>{ tx, -ty };
+                            };
                             for (std::uint32_t sy = 0; sy < kHeightSide; ++sy) {
                                 for (std::uint32_t sx = 0; sx < kHeightSide; ++sx) {
-                                    const float tx = (static_cast<float>(rx) + (static_cast<float>(sx) - 1.0f) / kCells) * terrain.regionSizeWorld;
-                                    const float ty = (static_cast<float>(ry) + (static_cast<float>(sy) - 1.0f) / kCells) * terrain.regionSizeWorld;
-                                    terrain.weightBlocks.push_back(std::bit_cast<std::uint32_t>(surface(tx, -ty)));
+                                    const auto [x, z] = latticeXZ(sx, sy);
+                                    terrain.weightBlocks.push_back(std::bit_cast<std::uint32_t>(surface(x, z)));
+                                }
+                            }
+                            for (std::uint32_t sy = 0; tint && sy < kHeightSide; ++sy) {
+                                for (std::uint32_t sx = 0; sx < kHeightSide; ++sx) {
+                                    const auto [x, z] = latticeXZ(sx, sy);
+                                    const auto c = vertexColor(x, z);
+                                    std::uint32_t word = 255u << 24u;
+                                    for (std::uint32_t k = 0; k < 3u; ++k) {
+                                        word |= static_cast<std::uint32_t>(std::lround(std::clamp(c[k], 0.0f, 1.0f) * 255.0f)) << (8u * k);
+                                    }
+                                    terrain.weightBlocks.push_back(word);
                                 }
                             }
                         }
@@ -2975,7 +2999,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 auto material = Material::CreateShared(description, MaterialSourceFamily::SarpTerrain);
                 material->SetTerrainSetIndex(terrainSet, false);
 
-                // The heightfield: positions, normals from the height's gradient, a UV over the field, white vertex colour.
+                // The heightfield: positions, normals from the height's gradient, a UV over the field, the vertex colour.
                 constexpr unsigned int vertexFlags = VertexFlags::VERTEX_NORMALS | VertexFlags::VERTEX_TEXCOORDS | VertexFlags::VERTEX_COLORS;
                 constexpr std::uint32_t kQuads = 128u;
                 const auto vertexSize = MeshVertexLayout::VertexSize(vertexFlags);
@@ -2997,7 +3021,8 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                         DirectX::XMFLOAT3 normal{ -(height(x + e, z) - height(x - e, z)) / (2.0f * e), 1.0f, -(height(x, z + e) - height(x, z - e)) / (2.0f * e) };
                         DirectX::XMStoreFloat3(&normal, DirectX::XMVector3Normalize(DirectX::XMLoadFloat3(&normal)));
                         const DirectX::XMFLOAT2 uv{ u, v };
-                        const DirectX::XMFLOAT3 color{ 1.0f, 1.0f, 1.0f };
+                        const auto tinted = vertexColor(x, z);
+                        const DirectX::XMFLOAT3 color{ tinted[0], tinted[1], tinted[2] };
                         std::array<std::byte, MeshVertexLayout::MaxVertexSize> bytes{};
                         std::memcpy(bytes.data() + MeshVertexLayout::PositionOffset, &position, sizeof(position));
                         std::memcpy(bytes.data() + MeshVertexLayout::NormalOffset, &normal, sizeof(normal));
@@ -3021,7 +3046,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 ingest.SetUvSets(std::move(uvSets));
                 // Its cluster hierarchy comes from the CLod cache, as a host's landscape does (a mesh draws from disk-backed pages).
                 CLodCacheLoader::MeshCacheIdentity identity{};
-                identity.sourceIdentifier = std::format("demo-terrain://heightfield/v1/size/{}/height/{}/quads/{}", size, heightScale, kQuads);
+                identity.sourceIdentifier = std::format("demo-terrain://heightfield/v1/size/{}/height/{}/quads/{}{}", size, heightScale, kQuads, tint ? "/tint" : "");
                 identity.primPath = "/Demo/Terrain";
                 identity.subsetName = "heightfield";
                 auto prebuilt = CLodCacheLoader::TryLoadPrebuilt(identity);
@@ -3268,9 +3293,11 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
         });
         // material.overlay {object | id, source, policy, weight, offset, band, thickness, source_a, source_b | clear:true}:
         // opts objects into an overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1; Materials/OverlaySources.h), or
-        // out (clear). `object` and `id` name objects as material.instance's do. policy "constant" (w = weight) or "height"
-        // (w = weight * saturate((d - offset) / band), d the depth below the source's surface). The program's blend.height term
-        // is gone (OP7.6, owner answer 4): height_scale is refused.
+        // out (clear). `object` and `id` name objects as material.instance's do. policy "constant" (w = weight), "height"
+        // (w = weight * saturate((d - offset) / band), d the depth below the source's surface) or "view_depth" (the same ramp of
+        // the depth behind the source's surface along the view: Community Shaders' look, OP7.6b). light_at_source: the composed
+        // pixel lights at the source's surface along the view (view_depth; kOverlayFlagLightAtSource). The program's blend.height
+        // term is gone (OP7.6, owner answer 4): height_scale is refused.
         // source_a, source_b: the source's parameters (demo.ground: A = (height, roughness, sample normal > 0.5), B = base colour).
         m_commands.Register("material.overlay", [&renderer](const br::diagnostics::ControlRequest& request) {
             std::shared_ptr<::materials::OverlayBinding> binding;
@@ -3282,7 +3309,9 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 const std::string policy = request.args.value("policy", std::string("constant"));
                 if (policy == "constant") binding->policy = ::materials::OverlayPolicy::Constant;
                 else if (policy == "height") binding->policy = ::materials::OverlayPolicy::Height;
-                else throw std::runtime_error("material.overlay: policy is 'constant' or 'height'");
+                else if (policy == "view_depth") binding->policy = ::materials::OverlayPolicy::ViewDepth;
+                else throw std::runtime_error("material.overlay: policy is 'constant', 'height' or 'view_depth'");
+                if (request.args.value("light_at_source", false)) binding->flags |= ::materials::kOverlayFlagLightAtSource;
                 binding->weight = request.args.value("weight", 1.0f);
                 binding->offset = request.args.value("offset", 0.0f);
                 binding->band = request.args.value("band", 0.0f);

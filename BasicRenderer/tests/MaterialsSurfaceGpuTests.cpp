@@ -1318,24 +1318,46 @@ namespace {
 				worstUnfitted = (std::max)(worstUnfitted, averages[3][k] - bound);
 			}
 			excess[j] = {worstAverage, worstDirectional, worstUnfitted};
+			if (std::getenv("MATERIALS_SURFACE_DEBUG") && worstAverage > 0.01) {
+				std::string ops;
+				for (const FitOp &op : c.overlayPlan.ops) {
+					ops += std::format(" {} {},{}", FitOpKindName(op.kind), op.first, op.second);
+				}
+				std::printf("  energy %s: plan%s; average program %.4f source %.4f unfitted %.4f fitted %.4f (green)\n", c.name.c_str(), ops.c_str(),
+							averages[0][1], averages[1][1], averages[3][1], averages[2][1]);
+			}
 		});
-		Worst unfittedAverage;
+		// A plan that moves a closure across a cover (Sink, Fold) is not average-preserving: Materials_Fit.md §6 measures a sink
+		// plan's albedo gain at +0.142 (MixOver(Layer(coat, dielectric), soil)) and folds at up to +0.31, against 0.002-0.1 for
+		// merges. The 0.02 average bound holds for merge-only plans (the fit matches averages, §3); a plan with a cover move is held
+		// to the fit's tested bound, as the directional albedo is (D46, OP7.6b: over_budget's fuzz MixOver plan sinks the source
+		// under both covers and gains 0.063).
+		Worst unfittedAverage, coverAverage;
 		for (size_t j = 0; j < interior.size(); ++j) {
-			average.Add(excess[j][0], cases[interior[j]].name);
+			const bool coverMove = std::ranges::any_of(cases[interior[j]].overlayPlan.ops, [](const FitOp &op) {
+				return op.kind == FitOpKind::Sink || op.kind == FitOpKind::Fold;
+			});
+			(coverMove ? coverAverage : average).Add(excess[j][0], cases[interior[j]].name);
 			directional.Add(excess[j][1], cases[interior[j]].name);
 			unfittedAverage.Add(excess[j][2], cases[interior[j]].name);
 		}
 		std::printf("compose: energy: the unfitted composition's average albedo above the bound by at most %.3g (%s): the quadrature's floor\n",
 					unfittedAverage.value, unfittedAverage.where.c_str());
-		std::printf("compose: energy over %zu interior cases: average albedo above its bound by at most %.3g (%s), directional by %.3g (%s)\n", interior.size(),
-					average.value, average.where.c_str(), directional.value, directional.where.c_str());
-		// The composition itself is exact (linear in w); the fit's plan adds at most 0.011 on these fixtures (measured 2026-12-12,
+		std::printf("compose: energy over %zu interior cases: average albedo above its bound by at most %.3g with merge-only plans (%s), %.3g with a "
+					"cover move (%s); directional by %.3g (%s)\n",
+					interior.size(), average.value, average.where.c_str(), coverAverage.value, coverAverage.where.c_str(), directional.value,
+					directional.where.c_str());
+		// The composition itself is exact (linear in w); a merge-only plan adds at most 0.011 on these fixtures (measured 2026-12-12,
 		// OP7.1: a drop renormalizing the remaining weights), hence 0.02.
 		if (unfittedAverage.value > 1.0e-9) {
 			Fail(std::format("compose: the unfitted composition's average albedo is above its bound by {:.3g} ({})", unfittedAverage.value, unfittedAverage.where));
 		}
 		if (average.value > 2.0e-2) {
 			Fail(std::format("compose: the average albedo is above its bound by {:.3g} ({})", average.value, average.where));
+		}
+		if (coverAverage.value > 0.11) {
+			Fail(std::format("compose: the average albedo of a plan with a cover move is above its bound by {:.3g}, beyond the fit's tested bound ({})",
+							 coverAverage.value, coverAverage.where));
 		}
 		if (directional.value > 0.11) {
 			Fail(std::format("compose: the directional albedo is above its bound by {:.3g}, beyond the fit's tested bound ({})", directional.value, directional.where));
@@ -1349,6 +1371,7 @@ namespace {
 		struct Case {
 			materials::OverlayPolicy policy;
 			float weight, offset, band, distance;
+			std::array<float, 3> normal{0.0f, 1.0f, 0.0f}, view{0.0f, 1.0f, 0.0f};
 		};
 		std::vector<Case> cases;
 		for (const float band : {0.0f, 0.1f, 10.0f}) {
@@ -1366,10 +1389,30 @@ namespace {
 		// The band's ends exactly.
 		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 0.0f});
 		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 10.0f});
+		// The view-depth policy (OP7.6b, R4): sloped sources, oblique and grazing views, views from below the source's plane.
+		const auto unit = [](float x, float y, float z) {
+			const float l = std::sqrt(x * x + y * y + z * z);
+			return std::array<float, 3>{x / l, y / l, z / l};
+		};
+		const std::array<std::array<float, 3>, 4> normals{unit(0, 1, 0), unit(0.6f, 0.8f, 0), unit(-0.2f, 0.9f, 0.4f), unit(0.9f, 0.3f, 0.1f)};
+		const std::array<std::array<float, 3>, 6> views{unit(0, 1, 0),	   unit(0.5f, 0.5f, 0.2f), unit(-0.3f, 0.2f, 0.9f),
+														unit(1, 0.001f, 0), unit(0, -1, 0),		  unit(0.2f, -0.1f, 0.7f)};
+		for (const auto &normal : normals) {
+			for (const auto &view : views) {
+				for (int k = 0; k <= 16; ++k) {
+					const float d = -2.0f + 4.0f * static_cast<float>(k) / 16.0f;
+					cases.push_back({materials::OverlayPolicy::ViewDepth, 1.0f, 0.0f, 1.0f, d, normal, view});
+					cases.push_back({materials::OverlayPolicy::ViewDepth, 0.7f, -0.25f, 0.25f, d, normal, view});
+					cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 1.0f, d, normal, view});
+				}
+			}
+		}
 		std::vector<uint32_t> words;
 		for (const Case &c : cases) {
 			words.insert(words.end(), {static_cast<uint32_t>(c.policy), std::bit_cast<uint32_t>(c.weight), std::bit_cast<uint32_t>(c.offset), std::bit_cast<uint32_t>(c.band),
-									   0u, std::bit_cast<uint32_t>(c.distance), 0u});
+									   0u, std::bit_cast<uint32_t>(c.distance)});
+			for (const float x : c.normal) words.push_back(std::bit_cast<uint32_t>(x));
+			for (const float x : c.view) words.push_back(std::bit_cast<uint32_t>(x));
 		}
 		const uint32_t n = static_cast<uint32_t>(cases.size());
 		const std::vector<uint32_t> out = Run(Shader(kPolicy), words, {}, {}, n, n);
@@ -1377,11 +1420,14 @@ namespace {
 		uint32_t exact = 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			const Case &c = cases[i];
-			const float cpu = materials::OverlayWeight(c.policy, c.weight, c.offset, c.band, c.distance);
+			const float cpu =
+				materials::OverlayWeight(c.policy, c.weight, c.offset, c.band, materials::OverlayPolicyDistance(c.policy, c.distance, c.normal, c.view));
 			const float gpu = std::bit_cast<float>(out[i]);
 			exact += gpu == cpu ? 1u : 0u;
 			e.Add(std::abs(static_cast<double>(gpu) - cpu), std::format("case {} (d {}, band {})", i, c.distance, c.band));
-			if ((cpu == 0.0f || cpu == 1.0f) && gpu != cpu) {
+			// The endpoints are exact for a given distance; the view-depth distance is a division (DXIL's fdiv is not IEEE exact), so a
+			// sample whose distance lands on the band's end may round either side by an ulp: held to the tolerance below instead.
+			if (c.policy != materials::OverlayPolicy::ViewDepth && (cpu == 0.0f || cpu == 1.0f) && gpu != cpu) {
 				Fail(std::format("policy {}: an endpoint differs (GPU {}, CPU {})", i, gpu, cpu));
 			}
 		}

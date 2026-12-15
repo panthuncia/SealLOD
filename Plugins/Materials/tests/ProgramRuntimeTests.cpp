@@ -517,7 +517,7 @@ namespace {
 		Require(text.find("#include \"MaterialsShaders/include/overlayPlane.hlsli\"") < nearAt && text.find("#include \"Test/other.hlsli\"") < nearAt &&
 					nearAt < distanceAt && distanceAt < surfaceAt && surfaceAt != std::string::npos && text.find(groundCase) != std::string::npos &&
 					text.find(std::format("asfloat(0x{:08x}u)", std::bit_cast<uint32_t>(64.0f))) < distanceAt &&
-					text.find("TestOtherDistance(q, r, distance)") > text.find(otherCase, distanceAt) &&
+					text.find("TestOtherDistance(q, r, distance, normal)") > text.find(otherCase, distanceAt) &&
 					text.find("TestOtherSurface(q, r, t)") > text.find(otherCase, surfaceAt) && text.find("MATERIALS_OVERLAY_SCREEN") == std::string::npos,
 				"the dispatch: each source's near limit, distance (with its operator) and surface");
 
@@ -583,6 +583,26 @@ namespace {
 			previous = w;
 		}
 		Require(largest <= 12.0f / 1000.0f / 10.0f + 1e-5f, "height: continuous (step at most distance step / band)");
+
+		// View depth (OP7.6b, R4): the same ramp of the distance along the view ray. Flat source (n = +Y): looking straight down
+		// the view distance is the vertical one; at 60 degrees from the normal it is twice it. A slope seen along its normal: the
+		// perpendicular depth d n.y. Other policies read d unchanged.
+		using materials::OverlayPolicyDistance;
+		const std::array<float, 3> up{0.0f, 1.0f, 0.0f}, down{0.0f, 1.0f, 0.0f}, grazing{std::sqrt(0.75f), 0.5f, 0.0f};
+		Require(OverlayPolicyDistance(OverlayPolicy::ViewDepth, 0.3f, up, down) == 0.3f &&
+					std::abs(OverlayPolicyDistance(OverlayPolicy::ViewDepth, 0.3f, up, grazing) - 0.6f) < 1e-6f,
+				"view depth: flat source, straight down and at 60 degrees");
+		const std::array<float, 3> slope{0.6f, 0.8f, 0.0f};
+		Require(std::abs(OverlayPolicyDistance(OverlayPolicy::ViewDepth, 0.5f, slope, slope) - 0.4f) < 1e-6f, "view depth: a slope seen along its normal");
+		Require(OverlayPolicyDistance(OverlayPolicy::Height, 0.3f, up, grazing) == 0.3f, "view depth: height reads d unchanged");
+		Require(OverlayPolicyDistance(OverlayPolicy::ViewDepth, 0.1f, up, std::array<float, 3>{1.0f, 0.0f, 0.0f}) > 50.0f,
+				"view depth: a ray that never meets the source is deep behind it");
+		Require(OverlayWeight(OverlayPolicy::ViewDepth, 1, 0, 10, 0) == 0.0f && OverlayWeight(OverlayPolicy::ViewDepth, 1, 0, 10, 10) == 1.0f &&
+					OverlayWeight(OverlayPolicy::ViewDepth, 1, 0, 10, -3) == 0.0f,
+				"view depth: CS's ramp (0 at the surface and above it, 1 a band behind)");
+		Require(materials::PackOverlayRecord({.source = "s", .policy = OverlayPolicy::ViewDepth, .flags = materials::kOverlayFlagLightAtSource})[0][2] ==
+					materials::kOverlayFlagLightAtSource,
+				"view depth: the record carries the flags");
 	}
 
 	// The compose pass's plans (OP7.5, ComposePlans.h): none for a program whose pixels are simple; one per operator for a coated,

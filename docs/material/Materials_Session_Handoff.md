@@ -1,24 +1,24 @@
-# Materials overhaul: session handoff (2026-12-14)
+# Materials overhaul: session handoff (2026-12-14, after OP7.6b)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
 
 ## 1. Where things stand
 
-- **OP7.6a is done and gated** (2026-12-14): the blend study's R1-R3 and the screen decal path's deletion. Its changes are
-  in the working trees for the orchestrator to commit, BasicRenderer then SARP (OP7.5 is committed: SARP `720439f`).
-  Nothing is pushed. Never push.
-- **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7.1-OP7.5 and OP7.6a (`Field` sources through the compose pass, weight first,
-  compose variants deleted, decals as overlays deleted). Each has a row in the plan's §17.
+- **OP7 is done** (2026-12-14): OP7.1-OP7.5, OP7.6a and OP7.6b (the blend study's R4 and R5, and OP7's close-out). OP7.6b's
+  changes are in the working trees for the orchestrator to commit: ClusterLOD and Terrain (submodules), then BasicRenderer,
+  then SARP. Nothing is pushed. Never push.
+- **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7.1-OP7.6b. Each has a row in the plan's §17; §17 also has the OP7 close-out row
+  (what OP7 delivered against its goals, and what it left open).
 - **Remaining:**
-  - OP7.6b: the blend study's R4 (the `viewDepth` policy; the terrain source with vertex colour, W44) and R5 (CS's look
-    as the target policy, CS-1, composed pixels lit at the terrain surface, the per-object opt-out default, the path
-    tracer's continuation ray later), and OP7's close-out. §6 below is its handover.
-  - The decal-as-geometry stage after OP7.6b (plan §11.2; Materials_Decal_Review.md S2).
+  - **Decals as geometry** (plan §11.2, Materials_Decal_Review.md S2), next. CLod already has a raster depth offset point
+    (OP7.6b's `CLodRasterBucketTraitDepthOffset`, applied before `PackVisKey` in both visibility writers): the decal nudge
+    and priority can follow the same route (a bucket trait from a host raster flag, CLod naming no decal).
   - Then OP8 (open extension) and OP9 (content).
-- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP7.6a and preprocessed.
-  `build/materials_gate/reference` is valid (OP7.6a wrote no new reference: the composed scenarios are judged by their
-  steps). `build/materials_gate/pre` is OP7.5's bundle. After OP7.6a is committed, and before editing: deploy, build
+  - Owner questions from OP7.6b (§6 item 1) are unanswered; the conservative options are in place.
+- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP7.6b and preprocessed.
+  `build/materials_gate/reference` was retaken in OP7.6b for the terrain poses at the fixed capture frame (1500, D44's fix);
+  `build/materials_gate/pre` is OP7.6a's bundle. After OP7.6b is committed and before editing: deploy, build
   `BasicRendererDemo`, preprocess, `pre-snapshot`.
 
 ## 2. Read these, in this order
@@ -28,10 +28,10 @@ once, then work from the plan.
    - §11.3, the Community Shaders mapping.
    - §13, decisions OD1-OD32, LS1-LS6, the three OP7.3 rulings (W40, W35, RVT telemetry), "Blend approach" (the owner's
      eight answers to the blend study) and W45 (all 2026-12-14).
-   - §17, the status rows, especially OP7.1 to OP7.6a.
+   - §17, the status rows, especially OP7.1 to OP7.6b and the OP7 close-out row.
    - §13 "Decal review (OP7.6a)": the owner's seven answers on decals (the screen path deleted; decals as geometry).
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D47 and workarounds W1-W66. Next free numbers are **D48**
-   and **W67**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D54 and workarounds W1-W76. Next free numbers are **D55**
+   and **W77**.
    [Materials_Decal_Review.md](Materials_Decal_Review.md): why decals draw as geometry, and the planned decal stage (§5's S2).
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md): the study behind LS1-LS6; and
    [Materials_Blend_Approach_Study.md](Materials_Blend_Approach_Study.md): the study behind OP7.6 (its §7.1 R-plan, §7.2
@@ -137,39 +137,39 @@ commits and talks to the owner.
   agent builds.
 - **GPU.** GPU tests are allowed, with one compute queue per process.
 
-## 6. Handover to OP7.6b (from OP7.6a)
+## 6. Handover to the decal stage (from OP7.6b)
 
-Owner's scope note: favour the material library's expressiveness over SARP-specific work. R4 and R5 should leave the module
-able to express CS's blend (and any host's) as data and policies; SARP's own opt-in waits (OD31).
-
-1. **Where composition lives.** `Plugins/Materials/shaders/materialOverlayCompose.hlsl` (`MATERIALS_COMPOSE_FIELD`):
-   `ComposeFieldCS` (`Stage::Compose`) over the field list, `ComposeFormCS` (`Stage::ComposeForm`) over the form list.
-   Per pixel: `MaterialsHostComposeObject` (BR: `shaders/host/materials/materials_compose.hlsli`), the object's overlay
-   record, the source's near limit, `MaterialsHostComposeQuery`, the weight (`MaterialsOverlayWeightAt`), then the source
-   surface only where w > 0. Lists: `composeList.hlsli`; plans: `ProgramComposePlans` per registered source.
-2. **R4 hooks.** A new policy is a case in `surfaceOverlayPolicy.hlsli` and `OverlayWeight` (CPU twin, `OverlaySources.h`);
-   the policy test (`MaterialsSurfaceGpuTests.policy`) checks the twins. `viewDepth` can read `MaterialsOverlayQuery`'s
-   `linearDepth`, already filled. The terrain source is `BrTerrainOverlayDistance`/`BrTerrainOverlaySurface`
-   (`terrain_overlay_source.hlsli`); vertex colour needs the query to carry it (the host fills the query).
-3. **R5 hooks.** The opt-in default is off (W64): the compose word is written by `SetInstanceMaterialOverlay`. An opt-out
-   default means the classification marks every eligible primary pixel unless the object opts out: measure the list
-   pass and the empty-weight early-outs first (W61: a view-filling compose costs 1.9-2.0 ms against 0.58 ms in-kernel).
-   CS-1 (terrain depth push) is a host raster flag: CLod must stay free of material and terrain names.
-   Composed pixels lit at the terrain surface need the source's normal and position carried to lighting; today the
-   closure carries the terrain normal only.
-4. **Costs to beat** (demo, §17's OP7.6a row): terrain-blend +2.65 ms over none (Compose 1.24 + ComposeForm 1.47);
-   the form pass is the larger half there (W61; how many pixels go over budget is not yet counted). Options: raise the in-register tree limit, plan without local memory, or fit before compose.
-5. **Not composed:** reflection hits (W60) and the path tracer (W59). Rays are raster-only by the owner's answer 5.
-6. **Open from OP7.6a:** D46 (`MaterialsSurfaceGpuTests.compose` energy bound, inputs unchanged since OP7.4, unexplained),
-   W59-W66. D47 was fixed. The demo's shader store compiles on first use after generator or module-shader changes (the
-   preprocess warms only SaveLab's store); a second launch shows 0.
-7. **D44:** SaveLab `terrain-rays` lit HDR is bimodal between launches, likely `frame.capture` rebuilding the graph and
-   resetting stochastic history; judge terrain poses by surface planes and timing until it is fixed.
-8. **Still open from earlier stages:** W44, W46, D42, W40, W42, W47 (OP7.4); W31, W28-W30, W34, D33, D35, D36, D38 (OP7.3).
-9. **Gate flakes** (each passes on one retry): `BasicTelemetryTests` 0xc0000409 under -j16; "Failed to set DLSS
-   constants" (`coverage-program-rays` in OP7.6a); the GraphHost submission error in `custom-surface-pt` and `blend-pt`;
-   D33 in `terrain-pt`; "Static scene cut has owned groups but no selectable pages"; D31's shutdown leak; C1 in
-   `resize`; D20a and D20b; full-build's locked outputs (D45); a SaveLab terrain capture outlier (OP7.6a's post2).
+1. **Owner questions open from OP7.6b** (conservative options in place):
+   - The opt-out default (the owner's answer 2): not built, opt-in stays the default (W74). A listed pixel costs about
+     0.12 ns in the classification and compose's front half even where nothing composes; recommended: keep opt-in until the
+     classification can list without touching every object pixel.
+   - The depth push is one global CLod setting read when terrain rows are made (W72), off by default (SaveLab unchanged).
+     Recommended: make it the terrain source's parameter when a host needs it.
+   - D46's bound split (cover-move plans held to the fit's 0.11, W67). Recommended: accept, and fix Sink's energy later.
+2. **What OP7.6b built.**
+   - The `view_depth` policy (`MATERIALS_OVERLAY_POLICY_VIEW_DEPTH`, CPU twin `OverlayPolicyDistance`): the distance below
+     the source surface along the view ray, d * n.y / max(n.v, 1e-3). Source distance functions return the source's
+     normal (`out float3 normal`).
+   - `kOverlayFlagLightAtSource` and the host hook `MaterialsHostComposeLitAt`: BR writes the source's depth into the
+     linear depth map so lighting runs at the terrain surface.
+   - The terrain's base lattice carries optional vertex colours (`TERRAIN_SURFACE_FLAG_COLORS`, `TerrainSampleSurface`);
+     the terrain source passes them to `TerrainEvaluateSurface`.
+   - CS-1: CLod's `CLodRasterBucketTraitDepthOffset` (from BR's `MaterialRasterFlagsDepthOffset`, set on terrain rows
+     when `clodRasterDepthOffset` is above 0) pushes visibility depth back by b below a near depth, fading out over
+     [n, n+2b]; BR's evaluation resolves the primary linear depth back (`BrResolvePushedDepth`).
+   - Demo `terrain-blend-cs` is CS's look (step `cs`) beside the band-above look (step `above`), with a tinted terrain.
+3. **Costs** (§17's OP7.6b row): view-filling compose 0.9 ns a pixel, 83% of it decode/compose/encode/store (W69);
+   records from the pool's tail (W68).
+4. **Not composed:** reflection hits (W60), the path tracer (W59, W75). The push changes nothing in the path tracer.
+5. **Known gaps of the push:** W70-W73 (projected depth stays pushed, readers before the evaluation see it, global
+   setting, phase-1 culling).
+6. **Gate flakes** (each passes on one retry): `BasicTelemetryTests` 0xc0000409 under -j16; "Failed to set DLSS
+   constants"; the GraphHost submission error in `custom-surface-pt` and `blend-pt`; D33 in `terrain-pt`; "Static scene
+   cut has owned groups but no selectable pages"; D31's shutdown leak; C1 in `resize`; D20a and D20b; full-build's locked
+   outputs (D45); `OpenRenderGraphExternalResourceTests` under -j16 (D53); demo `displacement` on the first launch after a
+   preprocess (D54). SaveLab's `upscaled-hdr` is reported, not judged (D48); `terrain-rays` stays bimodal (D50).
+7. **Still open from earlier stages:** W44 (partly: vertex colour done), W46, D42, W40, W42, W47 (OP7.4); W31, W28-W30,
+   W34, D33, D35, D36, D38 (OP7.3); W59-W66 (OP7.6a).
 
 ## 7. Traps worth knowing before touching code
 
@@ -200,3 +200,11 @@ able to express CS's blend (and any host's) as data and policies; SARP's own opt
 - **Git Bash quirks.** Heredocs turn `\\` into `\`, and `sed -i` strips CR from CRLF files. Prefer the Edit tool.
 - **Register pressure.** The D32 lesson: values kept live across a program's sampling cost a lot in terrain. Read
   identity-like records after evaluation.
+- **Classification runs before CLod's late depth copy.** The material classification passes are built before
+  `CLodOpaque::LinearDepthCopyPass2`, and ORG orders passes by build order, so a classification write to the linear depth
+  map is overwritten. Write it in the evaluation (OP7.6b's identity hook) or later.
+- **Code in the identity hook is not free.** A per-pixel test placed before the record's loads in
+  `MaterialsHostWriteSurfaceIdentity` cost +20% evaluation at the terrain pose (D52). Put host additions after the record
+  write, behind a uniform test, and measure the terrain pose with the feature off.
+- **SaveLab captures.** `frame.capture` with lit targets rebuilds the graph and restarts the stochastic history (D44, D49);
+  the harness primes a capture, then judges one at frame 1500.

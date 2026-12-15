@@ -29,7 +29,12 @@
 //   bool MaterialsHostComposeObject(uint2 pixel, out uint2 stableSceneId, out float linearDepth)
 //                     the pixel's object and view depth, without a fetch; false: a pixel the host does not compose
 //   bool MaterialsHostComposeQuery(uint2 pixel, out MaterialsOverlayQuery q)
-//                     the pixel's surface for a source: world position, gradients, view-facing normal, depth
+//                     the pixel's surface for a source: world position, gradients, view-facing normal, view, depth
+// and, optional (the host defines MATERIALS_HOST_COMPOSE_LIT_AT):
+//   void MaterialsHostComposeLitAt(uint2 pixel, MaterialsOverlayQuery q, float viewDistance)
+//                     a composed pixel whose record asks to be lit at the source (kOverlayFlagLightAtSource, the view-depth
+//                     policy): the point `viewDistance` from the sample toward the viewer, where the view ray meets the source's
+//                     surface (OP7.6b, R5: the host lights it there)
 
 #include "ORGModuleServices/Modules/orgModuleAbi.hlsli"
 #include "MaterialsShaders/include/materialOverlayRootConstants.h"
@@ -417,12 +422,14 @@ bool MaterialsComposeNeedsForm(MaterialsComposeStored stored, uint op, float w)
 
 // The pixel's Field source's weight: its object's record, its query and the weight (above 0); false: none composes here. The
 // source's surface is evaluated after, only for a pixel that composes it.
-bool MaterialsComposeFieldWeight(uint2 pixel, out MaterialsOverlayRecord r, out MaterialsOverlayQuery q, out float w, out uint op)
+bool MaterialsComposeFieldWeight(uint2 pixel, out MaterialsOverlayRecord r, out MaterialsOverlayQuery q, out float w, out uint op,
+    out float policyDistance)
 {
     r = (MaterialsOverlayRecord)0;
     q = (MaterialsOverlayQuery)0;
     w = 0.0f;
     op = 0u;
+    policyDistance = 0.0f;
     uint2 stableSceneId;
     float linearDepth;
     if (!MaterialsHostComposeObject(pixel, stableSceneId, linearDepth) || !MaterialsOverlayFindRecord(stableSceneId, r))
@@ -433,7 +440,7 @@ bool MaterialsComposeFieldWeight(uint2 pixel, out MaterialsOverlayRecord r, out 
     {
         return false; // beyond the source's near limit, or no such source: before the fetch
     }
-    return MaterialsHostComposeQuery(pixel, q) && MaterialsOverlayWeightAt(r, q, w, op);
+    return MaterialsHostComposeQuery(pixel, q) && MaterialsOverlayWeightAt(r, q, w, op, policyDistance);
 }
 
 // A pixel's Field source over its stored surface. Returns 1 composed (`composed`), 0 left as it is, 2 the form path is needed
@@ -445,7 +452,8 @@ uint MaterialsComposePixel(uint2 pixel, bool allowForm, out MaterialsTree compos
     MaterialsOverlayQuery q;
     float w = 0.0f;
     uint op = 0u;
-    if (!MaterialsComposeFieldWeight(pixel, r, q, w, op))
+    float policyDistance = 0.0f;
+    if (!MaterialsComposeFieldWeight(pixel, r, q, w, op, policyDistance))
     {
         return 0u;
     }
@@ -467,6 +475,12 @@ uint MaterialsComposePixel(uint2 pixel, bool allowForm, out MaterialsTree compos
     MaterialsTree current = stored.tree;
     const uint result = MaterialsComposeSource(current, stored, s, op, w, r.thickness, r.sourceId, allowForm);
     composed = current;
+#if defined(MATERIALS_HOST_COMPOSE_LIT_AT)
+    if (result == 1u && (r.flags & MATERIALS_OVERLAY_FLAG_LIGHT_AT_SOURCE) != 0u && r.policy == MATERIALS_OVERLAY_POLICY_VIEW_DEPTH)
+    {
+        MaterialsHostComposeLitAt(pixel, q, max(policyDistance, 0.0f));
+    }
+#endif
     return result;
 }
 

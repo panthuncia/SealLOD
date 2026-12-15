@@ -287,15 +287,16 @@ namespace {
         std::vector<std::uint32_t> result;
         result.reserve(packedBlocks.size());
 
-        // A region's base surface heights (TerrainRegionDesc::surfaceHeightStart): moved after the weights, whole words.
+        // A region's base surface lattice (TerrainRegionDesc::surfaceHeightStart): moved after the weights, whole words.
         const auto packHeights = [&](TerrainRegionGPU& region) {
             const std::uint32_t start = region.surfaceHeightWord;
             region.surfaceHeightWord = 0u;
             if (start == 0u || start - 1u >= packedBlocks.size()) {
                 return;
             }
-            const std::uint32_t side = packedBlocks[start - 1u];
-            const std::size_t words = 1u + static_cast<std::size_t>(side) * side;
+            const std::uint32_t sideWord = packedBlocks[start - 1u];
+            const std::uint32_t side = sideWord & terrain::gpu::TERRAIN_SURFACE_SIDE_MASK;
+            const std::size_t words = 1u + static_cast<std::size_t>(side) * side * ((sideWord & terrain::gpu::TERRAIN_SURFACE_FLAG_COLORS) != 0u ? 2u : 1u);
             if (side < 3u || start - 1u + words > packedBlocks.size()) {
                 return;
             }
