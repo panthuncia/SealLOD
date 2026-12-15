@@ -1,14 +1,18 @@
-// SlabKindGenericGpuTests (P5b.5; docs/material/Materials_Module_Plan.md stage 11): every slab kind's HLSL twin against its
-// SlabCore model on WARP, called through the generated dispatch, built-in and registered kinds alike. The test registers the
-// example kind defined outside the materials module (EXTERNAL_DIFFUSE, Plugins/ExampleMaterialKinds), writes the registered
-// kinds' dispatch (GenerateRegisteredKindsHlsl) and the kind's HLSL to a temporary folder, and compiles with that folder ahead
-// of the runtime directory on the include path, as the renderer registers MaterialsKinds/ for registered kinds.
+// SlabKindGenericGpuTests (P5b.5, OP8.1; docs/material/Materials_Module_Plan.md stage 11): every slab kind's HLSL twin against
+// its SlabCore model on WARP, called through the generated dispatch, built-in and registered kinds alike. The test registers the
+// example kind defined outside the materials module (EXTERNAL_DIFFUSE, Plugins/ExampleMaterialKinds) and the test kinds
+// (Plugins/ExampleMaterialKinds/tests/TestKinds.h: TEST_RIPPLE, a two-unit extension; TEST_VEIL, a closure kind with a 32-byte
+// record and its own cover role), writes the registered kinds' dispatch (GenerateRegisteredKindsHlsl) and the kinds' HLSL to a
+// temporary folder, and compiles with that folder ahead of the runtime directory on the include path, as the renderer registers
+// MaterialsKinds/ for registered kinds.
 //
 // Per kind, at each of its examples: closures over a spread of lights and views (EvaluateLocal, Albedo, AverageAlbedo,
 // LobeEligible, PdfLocal, SampleLocal and the pdf there, Shape, GuideInverseEss); covers over mu and below albedos
-// (Transmission, Interreflection, MeanRoundTrip, Roughness); variants over half vectors (Modulation); and each registered
-// closure kind's record round trip: its GPU EncodeRecord (SlabExtensionEncodeRecord) of 0-4 parameters bit for bit against
-// EncodeRecord, then FromBase of a Slab closure with that record through SlabExtensionClosureFromBase.
+// (Transmission, Interreflection, MeanRoundTrip, Roughness); extensions over half vectors (Modulation), and each extension's
+// stored words (PayloadOf of the CPU's Encode, Units; a registered kind's GPU Encode bit for bit); each registered closure kind's
+// record round trip: its GPU EncodeRecord (SlabRegisteredClosureKindEncodeRecord) of 0-8 parameters bit for bit against
+// EncodeRecord, then FromBase of a Slab closure with that record (SlabRegisteredClosureKindFromBase); and every closure kind's
+// cover role (MakeCover; a registered kind's through SlabRegisteredClosureKindMakeCover).
 
 #include <algorithm>
 #include <array>
@@ -20,7 +24,8 @@
 #include <string>
 #include <vector>
 
-#include <ExampleMaterialKinds/ExternalDiffuse.h>
+#include <ExampleMaterialKinds/ExampleKinds.h>
+#include "TestKinds.h"
 #include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabSurface.h"
 #include "SlabCore/SlabTables.h"
@@ -40,13 +45,19 @@ namespace {
 		float l[4];
 		float v[4];
 		float u[4];
+		float u1[4];
 		float belowDiffuse[4];
 		float belowSpecular[4];
-		uint32_t record[4];
+		uint32_t words0[4];
+		uint32_t words1[4];
 		float normalWeight[4];
 		int32_t cover[4];
+		float base0[4];
+		float base1[4];
+		float base2[4];
+		float coverage[4];
 	};
-	static_assert(sizeof(KindCase) == 16 * 12);
+	static_assert(sizeof(KindCase) == 16 * 18);
 	constexpr size_t kOutputs = 10;
 
 	void PutPayload(KindCase& k, const KindPayload& p) {
@@ -55,6 +66,19 @@ namespace {
 			k.p1[i] = float(p[4 + i]);
 			k.p2[i] = float(p[8 + i]);
 		}
+	}
+
+	void PutParameters(KindCase& k, const std::vector<double>& parameters) {
+		for (size_t j = 0; j < parameters.size() && j < 8; ++j) (j < 4 ? k.u[j] : k.u1[j - 4]) = float(parameters[j]);
+	}
+
+	double PayloadError(const float* gpu, const KindPayload& ref) {
+		double error = 0.0;
+		for (int j = 0; j < 12; ++j) {
+			if (!std::isfinite(gpu[j])) return 1.0e30;
+			error = (std::max)(error, std::abs(double(gpu[j]) - ref[j]) / (std::abs(ref[j]) + 1.0e-3));
+		}
+		return error;
 	}
 
 	// The payload as the GPU holds it (float), so the CPU model sees the same inputs.
@@ -125,11 +149,17 @@ namespace {
 int main() {
 	try {
 		example_kinds::RegisterExampleKinds({});
+		test_kinds::RegisterTestKinds();
 		CloseKindRegistration();
 		// The registered kinds' dispatch and the example kind's HLSL under the prefixes the generated file includes them by.
 		const std::filesystem::path generated = std::filesystem::temp_directory_path() / ("SlabKindGenericGpuTests-" + std::to_string(GetCurrentProcessId()));
 		WriteFile(generated / "MaterialsKinds" / "slabRegisteredKinds.hlsli", GenerateRegisteredKindsHlsl());
-		WriteFile(generated / "ExampleKindsShaders" / "externalDiffuse.hlsli", ReadFile(EXAMPLE_KINDS_SHADER_DIR "/externalDiffuse.hlsli"));
+		for (const char* name : { "externalDiffuse.hlsli", "externalTwoTone.hlsli", "exampleBrush.hlsli" }) {
+			WriteFile(generated / "ExampleKindsShaders" / name, ReadFile(std::filesystem::path(EXAMPLE_KINDS_SHADER_DIR) / name));
+		}
+		for (const char* name : { "testRipple.hlsli", "testVeil.hlsli" }) {
+			WriteFile(generated / "TestKinds" / name, ReadFile(std::filesystem::path(TEST_KINDS_SHADER_DIR) / name));
+		}
 
 		const SlabTables& tables = BakedSlabTables();
 		std::vector<KindCase> cases;
@@ -138,14 +168,15 @@ int main() {
 			int category = 0;
 			const ClosureKindModel* closure = nullptr;
 			const CoverKindModel* cover = nullptr;
-			const VariantKindModel* variant = nullptr;
+			const ExtensionKindModel* extension = nullptr;
 			SurfaceClosure c;
 			SurfaceCover k;
-			SurfaceVariant d;
+			SurfaceExtension d;
 			Vec3 l, v, u, belowDiffuse, belowSpecular;
 			double mu = 0.0, alpha = 0.0;
 			uint32_t lobe = 0;
-			std::array<uint32_t, 4> record{};
+			KindWords record{};
+			bool registered = false;
 		};
 		std::vector<Expected> expected;
 
@@ -157,7 +188,7 @@ int main() {
 		}
 		lights.push_back(DirectionFromAngles(0.75 * kPi, 1.0)); // below the horizon
 
-		size_t closureKinds = 0, registeredClosureKinds = 0;
+		size_t closureKinds = 0, registeredClosureKinds = 0, registeredExtensionKinds = 0, coverRoles = 0;
 		for (const ClosureKindModel* kind : ClosureKinds()) {
 			++closureKinds;
 			const std::vector<SurfaceClosure> examples = kind->ExampleClosures();
@@ -201,7 +232,9 @@ int main() {
 				base.normal = AsFloat(base.normal);
 				base.weight = double(float(base.weight));
 				for (std::vector<double> parameters : { std::vector<double>{}, std::vector<double>{ 0.6 }, std::vector<double>{ 1.0, 0.2 },
-						 std::vector<double>{ 0.3, 1.0, 0.5 }, std::vector<double>{ 0.3, 1.0, 0.5, 0.25 }, std::vector<double>{ 1.7, -0.2, 2.5, 0.123456789 } }) {
+						 std::vector<double>{ 0.3, 1.0, 0.5 }, std::vector<double>{ 0.3, 1.0, 0.5, 0.25 }, std::vector<double>{ 1.7, -0.2, 2.5, 0.123456789 },
+						 std::vector<double>{ 0.9, 0.1, 0.4, 0.6, 0.35, 0.7, 0.2, 0.05 } }) {
+					if (parameters.size() > kind->RecordWords()) continue;
 					for (double& value : parameters) value = double(float(value)); // as the GPU holds them
 					Expected x;
 					x.category = 3;
@@ -212,15 +245,53 @@ int main() {
 					k.header[0] = 3;
 					k.header[1] = uint32_t(kind->Id());
 					k.header[2] = uint32_t(parameters.size());
-					for (size_t j = 0; j < parameters.size(); ++j) k.u[j] = float(parameters[j]);
+					PutParameters(k, parameters);
 					PutPayload(k, base.payload);
-					std::memcpy(k.record, x.record.data(), sizeof(k.record));
 					Put(k.normalWeight, base.normal, base.weight);
 					k.cover[0] = base.cover;
 					cases.push_back(k);
 					expected.push_back(x);
 					labels.push_back(std::string(kind->Name()) + " from base, " + std::to_string(parameters.size()) + " parameter(s)");
 				}
+			}
+			// The cover role: the kind's first example in a top, over a base Slab closure of its interface and a medium's T(1).
+			{
+				SlabParameters p;
+				p.diffuseAlbedo = { 0.5, 0.4, 0.3 };
+				p.f0 = { 0.05, 0.04, 0.03 };
+				p.f90 = { 1.0, 0.9, 0.8 };
+				p.roughness = 0.3;
+				const Vec3 normal = AsFloat(Normalize({ 0.2, 0.1, 1.0 }));
+				SurfaceClosure baseClosure = MakeSlabClosure(p, normal);
+				baseClosure.payload = AsFloat(baseClosure.payload);
+				SurfaceClosure closure = kind->ExampleClosures().front();
+				closure.payload = AsFloat(closure.payload);
+				closure.normal = normal;
+				closure.weight = 1.0;
+				const CoverSource source{ closure, baseClosure, AsFloat(Vec3{ 0.7, 0.5, 0.3 }) };
+				const double coverage = double(0.8f), weight = double(0.6f);
+				const int parent = 2;
+				Expected x;
+				x.category = 5;
+				x.closure = kind;
+				x.k = kind->MakeCover(source, coverage, weight, parent);
+				KindCase k{};
+				k.header[0] = 5;
+				k.header[1] = uint32_t(kind->Id());
+				PutPayload(k, closure.payload);
+				Put(k.normalWeight, normal, weight);
+				Put(k.belowDiffuse, source.transmittance);
+				for (int j = 0; j < 4; ++j) {
+					k.base0[j] = float(baseClosure.payload[j]);
+					k.base1[j] = float(baseClosure.payload[4 + j]);
+					k.base2[j] = float(baseClosure.payload[8 + j]);
+				}
+				k.coverage[0] = float(coverage);
+				k.cover[0] = parent;
+				cases.push_back(k);
+				expected.push_back(x);
+				labels.push_back(std::string(kind->Name()) + " cover role");
+				++coverRoles;
 			}
 		}
 		for (const CoverKindModel* kind : CoverKinds()) {
@@ -251,16 +322,16 @@ int main() {
 				}
 			}
 		}
-		for (const VariantKindModel* kind : VariantKinds()) {
-			const std::vector<SurfaceVariant> examples = kind->ExampleVariants();
+		for (const ExtensionKindModel* kind : ExtensionKinds()) {
+			const std::vector<SurfaceExtension> examples = kind->ExampleExtensions();
 			for (size_t e = 0; e < examples.size(); ++e) {
-				SurfaceVariant d = examples[e];
+				SurfaceExtension d = examples[e];
 				d.payload = AsFloat(d.payload);
 				for (double alpha : { 0.1, 0.4 }) {
 					for (int i = 0; i < 24; ++i) {
 						Expected x;
 						x.category = 2;
-						x.variant = kind;
+						x.extension = kind;
 						x.d = d;
 						x.alpha = double(float(alpha));
 						x.l = AsFloat(DirectionFromAngles(0.5 * kPi * (i + 0.5) / 24.0 * 0.9, 0.61 * i));
@@ -275,8 +346,33 @@ int main() {
 					}
 				}
 			}
+			// The stored words: PayloadOf of Encode's words for a spread of parameter lists; a registered kind's GPU Encode.
+			const bool registered = IsRegisteredKindId(uint32_t(kind->Id()));
+			registeredExtensionKinds += registered ? 1 : 0;
+			for (std::vector<double> parameters : { std::vector<double>{}, std::vector<double>{ 0.3 }, std::vector<double>{ 0.8, 4.0 }, std::vector<double>{ 1.4, 6.6 },
+					 std::vector<double>{ 101.0, 57.0, 0.37, 0.81, 0.04, 0.012, 0.032, 0.02, 9.0, 0.6 } }) {
+				if (registered && parameters.size() > 4 * kind->Units()) continue; // the Glint takes its ten payload values
+				for (double& value : parameters) value = double(float(value));
+				Expected x;
+				x.category = 4;
+				x.extension = kind;
+				x.registered = registered;
+				x.record = kind->Encode(parameters);
+				KindCase k{};
+				k.header[0] = 4;
+				k.header[1] = uint32_t(kind->Id());
+				k.header[2] = uint32_t(parameters.size());
+				k.header[3] = registered ? 1u : 0u;
+				PutParameters(k, parameters);
+				std::memcpy(k.words0, x.record.data(), sizeof(k.words0));
+				std::memcpy(k.words1, x.record.data() + 4, sizeof(k.words1));
+				cases.push_back(k);
+				expected.push_back(x);
+				labels.push_back(std::string(kind->Name()) + " words, " + std::to_string(parameters.size()) + " parameter(s)");
+			}
 		}
-		Require(registeredClosureKinds == 1, "the example kind is registered");
+		Require(registeredClosureKinds == 3, "the example kinds (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE) and TEST_VEIL are registered");
+		Require(registeredExtensionKinds == 2, "EXAMPLE_BRUSH and TEST_RIPPLE are registered");
 
 		const std::vector<std::wstring> includes = { generated.wstring(), SLAB_GPU_TEST_INCLUDE_DIR };
 		const auto shader = CompileComputeShader(SLAB_KIND_GENERIC_TEST_SHADER, includes, {});
@@ -295,6 +391,7 @@ int main() {
 		Metric eligible{ "lobe eligible", 0.0 }, transmission{ "transmission", 2.0e-5 }, interreflection{ "interreflection", 2.0e-5 };
 		Metric roundTrip{ "mean round trip", 2.0e-5 }, modulation{ "modulation", 2.0e-3 }, fromBase{ "from base", 1.0e-6 };
 		Metric encodeRecord{ "encode record", 0.0 }; // bit for bit
+		Metric payloadOf{ "payload of", 1.0e-6 }, encode{ "encode", 0.0 }, coverRole{ "cover role", 1.0e-6 };
 		for (size_t i = 0; i < cases.size(); ++i) {
 			const Expected& x = expected[i];
 			const float* out = &gpu[i * kOutputs * 4];
@@ -330,25 +427,40 @@ int main() {
 				roundTrip.Add((std::max)(TripleError(out + 16, kind.MeanRoundTrip(tables, x.k), 1.0e-3), ScalarError(out[19], kind.Roughness(tables, x.k), 1.0e-3)), at);
 			} else if (x.category == 2) {
 				// S has mean 1: an absolute floor of 1e-2 on that scale.
-				modulation.Add(ScalarError(out[0], x.variant->Modulation(x.d, x.alpha, x.l), 1.0e-2), at);
+				modulation.Add(ScalarError(out[0], x.extension->Modulation(x.d, x.alpha, x.l, MakeLocalFrame({ 0.0, 0.0, 1.0 })), 1.0e-2), at);
+			} else if (x.category == 4) {
+				double error = PayloadError(out, x.extension->PayloadOf(x.record));
+				if (uint32_t(out[12]) != x.extension->Units()) error = 1.0e30;
+				payloadOf.Add(error, at);
+				if (x.registered) {
+					uint32_t words[8];
+					std::memcpy(words, out + 16, sizeof(words));
+					encode.Add(std::memcmp(words, x.record.data(), sizeof(words)) == 0 ? 0.0 : 1.0, at);
+				}
+			} else if (x.category == 5) {
+				const SurfaceCover& c = x.k;
+				double error = PayloadError(out, c.payload);
+				error = (std::max)(error, TripleError(out + 12, c.normal, 1.0e-3));
+				error = (std::max)({ error, ScalarError(out[15], c.coverage, 1.0e-3), ScalarError(out[16], c.weight, 1.0e-3) });
+				if (int(out[17]) != c.parent || uint32_t(out[18]) != uint32_t(c.kind)) error = 1.0e30;
+				coverRole.Add(error, at);
 			} else {
 				const SurfaceClosure c = x.closure->FromBase(x.c, x.record);
-				double error = 0.0;
-				for (int j = 0; j < 12; ++j) error = (std::max)(error, std::abs(double(out[j]) - c.payload[j]) / (std::abs(c.payload[j]) + 1.0e-3));
+				double error = PayloadError(out, c.payload);
 				error = (std::max)(error, TripleError(out + 12, c.normal, 1.0e-3));
 				error = (std::max)(error, ScalarError(out[15], c.weight, 1.0e-3));
 				if (uint32_t(out[16]) != uint32_t(c.kind) || int(out[17]) != c.cover) error = 1.0e30;
 				fromBase.Add(error, at);
-				uint32_t gpuRecord[4];
+				uint32_t gpuRecord[8];
 				std::memcpy(gpuRecord, out + 20, sizeof(gpuRecord));
 				encodeRecord.Add(std::memcmp(gpuRecord, x.record.data(), sizeof(gpuRecord)) == 0 ? 0.0 : 1.0, at);
 			}
 		}
-		std::printf("%zu cases: %zu closure kinds (%zu registered), %zu cover kinds, %zu variant kinds\n", cases.size(), closureKinds, registeredClosureKinds,
-			CoverKinds().size(), VariantKinds().size());
+		std::printf("%zu cases: %zu closure kinds (%zu registered, %zu cover roles), %zu cover kinds, %zu extension kinds (%zu registered)\n", cases.size(),
+			closureKinds, registeredClosureKinds, coverRoles, CoverKinds().size(), ExtensionKinds().size(), registeredExtensionKinds);
 		size_t failures = 0;
 		for (const Metric* m : { &evaluate, &eligible, &albedo, &guide, &shape, &average, &pdf, &sampleDirection, &samplePdf, &transmission, &interreflection,
-				 &roundTrip, &modulation, &fromBase, &encodeRecord }) {
+				 &roundTrip, &modulation, &fromBase, &encodeRecord, &payloadOf, &encode, &coverRole }) {
 			std::printf("  %-18s worst %.3g (tolerance %.3g) at %s\n", m->name, m->worst, m->tolerance, m->where.c_str());
 			failures += m->failures;
 		}

@@ -1,32 +1,36 @@
 #pragma once
 
-// Closure and cover kinds, and distribution variants (docs/material/Slab_Implementation_Plan.md P5b): the contract every slab BSDF and every cover
-// implements, so a new material type is a new kind rather than an edit to the surface API. The GPU twin is
-// shaders/Include/slab/slabKinds.hlsli, which GenerateKindsHlsl writes from this registry: the kind ids, the HLSL interfaces
-// ISlabClosureKind, ISlabCoverKind and ISlabDistributionVariant (DXC rejects a kind struct that misses a method or changes a signature), the kinds'
-// includes and a switch per method. SlabSurfaceTests fails when the checked-in file differs from the generator's output; run it with
-// SLAB_WRITE_KINDS_HLSL=1 to rewrite the file.
+// Closure kinds, their cover role, and closure extensions (docs/material/Slab_Implementation_Plan.md P5b; Materials_Overhaul_Plan.md
+// §11.4, Q3 (c)): the contract every slab BSDF and every cover implements, so a new material type is a new kind rather than an
+// edit to the surface API. The GPU twin is shaders/Include/slab/slabKinds.hlsli, which GenerateKindsHlsl writes from this
+// registry: the kind ids, the HLSL interfaces ISlabClosureKind, ISlabCoverKind and ISlabDistributionVariant (DXC rejects a kind
+// struct that misses a method or changes a signature), the kinds' includes and a switch per method. SlabSurfaceTests fails when
+// the checked-in file differs from the generator's output; run it with SLAB_WRITE_KINDS_HLSL=1 to rewrite the file.
 //
 // A closure is a kind id, a payload of three float4 (the kind's own parameters, packed as its Make function packs them, the
 // same on both sides), a shading normal, an area weight and the innermost cover above it. Every closure kind has two lobes:
 // lobe 0 answers in the specular channel, lobe 1 in the diffuse one. A cover is a kind id, a payload, a normal, a coverage,
 // the area of its Layer and the cover above it (a fuzz over a coat: covers nest); its kind answers the transmission one way
-// and the interreflection with what lies beneath it. The surface (SlabSurface.h) owns everything between kinds: the
-// transfer, the lobe mixture, the guide.
+// and the interreflection with what lies beneath it. A cover is never stored: it is the role of a closure that lies in a
+// Layer's top (ClosureKindModel::MakeCover; Materials_Normal_Form.md §2). The surface (SlabSurface.h) owns everything between
+// kinds: the transfer, the lobe mixture, the guide.
 //
-// Registered kinds (P5b.5; docs/material/Materials_Module_Plan.md stage 11). Ids 0-15 are the built-in kinds below; a module
-// registers more, ids 16-31 (SlabKindIds.h), before the renderer compiles its first shader: RegisterClosureKind,
-// RegisterCoverKind and RegisterVariantKind, then CloseKindRegistration. KindOf and the *Kinds() lists cover both. On the GPU
-// the checked-in slabKinds.hlsli dispatches the built-ins and sends every other id to the registered dispatch, which
+// An extension (ExtensionKindModel) is a typed modulation of one closure's lobe, at most kMaxExtensionsPerClosure per closure:
+// a kind id, a declared payload size in 16-byte units and an interface (Distribution: a mean-1 factor on the specular D, as
+// the built-in Glint; Fresnel; Frame). Its strength s scales it toward the smooth lobe: S' = 1 + s (S - 1).
+//
+// Registered kinds (P5b.5, OP8.1). Ids 0-15 are the built-in kinds below; a module registers more, ids 16-31 (SlabKindIds.h),
+// before the renderer compiles its first shader: RegisterClosureKind (which registers the kind's CoverModel() too, when it has
+// one) and RegisterExtensionKind, then CloseKindRegistration. KindOf and the *Kinds() lists cover both. On the GPU the
+// checked-in slabKinds.hlsli dispatches the built-ins and sends every other id to the registered dispatch, which
 // GenerateRegisteredKindsHlsl writes for the registry as it stands (MaterialsKinds/slabRegisteredKinds.hlsli, under a shader
-// prefix the host points at the generated file; with no registered kind, the module's checked-in stub). A registered
-// kind's HlslInclude is a full include path under a prefix its module registers ("MyModule/myKind.hlsli").
+// prefix the host points at the generated file; with no registered kind, the module's checked-in stub). A registered kind's
+// HlslInclude is a full include path under a prefix its module registers ("MyModule/myKind.hlsli").
 //
-// A registered closure kind is stored in deferred storage as an extension of the base closure (layout 6, SlabStorage.h): the
-// pixel's closure 0 is built as a Slab closure from the V1 surface and then turned into the registered kind by FromBase, with
-// the kind's 16-byte record (EncodeRecord, from the material's parameters; constant per material). Registered cover and
-// variant kinds are dispatched and tested like the built-ins, but storage has no field for them yet (Materials_Module_Plan.md
-// §8, stage 11).
+// A registered closure kind is stored in deferred storage as a base Slab payload and the kind's record of RecordWords() words
+// (4 or 8; layout 8, SlabRecord.h): the closure is built as a Slab closure and turned into the registered kind by FromBase
+// with that record (EncodeRecord, from the material's parameters; constant per material). A registered extension is stored
+// as its Encode words (Units() x 4), in the record's extension part.
 
 #include <array>
 #include <cstdint>
@@ -69,14 +73,17 @@ namespace slab {
 		int parent = kSurfaceNoCover; // the cover above this one, when Layers nest
 	};
 
-	// A distribution variant (P5b.2): replaces D in one closure's specular lobe by D S, S a modulation of the half vector with
-	// mean 1, so that closure's F, G, albedos, sampler and layering stay the smooth lobe's. A kind id, a payload and the closure
-	// it modulates; a surface holds at most kSurfaceMaxVariants.
-	struct SurfaceVariant {
-		VariantKind kind = VariantKind::Glint;
+	// A closure extension (OP8.1): a kind id, a payload (what the kind's evaluation reads, ExtensionKindModel::PayloadOf of its
+	// stored words), the closure it modulates and its strength. A Distribution extension replaces D in that closure's specular
+	// lobe by D S', S a modulation of the half vector with mean 1 and S' = 1 + strength (S - 1), so the closure's F, G,
+	// albedos, sampler and layering stay the smooth lobe's. A closure carries at most kMaxExtensionsPerClosure.
+	struct SurfaceExtension {
+		ExtensionKind kind = ExtensionKind::Glint;
 		KindPayload payload{};
-		uint32_t closure = 0; // index into the surface's closures
+		uint32_t closure = 0;  // index into the surface's closures
+		double strength = 1.0; // Materials_Fit.md §2; 0 is the smooth lobe
 	};
+
 
 	struct SurfaceResponse {
 		Vec3 diffuse;
@@ -102,6 +109,17 @@ namespace slab {
 		std::array<double, 4> defaultValue{};
 	};
 
+	class CoverKindModel;
+	struct LocalFrame; // SlabSurface.h
+
+	// What a closure that lies in a Layer's top hands its kind's cover role (ClosureKindModel::MakeCover). The Slab base and
+	// T(1) travel with the closure because a SurfaceClosure carries no medium (Materials_Cutover.md W80).
+	struct CoverSource {
+		SurfaceClosure closure;     // the closure as its kind builds it (a registered kind: FromBase's result)
+		SurfaceClosure base;        // its base Slab closure (MakeSlabClosure of its parameters); for a Fuzz closure, the closure
+		Vec3 transmittance;         // T(1): its medium's normal-incidence transmittance over its crossing; 0 for an opaque closure
+	};
+
 	class ClosureKindModel {
 	public:
 		virtual ~ClosureKindModel() = default;
@@ -125,18 +143,29 @@ namespace slab {
 		// 1 / Ess(mu_v) of the guide's GGX proxy at Shape's roughness: normalizes D G2 / (4 mu_v) to integrate to 1.
 		virtual double GuideInverseEss(const SlabTables& t, const SurfaceClosure& c, double muV) const = 0;
 
-		// Registered closure kinds only (ids 16 and up). The 16-byte record of a material's parameters (as many floats as the
-		// kind defines; missing ones take the kind's defaults), and the closure the kind makes of a base Slab closure (its
-		// diffuse albedo, F0, F90, roughness, EON sigma, normal, weight and cover; MakeSlabClosure's payload) and that record.
-		// The HLSL struct defines the same as a method, SlabSurfaceClosure FromBase(SlabSurfaceClosure base, uint4 record).
-		// It also defines uint4 EncodeRecord(float4 parameters, uint count), the record of the first count parameters bit for bit as
-		// EncodeRecord gives it for those parameters rounded to float (material programs encode on the GPU; SlabKindGenericGpuTests).
-		virtual std::array<uint32_t, 4> EncodeRecord(std::span<const double> parameters) const { (void)parameters; return {}; }
-		virtual SurfaceClosure FromBase(const SurfaceClosure& base, const std::array<uint32_t, 4>& record) const { (void)record; return base; }
-		// Registered closure kinds only. The kind's own parameters, in EncodeRecord order (at most 4 floats in all): with the base
-		// Slab inputs FromBase starts from, they make the kind's node definition (MaterialGraph.h RegisteredKindSchema), which the
-		// materials module registers with the kind.
+		// Registered closure kinds only (ids 16 and up). The record of a material's parameters, RecordWords() words (4 or 8, 16 or
+		// 32 bytes; registration rejects others; words past it are zero), from as many floats as the kind defines (missing ones
+		// take the kind's defaults), and the closure the kind makes of a base Slab closure (its diffuse albedo, F0, F90,
+		// roughness, EON sigma, normal, weight and cover; MakeSlabClosure's payload) and that record. The HLSL struct defines
+		// the same as a method, SlabSurfaceClosure FromBase(SlabSurfaceClosure base, uint4 record0, uint4 record1) (record1 zero
+		// for a 4-word kind). It also defines EncodeRecord over float parameters, the record of the first count parameters bit
+		// for bit as EncodeRecord gives it for those parameters rounded to float (material programs encode on the GPU;
+		// SlabKindGenericGpuTests).
+		virtual uint32_t RecordWords() const { return 4; }
+		virtual KindWords EncodeRecord(std::span<const double> parameters) const { (void)parameters; return {}; }
+		virtual SurfaceClosure FromBase(const SurfaceClosure& base, const KindWords& record) const { (void)record; return base; }
+		// Registered closure kinds only. The kind's own parameters, in EncodeRecord order (at most RecordWords() floats in all):
+		// with the base Slab inputs FromBase starts from, they make the kind's node definition (MaterialGraph.h
+		// RegisteredKindSchema), which the materials module registers with the kind.
 		virtual std::vector<KindRecordInput> RecordInputs() const { return {}; }
+
+		// The cover role (Q3 (c)): the cover this closure makes when it lies in a Layer's top, of coverage `coverage` (1: given
+		// the closure is present), in a Layer of area `weight`, under cover `parent`. The default is the Slab kind's rule on the
+		// base: a medium closure is a Dielectric cover of its interface (F0, F90, roughness) and T(1); an opaque one a
+		// Dielectric cover transmitting nothing. The Fuzz kind makes a Fuzz cover. A registered kind keeps the default or
+		// returns its own cover kind (CoverModel()), which registration registers with it.
+		virtual SurfaceCover MakeCover(const CoverSource& source, double coverage, double weight, int parent) const;
+		virtual const CoverKindModel* CoverModel() const { return nullptr; }
 
 		// Representative closures of this kind, local frame (normal +z), for the generic kind tests (SlabKindGenericTests,
 		// SlabKindGenericGpuTests): the furnace, sampling, layering and GPU-against-CPU checks run over every kind's examples.
@@ -165,37 +194,65 @@ namespace slab {
 		virtual std::vector<SurfaceCover> ExampleCovers() const = 0;
 	};
 
-	class VariantKindModel {
+	class ExtensionKindModel {
 	public:
-		virtual ~VariantKindModel() = default;
-		virtual VariantKind Id() const = 0;
+		virtual ~ExtensionKindModel() = default;
+		virtual ExtensionKind Id() const = 0;
 		virtual std::string_view Name() const = 0;
-		virtual std::string_view HlslType() const = 0;    // the struct implementing ISlabDistributionVariant
+		virtual std::string_view HlslType() const = 0;    // the struct implementing the interface's HLSL interface
 		virtual std::string_view HlslInclude() const = 0;
+		virtual ExtensionInterface Interface() const { return ExtensionInterface::Distribution; }
+		// The stored payload's size in 16-byte units, 1 or 2 (registration rejects others).
+		virtual uint32_t Units() const { return 1; }
 
-		// S(h): the factor on D at the half vector h (the closure's local frame), whose GGX alpha is alpha (Shape's roughness
-		// squared). Zero below the horizon.
-		virtual double Modulation(const SurfaceVariant& d, double alpha, Vec3 h) const = 0;
+		// Distribution: S(h), the factor on D at the half vector h (the closure's local frame), whose GGX alpha is alpha (Shape's
+		// roughness squared); mean 1, zero below the horizon. The strength is applied by the surface (S' = 1 + s (S - 1)), not here.
+		// frame is that local frame (MakeLocalFrame of the closure's normal, SlabSurface.h; HLSL SlabMakeFrame), for a kind whose
+		// payload holds world-space quantities (a direction to project into the tangent plane, OP8.1c).
+		virtual double Modulation(const SurfaceExtension& e, double alpha, Vec3 h, const LocalFrame& frame) const {
+			(void)e, (void)alpha, (void)h, (void)frame;
+			return 1.0;
+		}
 
-		// Representative variants of this kind on closure 0, for the generic kind tests.
-		virtual std::vector<SurfaceVariant> ExampleVariants() const = 0;
+		// The extension's own parameters, as its node definition publishes them (MaterialGraph.h RegisteredExtensionSchema): at
+		// most 4 x Units() floats, consecutive Encode parameters in declaration order.
+		virtual std::vector<KindRecordInput> ParameterInputs() const { return {}; }
+		// The stored words of a material's parameters (missing ones take the defaults): the first 4 x Units() words; the rest
+		// zero. Word 0 bits 26-31 are reserved for the strength (the encoder writes it; Encode leaves them 0), except the Glint's,
+		// whose strength is in word 1 bits 26-31 (layout 7's place). The HLSL struct defines the same over float parameters,
+		// bit for bit for parameters rounded to float.
+		virtual KindWords Encode(std::span<const double> parameters) const {
+			(void)parameters;
+			return {};
+		}
+		// What the kind's evaluation reads (SurfaceExtension::payload) from its stored words, the strength bits ignored.
+		virtual KindPayload PayloadOf(const KindWords& words) const {
+			(void)words;
+			return {};
+		}
+
+		// Representative extensions of this kind on closure 0, for the generic kind tests.
+		virtual std::vector<SurfaceExtension> ExampleExtensions() const = 0;
 	};
 
 	const ClosureKindModel& KindOf(ClosureKind kind);
 	const CoverKindModel& KindOf(CoverKind kind);
 	inline const ClosureKindModel& KindOf(const SurfaceClosure& c) { return KindOf(c.kind); }
 	inline const CoverKindModel& KindOf(const SurfaceCover& c) { return KindOf(c.kind); }
-	const VariantKindModel& KindOf(VariantKind kind);
-	inline const VariantKindModel& KindOf(const SurfaceVariant& d) { return KindOf(d.kind); }
+	const ExtensionKindModel& KindOf(ExtensionKind kind);
+	inline const ExtensionKindModel& KindOf(const SurfaceExtension& e) { return KindOf(e.kind); }
 	std::span<const ClosureKindModel* const> ClosureKinds();
 	std::span<const CoverKindModel* const> CoverKinds();
-	std::span<const VariantKindModel* const> VariantKinds();
+	std::span<const ExtensionKindModel* const> ExtensionKinds();
 
 	// Registration (ids 16-31). The registry keeps the reference: a kind must outlive every use. Throws std::invalid_argument for
-	// an id outside 16-31, an id or name already taken, and std::logic_error once registration is closed.
+	// an id outside 16-31, an id or name already taken, a closure kind's RecordWords() other than 4 or 8 or RecordInputs() past
+	// it, an extension's Units() other than 1 or 2 or ParameterInputs() past 4 x Units(), and std::logic_error once
+	// registration is closed. RegisterClosureKind also registers kind.CoverModel() when it is not null (ids 16-31, the same
+	// checks). RegisterExtensionKind throws std::invalid_argument for a Fresnel or Frame extension: lighting has no dispatch for
+	// those interfaces yet (Materials_Cutover.md W77).
 	void RegisterClosureKind(const ClosureKindModel& kind);
-	void RegisterCoverKind(const CoverKindModel& kind);
-	void RegisterVariantKind(const VariantKindModel& kind);
+	void RegisterExtensionKind(const ExtensionKindModel& kind);
 	// Ends registration: the renderer calls it before its first shader compile, since the generated dispatch is part of every
 	// shader that lights a slab. Idempotent.
 	void CloseKindRegistration();
@@ -203,14 +260,20 @@ namespace slab {
 	bool HasRegisteredKinds();
 	// A closure kind by its Name() (built-in or registered), or nullptr.
 	const ClosureKindModel* FindClosureKind(std::string_view name);
+	// An extension kind by its Name() (built-in or registered), or nullptr.
+	const ExtensionKindModel* FindExtensionKind(std::string_view name);
 	inline bool IsRegisteredKindId(uint32_t id) { return id >= kFirstRegisteredKindId && id <= kLastRegisteredKindId; }
 
 	// slabKinds.hlsli as the built-in kinds define it.
 	std::string GenerateKindsHlsl();
-	// MaterialsKinds/slabRegisteredKinds.hlsli for the registry as it stands: the registered kinds' ids and includes, their
-	// dispatch (SlabRegisteredClosureKind*, SlabRegisteredCoverKind*, SlabRegisteredVariantKind*), SlabExtensionClosureFromBase and
-	// SlabExtensionEncodeRecord.
-	// With no registered kind it is the module's checked-in stub.
+	// MaterialsKinds/slabRegisteredKinds.hlsli for the registry as it stands. First its limits (guard
+	// SLAB_REGISTERED_KIND_LIMITS_HLSLI; SLAB_REGISTERED_KIND_LIMITS_ONLY stops there): SLAB_REGISTERED_CLOSURE_KIND_COUNT,
+	// SLAB_REGISTERED_EXTENSION_KIND_COUNT, SLAB_REGISTERED_RECORD_WORDS (4, or 8 when a kind's record is 32 bytes),
+	// SLAB_EXTENSION_SLOTS (1 with no registered extension kind: the glint's slot alone, else 2), SLAB_EXTENSION_SLOT_UNITS (the
+	// widest extension's units), SlabRegisteredClosureKindRecordWords and SlabRegisteredExtensionKindUnits. Then the dispatch:
+	// the kinds' ids and includes, SlabRegisteredClosureKind* (the ISlabClosureKind methods, FromBase, EncodeRecord, MakeCover:
+	// false for a kind keeping the default cover role), SlabRegisteredCoverKind*, SlabRegisteredExtensionKindModulation,
+	// PayloadOf and Encode. With no registered kind it is the module's checked-in stub.
 	std::string GenerateRegisteredKindsHlsl();
 
 	// The Slab closure kind: the slab BSDF (GGX specular with Turquin's compensation over EON diffuse scaled by the specular's
@@ -250,11 +313,19 @@ namespace slab {
 	SurfaceCover MakeFuzzCover(const FuzzParameters& p, double coverage, Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0, int parent = kSurfaceNoCover);
 	FuzzParameters FuzzCoverParameters(const SurfaceCover& c);
 
-	// The Glint variant (SlabGlint.h): Kemppinen et al. 2025's glinty NDF over a closure's GGX. Payload: (cell.x, cell.y,
-	// fraction.x, fraction.y) (sigma.xx, sigma.xy, sigma.yy, microRoughness) (level, blend, 0, 0), the context as deferred
-	// storage holds it.
-	SurfaceVariant MakeGlintVariant(const GlintContext& c, uint32_t closure);
-	GlintContext GlintVariantContext(const SurfaceVariant& d);
+	// The Glint extension (SlabGlint.h), a Distribution extension of one unit: Kemppinen et al. 2025's glinty NDF over a
+	// closure's GGX. Payload: (cell.x, cell.y, fraction.x, fraction.y) (sigma.xx, sigma.xy, sigma.yy, microRoughness) (level,
+	// blend, 0, 0), the context as deferred storage holds it. Its stored words are EncodeGlint's, strength in word 1 bits 26-31.
+	SurfaceExtension MakeGlintExtension(const GlintContext& c, uint32_t closure, double strength = 1.0);
+	GlintContext GlintExtensionContext(const SurfaceExtension& e);
+
+	// A closure's kind closure (MakeSlabClosure, MakeFuzzClosure, or a registered kind's FromBase of its base and record).
+	SurfaceClosure MakeKindClosure(const SlabParameters& p, Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0, int cover = kSurfaceNoCover);
+	// The cover a closure of parameters p makes in a top (its kind's MakeCover), its medium crossed over `crossing` meters.
+	SurfaceCover MakeClosureCover(const SlabParameters& p, double crossing, double coverage = 1.0, Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0,
+		int parent = kSurfaceNoCover);
+	// A medium's normal-incidence transmittance through `thickness` meters (1 at no thickness); 0 for an opaque closure.
+	Vec3 ClosureMediumTransmittance(const SlabParameters& p, double thickness);
 
 	// Shared by kinds: the visible-normal GGX reflection density of l for view v (local frame), and the cosine sampler.
 	double GgxReflectionPdf(double alpha, Vec3 l, Vec3 v);

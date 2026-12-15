@@ -2,9 +2,9 @@
 
 // Glints (docs/material/Slab_Implementation_Plan.md P5b.2): Kemppinen, Paulin, Thonat, Thiery, Lehtinen and Boubekeur 2025,
 // "Evaluating and Sampling Glinty NDFs in Constant Time" (TOG 44(6) 255), as a distribution variant of a closure's specular
-// lobe (SlabKinds.h VariantKindModel): D(h) becomes D(h) S(x, T(h)), S a dimensionless modulation whose mean over the surface
+// lobe (SlabKinds.h ExtensionKindModel, a Distribution extension): D(h) becomes D(h) S(x, T(h)), S a dimensionless modulation whose mean over the surface
 // is 1, so the closure's F, G, albedos, sampler and every layering quantity stay the smooth lobe's. The GPU twin is
-// shaders/Include/slab/slabVariantGlint.hlsli, formula for formula; SlabGlintTests checks this model, SlabSurfaceGpuTests the
+// shaders/include/slabExtensionGlint.hlsli with slabGlint.hlsli, formula for formula; SlabGlintTests checks this model, SlabSurfaceGpuTests the
 // twin against it.
 //
 // Conventions (where the paper's printed normalizations are ambiguous, these are the ones its writeup recommends, §4.1):

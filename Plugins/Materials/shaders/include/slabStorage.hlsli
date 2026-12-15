@@ -18,7 +18,7 @@
 // slabGlint.hlsli SlabEncodeGlint). Layout 5 adds the domain bit (19): a contributor with its own BSDF wrote the pixel and
 // lights it itself; closure count 0, and generic lighting skips it (SlabHeaderIsDomain). Layout 6 (P5b.5) adds the extension
 // kind (bits 20-24): closure 0 is the registered closure kind it names (ids 16-31), built as a Slab closure and turned into it
-// with the 16-byte record in materials.surface.slab-ext (R32G32B32A32_UInt; SlabExtensionClosureFromBase). SlabStorage.h has
+// with the 16-byte record in materials.surface.slab-ext (R32G32B32A32_UInt; SlabRegisteredClosureKindFromBase). SlabStorage.h has
 // the rest.
 
 #include "MaterialsShaders/include/slabGlint.hlsli"

@@ -1,15 +1,15 @@
 #pragma once
 
-// Kind registration (P5b.5; BasicRenderer's docs/material/Materials_Module_Plan.md stage 11): a module outside the materials
-// module adds closure, cover and variant kinds. A kind is a SlabCore model (SlabCore/SlabKinds.h ClosureKindModel,
-// CoverKindModel or VariantKindModel, ids 16-31) and an HLSL struct implementing the matching interface in a file under the
-// module's own shader prefix. Register before the host compiles its first shader; the host then closes registration and
-// points kKindsShaderPrefix at the registered kinds' dispatch (WriteRegisteredKindsHlsl), so every slab consumer (deferred,
-// stochastic, path tracing, forward) dispatches to them without being edited.
+// Kind registration (P5b.5, OP8.1; BasicRenderer's docs/material/Materials_Module_Plan.md stage 11): a module outside the
+// materials module adds closure kinds (with their cover role) and closure extensions. A kind is a SlabCore model
+// (SlabCore/SlabKinds.h ClosureKindModel or ExtensionKindModel, ids 16-31) and an HLSL struct implementing the matching
+// interface in a file under the module's own shader prefix. Register before the host compiles its first shader; the host then
+// closes registration and points kKindsShaderPrefix at the registered kinds' dispatch (WriteRegisteredKindsHlsl), so every
+// slab consumer (deferred, stochastic, path tracing, forward) dispatches to them without being edited.
 //
-// Storage holds registered closure kinds only, as closure 0's extension (header bits 20-24, the materials.surface.slab-ext
-// plane): a material names one through its description's extension kind, with constant parameters the kind encodes into its
-// 16-byte record. Registered cover and variant kinds dispatch and are tested like the built-ins, but nothing stores them yet.
+// Storage (layout 8, SlabCore/SlabRecord.h): a registered closure kind is a base Slab payload and its record (16 or 32 bytes);
+// a registered extension is its kind id in the record's extension table and its payload (16 or 32 bytes). A cover is a
+// closure kind's role (ClosureKindModel::CoverModel), registered with its closure kind; there is no standalone cover kind.
 
 #include <SlabCore/SlabKinds.h>
 
@@ -39,8 +39,11 @@ struct KindShaderRoot {
 // then the model's RecordInputs), so documents and the material library build its closures through one schema. Throws
 // std::invalid_argument when a different schema is already registered for its id.
 void RegisterClosureKind(const slab::ClosureKindModel& kind, KindShaderRoot root);
-void RegisterCoverKind(const slab::CoverKindModel& kind, KindShaderRoot root);
-void RegisterVariantKind(const slab::VariantKindModel& kind, KindShaderRoot root);
+// An extension's node definition is registered with it (SlabCore MaterialGraph.h RegisteredExtensionSchema: br_ext_<name>, an
+// operator on a surface with the model's ParameterInputs). Throws as slab::RegisterExtensionKind does (a Fresnel or Frame
+// extension: no lighting dispatch yet, Materials_Cutover.md W77), and std::invalid_argument when a different schema is
+// already registered for its node.
+void RegisterExtensionKind(const slab::ExtensionKindModel& kind, KindShaderRoot root);
 
 // The shader roots registered with kinds, in registration order (one per distinct prefix).
 std::vector<KindShaderRoot> RegisteredKindShaderRoots();

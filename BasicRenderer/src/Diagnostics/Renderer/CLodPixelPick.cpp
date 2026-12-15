@@ -125,7 +125,7 @@ namespace br::diagnostics {
 			pick.slabSlabClosure = header.slabClosure;
 			pick.slabFuzz = header.fuzzClosure;
 			pick.slabRegistered = header.registeredClosure;
-			pick.slabGlint = header.glint;
+			pick.slabGlint = header.extensions;
 			pick.slabDielectricCover = header.dielectricCover;
 			pick.slabFuzzCover = header.fuzzCover;
 			pick.slabOpaqueCover = header.opaqueCover;

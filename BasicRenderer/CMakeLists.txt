@@ -1002,11 +1002,12 @@ if(WIN32)
     # the materials module registered (P5b.5).
     add_executable(SlabKindGenericGpuTests "tests/SlabKindGenericGpuTests.cpp")
     target_link_libraries(SlabKindGenericGpuTests PRIVATE ORGExampleMaterialKinds::ExampleMaterialKinds SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
-    target_include_directories(SlabKindGenericGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
+    target_include_directories(SlabKindGenericGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include" "${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/tests")
     target_compile_features(SlabKindGenericGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(SlabKindGenericGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
         "SLAB_KIND_GENERIC_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_kind_generic_test.hlsl\""
         "EXAMPLE_KINDS_SHADER_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/shaders\""
+        "TEST_KINDS_SHADER_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/tests/TestKinds\""
         "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
     # The imported MaterialX node functions (mxStdlib.hlsli, Materials_Overhaul_Plan.md §4.3) on WARP against their C++ twins in
     # SlabCore, every function through the generated dispatch; also compiled at cs_6_6. Reads the staged MaterialsShaders/
@@ -1896,7 +1897,7 @@ PRIVATE
     BasicRenderer::HairPlugin
     BasicRenderer::ProceduralWindPlugin
     ORGTransparency::Samples  # BR_DEMO_OIT_SAMPLE
-    ORGExampleMaterialKinds::ExampleMaterialKinds  # BR_EXAMPLE_MATERIAL_KINDS
+    ORGExampleMaterialKinds::ExampleMaterialKinds  # registered at startup (RegisterExampleKinds)
     ${BASICRENDERER_SPDLOG_TARGET}
     imgui::imgui
     Pix::headers

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 
@@ -280,6 +281,11 @@ namespace slab {
 			double GuideInverseEss(const SlabTables& t, const SurfaceClosure&, double muV) const override {
 				return 1.0 / (std::max)(LookupGgx(t, 1.0, muV).Ess(), 1.0e-6);
 			}
+
+			// A fuzz in a top is a Fuzz cover of its own colour and roughness.
+			SurfaceCover MakeCover(const CoverSource& source, double coverage, double weight, int parent) const override {
+				return MakeFuzzCover(FuzzClosureParameters(source.closure), coverage, source.closure.normal, weight, parent);
+			}
 		};
 
 		class FuzzCoverKindModel final : public CoverKindModel {
@@ -336,14 +342,14 @@ namespace slab {
 		const ClosureKindModel* const kClosureKinds[] = { &kSlabClosure, &kFuzzClosure };
 		const CoverKindModel* const kCoverKinds[] = { &kDielectricCover, &kFuzzCover };
 
-		// The Glint variant (slabVariantGlint.hlsli, SlabGlint.h).
-		class GlintVariantModel final : public VariantKindModel {
+		// The Glint extension (slabExtensionGlint.hlsli, SlabGlint.h): a Distribution extension of one unit.
+		class GlintExtensionModel final : public ExtensionKindModel {
 		public:
-			VariantKind Id() const override { return VariantKind::Glint; }
+			ExtensionKind Id() const override { return ExtensionKind::Glint; }
 			std::string_view Name() const override { return "GLINT"; }
-			std::string_view HlslType() const override { return "SlabVariantGlint"; }
-			std::string_view HlslInclude() const override { return "slabVariantGlint.hlsli"; }
-			std::vector<SurfaceVariant> ExampleVariants() const override {
+			std::string_view HlslType() const override { return "SlabExtensionGlint"; }
+			std::string_view HlslInclude() const override { return "slabExtensionGlint.hlsli"; }
+			std::vector<SurfaceExtension> ExampleExtensions() const override {
 				GlintContext dense;
 				dense.level = 9;
 				dense.blend = 0.6;
@@ -356,13 +362,32 @@ namespace slab {
 				sparse.blend = 0.4;
 				sparse.sigma = { 0.0225, 0.00675, 0.018 };
 				sparse.microRoughness = 0.08;
-				return { MakeGlintVariant(dense, 0), MakeGlintVariant(sparse, 0) };
+				return { MakeGlintExtension(dense, 0), MakeGlintExtension(sparse, 0) };
 			}
-			double Modulation(const SurfaceVariant& d, double alpha, Vec3 h) const override { return GlintModulation(GlintVariantContext(d), alpha, h); }
+			double Modulation(const SurfaceExtension& e, double alpha, Vec3 h, const LocalFrame&) const override {
+				return GlintModulation(GlintExtensionContext(e), alpha, h);
+			}
+			// Parameters: the payload's ten values in order (cell.x, cell.y, fraction.x, fraction.y, sigma.xx, sigma.xy, sigma.yy,
+			// microRoughness, level, blend); EncodeGlint's words, the strength bits (word 1 bits 26-31) clear.
+			KindWords Encode(std::span<const double> p) const override {
+				const auto at = [&](size_t i) { return i < p.size() ? p[i] : 0.0; };
+				GlintContext c;
+				c.cell = { uint32_t((std::max)(at(0), 0.0)), uint32_t((std::max)(at(1), 0.0)) };
+				c.fraction = { at(2), at(3) };
+				c.sigma = { at(4), at(5), at(6) };
+				c.microRoughness = at(7);
+				c.level = uint32_t((std::max)(at(8), 0.0));
+				c.blend = at(9);
+				const std::array<uint32_t, 4> g = EncodeGlint(c);
+				return { g[0], g[1] & ~(63u << 26), g[2], g[3], 0u, 0u, 0u, 0u };
+			}
+			KindPayload PayloadOf(const KindWords& words) const override {
+				return MakeGlintExtension(DecodeGlint({ words[0], words[1] & ~(63u << 26), words[2], words[3] }), 0).payload;
+			}
 		};
 
-		const GlintVariantModel kGlintVariant;
-		const VariantKindModel* const kVariantKinds[] = { &kGlintVariant };
+		const GlintExtensionModel kGlintExtension;
+		const ExtensionKindModel* const kExtensionKinds[] = { &kGlintExtension };
 
 		// The registry: the built-ins, then the registered kinds in registration order. Written only before
 		// CloseKindRegistration, read after it (the renderer closes it before anything compiles or lights).
@@ -396,7 +421,7 @@ namespace slab {
 			bool closed = false;
 			KindList<ClosureKindModel> closures{ std::span<const ClosureKindModel* const>(kClosureKinds) };
 			KindList<CoverKindModel> covers{ std::span<const CoverKindModel* const>(kCoverKinds) };
-			KindList<VariantKindModel> variants{ std::span<const VariantKindModel* const>(kVariantKinds) };
+			KindList<ExtensionKindModel> extensions{ std::span<const ExtensionKindModel* const>(kExtensionKinds) };
 		};
 
 		Registry& TheRegistry() {
@@ -413,7 +438,7 @@ namespace slab {
 		}
 
 		template <class Kind>
-		void Register(KindList<Kind>& list, const Kind& kind, std::string_view what) {
+		void CheckRegistration(const KindList<Kind>& list, const Kind& kind, std::string_view what) {
 			Registry& r = TheRegistry();
 			if (r.closed) throw std::logic_error(std::format("slab {} kind registration is closed ('{}')", what, kind.Name()));
 			const uint32_t id = uint32_t(kind.Id());
@@ -426,7 +451,12 @@ namespace slab {
 			}
 			if (list.Find(id) != nullptr) throw std::invalid_argument(std::format("slab {} kind id {} is taken ('{}')", what, id, kind.Name()));
 			if (list.FindName(kind.Name()) != nullptr) throw std::invalid_argument(std::format("slab {} kind name '{}' is taken", what, kind.Name()));
-			list.all.push_back(&kind);
+		}
+
+		uint32_t InputFloats(std::span<const KindRecordInput> inputs) {
+			uint32_t floats = 0;
+			for (const KindRecordInput& input : inputs) floats += input.components;
+			return floats;
 		}
 
 		// One method of a kind interface: its documentation, HLSL signature, the call's arguments and what the dispatch returns
@@ -471,9 +501,21 @@ namespace slab {
 				"float3", "MeanRoundTrip", "SlabSurfaceCover c", "c", "1.0f.xxx" },
 		};
 
-		constexpr KindMethod kVariantMethods[] = {
-			{ "S(h): the factor on D at the half vector h (the closure's local frame), whose GGX alpha is alpha; zero below the horizon.", "float",
-				"Modulation", "SlabSurfaceVariant d, float alpha, float3 h", "d, alpha, h", "1.0f" },
+		// The Distribution extension interface (ISlabDistributionExtension). Modulation dispatches on the extension's kind,
+		// PayloadOf on a kind argument (the stored words have no kind of their own).
+		constexpr KindMethod kExtensionModulation[] = {
+			{ "S(h): the factor on D at the half vector h (the closure's local frame, `frame`: SlabMakeFrame of its normal), whose GGX\n"
+			  "    // alpha is alpha; zero below the horizon. The caller applies the strength (S' = 1 + strength (S - 1)).",
+				"float", "Modulation", "SlabSurfaceExtension e, float alpha, float3 h, SlabFrame frame", "e, alpha, h, frame", "1.0f" },
+		};
+		constexpr KindMethod kExtensionPayload[] = {
+			{ "The payload (p0..p2; kind, closure and strength are the caller's) of its stored words, Units() x 4 of them in words0 then\n"
+			  "    // words1, the strength bits clear (ExtensionKindModel::PayloadOf).",
+				"SlabSurfaceExtension", "PayloadOf", "uint kind, uint4 words0, uint4 words1", "words0, words1", "(SlabSurfaceExtension)0" },
+		};
+		constexpr KindMethod kExtensionInterface[] = {
+			kExtensionModulation[0],
+			{ kExtensionPayload[0].doc, kExtensionPayload[0].result, kExtensionPayload[0].name, "uint4 words0, uint4 words1", "", "" },
 		};
 
 		void WriteInterface(std::string& out, std::string_view name, std::string_view doc, std::span<const KindMethod> methods) {
@@ -485,23 +527,35 @@ namespace slab {
 			out += "};\n\n";
 		}
 
-		// The dispatch over kinds; an id none of them has goes to defaultPrefix's function of the same method (the built-in
-		// dispatch hands it to the registered one), or, without one, returns the method's fallback.
+		// The dispatch over kinds, switching on `selector` (the kind id expression); an id none of them has goes to defaultPrefix's
+		// function of the same method with defaultArguments (the built-in dispatch hands it to the registered one), or, without
+		// one, returns the method's fallback.
 		template <class Kind>
-		void WriteDispatch(std::string& out, std::string_view prefix, std::string_view idPrefix, std::string_view self,
-			std::span<const Kind* const> kinds, std::span<const KindMethod> methods, std::string_view defaultPrefix) {
+		void WriteDispatch(std::string& out, std::string_view prefix, std::string_view idPrefix, std::string_view selector,
+			std::span<const Kind* const> kinds, std::span<const KindMethod> methods, std::string_view defaultPrefix, std::string_view defaultArguments = {}) {
 			for (const KindMethod& m : methods) {
-				out += std::format("{} {}{}({})\n{{\n    switch ({}.kind)\n    {{\n", m.result, prefix, m.name, m.parameters, self);
+				out += std::format("{} {}{}({})\n{{\n    switch ({})\n    {{\n", m.result, prefix, m.name, m.parameters, selector);
 				for (const Kind* kind : kinds) {
-					out += std::format("    case {}{}:\n    {{\n        {} kind;\n        return kind.{}({});\n    }}\n", idPrefix, kind->Name(),
+					out += std::format("    case {}{}:\n    {{\n        {} k;\n        return k.{}({});\n    }}\n", idPrefix, kind->Name(),
 						kind->HlslType(), m.name, m.arguments);
 				}
 				if (defaultPrefix.empty()) {
 					out += std::format("    default:\n        return {};\n    }}\n}}\n\n", m.fallback);
 				} else {
-					out += std::format("    default:\n        return {}{}({});\n    }}\n}}\n\n", defaultPrefix, m.name, m.arguments);
+					out += std::format("    default:\n        return {}{}({});\n    }}\n}}\n\n", defaultPrefix, m.name, defaultArguments.empty() ? m.arguments : defaultArguments);
 				}
 			}
+		}
+
+		// A switch over registered kinds with a body per kind (`body` formats with the kind's HLSL type) and a default body.
+		template <class Kind>
+		void WriteSwitch(std::string& out, std::string_view signature, std::string_view doc, std::string_view selector, std::string_view idPrefix,
+			std::span<const Kind* const> kinds, const std::function<std::string(const Kind&)>& body, std::string_view fallback) {
+			out += std::format("{}{}\n{{\n    switch ({})\n    {{\n", doc, signature, selector);
+			for (const Kind* kind : kinds) {
+				out += std::format("    case {}{}:\n    {{\n{}    }}\n", idPrefix, kind->Name(), body(*kind));
+			}
+			out += std::format("    default:\n{}    }}\n}}\n\n", fallback);
 		}
 	}
 
@@ -520,27 +574,56 @@ namespace slab {
 	std::span<const ClosureKindModel* const> ClosureKinds() { return TheRegistry().closures.all; }
 	std::span<const CoverKindModel* const> CoverKinds() { return TheRegistry().covers.all; }
 
-	const VariantKindModel& KindOf(VariantKind kind) {
-		const VariantKindModel* found = TheRegistry().variants.Find(uint32_t(kind));
-		if (found == nullptr) throw std::out_of_range(std::format("unknown variant kind {}", uint32_t(kind)));
+	const ExtensionKindModel& KindOf(ExtensionKind kind) {
+		const ExtensionKindModel* found = TheRegistry().extensions.Find(uint32_t(kind));
+		if (found == nullptr) throw std::out_of_range(std::format("unknown extension kind {}", uint32_t(kind)));
 		return *found;
 	}
 
-	std::span<const VariantKindModel* const> VariantKinds() { return TheRegistry().variants.all; }
+	std::span<const ExtensionKindModel* const> ExtensionKinds() { return TheRegistry().extensions.all; }
 
 	void RegisterClosureKind(const ClosureKindModel& kind) {
 		std::lock_guard lock(TheRegistry().mutex);
-		Register(TheRegistry().closures, kind, "closure");
+		Registry& r = TheRegistry();
+		CheckRegistration(r.closures, kind, "closure");
+		const uint32_t words = kind.RecordWords();
+		if (words != 4 && words != 8) {
+			throw std::invalid_argument(std::format("slab closure kind '{}': RecordWords() is {}; a record is 4 or 8 words (16 or 32 bytes)", kind.Name(), words));
+		}
+		const std::vector<KindRecordInput> inputs = kind.RecordInputs();
+		if (InputFloats(inputs) > words) {
+			throw std::invalid_argument(std::format("slab closure kind '{}': its record inputs take {} floats, past its {}-word record", kind.Name(),
+				InputFloats(inputs), words));
+		}
+		// The cover role: a kind that answers its own cover registers that cover kind with itself.
+		const CoverKindModel* cover = kind.CoverModel();
+		if (cover != nullptr) {
+			CheckRegistration(r.covers, *cover, "cover");
+		}
+		r.closures.all.push_back(&kind);
+		if (cover != nullptr) {
+			r.covers.all.push_back(cover);
+		}
 	}
 
-	void RegisterCoverKind(const CoverKindModel& kind) {
+	void RegisterExtensionKind(const ExtensionKindModel& kind) {
 		std::lock_guard lock(TheRegistry().mutex);
-		Register(TheRegistry().covers, kind, "cover");
-	}
-
-	void RegisterVariantKind(const VariantKindModel& kind) {
-		std::lock_guard lock(TheRegistry().mutex);
-		Register(TheRegistry().variants, kind, "variant");
+		Registry& r = TheRegistry();
+		CheckRegistration(r.extensions, kind, "extension");
+		if (kind.Interface() != ExtensionInterface::Distribution) {
+			// Materials_Cutover.md W77: the dispatch comes with the first kind of that interface.
+			throw std::invalid_argument(std::format("slab extension kind '{}': no lighting dispatch for this interface yet (only Distribution)", kind.Name()));
+		}
+		const uint32_t units = kind.Units();
+		if (units != 1 && units != 2) {
+			throw std::invalid_argument(std::format("slab extension kind '{}': Units() is {}; an extension is 1 or 2 units of 16 bytes", kind.Name(), units));
+		}
+		const std::vector<KindRecordInput> inputs = kind.ParameterInputs();
+		if (InputFloats(inputs) > 4 * units) {
+			throw std::invalid_argument(std::format("slab extension kind '{}': its parameters take {} floats, past its {} words", kind.Name(),
+				InputFloats(inputs), 4 * units));
+		}
+		r.extensions.all.push_back(&kind);
 	}
 
 	void CloseKindRegistration() {
@@ -555,10 +638,12 @@ namespace slab {
 
 	bool HasRegisteredKinds() {
 		const Registry& r = TheRegistry();
-		return !r.closures.Registered().empty() || !r.covers.Registered().empty() || !r.variants.Registered().empty();
+		return !r.closures.Registered().empty() || !r.covers.Registered().empty() || !r.extensions.Registered().empty();
 	}
 
 	const ClosureKindModel* FindClosureKind(std::string_view name) { return TheRegistry().closures.FindName(name); }
+
+	const ExtensionKindModel* FindExtensionKind(std::string_view name) { return TheRegistry().extensions.FindName(name); }
 
 	std::string GenerateKindsHlsl() {
 		std::string out;
@@ -566,35 +651,41 @@ namespace slab {
 		out += "// Generated by SlabCore's GenerateKindsHlsl (SlabCore/SlabKinds.h) from its kind registry: do not edit. Change the\n"
 			   "// registry and run SlabSurfaceTests with SLAB_WRITE_KINDS_HLSL=1 to rewrite it; SlabSurfaceTests fails while the two differ.\n"
 			   "// slabSurface.hlsli includes it after the types and helpers kinds use. A kind is a struct implementing ISlabClosureKind or\n"
-			   "// ISlabCoverKind over its payload (SlabSurfaceClosure.p0..p2, SlabSurfaceCover.p0..p2), a distribution variant one\n"
-			   "// implementing ISlabDistributionVariant over SlabSurfaceVariant.p0..p2; DXC rejects one that misses a method or changes a\n"
-			   "// signature. Its CPU twin is a ClosureKindModel, CoverKindModel or VariantKindModel in SlabCore, which the same tests\n"
-			   "// compare it with.\n\n";
+			   "// ISlabCoverKind over its payload (SlabSurfaceClosure.p0..p2, SlabSurfaceCover.p0..p2), a closure extension one implementing\n"
+			   "// its interface's (ISlabDistributionExtension) over SlabSurfaceExtension.p0..p2; DXC rejects one that misses a method or\n"
+			   "// changes a signature. Its CPU twin is a ClosureKindModel, CoverKindModel or ExtensionKindModel in SlabCore, which the same\n"
+			   "// tests compare it with.\n\n";
 		for (const ClosureKindModel* kind : kClosureKinds) out += std::format("#define SLAB_CLOSURE_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
 		for (const CoverKindModel* kind : kCoverKinds) out += std::format("#define SLAB_COVER_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
-		for (const VariantKindModel* kind : kVariantKinds) out += std::format("#define SLAB_VARIANT_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
+		for (const ExtensionKindModel* kind : kExtensionKinds) out += std::format("#define SLAB_EXTENSION_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
 		out += "\n";
 		WriteInterface(out, "ISlabClosureKind",
 			"A closure kind: a BSDF with two lobes, SLAB_LOBE_SPECULAR answering in the specular channel and SLAB_LOBE_DIFFUSE in the diffuse.",
 			kClosureMethods);
 		WriteInterface(out, "ISlabCoverKind", "A cover kind: an interface over closures, summarised by its transmission and interreflection.",
 			kCoverMethods);
-		WriteInterface(out, "ISlabDistributionVariant",
-			"A distribution variant: a factor on one closure's specular D with mean 1, so the closure's F, G, albedos and sampler stay its own.",
-			kVariantMethods);
+		WriteInterface(out, "ISlabDistributionExtension",
+			"A Distribution extension: a factor on one closure's specular D with mean 1, so the closure's F, G, albedos and sampler stay its own.",
+			kExtensionInterface);
 		// Through the module's shader prefix: the kinds live in the materials module's shaders/include/ (MaterialsShaders/include/).
 		for (const ClosureKindModel* kind : kClosureKinds) out += std::format("#include \"MaterialsShaders/include/{}\"\n", kind->HlslInclude());
 		for (const CoverKindModel* kind : kCoverKinds) out += std::format("#include \"MaterialsShaders/include/{}\"\n", kind->HlslInclude());
-		for (const VariantKindModel* kind : kVariantKinds) out += std::format("#include \"MaterialsShaders/include/{}\"\n", kind->HlslInclude());
+		for (const ExtensionKindModel* kind : kExtensionKinds) out += std::format("#include \"MaterialsShaders/include/{}\"\n", kind->HlslInclude());
 		out += "\n// The kinds modules registered (ids 16 and up) and their dispatch, which the defaults below call: generated for the registry\n"
 			   "// when the renderer starts (GenerateRegisteredKindsHlsl), the materials module's stub (none registered) otherwise.\n"
 			   "#include \"MaterialsKinds/slabRegisteredKinds.hlsli\"\n\n";
-		WriteDispatch<ClosureKindModel>(out, "SlabClosureKind", "SLAB_CLOSURE_KIND_", "c", std::span<const ClosureKindModel* const>(kClosureKinds),
+		WriteDispatch<ClosureKindModel>(out, "SlabClosureKind", "SLAB_CLOSURE_KIND_", "c.kind", std::span<const ClosureKindModel* const>(kClosureKinds),
 			kClosureMethods, "SlabRegisteredClosureKind");
-		WriteDispatch<CoverKindModel>(out, "SlabCoverKind", "SLAB_COVER_KIND_", "c", std::span<const CoverKindModel* const>(kCoverKinds), kCoverMethods,
+		WriteDispatch<CoverKindModel>(out, "SlabCoverKind", "SLAB_COVER_KIND_", "c.kind", std::span<const CoverKindModel* const>(kCoverKinds), kCoverMethods,
 			"SlabRegisteredCoverKind");
-		WriteDispatch<VariantKindModel>(out, "SlabVariantKind", "SLAB_VARIANT_KIND_", "d", std::span<const VariantKindModel* const>(kVariantKinds),
-			kVariantMethods, "SlabRegisteredVariantKind");
+		const std::span<const ExtensionKindModel* const> extensions(kExtensionKinds);
+		WriteDispatch<ExtensionKindModel>(out, "SlabExtensionKind", "SLAB_EXTENSION_KIND_", "e.kind", extensions, kExtensionModulation, "SlabRegisteredExtensionKind");
+		WriteDispatch<ExtensionKindModel>(out, "SlabExtensionKind", "SLAB_EXTENSION_KIND_", "kind", extensions, kExtensionPayload, "SlabRegisteredExtensionKind",
+			"kind, words0, words1");
+		WriteSwitch<ExtensionKindModel>(out, "uint SlabExtensionKindUnits(uint kind)",
+			"// The stored payload's size in 16-byte units (ExtensionKindModel::Units).\n", "kind", "SLAB_EXTENSION_KIND_", extensions,
+			[](const ExtensionKindModel& kind) { return std::format("        return {}u;\n", kind.Units()); },
+			"        return SlabRegisteredExtensionKindUnits(kind);\n");
 		out += "#endif // SLAB_KINDS_HLSLI\n";
 		return out;
 	}
@@ -603,40 +694,100 @@ namespace slab {
 		const Registry& r = TheRegistry();
 		const std::vector<const ClosureKindModel*> closures = r.closures.Registered();
 		const std::vector<const CoverKindModel*> covers = r.covers.Registered();
-		const std::vector<const VariantKindModel*> variants = r.variants.Registered();
+		// Every registered extension is a Distribution one (RegisterExtensionKind, W77): one dispatch, ISlabDistributionExtension's.
+		const std::vector<const ExtensionKindModel*> extensions = r.extensions.Registered();
+		uint32_t recordWords = 4, units = 1;
+		for (const ClosureKindModel* kind : closures) recordWords = (std::max)(recordWords, kind->RecordWords());
+		for (const ExtensionKindModel* kind : extensions) units = (std::max)(units, kind->Units());
 		std::string out;
-		out += "#ifndef SLAB_REGISTERED_KINDS_HLSLI\n#define SLAB_REGISTERED_KINDS_HLSLI\n\n";
+		out += "#ifndef SLAB_REGISTERED_KIND_LIMITS_HLSLI\n#define SLAB_REGISTERED_KIND_LIMITS_HLSLI\n\n";
 		out += "// Generated by SlabCore's GenerateRegisteredKindsHlsl (SlabCore/SlabKinds.h) for the kinds modules registered: do not edit.\n"
-			   "// slabKinds.hlsli includes it after the built-in kinds; its dispatch takes the ids the built-in dispatch does not know.\n\n";
-		// How many closure kinds can be a pixel's extension kind: lighting compiles the extension's loads out without one.
+			   "// slabKinds.hlsli includes it after the built-in kinds; its dispatch takes the ids the built-in dispatch does not know.\n"
+			   "//\n"
+			   "// The registry's limits come first, apart: materialClosure.hlsli includes this file with SLAB_REGISTERED_KIND_LIMITS_ONLY\n"
+			   "// defined and sizes the closures' storage from them. With only the built-in glint, a closure holds one extension of one\n"
+			   "// 16-byte unit and a registered kind's record is 16 bytes; registered kinds widen them to what they declare.\n";
 		out += std::format("#define SLAB_REGISTERED_CLOSURE_KIND_COUNT {}u\n", closures.size());
+		out += std::format("#define SLAB_REGISTERED_EXTENSION_KIND_COUNT {}u\n", extensions.size());
+		out += "// The widest registered closure record, in words (ClosureKindModel::RecordWords: 4 or 8).\n";
+		out += std::format("#define SLAB_REGISTERED_RECORD_WORDS {}\n", recordWords);
+		out += "// Extensions a closure's storage holds (kMaxExtensionsPerClosure once any is registered; the glint alone otherwise), and\n"
+			   "// each slot's size in 16-byte units (the widest registered extension's Units).\n";
+		out += std::format("#define SLAB_EXTENSION_SLOTS {}\n", extensions.empty() ? 1u : kMaxExtensionsPerClosure);
+		out += std::format("#define SLAB_EXTENSION_SLOT_UNITS {}\n\n", units);
+		// The per-kind sizes, by numeric id: the limits part names no kind (its ids and types are the dispatch part's).
+		const auto sizeSwitch = [&](std::string_view signature, std::string_view doc, const auto& kinds, auto size, uint32_t fallback) {
+			out += std::format("{}{}\n{{\n    switch (kind)\n    {{\n", doc, signature);
+			for (const auto* kind : kinds) out += std::format("    case {}u: // {}\n        return {}u;\n", uint32_t(kind->Id()), kind->Name(), size(*kind));
+			out += std::format("    default:\n        return {}u;\n    }}\n}}\n\n", fallback);
+		};
+		sizeSwitch("uint SlabRegisteredClosureKindRecordWords(uint kind)",
+			"// A registered closure kind's record in words (ClosureKindModel::RecordWords: 4 or 8); 4 for an unknown kind.\n", closures,
+			[](const ClosureKindModel& kind) { return kind.RecordWords(); }, 4u);
+		sizeSwitch("uint SlabRegisteredExtensionKindUnits(uint kind)",
+			"// A registered extension's payload in 16-byte units (ExtensionKindModel::Units); 1 for an unknown kind.\n", extensions,
+			[](const ExtensionKindModel& kind) { return kind.Units(); }, 1u);
+		out += "#endif // SLAB_REGISTERED_KIND_LIMITS_HLSLI\n\n";
+		out += "#if !defined(SLAB_REGISTERED_KIND_LIMITS_ONLY) && !defined(SLAB_REGISTERED_KINDS_HLSLI)\n#define SLAB_REGISTERED_KINDS_HLSLI\n\n";
 		for (const ClosureKindModel* kind : closures) out += std::format("#define SLAB_CLOSURE_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
 		for (const CoverKindModel* kind : covers) out += std::format("#define SLAB_COVER_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
-		for (const VariantKindModel* kind : variants) out += std::format("#define SLAB_VARIANT_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
-		// A registered kind's include is a full path under its module's shader prefix.
-		for (const ClosureKindModel* kind : closures) out += std::format("#include \"{}\"\n", kind->HlslInclude());
-		for (const CoverKindModel* kind : covers) out += std::format("#include \"{}\"\n", kind->HlslInclude());
-		for (const VariantKindModel* kind : variants) out += std::format("#include \"{}\"\n", kind->HlslInclude());
+		for (const ExtensionKindModel* kind : extensions) out += std::format("#define SLAB_EXTENSION_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
+		// A registered kind's include is a full path under its module's shader prefix (a kind and its cover may share one file).
+		std::vector<std::string_view> includes;
+		const auto include = [&](std::string_view file) {
+			if (std::find(includes.begin(), includes.end(), file) == includes.end()) includes.push_back(file);
+		};
+		for (const ClosureKindModel* kind : closures) include(kind->HlslInclude());
+		for (const CoverKindModel* kind : covers) include(kind->HlslInclude());
+		for (const ExtensionKindModel* kind : extensions) include(kind->HlslInclude());
+		for (std::string_view file : includes) out += std::format("#include \"{}\"\n", file);
 		out += "\n";
-		WriteDispatch<ClosureKindModel>(out, "SlabRegisteredClosureKind", "SLAB_CLOSURE_KIND_", "c", closures, kClosureMethods, {});
-		WriteDispatch<CoverKindModel>(out, "SlabRegisteredCoverKind", "SLAB_COVER_KIND_", "c", covers, kCoverMethods, {});
-		WriteDispatch<VariantKindModel>(out, "SlabRegisteredVariantKind", "SLAB_VARIANT_KIND_", "d", variants, kVariantMethods, {});
-		out += "// Closure 0 of a pixel whose extension kind is kind (SlabStorageHeader.extensionKind), built as a Slab closure and turned\n"
-			   "// into that kind with its record (the materials.surface.slab-ext plane); 0 or an unknown kind leaves it a Slab closure.\n"
-			   "SlabSurfaceClosure SlabExtensionClosureFromBase(uint kind, SlabSurfaceClosure base, uint4 record)\n{\n    switch (kind)\n    {\n";
+		const std::span<const ClosureKindModel* const> closureSpan(closures);
+		const std::span<const ExtensionKindModel* const> extensionSpan(extensions);
+		WriteDispatch<ClosureKindModel>(out, "SlabRegisteredClosureKind", "SLAB_CLOSURE_KIND_", "c.kind", closureSpan, kClosureMethods, {});
+		WriteDispatch<CoverKindModel>(out, "SlabRegisteredCoverKind", "SLAB_COVER_KIND_", "c.kind", std::span<const CoverKindModel* const>(covers), kCoverMethods, {});
+		WriteDispatch<ExtensionKindModel>(out, "SlabRegisteredExtensionKind", "SLAB_EXTENSION_KIND_", "e.kind", extensionSpan, kExtensionModulation, {});
+		WriteDispatch<ExtensionKindModel>(out, "SlabRegisteredExtensionKind", "SLAB_EXTENSION_KIND_", "kind", extensionSpan, kExtensionPayload, {});
+		WriteSwitch<ExtensionKindModel>(out,
+			"void SlabRegisteredExtensionKindEncode(uint kind, float4 parameters0, float4 parameters1, uint count, out uint4 words0, out uint4 words1)",
+			"// A registered extension's stored words from its parameters, count floats in parameter order (the rest take the kind's\n"
+			"// defaults): ExtensionKindModel::Encode on the GPU, for material programs (materialKernel.hlsli), word 0 bits 26-31 left 0.\n"
+			"// Zero for an unknown kind.\n",
+			"kind", "SLAB_EXTENSION_KIND_", extensionSpan,
+			[](const ExtensionKindModel& kind) {
+				return std::format("        {} k;\n        k.Encode(parameters0, parameters1, count, words0, words1);\n        return;\n", kind.HlslType());
+			},
+			"        words0 = uint4(0u, 0u, 0u, 0u);\n        words1 = uint4(0u, 0u, 0u, 0u);\n        return;\n");
+		WriteSwitch<ClosureKindModel>(out, "SlabSurfaceClosure SlabRegisteredClosureKindFromBase(uint kind, SlabSurfaceClosure base, uint4 record0, uint4 record1)",
+			"// A Slab closure turned into a registered kind with its record (words 0-3, then 4-7 of an 8-word record; zero past its\n"
+			"// RecordWords): ClosureKindModel::FromBase. An unknown kind leaves it a Slab closure.\n",
+			"kind", "SLAB_CLOSURE_KIND_", closureSpan,
+			[](const ClosureKindModel& kind) { return std::format("        {} k;\n        return k.FromBase(base, record0, record1);\n", kind.HlslType()); },
+			"        return base;\n");
+		WriteSwitch<ClosureKindModel>(out,
+			"void SlabRegisteredClosureKindEncodeRecord(uint kind, float4 parameters0, float4 parameters1, uint count, out uint4 record0, out uint4 record1)",
+			"// A registered closure kind's record from its parameters, count floats in record order (the rest take the kind's defaults):\n"
+			"// ClosureKindModel::EncodeRecord on the GPU, for material programs (materialKernel.hlsli). Zero for an unknown kind.\n",
+			"kind", "SLAB_CLOSURE_KIND_", closureSpan,
+			[](const ClosureKindModel& kind) {
+				return std::format("        {} k;\n        k.EncodeRecord(parameters0, parameters1, count, record0, record1);\n        return;\n", kind.HlslType());
+			},
+			"        record0 = uint4(0u, 0u, 0u, 0u);\n        record1 = uint4(0u, 0u, 0u, 0u);\n        return;\n");
+		std::vector<const ClosureKindModel*> covered;
 		for (const ClosureKindModel* kind : closures) {
-			out += std::format("    case SLAB_CLOSURE_KIND_{}:\n    {{\n        {} k;\n        return k.FromBase(base, record);\n    }}\n", kind->Name(),
-				kind->HlslType());
+			if (kind->CoverModel() != nullptr) covered.push_back(kind);
 		}
-		out += "    default:\n        return base;\n    }\n}\n\n";
-		out += "// A registered closure kind's record from its parameters, count floats in record order (the rest take the kind's defaults):\n"
-			   "// ClosureKindModel::EncodeRecord on the GPU, for material programs (materialKernel.hlsli). Zero for an unknown kind.\n"
-			   "uint4 SlabExtensionEncodeRecord(uint kind, float4 parameters, uint count)\n{\n    switch (kind)\n    {\n";
-		for (const ClosureKindModel* kind : closures) {
-			out += std::format("    case SLAB_CLOSURE_KIND_{}:\n    {{\n        {} k;\n        return k.EncodeRecord(parameters, count);\n    }}\n",
+		out += "// The cover role of a registered closure kind with its own (ClosureKindModel::CoverModel): the cover the closure makes in a\n"
+			   "// Layer's top, from the closure, its base Slab closure and its medium's T(1) (0 for an opaque closure), with the cover's\n"
+			   "// coverage, weight and parent. False for every other kind: its cover is the Slab kind's rule on the base (surfaceKinds.hlsli).\n"
+			   "bool SlabRegisteredClosureKindMakeCover(uint kind, SlabSurfaceClosure closure, SlabSurfaceClosure base, float3 transmittance, float coverage,\n"
+			   "    float weight, int parent, out SlabSurfaceCover cover)\n{\n    cover = (SlabSurfaceCover)0;\n    switch (kind)\n    {\n";
+		for (const ClosureKindModel* kind : covered) {
+			out += std::format("    case SLAB_CLOSURE_KIND_{}:\n    {{\n        {} k;\n        cover = k.MakeCover(closure, base, transmittance, coverage, weight, parent);\n"
+							   "        return true;\n    }}\n",
 				kind->Name(), kind->HlslType());
 		}
-		out += "    default:\n        return uint4(0u, 0u, 0u, 0u);\n    }\n}\n\n";
+		out += "    default:\n        return false;\n    }\n}\n\n";
 		out += "#endif // SLAB_REGISTERED_KINDS_HLSLI\n";
 		return out;
 	}
@@ -711,24 +862,61 @@ namespace slab {
 		return p;
 	}
 
-	SurfaceVariant MakeGlintVariant(const GlintContext& c, uint32_t closure) {
-		SurfaceVariant d;
-		d.kind = VariantKind::Glint;
-		d.payload = { double(c.cell[0]), double(c.cell[1]), c.fraction[0], c.fraction[1], c.sigma[0], c.sigma[1], c.sigma[2], c.microRoughness,
+	SurfaceExtension MakeGlintExtension(const GlintContext& c, uint32_t closure, double strength) {
+		SurfaceExtension e;
+		e.kind = ExtensionKind::Glint;
+		e.payload = { double(c.cell[0]), double(c.cell[1]), c.fraction[0], c.fraction[1], c.sigma[0], c.sigma[1], c.sigma[2], c.microRoughness,
 			double(c.level), c.blend, 0.0, 0.0 };
-		d.closure = closure;
-		return d;
+		e.closure = closure;
+		e.strength = strength;
+		return e;
 	}
 
-	GlintContext GlintVariantContext(const SurfaceVariant& d) {
+	GlintContext GlintExtensionContext(const SurfaceExtension& e) {
 		GlintContext c;
-		c.cell = { uint32_t(d.payload[0]), uint32_t(d.payload[1]) };
-		c.fraction = { d.payload[2], d.payload[3] };
-		c.sigma = { d.payload[4], d.payload[5], d.payload[6] };
-		c.microRoughness = d.payload[7];
-		c.level = uint32_t(d.payload[8]);
-		c.blend = d.payload[9];
+		c.cell = { uint32_t(e.payload[0]), uint32_t(e.payload[1]) };
+		c.fraction = { e.payload[2], e.payload[3] };
+		c.sigma = { e.payload[4], e.payload[5], e.payload[6] };
+		c.microRoughness = e.payload[7];
+		c.level = uint32_t(e.payload[8]);
+		c.blend = e.payload[9];
 		return c;
+	}
+
+	SurfaceCover ClosureKindModel::MakeCover(const CoverSource& source, double coverage, double weight, int parent) const {
+		const SlabParameters p = SlabClosureParameters(source.base);
+		DielectricCoverParameters d;
+		d.transmittance = source.transmittance;
+		d.f0 = p.f0;
+		d.f90 = p.f90;
+		d.roughness = p.roughness;
+		return MakeDielectricCover(d, coverage, source.base.normal, weight, parent);
+	}
+
+	Vec3 ClosureMediumTransmittance(const SlabParameters& p, double thickness) {
+		if (!p.hasMedium) {
+			return Splat(0.0);
+		}
+		if (thickness <= 0.0) {
+			return Splat(1.0);
+		}
+		return PowVec(Clamp01(p.mediumTransmittance), thickness / (std::max)(p.mediumDistance, 1.0e-12));
+	}
+
+	SurfaceClosure MakeKindClosure(const SlabParameters& p, Vec3 normal, double weight, int cover) {
+		if (p.kind == ClosureKind::Fuzz) {
+			return MakeFuzzClosure({ Clamp01(p.diffuseAlbedo), std::clamp(p.roughness, 0.0, 1.0) }, normal, weight, cover);
+		}
+		const SurfaceClosure base = MakeSlabClosure(p, normal, weight, cover);
+		return p.kind == ClosureKind::Slab ? base : KindOf(p.kind).FromBase(base, p.kindRecord);
+	}
+
+	SurfaceCover MakeClosureCover(const SlabParameters& p, double crossing, double coverage, Vec3 normal, double weight, int parent) {
+		CoverSource source;
+		source.closure = MakeKindClosure(p, normal);
+		source.base = p.kind == ClosureKind::Fuzz ? source.closure : MakeSlabClosure(p, normal);
+		source.transmittance = p.kind == ClosureKind::Fuzz ? Splat(1.0) : ClosureMediumTransmittance(p, (std::max)(crossing, 0.0));
+		return KindOf(p.kind).MakeCover(source, coverage, weight, parent);
 	}
 
 	double GgxReflectionPdf(double alpha, Vec3 l, Vec3 v) {

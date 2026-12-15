@@ -110,8 +110,9 @@ uint MaterialsComposeKeyFlags(MaterialsTree t, uint header, uint op)
     return flags;
 }
 
-// The plan for (shape, flags, source): its first op and op count; false when the table has none.
-bool MaterialsComposeFindPlan(uint shape, uint flags, uint source, out uint first, out uint count)
+// The plan for (shape, flags, source, extension table): its first op and op count; false when the table has none. Entries are 5
+// words (ComposePlans.h kComposeEntryWords).
+bool MaterialsComposeFindPlan(uint shape, uint flags, uint source, uint extensionTable, out uint first, out uint count)
 {
     first = 0u;
     count = 0u;
@@ -120,8 +121,8 @@ bool MaterialsComposeFindPlan(uint shape, uint flags, uint source, out uint firs
     [loop]
     for (uint e = 0; e < entries; ++e)
     {
-        const uint at = 4u + 4u * e;
-        if (table[at] == shape && table[at + 1u] == flags && table[at + 2u] == source)
+        const uint at = 4u + 5u * e;
+        if (table[at] == shape && table[at + 1u] == flags && table[at + 2u] == source && table[at + 4u] == extensionTable)
         {
             const uint ops = table[at + 3u];
             first = ops & 0xFFFFu;
@@ -148,7 +149,7 @@ bool MaterialsComposeWithinBudget(MaterialsTree t, uint closures, uint covers, u
         return false;
     }
     const MaterialsClosure first = t.closures[0];
-    if (n == 1u && first.kind == 0u && (first.flags & MATERIALS_CLOSURE_GLINT) == 0u)
+    if (n == 1u && first.kind == 0u && MaterialsClosureExtensionList(first) == 0u)
     {
         return true; // the simple pixel, or one Slab's 20 bytes, under every budget's cap
     }
@@ -162,8 +163,13 @@ bool MaterialsComposeWithinBudget(MaterialsTree t, uint closures, uint covers, u
             continue;
         }
         const MaterialsClosure c = t.closures[i];
-        bytes += c.kind == 1u ? 8u : (MaterialsKindIsRegistered(c.kind) ? 32u : 16u);
-        bytes += (c.flags & MATERIALS_CLOSURE_GLINT) != 0u && c.kind != 1u ? 16u : 0u;
+        bytes += 4u * MaterialsRecordPayloadWords(c.kind);
+        const uint list = MaterialsClosureExtensionList(c);
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            bytes += k < MaterialsExtensionListCount(list) ? 16u * MaterialsExtensionUnits(MaterialsExtensionListKind(list, k)) : 0u;
+        }
         bool earlier = false;
         [unroll]
         for (uint j = 0; j < MATERIALS_TREE_CLOSURES; ++j)
@@ -173,6 +179,7 @@ bool MaterialsComposeWithinBudget(MaterialsTree t, uint closures, uint covers, u
         distinct += earlier ? 0u : 1u;
     }
     bytes += 4u * (max(distinct, 1u) - 1u);
+    bytes += MaterialsTreeExtensionTable(t) != 0u ? 4u : 0u;
     return bytes <= recordBytes;
 }
 
@@ -187,10 +194,15 @@ uint MaterialsComposeRecordWords(MaterialsTree t)
         {
             const MaterialsClosure c = t.closures[i];
             words += MaterialsRecordPayloadWords(c.kind);
-            words += (c.flags & MATERIALS_CLOSURE_GLINT) != 0u ? MATERIALS_RECORD_GLINT_WORDS : 0u;
+            const uint list = MaterialsClosureExtensionList(c);
+            [unroll]
+            for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+            {
+                words += k < MaterialsExtensionListCount(list) ? 4u * MaterialsExtensionUnits(MaterialsExtensionListKind(list, k)) : 0u;
+            }
         }
     }
-    return words;
+    return words + (MaterialsTreeExtensionTable(t) != 0u ? 1u : 0u);
 }
 
 // Whether the encoder stores a tree as the simple pixel (surfaceRecord.hlsli MaterialsEncodeTree).
@@ -198,7 +210,7 @@ bool MaterialsComposeSimple(MaterialsTree t)
 {
     const MaterialsClosure first = t.closures[0];
     const float3 f90Error = abs(first.f90 - MaterialsF90FromF0(first.f0));
-    return t.count == 0u || (t.count == 1u && first.kind == 0u && (first.flags & MATERIALS_CLOSURE_GLINT) == 0u &&
+    return t.count == 0u || (t.count == 1u && first.kind == 0u && MaterialsClosureExtensionList(first) == 0u &&
         max(f90Error.x, max(f90Error.y, f90Error.z)) <= 1.0e-6f);
 }
 
@@ -230,16 +242,16 @@ MaterialsTree MaterialsComposeTree(MaterialsTree t, MaterialsTree s, uint op, fl
             if (j < n && i == j + tAt)
             {
                 r.closures[i] = t.closures[j];
-                r.glintWords[i] = t.glintWords[j];
-                r.glintStrength[i] = t.glintStrength[j];
+                r.extensionWords[i] = t.extensionWords[j];
+                r.extensionStrength[i] = t.extensionStrength[j];
             }
             if (j < m && i == j + sAt)
             {
                 MaterialsClosure c = s.closures[j];
                 c.crossing = mix ? c.crossing : max(thickness, 0.0f);
                 r.closures[i] = c;
-                r.glintWords[i] = s.glintWords[j];
-                r.glintStrength[i] = s.glintStrength[j];
+                r.extensionWords[i] = s.extensionWords[j];
+                r.extensionStrength[i] = s.extensionStrength[j];
             }
         }
     }
@@ -373,7 +385,7 @@ uint MaterialsComposeSource(inout MaterialsTree current, MaterialsComposeStored 
     uint first;
     uint count;
     const uint shape = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(stored.offset, 0u));
-    if (!MaterialsComposeFindPlan(shape, MaterialsComposeKeyFlags(current, stored.header, op), source, first, count))
+    if (!MaterialsComposeFindPlan(shape, MaterialsComposeKeyFlags(current, stored.header, op), source, MaterialsTreeExtensionTable(current), first, count))
     {
         return 0u;
     }

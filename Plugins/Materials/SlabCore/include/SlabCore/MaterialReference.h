@@ -22,6 +22,7 @@
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/SlabGraph.h"
+#include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabNormalForm.h"
 #include "SlabCore/SlabReference.h"
 
@@ -80,6 +81,10 @@ namespace slab::mg {
 		double glintDensity = 0.0;
 		double glintMicroRoughness = 0.0;
 		double glintFilterWidth = 0.0;
+		// The registered extensions its extension nodes applied (OP8.1), inner first, each with its model's payload
+		// (ExtensionKindModel::PayloadOf of Encode of the node's parameters) and strength 1; `closure` is unused here. The glint
+		// is not among them (the fields above).
+		std::vector<SurfaceExtension> extensions;
 	};
 
 	struct ReferenceMaterial {

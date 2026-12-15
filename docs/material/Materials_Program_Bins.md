@@ -133,7 +133,7 @@ with neither a program group nor the proxy's, and a fixed raster bucket's forwar
 
 Registered kinds (OP5 stage 4e): a description with a registered extension kind binds when the kind's schema can state it
 (Materials_Cutover.md §5 stage 4e). Its program writes closure 0 as the kind, with the base's Slab values and the record the
-kernel encodes from the description's parameters (`SlabExtensionEncodeRecord`). The header and the guide planes are the
+kernel encodes from the description's parameters (`SlabRegisteredClosureKindEncodeRecord`). The header and the guide planes are the
 fixed path's. A description the schema cannot state keeps the fixed path (gap `extension_kind`).
 
 Object triplanar (OP5 stage 4d): such materials bind like any other. Their programs read `Pobject` and `Nobject` with

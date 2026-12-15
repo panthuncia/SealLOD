@@ -146,8 +146,9 @@ namespace slab::mg {
 		uint32_t constantClasses = 0;
 	};
 
-	// The surface's shape and storage (Materials_Storage_Layout.md §7: 4n + 16 per Slab + 8 per Fuzz + 32 per registered kind +
-	// 4 per extra basis + 16 per glint). Counts are of instances: a closure reached through two parents counts twice.
+	// The surface's shape and storage (Materials_Storage_Layout.md §7, layout 8: 4n + 16 per Slab + 8 per Fuzz + 16 + 16 or 32
+	// per registered kind + 4 per extra basis + 16 per extension unit + 4 for the extension table). Counts are of instances: a
+	// closure reached through two parents counts twice.
 	struct SurfaceShape {
 		uint32_t closures = 0;
 		uint32_t covers = 0; // closures inside some Layer's top
@@ -156,11 +157,14 @@ namespace slab::mg {
 		uint32_t fieldSurfaces = 0; // surface-valued external values (one closure each)
 		uint32_t customSurfaces = 0; // custom surface nodes (their declared closures counted in closures, glints)
 		uint32_t glints = 0;
+		uint32_t extensions = 0;     // closure extensions, glints included
+		uint32_t extensionUnits = 0; // their payloads, in 16-byte units
+		bool extensionTable = false; // an extension is not a glint, or a closure carries two: the table word
 		uint32_t extraBases = 0;	// distinct closure normals beyond the first
 		uint32_t kinds = 0;			// bit per closure kind id (0-31)
-		bool maySimple = false;		// one Slab closure, no glint, F90 not connected: storage may keep it in the guide targets
+		bool maySimple = false;		// one Slab closure, no extension, F90 not connected: storage may keep it in the guide targets
 		uint32_t recordBytes = 0;	// a complex pixel's record (0 when the surface is empty)
-		bool exceedsRecord = false; // more closures than layout 7 holds (4) or more than 3 extra bases: the fit must reduce it
+		bool exceedsRecord = false; // more closures than storage holds (4), more than 3 extra bases or 4 extensions: the fit must reduce it
 	};
 
 	// A coalescing family (Materials_Fit.md §9): programs from one library function that differ only in which optional inputs

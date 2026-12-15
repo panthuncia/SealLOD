@@ -1,11 +1,11 @@
 #ifndef MATERIALS_SURFACE_HEADER_HLSLI
 #define MATERIALS_SURFACE_HEADER_HLSLI
 
-// The layout-7 header (docs/material/Materials_Storage_Layout.md §3) and the lighting classes it selects (plan §6.3). Apart
+// The layout-8 header (docs/material/Materials_Storage_Layout.md §3) and the lighting classes it selects (plan §6.3). Apart
 // from surfaceRecord.hlsli so a pass that only classifies pixels (tile classification, domain checks) needs no closure
 // tables.
 
-#define MATERIALS_RECORD_LAYOUT_VERSION 7u
+#define MATERIALS_RECORD_LAYOUT_VERSION 8u
 
 // Header bits (§3).
 #define MATERIALS_HEADER_SIMPLE (1u << 12)
@@ -15,10 +15,11 @@
 #define MATERIALS_HEADER_SLAB (1u << 16)
 #define MATERIALS_HEADER_FUZZ (1u << 17)
 #define MATERIALS_HEADER_REGISTERED (1u << 18)
-#define MATERIALS_HEADER_GLINT (1u << 19)
+#define MATERIALS_HEADER_EXTENSIONS (1u << 19)
 #define MATERIALS_HEADER_DIELECTRIC_COVER (1u << 20)
 #define MATERIALS_HEADER_FUZZ_COVER (1u << 21)
 #define MATERIALS_HEADER_OPAQUE_COVER (1u << 22)
+#define MATERIALS_HEADER_EXTENSION_TABLE (1u << 23)
 #define MATERIALS_HEADER_WRITTEN (1u << 31)
 
 // The two headers a writer can emit without an encoder: a simple slab (one Slab closure in the guide targets) and a domain
@@ -53,7 +54,8 @@ uint MaterialsClassifyHeader(uint h)
     {
         return MATERIALS_LIGHTING_SIMPLE;
     }
-    if (MaterialsHeaderClosures(h) <= 2u && MaterialsHeaderCovers(h) <= 1u && (h & MATERIALS_HEADER_REGISTERED) == 0u && MaterialsHeaderExtraBases(h) <= 1u)
+    if (MaterialsHeaderClosures(h) <= 2u && MaterialsHeaderCovers(h) <= 1u && (h & MATERIALS_HEADER_REGISTERED) == 0u && MaterialsHeaderExtraBases(h) <= 1u
+        && (h & MATERIALS_HEADER_EXTENSION_TABLE) == 0u)
     {
         return MATERIALS_LIGHTING_SMALL;
     }

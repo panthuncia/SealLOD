@@ -636,9 +636,14 @@ struct MaterialsLightingSurface
 {
     SlabSurfaceClosure closures[MATERIALS_LIGHTING_MAX_CLOSURES]; // weight 0: absent
     SlabSurfaceCover covers[MATERIALS_LIGHTING_MAX_CLOSURES];     // each closure's interface as a cover
-    uint glint;                                                   // closure mask with a glint variant
-    uint4 glintWords[MATERIALS_LIGHTING_MAX_CLOSURES];            // its context as storage holds it (decoded per light)
-    float glintStrength[MATERIALS_LIGHTING_MAX_CLOSURES];
+    // The Distribution extensions: bit c * MATERIALS_EXTENSION_SLOTS + k for closure c's k-th, its words as storage holds them
+    // (its payload is decoded per light, PayloadOf) and its strength.
+    uint extensions;
+    uint4 extensionWords[MATERIALS_LIGHTING_MAX_CLOSURES][MATERIALS_EXTENSION_UNITS];
+    float extensionStrength[MATERIALS_LIGHTING_MAX_CLOSURES][MATERIALS_EXTENSION_SLOTS];
+#if MATERIALS_REGISTERED_EXTENSIONS
+    uint extensionList[MATERIALS_LIGHTING_MAX_CLOSURES]; // each closure's MaterialsClosureExtensionList: the slots' kinds
+#endif
     uint coverMask; // closures some term's state holds: their tau(L) is needed per light
     float3 termDiffuse[MATERIALS_LIGHTING_MAX_TERMS];  // P(S) prod tau_c(V) g_c, diffuse
     float3 termSpecular[MATERIALS_LIGHTING_MAX_TERMS]; // the same with the specular g
@@ -657,9 +662,17 @@ MaterialsLightingSurface MaterialsLightingPrepare(MaterialsTree t, float3 v)
         const float w = alive ? t.weight[c] : 0.0f;
         s.closures[c] = MaterialsKindClosure(t.closures[c], w);
         s.covers[c] = MaterialsLeafCover(t.closures[c], w);
-        s.glintWords[c] = t.glintWords[c];
-        s.glintStrength[c] = t.glintStrength[c];
-        s.glint |= alive && (t.closures[c].flags & MATERIALS_CLOSURE_GLINT) != 0u && t.closures[c].kind != 1u ? 1u << c : 0u;
+        s.extensionWords[c] = t.extensionWords[c];
+        s.extensionStrength[c] = t.extensionStrength[c];
+        const uint list = alive ? MaterialsClosureExtensionList(t.closures[c]) : 0u;
+#if MATERIALS_REGISTERED_EXTENSIONS
+        s.extensionList[c] = list;
+#endif
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            s.extensions |= k < MaterialsExtensionListCount(list) ? 1u << (c * MATERIALS_EXTENSION_SLOTS + k) : 0u;
+        }
         tauV[c] = SlabCoverKindTransmission(s.covers[c], dot(s.covers[c].normal, v));
     }
     [loop]
@@ -726,7 +739,7 @@ SlabSurfaceClosure MaterialsLightingClosureAt(MaterialsLightingSurface s, uint i
     return c;
 }
 
-// One closure's BSDF times the cosine, in its own frame, without its glint variant (MaterialsLightingGlint applies it).
+// One closure's BSDF times the cosine, in its own frame, without its extensions (MaterialsLightingExtension applies them).
 SlabSurfaceResponse MaterialsLightingClosure(SlabSurfaceClosure closure, float3 l, float3 v)
 {
     SlabSurfaceResponse r = (SlabSurfaceResponse)0;
@@ -743,18 +756,35 @@ SlabSurfaceResponse MaterialsLightingClosure(SlabSurfaceClosure closure, float3 
     return r;
 }
 
-// The glint factor on closure i's specular: 1 + strength (S(h) - 1). One call site for every closure: the glint variant is
-// some 5000 DXIL instructions, so a per-closure unrolled call would multiply it by the closure count. Its inputs are selected.
-float MaterialsLightingGlint(MaterialsLightingSurface s, uint i, float3 l, float3 v)
+// Extension `bit`'s factor on its closure's specular (bit: closure i = bit / MATERIALS_EXTENSION_SLOTS, slot k the rest):
+// 1 + strength (S(h) - 1), S its kind's Modulation (slabKinds.hlsli SlabExtensionKindModulation). One call site for every
+// extension: the glint is some 5000 DXIL instructions, so a per-closure unrolled call would multiply it by the closure count.
+// Its inputs are selected; without registered extension kinds the kind is the glint's, so the dispatch folds to it.
+float MaterialsLightingExtension(MaterialsLightingSurface s, uint bit, float3 l, float3 v)
 {
+    const uint i = bit / MATERIALS_EXTENSION_SLOTS;
+    const uint slot = bit - i * MATERIALS_EXTENSION_SLOTS;
     const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s, i);
-    uint4 words = s.glintWords[0];
-    float strength = s.glintStrength[0];
+    uint4 words0 = uint4(0u, 0u, 0u, 0u);
+    uint4 words1 = uint4(0u, 0u, 0u, 0u);
+    float strength = 0.0f;
+    uint kind = SLAB_EXTENSION_KIND_GLINT;
     [unroll]
-    for (uint k = 1; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
+    for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
     {
-        words = i == k ? s.glintWords[k] : words;
-        strength = i == k ? s.glintStrength[k] : strength;
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            const bool at = i == c && slot == k;
+            words0 = at ? s.extensionWords[c][k * MATERIALS_EXTENSION_SLOT_UNITS] : words0;
+#if MATERIALS_EXTENSION_SLOT_UNITS > 1
+            words1 = at ? s.extensionWords[c][k * MATERIALS_EXTENSION_SLOT_UNITS + 1u] : words1;
+#endif
+            strength = at ? s.extensionStrength[c][k] : strength;
+#if MATERIALS_REGISTERED_EXTENSIONS
+            kind = at ? MaterialsExtensionListKind(s.extensionList[c], k) : kind;
+#endif
+        }
     }
     const SlabFrame frame = SlabMakeFrame(closure.normal);
     const float3 ll = SlabToLocal(frame, l);
@@ -764,7 +794,11 @@ float MaterialsLightingGlint(MaterialsLightingSurface s, uint i, float3 l, float
         return 1.0f;
     }
     const float roughness = SlabClosureKindShape(closure).roughness;
-    const float modulation = SlabVariantKindModulation(SlabMakeGlintVariant(SlabDecodeGlint(words), i), roughness * roughness, normalize(ll + vl));
+    SlabSurfaceExtension e = SlabExtensionKindPayloadOf(kind, words0, words1);
+    e.kind = kind;
+    e.closure = i;
+    e.strength = strength;
+    const float modulation = SlabExtensionKindModulation(e, roughness * roughness, normalize(ll + vl), frame);
     return 1.0f + strength * (modulation - 1.0f);
 }
 
@@ -811,23 +845,28 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
 {
     float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
     MaterialsLightingCoverTransmission(s, l, tauL);
-    float glint[MATERIALS_LIGHTING_MAX_CLOSURES];
+    float modulation[MATERIALS_LIGHTING_MAX_CLOSURES];
     [unroll]
     for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
     {
-        glint[c] = 1.0f;
+        modulation[c] = 1.0f;
     }
-    uint glints = s.glint;
+    uint extensions = s.extensions;
     [loop]
-    while (glints != 0u)
+    while (extensions != 0u)
     {
-        const uint c = firstbitlow(glints);
-        glints &= glints - 1u;
-        const float factor = MaterialsLightingGlint(s, c, l, v);
+        const uint bit = firstbitlow(extensions);
+        extensions &= extensions - 1u;
+        const float factor = MaterialsLightingExtension(s, bit, l, v);
+        const uint c = bit / MATERIALS_EXTENSION_SLOTS;
         [unroll]
         for (uint k = 0; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
         {
-            glint[k] = k == c ? factor : glint[k];
+#if MATERIALS_EXTENSION_SLOTS > 1
+            modulation[k] = k == c ? modulation[k] * factor : modulation[k];
+#else
+            modulation[k] = k == c ? factor : modulation[k];
+#endif
         }
     }
     SlabSurfaceResponse sum = (SlabSurfaceResponse)0;
@@ -837,7 +876,7 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
         const SlabSurfaceResponse f = MaterialsLightingClosure(s.closures[i], l, v);
         const SlabSurfaceResponse a = MaterialsLightingTransfer(s, i, tauL);
         sum.diffuse += f.diffuse * a.diffuse;
-        sum.specular += f.specular * glint[i] * a.specular;
+        sum.specular += f.specular * modulation[i] * a.specular;
     }
     return sum;
 }

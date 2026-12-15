@@ -25,6 +25,17 @@ namespace slab::mg {
 
 		constexpr const char *kSwizzle = "xyzw";
 
+		// A closure kind's record inputs, in floats (what its EncodeRecord takes).
+		uint32_t ClosureRecordFloats(uint32_t schema) {
+			uint32_t floats = 0;
+			for (const KindSchemaInput &si : GetKindSchema(schema).inputs) {
+				if (si.role == KindInputRole::Record) {
+					floats += std::max(FloatComponents(si.type.base), 1u);
+				}
+			}
+			return floats;
+		}
+
 		uint64_t Fnv64(uint64_t h, const void *data, size_t size) {
 			const auto *p = static_cast<const uint8_t *>(data);
 			for (size_t i = 0; i < size; ++i) {
@@ -242,6 +253,11 @@ namespace slab::mg {
 			ClosureKind kind = ClosureKind::Slab;
 			uint32_t schema = kInvalid;
 			string label;
+			// Leaves: the registered extensions an extension node gave it (W79), in storage order after the glint (inner first), and
+			// each one's parameter floats; staticGlint: the leaf's glint is the literal true (the compiler's ClosureExtensions rule).
+			std::vector<uint32_t> extensions;
+			std::vector<uint32_t> extensionComponents;
+			bool staticGlint = false;
 			string source; // Merged pending: the other closure's variable
 			string m;	   // Merged pending: the mix weight
 			bool pending = false;
@@ -680,7 +696,8 @@ namespace slab::mg {
 				case NodeClass::Closure:
 				case NodeClass::Mix:
 				case NodeClass::Weight:
-				case NodeClass::Layer: break; // surfaces: Tree()
+				case NodeClass::Layer:
+				case NodeClass::Extension: break; // surfaces: Tree()
 				default: m_gen.Report(Severity::Error, n, std::string("a ") + NodeClassName(node.cls) + " node in a canonical graph"); break;
 				}
 			}
@@ -1777,12 +1794,14 @@ namespace slab::mg {
 				for (const RecordPart &part : record) {
 					const BaseType t = schema.inputs[part.order].type.base;
 					for (uint32_t comp = 0; comp < part.count; ++comp) {
-						if (at >= 4) {
-							m_gen.Report(Severity::Error, n, "a kind's record inputs exceed four components");
+						if (at >= 8) {
+							m_gen.Report(Severity::Error, n, "a kind's record inputs exceed eight components");
 							break;
 						}
+						// Floats 4-7 go to record1 (a kind with an 8-word record; SLAB_REGISTERED_RECORD_WORDS is 8 when one is registered).
 						const string value = FloatComponents(t) > 1 ? "(" + part.value + ")." + kSwizzle[comp] : Bcast(part.value, t, BaseType::Float);
-						Line(std::format("{}.record.{} = {};", c, kSwizzle[at++], value));
+						Line(std::format("{}.{}.{} = {};", c, at < 4 ? "record" : "record1", kSwizzle[at % 4], value));
+						++at;
 					}
 				}
 				const bool slab = schema.kind == ClosureKind::Slab;
@@ -1887,6 +1906,12 @@ namespace slab::mg {
 					t.schema = node.def;
 					t.kind = GetKindSchema(node.def).kind;
 					t.label = "c" + std::to_string(n);
+					const KindSchema &schema = GetKindSchema(node.def);
+					for (uint32_t k = 0; k < schema.inputs.size() && k < node.inputCount; ++k) {
+						const Input &in = In(n, k);
+						t.staticGlint = t.staticGlint ||
+							(schema.inputs[k].role == KindInputRole::Glint && in.source == InputSource::Literal && m_g.literals[in.literal].b);
+					}
 					if (!m_weightsOnly) {
 						t.var = EmitClosure(n);
 					}
@@ -1969,6 +1994,9 @@ namespace slab::mg {
 						return Push(t);
 					}
 					t.var = "cs" + std::to_string(n);
+					for (const DeclaredClosure &c : m_g.customDefs[node.def].surface.closures) {
+						t.staticGlint = t.staticGlint || c.glint;
+					}
 					const string present = EmitCustomSurface(n, t.var);
 					const int leaf = Push(t);
 					const string w = FloatVar("sw", "(" + present + " ? 1.0f : 0.0f)");
@@ -1981,10 +2009,83 @@ namespace slab::mg {
 					}
 					break;
 				}
+				case NodeClass::Extension:
+					return EmitExtension(n);
 				default: break;
 				}
 				m_gen.Report(Severity::Error, n, std::string("a surface from a ") + NodeClassName(node.cls) + " node");
 				return -1;
+			}
+
+			// An extension node (OP8.1b, W79): the compiler pushed it down to one leaf (MaterialCompiler.cpp PushExtension), so its
+			// surface is a closure, a field or custom surface, or an extension node over one. The leaf is copied with the kind
+			// appended to its registered extensions and its parameters in extensionParameters (record order; the kernel encodes them
+			// with the kind's Encode), under ClosureExtensions' rule: none on a Fuzz closure, distinct kinds, two at most with the
+			// static glint. A field or custom surface counts as a Slab.
+			int EmitExtension(NodeId n) {
+				const ExtensionSchema &schema = GetExtensionSchema(m_g.body.nodes[n].def);
+				const int inner = Tree(In(n, 0));
+				if (inner < 0) {
+					return -1;
+				}
+				STree t = trees[inner];
+				if (t.k != STree::K::Closure && t.k != STree::K::Field) {
+					m_gen.Report(Severity::Error, n, "an extension node over a surface operator: the compiler pushes extensions to the leaves");
+					return inner;
+				}
+				const uint32_t kind = static_cast<uint32_t>(schema.kind);
+				const bool fuzz = t.k == STree::K::Closure && t.kind == ClosureKind::Fuzz;
+				const bool taken = std::find(t.extensions.begin(), t.extensions.end(), kind) != t.extensions.end();
+				if (fuzz || taken || t.extensions.size() + (t.staticGlint ? 1u : 0u) >= kMaxExtensionsPerClosure || !IsRegisteredKindId(kind)) {
+					return inner; // the compiler warned (ResolveClosureExtensions)
+				}
+				const uint32_t k = static_cast<uint32_t>(t.extensions.size());
+				uint32_t components = 0;
+				t.label = t.label + "+e" + std::to_string(n);
+				if (!m_weightsOnly) {
+					const string v = "ex" + std::to_string(n);
+					Line(std::format("MaterialsClosure {} = {};", v, t.var));
+					Line(std::format("{0}.extensions = ({0}.extensions & ~3u) | ({1}u << {2}u) | {3}u;", v, kind, 2u + 5u * k, k + 1u));
+					struct Part {
+						uint32_t index = 0;
+						uint32_t order = 0;
+					};
+					std::vector<Part> parts;
+					for (uint32_t i = 1; i < schema.inputs.size(); ++i) {
+						parts.push_back({schema.inputs[i].recordIndex, i});
+					}
+					std::stable_sort(parts.begin(), parts.end(), [](const Part &a, const Part &b) { return a.index < b.index; });
+					for (const Part &part : parts) {
+						const KindSchemaInput &si = schema.inputs[part.order];
+						const BaseType ty = si.type.base;
+						string value = Bcast(Raw(n, part.order), InType(n, part.order), ty);
+						if (IsFloatValued(ty)) {
+							Value def = si.defaultValue;
+							def.type = ty;
+							value = std::format("MaterialsFinite({}, {})", value, LiteralText(def));
+						}
+						const uint32_t count = std::max(FloatComponents(ty), 1u);
+						for (uint32_t comp = 0; comp < count; ++comp) {
+							if (components >= 8) {
+								m_gen.Report(Severity::Error, n, "an extension's parameters exceed eight components");
+								break;
+							}
+							const string scalar = FloatComponents(ty) > 1 ? "(" + value + ")." + kSwizzle[comp] : Bcast(value, ty, BaseType::Float);
+							Line(std::format("{}.extensionParameters[{}u * MATERIALS_EXTENSION_SLOT_UNITS + {}u].{} = {};", v, k, components / 4,
+											 kSwizzle[components % 4], scalar));
+							++components;
+						}
+					}
+					t.var = v;
+				} else {
+					for (uint32_t i = 1; i < schema.inputs.size(); ++i) {
+						components += std::max(FloatComponents(schema.inputs[i].type.base), 1u);
+					}
+					components = std::min(components, 8u);
+				}
+				t.extensions.push_back(kind);
+				t.extensionComponents.push_back(components);
+				return Push(t);
 			}
 
 			bool SameStructure(int a, int b) const {
@@ -1993,6 +2094,9 @@ namespace slab::mg {
 				}
 				const STree &x = trees[a], &y = trees[b];
 				if (x.k != y.k) {
+					return false;
+				}
+				if (x.extensions != y.extensions) {
 					return false;
 				}
 				switch (x.k) {
@@ -2040,6 +2144,12 @@ namespace slab::mg {
 					Line(std::format("{}.glintUv = lerp({}.glintUv, {}.glintUv, {});", t.var, x.var, y.var, m));
 					Line(std::format("{}.glintGrad = lerp({}.glintGrad, {}.glintGrad, {});", t.var, x.var, y.var, m));
 					Line(std::format("{}.flags |= {}.flags & MATERIALS_CLOSURE_GLINT_COORD;", t.var, y.var));
+					if (!x.extensions.empty()) {
+						// The registered extensions' parameters, as the glint's (the kernel encodes the blend).
+						Line(std::format("[unroll] for (uint j{0} = 0; j{0} < 2u * MATERIALS_EXTENSION_SLOT_UNITS; ++j{0}) {1}.extensionParameters[j{0}] = "
+										 "lerp({2}.extensionParameters[j{0}], {3}.extensionParameters[j{0}], {4});",
+										 n, t.var, x.var, y.var, m));
+					}
 					if (x.kind == ClosureKind::Slab || x.kind == ClosureKind::Fuzz) {
 						t.pending = true;
 						t.source = y.var;
@@ -2047,6 +2157,9 @@ namespace slab::mg {
 					} else {
 						for (const char *f : {"diffuseAlbedo", "f0", "f90", "roughness", "diffuseRoughness", "emission", "record"}) {
 							Line(std::format("{0}.{3} = {1}.{3} * (1.0f - {4}) + {2}.{3} * {4};", t.var, x.var, y.var, f, m));
+						}
+						if (x.schema != kInvalid && ClosureRecordFloats(x.schema) > 4) {
+							Line(std::format("{0}.record1 = {1}.record1 * (1.0f - {3}) + {2}.record1 * {3};", t.var, x.var, y.var, m));
 						}
 					}
 					return Push(t);
@@ -2344,12 +2457,11 @@ namespace slab::mg {
 				slot.kind = t.k == STree::K::Field ? ClosureKind::Slab : t.kind;
 				slot.field = t.k == STree::K::Field;
 				if (!slot.field && IsRegisteredKindId(static_cast<uint32_t>(slot.kind)) && t.schema != kInvalid) {
-					for (const KindSchemaInput &si : GetKindSchema(t.schema).inputs) {
-						if (si.role == KindInputRole::Record) {
-							slot.recordComponents += std::max(FloatComponents(si.type.base), 1u);
-						}
-					}
-					slot.recordComponents = std::min(slot.recordComponents, 4u);
+					slot.recordComponents = std::min(ClosureRecordFloats(t.schema), 8u);
+				}
+				for (size_t e = 0; e < t.extensions.size(); ++e) {
+					slot.extensions.push_back(static_cast<ExtensionKind>(t.extensions[e]));
+					slot.extensionComponents.push_back(t.extensionComponents[e]);
 				}
 				slot.path = leaf.path;
 				out.surface.closures.push_back(slot);
@@ -2515,6 +2627,14 @@ namespace slab::mg {
 		}
 		// The kernel's form capacity (materialKernel.hlsli; preprocessor values, since the surface files size arrays and test them).
 		s += std::format("\n#define {}_FORM_CLOSURES {}\n#define {}_FORM_SINKS {}\n", out.ns, std::max(closures, 1u), out.ns, out.formSinks);
+		bool extensions = false;
+		for (const HlslClosureSlot &c : out.surface.closures) {
+			extensions = extensions || !c.extensions.empty();
+		}
+		if (extensions) {
+			// Its closures carry registered extensions: the kernel encodes them (materialKernel.hlsli MATERIALS_KERNEL_PROGRAM_EXTENSIONS).
+			s += std::format("#define {}_EXTENSIONS 1\n", out.ns);
+		}
 		s += "\nnamespace " + out.ns + "\n{\n";
 		const auto constant = [&](const char *name, uint64_t value) { s += std::format("\tstatic const uint {} = 0x{:x}u;\n", name, value); };
 		constant("kRequirementsSurface", out.requirementsSurface);
@@ -2561,8 +2681,19 @@ namespace slab::mg {
 		}
 		array("kClosureKinds", kinds);
 		array("kClosurePathLength", pathLengths);
-		s += "\t// A registered kind's record inputs in Surface::closures[i].record, in floats: the kernel encodes them (SlabExtensionEncodeRecord).\n";
+		s += "\t// A registered kind's record inputs in Surface::closures[i].record (then record1), in floats: the kernel encodes them\n"
+			 "\t// (SlabRegisteredClosureKindEncodeRecord).\n";
 		array("kClosureRecordComponents", recordComponents);
+		if (extensions) {
+			std::vector<uint32_t> extensionComponents;
+			for (const HlslClosureSlot &c : out.surface.closures) {
+				for (size_t k = 0; k < 2; ++k) {
+					extensionComponents.push_back(k < c.extensionComponents.size() ? c.extensionComponents[k] : 0u);
+				}
+			}
+			s += "\t// Closure i's registered extension k's parameters in floats, at [i * 2 + k]: the kernel encodes them (SlabRegisteredExtensionKindEncode).\n";
+			array("kClosureExtensionComponents", extensionComponents);
+		}
 		s += "\t// Closure i's path: kClosurePaths[i * max(kMaxPath, 1) + k] = split << 1 | side, root first.\n";
 		array("kClosurePaths", paths);
 		array("kSplitKinds", splitKinds);

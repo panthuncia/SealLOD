@@ -525,6 +525,9 @@ namespace materials::mtlx {
 							return BuildCustom(scope, node, nodedef, i);
 						}
 					}
+					if (nodedef->getNodeString().rfind("br_ext_", 0) == 0) {
+						return BuildExtension(scope, node, nodedef); // a registered extension kind's node (OP8.1)
+					}
 					return BuildKind(scope, node, nodedef);
 				}
 				mx::ConstNodeGraphPtr graph;
@@ -759,6 +762,68 @@ namespace materials::mtlx {
 				}
 				schema.kind = *kind;
 				return RegisterKindSchema(std::move(schema));
+			}
+
+			// A br_ext_<name> definition: input `in` (brsurface), then the extension's parameters, derived as a module's registration
+			// derives them (RegisteredExtensionSchema), so one extension kind has one schema.
+			ExtensionSchemaId EnsureExtensionSchema(const mx::ConstNodeDefPtr& nodedef) {
+				const std::string node = nodedef->getNodeString();
+				ExtensionSchema schema;
+				schema.node = node;
+				schema.nodedef = nodedef->getName();
+				uint32_t record = 0;
+				for (const mx::InputPtr& in : nodedef->getActiveInputs()) {
+					KindSchemaInput input;
+					input.name = in->getName();
+					const BaseType type = ParseType(in->getType());
+					input.type = { type, Space::None };
+					if (type == BaseType::Surface) {
+						input.defaultValue = Value::EmptySurface();
+					} else {
+						input.defaultValue = in->hasValueString() ? Literal(0, in, type, {}).value : Value::Of(type);
+						input.role = KindInputRole::Record;
+						input.recordIndex = record++;
+					}
+					schema.inputs.push_back(std::move(input));
+				}
+				if (schema.inputs.empty() || schema.inputs[0].name != "in" || schema.inputs[0].type.base != BaseType::Surface) {
+					Throw(DiagnosticCode::KindSchema, nodedef->getName(), "an extension node's first input is `in`, a brsurface");
+				}
+				const ExtensionSchemaId existing = FindExtensionSchema(node);
+				if (existing != kInvalid) {
+					schema.kind = GetExtensionSchema(existing).kind;
+					if (!SameExtensionSchema(GetExtensionSchema(existing), schema)) {
+						Throw(DiagnosticCode::KindSchema, nodedef->getName(), "the document's definition of " + node + " differs from its registered schema");
+					}
+					return existing;
+				}
+				const std::string name = KindNameOf("br_" + node.substr(7));
+				const slab::ExtensionKindModel* model = slab::FindExtensionKind(name);
+				if (!model) {
+					Throw(DiagnosticCode::KindSchema, nodedef->getName(), "no extension kind is registered for node " + node + " (looked for " + name + ")");
+				}
+				schema.kind = model->Id();
+				if (!SameExtensionSchema(RegisteredExtensionSchema(*model), schema)) {
+					Throw(DiagnosticCode::KindSchema, nodedef->getName(), "the document's definition of " + node + " differs from its kind's parameters");
+				}
+				return RegisterExtensionSchema(std::move(schema));
+			}
+
+			NodeOut BuildExtension(int scope, const mx::ConstNodePtr& node, const mx::ConstNodeDefPtr& nodedef) {
+				const ExtensionSchema& schema = GetExtensionSchema(EnsureExtensionSchema(nodedef));
+				Gathered g = Gather(scope, node, nodedef, [&](const std::string& input) -> std::optional<BaseType> {
+					const uint32_t k = schema.InputIndex(input);
+					return k == kInvalid ? std::nullopt : std::optional<BaseType>(schema.inputs[k].type.base);
+				});
+				Port in;
+				if (const Bound* b = g.Find("in"); b && b->kind == Bound::Kind::Connected) {
+					in = b->port;
+				}
+				std::erase_if(g.inputs, [](const auto& entry) { return entry.first == "in"; });
+				std::vector<Arg> args;
+				ToArgs(g, args, [&](const std::string& input) { return std::string_view(schema.inputs[schema.InputIndex(input)].name); });
+				const NodeId id = m_b.Extension(schema.node, in, args, NameOf(scope, node));
+				return { { { "out", Port{ id, 0 } } } };
 			}
 
 			NodeOut BuildKind(int scope, const mx::ConstNodePtr& node, const mx::ConstNodeDefPtr& nodedef) {

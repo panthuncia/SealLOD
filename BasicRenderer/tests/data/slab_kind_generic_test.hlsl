@@ -14,18 +14,25 @@ StructuredBuffer<float4> fuzzTable : register(t4);
 
 struct KindCase
 {
-    uint4 header;        // category (0 closure, 1 cover, 2 variant, 3 extension closure from a Slab base), kind, lobe; 3: parameter count
+    uint4 header;        // category (0 closure, 1 cover, 2 extension modulation, 3 registered closure from a Slab base,
+                         // 4 extension words, 5 a closure's cover role), kind, lobe; 3, 4: parameter count; 4: registered (z)
     float4 p0;
     float4 p1;
     float4 p2;
-    float4 l;            // closure: the light; variant: the half vector h; w: the variant's alpha
+    float4 l;            // closure: the light; extension: the half vector h; w: the extension's alpha
     float4 v;            // closure: the view; w: a cover's mu
-    float4 u;            // the sample point (xy); category 3: the record's parameters
-    float4 belowDiffuse; // a cover's interreflection inputs
+    float4 u;            // the sample point (xy); categories 3, 4: the parameters 0-3
+    float4 u1;           // categories 3, 4: the parameters 4-7
+    float4 belowDiffuse; // a cover's interreflection inputs; 5: the transmittance T(1)
     float4 belowSpecular;
-    uint4 record;        // category 3: the extension kind's record (CPU EncodeRecord; the GPU encodes its own from u)
-    float4 normalWeight; // category 3: the base's normal and weight
-    int4 cover;          // category 3: the base's cover
+    uint4 words0;        // 4: the CPU Encode's words 0-3 (PayloadOf reads them); 3: the CPU record's words 0-3
+    uint4 words1;        // 4: words 4-7; 3: the record's words 4-7
+    float4 normalWeight; // 3, 5: the base's normal and weight; 5: the cover's weight in w
+    int4 cover;          // 3: the base's cover; 5: (parent, 0, 0, 0)
+    float4 base0;        // 5: the closure's base Slab payload
+    float4 base1;
+    float4 base2;
+    float4 coverage;     // 5: the cover's coverage (x)
 };
 
 #include "slab_gpu_test_count.hlsli"
@@ -95,15 +102,16 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     }
     else if (k.header.x == 2u)
     {
-        SlabSurfaceVariant d;
-        d.kind = k.header.y;
-        d.p0 = k.p0;
-        d.p1 = k.p1;
-        d.p2 = k.p2;
-        d.closure = 0u;
-        results[base + 0] = float4(SlabVariantKindModulation(d, k.l.w, k.l.xyz), 0.0f, 0.0f, 0.0f);
+        SlabSurfaceExtension e = (SlabSurfaceExtension)0;
+        e.kind = k.header.y;
+        e.p0 = k.p0;
+        e.p1 = k.p1;
+        e.p2 = k.p2;
+        e.closure = 0u;
+        e.strength = 1.0f;
+        results[base + 0] = float4(SlabExtensionKindModulation(e, k.l.w, k.l.xyz, SlabMakeFrame(float3(0.0f, 0.0f, 1.0f))), 0.0f, 0.0f, 0.0f);
     }
-    else
+    else if (k.header.x == 3u)
     {
         SlabSurfaceClosure b;
         b.kind = SLAB_CLOSURE_KIND_SLAB;
@@ -114,13 +122,68 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         b.weight = k.normalWeight.w;
         b.cover = k.cover.x;
         // The record round trip: the kind's GPU EncodeRecord of the parameters, then FromBase with that record.
-        const uint4 record = SlabExtensionEncodeRecord(k.header.y, k.u, k.header.z);
-        const SlabSurfaceClosure c = SlabExtensionClosureFromBase(k.header.y, b, record);
+        uint4 record0, record1;
+        SlabRegisteredClosureKindEncodeRecord(k.header.y, k.u, k.u1, k.header.z, record0, record1);
+        const SlabSurfaceClosure c = SlabRegisteredClosureKindFromBase(k.header.y, b, record0, record1);
         results[base + 0] = c.p0;
         results[base + 1] = c.p1;
         results[base + 2] = c.p2;
         results[base + 3] = float4(c.normal, c.weight);
         results[base + 4] = float4(float(c.kind), float(c.cover), 0.0f, 0.0f);
-        results[base + 5] = asfloat(record);
+        results[base + 5] = asfloat(record0);
+        results[base + 6] = asfloat(record1);
+    }
+    else if (k.header.x == 4u)
+    {
+        // An extension's stored words: PayloadOf of the CPU's words, and (a registered kind) its GPU Encode of the parameters.
+        const SlabSurfaceExtension e = SlabExtensionKindPayloadOf(k.header.y, k.words0, k.words1);
+        results[base + 0] = e.p0;
+        results[base + 1] = e.p1;
+        results[base + 2] = e.p2;
+        results[base + 3] = float4(float(SlabExtensionKindUnits(k.header.y)), 0.0f, 0.0f, 0.0f);
+        if (k.header.w != 0u)
+        {
+            uint4 words0, words1;
+            SlabRegisteredExtensionKindEncode(k.header.y, k.u, k.u1, k.header.z, words0, words1);
+            results[base + 4] = asfloat(words0);
+            results[base + 5] = asfloat(words1);
+        }
+    }
+    else
+    {
+        // A closure's cover role, as surfaceKinds.hlsli MaterialsLeafCover picks it: the Fuzz kind's fuzz cover, a registered
+        // kind's own (SlabRegisteredClosureKindMakeCover), else a Dielectric cover of the base's interface and T(1).
+        SlabSurfaceClosure c;
+        c.kind = k.header.y;
+        c.p0 = k.p0;
+        c.p1 = k.p1;
+        c.p2 = k.p2;
+        c.normal = k.normalWeight.xyz;
+        c.weight = 1.0f;
+        c.cover = SLAB_SURFACE_NO_COVER;
+        SlabSurfaceClosure b = c;
+        b.kind = SLAB_CLOSURE_KIND_SLAB;
+        b.p0 = k.base0;
+        b.p1 = k.base1;
+        b.p2 = k.base2;
+        const float3 transmittance = k.belowDiffuse.xyz;
+        const float coverage = k.coverage.x;
+        const float weight = k.normalWeight.w;
+        const int parent = k.cover.x;
+        SlabSurfaceCover cover;
+        if (c.kind == SLAB_CLOSURE_KIND_FUZZ)
+        {
+            cover = SlabMakeFuzzCover(c.p0.xyz, c.p0.w, c.normal, coverage, weight, parent);
+        }
+        else if (!SlabRegisteredClosureKindMakeCover(c.kind, c, b, transmittance, coverage, weight, parent, cover))
+        {
+            cover = SlabMakeDielectricCover(transmittance, b.p0.w, b.p1.xyz, b.p2.xyz, b.normal, coverage, weight, 1.0f);
+            cover.parent = parent;
+        }
+        results[base + 0] = cover.p0;
+        results[base + 1] = cover.p1;
+        results[base + 2] = cover.p2;
+        results[base + 3] = float4(cover.normal, cover.coverage);
+        results[base + 4] = float4(cover.weight, float(cover.parent), float(cover.kind), 0.0f);
     }
 }

@@ -1,7 +1,8 @@
-// Storage layout 7 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
+// Storage layout 8 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
 // the guide targets, the record and the pool addressing, encoded and decoded on the CPU. Checks every precision bound the doc
 // states, that a simple pixel's texels are today's, and that a decoded record lights within tolerance of the normal form it
-// came from (NormalFormModel). Prints the bound table and the record sizes the doc quotes. CPU only, about a second.
+// came from (NormalFormModel), with registered closure kinds of both record sizes and extensions of both sizes (test-only
+// kinds registered here), with and without the extension table. Prints the bound table and the record sizes the doc quotes. CPU only, about a second.
 
 #include <cmath>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "SlabCore/SlabGraph.h"
+#include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabNormalForm.h"
 #include "SlabCore/SlabRecord.h"
 #include "SlabCore/SlabStorage.h"
@@ -32,6 +34,70 @@ namespace {
 		char buffer[256];
 		std::snprintf(buffer, sizeof(buffer), format, a, b, c);
 		return buffer;
+	}
+
+	// Test-only registered kinds. The record only stores them, so each answers as the Slab kind does: closures of 16 and 32 B
+	// records (ids 16, 17) and Distribution extensions of one and two units (ids 20, 21) whose modulation is 1.
+	class TestRecordClosure final : public ClosureKindModel {
+	public:
+		TestRecordClosure(uint32_t id, uint32_t words) : id_(id), words_(words) {}
+		ClosureKind Id() const override { return static_cast<ClosureKind>(id_); }
+		std::string_view Name() const override { return words_ == 4 ? "TEST_RECORD_4" : "TEST_RECORD_8"; }
+		std::string_view HlslType() const override { return "SlabClosureTestRecord"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testRecord.hlsli"; }
+		static SurfaceClosure AsSlab(SurfaceClosure c) {
+			c.kind = ClosureKind::Slab;
+			return c;
+		}
+		const ClosureKindModel& Slab() const { return KindOf(ClosureKind::Slab); }
+		SurfaceResponse EvaluateLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v) const override { return Slab().EvaluateLocal(t, AsSlab(c), l, v); }
+		SurfaceResponse Albedo(const SlabTables& t, const SurfaceClosure& c, double muV) const override { return Slab().Albedo(t, AsSlab(c), muV); }
+		SurfaceResponse AverageAlbedo(const SlabTables& t, const SurfaceClosure& c) const override { return Slab().AverageAlbedo(t, AsSlab(c)); }
+		bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const override { return Slab().LobeEligible(AsSlab(c), lobe); }
+		Vec3 SampleLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 v, double u0, double u1, uint32_t lobe) const override {
+			return Slab().SampleLocal(t, AsSlab(c), v, u0, u1, lobe);
+		}
+		double PdfLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v, uint32_t lobe) const override { return Slab().PdfLocal(t, AsSlab(c), l, v, lobe); }
+		ClosureShape Shape(const SlabTables& t, const SurfaceClosure& c) const override { return Slab().Shape(t, AsSlab(c)); }
+		double GuideInverseEss(const SlabTables& t, const SurfaceClosure& c, double muV) const override { return Slab().GuideInverseEss(t, AsSlab(c), muV); }
+		uint32_t RecordWords() const override { return words_; }
+		SurfaceClosure FromBase(const SurfaceClosure& base, const KindWords&) const override {
+			SurfaceClosure c = base;
+			c.kind = Id();
+			return c;
+		}
+		std::vector<SurfaceClosure> ExampleClosures() const override { return {}; }
+
+	private:
+		uint32_t id_;
+		uint32_t words_;
+	};
+
+	class TestRecordExtension final : public ExtensionKindModel {
+	public:
+		TestRecordExtension(uint32_t id, uint32_t units) : id_(id), units_(units) {}
+		ExtensionKind Id() const override { return static_cast<ExtensionKind>(id_); }
+		std::string_view Name() const override { return units_ == 1 ? "TEST_EXT_1" : "TEST_EXT_2"; }
+		std::string_view HlslType() const override { return "SlabExtensionTestRecord"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testRecordExtension.hlsli"; }
+		uint32_t Units() const override { return units_; }
+		KindWords Encode(std::span<const double>) const override { return {}; }
+		KindPayload PayloadOf(const KindWords&) const override { return {}; }
+		std::vector<SurfaceExtension> ExampleExtensions() const override { return {}; }
+
+	private:
+		uint32_t id_;
+		uint32_t units_;
+	};
+
+	const TestRecordClosure kRecord4(16, 4), kRecord8(17, 8);
+	const TestRecordExtension kExtension1(20, 1), kExtension2(21, 2);
+
+	void RegisterTestKinds() {
+		RegisterClosureKind(kRecord4);
+		RegisterClosureKind(kRecord8);
+		RegisterExtensionKind(kExtension1);
+		RegisterExtensionKind(kExtension2);
 	}
 
 	// The bounds the doc states (Materials_Storage_Layout.md §6). Each check records the worst value seen.
@@ -249,7 +315,8 @@ namespace {
 			h.slabClosure = b();
 			h.fuzzClosure = b();
 			h.registeredClosure = b();
-			h.glint = b();
+			h.extensions = b();
+			h.extensionTable = b();
 			h.dielectricCover = b();
 			h.fuzzCover = b();
 			h.opaqueCover = b();
@@ -257,16 +324,16 @@ namespace {
 			const RecordHeader d = DecodeRecordHeader(EncodeRecordHeader(h));
 			Require(EncodeRecordHeader(d) == EncodeRecordHeader(h) && d.closureCount == h.closureCount && d.coverCount == h.coverCount
 					&& d.extraBases == h.extraBases && d.simple == h.simple && d.domain == h.domain && d.overlay == h.overlay && d.stateSum == h.stateSum
-					&& d.glint == h.glint && d.registeredClosure == h.registeredClosure && d.written == h.written,
+					&& d.extensions == h.extensions && d.extensionTable == h.extensionTable && d.registeredClosure == h.registeredClosure && d.written == h.written,
 				"header round trip");
-			Require((EncodeRecordHeader(h) & 0x7f800000u) == 0u, "reserved header bits 23-30 must be 0");
+			Require((EncodeRecordHeader(h) & 0x7f000000u) == 0u, "reserved header bits 24-30 must be 0");
 		}
 		// Bit positions, as the doc's table states them.
 		RecordHeader simple;
 		simple.closureCount = 1;
 		simple.simple = true;
 		simple.slabClosure = true;
-		Require(EncodeRecordHeader(simple) == 0x80011017u, Fmt("simple header 0x%08x", EncodeRecordHeader(simple)));
+		Require(EncodeRecordHeader(simple) == 0x80011018u, Fmt("simple header 0x%08x", EncodeRecordHeader(simple)));
 		Require(ClassifyHeader(0u) == LightingClass::Background, "0 is background");
 		Require(ClassifyHeader(EncodeRecordHeader(simple)) == LightingClass::Simple, "simple class");
 		RecordHeader domain;
@@ -277,14 +344,17 @@ namespace {
 		small.coverCount = 1;
 		small.extraBases = 1;
 		small.slabClosure = true;
-		small.glint = true;
+		small.extensions = true;
 		Require(ClassifyHeader(EncodeRecordHeader(small)) == LightingClass::Small, "small class");
+		small.extensionTable = true;
+		Require(ClassifyHeader(EncodeRecordHeader(small)) == LightingClass::General, "an extension table is general");
+		small.extensionTable = false;
 		small.registeredClosure = true;
 		Require(ClassifyHeader(EncodeRecordHeader(small)) == LightingClass::General, "a registered kind is general");
 		small.registeredClosure = false;
 		small.closureCount = 3;
 		Require(ClassifyHeader(EncodeRecordHeader(small)) == LightingClass::General, "three closures are general");
-		// Layout 6 headers carry version 6: a layout 7 reader rejects them.
+		// Layout 6 headers carry version 6: a layout 8 reader rejects them.
 		Require(DecodeRecordHeader(EncodeSlabHeader(SlabHeader{ 6, 1 })).layoutVersion == 6u, "layout 6 header version");
 	}
 
@@ -380,9 +450,19 @@ namespace {
 			top.crossing = 2.0e-3;
 			top.path = { { 0, 1 }, { 1, 0 } };
 			NormalFormClosure b = slab(false);
+			// Registered kinds of both record sizes, in the base and (with a medium) in the top.
+			const auto registered = [&](NormalFormClosure& c, bool eight) {
+				c.parameters.kind = eight ? kRecord8.Id() : kRecord4.Id();
+				c.parameters.kindRecord = {};
+				for (uint32_t w = 0; w < (eight ? 8u : 4u); ++w) {
+					c.parameters.kindRecord[w] = uint32_t(rng());
+				}
+			};
 			if (k % 5 == 2) {
-				b.parameters.kind = static_cast<ClosureKind>(16 + rng() % 16);
-				b.parameters.kindRecord = { uint32_t(rng()), uint32_t(rng()), uint32_t(rng()), uint32_t(rng()) };
+				registered(b, k % 10 == 7);
+			}
+			if (k % 3 != 1 && k % 7 == 3) {
+				registered(top, k % 2 == 0);
 			}
 			b.weight = m;
 			b.path = { { 0, 1 }, { 1, 1 } };
@@ -392,20 +472,57 @@ namespace {
 			s.extras[0].normal = randomNormal();
 			s.extras[1].normal = randomNormal();
 			s.extras[2].normal = k % 2 == 0 ? s.extras[0].normal : randomNormal();
+			const auto registeredExtension = [&](const TestRecordExtension& kind) {
+				RecordExtension e;
+				e.kind = kind.Id();
+				for (uint32_t w = 0; w < 4 * kind.Units(); ++w) {
+					e.words[w] = uint32_t(rng());
+				}
+				e.strength = u(rng);
+				return e;
+			};
 			if (top.parameters.kind != ClosureKind::Fuzz && k % 2 == 1) {
 				// Glint on the coat: random context, strength.
-				s.extras[1].glint = true;
-				GlintContext& g = s.extras[1].glintContext;
+				GlintContext g;
 				g.cell = { uint32_t(rng() % kGlintPeriodCells), uint32_t(rng() % kGlintPeriodCells) };
 				g.fraction = { u(rng) * 0.999, u(rng) * 0.999 };
 				g.level = rng() % 17;
 				g.blend = u(rng);
 				g.sigma = { 0.5 + u(rng), 0.2 * u(rng), 0.5 + u(rng) };
 				g.microRoughness = 0.01 + 0.2 * u(rng);
-				s.extras[1].glintStrength = u(rng);
+				s.extras[1].extensions.push_back(MakeGlintRecordExtension(g, u(rng)));
+				// A second extension on the coat (k % 8 == 7: the table, two on one closure).
+				if (k % 8 == 7) {
+					s.extras[1].extensions.push_back(registeredExtension(kExtension2));
+				}
+			}
+			// Registered extensions on the first base: one or two units (the table), or both kinds (two on one closure).
+			if (k % 6 == 4) {
+				s.extras[0].extensions.push_back(registeredExtension(k % 12 == 4 ? kExtension1 : kExtension2));
+				if (k % 18 == 4) {
+					s.extras[0].extensions.push_back(registeredExtension(k % 12 == 4 ? kExtension2 : kExtension1));
+				}
+			}
+			// Glint on the second base alone (no table unless another extension needs one).
+			if (k % 4 == 2 && b.parameters.kind == ClosureKind::Slab) {
+				GlintContext g;
+				g.cell = { uint32_t(rng() % kGlintPeriodCells), uint32_t(rng() % kGlintPeriodCells) };
+				g.level = rng() % 17;
+				g.blend = u(rng);
+				g.sigma = { 0.5 + u(rng), 0.2 * u(rng), 0.5 + u(rng) };
+				g.microRoughness = 0.05;
+				s.extras[2].extensions.push_back(MakeGlintRecordExtension(g, u(rng)));
+			}
+			bool anyRegisteredExtension = false;
+			for (const RecordClosureExtras& x : s.extras) {
+				for (const RecordExtension& e : x.extensions) {
+					anyRegisteredExtension = anyRegisteredExtension || e.kind != ExtensionKind::Glint;
+				}
+				anyRegisteredExtension = anyRegisteredExtension || x.extensions.size() > 1;
 			}
 			const EncodedSurface e = EncodeSurface(s);
 			Require(RecordWordCount(e.header, e.record) == e.record.size(), "RecordWordCount reads the whole record");
+			Require(DecodeRecordHeader(e.header).extensionTable == anyRegisteredExtension, "the table exactly when an extension is not a glint or a closure has two");
 			const RecordSurface o = CanonicalSurface(s);
 			const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
 			Require(d.form.closures.size() == 3 && d.form.splits.size() == 2, "shape round trip");
@@ -450,15 +567,27 @@ namespace {
 					Within("record: diffuse roughness", std::abs(dp.diffuseRoughness - op.diffuseRoughness), kUnorm16, "unorm16: 1/131070");
 				}
 				Require(dp.kindRecord == op.kindRecord, "registered kind record round trip");
-				Require(d.extras[i].glint == o.extras[i].glint, "variant bit round trip");
-				if (o.extras[i].glint) {
-					const GlintContext& og = o.extras[i].glintContext;
-					const GlintContext& dg = d.extras[i].glintContext;
-					Require(og.level == dg.level, "glint level");
-					Within("glint: fraction", (std::max)(std::abs(og.fraction[0] - dg.fraction[0]), std::abs(og.fraction[1] - dg.fraction[1])),
-						0.5 / 2048.0 + 1.0e-12, "11 bits: 1/4096");
-					Within("glint: blend", std::abs(og.blend - dg.blend), kUnorm8, "unorm8: 1/510");
-					Within("glint: strength", std::abs(o.extras[i].glintStrength - d.extras[i].glintStrength), 0.5 / 63.0 + 1.0e-12, "unorm6: 1/126");
+			}
+			for (size_t i = 0; i < 3; ++i) {
+				const std::vector<RecordExtension>& oe = o.extras[i].extensions;
+				const std::vector<RecordExtension>& de = d.extras[i].extensions;
+				Require(oe.size() == de.size(), "extension count round trip");
+				for (size_t x = 0; x < oe.size(); ++x) {
+					Require(oe[x].kind == de[x].kind, "extension kind round trip (in order)");
+					Within("extension: strength", std::abs(oe[x].strength - de[x].strength), 0.5 / 63.0 + 1.0e-12, "unorm6: 1/126");
+					if (oe[x].kind == ExtensionKind::Glint) {
+						const GlintContext og = GlintContextOf(oe[x]);
+						const GlintContext dg = GlintContextOf(de[x]);
+						Require(og.level == dg.level, "glint level");
+						Within("glint: fraction", (std::max)(std::abs(og.fraction[0] - dg.fraction[0]), std::abs(og.fraction[1] - dg.fraction[1])),
+							0.5 / 2048.0 + 1.0e-12, "11 bits: 1/4096");
+						Within("glint: blend", std::abs(og.blend - dg.blend), kUnorm8, "unorm8: 1/510");
+						continue;
+					}
+					// A registered extension's words come back exactly, word 0's strength bits (26-31) aside.
+					KindWords expected = oe[x].words;
+					expected[0] &= 0x03ffffffu;
+					Require(de[x].words == expected, "registered extension words round trip");
 				}
 			}
 		}
@@ -601,10 +730,13 @@ namespace {
 		uint32_t registered;
 		uint32_t extraBases;
 		uint32_t glints;
+		uint32_t registered8 = 0;     // registered kinds of 32 B records (registered counts 16 B ones)
+		uint32_t extensionUnits = 0;  // units of extensions other than glints; any makes the table
 	};
 	uint32_t RecordBytes(const SizeCase& c) {
-		const uint32_t words = c.closures + c.slab * kRecordSlabWords + c.fuzz * kRecordFuzzWords + c.registered * kRecordRegisteredWords
-			+ c.extraBases * kRecordBasisWords + c.glints * kRecordGlintWords;
+		const uint32_t words = c.closures + c.slab * kRecordSlabWords + c.fuzz * kRecordFuzzWords + c.registered * (kRecordSlabWords + 4)
+			+ c.registered8 * (kRecordSlabWords + 8) + c.extraBases * kRecordBasisWords + c.glints * kRecordGlintWords + c.extensionUnits * 4
+			+ (c.extensionUnits > 0 ? kRecordExtensionTableWords : 0);
 		return words * 4u;
 	}
 
@@ -627,7 +759,10 @@ namespace {
 			{ "4/2", "four Slabs, 4 normals", 4, 4, 0, 0, 3, 0 },
 			{ "4/2", "four Slabs, 2 normals, one glint", 4, 4, 0, 0, 1, 1 },
 			{ "4/2", "worst built-in: four Slabs, 4 normals, 4 glints", 4, 4, 0, 0, 3, 4 },
-			{ "4/2", "worst: four registered, 4 normals, 4 glints", 4, 0, 0, 4, 3, 4 },
+			{ "4/2", "four registered, 4 normals, 4 glints", 4, 0, 0, 4, 3, 4 },
+			{ "1/0", "one Slab + one-unit extension (table)", 1, 1, 0, 0, 0, 0, 0, 1 },
+			{ "1/0", "one 32 B registered kind + glint + two-unit extension", 1, 0, 0, 0, 0, 1, 1, 2 },
+			{ "4/2", "worst: four 32 B registered, 4 normals, 4 two-unit extensions", 4, 0, 0, 0, 3, 0, 4, 8 },
 		};
 		std::printf("\n| Budget | Shape | Record bytes |\n|---|---|---|\n");
 		for (const SizeCase& c : cases) {
@@ -639,6 +774,7 @@ namespace {
 
 int main() {
 	try {
+		RegisterTestKinds();
 		TestHeader();
 		TestSimplePixel();
 		TestRecordFields();

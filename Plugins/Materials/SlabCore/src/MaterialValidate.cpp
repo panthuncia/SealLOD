@@ -78,6 +78,12 @@ namespace slab::mg {
 						return false;
 					}
 					return true;
+				case NodeClass::Extension:
+					if (n.def >= ExtensionSchemaCount()) {
+						Error(DiagnosticCode::KindSchema, function, id, kInvalid, "no extension schema " + std::to_string(n.def));
+						return false;
+					}
+					return true;
 				case NodeClass::Call:
 					if (n.def >= m_graph.functions.size() || (function != kInvalid && n.def >= function)) {
 						Error(DiagnosticCode::InvalidReference, function, id, kInvalid,
@@ -119,6 +125,11 @@ namespace slab::mg {
 						out.push_back({ in.type.base, in.isStatic, nullptr });
 					}
 					break;
+				case NodeClass::Extension:
+					for (const KindSchemaInput& in : GetExtensionSchema(n.def).inputs) {
+						out.push_back({ in.type.base, in.isStatic, nullptr });
+					}
+					break;
 				case NodeClass::Call:
 					for (const FunctionParameter& p : m_graph.functions[n.def].parameters) {
 						out.push_back({ p.type.base, p.uniform, nullptr });
@@ -150,7 +161,7 @@ namespace slab::mg {
 					const std::vector<ExpectedInput> expected = ExpectedInputs(function, id);
 					const std::vector<std::string> names = InputNamesOf(m_graph, body, id);
 					if (n.cls != NodeClass::Parameter && expected.size() != n.inputCount) {
-						Error(n.cls == NodeClass::Closure ? DiagnosticCode::KindSchema : DiagnosticCode::InputCount, function, id, kInvalid,
+						Error(n.cls == NodeClass::Closure || n.cls == NodeClass::Extension ? DiagnosticCode::KindSchema : DiagnosticCode::InputCount, function, id, kInvalid,
 							"has " + std::to_string(n.inputCount) + " inputs, its definition " + std::to_string(expected.size()));
 						continue;
 					}
@@ -471,6 +482,7 @@ namespace slab::mg {
 				return join("mix:" + mode, { operand("bg"), operand("fg") });
 			}
 			case NodeClass::Weight: return join("weight", { operand("in") });
+			case NodeClass::Extension: return n.def < ExtensionSchemaCount() ? join(GetExtensionSchema(n.def).node, { operand("in") }) : std::nullopt;
 			case NodeClass::Layer: return join("layer", { operand("top"), operand("base") });
 			case NodeClass::Parameter: {
 				if (!ctx.parent || ctx.call == kInvalid) {

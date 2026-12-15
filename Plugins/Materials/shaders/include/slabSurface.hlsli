@@ -19,8 +19,9 @@
 // The includer defines the table loaders (slabTables.hlsli).
 //
 // Closures and covers are of kinds (P5b, SlabCore/SlabKinds.h): a kind id and a payload of three float4 the kind interprets.
-// A distribution variant (glints, P5b.2) modulates one closure's specular D in Evaluate and nowhere else: albedos, the lobe
-// mixture, Pdf and the guide stay the smooth lobe's, so Sample proposes from the smooth lobe and its value carries the glint.
+// A Distribution extension (the glint, registered ones) modulates one closure's specular D in Evaluate and nowhere else:
+// albedos, the lobe mixture, Pdf and the guide stay the smooth lobe's, so Sample proposes from the smooth lobe and its value
+// carries the modulation.
 // This file owns what lies between kinds (the cover transfer, the lobe mixture, the guide) and reaches a kind only through
 // slabKinds.hlsli's dispatch (SlabClosureKind*, SlabCoverKind*). Build closures and covers with the kinds' Make functions
 // (SlabMakeSlabClosure, SlabMakeFuzzClosure, SlabMakeDielectricCover, SlabMakeFuzzCover). Covers nest (a fuzz over a coat):
@@ -33,6 +34,9 @@
 #endif
 #ifndef SLAB_SURFACE_MAX_COVERS
 #define SLAB_SURFACE_MAX_COVERS 2
+#endif
+#ifndef SLAB_SURFACE_MAX_EXTENSIONS
+#define SLAB_SURFACE_MAX_EXTENSIONS 1
 #endif
 // Every closure kind has two lobes: the specular answers in the specular channel, the diffuse in the diffuse one.
 #define SLAB_LOBE_SPECULAR 0u
@@ -70,15 +74,17 @@ struct SlabSurfaceCover
     float3 emissionScale;
 };
 
-// A distribution variant (P5b.2): a factor on one closure's specular D with mean 1 (ISlabDistributionVariant), so the closure's
-// F, G, albedos, sampler and layering stay its own. A surface holds at most one (variantCount).
-struct SlabSurfaceVariant
+// A Distribution extension (SlabCore SurfaceExtension): a factor on one closure's specular D with mean 1
+// (ISlabDistributionExtension), so the closure's F, G, albedos, sampler and layering stay its own. Evaluate applies
+// 1 + strength (S - 1). A surface holds at most SLAB_SURFACE_MAX_EXTENSIONS (extensionCount).
+struct SlabSurfaceExtension
 {
-    uint kind;              // SLAB_VARIANT_KIND_*
+    uint kind;              // SLAB_EXTENSION_KIND_*
     float4 p0;              // the kind's payload
     float4 p1;
     float4 p2;
     uint closure;           // the closure whose specular it modulates
+    float strength;         // in [0, 1]
 };
 
 struct SlabSurface
@@ -87,8 +93,8 @@ struct SlabSurface
     uint closureCount;
     SlabSurfaceCover covers[SLAB_SURFACE_MAX_COVERS];
     uint coverCount;
-    SlabSurfaceVariant variant;
-    uint variantCount;      // 0 or 1; a zeroed surface has none
+    SlabSurfaceExtension extensions[SLAB_SURFACE_MAX_EXTENSIONS];
+    uint extensionCount;    // a zeroed surface has none
     float3 emission;
     int emissionCover;
 };
@@ -406,11 +412,16 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
             continue;
         }
         SlabSurfaceResponse r = SlabClosureKindEvaluateLocal(closure, ll, vl);
-        [branch]
-        if (s.variantCount != 0u && s.variant.closure == i)
+        [unroll]
+        for (uint e = 0; e < SLAB_SURFACE_MAX_EXTENSIONS; ++e)
         {
-            const float roughness = SlabClosureKindShape(closure).roughness;
-            r.specular *= SlabVariantKindModulation(s.variant, roughness * roughness, normalize(ll + vl));
+            [branch]
+            if (e < s.extensionCount && s.extensions[e].closure == i)
+            {
+                const float roughness = SlabClosureKindShape(closure).roughness;
+                const float m = SlabExtensionKindModulation(s.extensions[e], roughness * roughness, normalize(ll + vl), frame);
+                r.specular *= 1.0f + s.extensions[e].strength * (m - 1.0f);
+            }
         }
         const SlabSurfaceResponse transfer = SlabSurfaceClosureTransfer(s, closure, l, v);
         sum.diffuse += r.diffuse * transfer.diffuse * ll.z;

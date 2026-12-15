@@ -497,13 +497,75 @@ namespace {
 			Require(Length(s.normal - m.normal) < 1e-15 && std::abs(s.alpha2 - m.alpha2) < 1e-15, "normal merge symmetric");
 		}
 		Require(worstStep < 2e-3, "normal merge continuous");
-		GlintFit glint;
-		glint.present = true;
-		glint.strength = 1.0;
-		GlintFit smooth;
-		const GlintFit half = MergeGlint(glint, smooth, 0.25, 0.75);
-		Require(half.present && std::abs(half.strength - 0.25) < 1e-15, "glint strength is the glint's area share");
-		Require(MergeGlint(glint, smooth, 1.0, 0.0).strength == 1.0 && !MergeGlint(glint, smooth, 0.0, 1.0).present, "glint endpoints");
+		// Extension lists: a shared kind keeps the first side's payload with the area-weighted strength, a one-sided
+		// extension keeps its area share, and a third distinct kind drops the lightest.
+		auto ext = [](uint32_t kind, uint32_t word, double strength) {
+			RecordExtension e;
+			e.kind = static_cast<ExtensionKind>(kind);
+			e.words[0] = word;
+			e.strength = strength;
+			return e;
+		};
+		const std::vector<RecordExtension> glint = { ext(0, 7, 1.0) }, smooth;
+		const std::vector<RecordExtension> half = MergeExtensions(glint, smooth, 0.25, 0.75);
+		Require(half.size() == 1 && std::abs(half[0].strength - 0.25) < 1e-15, "glint strength is the glint's area share");
+		Require(MergeExtensions(glint, smooth, 1.0, 0.0)[0].strength == 1.0 && MergeExtensions(glint, smooth, 0.0, 1.0).empty(), "glint endpoints");
+		const std::vector<RecordExtension> shared = MergeExtensions({ ext(0, 7, 1.0) }, { ext(0, 9, 0.5) }, 0.5, 0.5);
+		Require(shared.size() == 1 && shared[0].words[0] == 7 && std::abs(shared[0].strength - 0.75) < 1e-15, "shared kind: first payload, weighted strength");
+		const std::vector<RecordExtension> both = MergeExtensions({ ext(0, 7, 1.0) }, { ext(17, 3, 1.0) }, 0.5, 0.5);
+		Require(both.size() == 2 && both[0].kind == ExtensionKind::Glint && static_cast<uint32_t>(both[1].kind) == 17, "different kinds both kept");
+		const std::vector<RecordExtension> three = MergeExtensions({ ext(0, 7, 1.0), ext(17, 3, 1.0) }, { ext(18, 5, 1.0) }, 0.8, 0.2);
+		Require(three.size() == 2 && static_cast<uint32_t>(three[0].kind) == 0 && static_cast<uint32_t>(three[1].kind) == 17,
+				"a third kind drops the lightest");
+	}
+
+	// A test-only Distribution extension of two units (id 21): the fit reads only its size.
+	class TestTwoUnitExtension final : public ExtensionKindModel {
+	public:
+		ExtensionKind Id() const override { return static_cast<ExtensionKind>(21); }
+		std::string_view Name() const override { return "TEST_FIT_EXT"; }
+		std::string_view HlslType() const override { return "SlabExtensionTestFit"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testFit.hlsli"; }
+		uint32_t Units() const override { return 2; }
+		KindWords Encode(std::span<const double>) const override { return {}; }
+		KindPayload PayloadOf(const KindWords&) const override { return {}; }
+		std::vector<SurfaceExtension> ExampleExtensions() const override { return {}; }
+	};
+	const TestTwoUnitExtension kTwoUnit;
+
+	// Record bytes count extensions by unit, plus the table word; DropExtension removes a closure's last extension first.
+	void TestExtensionBytes() {
+		RegisterExtensionKind(kTwoUnit);
+		NormalForm f;
+		NormalFormClosure c;
+		c.weight = 1.0;
+		f.closures = { c };
+		Require(FitRecordBytes(f) == 0, "one Slab without an extension: the simple pixel");
+		f.closures[0].extensions.Add(ExtensionKind::Glint);
+		Require(FitRecordBytes(f) == 36, "Slab + glint: 4 + 16 + 16 = 36 B");
+		f.closures[0].extensions.Add(kTwoUnit.Id());
+		Require(FitRecordBytes(f) == 72, "Slab + glint + two-unit extension: 4 + 16 + 16 + 32 + 4 (table) = 72 B");
+		const FitPlan plan = PlanFit(f, { 1, 0, 40 });
+		Require(plan.ops.size() == 1 && plan.ops[0].kind == FitOpKind::DropExtension && plan.withinBudget && plan.after.recordBytes == 36,
+				"drop the last extension first: " + plan.Describe());
+		const FitPlan both = PlanFit(f, { 1, 0, 24 });
+		Require(both.ops.size() == 2 && both.ops[1].kind == FitOpKind::DropExtension && both.withinBudget, "then the glint: " + both.Describe());
+		// Five extensions overflow storage's four even under an open byte cap.
+		NormalForm mix;
+		for (uint32_t i = 0; i < 3; ++i) {
+			NormalFormClosure m = c;
+			m.weight = 1.0 / 3.0;
+			m.extensions.Add(ExtensionKind::Glint);
+			m.extensions.Add(kTwoUnit.Id());
+			for (uint32_t st = 0; st < (std::min)(i + 1, 2u); ++st) {
+				m.path.push_back({ st, uint8_t(st == i ? 0 : 1) });
+			}
+			mix.closures.push_back(m);
+		}
+		mix.splits = { { SplitKind::Mix, 1.0 }, { SplitKind::Mix, 0.5 } };
+		Require(CountFit(mix).extensions == 6 && !CountFit(mix).Within({ 4, 2, 0xffffffffu }), "six extensions are over storage's four");
+		const FitPlan six = PlanFit(mix, { 4, 2, 0xffffffffu });
+		Require(six.withinBudget && six.after.extensions <= kRecordMaxExtensions, "the fit brings six extensions to four: " + six.Describe());
 	}
 
 	// --- Fixtures ---------------------------------------------------------------------------------------------------------
@@ -930,6 +992,7 @@ int main() {
 		TestFlattenStructure();
 		TestPlansAreShapeOnly();
 		TestNormalAndGlintRules();
+		TestExtensionBytes();
 		const std::vector<BoundRow> bounds = TestMergeRules();
 		double toSlabNormal, toSlabAverage, toSlabDirectional;
 		TestToSlab(toSlabNormal, toSlabAverage, toSlabDirectional);

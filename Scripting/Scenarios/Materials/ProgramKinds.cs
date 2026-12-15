@@ -1,10 +1,10 @@
 // Registered closure kinds through material programs (docs/material/Materials_Cutover.md stage 3c): the kinds scene of
 // MaterialBaselines.cs (clay_sphere, then the two glTF EXTERNAL_DIFFUSE spheres), captured on the fixed path twice (the A/A
 // pair), then with the two kind spheres bound by material.program to kind_programs.mtlx's twins of them, whose records the
-// kernel encodes on the GPU. Compare 2/hdr.bin (bound) and 1/hdr.bin against 0/hdr.bin with material_image_compare.py.
+// kernel encodes on the GPU. Compare 2/hdr.bin (bound) and 1/hdr.bin against 0/hdr.bin with material_image_compare.py (the gate,
+// SARP scripts/materials_gate.py, does: scenario program-kinds). Captures are taken at a deterministic frame.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
-//   set BR_EXAMPLE_MATERIAL_KINDS=1
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/ProgramKinds.cs --script-exit
 //
 // Environment: PROGRAM_KINDS_DIR (default captures/program_kinds), PROGRAM_KINDS_MODE (deferred_vsm, the default, or stochastic).
@@ -61,8 +61,14 @@ public sealed class ProgramKinds : Scenario
     static async Task Capture(ScenarioContext ctx, string directory, string what)
     {
         await ctx.WaitUntilStable();
-        await ctx.Frames(60);
-        await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" } });
+        await ctx.Frames(30);
+        // At a deterministic frame (aligned to 64), so the captures of one launch compare exactly (the gate, SARP
+        // scripts/materials_gate.py check_program_kinds).
+        var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
+        ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
+        await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },
+            at_frame = atFrame, timeout_seconds = 20.0 });
+        ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
         ctx.Log($"program-kinds: {what} captured to {directory}");
     }
 }

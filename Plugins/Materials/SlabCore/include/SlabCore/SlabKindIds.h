@@ -1,21 +1,79 @@
 #pragma once
 
-// The closure, cover and distribution-variant kind ids (SlabKinds.h), apart from the kinds themselves so the graph (SlabGraph.h) can name a
-// slab's kind without the lighting model. Stable: slabKinds.hlsli defines them as SLAB_CLOSURE_KIND_* and
-// SLAB_COVER_KIND_*, and deferred storage writes them.
+// The closure, cover and extension kind ids (SlabKinds.h), apart from the kinds themselves so the graph (SlabGraph.h) can name a
+// slab's kind without the lighting model. Stable: slabKinds.hlsli defines them as SLAB_CLOSURE_KIND_*, SLAB_COVER_KIND_* and
+// the extension kinds' ids, and deferred storage writes them.
 
+#include <array>
 #include <cstdint>
 
 namespace slab {
 
-	// Ids 0-15 are the built-in kinds (SlabKinds.cpp); 16-31 are kinds a module registers (RegisterClosureKind and the others,
-	// P5b.5), which deferred storage names in the header's 5-bit extension field (SlabStorage.h, layout 6).
+	// Ids 0-15 are the built-in kinds (SlabKinds.cpp); 16-31 are kinds a module registers (RegisterClosureKind,
+	// RegisterExtensionKind; a registered closure kind's cover role registers its cover kind), which deferred storage names in
+	// 5-bit kind fields (SlabRecord.h, layout 8).
 	inline constexpr uint32_t kFirstRegisteredKindId = 16;
 	inline constexpr uint32_t kLastRegisteredKindId = 31;
 
 	enum class ClosureKind : uint32_t { Slab = 0, Fuzz = 1 };
+	// A cover is the role a closure kind plays when it lies in a Layer's top (ClosureKindModel::MakeCover): the Slab kind's is
+	// Dielectric (a medium closure; an opaque one is a Dielectric cover transmitting nothing), the Fuzz kind's Fuzz.
 	enum class CoverKind : uint32_t { Dielectric = 0, Fuzz = 1 };
-	// Distribution variants: a modulation of a closure's specular D (SLAB_VARIANT_KIND_*).
-	enum class VariantKind : uint32_t { Glint = 0 };
+	// Per-closure extensions (Materials_Overhaul_Plan.md §11.4, Q3 (c)): a typed modulation of one closure's lobe. Glint is
+	// the built-in Distribution extension.
+	enum class ExtensionKind : uint32_t { Glint = 0 };
+	// What an extension modulates: the specular D (mean-1 factor), the Fresnel term, or the tangent frame. Only Distribution
+	// has a lighting dispatch yet (Materials_Cutover.md W77).
+	enum class ExtensionInterface : uint8_t { Distribution = 0, Fresnel = 1, Frame = 2 };
+
+	// A registered kind's or extension's stored words: a closure kind's record (RecordWords() of them, 4 or 8) or an
+	// extension's payload (Units() x 4 of them). Words past the declared size are zero.
+	using KindWords = std::array<uint32_t, 8>;
+
+	// A closure carries at most this many extensions (storage layout 8's extension table, the fit's byte model).
+	inline constexpr uint32_t kMaxExtensionsPerClosure = 2;
+
+	// A closure's extension kinds in order: the shape annotation the normal form, the fit and storage's size read.
+	struct ExtensionKindList {
+		std::array<ExtensionKind, kMaxExtensionsPerClosure> kinds{};
+		uint32_t count = 0;
+
+		bool Empty() const { return count == 0; }
+		uint32_t Size() const { return count; }
+		ExtensionKind operator[](uint32_t i) const { return kinds[i]; }
+		const ExtensionKind* begin() const { return kinds.data(); }
+		const ExtensionKind* end() const { return kinds.data() + count; }
+		bool Has(ExtensionKind kind) const {
+			for (uint32_t i = 0; i < count; ++i) {
+				if (kinds[i] == kind) return true;
+			}
+			return false;
+		}
+		// Appends a kind the list does not hold; false when it holds it already or is full.
+		bool Add(ExtensionKind kind) {
+			if (Has(kind) || count >= kMaxExtensionsPerClosure) return false;
+			kinds[count++] = kind;
+			return true;
+		}
+		void PopBack() {
+			if (count > 0) kinds[--count] = ExtensionKind{};
+		}
+		void Clear() { *this = {}; }
+		bool operator==(const ExtensionKindList& o) const {
+			if (count != o.count) return false;
+			for (uint32_t i = 0; i < count; ++i) {
+				if (kinds[i] != o.kinds[i]) return false;
+			}
+			return true;
+		}
+	};
+
+	// The first list's kinds, then the second's it lacks, up to kMaxExtensionsPerClosure (the fit's merge of two closures'
+	// shapes; Materials_Cutover.md W78).
+	inline ExtensionKindList UnionExtensionKinds(const ExtensionKindList& a, const ExtensionKindList& b) {
+		ExtensionKindList out = a;
+		for (ExtensionKind kind : b) out.Add(kind);
+		return out;
+	}
 
 } // namespace slab

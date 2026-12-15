@@ -648,14 +648,14 @@ namespace {
 		double PdfLocal(const SlabTables&, const SurfaceClosure&, Vec3 l, Vec3, uint32_t) const override { return l.z > 0.0 ? l.z / kPi : 0.0; }
 		ClosureShape Shape(const SlabTables&, const SurfaceClosure& c) const override { return { 1.0, AlbedoOf(c), Splat(0.0) }; }
 		double GuideInverseEss(const SlabTables&, const SurfaceClosure&, double) const override { return 1.0; }
-		std::array<uint32_t, 4> EncodeRecord(std::span<const double> p) const override {
-			std::array<uint32_t, 4> r{};
+		KindWords EncodeRecord(std::span<const double> p) const override {
+			KindWords r{};
 			for (size_t k = 0; k < 3; ++k) {
 				r[k] = std::bit_cast<uint32_t>(static_cast<float>(k < p.size() ? p[k] : 1.0));
 			}
 			return r;
 		}
-		SurfaceClosure FromBase(const SurfaceClosure& base, const std::array<uint32_t, 4>& record) const override {
+		SurfaceClosure FromBase(const SurfaceClosure& base, const KindWords& record) const override {
 			const Vec3 albedo = SlabClosureParameters(base).diffuseAlbedo
 				* Vec3{ std::bit_cast<float>(record[0]), std::bit_cast<float>(record[1]), std::bit_cast<float>(record[2]) };
 			SurfaceClosure c;
@@ -698,6 +698,114 @@ namespace {
 		const NormalFormModel model(m.form);
 		const Vec3 f = model.Evaluate(DirectionFromCosine(0.5), DirectionFromCosine(0.8));
 		Require(MaxRelative(f, Vec3{ 0.5, 0.25, 0.125 } * (1.0 / 3.14159265358979323846)) < 1e-6, "the registered kind's response");
+	}
+
+	// Test-only Distribution extensions (OP8.1). TEST_SCALE (id 24, one unit): amount and tilt, as floats in words 1-3, payload
+	// p0-p2. TEST_OTHER (id 25, two units): k in word 4, payload p0. TEST_THIRD (id 26): no parameters.
+	class TestExtension final : public ExtensionKindModel {
+	public:
+		TestExtension(uint32_t id, std::string_view name, uint32_t units, std::vector<KindRecordInput> parameters)
+			: m_id(id), m_name(name), m_units(units), m_parameters(std::move(parameters)) {}
+		ExtensionKind Id() const override { return static_cast<ExtensionKind>(m_id); }
+		std::string_view Name() const override { return m_name; }
+		std::string_view HlslType() const override { return "SlabExtensionTest"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testExtension.hlsli"; }
+		uint32_t Units() const override { return m_units; }
+		std::vector<KindRecordInput> ParameterInputs() const override { return m_parameters; }
+		KindWords Encode(std::span<const double> p) const override {
+			KindWords w{};
+			for (size_t k = 0; k < p.size() && k < 3; ++k) {
+				w[m_units == 2 ? 4 + k : 1 + k] = std::bit_cast<uint32_t>(static_cast<float>(p[k]));
+			}
+			return w;
+		}
+		KindPayload PayloadOf(const KindWords& w) const override {
+			KindPayload p{};
+			for (size_t k = 0; k < 3; ++k) {
+				p[k] = std::bit_cast<float>(w[m_units == 2 ? 4 + k : 1 + k]);
+			}
+			return p;
+		}
+		std::vector<SurfaceExtension> ExampleExtensions() const override { return {}; }
+
+	private:
+		uint32_t m_id;
+		std::string_view m_name;
+		uint32_t m_units;
+		std::vector<KindRecordInput> m_parameters;
+	};
+
+	const TestExtension& RegisterTestExtensions() {
+		static const TestExtension scale(24, "TEST_SCALE", 1, { { "amount", 1, false, { 0.5, 0, 0, 0 } }, { "tilt", 2, false, { 1.0, 2.0, 0, 0 } } });
+		static const TestExtension other(25, "TEST_OTHER", 2, { { "k", 1, false, { 3.0, 0, 0, 0 } } });
+		static const TestExtension third(26, "TEST_THIRD", 1, {});
+		static const bool once = [] {
+			for (const TestExtension* e : { &scale, &other, &third }) {
+				RegisterExtensionKind(*e);
+				RegisterExtensionSchema(RegisteredExtensionSchema(*e));
+			}
+			return true;
+		}();
+		(void)once;
+		return scale;
+	}
+
+	size_t CountCode(const std::vector<Diagnostic>& d, DiagnosticCode code) {
+		return static_cast<size_t>(std::count_if(d.begin(), d.end(), [&](const Diagnostic& x) { return x.code == code; }));
+	}
+
+	// Extension nodes: applied, through the model's Encode and PayloadOf, to every closure that can take one.
+	void TestExtensions() {
+		const TestExtension& scale = RegisterTestExtensions();
+		{
+			B b;
+			const NodeId a = b.Closure("br_slab", { Arg("diffuse_albedo", Value::Color3(0.5, 0.4, 0.3)) }, "a");
+			const NodeId fuzz = b.Closure("br_fuzz", { Arg("color", Value::Color3(0.9, 0.9, 0.9)), Arg("roughness", 0.5) }, "fuzz");
+			const NodeId base = b.Closure("br_slab", { Arg("roughness", 0.2) }, "base");
+			const NodeId layered = b.Layer(B::Out(fuzz), B::Out(base), 1.0e-3);
+			const NodeId mix = b.Mix(B::Out(a), B::Out(layered), 0.5);
+			b.Outputs().surface = B::Out(b.Extension("br_ext_test_scale", B::Out(mix), { Arg("amount", 0.25) }, "scale"));
+			const ReferenceMaterial m = Evaluate(b.Build());
+			Require(!m.proxy && m.closures.size() == 3, "three closures");
+			const KindPayload expected = scale.PayloadOf(scale.Encode(std::vector<double>{ 0.25, 1.0, 2.0 }));
+			for (const ReferenceClosure& c : m.closures) {
+				if (c.parameters.kind == ClosureKind::Fuzz) {
+					Require(c.extensions.empty(), "a Fuzz takes no Distribution extension");
+					continue;
+				}
+				Require(c.extensions.size() == 1 && c.extensions[0].kind == scale.Id() && c.extensions[0].payload == expected && c.extensions[0].strength == 1.0,
+					"the slab " + c.node + " carries the extension with the model's payload");
+			}
+			Require(CountCode(m.diagnostics, DiagnosticCode::Extension) == 1, "one warning: the Fuzz cannot take it\n" + FormatDiagnostics(m.diagnostics));
+			// The form's response does not change (a Distribution extension modulates only the GPU's specular lobe here).
+			B plain;
+			const NodeId pa = plain.Closure("br_slab", { Arg("diffuse_albedo", Value::Color3(0.5, 0.4, 0.3)) }, "a");
+			plain.Outputs().surface = B::Out(pa);
+			Require(Evaluate(plain.Build()).closures[0].extensions.empty(), "no extension without the node");
+		}
+		{
+			// A chain on one closure: the glint first, then the extension nodes inner first, at most two, one of each kind.
+			const auto chain = [](bool glint, std::initializer_list<const char*> nodes) {
+				B b;
+				Port p = B::Out(b.Closure("br_slab", { Arg("roughness", 0.3), Arg("glint", Value::Boolean(glint)) }, "slab"));
+				int k = 0;
+				for (const char* node : nodes) {
+					p = B::Out(b.Extension(node, p, {}, "e" + std::to_string(k++)));
+				}
+				b.Outputs().surface = p;
+				return Evaluate(b.Build());
+			};
+			const ReferenceMaterial two = chain(false, { "br_ext_test_scale", "br_ext_test_other", "br_ext_test_third" });
+			Require(two.closures[0].extensions.size() == 2 && two.closures[0].extensions[0].kind == static_cast<ExtensionKind>(24)
+					&& two.closures[0].extensions[1].kind == static_cast<ExtensionKind>(25) && two.closures[0].extensions[1].payload[0] == 3.0,
+				"two extensions, inner first, the second's default parameter");
+			Require(CountCode(two.diagnostics, DiagnosticCode::Extension) == 1, "the third is skipped with a warning");
+			const ReferenceMaterial glinted = chain(true, { "br_ext_test_scale", "br_ext_test_other" });
+			Require(glinted.closures[0].glint && glinted.closures[0].extensions.size() == 1 && CountCode(glinted.diagnostics, DiagnosticCode::Extension) == 1,
+				"the glint counts: one more fits");
+			const ReferenceMaterial twice = chain(false, { "br_ext_test_scale", "br_ext_test_scale" });
+			Require(twice.closures[0].extensions.size() == 1 && CountCode(twice.diagnostics, DiagnosticCode::Extension) == 1, "one of each kind");
+		}
 	}
 
 	// --- Fixtures ---
@@ -824,6 +932,7 @@ int main() {
 		{ "ParameterMode", TestParameterMode },
 		{ "ClosureBoundary", TestClosureBoundary },
 		{ "RegisteredKind", TestRegisteredKind },
+		{ "Extensions", TestExtensions },
 		{ "FixtureSurfaces", TestFixtureSurfaces },
 	};
 	int failures = 0;

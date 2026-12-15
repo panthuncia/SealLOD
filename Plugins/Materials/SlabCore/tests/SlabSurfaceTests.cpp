@@ -378,7 +378,7 @@ namespace {
 					only.surface.closures = { c };
 					only.surface.closures[0].cover = kSurfaceNoCover;
 					only.surface.covers.clear();
-					only.surface.variants.clear();
+					only.surface.extensions.clear();
 					sheens.push_back(only);
 				}
 			}

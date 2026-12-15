@@ -1,6 +1,6 @@
 #pragma once
 
-// Storage layout 7 (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Overhaul_Plan.md §6.2, §16
+// Storage layout 8 (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Overhaul_Plan.md §6.2, §16
 // items 7 and 17): the CPU encoder and decoder of a normal-form surface (SlabNormalForm.h) as deferred storage holds it.
 //
 // A covered pixel has three parts:
@@ -11,8 +11,10 @@
 //     at pool word offset + 32 k (records are stored in blocks of 32, word-major).
 //
 // The record is: the structure (n words for n closures: a shape word, then one word of presence fractions per split), each
-// closure's payload at its kind's size (Slab 16 B, Fuzz 8 B, a registered kind 32 B), the extra bases (4 B each), the
-// variants (glint, 16 B each). Covers have no payload: a cover is its closure's interface (Materials_Normal_Form.md §2).
+// closure's payload at its kind's size (Slab 16 B, Fuzz 8 B, a registered kind 16 B + its 16 or 32-byte record), the extra
+// bases (4 B each), then the closures' extensions: without the extension table one glint (16 B) per flagged closure, as
+// layout 7 stored them; with it, one table word and each extension's payload at its kind's size (16 or 32 B). Covers have no
+// payload: a cover is its closure's interface (Materials_Normal_Form.md §2).
 //
 // The doc has the bit positions, the encodings and their precision bounds. SlabRecordTests checks every bound and that a
 // decoded record lights within tolerance of the form it came from.
@@ -28,17 +30,24 @@
 
 namespace slab {
 
-	inline constexpr uint32_t kRecordLayoutVersion = 7;
-	inline constexpr uint32_t kRecordMaxClosures = 4;   // layout 7: one shape word holds at most 4 closures
+	inline constexpr uint32_t kRecordLayoutVersion = 8;
+	inline constexpr uint32_t kRecordMaxClosures = 4;   // one shape word holds at most 4 closures
 	inline constexpr uint32_t kRecordMaxExtraBases = 3; // basis 0 is the guide normal; 1-3 are stored in the record
 	inline constexpr uint32_t kRecordBlockRecords = 32; // records per block; bin bases are aligned to it
 
 	// Payload sizes in words, per closure kind, and of the other record parts.
 	inline constexpr uint32_t kRecordSlabWords = 4;
 	inline constexpr uint32_t kRecordFuzzWords = 2;
-	inline constexpr uint32_t kRecordRegisteredWords = 8; // a base Slab payload, then the kind's 16-byte record
 	inline constexpr uint32_t kRecordBasisWords = 1;
 	inline constexpr uint32_t kRecordGlintWords = 4;
+	inline constexpr uint32_t kRecordExtensionTableWords = 1;
+	inline constexpr uint32_t kRecordMaxExtensions = 4; // the table holds at most 4 entries; without it, one glint per closure
+
+	// A closure kind's payload in words: Slab 4, Fuzz 2, a registered kind 4 + its RecordWords() (the registry's). Throws
+	// std::invalid_argument for a kind storage has no payload for (an unregistered id).
+	uint32_t RecordClosureWords(ClosureKind kind);
+	// An extension's payload in words: 4 x its Units() (the registry's).
+	uint32_t RecordExtensionWords(ExtensionKind kind);
 
 	// --- Header ---------------------------------------------------------------------------------------------------------
 
@@ -54,7 +63,8 @@ namespace slab {
 		bool slabClosure = false;
 		bool fuzzClosure = false;
 		bool registeredClosure = false;
-		bool glint = false;
+		bool extensions = false;      // some closure carries an extension (bit 19; layout 7's glint bit)
+		bool extensionTable = false;  // the extensions are listed in a table word (bit 23): one is not a glint, or a closure has two
 		bool dielectricCover = false; // a medium closure in a top
 		bool fuzzCover = false;       // a Fuzz closure in a top
 		bool opaqueCover = false;     // an opaque closure in a top
@@ -83,12 +93,30 @@ namespace slab {
 
 	// --- The stored surface -------------------------------------------------------------------------------------------------
 
-	// What the normal form does not carry yet and storage does: a closure's shading normal and its distribution variant.
+	// One closure extension as storage holds it: its kind, its stored words (ExtensionKindModel::Encode's, the strength bits
+	// clear; RecordExtensionWords of them used) and its strength (Materials_Fit.md §2: S' = 1 + s (S - 1), 6-bit unorm).
+	struct RecordExtension {
+		ExtensionKind kind = ExtensionKind::Glint;
+		KindWords words{};
+		double strength = 1.0;
+	};
+	// The Glint extension of a context (EncodeGlint's words), and back.
+	RecordExtension MakeGlintRecordExtension(const GlintContext& context, double strength = 1.0);
+	GlintContext GlintContextOf(const RecordExtension& extension);
+
+	// What the normal form does not carry yet and storage does: a closure's shading normal and its extensions' payloads.
 	struct RecordClosureExtras {
 		Vec3 normal{ 0.0, 0.0, 1.0 }; // unit, world space
-		bool glint = false;
-		GlintContext glintContext{};
-		double glintStrength = 1.0; // Materials_Fit.md §2: S' = 1 + s (S - 1)
+		std::vector<RecordExtension> extensions; // at most kMaxExtensionsPerClosure, distinct kinds
+
+		// The closure's glint, or nullptr.
+		const RecordExtension* Glint() const {
+			for (const RecordExtension& e : extensions) {
+				if (e.kind == ExtensionKind::Glint) return &e;
+			}
+			return nullptr;
+		}
+		bool HasGlint() const { return Glint() != nullptr; }
 	};
 
 	// The encoder's input and the decoder's output. The closures' own emission is not stored: emission is folded into the
@@ -96,7 +124,7 @@ namespace slab {
 	// are opaque: the coverage output decided the pixel), so a decoded form's root has weight 1.
 	struct RecordSurface {
 		NormalForm form;
-		std::vector<RecordClosureExtras> extras; // one per closure, or empty: every normal +z, no variant
+		std::vector<RecordClosureExtras> extras; // one per closure, or empty: every normal +z, no extension
 		Vec3 emission;
 		double coverage = 1.0; // BaseColorOpacity.a
 		bool overlay = false;
@@ -108,15 +136,17 @@ namespace slab {
 		std::vector<uint32_t> record; // word k is record word k; empty for a simple pixel
 	};
 
-	// Whether a surface is simple: one Slab closure, no variant, F90 = F90FromF0(F0) within 1e-6.
+	// Whether a surface is simple: one Slab closure, no extension, F90 = F90FromF0(F0) within 1e-6.
 	bool IsSimpleSurface(const RecordSurface& surface);
 
-	// Throws std::invalid_argument past kRecordMaxClosures closures or kRecordMaxExtraBases extra bases (the fit runs first).
+	// Throws std::invalid_argument past kRecordMaxClosures closures, kRecordMaxExtraBases extra bases, kMaxExtensionsPerClosure
+	// extensions on a closure or kRecordMaxExtensions in all (the fit runs first), for a Distribution extension on a closure
+	// with no specular lobe (Fuzz), and for two extensions of one kind on a closure.
 	EncodedSurface EncodeSurface(const RecordSurface& surface);
 	// The decoded form is in canonical order: closures and splits in preorder of the surface tree. The record may be longer
 	// than what the header and shape read (a program's slot, or an overlay's cap).
 	RecordSurface DecodeSurface(uint32_t header, const GuideTexels& guide, std::span<const uint32_t> record);
-	// The record's words as the header and the record's own fields read them (shape, kinds, variant bits).
+	// The record's words as the header and the record's own fields read them (shape, kinds, extension bits, the table).
 	uint32_t RecordWordCount(uint32_t header, std::span<const uint32_t> record);
 
 	// A form reordered to canonical preorder, its weights divided by the root's (what DecodeSurface returns without the

@@ -4,7 +4,7 @@
 // Glints (docs/material/Slab_Implementation_Plan.md P5b.2): Kemppinen et al. 2025's glinty NDF, D(h) S(x, T(h)) with S of mean
 // 1. The CPU twin is SlabCore/include/SlabCore/SlabGlint.h, which documents the conventions; this file follows it formula for
 // formula in float, with no dependencies, so material evaluation (SlabGlintPrepare, SlabEncodeGlint), deferred decode and
-// lighting (SlabGlintModulation, through slabVariantGlint.hlsli) share it.
+// lighting (SlabGlintModulation, through slabExtensionGlint.hlsli) share it.
 
 #define SLAB_GLINT_LEVEL_SCALE 8.0f
 #define SLAB_GLINT_ROULETTE_SOFTNESS 0.1f

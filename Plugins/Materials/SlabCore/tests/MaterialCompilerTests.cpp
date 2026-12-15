@@ -4,7 +4,9 @@
 // coalescing families, and the compile-evaluate check (the program with its instance data evaluates as the source does) on
 // exact and binary32 instance values. The fixtures and MaterialX's test suite run in MaterialCompilerFixtureTests. CPU only.
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -22,6 +24,7 @@
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
+#include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabTables.h"
 
 using namespace slab;
@@ -820,7 +823,7 @@ namespace {
 				"the glint shape: one glint and its record words\n" + DescribeProgram(*glint.program));
 		Require(plain.program->coverage.cls == CoverageClass::Opaque, "a custom surface node has coverage 1 (no coverage slice)");
 		Require(plain.program->fitted && glint.program->fitted && glint.program->fitShape.closures.size() == 1 &&
-					glint.program->fitShape.closures[0].variant && !plain.program->fitShape.closures[0].variant,
+					glint.program->fitShape.closures[0].extensions.Has(ExtensionKind::Glint) && plain.program->fitShape.closures[0].extensions.Empty(),
 				"the fit's shape takes the declared glint");
 		// Identity: the declared shape is the node's.
 		Require(plain.program->hash != glint.program->hash, "the shape does not enter the program's identity");
@@ -922,6 +925,117 @@ namespace {
 
 } // namespace
 
+namespace {
+
+	// A test-only Distribution extension (OP8.1; id 24, one unit): `amount` in word 1, payload p0.
+	class TestAmountExtension final : public ExtensionKindModel {
+	public:
+		TestAmountExtension(uint32_t id, std::string_view name, uint32_t units) : m_id(id), m_name(name), m_units(units) {}
+		ExtensionKind Id() const override { return static_cast<ExtensionKind>(m_id); }
+		std::string_view Name() const override { return m_name; }
+		std::string_view HlslType() const override { return "SlabExtensionTestAmount"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testAmount.hlsli"; }
+		uint32_t Units() const override { return m_units; }
+		std::vector<KindRecordInput> ParameterInputs() const override { return {{"amount", 1, false, {0.5, 0, 0, 0}}}; }
+		KindWords Encode(std::span<const double> p) const override {
+			KindWords w{};
+			w[1] = std::bit_cast<uint32_t>(static_cast<float>(p.empty() ? 0.5 : p[0]));
+			return w;
+		}
+		KindPayload PayloadOf(const KindWords &w) const override { return {std::bit_cast<float>(w[1]), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; }
+		std::vector<SurfaceExtension> ExampleExtensions() const override { return {}; }
+
+	private:
+		uint32_t m_id;
+		std::string_view m_name;
+		uint32_t m_units;
+	};
+
+	void RegisterTestExtensions() {
+		static const TestAmountExtension one(24, "TEST_AMOUNT", 1), two(25, "TEST_WIDE", 2);
+		static const bool once = [] {
+			for (const TestAmountExtension *e : {&one, &two}) {
+				RegisterExtensionKind(*e);
+				RegisterExtensionSchema(RegisteredExtensionSchema(*e));
+			}
+			return true;
+		}();
+		(void)once;
+	}
+
+	MaterialGraph ExtendedMix(const char *extension, double amount, bool fuzzTop) {
+		B b(std::string("extended ") + extension);
+		const NodeId a = b.Closure("br_slab", {Arg("diffuse_albedo", Value::Color3(0.5, 0.4, 0.3)), Arg("roughness", 0.4)}, "a");
+		const NodeId c = b.Closure("br_slab", {Arg("f0", Value::Color3(0.9, 0.8, 0.6)), Arg("roughness", 0.2)}, "c");
+		NodeId inner = c;
+		if (fuzzTop) {
+			const NodeId fuzz = b.Closure("br_fuzz", {Arg("color", Value::Color3(0.9, 0.9, 0.9)), Arg("roughness", 0.5)}, "fuzz");
+			inner = b.Layer(B::Out(fuzz), B::Out(c), 1.0e-3, 1.0, "fuzzed");
+		}
+		const NodeId tex = b.Node("image", BaseType::Float, {Arg("file", Value::Filename("mask.png"))}, "mask");
+		const NodeId mix = b.Mix(B::Out(a), B::Out(inner), B::Out(tex), MixMode::Exact, "mix");
+		b.Outputs().surface = B::Out(b.Extension(extension, B::Out(mix), {Arg("amount", amount)}, "ext"));
+		return b.Build();
+	}
+
+	// Extension nodes (OP8.1): pushed to the closures, counted in the record, part of identity, evaluated as the source.
+	void TestExtensions() {
+		RegisterTestExtensions();
+		const MaterialGraph g = ExtendedMix("br_ext_test_amount", 0.25, false);
+		const CompileResult r = Compile(g);
+		const MaterialGraph &cg = r.program->canonical;
+		uint32_t extensionNodes = 0;
+		for (NodeId id = 0; id < cg.body.nodes.size(); ++id) {
+			const Node &n = cg.body.nodes[id];
+			if (n.cls != NodeClass::Extension) {
+				continue;
+			}
+			++extensionNodes;
+			const Input &in = cg.body.inputs[n.firstInput];
+			Require(in.source == InputSource::Connection && cg.body.nodes[in.port.node].cls == NodeClass::Closure,
+					"an extension node in the canonical graph is over a closure\n" + DumpMaterialGraph(cg));
+		}
+		Require(extensionNodes == 2, "one extension node per closure\n" + DumpMaterialGraph(cg));
+		const SurfaceShape &s = r.program->surface;
+		// Two Slabs, one normal: the shape and fraction words (8), two Slab payloads (32), two one-unit extensions (32), the table (4).
+		Require(s.closures == 2 && s.extensions == 2 && s.extensionUnits == 2 && s.extensionTable && s.glints == 0 && !s.maySimple,
+				"the shape counts the extensions\n" + DescribeProgram(*r.program));
+		Require(s.recordBytes == 4u * 2 + 32u + 32u + 4u, "record bytes: " + std::to_string(s.recordBytes));
+		Require(r.program->fitted && r.program->fitShape.closures.size() == 2 && r.program->fitShape.closures[0].extensions.Size() == 1 &&
+					r.program->fitShape.closures[1].extensions.Has(static_cast<ExtensionKind>(24)),
+				"the fit's shape carries the extension on both closures");
+		RequireEquivalent(g, r, "extension over a mix");
+
+		// Identity: the parameter is a material constant (one program), the kind is structure.
+		const CompileResult other = Compile(ExtendedMix("br_ext_test_amount", 0.75, false));
+		Require(other.program->hash == r.program->hash, "the extension's parameter is a constant, not structure");
+		const CompileResult wide = Compile(ExtendedMix("br_ext_test_wide", 0.25, false));
+		Require(wide.program->hash != r.program->hash, "the extension's kind is structure");
+		Require(wide.program->surface.extensionUnits == 4 && wide.program->surface.recordBytes == s.recordBytes + 32, "two units per wide extension");
+
+		// A Fuzz under it: skipped with a warning; the rest extended.
+		const CompileResult fuzz = Compile(ExtendedMix("br_ext_test_amount", 0.25, true));
+		Require(fuzz.program->surface.closures == 3 && fuzz.program->surface.extensions == 2, "the Fuzz takes no Distribution extension");
+		Require(std::any_of(fuzz.diagnostics.begin(), fuzz.diagnostics.end(),
+							[](const Diagnostic &d) { return d.code == DiagnosticCode::Extension && d.severity == Severity::Warning; }),
+				"a warning names the skipped extension\n" + FormatDiagnostics(fuzz.diagnostics));
+		RequireEquivalent(ExtendedMix("br_ext_test_amount", 0.25, true), fuzz, "extension over a fuzz layer");
+
+		// The HLSL (OP8.1b, W79): each closure gets the kind and its parameter, the kernel encodes them (the program's
+		// _EXTENSIONS define and kClosureExtensionComponents, one float per extension).
+		const GeneratedProgram hlsl = GenerateProgramHlsl(*r.program, Host());
+		Require(hlsl.ok, "the generator emits a registered extension\n" + FormatDiagnostics(hlsl.diagnostics));
+		Require(hlsl.source.find(hlsl.ns + "_EXTENSIONS 1") != std::string::npos, "the program defines <ns>_EXTENSIONS");
+		Require(hlsl.source.find("kClosureExtensionComponents[4] = { 1u, 0u, 1u, 0u }") != std::string::npos,
+				"one parameter float per closure's extension\n" + hlsl.source);
+		Require(hlsl.source.find("(24u << 2u) | 1u") != std::string::npos && hlsl.source.find("extensionParameters[0u * MATERIALS_EXTENSION_SLOT_UNITS + 0u].x") != std::string::npos,
+				"each closure carries the kind and its parameter\n" + hlsl.source);
+		const GeneratedProgram plain = GenerateProgramHlsl(*Compile(ExtendedMix("br_ext_test_amount", 0.25, false)).program, Host());
+		Require(plain.source == hlsl.source, "generation is deterministic");
+	}
+
+} // namespace
+
 int main() {
 	const TestCase tests[] = {
 		{"layouts", TestLayouts},
@@ -938,6 +1052,7 @@ int main() {
 		{"fused branches", TestFusedBranches},
 		{"invalid", TestInvalid},
 		{"custom surfaces", TestCustomSurfaces},
+		{"extensions", TestExtensions},
 		{"input ids current", TestInputIdsCurrent},
 	};
 	int failed = 0;

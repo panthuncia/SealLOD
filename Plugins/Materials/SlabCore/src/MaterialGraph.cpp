@@ -26,6 +26,15 @@ namespace slab::mg {
 			std::deque<KindSchema> schemas; // stable references: GetKindSchema hands them out
 		};
 
+		struct ExtensionRegistry {
+			std::mutex mutex;
+			std::deque<ExtensionSchema> schemas;
+		};
+		ExtensionRegistry& Extensions() {
+			static ExtensionRegistry registry;
+			return registry;
+		}
+
 		KindSchema SchemaFromNodeDef(std::string_view nodedef, ClosureKind kind, std::initializer_list<std::pair<std::string_view, KindInputRole>> roles) {
 			const NodeDefId id = FindNodeDef(nodedef);
 			if (id == kInvalid) {
@@ -148,6 +157,7 @@ namespace slab::mg {
 		case NodeClass::Call: return "call";
 		case NodeClass::Custom: return "custom";
 		case NodeClass::Parameter: return "parameter";
+		case NodeClass::Extension: return "extension";
 		}
 		return "?";
 	}
@@ -387,8 +397,9 @@ namespace slab::mg {
 			schema.inputs.push_back(std::move(in));
 		}
 		AssignRegisteredKindRoles(schema);
-		if (KindRecordComponents(schema) > 4) {
-			Fail("kind " + std::string(kind.Name()) + ": more than 4 record floats");
+		// As many record floats as the kind's record has words (4 or 8; the program carries 8 in record and record1, OP8.1c).
+		if (KindRecordComponents(schema) > kind.RecordWords()) {
+			Fail("kind " + std::string(kind.Name()) + ": more record floats than its " + std::to_string(kind.RecordWords()) + "-word record");
 		}
 		return schema;
 	}
@@ -438,6 +449,149 @@ namespace slab::mg {
 			}
 		}
 		return values;
+	}
+
+	// --- Extension kinds' schemas ---
+
+	uint32_t ExtensionSchema::InputIndex(std::string_view input) const {
+		for (uint32_t k = 0; k < inputs.size(); ++k) {
+			if (inputs[k].name == input) {
+				return k;
+			}
+		}
+		return kInvalid;
+	}
+
+	ExtensionSchemaId RegisterExtensionSchema(ExtensionSchema schema) {
+		ExtensionRegistry& r = Extensions();
+		std::lock_guard lock(r.mutex);
+		for (const ExtensionSchema& s : r.schemas) {
+			if (s.node == schema.node || s.kind == schema.kind) {
+				Fail("extension schema " + schema.node + ": its node name or kind id is already registered");
+			}
+		}
+		if (schema.inputs.empty() || schema.inputs[0].name != "in" || schema.inputs[0].type.base != BaseType::Surface) {
+			Fail("extension schema " + schema.node + ": its first input must be `in`, a brsurface");
+		}
+		for (const KindSchemaInput& in : schema.inputs) {
+			if (in.type.base == BaseType::Invalid || in.name.empty()) {
+				Fail("extension schema " + schema.node + ": an input without a name or type");
+			}
+		}
+		r.schemas.push_back(std::move(schema));
+		return static_cast<ExtensionSchemaId>(r.schemas.size() - 1);
+	}
+
+	const ExtensionSchema& GetExtensionSchema(ExtensionSchemaId id) {
+		ExtensionRegistry& r = Extensions();
+		std::lock_guard lock(r.mutex);
+		if (id >= r.schemas.size()) {
+			throw std::out_of_range("GetExtensionSchema: invalid id");
+		}
+		return r.schemas[id];
+	}
+
+	ExtensionSchemaId FindExtensionSchema(std::string_view node) {
+		ExtensionRegistry& r = Extensions();
+		std::lock_guard lock(r.mutex);
+		for (uint32_t k = 0; k < r.schemas.size(); ++k) {
+			if (r.schemas[k].node == node) {
+				return k;
+			}
+		}
+		return kInvalid;
+	}
+
+	ExtensionSchemaId FindExtensionSchema(ExtensionKind kind) {
+		ExtensionRegistry& r = Extensions();
+		std::lock_guard lock(r.mutex);
+		for (uint32_t k = 0; k < r.schemas.size(); ++k) {
+			if (r.schemas[k].kind == kind) {
+				return k;
+			}
+		}
+		return kInvalid;
+	}
+
+	uint32_t ExtensionSchemaCount() {
+		ExtensionRegistry& r = Extensions();
+		std::lock_guard lock(r.mutex);
+		return static_cast<uint32_t>(r.schemas.size());
+	}
+
+	std::string RegisteredExtensionNodeName(std::string_view kindName) { return "br_ext_" + RegisteredKindNodeName(kindName).substr(3); }
+
+	ExtensionSchema RegisteredExtensionSchema(const ExtensionKindModel& kind) {
+		ExtensionSchema schema;
+		schema.node = RegisteredExtensionNodeName(kind.Name());
+		schema.nodedef = "ND_" + schema.node;
+		schema.kind = kind.Id();
+		KindSchemaInput surface;
+		surface.name = "in";
+		surface.type = { BaseType::Surface, Space::None };
+		surface.defaultValue = Value::EmptySurface();
+		schema.inputs.push_back(std::move(surface));
+		uint32_t record = 0, floats = 0;
+		for (const KindRecordInput& r : kind.ParameterInputs()) {
+			KindSchemaInput in;
+			in.name = std::string(r.name);
+			switch (r.components) {
+			case 1: in.defaultValue = Value::Float(r.defaultValue[0]); break;
+			case 2: in.defaultValue = Value::Vector2(r.defaultValue[0], r.defaultValue[1]); break;
+			case 3:
+				in.defaultValue = r.color ? Value::Color3(r.defaultValue[0], r.defaultValue[1], r.defaultValue[2])
+										  : Value::Vector3(r.defaultValue[0], r.defaultValue[1], r.defaultValue[2]);
+				break;
+			case 4: in.defaultValue = Value::Vector4(r.defaultValue[0], r.defaultValue[1], r.defaultValue[2], r.defaultValue[3]); break;
+			default: Fail("extension " + std::string(kind.Name()) + ": parameter " + in.name + " has " + std::to_string(r.components) + " components");
+			}
+			in.type = { in.defaultValue.type, Space::None };
+			in.role = KindInputRole::Record;
+			in.recordIndex = record++;
+			floats += r.components;
+			schema.inputs.push_back(std::move(in));
+		}
+		if (floats > 4 * kind.Units()) {
+			Fail("extension " + std::string(kind.Name()) + ": more than 4 parameter floats per unit");
+		}
+		return schema;
+	}
+
+	bool SameExtensionSchema(const ExtensionSchema& a, const ExtensionSchema& b) {
+		if (a.node != b.node || a.kind != b.kind || a.inputs.size() != b.inputs.size()) {
+			return false;
+		}
+		for (size_t k = 0; k < a.inputs.size(); ++k) {
+			const KindSchemaInput& x = a.inputs[k];
+			const KindSchemaInput& y = b.inputs[k];
+			if (x.name != y.name || x.type != y.type || x.recordIndex != y.recordIndex || (k > 0 && !(x.defaultValue == y.defaultValue))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	std::vector<double> ExtensionParameterValues(const ExtensionSchema& schema, std::span<const double> parameters) {
+		KindSchema asKind;
+		asKind.inputs.assign(schema.inputs.begin() + (schema.inputs.empty() ? 0 : 1), schema.inputs.end());
+		return KindRecordValues(asKind, parameters);
+	}
+
+	ExtensionKindList ClosureExtensions(ClosureKind kind, bool glint, std::span<const ExtensionKind> applied, std::vector<uint32_t>* skipped) {
+		ExtensionKindList list;
+		if (glint && kind != ClosureKind::Fuzz) {
+			list.Add(ExtensionKind::Glint);
+		}
+		for (uint32_t k = 0; k < applied.size(); ++k) {
+			const bool distribution = KindOf(applied[k]).Interface() == ExtensionInterface::Distribution;
+			const bool eligible = !(distribution && kind == ClosureKind::Fuzz);
+			if (!eligible || !list.Add(applied[k])) {
+				if (skipped) {
+					skipped->push_back(k);
+				}
+			}
+		}
+		return list;
 	}
 
 	// --- Graph queries --------------------------------------------------------------------------------------------------
@@ -495,6 +649,13 @@ namespace slab::mg {
 				}
 			}
 			break;
+		case NodeClass::Extension:
+			if (n.def < ExtensionSchemaCount()) {
+				for (const KindSchemaInput& in : GetExtensionSchema(n.def).inputs) {
+					names.push_back(in.name);
+				}
+			}
+			break;
 		case NodeClass::Parameter: break;
 		}
 		return names;
@@ -525,7 +686,8 @@ namespace slab::mg {
 				}
 			}
 			break;
-		case NodeClass::Closure: out.push_back({ BaseType::Surface, Space::None }); break;
+		case NodeClass::Closure:
+		case NodeClass::Extension: out.push_back({ BaseType::Surface, Space::None }); break;
 		case NodeClass::Call:
 			if (n.def < graph.functions.size()) {
 				for (const FunctionOutput& o : graph.functions[n.def].outputs) {
@@ -553,7 +715,7 @@ namespace slab::mg {
 	bool InferOutputTypes(const MaterialGraph& graph, const GraphBody& body, NodeId node, std::vector<ValueType>& types, std::string& error) {
 		types = DeclaredOutputTypes(graph, body, node);
 		const Node& n = body.nodes[node];
-		if (n.cls == NodeClass::Call || n.cls == NodeClass::Custom || n.cls == NodeClass::Parameter || n.cls == NodeClass::Closure) {
+		if (n.cls == NodeClass::Call || n.cls == NodeClass::Custom || n.cls == NodeClass::Parameter || n.cls == NodeClass::Closure || n.cls == NodeClass::Extension) {
 			return true;
 		}
 		if (n.def >= NodeDefs().size()) {
@@ -676,6 +838,7 @@ namespace slab::mg {
 		case DiagnosticCode::ImageUnresolved: return "ImageUnresolved";
 		case DiagnosticCode::UnitConversion: return "UnitConversion";
 		case DiagnosticCode::SurfaceShape: return "SurfaceShape";
+		case DiagnosticCode::Extension: return "Extension";
 		}
 		return "?";
 	}
@@ -1077,6 +1240,52 @@ namespace slab::mg {
 		return Append(NodeClass::Closure, id, std::move(name), std::move(inputs), { { BaseType::Surface, Space::None } }, kWorkingColorSpace);
 	}
 
+	NodeId MaterialGraphBuilder::Extension(std::string_view extensionNode, Port in, std::span<const Arg> args, std::string name) {
+		const ExtensionSchemaId id = FindExtensionSchema(extensionNode);
+		if (id == kInvalid) {
+			Fail("no extension schema for node " + std::string(extensionNode));
+		}
+		const ExtensionSchema& schema = GetExtensionSchema(id);
+		for (const Arg& arg : args) {
+			if (schema.InputIndex(arg.name) == kInvalid || arg.name == "in") {
+				Fail(schema.node + ": no parameter " + std::string(arg.name));
+			}
+		}
+		std::vector<Input> inputs;
+		for (const KindSchemaInput& sin : schema.inputs) {
+			Input input;
+			if (sin.name == "in") {
+				if (in.Valid()) {
+					input.source = InputSource::Connection;
+					input.port = in;
+				} else {
+					input.literal = AddLiteral(slab::mg::Value::EmptySurface());
+				}
+				inputs.push_back(input);
+				continue;
+			}
+			const Arg* given = nullptr;
+			for (const Arg& arg : args) {
+				if (arg.name == sin.name) {
+					given = &arg;
+				}
+			}
+			if (given) {
+				const ResolvedArg r = ResolveArg(*given, sin.type.base);
+				if (r.connected) {
+					input.source = InputSource::Connection;
+					input.port = r.port;
+				} else {
+					input.literal = AddLiteral(r.literal);
+				}
+			} else {
+				input.literal = AddLiteral(sin.defaultValue);
+			}
+			inputs.push_back(input);
+		}
+		return Append(NodeClass::Extension, id, std::move(name), std::move(inputs), { { BaseType::Surface, Space::None } }, kWorkingColorSpace);
+	}
+
 	NodeId MaterialGraphBuilder::Mix(Port bg, Port fg, std::variant<Port, double> mix, MixMode mode, std::string name) {
 		std::vector<Arg> args;
 		args.emplace_back("fg", fg);
@@ -1276,6 +1485,7 @@ namespace slab::mg {
 			case NodeClass::Mix: return input == "fg" || input == "bg";
 			case NodeClass::Weight: return input == "in";
 			case NodeClass::Layer: return input == "top" || input == "base";
+			case NodeClass::Extension: return input == "in";
 			default: return false;
 			}
 		}
@@ -1494,6 +1704,7 @@ namespace slab::mg {
 				case NodeClass::Call: out << (n.def < graph.functions.size() ? graph.functions[n.def].name : std::string("?")); break;
 				case NodeClass::Custom: out << (n.def < graph.customDefs.size() ? graph.customDefs[n.def].name : std::string("?")); break;
 				case NodeClass::Parameter: out << "#" << n.def; break;
+				case NodeClass::Extension: out << (n.def < ExtensionSchemaCount() ? GetExtensionSchema(n.def).node : std::string("?")); break;
 				}
 				out << " '" << n.name << "' ->";
 				for (uint32_t k = 0; k < n.outputCount; ++k) {

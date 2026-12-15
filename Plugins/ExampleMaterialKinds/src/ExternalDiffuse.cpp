@@ -1,7 +1,5 @@
 #include <ExampleMaterialKinds/ExternalDiffuse.h>
 
-#include <Materials/MaterialKinds.h>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -74,14 +72,14 @@ namespace example_kinds {
 			double GuideInverseEss(const SlabTables&, const SurfaceClosure&, double) const override { return 1.0; }
 
 			// parameters: sigma (0.5 when absent), then the tint's r, g, b (1 when absent; one value is grey).
-			std::array<uint32_t, 4> EncodeRecord(std::span<const double> parameters) const override {
+			KindWords EncodeRecord(std::span<const double> parameters) const override {
 				const float sigma = float(std::clamp(parameters.size() > 0 ? parameters[0] : 0.5, 0.0, 1.0));
 				float tint[3] = { 1.0f, 1.0f, 1.0f };
 				for (size_t i = 0; i < 3; ++i) {
 					if (parameters.size() > 1 + i) tint[i] = float(std::clamp(parameters[1 + i], 0.0, 1.0));
 					else if (parameters.size() == 2) tint[i] = float(std::clamp(parameters[1], 0.0, 1.0));
 				}
-				return { std::bit_cast<uint32_t>(sigma), std::bit_cast<uint32_t>(tint[0]), std::bit_cast<uint32_t>(tint[1]), std::bit_cast<uint32_t>(tint[2]) };
+				return { std::bit_cast<uint32_t>(sigma), std::bit_cast<uint32_t>(tint[0]), std::bit_cast<uint32_t>(tint[1]), std::bit_cast<uint32_t>(tint[2]), 0u, 0u, 0u, 0u };
 			}
 
 			// The record's parameters as the node definition publishes them, with EncodeRecord's defaults for missing ones. A material
@@ -90,7 +88,7 @@ namespace example_kinds {
 				return { { "sigma", 1, false, { 0.5, 0.0, 0.0, 0.0 } }, { "tint", 3, true, { 1.0, 1.0, 1.0, 0.0 } } };
 			}
 
-			SurfaceClosure FromBase(const SurfaceClosure& base, const std::array<uint32_t, 4>& record) const override {
+			SurfaceClosure FromBase(const SurfaceClosure& base, const KindWords& record) const override {
 				const Vec3 tint = { std::bit_cast<float>(record[1]), std::bit_cast<float>(record[2]), std::bit_cast<float>(record[3]) };
 				const Vec3 albedo = SlabClosureParameters(base).diffuseAlbedo * tint;
 				return MakeExternalDiffuseClosure(albedo, std::bit_cast<float>(record[0]), base.normal, base.weight, base.cover);
@@ -116,10 +114,6 @@ namespace example_kinds {
 		c.weight = weight;
 		c.cover = cover;
 		return c;
-	}
-
-	void RegisterExampleKinds(const std::filesystem::path& shaderDirectory) {
-		::materials::RegisterClosureKind(kExternalDiffuse, { std::string(kShaderPrefix), shaderDirectory });
 	}
 
 } // namespace example_kinds

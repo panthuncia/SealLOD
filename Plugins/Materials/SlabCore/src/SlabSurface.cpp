@@ -115,10 +115,11 @@ namespace slab {
 			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
 			if (ll.z <= 0.0 || vl.z <= 0.0) continue;
 			SurfaceResponse r = KindOf(closure).EvaluateLocal(m_tables, closure, ll, vl);
-			for (const SurfaceVariant& d : m_surface.variants) {
-				if (d.closure != i) continue;
+			for (const SurfaceExtension& e : m_surface.extensions) {
+				if (e.closure != i || KindOf(e).Interface() != ExtensionInterface::Distribution) continue;
 				const double roughness = KindOf(closure).Shape(m_tables, closure).roughness;
-				r.specular = r.specular * KindOf(d).Modulation(d, roughness * roughness, Normalize(ll + vl));
+				const double modulation = KindOf(e).Modulation(e, roughness * roughness, Normalize(ll + vl), frame);
+				r.specular = r.specular * (1.0 + e.strength * (modulation - 1.0));
 			}
 			const SurfaceResponse transfer = ClosureTransfer(closure, l, v);
 			sum.diffuse += r.diffuse * transfer.diffuse * ll.z;

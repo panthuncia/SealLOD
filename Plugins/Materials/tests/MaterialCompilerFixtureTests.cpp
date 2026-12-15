@@ -76,10 +76,10 @@ namespace {
 		double PdfLocal(const SlabTables &, const SurfaceClosure &, Vec3 l, Vec3, uint32_t) const override { return l.z > 0.0 ? l.z / kPi : 0.0; }
 		ClosureShape Shape(const SlabTables &, const SurfaceClosure &c) const override { return {1.0, AlbedoOf(c), Splat(0.0)}; }
 		double GuideInverseEss(const SlabTables &, const SurfaceClosure &, double) const override { return 1.0; }
-		std::array<uint32_t, 4> EncodeRecord(std::span<const double> p) const override {
+		KindWords EncodeRecord(std::span<const double> p) const override {
 			return {std::bit_cast<uint32_t>(static_cast<float>(p.empty() ? 0.0 : p[0])), 0u, 0u, 0u};
 		}
-		SurfaceClosure FromBase(const SurfaceClosure &base, const std::array<uint32_t, 4> &) const override {
+		SurfaceClosure FromBase(const SurfaceClosure &base, const KindWords &) const override {
 			const Vec3 albedo = SlabClosureParameters(base).diffuseAlbedo;
 			SurfaceClosure c;
 			c.kind = Id();

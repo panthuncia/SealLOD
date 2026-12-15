@@ -217,7 +217,7 @@ namespace br::materials {
 					return;
 				}
 				const std::vector<double> parameters(m_desc.extensionKind.parameters.begin(), m_desc.extensionKind.parameters.end());
-				if (slab::mg::KindRecordComponents(schema) > 4u ||
+				if (slab::mg::KindRecordComponents(schema) > kind->RecordWords() ||
 					kind->EncodeRecord(slab::mg::KindRecordValues(schema, parameters)) != kind->EncodeRecord(parameters)) {
 					return;
 				}

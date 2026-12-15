@@ -57,15 +57,19 @@ void RegisterClosureKind(const slab::ClosureKindModel& kind, KindShaderRoot root
     AddRoot(std::move(root));
 }
 
-void RegisterCoverKind(const slab::CoverKindModel& kind, KindShaderRoot root)
+void RegisterExtensionKind(const slab::ExtensionKindModel& kind, KindShaderRoot root)
 {
-    slab::RegisterCoverKind(kind);
-    AddRoot(std::move(root));
-}
-
-void RegisterVariantKind(const slab::VariantKindModel& kind, KindShaderRoot root)
-{
-    slab::RegisterVariantKind(kind);
+    // The extension's br_ext_* node definition comes with it (OP8.1, MaterialGraph.h RegisteredExtensionSchema), as a closure
+    // kind's does. A schema a document registered earlier must be the same definition.
+    const slab::mg::ExtensionSchema schema = slab::mg::RegisteredExtensionSchema(kind);
+    const slab::mg::ExtensionSchemaId existing = slab::mg::FindExtensionSchema(kind.Id());
+    if (existing != slab::mg::kInvalid && !slab::mg::SameExtensionSchema(slab::mg::GetExtensionSchema(existing), schema)) {
+        throw std::invalid_argument("RegisterExtensionKind: a different schema is registered for " + std::string(kind.Name()));
+    }
+    slab::RegisterExtensionKind(kind);
+    if (existing == slab::mg::kInvalid) {
+        slab::mg::RegisterExtensionSchema(schema);
+    }
     AddRoot(std::move(root));
 }
 

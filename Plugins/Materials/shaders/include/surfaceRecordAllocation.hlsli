@@ -22,7 +22,7 @@ uint MaterialSurfaceRecordWords(bool hasCoat, bool hasFuzz, bool hasGlint, bool 
 {
     const uint n = 1u + (hasCoat ? 1u : 0u) + (hasFuzz ? 1u : 0u);
     uint words = 1u + (n - 1u);
-    words += registered ? MATERIALS_RECORD_REGISTERED_WORDS : MATERIALS_RECORD_SLAB_WORDS;
+    words += MATERIALS_RECORD_SLAB_WORDS + (registered ? SLAB_REGISTERED_RECORD_WORDS : 0u); // a registered kind's widest record
     words += hasCoat ? MATERIALS_RECORD_SLAB_WORDS : 0u;
     words += hasFuzz ? MATERIALS_RECORD_FUZZ_WORDS : 0u;
     words += hasCoat && dot(normalize(coatNormal), normalize(normal)) < 1.0f - 0.5e-6f ? 1u : 0u; // a margin over the encoder's test

@@ -18,8 +18,8 @@
 //
 //   3. Measurement. SlabFitTests measures each plan against EnumeratedSurfaceReference and prints the fit error table.
 //
-// Not in the normal form yet, so only the rules exist here: per-closure normals (MergeNormals) and the glint variant
-// (MergeGlint). The fit never reads or writes emission (it is folded before the fit, Materials_Normal_Form.md N8); the
+// Not in the normal form yet, so only the rules exist here: per-closure normals (MergeNormals) and the extensions' payloads
+// (MergeExtensions; the form carries only their kinds, NormalFormClosure::extensions). The fit never reads or writes emission (it is folded before the fit, Materials_Normal_Form.md N8); the
 // closures' emission fields are merged by area only so that a form keeps a meaningful value.
 
 #include <array>
@@ -31,6 +31,7 @@
 #include "SlabCore/SlabGraph.h"
 #include "SlabCore/SlabMath.h"
 #include "SlabCore/SlabNormalForm.h"
+#include "SlabCore/SlabRecord.h"
 #include "SlabCore/SlabTables.h"
 
 namespace slab {
@@ -75,20 +76,19 @@ namespace slab {
 		double alpha2 = 0.0;
 	};
 	MergedNormal MergeNormals(Vec3 na, Vec3 nb, double wa, double wb, double alpha2);
-	// Glints: S' = 1 + strength (S - 1), so the mean stays 1. A merge keeps a glint if either input has one, with the
-	// area-weighted strength; the lattice is not merged: the context is the first input's that has a glint.
-	struct GlintFit {
-		bool present = false;
-		double strength = 1.0;
-		GlintContext context;
-	};
-	GlintFit MergeGlint(const GlintFit& a, const GlintFit& b, double wa, double wb);
+	// Extensions (Materials_Fit.md §2): S' = 1 + strength (S - 1), so a Distribution extension's mean stays 1. A merge of two
+	// closures' extensions: an extension of a kind both carry keeps the first's payload (a glint's lattice is not merged)
+	// with the area-weighted strength; one only an input carries keeps its payload with its strength weighted by that
+	// input's area (the other's is the smooth lobe, strength 0). In a's order, then b's. Past kMaxExtensionsPerClosure the
+	// heavier (area-weighted strength) are kept, in that order. A weight of 0 returns the other input unchanged.
+	std::vector<RecordExtension> MergeExtensions(const std::vector<RecordExtension>& a, const std::vector<RecordExtension>& b, double wa, double wb);
 
 	// --- Shapes, budgets and plans ---------------------------------------------------------------------------------------
 
-	// The record size is storage layout 7's (Materials_Storage_Layout.md §7): 4n (the shape word and n - 1 fraction words) + 16 per
-	// Slab + 8 per Fuzz + 32 per registered kind + 4 per extra basis (distinct NormalFormClosure::basis beyond the first) + 16
-	// per variant. One Slab closure without a variant counts as the simple pixel: no record (the fit cannot see whether F90 is
+	// The record size is storage layout 8's (Materials_Storage_Layout.md §7): 4n (the shape word and n - 1 fraction words) + 16 per
+	// Slab + 8 per Fuzz + 16 + 16 or 32 per registered kind (its RecordWords) + 4 per extra basis (distinct NormalFormClosure::basis
+	// beyond the first) + 16 per extension unit + 4 for the extension table (used when an extension is not a glint or a closure
+	// has two). One Slab closure without an extension counts as the simple pixel: no record (the fit cannot see whether F90 is
 	// derived; every budget's cap is at least 20 B, so that does not change a plan).
 	uint32_t FitRecordBytes(const NormalForm& form);
 
@@ -102,7 +102,10 @@ namespace slab {
 		uint32_t closures = 0;
 		uint32_t covers = 0;
 		uint32_t recordBytes = 0;
-		bool Within(const FitBudget& b) const { return closures <= b.closures && covers <= b.covers && recordBytes <= b.recordBytes; }
+		uint32_t extensions = 0; // storage holds at most kRecordMaxExtensions
+		bool Within(const FitBudget& b) const {
+			return closures <= b.closures && covers <= b.covers && recordBytes <= b.recordBytes && extensions <= kRecordMaxExtensions;
+		}
 	};
 	FitCounts CountFit(const NormalForm& form);
 
@@ -112,8 +115,10 @@ namespace slab {
 		           // rotated first (Layer(t, Layer(T, B)) = Layer(Layer(t, T), B)) and t folds into T
 		Sink = 2,  // first is a closure and second a Layer of the same Mix cluster: the closure moves into the Layer's bottom
 		// The two last resorts of the byte cap (Materials_Storage_Layout.md §7), in this order, only while the record is over
-		// its cap: drop first's variant (glint strength 0: the smooth lobe), then ToSlab a registered kind's closure.
-		DropVariant = 3,
+		// its cap (or holds more than kRecordMaxExtensions extensions): drop first's last extension (its interface's rule: a
+		// Distribution extension goes to strength 0, the smooth lobe; a Fresnel or Frame one would bake into the closure), then
+		// ToSlab a registered kind's closure.
+		DropExtension = 3,
 		ToSlab = 4,
 	};
 	const char* FitOpKindName(FitOpKind kind);

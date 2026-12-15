@@ -4,12 +4,12 @@
 // The budget fit on the GPU (docs/material/Materials_Fit.md; Materials_Surface_Gpu.md §4): SlabCore's SlabFit.cpp formula for
 // formula, over the slab tables, on a MaterialsForm. The compiler plans; this file applies a plan: a list of ops, each
 //     MATERIALS_FIT_OP(kind, first, second) = kind | first << 8 | second << 16
-// with kind one of MATERIALS_FIT_MERGE, _FOLD, _SINK, _DROP_VARIANT, _TO_SLAB and node ids as SlabFit.h FitOp has them. The
+// with kind one of MATERIALS_FIT_MERGE, _FOLD, _SINK, _DROP_EXTENSION, _TO_SLAB and node ids as SlabFit.h FitOp has them. The
 // generated program file holds its plans as such arrays (MaterialHlsl.h); MaterialsFitApplyOp runs one op.
 //
 // Where the CPU fit has no normals (its forms carry a basis id), the GPU merges them: two closures of one normal keep it; two
 // of different normals take the weighted mean direction and widen the roughness by its shortening (SlabFit.h MergeNormals,
-// Toksvig), before the averages are matched. A fold keeps the base's normal. Glints merge as SlabFit.h MergeGlint.
+// Toksvig), before the averages are matched. A fold keeps the base's normal. Extensions merge as SlabFit.h MergeExtensions.
 //
 // Also here: the pending Parameter-mode merges of the generated surface (MaterialsFitPendingMerge), the generic fit
 // operations' closure math (MaterialsFitMergeClosures, MaterialsFitToSlab, MaterialsFitFoldCover). MatchDiffuse is closed form:
@@ -21,7 +21,7 @@
 #define MATERIALS_FIT_MERGE 0u
 #define MATERIALS_FIT_FOLD 1u
 #define MATERIALS_FIT_SINK 2u
-#define MATERIALS_FIT_DROP_VARIANT 3u
+#define MATERIALS_FIT_DROP_EXTENSION 3u
 #define MATERIALS_FIT_TO_SLAB 4u
 #define MATERIALS_FIT_OP(kind, first, second) ((kind) | ((first) << 8) | ((second) << 16))
 
@@ -140,7 +140,7 @@ MaterialsClosure MaterialsFitMergeSlabParameters(MaterialsClosure a, MaterialsCl
     const float s = wa + wb;
     MaterialsClosure p = a;
     p.kind = 0u;
-    p.record = 0.0f.xxxx;
+    MaterialsClearRecord(p);
     p.diffuseAlbedo = (a.diffuseAlbedo * wa + b.diffuseAlbedo * wb) / s;
     p.f0 = (a.f0 * wa + b.f0 * wb) / s;
     p.f90 = (a.f90 * wa + b.f90 * wb) / s;
@@ -207,7 +207,7 @@ MaterialsClosure MaterialsFitToSlab(MaterialsClosure c)
     MaterialsClosure result = c;
     result.kind = 0u;
     result.flags = c.flags & ~MATERIALS_CLOSURE_MEDIUM;
-    result.record = 0.0f.xxxx;
+    MaterialsClearRecord(result);
     result.roughness = roughness;
     result.diffuseRoughness = 0.0f;
     result.mediumTransmittance = 1.0f.xxx;
@@ -240,7 +240,7 @@ MaterialsClosure MaterialsFitToSlab(MaterialsClosure c)
     }
     else if (MaterialsFitHasMedium(c))
     {
-        MaterialsFitSetTransmittance(result, true, MaterialsLeafTransmittance(c));
+        MaterialsFitSetTransmittance(result, true, MaterialsKindLeafTransmittance(c));
     }
     return result;
 }
@@ -277,7 +277,7 @@ MaterialsClosure MaterialsFitMergeClosures(MaterialsClosure a, MaterialsClosure 
     const MaterialsClosure sb = MaterialsFitToSlab(b);
     const MaterialsClosure p = MaterialsFitMergeSlabParameters(sa, sb, wa, wb, widen);
     result.kind = 0u;
-    result.record = 0.0f.xxxx;
+    MaterialsClearRecord(result);
     result.flags = (result.flags & ~MATERIALS_CLOSURE_MEDIUM) | (p.flags & MATERIALS_CLOSURE_MEDIUM);
     result.diffuseAlbedo = p.diffuseAlbedo;
     result.f0 = p.f0;
@@ -287,7 +287,7 @@ MaterialsClosure MaterialsFitMergeClosures(MaterialsClosure a, MaterialsClosure 
     result.emission = p.emission;
     result.mediumTransmittance = p.mediumTransmittance;
     result.mediumDistance = p.mediumDistance;
-    const float3 transmittance = (MaterialsLeafTransmittance(a) * wa + MaterialsLeafTransmittance(b) * wb) / s;
+    const float3 transmittance = (MaterialsKindLeafTransmittance(a) * wa + MaterialsKindLeafTransmittance(b) * wb) / s;
     MaterialsFitSetTransmittance(result, MaterialsFitHasMedium(sa) || MaterialsFitHasMedium(sb), transmittance);
     return result;
 }
@@ -305,12 +305,13 @@ MaterialsClosure MaterialsFitFoldCover(MaterialsClosure top, MaterialsClosure ba
     const float baseMass = (1.0f - ft) * base.weight;
     const float topMass = top.weight * (1.0f - saturate(basePresence)) * baseShare;
 
-    const float3 tTop = MaterialsLeafTransmittance(top);
-    const float3 tBase = MaterialsLeafTransmittance(base);
+    const float3 tTop = MaterialsKindLeafTransmittance(top);
+    const float3 tBase = MaterialsKindLeafTransmittance(base);
     const MaterialsClosure st = MaterialsFitToSlab(top);
     const MaterialsClosure sb = MaterialsFitToSlab(base);
 
-    // The top as a cover (the leaf cover of the normal form: a fuzz, else its interface over its medium).
+    // The top as a cover (the leaf cover of the normal form: a fuzz, a registered kind's own cover role, else its interface over
+    // its medium; SlabKinds.cpp MakeClosureCover).
     SlabSurfaceCover cover;
     if (top.kind == 1u)
     {
@@ -319,6 +320,16 @@ MaterialsClosure MaterialsFitFoldCover(MaterialsClosure top, MaterialsClosure ba
     else
     {
         cover = SlabMakeDielectricCover(MaterialsFitHasMedium(top) ? tTop : 0.0f.xxx, top.roughness, top.f0, top.f90, top.normal, 1.0f, 1.0f, 1.0f);
+#if SLAB_REGISTERED_CLOSURE_KIND_COUNT > 0
+        if (MaterialsKindIsRegisteredClosure(top.kind))
+        {
+            const SlabSurfaceCover own = MaterialsLeafCover(top, 1.0f);
+            if (own.kind != SLAB_COVER_KIND_DIELECTRIC)
+            {
+                cover = own;
+            }
+        }
+#endif
     }
     const float3 tau = SlabCoverKindTransmission(cover, 1.0f);
     const float3 twice = tau * tau;
@@ -411,7 +422,8 @@ MaterialsClosure MaterialsFitFoldCover(MaterialsClosure top, MaterialsClosure ba
 }
 
 // A pending Parameter-mode merge of the generated surface (MaterialHlsl.h HlslMerge): `target` keeps its own parameters until
-// here; `source` is the other side, m its blend weight. The generated code already blended the normal and the glint.
+// here; `source` is the other side, m its blend weight. The generated code already blended the normal and the extensions'
+// inputs (the glint's, registered extensions' parameters): the target keeps its extensions.
 void MaterialsFitPendingMerge(inout MaterialsClosure target, MaterialsClosure source, float m)
 {
     if (m >= 1.0f)
@@ -439,17 +451,141 @@ void MaterialsFitPendingMerge(inout MaterialsClosure target, MaterialsClosure so
         const float3 normal = target.normal;
         const float4 glint = target.glint;
         const uint glintFlag = target.flags & MATERIALS_CLOSURE_GLINT;
+#if MATERIALS_REGISTERED_EXTENSIONS
+        const uint extensions = target.extensions;
+        const MaterialsClosure parameters = target;
+#endif
         target = merged;
         target.crossing = crossing;
         target.weight = weight;
         target.normal = normal;
         target.glint = glint;
         target.flags = (target.flags & ~MATERIALS_CLOSURE_GLINT) | glintFlag;
+#if MATERIALS_REGISTERED_EXTENSIONS
+        target.extensions = extensions;
+        target.extensionParameters = parameters.extensionParameters;
+#endif
     }
     MaterialsApplyFormRules(target);
 }
 
 // --- Tree operations (SlabFit.cpp FitTree) -----------------------------------------------------------------------------------
+
+#if MATERIALS_REGISTERED_EXTENSIONS
+// SlabFit.h MergeExtensions on closures i (a, weight wi) and j (b, wj) of the form, into closure i (merged): a kind both carry
+// keeps a's payload at the area-weighted strength; a kind one carries keeps its payload at its strength times its share. In a's
+// order, then b's; past two the lightest goes (among equals, the last). A zero weight takes the other side whole.
+void MaterialsFitMergeExtensions(inout MaterialsForm f, int i, int j, MaterialsClosure a, MaterialsClosure b, float wi, float wj,
+    inout MaterialsClosure merged)
+{
+    const uint la = MaterialsClosureExtensionList(a);
+    const uint lb = MaterialsClosureExtensionList(b);
+    uint4 wordsA[MATERIALS_EXTENSION_UNITS] = f.extensionWords[i];
+    uint4 wordsB[MATERIALS_EXTENSION_UNITS] = f.extensionWords[j];
+    float strengthA[MATERIALS_EXTENSION_SLOTS] = f.extensionStrength[i];
+    float strengthB[MATERIALS_EXTENSION_SLOTS] = f.extensionStrength[j];
+    if (wj <= 0.0f)
+    {
+        MaterialsClosureSetExtensionList(merged, la);
+        return;
+    }
+    if (wi <= 0.0f)
+    {
+        MaterialsClosureSetExtensionList(merged, lb);
+        f.extensionWords[i] = wordsB;
+        f.extensionStrength[i] = strengthB;
+        return;
+    }
+    const float s = wi + wj;
+    // Candidates: a's slots, then b's whose kind a lacks (slot 2 + k).
+    uint kinds[4];
+    float strengths[4];
+    bool present[4];
+    [unroll]
+    for (uint k = 0; k < 2u; ++k)
+    {
+        const bool inA = k < MaterialsExtensionListCount(la) && k < MATERIALS_EXTENSION_SLOTS;
+        const uint kindA = MaterialsExtensionListKind(la, k);
+        const int other = MaterialsExtensionListFind(lb, kindA);
+        float otherStrength = 0.0f;
+        [unroll]
+        for (uint m = 0; m < MATERIALS_EXTENSION_SLOTS; ++m)
+        {
+            otherStrength = other == (int)m ? strengthB[m] : otherStrength;
+        }
+        kinds[k] = kindA;
+        strengths[k] = inA ? (strengthA[min(k, MATERIALS_EXTENSION_SLOTS - 1u)] * wi + (other >= 0 ? otherStrength * wj : 0.0f)) / s : 0.0f;
+        present[k] = inA;
+        const bool inB = k < MaterialsExtensionListCount(lb) && k < MATERIALS_EXTENSION_SLOTS;
+        const uint kindB = MaterialsExtensionListKind(lb, k);
+        kinds[2u + k] = kindB;
+        strengths[2u + k] = strengthB[min(k, MATERIALS_EXTENSION_SLOTS - 1u)] * wj / s;
+        present[2u + k] = inB && MaterialsExtensionListFind(la, kindB) < 0;
+    }
+    // Past two, drop the lightest (among equals, the last) until two remain.
+    [unroll]
+    for (uint pass = 0; pass < 2u; ++pass)
+    {
+        uint alive = 0u;
+        [unroll]
+        for (uint k = 0; k < 4u; ++k)
+        {
+            alive += present[k] ? 1u : 0u;
+        }
+        int lightest = -1;
+        [unroll]
+        for (uint k = 0; k < 4u; ++k)
+        {
+            // Scanning backwards: the first strictly lighter from the end wins, so among equals the last. (HLSL evaluates both sides
+            // of ||: the index is clamped, a local array read at -1 faults.)
+            const uint at = 3u - k;
+            lightest = present[at] && (lightest < 0 || strengths[at] < strengths[max(lightest, 0)]) ? (int)at : lightest;
+        }
+        [unroll]
+        for (uint k = 0; k < 4u; ++k)
+        {
+            present[k] = present[k] && !(alive > 2u && (int)k == lightest);
+        }
+    }
+    // The survivors in order into slots 0, 1.
+    uint list = 0u;
+    uint4 words[MATERIALS_EXTENSION_UNITS];
+    float strength[MATERIALS_EXTENSION_SLOTS];
+    [unroll]
+    for (uint u = 0; u < MATERIALS_EXTENSION_UNITS; ++u)
+    {
+        words[u] = wordsA[u];
+    }
+    [unroll]
+    for (uint m = 0; m < MATERIALS_EXTENSION_SLOTS; ++m)
+    {
+        strength[m] = strengthA[m];
+    }
+    [unroll]
+    for (uint k = 0; k < 4u; ++k)
+    {
+        const uint slot = MaterialsExtensionListCount(list);
+        const bool take = present[k] && slot < MATERIALS_EXTENSION_SLOTS;
+        const uint from = k & 1u;
+        [unroll]
+        for (uint m = 0; m < MATERIALS_EXTENSION_SLOTS; ++m)
+        {
+            strength[m] = take && slot == m ? strengths[k] : strength[m];
+            [unroll]
+            for (uint u = 0; u < MATERIALS_EXTENSION_SLOT_UNITS; ++u)
+            {
+                const uint source = min(from, MATERIALS_EXTENSION_SLOTS - 1u) * MATERIALS_EXTENSION_SLOT_UNITS + u;
+                words[m * MATERIALS_EXTENSION_SLOT_UNITS + u] =
+                    take && slot == m ? (k < 2u ? wordsA[source] : wordsB[source]) : words[m * MATERIALS_EXTENSION_SLOT_UNITS + u];
+            }
+        }
+        list = take ? MaterialsExtensionListAppend(list, kinds[k]) : list;
+    }
+    MaterialsClosureSetExtensionList(merged, list);
+    f.extensionWords[i] = words;
+    f.extensionStrength[i] = strength;
+}
+#endif
 
 void MaterialsFitMerge(inout MaterialsForm f, int i, int j)
 {
@@ -483,20 +619,24 @@ void MaterialsFitMerge(inout MaterialsForm f, int i, int j)
     }
     MaterialsClosure merged = MaterialsFitMergeClosures(a, b, widen);
     merged.normal = normal;
-    // Glints (SlabFit.h MergeGlint): kept if either has one, the strength area-weighted.
+#if MATERIALS_REGISTERED_EXTENSIONS
+    MaterialsFitMergeExtensions(f, i, j, a, b, wi, wj, merged);
+#else
+    // Glints (SlabFit.h MergeExtensions): kept if either has one, the strength area-weighted.
     const bool ga = (a.flags & MATERIALS_CLOSURE_GLINT) != 0u;
     const bool gb = (b.flags & MATERIALS_CLOSURE_GLINT) != 0u;
     merged.flags = (merged.flags & ~MATERIALS_CLOSURE_GLINT) | (ga || gb ? MATERIALS_CLOSURE_GLINT : 0u);
     if ((ga || gb) && wi > 0.0f && wj > 0.0f)
     {
-        f.glintWords[i] = ga ? f.glintWords[i] : f.glintWords[j];
-        f.glintStrength[i] = ((ga ? f.glintStrength[i] : 0.0f) * wi + (gb ? f.glintStrength[j] : 0.0f) * wj) / (wi + wj);
+        f.extensionWords[i][0] = ga ? f.extensionWords[i][0] : f.extensionWords[j][0];
+        f.extensionStrength[i][0] = ((ga ? f.extensionStrength[i][0] : 0.0f) * wi + (gb ? f.extensionStrength[j][0] : 0.0f) * wj) / (wi + wj);
     }
     else if (wi <= 0.0f)
     {
-        f.glintWords[i] = f.glintWords[j];
-        f.glintStrength[i] = f.glintStrength[j];
+        f.extensionWords[i][0] = f.extensionWords[j][0];
+        f.extensionStrength[i][0] = f.extensionStrength[j][0];
     }
+#endif
     f.closures[i] = merged;
     MaterialsFormAddToAncestors(f, j, top, -wj);
     MaterialsFormAddToAncestors(f, i, top, wj);
@@ -544,6 +684,11 @@ void MaterialsFitFold(inout MaterialsForm f, int l)
     MaterialsClosure top = f.closures[t];
     top.weight = f.weight[t];
     const bool topGlint = (top.flags & MATERIALS_CLOSURE_GLINT) != 0u;
+#if MATERIALS_REGISTERED_EXTENSIONS
+    const uint topList = MaterialsClosureExtensionList(top);
+    const uint4 topWords[MATERIALS_EXTENSION_UNITS] = f.extensionWords[t];
+    const float topStrength[MATERIALS_EXTENSION_SLOTS] = f.extensionStrength[t];
+#endif
     [loop]
     for (uint k = 0; k < f.closureCount; ++k)
     {
@@ -568,12 +713,43 @@ void MaterialsFitFold(inout MaterialsForm f, int l)
         MATERIALS_FIT_TRACE3(folded.diffuseAlbedo);
         MATERIALS_FIT_TRACE3(folded.f0);
         folded.normal = base.normal;
+#if MATERIALS_REGISTERED_EXTENSIONS
+        // The base's extensions, then the top's kinds it lacks, up to two (SlabKindIds.h UnionExtensionKinds), each with its
+        // own payload and strength.
+        uint list = MaterialsClosureExtensionList(base);
+        [unroll]
+        for (uint e = 0; e < 2u; ++e)
+        {
+            const uint kind = MaterialsExtensionListKind(topList, e);
+            const uint slot = MaterialsExtensionListCount(list);
+            const bool add = e < MaterialsExtensionListCount(topList) && e < MATERIALS_EXTENSION_SLOTS && slot < MATERIALS_EXTENSION_SLOTS
+                && MaterialsExtensionListFind(list, kind) < 0;
+            [unroll]
+            for (uint m = 0; m < MATERIALS_EXTENSION_SLOTS; ++m)
+            {
+                [flatten]
+                if (add && slot == m)
+                {
+                    f.extensionStrength[k][m] = topStrength[min(e, MATERIALS_EXTENSION_SLOTS - 1u)];
+                    [unroll]
+                    for (uint u = 0; u < MATERIALS_EXTENSION_SLOT_UNITS; ++u)
+                    {
+                        f.extensionWords[k][m * MATERIALS_EXTENSION_SLOT_UNITS + u] =
+                            topWords[min(e, MATERIALS_EXTENSION_SLOTS - 1u) * MATERIALS_EXTENSION_SLOT_UNITS + u];
+                    }
+                }
+            }
+            list = add ? MaterialsExtensionListAppend(list, kind) : list;
+        }
+        MaterialsClosureSetExtensionList(folded, list);
+#else
         folded.flags = (folded.flags & ~MATERIALS_CLOSURE_GLINT) | (baseGlint || topGlint ? MATERIALS_CLOSURE_GLINT : 0u);
         if (!baseGlint && topGlint)
         {
-            f.glintWords[k] = f.glintWords[t];
-            f.glintStrength[k] = f.glintStrength[t];
+            f.extensionWords[k][0] = f.extensionWords[t][0];
+            f.extensionStrength[k][0] = f.extensionStrength[t][0];
         }
+#endif
         const float added = folded.weight - f.weight[k];
         f.closures[k] = folded;
         if ((int)k != x)
@@ -630,9 +806,14 @@ void MaterialsFitApplyOp(inout MaterialsForm f, uint op)
     {
         MaterialsFitSink(f, first, second);
     }
-    else if (kind == MATERIALS_FIT_DROP_VARIANT)
+    else if (kind == MATERIALS_FIT_DROP_EXTENSION)
     {
-        f.closures[first].flags &= ~MATERIALS_CLOSURE_GLINT;
+        // The closure's last extension goes (SlabFit.cpp DropExtension).
+        MaterialsClosure c = f.closures[first];
+        const uint list = MaterialsClosureExtensionList(c);
+        const uint count = MaterialsExtensionListCount(list);
+        MaterialsClosureSetExtensionList(c, count > 1u ? (list & 0x7cu) | 1u : 0u);
+        f.closures[first] = c;
     }
     else if (kind == MATERIALS_FIT_TO_SLAB)
     {

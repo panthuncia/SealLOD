@@ -333,6 +333,11 @@ namespace slab::mg {
 						out.push_back({in.name, in.type.base, in.isStatic, in.isStatic});
 					}
 					break;
+				case NodeClass::Extension:
+					for (const KindSchemaInput &in : GetExtensionSchema(n.def).inputs) {
+						out.push_back({in.name, in.type.base, in.isStatic, in.isStatic});
+					}
+					break;
 				case NodeClass::Call:
 					for (const FunctionParameter &p : g.functions[n.def].parameters) {
 						out.push_back({p.name, p.type.base, p.uniform, false});
@@ -513,12 +518,41 @@ namespace slab::mg {
 							continue;
 						}
 					}
+					if (n.cls == NodeClass::Extension) {
+						const WRef surface = w.in.empty() ? WRef::Literal({}) : w.in[0].ref;
+						refs[id] = {PushExtension(w, surface)};
+						continue;
+					}
 					const uint32_t index = Push(std::move(w));
 					for (uint32_t k = 0; k < n.outputCount; ++k) {
 						refs[id].push_back(WRef::Port(index, k));
 					}
 				}
 				return refs;
+			}
+
+			// An extension node over `surface`, pushed through Mix, Weight and Layer to the leaves (OP8.1): each leaf (a closure,
+			// an extension node over one, a field or custom surface) gets its own copy of the extension node, and each operator
+			// on the way its own copy with the extended operands. Weights and thicknesses are shared, so their identities are kept.
+			WRef PushExtension(const WNode &extension, const WRef &surface) {
+				if (!surface.connected || surface.node >= nodes.size()) {
+					return surface; // the empty surface: nothing to extend
+				}
+				const WNode &target = nodes[surface.node];
+				if (IsSurfaceOperator(target.cls)) {
+					WNode copy = target;
+					copy.uid = Hasher(target.uid).U(extension.uid).U(0xe7).Get();
+					for (WIn &in : copy.in) {
+						if (IsSurfaceOperandInput(copy.cls, in.name)) {
+							in.ref = PushExtension(extension, in.ref);
+						}
+					}
+					return WRef::Port(Push(std::move(copy)), 0);
+				}
+				WNode leaf = extension;
+				leaf.uid = Hasher(extension.uid).U(target.uid).U(0xe8).Get();
+				leaf.in[0].ref = surface;
+				return WRef::Port(Push(std::move(leaf)), 0);
 			}
 
 			// A declaration no provider binds in any slice that reads it compiles to its default (plan §3.3, the compile row),
@@ -672,7 +706,7 @@ namespace slab::mg {
 					if (!n.alias.empty()) {
 						continue;
 					}
-					bool c = n.cls == NodeClass::Closure || IsSurfaceOperator(n.cls) || n.cls == NodeClass::Custom || IsTextureNode(n);
+					bool c = n.cls == NodeClass::Closure || n.cls == NodeClass::Extension || IsSurfaceOperator(n.cls) || n.cls == NodeClass::Custom || IsTextureNode(n);
 					if (n.cls == NodeClass::External && n.decl < g.externals.size()) {
 						c = c || g.externals[n.decl].origin != ExternalOrigin::Geometric;
 					}
@@ -742,6 +776,12 @@ namespace slab::mg {
 					const int32_t top = InputIndex(n, "top"), base = InputIndex(n, "base");
 					if (top >= 0 && base >= 0 && n.in[top].ref.IsEmptySurface()) {
 						AliasTo(i, n.in[base].ref); // the reference lowers a Layer with no top to its base
+					}
+					return;
+				}
+				if (n.cls == NodeClass::Extension) {
+					if (!n.in.empty() && n.in[0].ref.IsEmptySurface()) {
+						AliasTo(i, n.in[0].ref); // an extension of the empty surface is the empty surface
 					}
 					return;
 				}
@@ -940,6 +980,29 @@ namespace slab::mg {
 			std::vector<uint64_t> roleTokens; // per role: the token of its first file literal
 		};
 
+		// A closure's extensions in the canonical graph (MaterialGraph.h ClosureExtensions), with a warning naming each extension
+		// node a closure cannot take.
+		ExtensionKindList ResolveClosureExtensions(const MaterialGraph &cg, ClosureKind kind, bool glint, const std::vector<std::pair<ExtensionKind, NodeId>> &pending,
+												   NodeId closure, std::vector<Diagnostic> &diagnostics) {
+			std::vector<ExtensionKind> applied;
+			for (const auto &[e, node] : pending) {
+				applied.push_back(e);
+			}
+			std::vector<uint32_t> skipped;
+			const ExtensionKindList list = ClosureExtensions(kind, glint, applied, &skipped);
+			for (uint32_t k : skipped) {
+				Diagnostic d;
+				d.severity = Severity::Warning;
+				d.code = DiagnosticCode::Extension;
+				d.node = pending[k].second;
+				d.nodeName = cg.body.nodes[pending[k].second].name;
+				d.message = "closure " + std::to_string(closure) + " (" + cg.body.nodes[closure].name + ") cannot take this extension (" +
+							(kind == ClosureKind::Fuzz ? std::string("no specular lobe") : std::string("it already has two, or one of this kind")) + "): skipped";
+				diagnostics.push_back(std::move(d));
+			}
+			return list;
+		}
+
 		struct CanonicalBuilder {
 			Front &f;
 			const ProviderRegistry &registry;
@@ -1107,6 +1170,11 @@ namespace slab::mg {
 				case NodeClass::Closure: {
 					const KindSchema &s = GetKindSchema(n.def);
 					h.Str(s.node).U(s.version);
+					break;
+				}
+				case NodeClass::Extension: {
+					const ExtensionSchema &s = GetExtensionSchema(n.def);
+					h.Str(s.node).U(s.version).U(static_cast<uint64_t>(s.kind));
 					break;
 				}
 				case NodeClass::Custom: {
@@ -1537,6 +1605,11 @@ namespace slab::mg {
 						h.Str(s.node).U(s.version).U(static_cast<uint64_t>(s.kind));
 						break;
 					}
+					case NodeClass::Extension: {
+						const ExtensionSchema &s = GetExtensionSchema(n.def);
+						h.Str(s.node).U(s.version).U(static_cast<uint64_t>(s.kind));
+						break;
+					}
 					case NodeClass::Custom: {
 						const CustomNodeDef &c = cg.customDefs.size() > n.def ? cg.customDefs[n.def] : f.g.customDefs[n.def];
 						h.Str(c.name).U(c.version).Str(c.hlslFile).Str(c.hlslFunction).U(c.pure ? 1 : 0).U(static_cast<uint64_t>(c.derivative));
@@ -1963,6 +2036,8 @@ namespace slab::mg {
 						switch (n.cls) {
 						case NodeClass::Closure:
 							return true;
+						case NodeClass::Extension:
+							return full(x[0]); // an extension does not change coverage
 						case NodeClass::Custom:
 							// A custom surface node has no coverage slice (OP7.2, LS2 open): coverage 1.
 							return n.def < cg.customDefs.size() && cg.customDefs[n.def].IsSurface();
@@ -2017,7 +2092,7 @@ namespace slab::mg {
 								continue;
 							}
 							const Node &n = cg.body.nodes[id];
-							if (n.cls == NodeClass::Closure || IsSurfaceOperator(n.cls)) {
+							if (n.cls == NodeClass::Closure || n.cls == NodeClass::Extension || IsSurfaceOperator(n.cls)) {
 								continue;
 							}
 							const Dep d = NodeDep(cg, id, memo, link, literalSlot);
@@ -2159,7 +2234,21 @@ namespace slab::mg {
 				uint32_t payload = 0;
 				bool f90Connected = false;
 				uint32_t slabs = 0;
-				std::function<void(Port, bool)> walk = [&](Port port, bool inTop) {
+				// A closure's extensions (OP8.1): its glint first, then the extension nodes above it, inner to outer
+				// (ResolveClosureExtensions), counted into the shape's extension totals. Any extension that is not a glint, or a
+				// closure with two, makes the record's extension table.
+				const auto extend = [&](ClosureKind kind, bool hasGlint, const std::vector<std::pair<ExtensionKind, NodeId>> &pending, NodeId closure) {
+					const ExtensionKindList list = ResolveClosureExtensions(cg, kind, hasGlint, pending, closure, f.diagnostics);
+					for (ExtensionKind e : list) {
+						s.glints += e == ExtensionKind::Glint ? 1 : 0;
+						++s.extensions;
+						s.extensionUnits += RecordExtensionWords(e) / 4u;
+						s.extensionTable = s.extensionTable || e != ExtensionKind::Glint;
+					}
+					s.extensionTable = s.extensionTable || list.Size() > 1;
+				};
+				using Pending = std::vector<std::pair<ExtensionKind, NodeId>>;
+				std::function<void(Port, bool, const Pending &)> walk = [&](Port port, bool inTop, const Pending &pending) {
 					if (!port.Valid() || port.node >= cg.body.nodes.size()) {
 						return;
 					}
@@ -2168,7 +2257,7 @@ namespace slab::mg {
 					const auto operand = [&](std::string_view name, bool top) {
 						const uint32_t k = GetNodeDef(n.def).InputIndex(name);
 						if (k < x.size() && x[k].source == InputSource::Connection) {
-							walk(x[k].port, top);
+							walk(x[k].port, top, pending);
 						}
 					};
 					switch (n.cls) {
@@ -2184,12 +2273,13 @@ namespace slab::mg {
 						} else if (schema.kind == ClosureKind::Fuzz) {
 							payload += kRecordFuzzWords * 4;
 						} else {
-							payload += kRecordRegisteredWords * 4;
+							payload += RecordClosureWords(schema.kind) * 4;
 						}
+						bool hasGlint = false;
 						for (uint32_t k = 0; k < schema.inputs.size() && k < x.size(); ++k) {
 							const KindSchemaInput &si = schema.inputs[k];
 							if (si.role == KindInputRole::Glint && x[k].source == InputSource::Literal && cg.literals[x[k].literal].b) {
-								++s.glints;
+								hasGlint = true;
 							}
 							// F90 is free unless it is the literal 1 (the default), which is derived as saturate(50 F0).
 							if (si.role == KindInputRole::F90) {
@@ -2201,6 +2291,16 @@ namespace slab::mg {
 								normals.insert(x[k].source == InputSource::Connection ? std::make_pair(uint64_t(x[k].port.node), uint64_t(x[k].port.output))
 																					  : std::make_pair(uint64_t(0xffffffffu) + x[k].literal, uint64_t(0)));
 							}
+						}
+						extend(schema.kind, hasGlint, pending, port.node);
+						break;
+					}
+					case NodeClass::Extension: {
+						// Seen outer first: an inner extension goes before it on the closure.
+						Pending inner = pending;
+						inner.insert(inner.begin(), {GetExtensionSchema(n.def).kind, port.node});
+						if (!x.empty() && x[0].source == InputSource::Connection) {
+							walk(x[0].port, inTop, inner);
 						}
 						break;
 					}
@@ -2225,8 +2325,8 @@ namespace slab::mg {
 								s.covers += inTop ? 1 : 0;
 								const uint32_t kind = static_cast<uint32_t>(c.kind);
 								s.kinds |= kind < 32 ? 1u << kind : 0u;
-								payload += (c.kind == ClosureKind::Slab ? kRecordSlabWords : (c.kind == ClosureKind::Fuzz ? kRecordFuzzWords : kRecordRegisteredWords)) * 4;
-								s.glints += c.glint ? 1 : 0;
+								payload += RecordClosureWords(c.kind) * 4;
+								extend(c.kind, c.glint, pending, port.node);
 								// Its own normal (an extra basis) and an F90 of its own: never the simple pixel.
 								normals.insert({0xFFFF0000ull + port.node, 2});
 								f90Connected = true;
@@ -2241,14 +2341,17 @@ namespace slab::mg {
 						s.covers += inTop ? 1 : 0;
 						s.kinds |= 1u;
 						payload += kRecordSlabWords * 4;
+						extend(ClosureKind::Slab, false, pending, port.node);
 						break;
 					}
 				};
-				walk(cg.outputs.surface, false);
+				walk(cg.outputs.surface, false, {});
 				s.extraBases = normals.size() > 1 ? static_cast<uint32_t>(normals.size() - 1) : 0u;
-				s.maySimple = s.closures == 1 && slabs == 1 && s.glints == 0 && !f90Connected;
-				s.recordBytes = s.closures == 0 ? 0u : 4u * s.closures + payload + 4u * kRecordBasisWords * s.extraBases + 4u * kRecordGlintWords * s.glints;
-				s.exceedsRecord = s.closures > kRecordMaxClosures || s.extraBases > kRecordMaxExtraBases;
+				s.maySimple = s.closures == 1 && slabs == 1 && s.extensions == 0 && !f90Connected;
+				s.recordBytes = s.closures == 0 ? 0u
+												: 4u * s.closures + payload + 4u * kRecordBasisWords * s.extraBases + 16u * s.extensionUnits +
+													  (s.extensionTable ? 4u * kRecordExtensionTableWords : 0u);
+				s.exceedsRecord = s.closures > kRecordMaxClosures || s.extraBases > kRecordMaxExtraBases || s.extensions > kRecordMaxExtensions;
 			}
 		};
 
@@ -2282,7 +2385,11 @@ namespace slab::mg {
 					h.U(static_cast<uint64_t>(sp.kind));
 				}
 				for (const NormalFormClosure &c : o.shape.closures) {
-					h.U(static_cast<uint64_t>(c.parameters.kind)).U(c.parameters.hasMedium ? 1 : 0).U(c.basis).U(c.variant ? 1 : 0).U(c.path.size());
+					h.U(static_cast<uint64_t>(c.parameters.kind)).U(c.parameters.hasMedium ? 1 : 0).U(c.basis).U(c.extensions.Size());
+					for (ExtensionKind kind : c.extensions) {
+						h.U(static_cast<uint64_t>(kind));
+					}
+					h.U(c.path.size());
 					for (const NormalFormStep &st : c.path) {
 						h.U(st.split).U(st.side);
 					}
@@ -2614,6 +2721,31 @@ namespace slab::mg {
 					continue;
 				}
 				cmp.Values("blend." + name, value, it->second);
+			}
+		}
+		// The extensions the closures carry (OP8.1): the same kinds and payloads, in any closure order.
+		const auto extensionsOf = [](const ReferenceMaterial &m) {
+			std::vector<std::pair<uint32_t, KindPayload>> out;
+			for (const ReferenceClosure &c : m.closures) {
+				for (const SurfaceExtension &e : c.extensions) {
+					out.emplace_back(static_cast<uint32_t>(e.kind), e.payload);
+				}
+			}
+			std::sort(out.begin(), out.end());
+			return out;
+		};
+		const auto ea = extensionsOf(a), eb = extensionsOf(b);
+		if (ea.size() != eb.size()) {
+			if (report.equal) {
+				report.equal = false;
+				report.mismatch = "extension counts differ: program " + std::to_string(eb.size()) + ", source " + std::to_string(ea.size());
+			}
+		} else {
+			for (size_t k = 0; k < ea.size(); ++k) {
+				cmp.Scalar("extension kind " + std::to_string(k), eb[k].first, ea[k].first);
+				for (size_t c = 0; c < ea[k].second.size(); ++c) {
+					cmp.Scalar("extension payload " + std::to_string(k) + "." + std::to_string(c), eb[k].second[c], ea[k].second[c]);
+				}
 			}
 		}
 		const bool aSurface = !a.form.closures.empty(), bSurface = !b.form.closures.empty();

@@ -13,8 +13,10 @@
 //     definition names a defaultgeomprop gets the geometric node that supplies it. So nothing in a graph is implicit.
 //   - Value nodes are MaterialX node definitions (MaterialNodeDefs.h). External values are declarations (ExternalDecl): a
 //     br_external, a geompropvalue, or a standard geometric node; a provider satisfies them at link (MaterialProviders.h).
-//   - Surface nodes are closure nodes (a registered kind schema, KindSchema below) and the operators Mix, Weight and Layer,
-//     with brlib's inputs. A surface value is the output of one of them (type brsurface).
+//   - Surface nodes are closure nodes (a registered kind schema, KindSchema below), the operators Mix, Weight and Layer,
+//     with brlib's inputs, and extension nodes (a registered extension kind's schema, ExtensionSchema below), which apply an
+//     extension to every eligible closure of their input surface. A surface value is the output of one of them (type
+//     brsurface).
 //   - Graph functions are bodies with typed parameters and outputs, called by Call nodes and inlined by the compiler. Custom
 //     nodes are function providers (plan §3.3, §3.4): a definition with an HLSL implementation and its registration.
 //   - The material's named outputs (plan §3.6) are ports of the root body.
@@ -36,7 +38,8 @@
 #include "SlabCore/SlabKindIds.h"
 
 namespace slab {
-	class ClosureKindModel; // SlabKinds.h
+	class ClosureKindModel;   // SlabKinds.h
+	class ExtensionKindModel; // SlabKinds.h
 }
 
 namespace slab::mg {
@@ -62,6 +65,7 @@ namespace slab::mg {
 		Call,      // a graph function call (def: index into MaterialGraph::functions)
 		Custom,    // a custom node (def: index into MaterialGraph::customDefs)
 		Parameter, // inside a function body: a parameter (def: its index); no inputs, one output
+		Extension, // a registered extension kind (def: ExtensionSchemaId); inputs in (brsurface), then the kind's parameters
 	};
 	const char* NodeClassName(NodeClass cls);
 
@@ -209,6 +213,49 @@ namespace slab::mg {
 	// missing component takes its input's default; parameters past the schema's components are dropped.
 	uint32_t KindRecordComponents(const KindSchema& schema);
 	std::vector<double> KindRecordValues(const KindSchema& schema, std::span<const double> parameters);
+
+	// --- Extension kinds' schemas (OP8.1) ---
+	//
+	// A registered extension kind's node (SlabKinds.h ExtensionKindModel): br_ext_<name in lower case>, definition ND_<node>,
+	// input `in` (brsurface), the kind's ParameterInputs as Record inputs numbered in order, output brsurface. It applies the
+	// extension, with the parameters' values, to every closure of `in` that can take it: a Distribution extension to every
+	// closure with a specular lobe (not Fuzz); a closure that already carries kMaxExtensionsPerClosure extensions, or one of
+	// this kind, keeps what it has and the compiler reports it (DiagnosticCode::Extension). The compiler pushes the node through
+	// Mix, Weight and Layer to the closures (an extension node's `in` in the canonical graph is a closure, or another extension
+	// node over one). The Glint extension has no node: br_slab's glint inputs author it (KindInputRole::Glint*). A module
+	// registers the schema with the kind (materials::RegisterExtensionKind); a document can declare it (the MaterialX loader),
+	// derived the same way, so one kind has one schema.
+	struct ExtensionSchema {
+		std::string node;    // br_ext_ripple
+		std::string nodedef; // ND_br_ext_ripple
+		ExtensionKind kind = ExtensionKind::Glint;
+		uint32_t version = 1; // enters program identity
+		std::vector<KindSchemaInput> inputs; // inputs[0] is `in` (brsurface); the rest are Record inputs
+		uint32_t InputIndex(std::string_view input) const;
+	};
+	using ExtensionSchemaId = uint32_t;
+
+	// The registry starts empty. Registration throws std::invalid_argument for a node name or kind id already registered, for an
+	// input without a name or type, and when inputs[0] is not `in` of type brsurface.
+	ExtensionSchemaId RegisterExtensionSchema(ExtensionSchema schema);
+	const ExtensionSchema& GetExtensionSchema(ExtensionSchemaId id);
+	ExtensionSchemaId FindExtensionSchema(std::string_view node);
+	ExtensionSchemaId FindExtensionSchema(ExtensionKind kind);
+	uint32_t ExtensionSchemaCount();
+	// br_ext_<name in lower case> for a kind name (RIPPLE: br_ext_ripple); the loader's inverse.
+	std::string RegisteredExtensionNodeName(std::string_view kindName);
+	// The kind's node definition, from its ParameterInputs (at most 4 Units() floats in all; throws otherwise).
+	ExtensionSchema RegisteredExtensionSchema(const ExtensionKindModel& kind);
+	// Equal node, kind, names, types, record indices and defaults.
+	bool SameExtensionSchema(const ExtensionSchema& a, const ExtensionSchema& b);
+	// The parameter floats an extension node of this schema passes to ExtensionKindModel::Encode for a material's parameters
+	// (KindRecordValues' rule: a missing component takes its input's default).
+	std::vector<double> ExtensionParameterValues(const ExtensionSchema& schema, std::span<const double> parameters);
+	// The extensions a closure of `kind` carries (the rule extension nodes apply, shared by the compiler, the fit's shape and the
+	// reference): its glint first, then `applied` in order (the extension nodes over it, inner first). One the closure cannot
+	// take is skipped and its index into `applied` goes to `skipped`: a Distribution extension on a closure without a specular
+	// lobe (Fuzz), a kind it already carries, one past kMaxExtensionsPerClosure.
+	ExtensionKindList ClosureExtensions(ClosureKind kind, bool glint, std::span<const ExtensionKind> applied, std::vector<uint32_t>* skipped = nullptr);
 
 	// --- Functions and custom nodes (plan §3.4) ---------------------------------------------------------------------------
 
@@ -407,6 +454,8 @@ namespace slab::mg {
 		UnitConversion,    // a unit that does not convert (unknown unit or unit type): the value as written
 		// Custom surface nodes (OP7.2).
 		SurfaceShape, // a custom surface node whose declared shape this stage does not build: the proxy (W28)
+		// Extensions (OP8.1).
+		Extension, // an extension a closure cannot take (no specular lobe, already two, one of its kind): skipped
 	};
 	const char* DiagnosticCodeName(DiagnosticCode code);
 
@@ -467,6 +516,11 @@ namespace slab::mg {
 		NodeId Closure(std::string_view kindNode, std::span<const Arg> args, std::string name = {});
 		NodeId Closure(std::string_view kindNode, std::initializer_list<Arg> args, std::string name = {}) {
 			return Closure(kindNode, std::span<const Arg>(args.begin(), args.size()), std::move(name));
+		}
+		// An extension node (br_ext_*) over `in`; unset parameters take their defaults.
+		NodeId Extension(std::string_view extensionNode, Port in, std::span<const Arg> args, std::string name = {});
+		NodeId Extension(std::string_view extensionNode, Port in, std::initializer_list<Arg> args, std::string name = {}) {
+			return Extension(extensionNode, in, std::span<const Arg>(args.begin(), args.size()), std::move(name));
 		}
 		// Unset surface operands are the empty surface; an unset darkening is 1.
 		NodeId Mix(Port bg, Port fg, std::variant<Port, double> mix, MixMode mode = MixMode::Exact, std::string name = {});

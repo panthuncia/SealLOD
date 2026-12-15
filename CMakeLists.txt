@@ -439,8 +439,8 @@ add_subdirectory("Plugins/Terrain")
 # The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): SlabCore (the slab material language's CPU
 # side), the module's names and lookup tables (ORGMaterials::Materials) and the closure and surface shaders.
 add_subdirectory("Plugins/Materials")
-# A slab closure kind defined outside the materials module and registered with it (P5b.5): the generic kind tests' external kind
-# and the demo's BR_EXAMPLE_MATERIAL_KINDS.
+# Slab kinds defined outside the materials module and registered with it (P5b.5, OP8.1): the generic kind tests' external kinds,
+# which the demo registers at startup (example_kinds::RegisterExampleKinds).
 add_subdirectory("Plugins/ExampleMaterialKinds")
 # The renderer compiles the modules' shaders at run time from a folder per module in its runtime root (beside shaders/), each
 # registered as the module's include prefix (src/Integrations/BrModuleShaderRoots.cpp: br::RegisterRendererShaderIncludePrefixes,
@@ -525,24 +525,34 @@ if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
     get_property(_materials_surface_fixtures GLOBAL PROPERTY MATERIALS_MTLX_FIXTURES)
     get_property(_materials_surface_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
     add_executable(MaterialsSurfaceGpuTests "BasicRenderer/tests/MaterialsSurfaceGpuTests.cpp" "Plugins/Materials/src/OverlaySources.cpp")
-    target_link_libraries(MaterialsSurfaceGpuTests PRIVATE ORGMaterialsMtlx SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
+    target_link_libraries(MaterialsSurfaceGpuTests PRIVATE ORGMaterialsMtlx ORGExampleMaterialKinds::ExampleMaterialKinds SlabTablesBaked
+        Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(MaterialsSurfaceGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/include"
-        "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests" "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/include")
+        "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests" "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/ExampleMaterialKinds/tests")
     target_compile_features(MaterialsSurfaceGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(MaterialsSurfaceGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
         "MATERIALS_SURFACE_TEST_SHADER=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/materials_surface_test.hlsl\""
         "MATERIALS_SURFACE_KERNEL_SHADER=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/materials_surface_kernel_test.hlsl\""
         "MATERIALS_CODEGEN_DATA_DIR=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/MaterialsCodegen\""
         "MATERIALS_SURFACE_OUTPUT_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer/MaterialsSurfaceTest\""
+        "EXAMPLE_KINDS_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Plugins/ExampleMaterialKinds/shaders\""
+        "TEST_KINDS_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Plugins/ExampleMaterialKinds/tests/TestKinds\""
         "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
     if(MSVC)
         target_compile_options(MaterialsSurfaceGpuTests PRIVATE /Zc:preprocessor /EHsc)
     endif()
     add_dependencies(MaterialsSurfaceGpuTests BasicRenderer_MaterialsShaders)
-    # One ctest per part. The GPU tests run on the hardware GPU (SlabGpuHarness.h; BR_GPU_TESTS_WARP=1 for WARP).
-    foreach(_materials_surface_part record fit compose lighting sampling emission cost kernel)
+    # One ctest per part. The GPU tests run on the hardware GPU (SlabGpuHarness.h; BR_GPU_TESTS_WARP=1 for WARP). "registered":
+    # storage, the fit and lighting with registered kinds (the example and test kinds, --registered).
+    foreach(_materials_surface_part record fit compose lighting sampling emission cost kernel registered)
         set(_materials_surface_test "MaterialsSurfaceGpuTests.${_materials_surface_part}")
-        add_test(NAME ${_materials_surface_test} COMMAND MaterialsSurfaceGpuTests --only ${_materials_surface_part}
+        if(_materials_surface_part STREQUAL "registered")
+            set(_materials_surface_command --registered --only record,fit,lighting)
+        else()
+            set(_materials_surface_command --only ${_materials_surface_part})
+        endif()
+        add_test(NAME ${_materials_surface_test} COMMAND MaterialsSurfaceGpuTests ${_materials_surface_command}
             ${_materials_surface_args} ${_materials_surface_fixtures})
         if(BASICRENDERER_TEST_RUNTIME_DIR)
             set_tests_properties(${_materials_surface_test} PROPERTIES WORKING_DIRECTORY "${BASICRENDERER_TEST_RUNTIME_DIR}"
@@ -552,8 +562,8 @@ if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
         endif()
     endforeach()
 endif()
-# The example material kind's HLSL (Plugins/ExampleMaterialKinds), registered as "ExampleKindsShaders/" when the demo registers
-# the kind (BR_EXAMPLE_MATERIAL_KINDS=1).
+# The example material kinds' HLSL (Plugins/ExampleMaterialKinds), registered as "ExampleKindsShaders/" by the demo's
+# registration of the kinds at startup.
 example_material_kinds_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleKindsShaders")
 foreach(_slab_gpu_test SlabGpuTests SlabComposeGpuTests SlabSurfaceGpuTests)
     if(TARGET ${_slab_gpu_test})

@@ -1,4 +1,4 @@
-# Storage layout 7: guide targets, header and record
+# Storage layout 8: guide targets, header and record
 
 Status: normative for OP4, 2026-12-09. It settles [overhaul plan](Materials_Overhaul_Plan.md) §16 items 7 and 17 and
 gives OD5 its byte numbers (section 7). Section 9 lists the plan changes. It stores the
@@ -9,7 +9,18 @@ The CPU encoder and decoder are `Plugins/Materials/SlabCore/{include/SlabCore/Sl
 proof is `SlabRecordTests` (SlabCore's standalone build, about 0.1 s). It checks every bound in section 6 and prints the
 tables of sections 6 and 7. The GPU twin (`slabStorage.hlsli`) is OP4's; it must match this text bit for bit.
 
-Layout 7 replaces layout 6 (`SlabStorage.h`) at the OP5 cutover. The two are never mixed in one frame.
+Layout 7 replaced layout 6 (`SlabStorage.h`) at the OP5 cutover. The two are never mixed in one frame.
+
+Layout 8 (OP8.1, 2026-12-15) replaces layout 7. Closure extensions replace the glint variant. A closure carries up to two
+extensions, the glint (built-in kind 0) or a registered extension kind (16-31). A record lists them in an extension
+table (section 4.4) when one is not a glint or a closure has two. Registered closure kinds store records of 16 or 32 B.
+A record without the table has layout 7's bytes; only the version field differs.
+
+The GPU twin of layout 8 is `surfaceRecord.hlsli` (OP8.1b): `MaterialsEncodeSurface` and `MaterialsDecodeSurface` write and
+read the table, the extension payloads and 32-byte records bit for bit as the CPU (`MaterialsSurfaceGpuTests`, part
+`registered`). Its sizes come from the generated limits (`MaterialsKinds/slabRegisteredKinds.hlsli`):
+`SLAB_REGISTERED_RECORD_WORDS` and `SLAB_EXTENSION_SLOTS` x `SLAB_EXTENSION_SLOT_UNITS`. With no registered extension kind
+the table and the general extension path compile out, and a closure holds the glint's 16-byte slot alone.
 
 ## 1. What a covered pixel stores
 
@@ -65,8 +76,8 @@ A pixel is **simple** when its form, after the fit and the root normalization, i
 
 - exactly one closure, of kind `Slab`;
 - with `F90 = saturate(50 F0)` per channel (`SlabF90FromF0`, within 1e-6);
-- with no distribution variant (no glint);
-- isotropic (layout 7 has no tangent; a future anisotropic feature makes a closure non-simple).
+- with no extension (no glint, no registered extension);
+- isotropic (layout 8 has no tangent; a future anisotropic feature makes a closure non-simple).
 
 Anything else is allowed: coloured F0 (a specular tint folds into F0), any diffuse roughness (it is in `Emissive.a`), any
 emission, any normal. A medium flag does not matter: a lone medium slab has no diffuse lobe, and its transmittance only
@@ -92,8 +103,8 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 
 | Bits | Field | Notes |
 |---|---|---|
-| 0-3 | layout version | 7. 0 with all other bits 0 is background. |
-| 4-6 | closure count `n` | 0-4 (0 only for domain pixels). Layout 7 stores at most 4 closures. |
+| 0-3 | layout version | 8. 0 with all other bits 0 is background. |
+| 4-6 | closure count `n` | 0-4 (0 only for domain pixels). Layout 8 stores at most 4 closures. |
 | 7-9 | cover count | Closures that lie in some `Layer`'s top (OD5's "covers"). |
 | 10-11 | extra bases | Bases stored in the record beyond basis 0, 0-3. |
 | 12 | simple | One Slab closure in the guide targets; no record, no offset. |
@@ -103,14 +114,15 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 | 16 | kind: Slab closure | Any closure of kind Slab. |
 | 17 | kind: Fuzz closure | |
 | 18 | kind: registered closure | Any closure of kind 16-31. |
-| 19 | variant: glint | Any closure carries a glint. |
+| 19 | extensions | Any closure carries an extension (layout 7's glint bit). |
 | 20 | cover: dielectric | A medium closure lies in a top. |
 | 21 | cover: fuzz | A Fuzz closure lies in a top. |
 | 22 | cover: opaque | An opaque closure lies in a top (it transmits nothing). |
-| 23-30 | reserved | 0. |
+| 23 | extension table | The record lists its extensions in a table word (section 4.4): some extension is not a glint, or a closure carries two. |
+| 24-30 | reserved | 0. |
 | 31 | written | As today. |
 
-A simple slab's header is `0x80011017`.
+A simple slab's header is `0x80011018`.
 
 **Classification** (plan §6.3), per pixel, from the header alone:
 
@@ -119,12 +131,12 @@ A simple slab's header is `0x80011017`.
 | background | header 0 |
 | domain | bit 13 |
 | simple | bit 12 |
-| small | `n ≤ 2`, covers ≤ 1, no registered kind, extra bases ≤ 1 |
+| small | `n ≤ 2`, covers ≤ 1, no registered kind, extra bases ≤ 1, no extension table |
 | general | everything else |
 
-A tile's class is the largest of its pixels'. The OR of bits 15-22 over a tile selects the lighting permutation within
-the class (for example, a small tile without bit 19 compiles out the glint). Glints are a built-in variant, so they are
-allowed in small.
+A tile's class is the largest of its pixels'. The OR of bits 15-23 over a tile selects the lighting permutation within
+the class (for example, a small tile without bit 19 compiles out the glint). A glint alone (one per closure, no table) is
+allowed in small; a table makes the pixel general.
 
 ## 4. Record
 
@@ -153,10 +165,10 @@ address inside its bin, and word `k` of neighbouring records is adjacent.
 | Fraction words | `n − 1`, one per split in preorder |
 | Closure payloads | per closure in preorder, at its kind's size (section 5) |
 | Extra bases | header bits 10-11, 1 word each |
-| Variants | one glint payload (4 words) per closure whose payload has the variant bit, in closure order |
+| Extensions | header bit 23 clear: one glint payload (4 words) per closure whose payload has the extension bit, in closure order. Bit 23 set: the table word (section 4.4), then each listed extension's payload, `4 · Units()` words, in table order. |
 
-So the structure is `n` words, and the record is `n + Σ payload + extra bases + 4 · glints` words. A reader knows each
-part's position after reading the shape word and the closure payloads' first words.
+So the structure is `n` words, and the record is `n + Σ payload + extra bases + 4 · Σ units (+ 1 with the table)` words.
+A reader knows each part's position after reading the shape word, the closure payloads' first words and the table.
 
 ### 4.3 Structure
 
@@ -183,6 +195,21 @@ bits 16-31, unorm16. A child's `f` is its area weight over the split's. At a `Mi
 `q0 + q1 ≤ 65535`. Weights follow as products: `w(node) = Π f` along its path. This also gives every split's weight,
 which N4 needs.
 
+### 4.4 Extension table (1 word)
+
+Present when header bit 23 is set. The encoder sets it exactly when some extension is not a glint or some closure carries
+two. Without it, the record is layout 7's.
+
+| Bits | Field |
+|---|---|
+| 0-2 | entry count, 1-4 (`kRecordMaxExtensions`) |
+| `3 + 7e` … `9 + 7e` | entry `e`: closure index in bits 0-1, extension kind id in bits 2-6 |
+
+Entries are in closure order, and within a closure in its extension order: the glint first, then the extension nodes over
+it, inner first (MaterialGraph.h `ClosureExtensions`). A closure carries at most `kMaxExtensionsPerClosure` = 2, of
+distinct kinds; a record at most 4. A Distribution extension never sits on a Fuzz closure (no specular lobe). The encoder
+rejects anything else; the fit reduces it first.
+
 ## 5. Payloads
 
 Covers have no payload. A cover is the interface of its closure (normal form §2): a medium Slab closure in a top is a
@@ -194,7 +221,7 @@ dielectric cover, a Fuzz closure a fuzz cover, an opaque closure a cover that tr
 |---|---|---|---|
 | 0 | 0-29 | Opaque: diffuse albedo rgb. Medium: `T(1)` rgb, the medium's normal-incidence transmittance over the closure's crossing distance. | Opaque: 10-bit unorm of `sqrt(c)` per channel. Medium: 10-bit linear unorm. r bits 0-9, g 10-19, b 20-29. |
 | 0 | 30 | medium | |
-| 0 | 31 | variant: a glint payload follows (section 4.2) | |
+| 0 | 31 | extended: the closure carries an extension (section 4.2) | |
 | 1 | 0-29 | F0 rgb | 10-bit unorm of `sqrt(F0)` |
 | 1 | 30-31 | basis index (0 = guide normal, 1-3 = extra bases in order) | |
 | 2 | 0-29 | F90 rgb | 10-bit linear unorm |
@@ -211,33 +238,43 @@ returns a medium of transmittance `T(1)` over distance 1, crossed over 1 when th
 | Word | Bits | Field | Encoding |
 |---|---|---|---|
 | 0 | 0-29 | colour rgb | 10-bit unorm of `sqrt(c)` |
-| 0 | 30-31 | reserved, 0 (a fuzz is never a medium and has no specular lobe for a variant) | |
+| 0 | 30 | reserved, 0 (a fuzz is never a medium) | |
+| 0 | 31 | extended: the closure carries an extension (one whose interface it has; never a Distribution one) | |
 | 1 | 0-15 | fuzz roughness | unorm16 |
 | 1 | 16-17 | basis index | |
 | 1 | 18-31 | reserved, 0 | |
 
-### 5.3 Registered closure kind (8 words, 32 B)
+### 5.3 Registered closure kind (8 or 12 words, 32 or 48 B)
 
-A Slab payload (the base the kind is built from, `ClosureKindModel::FromBase`), then the kind's 16-byte record
-(`EncodeRecord`) unchanged. A material program's record is encoded on the GPU by the kind's HLSL `EncodeRecord`
-(`SlabExtensionEncodeRecord`, in the kernel), bit for bit as the CPU's. The kind id is in the shape word. A registered kind that needs more than 16 bytes needs a
-declared size per kind (open).
+A Slab payload (the base the kind is built from, `ClosureKindModel::FromBase`; its word 0 bit 31 is the extended bit),
+then the kind's record (`EncodeRecord`), `RecordWords()` words (4 or 8), unchanged. A material program's record is
+encoded on the GPU by the kind's HLSL `EncodeRecord` (`SlabRegisteredClosureKindEncodeRecord`, in the kernel), bit for bit
+as the CPU's, into `MaterialsClosure.record` and, for an 8-word record, `record1`. The kind id is in the shape word; the
+record size is the registered kind's, so a reader looks it up by id (`SlabRegisteredClosureKindRecordWords`).
 
 ### 5.4 Extra basis (1 word, 4 B)
 
 The octahedral encoding of the unit normal (`OctEncode`, as `slabStorage.hlsli`), x in bits 0-15 and y in bits 16-31,
 snorm16 (`round(v · 32767)`).
 
-### 5.5 Glint variant (4 words, 16 B)
+### 5.5 Glint extension (4 words, 16 B)
 
 `EncodeGlint` (`SlabGlint.h`) unchanged, plus the glint strength `s` (Materials_Fit.md §2: `S' = 1 + s(S − 1)`) as a
 6-bit unorm in word 1 bits 26-31, which `EncodeGlint` leaves free. `s = 1` is the full glint.
 
+### 5.6 Registered extension (4 or 8 words, 16 or 32 B)
+
+`ExtensionKindModel::Encode` of the extension node's parameters, `4 · Units()` words (Units 1 or 2), with the strength `s`
+as a 6-bit unorm in word 0 bits 26-31, which `Encode` must leave 0. The GPU decodes the payload with the kind's
+`PayloadOf`, after clearing those bits. A material program encodes the words with the kind's HLSL `Encode`
+(`SlabRegisteredExtensionKindEncode`, in the kernel), bit for bit as the CPU's; the form holds them in its extension slots
+(`extensionWords`, `extensionStrength`), slot k the closure's k-th extension in storage order.
+
 ## 6. Precision bounds
 
 Rounded to nearest. "Bound" is the analytic bound; `SlabRecordTests` checks every field against it over 2000 simple and
-3000 complex random surfaces (each with a Mix, a Layer, a medium or fuzz top, random normals, registered kinds and
-glints), and records the worst value. Ratios are error over the bound at that value.
+3000 complex random surfaces (each with a Mix, a Layer, a medium or fuzz top, random normals, registered kinds of 16 and 32 B and
+glints, registered extensions of one and two units, with and without the table), and records the worst value. Ratios are error over the bound at that value.
 
 | Field | Encoding | Bound | Worst measured |
 |---|---|---|---|
@@ -283,13 +320,14 @@ coat reflection. (The fixtures use one normal; normals do not enter `NormalFormM
 
 ## 7. Budget arithmetic (§16 item 17) and OD5
 
-Record bytes = `4n` (structure) + 16 per Slab closure + 8 per Fuzz + 32 per registered kind + 4 per extra basis + 16 per
-glint. A complex pixel adds 4 B of offset. The header is not part of the record (it is the existing header target).
+Record bytes = `4n` (structure) + 16 per Slab closure + 8 per Fuzz + 16 + 16 or 32 per registered kind (its record) + 4
+per extra basis + 16 per unit per extension (a glint is one unit) + 4 for the extension table when it is present (an
+extension that is not a glint, or a closure with two). A complex pixel adds 4 B of offset. The header is not part of the record (it is the existing header target).
 This replaces Materials_Fit.md §8's provisional model (4 B header, 16 B per closure, 2 B per split, 1 B path per closure).
 
 | Budget | Shape | Record bytes |
 |---|---|---|
-| any | simple: one Slab, derived F90, no variant | 0 |
+| any | simple: one Slab, derived F90, no extension | 0 |
 | 1/0 | one Slab, free F90 | 20 |
 | 1/0 | one Slab + glint | 36 |
 | 1/0 | one registered kind | 36 |
@@ -306,7 +344,10 @@ This replaces Materials_Fit.md §8's provisional model (4 B header, 16 B per clo
 | 4/2 | four Slabs, four normals (four terrain layers, each with its normal map) | 92 |
 | 4/2 | four Slabs, two normals, one glint | 100 |
 | 4/2 | worst built-in: four Slabs, four normals, four glints | 156 |
-| 4/2 | worst: four registered, four normals, four glints | 220 |
+| 4/2 | four registered, four normals, four glints | 220 |
+| 1/0 | one Slab + a one-unit registered extension (table) | 40 |
+| 1/0 | one 32 B registered kind + glint + a two-unit extension | 104 |
+| 4/2 | worst: four 32 B registered kinds, four normals, four two-unit extensions | 352 |
 
 The plan's worry (item 17) was 96 B for 4 closures and 2 covers before any fixed part. Covers cost nothing here, because
 a cover is its closure's interface. So 4 closures cost 80 B with one normal.
@@ -327,8 +368,8 @@ slope (80 B on all of SaveLab's covered pixels: +0.25 ms deferred), 16 B on ever
 The closure and cover numbers stay (Materials_Fit.md §8 supports them).
 
 **The fit and the byte cap.** The fit's `reduces` counts bytes with this formula. When closures are at 1 and the record is
-still over the cap, two shape-only operations remain, in this order: drop the variant (strength to 0, which is the
-smooth lobe), then `ToSlab` a registered kind. So every cap of at least 20 B is reachable, and a cap of 36 B keeps a glint
+still over the cap (or holds more than 4 extensions), two shape-only operations remain, in this order: drop a closure's
+last extension (a Distribution extension goes to strength 0, the smooth lobe), then `ToSlab` a registered kind. So every cap of at least 20 B is reachable, and a cap of 36 B keeps a glint
 or a registered kind at low.
 
 **Per-pixel totals.** A simple pixel writes what it writes today (about 43.8 B in SaveLab, storage spike §2). A complex
@@ -354,7 +395,7 @@ pixel adds 4 B of offset and its record. A coated pixel today writes 16 B of pay
 7. **Root normalization.** Deferred pixels are opaque; coverage goes to BaseColorOpacity.a and the coverage output.
 8. **Colour encodings.** Albedo, F0 and fuzz colour in `sqrt` space (dark values keep relative precision); `T(1)` and
    F90 linear (they sit near 1, where `sqrt` is coarser).
-9. **At most 4 closures in layout 7.** One shape word holds the tree code and four kinds. A budget above 4 needs a second
+9. **At most 4 closures (layouts 7 and 8).** One shape word holds the tree code and four kinds. A budget above 4 needs a second
    shape word and a layout bump.
 
 ## 9. Changes to the overhaul plan
@@ -388,7 +429,11 @@ The coordinator folds these in.
   grey. It would bring a coat over a base from 44 B to 36 B. Not measured; it needs a feature bit in the shape word's
   reserved bits.
 - Coat darkening: the field exists (section 5.1), but the normal form has no darkening, so it is always 1.
-- Registered kinds with records other than 16 B; registered cover and variant kinds (none stored today).
+- Registered cover kinds are their closure kind's role (`ClosureKindModel::CoverModel`), so they store nothing; a
+  registered closure kind in a top sets bit 20 (medium) or 22 (opaque), the built-in hint, not its own cover kind.
+- Fresnel and Frame extensions: registration refuses them until lighting dispatches them (Materials_Cutover.md W77).
+- A tile's lighting permutation reads which registered extension kinds a tile holds only from its records' tables; a
+  per-tile kind mask is not stored.
 - Tangents for anisotropic kinds: a basis is a normal only.
 - More than 4 closures (a second shape word).
 - Per-closure occlusion (normal form N7) would need a field; there is none.

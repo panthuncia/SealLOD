@@ -37,7 +37,7 @@
 #include <BasicRenderer/Diagnostics/SettingsCommands.h>
 #include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
 #include <BasicRenderer/Diagnostics/ModulePublicationStats.h>
-#include <ExampleMaterialKinds/ExternalDiffuse.h>
+#include <ExampleMaterialKinds/ExampleKinds.h>
 #include <Hair/HairCommands.h>
 #include <Hair/HairExtension.h>
 #include "Integrations/Hair/BrHairBindings.h"
@@ -2134,12 +2134,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             spdlog::error("demo.ground overlay source: {}", error);
         }
     }
-    // A slab closure kind from outside the materials module (Plugins/ExampleMaterialKinds, P5b.5), registered before the module
-    // host closes kind registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
-    if (const char* kinds = std::getenv("BR_EXAMPLE_MATERIAL_KINDS"); kinds && kinds[0] == '1') {
-        example_kinds::RegisterExampleKinds(std::filesystem::current_path() / "ExampleKindsShaders");
-        spdlog::info("registered the example material kinds (BR_EXAMPLE_MATERIAL_KINDS)");
-    }
+    // The example module's slab kinds (Plugins/ExampleMaterialKinds: two closure kinds and a closure extension from outside the
+    // materials module; P5b.5, OP8.1), registered through the module's own registration before the module host closes kind
+    // registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
+    example_kinds::RegisterExampleKinds(std::filesystem::current_path() / "ExampleKindsShaders");
+    spdlog::info("registered the example material kinds");
     br::BrModuleHost moduleHost({ &statisticalSampling.Commands(), {} });
     br::render::CLodModuleHostScope clodModuleHostScope(&moduleHost);
     if (auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>()) {

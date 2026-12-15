@@ -101,9 +101,10 @@ namespace slab {
 		// fibres' sheen over what lies beneath: diffuseAlbedo is the fuzz colour and roughness the fuzz roughness, the other
 		// inputs are unused, and it has no medium. A fuzz slab lies only on a Layer's top (W?(fuzz)), whose cover it is.
 		// A registered kind (id 16 and up, P5b.5) is derived from this slab's inputs as the Slab kind reads them and its own
-		// 16-byte record, constant per material (ClosureKindModel::FromBase, EncodeRecord); structurally it is an opaque slab.
+		// record (16 or 32 bytes, ClosureKindModel::RecordWords), constant per material (ClosureKindModel::FromBase,
+		// EncodeRecord); structurally it is an opaque slab.
 		ClosureKind kind = ClosureKind::Slab;
-		std::array<uint32_t, 4> kindRecord{}; // a registered kind's record; zero for built-in kinds
+		KindWords kindRecord{}; // a registered kind's record; zero for built-in kinds
 		ValueId diffuseAlbedo = kInvalidId;    // 3 (or broadcast 1)
 		ValueId f0 = kInvalidId;               // 3, normal-incidence reflectance
 		ValueId f90 = kInvalidId;              // 3, grazing reflectance

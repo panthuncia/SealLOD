@@ -48,7 +48,7 @@
 // of the base's Slab parameters). Each Slab-role input of the schema takes the base's value: diffuse albedo, F0, F90 (derived,
 // saturate(50 F0)), roughness, diffuse roughness, emission, the mapped normal, and the glint inputs when glints are on. The kind's
 // Record inputs are parameters kind_<input>, filled in record order from kindParameters (KindRecordValues: missing components
-// take the input's default); the program encodes the record on the GPU (SlabExtensionEncodeRecord). Coat and fuzz layer over
+// take the input's default); the program encodes the record on the GPU (SlabRegisteredClosureKindEncodeRecord). Coat and fuzz layer over
 // the kind's closure as over br_slab.
 //
 // What is structure: which closures exist, the base's closure kind, which textures are bound for normal and occlusion, every texture's UV set, channels

@@ -729,6 +729,7 @@ namespace slab::mg {
 			double w = 0.0;             // mix or weight; Layer: thickness
 			uint64_t wId = 0;           // identity of w (0: unique)
 			double darkening = 1.0;
+			std::string label;          // a closure's lowered label: its outermost extension node's name, else empty (closure.node)
 		};
 
 		uint32_t HandleOf(const Value& v) { return v.type == BaseType::Surface ? static_cast<uint32_t>(v.i) : 0u; }
@@ -867,6 +868,7 @@ namespace slab::mg {
 			case NodeClass::Value: return ValueNode(frame, id, in, inIds);
 			case NodeClass::External: return External(frame, id, in, inIds);
 			case NodeClass::Closure: return Fresh({ SurfaceValue(MakeClosure(frame, id, in)) });
+			case NodeClass::Extension: return Fresh({ SurfaceValue(Extend(frame, id, in)) });
 			case NodeClass::Mix: {
 				SurfNode s;
 				const NodeDef& def = GetNodeDef(n.def);
@@ -1247,6 +1249,80 @@ namespace slab::mg {
 			return Push(std::move(s));
 		}
 
+		// --- Extensions (OP8.1) ---
+
+		// The extension node's extension (its model's payload of its parameters), applied to every closure of its input surface
+		// that can take it (MaterialGraph.h ClosureExtensions); the others keep theirs, with a warning.
+		uint32_t Extend(Frame& frame, NodeId id, const std::vector<Value>& in) {
+			const Node& n = graph.Body(frame.function).nodes[id];
+			const ExtensionSchema& schema = GetExtensionSchema(n.def);
+			std::vector<std::pair<uint32_t, std::vector<double>>> record;
+			for (uint32_t k = 1; k < schema.inputs.size() && k < in.size(); ++k) {
+				const KindSchemaInput& si = schema.inputs[k];
+				std::vector<double> comps;
+				const uint32_t count = std::max(in[k].Components(), 1u);
+				bool replaced = false;
+				for (uint32_t c = 0; c < count; ++c) {
+					double x = Component(in[k], c);
+					if (!FiniteInFloat(x)) {
+						x = c < si.defaultValue.Components() ? si.defaultValue.f[c] : 0.0;
+						replaced = true;
+					}
+					comps.push_back(x);
+				}
+				if (replaced) {
+					Report(Severity::Warning, DiagnosticCode::ReferenceValue, frame, id, "input " + si.name + " is not finite: its default");
+				}
+				record.emplace_back(si.recordIndex, std::move(comps));
+			}
+			std::stable_sort(record.begin(), record.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+			std::vector<double> parameters;
+			for (const auto& [index, comps] : record) {
+				parameters.insert(parameters.end(), comps.begin(), comps.end());
+			}
+			const ExtensionKindModel& model = KindOf(schema.kind);
+			SurfaceExtension e;
+			e.kind = schema.kind;
+			e.payload = model.PayloadOf(model.Encode(parameters));
+			return Apply(frame, id, in.empty() ? 0u : HandleOf(in[0]), e);
+		}
+
+		uint32_t Apply(Frame& frame, NodeId id, uint32_t h, const SurfaceExtension& e) {
+			if (h == 0) {
+				return 0;
+			}
+			SurfNode s = arena[h];
+			switch (s.kind) {
+			case SurfKind::Closure: {
+				std::vector<ExtensionKind> applied;
+				for (const SurfaceExtension& x : s.closure.extensions) {
+					applied.push_back(x.kind);
+				}
+				applied.push_back(e.kind);
+				std::vector<uint32_t> skipped;
+				ClosureExtensions(s.closure.parameters.kind, s.closure.glint, applied, &skipped);
+				if (std::find(skipped.begin(), skipped.end(), static_cast<uint32_t>(applied.size() - 1)) != skipped.end()) {
+					Report(Severity::Warning, DiagnosticCode::Extension, frame, id,
+						"closure " + s.closure.node + " cannot take this extension (no specular lobe, already two, or one of this kind): skipped");
+					return h;
+				}
+				s.closure.extensions.push_back(e);
+				s.label = graph.Body(frame.function).nodes[id].name;
+				return Push(std::move(s));
+			}
+			case SurfKind::Mix:
+			case SurfKind::ParamMix:
+			case SurfKind::Layer:
+				s.a = Apply(frame, id, s.a, e);
+				s.b = Apply(frame, id, s.b, e);
+				return Push(std::move(s));
+			case SurfKind::Weight:
+				s.a = Apply(frame, id, s.a, e);
+				return Push(std::move(s));
+			}
+			return h;
+		}
+
 		// --- Parameter mode (plan §3.5; the fit's merge, SlabFit.h) ---
 
 		uint32_t Resolve(Frame& frame, uint32_t h, double crossing) {
@@ -1299,6 +1375,14 @@ namespace slab::mg {
 				if (A.schema != B.schema || A.closure.parameters.kind != B.closure.parameters.kind) {
 					return mismatch("closure kind");
 				}
+				if (A.closure.extensions.size() != B.closure.extensions.size()) {
+					return mismatch("extensions");
+				}
+				for (size_t k = 0; k < A.closure.extensions.size(); ++k) {
+					if (A.closure.extensions[k].kind != B.closure.extensions[k].kind) {
+						return mismatch("extensions");
+					}
+				}
 				s = A;
 				const ClosureKind kind = A.closure.parameters.kind;
 				if (kind == ClosureKind::Slab || kind == ClosureKind::Fuzz) {
@@ -1336,7 +1420,15 @@ namespace slab::mg {
 				s.closure.glintDensity = lerp(A.closure.glintDensity, B.closure.glintDensity);
 				s.closure.glintMicroRoughness = lerp(A.closure.glintMicroRoughness, B.closure.glintMicroRoughness);
 				s.closure.glintFilterWidth = lerp(A.closure.glintFilterWidth, B.closure.glintFilterWidth);
+				for (size_t k = 0; k < s.closure.extensions.size(); ++k) {
+					for (size_t c = 0; c < s.closure.extensions[k].payload.size(); ++c) {
+						s.closure.extensions[k].payload[c] = lerp(A.closure.extensions[k].payload[c], B.closure.extensions[k].payload[c]);
+					}
+				}
 				s.closure.node = A.closure.node + "|" + B.closure.node;
+				if (!A.label.empty() || !B.label.empty()) {
+					s.label = (A.label.empty() ? A.closure.node : A.label) + "|" + (B.label.empty() ? B.closure.node : B.label);
+				}
 				return Push(std::move(s));
 			}
 			case SurfKind::Mix:
@@ -1411,7 +1503,7 @@ namespace slab::mg {
 				}
 			}
 			L.closures.push_back(s.closure);
-			return L.b.Slab(d, s.closure.node);
+			return L.b.Slab(d, s.label.empty() ? s.closure.node : s.label);
 		}
 
 		// kInvalidId: the empty surface.

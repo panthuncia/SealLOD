@@ -221,10 +221,47 @@ namespace {
 		o.budgets = {{"tight", {1, 0, 24}}, {"low", {1, 0, 36}}};
 		const CompileResult r = Compile(b.Build(), o);
 		const ProgramFit &tight = *r.program->FindFit("tight");
-		Require(r.program->fitShape.closures.size() == 1 && r.program->fitShape.closures[0].variant, "the glint variant is in the fit's shape");
+		Require(r.program->fitShape.closures.size() == 1 && r.program->fitShape.closures[0].extensions.Has(ExtensionKind::Glint), "the glint variant is in the fit's shape");
 		Require(tight.plan.before.recordBytes == 36, "a glinting slab's record: " + std::to_string(tight.plan.before.recordBytes));
-		Require(tight.plan.ops.size() == 1 && tight.plan.ops[0].kind == FitOpKind::DropVariant && tight.plan.withinBudget, "drop variant: " + tight.plan.Describe());
+		Require(tight.plan.ops.size() == 1 && tight.plan.ops[0].kind == FitOpKind::DropExtension && tight.plan.withinBudget, "drop extension: " + tight.plan.Describe());
 		Require(r.program->FindFit("low")->plan.ops.empty(), "36 B holds the glint");
+	}
+
+	// A test-only two-unit Distribution extension (OP8.1, id 25); its payload is not read here.
+	class WideExtension final : public ExtensionKindModel {
+	public:
+		ExtensionKind Id() const override { return static_cast<ExtensionKind>(25); }
+		std::string_view Name() const override { return "TEST_WIDE"; }
+		std::string_view HlslType() const override { return "SlabExtensionTestWide"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testWide.hlsli"; }
+		uint32_t Units() const override { return 2; }
+		KindWords Encode(std::span<const double>) const override { return {}; }
+		KindPayload PayloadOf(const KindWords &) const override { return {}; }
+		std::vector<SurfaceExtension> ExampleExtensions() const override { return {}; }
+	};
+
+	void TestExtensionDrop() {
+		// One glinting slab with a two-unit extension: 4 + 16 + 16 (glint) + 32 + 4 (table) = 72 B. At 36 B the last resort drops
+		// the closure's last extension (the registered one), keeping the glint; at 24 B both.
+		static const WideExtension wide;
+		RegisterExtensionKind(wide);
+		RegisterExtensionSchema(RegisteredExtensionSchema(wide));
+		B b("glint and wide");
+		const NodeId slab = b.Closure("br_slab", {Arg("f0", Value::Color3(0.9, 0.9, 0.9)), Arg("roughness", 0.2), Arg("glint", Value::Boolean(true))});
+		b.Outputs().surface = B::Out(b.Extension("br_ext_test_wide", B::Out(slab), {}));
+		CompileOptions o;
+		o.budgets = {{"mid", {1, 0, 36}}, {"tight", {1, 0, 24}}, {"open", {1, 0, 72}}};
+		const CompileResult r = Compile(b.Build(), o);
+		Require(r.program->fitShape.closures.size() == 1 && r.program->fitShape.closures[0].extensions.Size() == 2 &&
+					r.program->fitShape.closures[0].extensions[0] == ExtensionKind::Glint && r.program->fitShape.closures[0].extensions[1] == wide.Id(),
+				"the fit's shape: the glint, then the extension");
+		const ProgramFit &mid = *r.program->FindFit("mid");
+		Require(mid.plan.before.recordBytes == 72 && r.program->surface.recordBytes == 72, "the record: " + std::to_string(mid.plan.before.recordBytes));
+		Require(mid.plan.ops.size() == 1 && mid.plan.ops[0].kind == FitOpKind::DropExtension && mid.plan.withinBudget && mid.plan.after.recordBytes == 36,
+				"drop the registered extension: " + mid.plan.Describe());
+		const ProgramFit &tight = *r.program->FindFit("tight");
+		Require(tight.plan.ops.size() == 2 && tight.plan.withinBudget, "then the glint: " + tight.plan.Describe());
+		Require(r.program->FindFit("open")->plan.ops.empty(), "72 B holds both");
 	}
 
 	class TintKind final : public ClosureKindModel {
@@ -250,14 +287,14 @@ namespace {
 		double PdfLocal(const SlabTables &, const SurfaceClosure &, Vec3 l, Vec3, uint32_t) const override { return l.z > 0.0 ? l.z / kPi : 0.0; }
 		ClosureShape Shape(const SlabTables &, const SurfaceClosure &c) const override { return {1.0, AlbedoOf(c), Splat(0.0)}; }
 		double GuideInverseEss(const SlabTables &, const SurfaceClosure &, double) const override { return 1.0; }
-		std::array<uint32_t, 4> EncodeRecord(std::span<const double> p) const override {
-			std::array<uint32_t, 4> r{};
+		KindWords EncodeRecord(std::span<const double> p) const override {
+			KindWords r{};
 			for (size_t k = 0; k < 3; ++k) {
 				r[k] = std::bit_cast<uint32_t>(static_cast<float>(k < p.size() ? p[k] : 1.0));
 			}
 			return r;
 		}
-		SurfaceClosure FromBase(const SurfaceClosure &base, const std::array<uint32_t, 4> &record) const override {
+		SurfaceClosure FromBase(const SurfaceClosure &base, const KindWords &record) const override {
 			const Vec3 albedo =
 				SlabClosureParameters(base).diffuseAlbedo * Vec3{std::bit_cast<float>(record[0]), std::bit_cast<float>(record[1]), std::bit_cast<float>(record[2])};
 			SurfaceClosure c;
@@ -382,7 +419,7 @@ namespace {
 int main() {
 	const TestCase tests[] = {
 		{"kind pair table", TestKindPairTable}, {"weight independence", TestWeightIndependence}, {"identity", TestIdentity},
-		{"glint drop", TestGlintDrop},			{"registered ToSlab", TestRegisteredToSlab},		 {"overlays", TestOverlays},
+		{"glint drop", TestGlintDrop},	{"extension drop", TestExtensionDrop},			{"registered ToSlab", TestRegisteredToSlab},		 {"overlays", TestOverlays},
 		{"report", TestReport},
 	};
 	int failed = 0;

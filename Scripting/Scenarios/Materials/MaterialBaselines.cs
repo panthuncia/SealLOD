@@ -35,7 +35,7 @@
 //   glint     glints (P5b.2): metal_r40, then the sparse, dense and coated glint spheres (BR_materials_glint) in a row, close
 //             enough that the sparse sphere's glints resolve; the dense one should match metal_r40;
 //   kinds     a registered closure kind (P5b.5): clay_sphere, then the two BR_materials_kind EXTERNAL_DIFFUSE spheres in a row.
-//             Run with BR_EXAMPLE_MATERIAL_KINDS=1 so the demo registers the kind; without it they render as clay_sphere;
+//             The demo registers the kind at startup (in a host that does not, they render as clay_sphere);
 //   usdpreview  UsdPreviewSurface inputs (P5.3): red_dielectric, the clearcoat, specular-workflow and ior 1 spheres, and the
 //             checker panel through a UsdTransform2d (45 degrees, scale 2) behind them (raster only: USD does not trace);
 //   hero      sparse hero: a 9 x 7 grid of the simple glTF spheres with the three layered USD spheres among them, the camera

@@ -20,7 +20,7 @@ struct SurfaceCase
     int4 header; // closureCount, coverCount, emissionCover
     float4 closureData[SLAB_SURFACE_MAX_CLOSURES * 5]; // p0 p1 p2 (normal, weight) (kind, cover)
     float4 coverData[SLAB_SURFACE_MAX_COVERS * 5];     // p0 p1 p2 (normal, coverage) (kind, weight, parent)
-    float4 variantData[4];                             // p0 p1 p2 (kind, closure, count)
+    float4 extensionData[4];                           // p0 p1 p2 (kind, closure, count, strength)
     float4 emission;
 };
 
@@ -28,7 +28,7 @@ struct SurfaceCase
 StructuredBuffer<SurfaceCase> cases : register(t0);
 // Per case: evaluate diffuse, evaluate specular, albedo diffuse, albedo specular, (sample l, pdf),
 // (sample value, lobe + 16 valid), (emission, pdf(L, V)), (guide importance(L, V), guide importance(sample l, V), the
-// variant's modulation at (L, V)).
+// extension's modulation at (L, V)).
 RWStructuredBuffer<float4> results : register(u0);
 
 [numthreads(64, 1, 1)]
@@ -68,12 +68,13 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         s.covers[k].weight = c.coverData[k * 5 + 4].y;
         s.covers[k].parent = int(c.coverData[k * 5 + 4].z);
     }
-    s.variant.p0 = c.variantData[0];
-    s.variant.p1 = c.variantData[1];
-    s.variant.p2 = c.variantData[2];
-    s.variant.kind = uint(c.variantData[3].x);
-    s.variant.closure = uint(c.variantData[3].y);
-    s.variantCount = uint(c.variantData[3].z);
+    s.extensions[0].p0 = c.extensionData[0];
+    s.extensions[0].p1 = c.extensionData[1];
+    s.extensions[0].p2 = c.extensionData[2];
+    s.extensions[0].kind = uint(c.extensionData[3].x);
+    s.extensions[0].closure = uint(c.extensionData[3].y);
+    s.extensions[0].strength = c.extensionData[3].w;
+    s.extensionCount = uint(c.extensionData[3].z);
     SlabSurfaceResolveCovers(s);
     const float3 l = c.l.xyz;
     const float3 v = c.v.xyz;
@@ -89,16 +90,16 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     results[base + 4] = float4(sampled.l, sampled.pdf);
     results[base + 5] = float4(sampled.value, float(sampled.lobe + (sampled.valid ? 16u : 0u)));
     results[base + 6] = float4(SlabSurfaceEmission(s, v), SlabSurfacePdf(s, l, v));
-    // The variant's factor at (L, V) on its closure, alone.
+    // The extension's factor at (L, V) on its closure, alone.
     float modulation = 0.0f;
 
-    if (s.variantCount != 0u)
+    if (s.extensionCount != 0u)
     {
-        const SlabSurfaceClosure closure = s.closures[s.variant.closure];
+        const SlabSurfaceClosure closure = s.closures[s.extensions[0].closure];
         const SlabFrame frame = SlabMakeFrame(closure.normal);
         const float roughness = SlabClosureKindShape(closure).roughness;
         const float3 h = normalize(SlabToLocal(frame, l) + SlabToLocal(frame, v));
-        modulation = SlabVariantKindModulation(s.variant, roughness * roughness, h);
+        modulation = SlabExtensionKindModulation(s.extensions[0], roughness * roughness, h, frame);
 
     }
     results[base + 7] = float4(SlabSurfaceGuideImportance(guide, l, v), sampled.valid ? SlabSurfaceGuideImportance(guide, sampled.l, v) : 0.0f, modulation, 0.0f);

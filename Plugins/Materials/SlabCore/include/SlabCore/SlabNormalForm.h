@@ -57,9 +57,10 @@ namespace slab {
 		double crossing = -1.0;
 		std::vector<NormalFormStep> path; // root first
 		// Shape annotations the fit's record size reads (Materials_Storage_Layout.md §7); lighting ignores them. basis: which
-		// distinct normal the closure uses (equal ids, one normal); variant: a glint distribution variant follows its payload.
+		// distinct normal the closure uses (equal ids, one normal); extensions: the kinds of the extensions it carries, in order
+		// (their payloads are storage's, RecordClosureExtras).
 		uint32_t basis = 0;
-		bool variant = false;
+		ExtensionKindList extensions;
 	};
 
 	struct NormalForm {

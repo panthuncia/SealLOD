@@ -174,6 +174,17 @@ namespace slab {
 					cover.top.f90 = Splat(0.0);
 					return cover;
 				}
+				// A one-slab top of a registered closure kind with its own cover role: that kind's cover (ClosureKindModel::MakeCover).
+				if (m_graph.nodes[topSlab].kind == NodeKind::Slab) {
+					const SlabParameters& slab = m_slabs[m_graph.nodes[topSlab].slab];
+					if (IsRegisteredKindId(static_cast<uint32_t>(slab.kind)) && KindOf(slab.kind).CoverModel() != nullptr) {
+						CoverSummary own = SummaryOfCover(MakeClosureCover(slab, layerThickness, cover.coverage));
+						own.node = cover.node;
+						own.weight = cover.weight;
+						own.instance = cover.instance;
+						return own;
+					}
+				}
 				SlabParameters sum;
 				sum.f0 = Splat(0.0);
 				sum.f90 = Splat(0.0);
@@ -300,10 +311,62 @@ namespace slab {
 		return std::sqrt((std::max)(0.0, 1.0 - sin2));
 	}
 
+	CoverSummary SummaryOfCover(const SurfaceCover& c) {
+		CoverSummary cover;
+		cover.kind = c.kind;
+		cover.coverage = c.coverage;
+		cover.weight = c.weight;
+		if (c.kind == CoverKind::Fuzz) {
+			const FuzzParameters p = FuzzCoverParameters(c);
+			cover.transmittance = Splat(1.0);
+			cover.top.kind = ClosureKind::Fuzz;
+			cover.top.diffuseAlbedo = p.color;
+			cover.top.roughness = p.roughness;
+			cover.top.f0 = Splat(0.0);
+			cover.top.f90 = Splat(0.0);
+			return cover;
+		}
+		if (c.kind == CoverKind::Dielectric) {
+			const DielectricCoverParameters p = DielectricCoverParametersOf(c);
+			cover.transmittance = p.transmittance;
+			SlabParameters interface;
+			interface.diffuseAlbedo = Splat(0.0);
+			interface.f0 = p.f0;
+			interface.f90 = p.f90;
+			interface.roughness = p.roughness;
+			cover.top = interface;
+			return cover;
+		}
+		cover.kindPayload = c.payload;
+		cover.transmittance = Splat(1.0);
+		return cover;
+	}
+
+	const SlabTables& KindReferenceTables() {
+		static const SlabTables tables = BuildSlabTables();
+		return tables;
+	}
+
+	namespace {
+		bool IsRegisteredCover(const CoverSummary& c) { return c.kind != CoverKind::Dielectric && c.kind != CoverKind::Fuzz; }
+		SurfaceCover RegisteredCover(const CoverSummary& c) {
+			SurfaceCover cover;
+			cover.kind = c.kind;
+			cover.payload = c.kindPayload;
+			cover.coverage = c.coverage;
+			cover.weight = c.weight;
+			return cover;
+		}
+	} // namespace
+
 	CoverModel::CoverModel(const CoverSummary& cover) : m_cover(cover), m_interface(cover.top), m_ior(F0ToIor(Mean(cover.top.f0))) {
 	}
 
 	Vec3 CoverModel::Transmission(double mu) const {
+		if (IsRegisteredCover(m_cover)) {
+			const SurfaceCover c = RegisteredCover(m_cover);
+			return KindOf(c).Transmission(KindReferenceTables(), c, mu);
+		}
 		if (m_cover.kind == CoverKind::Fuzz) {
 			const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(m_cover.top), m_cover.coverage);
 			return KindOf(fuzz).Transmission(FuzzTables(), fuzz, mu);
@@ -350,6 +413,10 @@ namespace slab {
 	}
 
 	Vec3 CoverModel::MeanRoundTrip() const {
+		if (IsRegisteredCover(m_cover)) {
+			const SurfaceCover c = RegisteredCover(m_cover);
+			return KindOf(c).MeanRoundTrip(KindReferenceTables(), c);
+		}
 		if (m_cover.kind == CoverKind::Fuzz) {
 			const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(m_cover.top), m_cover.coverage);
 			return KindOf(fuzz).MeanRoundTrip(FuzzTables(), fuzz);
@@ -360,6 +427,10 @@ namespace slab {
 	}
 
 	CoverScale CoverModel::Interreflection(Vec3 belowDiffuse, Vec3 belowSpecular) const {
+		if (IsRegisteredCover(m_cover)) {
+			const SurfaceCover c = RegisteredCover(m_cover);
+			return KindOf(c).Interreflection(KindReferenceTables(), c, belowDiffuse, belowSpecular);
+		}
 		if (m_cover.kind == CoverKind::Fuzz) {
 			const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(m_cover.top), m_cover.coverage);
 			return KindOf(fuzz).Interreflection(FuzzTables(), fuzz, belowDiffuse, belowSpecular);
@@ -428,7 +499,7 @@ namespace slab {
 			return MakeFuzzClosure(FuzzOf(p));
 		}
 		// A registered closure kind: its closure from the Slab closure of the same parameters and its record, as storage builds
-		// closure 0 of an extension pixel (slabRegisteredKinds.hlsli SlabExtensionClosureFromBase).
+		// a registered closure (slabRegisteredKinds.hlsli SlabRegisteredClosureKindFromBase).
 		return KindOf(p.kind).FromBase(MakeSlabClosure(p), p.kindRecord);
 	}
 

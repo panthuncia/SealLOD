@@ -277,7 +277,7 @@ namespace {
 		smooth.closures.push_back(MakeSlabClosure(p));
 		std::mt19937_64 rng(41);
 		EvaluatedSurface glinted = smooth;
-		glinted.variants.push_back(MakeGlintVariant(Context(rng, 3, 0.4, 0.15, 0.05), 0));
+		glinted.extensions.push_back(MakeGlintExtension(Context(rng, 3, 0.4, 0.15, 0.05), 0));
 		const SlabSurfaceModel a(tables, smooth), b(tables, glinted);
 		const Vec3 v = Normalize(Vec3{ std::sin(0.7), 0.0, std::cos(0.7) });
 		std::uniform_real_distribution<double> u(0.0, 1.0);

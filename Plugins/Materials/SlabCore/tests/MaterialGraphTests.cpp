@@ -12,6 +12,7 @@
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialValidate.h"
+#include "SlabCore/SlabKinds.h"
 
 using namespace slab::mg;
 
@@ -446,6 +447,83 @@ namespace {
 
 } // namespace
 
+namespace {
+
+	// A test-only Distribution extension (id 24): two parameters, three floats, one unit.
+	class TestSheenExtension final : public slab::ExtensionKindModel {
+	public:
+		slab::ExtensionKind Id() const override { return static_cast<slab::ExtensionKind>(24); }
+		std::string_view Name() const override { return "TEST_SHEEN"; }
+		std::string_view HlslType() const override { return "SlabExtensionTestSheen"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testSheen.hlsli"; }
+		std::vector<slab::KindRecordInput> ParameterInputs() const override { return { { "amount", 1, false, { 0.5, 0, 0, 0 } }, { "tilt", 2, false, { 1.0, 2.0, 0, 0 } } }; }
+		slab::KindWords Encode(std::span<const double>) const override { return {}; }
+		slab::KindPayload PayloadOf(const slab::KindWords&) const override { return {}; }
+		std::vector<slab::SurfaceExtension> ExampleExtensions() const override { return {}; }
+	};
+
+	// Extension schemas (OP8.1): derived from the model, registered once, built as operators on a surface, validated, dumped.
+	void TestExtensionSchemas() {
+		static const TestSheenExtension kind;
+		slab::RegisterExtensionKind(kind);
+		const ExtensionSchema schema = RegisteredExtensionSchema(kind);
+		Require(schema.node == "br_ext_test_sheen" && schema.nodedef == "ND_br_ext_test_sheen" && schema.kind == kind.Id(), "the extension node's names");
+		Require(schema.inputs.size() == 3 && schema.inputs[0].name == "in" && schema.inputs[0].type.base == BaseType::Surface, "input `in` first");
+		Require(schema.inputs[1].name == "amount" && schema.inputs[1].type.base == BaseType::Float && schema.inputs[1].recordIndex == 0, "amount");
+		Require(schema.inputs[2].name == "tilt" && schema.inputs[2].type.base == BaseType::Vector2 && schema.inputs[2].recordIndex == 1, "tilt");
+		const std::vector<double> values = ExtensionParameterValues(schema, std::vector<double>{ 0.25 });
+		Require(values == std::vector<double>{ 0.25, 1.0, 2.0 }, "parameter values: given, then defaults");
+		const ExtensionSchemaId id = RegisterExtensionSchema(schema);
+		Require(FindExtensionSchema("br_ext_test_sheen") == id && FindExtensionSchema(kind.Id()) == id && SameExtensionSchema(GetExtensionSchema(id), schema),
+			"the registered schema");
+		bool threw = false;
+		try {
+			RegisterExtensionSchema(schema);
+		} catch (const std::invalid_argument&) {
+			threw = true;
+		}
+		Require(threw, "a second schema for one kind is refused");
+
+		B b("extended");
+		const NodeId a = b.Closure("br_slab", { Arg("roughness", 0.3) }, "a");
+		const NodeId fuzz = b.Closure("br_fuzz", { Arg("roughness", 0.5) }, "fuzz");
+		const NodeId layer = b.Layer(B::Out(fuzz), B::Out(a), 1.0e-3, 1.0, "layer");
+		const NodeId e = b.Extension("br_ext_test_sheen", B::Out(layer), { Arg("amount", 0.75) }, "sheen");
+		b.Outputs().surface = B::Out(e);
+		const MaterialGraph g = b.Build();
+		RequireValid(g);
+		const Node& n = g.body.nodes[e];
+		Require(n.cls == NodeClass::Extension && n.def == id && n.inputCount == 3 && g.body.outputTypes[n.firstOutput].base == BaseType::Surface, "the extension node");
+		Require(InputNamesOf(g, g.body, e) == std::vector<std::string>{ "in", "amount", "tilt" }, "its input names");
+		Require(DumpMaterialGraph(g).find("extension br_ext_test_sheen 'sheen'") != std::string::npos, "the dump names it\n" + DumpMaterialGraph(g));
+		// The slices: the coverage slice reads through `in`; the parameters only the surface slice.
+		const SliceAnalysis slices = AnalyzeSlices(g);
+		Require((slices.nodeSlices[fuzz] & kSliceSurface) != 0, "the surface slice reads under the extension");
+		threw = false;
+		try {
+			B bad;
+			bad.Extension("br_ext_test_sheen", B::Out(bad.Closure("br_slab", { Arg("roughness", 0.3) })), { Arg("in", 1.0) });
+		} catch (const std::invalid_argument&) {
+			threw = true;
+		}
+		Require(threw, "`in` is not a parameter");
+		// A literal in `in` that is not a surface is a type error.
+		MaterialGraph wrong = g;
+		wrong.literals.push_back(Value::Float(1.0));
+		wrong.body.inputs[n.firstInput].source = InputSource::Literal;
+		wrong.body.inputs[n.firstInput].literal = static_cast<uint32_t>(wrong.literals.size() - 1);
+		Require(HasCode(ValidateGraph(wrong), DiagnosticCode::TypeMismatch, Severity::Error), "`in` must be a surface");
+		// The closure rule (ClosureExtensions): the glint first; Distribution not on Fuzz; at most two, one per kind.
+		const slab::ExtensionKind sheen = kind.Id(), glint = slab::ExtensionKind::Glint;
+		std::vector<uint32_t> skipped;
+		const slab::ExtensionKindList slabList = ClosureExtensions(slab::ClosureKind::Slab, true, std::vector{ sheen, sheen }, &skipped);
+		Require(slabList.Size() == 2 && slabList[0] == glint && slabList[1] == sheen && skipped == std::vector<uint32_t>{ 1 }, "glint, then one sheen");
+		skipped.clear();
+		Require(ClosureExtensions(slab::ClosureKind::Fuzz, false, std::vector{ sheen }, &skipped).Empty() && skipped.size() == 1, "no Distribution on a Fuzz");
+	}
+
+} // namespace
+
 int main() {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	const TestCase tests[] = {
@@ -455,6 +533,7 @@ int main() {
 		{ "ValidationDiagnostics", TestValidationDiagnostics },
 		{ "Slices", TestSlices },
 		{ "Link", TestLink },
+		{ "ExtensionSchemas", TestExtensionSchemas },
 	};
 	int failures = 0;
 	for (const TestCase& test : tests) {

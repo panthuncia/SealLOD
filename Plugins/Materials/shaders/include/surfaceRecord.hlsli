@@ -1,7 +1,7 @@
 #ifndef MATERIALS_SURFACE_RECORD_HLSLI
 #define MATERIALS_SURFACE_RECORD_HLSLI
 
-// Storage layout 7 on the GPU (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Surface_Gpu.md §3):
+// Storage layout 8 on the GPU (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Surface_Gpu.md §3):
 // the twin of SlabCore's SlabRecord.cpp, bit for bit. A covered pixel is:
 //   - the guide targets: BaseColorOpacity (unorm8: diffuse, coverage), NormalRoughness (half: basis 0, roughness), SpecularAo
 //     (unorm8: sqrt F0, occlusion), Emissive (half: emission, EON sigma). The encoder returns them as floats; the targets
@@ -25,9 +25,9 @@
 #define MATERIALS_RECORD_BLOCK 32u
 #define MATERIALS_RECORD_SLAB_WORDS 4u
 #define MATERIALS_RECORD_FUZZ_WORDS 2u
-#define MATERIALS_RECORD_REGISTERED_WORDS 8u
 #define MATERIALS_RECORD_GLINT_WORDS 4u
-// A decoded tree holds MATERIALS_TREE_CLOSURES closures (surfaceForm.hlsli): layout 7's 4, or fewer where the includer sizes
+#define MATERIALS_RECORD_MAX_EXTENSIONS 4u
+// A decoded tree holds MATERIALS_TREE_CLOSURES closures (surfaceForm.hlsli): layout 8's 4, or fewer where the includer sizes
 // the form for a lighting class.
 
 // The header's bits and classes are surfaceHeader.hlsli's.
@@ -86,9 +86,39 @@ float3 MaterialsOctDecode(float2 e)
 }
 
 bool MaterialsKindIsRegistered(uint kind) { return kind >= 16u && kind < 32u; }
+// A closure payload's words: a registered kind's is the Slab payload and its record (ClosureKindModel::RecordWords: 4 or 8).
 uint MaterialsRecordPayloadWords(uint kind)
 {
-    return kind == 1u ? MATERIALS_RECORD_FUZZ_WORDS : (MaterialsKindIsRegistered(kind) ? MATERIALS_RECORD_REGISTERED_WORDS : MATERIALS_RECORD_SLAB_WORDS);
+    return kind == 1u ? MATERIALS_RECORD_FUZZ_WORDS
+                      : (MaterialsKindIsRegistered(kind) ? MATERIALS_RECORD_SLAB_WORDS + SlabRegisteredClosureKindRecordWords(kind) : MATERIALS_RECORD_SLAB_WORDS);
+}
+
+// The extension table word (§5.6) of a tree's extensions, 0 when storage needs none: it is used exactly when one is not a
+// glint or a closure carries two. Bits 0-2 the count (at most 4), entry e at 3 + 7e: the closure (2 bits), then the kind.
+uint MaterialsTreeExtensionTable(MaterialsTree t)
+{
+#if MATERIALS_REGISTERED_EXTENSIONS
+    uint table = 0u;
+    uint entries = 0u;
+    bool needed = false;
+    [unroll]
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
+    {
+        const uint list = i < t.count ? MaterialsClosureExtensionList(t.closures[i]) : 0u;
+        [unroll]
+        for (uint k = 0; k < 2u; ++k)
+        {
+            const uint kind = MaterialsExtensionListKind(list, k);
+            const bool present = k < MaterialsExtensionListCount(list) && entries < MATERIALS_RECORD_MAX_EXTENSIONS;
+            needed = needed || (present && (kind != 0u || k > 0u));
+            table |= present ? (i | (kind << 2)) << (3u + 7u * entries) : 0u;
+            entries += present ? 1u : 0u;
+        }
+    }
+    return needed ? table | entries : 0u;
+#else
+    return 0u;
+#endif
 }
 
 // F90 of a simple pixel (SlabRecord.h F90FromF0).
@@ -110,7 +140,8 @@ MaterialsTree MaterialsTreeSimpleProjection(MaterialsTree t)
         }
     }
     c.kind = 0u;
-    c.flags &= ~(MATERIALS_CLOSURE_GLINT | MATERIALS_CLOSURE_MEDIUM);
+    c.flags &= ~MATERIALS_CLOSURE_MEDIUM;
+    MaterialsClosureSetExtensionList(c, 0u);
     c.f90 = MaterialsF90FromF0(c.f0);
     MaterialsTree p = MaterialsTreeEmpty();
     p.count = t.count > 0u ? 1u : 0u;
@@ -255,7 +286,7 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
     uint header = MATERIALS_RECORD_LAYOUT_VERSION | MATERIALS_HEADER_WRITTEN | (t.overlay ? MATERIALS_HEADER_OVERLAY : 0u);
     const MaterialsClosure first = t.closures[0];
     const float3 f90Error = abs(first.f90 - MaterialsF90FromF0(first.f0));
-    const bool simple = n == 1u && first.kind == 0u && (first.flags & MATERIALS_CLOSURE_GLINT) == 0u && max(f90Error.x, max(f90Error.y, f90Error.z)) <= 1.0e-6f;
+    const bool simple = n == 1u && first.kind == 0u && MaterialsClosureExtensionList(first) == 0u && max(f90Error.x, max(f90Error.y, f90Error.z)) <= 1.0e-6f;
     if (n == 0u || simple)
     {
         if (n == 0u)
@@ -366,7 +397,7 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
         const bool medium = (c.flags & MATERIALS_CLOSURE_MEDIUM) != 0u;
         header |= c.kind == 0u ? MATERIALS_HEADER_SLAB : (c.kind == 1u ? MATERIALS_HEADER_FUZZ : 0u);
         header |= MaterialsKindIsRegistered(c.kind) ? MATERIALS_HEADER_REGISTERED : 0u;
-        header |= (c.flags & MATERIALS_CLOSURE_GLINT) != 0u && c.kind != 1u ? MATERIALS_HEADER_GLINT : 0u;
+        header |= MaterialsClosureExtensionList(c) != 0u ? MATERIALS_HEADER_EXTENSIONS : 0u;
         if ((inTop & (1u << i)) != 0u)
         {
             ++covers;
@@ -392,24 +423,35 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
             continue;
         }
         const bool medium = (c.flags & MATERIALS_CLOSURE_MEDIUM) != 0u;
-        const bool glint = (c.flags & MATERIALS_CLOSURE_GLINT) != 0u;
+        const bool extended = MaterialsClosureExtensionList(c) != 0u;
         const uint w0 = medium ? MaterialsPackRgb10(MaterialsRecordMediumTransmittance(c), false) | (1u << 30) : MaterialsPackRgb10(c.diffuseAlbedo, true);
-        MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), w0 | (glint ? 1u << 31 : 0u));
+        MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), w0 | (extended ? 1u << 31 : 0u));
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), MaterialsPackRgb10(c.f0, true) | (basisOf[i] << 30));
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), MaterialsPackRgb10(c.f90, false));
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++),
             MaterialsUnorm(c.roughness, 16u) | (MaterialsUnorm(medium ? 1.0f : c.diffuseRoughness, 16u) << 16));
         if (MaterialsKindIsRegistered(c.kind))
         {
-            // The kind's 16-byte record, as the kernel encoded it (SlabExtensionEncodeRecord).
+            // The kind's record, as the kernel encoded it (SlabRegisteredClosureKindEncodeRecord): 4 words, or 8.
             const uint4 r = asuint(c.record);
             MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r.x);
             MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r.y);
             MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r.z);
             MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r.w);
+#if SLAB_REGISTERED_RECORD_WORDS > 4
+            if (SlabRegisteredClosureKindRecordWords(c.kind) > 4u)
+            {
+                const uint4 r1 = asuint(c.record1);
+                MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r1.x);
+                MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r1.y);
+                MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r1.z);
+                MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), r1.w);
+            }
+#endif
         }
     }
-    // Extra bases, then glints in closure order.
+    // Extra bases, then the extensions in closure order (§5.6): one glint per flagged closure without the table (layout 7's
+    // bytes), else the table word and each payload at its kind's size.
     [unroll]
     for (uint b = 1; b <= MATERIALS_RECORD_MAX_EXTRA_BASES; ++b)
     {
@@ -419,6 +461,48 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
             MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), MaterialsSnorm16(e.x) | (MaterialsSnorm16(e.y) << 16));
         }
     }
+#if MATERIALS_REGISTERED_EXTENSIONS
+    const uint table = MaterialsTreeExtensionTable(t);
+    if (table != 0u)
+    {
+        header |= MATERIALS_HEADER_EXTENSION_TABLE;
+        MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), table);
+    }
+    uint entries = 0u;
+    [unroll]
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
+    {
+        const uint list = i < n ? MaterialsClosureExtensionList(t.closures[i]) : 0u;
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            if (k >= MaterialsExtensionListCount(list) || entries >= MATERIALS_RECORD_MAX_EXTENSIONS)
+            {
+                continue;
+            }
+            ++entries;
+            const uint kind = MaterialsExtensionListKind(list, k);
+            const uint strengthWord = kind == 0u ? 1u : 0u;
+            const uint strength = MaterialsUnorm(t.extensionStrength[i][k], 6u) << 26;
+            const uint units = MaterialsExtensionUnits(kind);
+            [unroll]
+            for (uint u = 0; u < MATERIALS_EXTENSION_SLOT_UNITS; ++u)
+            {
+                if (u >= units)
+                {
+                    continue;
+                }
+                uint4 g = t.extensionWords[i][k * MATERIALS_EXTENSION_SLOT_UNITS + u];
+                g.x = u == 0u && strengthWord == 0u ? (g.x & ~(63u << 26)) | strength : g.x;
+                g.y = u == 0u && strengthWord == 1u ? (g.y & ~(63u << 26)) | strength : g.y;
+                MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.x);
+                MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.y);
+                MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.z);
+                MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.w);
+            }
+        }
+    }
+#else
     [unroll]
     for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
@@ -427,13 +511,14 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
         {
             continue;
         }
-        uint4 g = t.glintWords[i];
-        g.y = (g.y & ~(63u << 26)) | (MaterialsUnorm(t.glintStrength[i], 6u) << 26);
+        uint4 g = t.extensionWords[i][0];
+        g.y = (g.y & ~(63u << 26)) | (MaterialsUnorm(t.extensionStrength[i][0], 6u) << 26);
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.x);
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.y);
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.z);
         MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, word++), g.w);
     }
+#endif
     result.header = header;
     result.recordWords = word;
     return result;
@@ -648,6 +733,15 @@ MaterialsTree MaterialsDecodeTree(uint header, float4 baseColorOpacity, float4 n
                     MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 1u)), MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 2u)),
                     MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 3u))));
                 at += 4u;
+#if SLAB_REGISTERED_RECORD_WORDS > 4
+                if (SlabRegisteredClosureKindRecordWords(c.kind) > 4u)
+                {
+                    c.record1 = asfloat(uint4(MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at)),
+                        MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 1u)), MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 2u)),
+                        MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 3u))));
+                    at += 4u;
+                }
+#endif
             }
         }
         t.closures[i] = c;
@@ -680,6 +774,7 @@ MaterialsTree MaterialsDecodeTree(uint header, float4 baseColorOpacity, float4 n
             normal = basis == b ? bases[b] : normal;
         }
         t.closures[i].normal = normal;
+#if !MATERIALS_REGISTERED_EXTENSIONS
         if ((t.closures[i].flags & MATERIALS_CLOSURE_GLINT) != 0u)
         {
             uint4 g;
@@ -688,10 +783,100 @@ MaterialsTree MaterialsDecodeTree(uint header, float4 baseColorOpacity, float4 n
             g.z = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 2u));
             g.w = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 3u));
             at += MATERIALS_RECORD_GLINT_WORDS;
-            t.glintStrength[i] = MaterialsFromUnorm(g.y >> 26, 6u);
-            t.glintWords[i] = g;
+            t.extensionStrength[i][0] = MaterialsFromUnorm(g.y >> 26, 6u);
+            t.extensionWords[i][0] = uint4(g.x, g.y & ~(63u << 26), g.z, g.w); // the strength bits clear, as the CPU's
+        }
+#endif
+    }
+#if MATERIALS_REGISTERED_EXTENSIONS
+    // The extensions (§5.6): without the table, a glint per closure whose payload has the extension bit (decoded above as the
+    // glint flag); with it, the table's entries in order, each appended to its closure's list. Every write is a select over
+    // constant (closure, slot) pairs, so the tree stays in registers.
+    uint lists[MATERIALS_TREE_CLOSURES];
+    [unroll]
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
+    {
+        lists[i] = 0u;
+    }
+    uint table = 0u;
+    uint entryCount = 0u;
+    if ((header & MATERIALS_HEADER_EXTENSION_TABLE) != 0u)
+    {
+        table = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at++));
+        entryCount = min(table & 7u, MATERIALS_RECORD_MAX_EXTENSIONS);
+    }
+    else
+    {
+        // The glint-flagged closures in order, as table entries of kind 0.
+        [unroll]
+        for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
+        {
+            const bool glint = i < n && (t.closures[i].flags & MATERIALS_CLOSURE_GLINT) != 0u;
+            table |= glint ? i << (3u + 7u * entryCount) : 0u;
+            entryCount += glint ? 1u : 0u;
         }
     }
+    [unroll]
+    for (uint e = 0; e < MATERIALS_RECORD_MAX_EXTENSIONS; ++e)
+    {
+        if (e >= entryCount)
+        {
+            continue;
+        }
+        const uint entry = (table >> (3u + 7u * e)) & 0x7fu;
+        const uint closure = entry & 3u;
+        const uint kind = entry >> 2;
+        const uint units = MaterialsExtensionUnits(kind);
+        const uint strengthWord = kind == 0u ? 1u : 0u;
+        uint slot = 0u;
+        [unroll]
+        for (uint j = 0; j < MATERIALS_TREE_CLOSURES; ++j)
+        {
+            slot = j == closure ? MaterialsExtensionListCount(lists[j]) : slot;
+        }
+        [unroll]
+        for (uint u = 0; u < MATERIALS_EXTENSION_SLOT_UNITS; ++u)
+        {
+            if (u >= units)
+            {
+                continue;
+            }
+            uint4 g;
+            g.x = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at));
+            g.y = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 1u));
+            g.z = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 2u));
+            g.w = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, at + 3u));
+            at += 4u;
+            const float strength = MaterialsFromUnorm((strengthWord == 0u ? g.x : g.y) >> 26, 6u);
+            g.x = u == 0u && strengthWord == 0u ? g.x & ~(63u << 26) : g.x;
+            g.y = u == 0u && strengthWord == 1u ? g.y & ~(63u << 26) : g.y;
+            [unroll]
+            for (uint j = 0; j < MATERIALS_TREE_CLOSURES; ++j)
+            {
+                [unroll]
+                for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+                {
+                    [flatten]
+                    if (j == closure && k == slot)
+                    {
+                        t.extensionWords[j][k * MATERIALS_EXTENSION_SLOT_UNITS + u] = g;
+                        t.extensionStrength[j][k] = u == 0u ? strength : t.extensionStrength[j][k];
+                    }
+                }
+            }
+        }
+        [unroll]
+        for (uint j = 0; j < MATERIALS_TREE_CLOSURES; ++j)
+        {
+            lists[j] = j == closure && slot < MATERIALS_EXTENSION_SLOTS ? MaterialsExtensionListAppend(lists[j], kind) : lists[j];
+        }
+    }
+    [unroll]
+    for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
+    {
+        MaterialsClosureSetExtensionList(t.closures[i], lists[i]);
+    }
+#endif
     return t;
 }
 

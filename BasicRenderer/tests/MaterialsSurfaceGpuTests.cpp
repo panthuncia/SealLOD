@@ -13,7 +13,13 @@
 //             reciprocity of the lighting
 //   cost      the DXIL instruction counts of the lighting classes (simple, small, general): printed
 //
-//   MaterialsSurfaceGpuTests --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>...
+// --registered registers the example kind (EXTERNAL_DIFFUSE, a 16-byte record) and the test kinds (TestKinds.h: TEST_VEIL, a
+// 32-byte record and its own cover role; TEST_RIPPLE, a two-unit extension), writes the generated dispatch
+// (GenerateRegisteredKindsHlsl) and their HLSL ahead of the runtime directory, and runs the parts on random forms holding them:
+// storage layout 8 with the extension table, two extensions on a closure and registered kinds in tops (record), the fit's
+// extension merges (fit) and the cover roles in lighting (lighting). Without it every compile takes the checked-in stub.
+//
+//   MaterialsSurfaceGpuTests [--registered] --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>...
 
 #include <algorithm>
 #include <array>
@@ -33,6 +39,9 @@
 #include <vector>
 
 #include "SlabGpuHarness.h"
+#include "TestKinds.h"
+
+#include <ExampleMaterialKinds/ExampleKinds.h>
 
 #include "Materials/MaterialsMtlx.h"
 #include "Materials/OverlaySources.h"
@@ -61,14 +70,21 @@ namespace {
 		std::vector<std::string> fixtures;
 	} g_args;
 
+	// --registered: the registered kinds' generated include folder, ahead of the runtime directory in every compile.
+	bool g_registered = false;
+	std::wstring g_kindsInclude;
+
 	// The shader's form capacity (every mode but the cost one): MATERIALS_FORM_MAX_CLOSURES, MATERIALS_FORM_MAX_SINKS.
 	constexpr uint32_t kMaxClosures = 8;
 	constexpr uint32_t kMaxSinks = 4;
 	constexpr uint32_t kMaxNodes = 2 * kMaxClosures - 1 + kMaxSinks;
-	constexpr uint32_t kFormHead = 12, kFormNode = 7, kFormClosure = 38; // head: ..., emission (6-8), occupied (9-11)
+	constexpr uint32_t kFormHead = 12, kFormNode = 7, kFormClosure = 56; // head: ..., emission (6-8), occupied (9-11)
+	// A closure's words (materials_surface_test.hlsl FORM_CLOSURE): record 29-36, the extension list 37, the extension slots
+	// (slot k's eight words at 38 + 8k) and their strengths (54 + k).
+	constexpr uint32_t kFormRecord = 29, kFormExtensionList = 37, kFormExtensionWords = 38, kFormExtensionStrength = 54;
 	constexpr uint32_t kFormWords = kFormHead + kFormNode * kMaxNodes + kFormClosure * kMaxClosures;
 	constexpr uint32_t kStoredWords = 18; // header, 16 guide floats, record offset / record words
-	constexpr uint32_t kRecordCap = 64;
+	constexpr uint32_t kRecordCap = 128; // materials_surface_test.hlsl RECORD_CAP
 	constexpr uint32_t kOpsPerCase = 16;
 
 	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8, kSample = 9, kPolicy = 10 };
@@ -99,8 +115,11 @@ namespace {
 			defines.push_back(L"MATERIALS_FORM_MAX_SINKS=" + std::to_wstring(kMaxSinks));
 		}
 		const auto start = std::chrono::steady_clock::now();
-		std::vector<uint8_t> shader =
-			CompileComputeShader(MATERIALS_SURFACE_TEST_SHADER, std::vector<std::wstring>{SLAB_GPU_TEST_INCLUDE_DIR}, defines, instructions, L"cs_6_0");
+		std::vector<std::wstring> includes{SLAB_GPU_TEST_INCLUDE_DIR};
+		if (!g_kindsInclude.empty()) {
+			includes.insert(includes.begin(), g_kindsInclude);
+		}
+		std::vector<uint8_t> shader = CompileComputeShader(MATERIALS_SURFACE_TEST_SHADER, includes, defines, instructions, L"cs_6_0");
 		if (std::getenv("MATERIALS_SURFACE_DEBUG")) {
 			std::printf("  (DXC %.1f s for mode %u)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), static_cast<uint32_t>(mode));
 		}
@@ -153,7 +172,9 @@ namespace {
 		}
 		for (RecordClosureExtras &e : s.extras) {
 			e.normal = Round(e.normal);
-			e.glintStrength = Round(e.glintStrength);
+			for (RecordExtension &x : e.extensions) {
+				x.strength = Round(x.strength);
+			}
 		}
 		s.emission = Round(s.emission);
 		s.coverage = Round(s.coverage);
@@ -224,7 +245,7 @@ namespace {
 			}
 			const auto put3 = [&](uint32_t k, Vec3 v) { o[k] = F(v.x), o[k + 1] = F(v.y), o[k + 2] = F(v.z); };
 			o[0] = static_cast<uint32_t>(p.kind);
-			o[1] = (p.hasMedium ? 1u : 0u) | (e.glint ? 2u : 0u);
+			o[1] = (p.hasMedium ? 1u : 0u) | (e.HasGlint() ? 2u : 0u);
 			o[2] = F(cw);
 			o[3] = F(crossing);
 			put3(4, normal);
@@ -238,13 +259,21 @@ namespace {
 			o[24] = F(p.mediumDistance);
 			for (uint32_t k = 0; k < 4; ++k) {
 				o[25 + k] = 0u;
-				o[29 + k] = p.kindRecord[k];
 			}
-			const std::array<uint32_t, 4> g = e.glint ? EncodeGlint(e.glintContext) : std::array<uint32_t, 4>{};
-			for (uint32_t k = 0; k < 4; ++k) {
-				o[33 + k] = g[k];
+			for (uint32_t k = 0; k < 8; ++k) {
+				o[kFormRecord + k] = p.kindRecord[k];
 			}
-			o[37] = F(e.glintStrength);
+			// The extension list (count, then kind k at 2 + 5k) and the slots in storage order.
+			uint32_t list = static_cast<uint32_t>(e.extensions.size());
+			for (size_t k = 0; k < e.extensions.size() && k < 2; ++k) {
+				const RecordExtension &x = e.extensions[k];
+				list |= static_cast<uint32_t>(x.kind) << (2 + 5 * k);
+				for (uint32_t j = 0; j < 8; ++j) {
+					o[kFormExtensionWords + 8 * k + j] = x.words[j];
+				}
+				o[kFormExtensionStrength + k] = F(x.strength);
+			}
+			o[kFormExtensionList] = list;
 		}
 	}
 
@@ -279,14 +308,22 @@ namespace {
 			p.emission = get3(18);
 			p.mediumTransmittance = get3(21);
 			p.mediumDistance = D(o[24]);
-			for (uint32_t k = 0; k < 4; ++k) {
-				p.kindRecord[k] = o[29 + k];
+			for (uint32_t k = 0; k < 8; ++k) {
+				p.kindRecord[k] = o[kFormRecord + k];
 			}
 			RecordClosureExtras e;
 			e.normal = get3(4);
-			e.glint = (o[1] & 2u) != 0;
-			e.glintContext = DecodeGlint({o[33], o[34], o[35], o[36]});
-			e.glintStrength = D(o[37]);
+			const uint32_t list = o[kFormExtensionList];
+			for (uint32_t k = 0; k < (list & 3u) && k < 2; ++k) {
+				RecordExtension x;
+				x.kind = static_cast<ExtensionKind>((list >> (2 + 5 * k)) & 31u);
+				for (uint32_t j = 0; j < 8; ++j) {
+					x.words[j] = o[kFormExtensionWords + 8 * k + j];
+				}
+				x.strength = D(o[kFormExtensionStrength + k]);
+				e.extensions.push_back(x);
+				cl.extensions.Add(x.kind);
+			}
 			std::vector<int> chain;
 			for (int n = static_cast<int>(i); static_cast<int>(node(n)[0]) >= 0; n = static_cast<int>(node(n)[0])) {
 				chain.push_back(n);
@@ -437,6 +474,7 @@ namespace {
 		bool fuzz = true;
 		bool media = true;
 		bool glints = false;
+		bool registered = false; // registered closure kinds and extensions (--registered)
 		bool normals = false;  // distinct normals (else every closure on +z)
 		bool emission = false;
 		bool fullTops = false; // tops at full presence (product form)
@@ -445,6 +483,13 @@ namespace {
 	SlabParameters RandomParameters(Rng &r, const RandomOptions &o, bool inTop) {
 		SlabParameters p;
 		const uint32_t pick = r.I(10);
+		if (o.registered && pick >= 7) {
+			// A registered kind of either record size, its record from random parameters.
+			const ClosureKindModel &kind = pick == 9 ? static_cast<const ClosureKindModel &>(test_kinds::kTestVeil) : KindOf(example_kinds::kExternalDiffuseId);
+			p.kind = kind.Id();
+			const std::vector<double> parameters{Round(r.U()), Round(r.U()), Round(r.U()), Round(r.U())};
+			p.kindRecord = kind.EncodeRecord(std::span(parameters).first(kind.RecordInputs().empty() ? 0 : 1 + r.I(static_cast<uint32_t>(kind.RecordInputs().size()))));
+		}
 		if (o.fuzz && pick < 2) {
 			p.kind = ClosureKind::Fuzz;
 			p.diffuseAlbedo = r.C(0.1, 1.0);
@@ -484,15 +529,31 @@ namespace {
 				const Vec3 n{r.U(-0.4, 0.4), r.U(-0.4, 0.4), 1.0};
 				e.normal = r.I(2) == 0 ? Vec3{0.0, 0.0, 1.0} : Normalize(n);
 			}
-			if (o.glints && c.parameters.kind != ClosureKind::Fuzz && r.I(3) == 0) {
-				e.glint = true;
-				e.glintContext.cell = {r.I(30000), r.I(30000)};
-				e.glintContext.fraction = {r.U(0.0, 0.99), r.U(0.0, 0.99)};
-				e.glintContext.level = r.I(12);
-				e.glintContext.blend = r.U();
-				e.glintContext.sigma = {r.U(0.5, 2.0), r.U(-0.2, 0.2), r.U(0.5, 2.0)};
-				e.glintContext.microRoughness = r.U(0.01, 0.3);
-				e.glintStrength = r.U(0.2, 1.0);
+			size_t extensions = 0;
+			for (const RecordClosureExtras &x : s.extras) {
+				extensions += x.extensions.size();
+			}
+			if (o.glints && c.parameters.kind != ClosureKind::Fuzz && r.I(3) == 0 && extensions < kRecordMaxExtensions) {
+				GlintContext g;
+				g.cell = {r.I(30000), r.I(30000)};
+				g.fraction = {r.U(0.0, 0.99), r.U(0.0, 0.99)};
+				g.level = r.I(12);
+				g.blend = r.U();
+				g.sigma = {r.U(0.5, 2.0), r.U(-0.2, 0.2), r.U(0.5, 2.0)};
+				g.microRoughness = r.U(0.01, 0.3);
+				e.extensions.push_back(MakeGlintRecordExtension(g, r.U(0.2, 1.0)));
+				++extensions;
+			}
+			if (o.glints && o.registered && c.parameters.kind != ClosureKind::Fuzz && r.I(2) == 0 && extensions < kRecordMaxExtensions) {
+				// TEST_RIPPLE (two units), before or after a glint.
+				RecordExtension x;
+				x.kind = test_kinds::kTestRipple.Id();
+				x.words = test_kinds::kTestRipple.Encode(std::vector<double>{Round(r.U()), Round(r.U(1.0, 16.0))});
+				x.strength = r.U(0.2, 1.0);
+				e.extensions.insert(r.I(2) == 0 ? e.extensions.begin() : e.extensions.end(), x);
+			}
+			for (const RecordExtension &x : e.extensions) {
+				s.form.closures.back().extensions.Add(x.kind);
 			}
 			s.extras.push_back(e);
 			return;
@@ -666,7 +727,16 @@ namespace {
 		s.form = form;
 		s.extras.assign(form.closures.size(), {});
 		for (size_t i = 0; i < form.closures.size(); ++i) {
-			s.extras[i].glint = form.closures[i].variant && form.closures[i].parameters.kind != ClosureKind::Fuzz;
+			if (form.closures[i].parameters.kind == ClosureKind::Fuzz) {
+				continue;
+			}
+			// Each extension at its defaults (the fixtures' extensions are the default glint).
+			for (const ExtensionKind kind : form.closures[i].extensions) {
+				RecordExtension x;
+				x.kind = kind;
+				x.words = KindOf(kind).Encode({});
+				s.extras[i].extensions.push_back(x);
+			}
 		}
 		s.emission = Splat(0.0);
 		return Rounded(s);
@@ -711,12 +781,16 @@ namespace {
 		double e = FormDifference(a.form, b.form) + Diff(a.emission, b.emission) / 64.0;
 		for (size_t i = 0; i < a.extras.size() && i < b.extras.size(); ++i) {
 			e = (std::max)(e, Diff(a.extras[i].normal, b.extras[i].normal));
-			if (a.extras[i].glint != b.extras[i].glint) {
+			const std::vector<RecordExtension> &x = a.extras[i].extensions, &y = b.extras[i].extensions;
+			if (x.size() != y.size()) {
 				e = (std::max)(e, 1.0);
+				continue;
 			}
-			if (a.extras[i].glint) {
-				e = (std::max)(e, EncodeGlint(a.extras[i].glintContext) == EncodeGlint(b.extras[i].glintContext) ? 0.0 : 1.0);
-				e = (std::max)(e, std::abs(a.extras[i].glintStrength - b.extras[i].glintStrength));
+			for (size_t k = 0; k < x.size(); ++k) {
+				// The kind's stored words (RecordExtensionWords of them) bit for bit; the strength by value.
+				const uint32_t words = RecordExtensionWords(x[k].kind);
+				const bool same = x[k].kind == y[k].kind && std::equal(x[k].words.begin(), x[k].words.begin() + words, y[k].words.begin());
+				e = (std::max)({e, same ? 0.0 : 1.0, std::abs(x[k].strength - y[k].strength)});
 			}
 		}
 		return e;
@@ -728,6 +802,7 @@ namespace {
 		RandomOptions o;
 		o.glints = true;
 		o.normals = true;
+		o.registered = g_registered;
 		const char *limit = std::getenv("MATERIALS_SURFACE_COUNT");
 		const uint32_t count = limit ? static_cast<uint32_t>(std::atoi(limit)) : 400u;
 		for (uint32_t k = 0; k < count; ++k) {
@@ -858,7 +933,9 @@ namespace {
 	NormalForm WithoutAnnotations(NormalForm f) {
 		for (NormalFormClosure &c : f.closures) {
 			c.basis = 0;
-			c.variant = false;
+			if (!g_registered) {
+				c.extensions.Clear();
+			}
 		}
 		return f;
 	}
@@ -867,6 +944,8 @@ namespace {
 		std::vector<FitCase> cases;
 		Rng r(23);
 		RandomOptions o;
+		o.registered = g_registered;
+		o.glints = g_registered; // --registered: the fit's extension merges, the kinds compared below
 		const FitBudget budgets[] = {{4, 2, 96}, {2, 1, 48}, {1, 0, 36}, {3, 1, 0xffffffffu}, {2, 0, 64}};
 		for (uint32_t k = 0; k < 140; ++k) {
 			RecordSurface s = RandomSurface(r, o, 2 + r.I(6));
@@ -931,6 +1010,9 @@ namespace {
 			x.expect = ApplyFitPlan(BakedSlabTables(), WithoutAnnotations(cases[i].surface.form), cases[i].plan);
 			x.got = GetForm(out.data() + i * kFormWords);
 			x.same = SameStructure(x.expect, x.got.form);
+			for (size_t c = 0; x.same && g_registered && c < x.expect.closures.size(); ++c) {
+				x.same = x.expect.closures[c].extensions == x.got.form.closures[c].extensions;
+			}
 			if (x.same) {
 				x.fe = FormDifference(x.got.form, x.expect);
 				// The response (NormalFormModel, milliseconds per form) on the fixtures and every third random case.
@@ -947,7 +1029,7 @@ namespace {
 			}
 			const double fe = results[i].fe;
 			const double re = results[i].re;
-			if (re > 5.0e-2 && std::getenv("MATERIALS_SURFACE_DEBUG") && response.value <= 5.0e-2) {
+			if ((re > 5.0e-2 || fe > 5.0e-2) && std::getenv("MATERIALS_SURFACE_DEBUG") && response.value <= 5.0e-2 && params.value <= 5.0e-2) {
 				std::printf("  fit %s: %s\n", cases[i].name.c_str(), cases[i].plan.Describe().c_str());
 				Print("input", cases[i].surface.form);
 				Print("cpu", expect);
@@ -1522,6 +1604,7 @@ namespace {
 		std::vector<std::pair<std::string, RecordSurface>> surfaces;
 		Rng r(31);
 		RandomOptions o;
+		o.registered = g_registered; // --registered: registered closures, their cover roles in tops
 		for (uint32_t k = 0; k < 160; ++k) {
 			o.fullTops = k % 4 == 0;
 			surfaces.push_back({"random " + std::to_string(k), RandomSurface(r, o, 1 + r.I(4))});
@@ -1538,7 +1621,7 @@ namespace {
 			const NormalForm form = f.form.closures.size() > kRecordMaxClosures ? ApplyFitPlan(BakedSlabTables(), f.form, f.program->fits.front().plan) : f.form;
 			RecordSurface s = AsSurface(form);
 			for (RecordClosureExtras &e : s.extras) {
-				e.glint = false; // NormalFormModel has no glints
+				e.extensions.clear(); // NormalFormModel has no glints
 			}
 			surfaces.push_back({f.name, s});
 		}
@@ -1619,7 +1702,7 @@ namespace {
 			const NormalForm form = f.form.closures.size() > kRecordMaxClosures ? ApplyFitPlan(BakedSlabTables(), f.form, f.program->fits.front().plan) : f.form;
 			RecordSurface s = AsSurface(form);
 			for (RecordClosureExtras &e : s.extras) {
-				e.glint = false; // the glint modulates f; the sampler ignores it, so it is checked live, not here
+				e.extensions.clear(); // the glint modulates f; the sampler ignores it, so it is checked live, not here
 			}
 			surfaces.push_back({f.name, s});
 		}
@@ -1856,13 +1939,47 @@ int main(int argc, char **argv) {
 			g_args.mtlxLibraries = argv[++i];
 		} else if (a == "--brlib" && i + 1 < argc) {
 			g_args.brlib = argv[++i];
+		} else if (a == "--registered") {
+			g_registered = true;
 		} else {
 			g_args.fixtures.push_back(a);
 		}
 	}
 	const auto start = std::chrono::steady_clock::now();
+	std::filesystem::path generated;
 	try {
-		const std::vector<Fixture> fixtures = g_args.mtlxLibraries.empty() ? std::vector<Fixture>{} : LoadFixtures();
+		if (g_registered) {
+			// The kinds, then the generated dispatch and their HLSL under the prefixes it includes them by.
+			example_kinds::RegisterExampleKinds({});
+			test_kinds::RegisterTestKinds();
+			CloseKindRegistration();
+			generated = std::filesystem::temp_directory_path() / std::format("MaterialsSurfaceGpuTests-{}", GetCurrentProcessId());
+			const auto write = [](const std::filesystem::path &path, const std::string &text) {
+				std::filesystem::create_directories(path.parent_path());
+				std::ofstream out(path, std::ios::binary | std::ios::trunc);
+				out << text;
+				if (!out) {
+					throw std::runtime_error("cannot write " + path.string());
+				}
+			};
+			const auto read = [](const std::filesystem::path &path) {
+				std::ifstream in(path, std::ios::binary);
+				if (!in) {
+					throw std::runtime_error("cannot read " + path.string());
+				}
+				return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			};
+			write(generated / "MaterialsKinds" / "slabRegisteredKinds.hlsli", GenerateRegisteredKindsHlsl());
+			for (const char *name : {"externalDiffuse.hlsli", "externalTwoTone.hlsli", "exampleBrush.hlsli"}) {
+				write(generated / "ExampleKindsShaders" / name, read(std::filesystem::path(EXAMPLE_KINDS_SHADER_DIR) / name));
+			}
+			for (const char *name : {"testRipple.hlsli", "testVeil.hlsli"}) {
+				write(generated / "TestKinds" / name, read(std::filesystem::path(TEST_KINDS_SHADER_DIR) / name));
+			}
+			g_kindsInclude = generated.wstring();
+		}
+		// --registered runs on random forms alone.
+		const std::vector<Fixture> fixtures = g_args.mtlxLibraries.empty() || g_registered ? std::vector<Fixture>{} : LoadFixtures();
 		std::printf("fixtures: %zu materials with a fitted surface\n", fixtures.size());
 		// --only (or MATERIALS_SURFACE_TESTS) record,fit,compose,lighting,cost runs a subset; ctest runs one per test, each well
 		// under 60 s.
@@ -1887,7 +2004,11 @@ int main(int argc, char **argv) {
 		if (run("kernel")) TestKernel(fixtures);
 	} catch (const std::exception &e) {
 		std::fprintf(stderr, "MaterialsSurfaceGpuTests: %s\n", e.what());
-		return EXIT_FAILURE;
+		g_failures.push_back(e.what());
+	}
+	if (!generated.empty()) {
+		std::error_code ec;
+		std::filesystem::remove_all(generated, ec);
 	}
 	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	std::printf("MaterialsSurfaceGpuTests: %zu failures (%.1f s)\n", g_failures.size(), seconds);

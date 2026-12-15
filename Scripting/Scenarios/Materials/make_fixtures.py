@@ -26,8 +26,8 @@ fixture's material identity is its file name. Standard library only; the outputs
     glint_coat_sphere.glb  glint_sphere under KHR_materials_clearcoat 1, roughness 0.05: glints beneath a coat
     clay_sphere.glb        orange-tan dielectric (0.8, 0.5, 0.3), roughness 0.5: the base of the registered-kind spheres
     kind_clay_sphere.glb   clay_sphere with BR_materials_kind EXTERNAL_DIFFUSE, sigma 1 (P5b.5): the example kind registered
-                           from outside the materials module (BR_EXAMPLE_MATERIAL_KINDS=1); a rough diffuse with no specular
-    kind_tinted_sphere.glb the same, sigma 0.3 and tint (0.4, 1, 1); unregistered, both render as clay_sphere
+                           from outside the materials module (the demo registers it at startup); a rough diffuse with no specular
+    kind_tinted_sphere.glb the same, sigma 0.3 and tint (0.4, 1, 1); in a host that does not register it, both render as clay_sphere
     transmission_sphere.glb  white dielectric, KHR_materials_transmission 1 + KHR_materials_volume: opaque (P5.2 records it
                            for Phase 6), never alpha
     glass_{red,green}.glb  upright BLEND sheets, alpha 0.4, double-sided (AVBOIT chromatic path)

@@ -59,9 +59,13 @@ static uint g_poolBase = 0u;
 
 #define FORM_HEAD 12u // closure count, nodes, root, overlay, coverage, occlusion, emission (3), occupied (3)
 #define FORM_NODE 7u
-#define FORM_CLOSURE 38u
+// A closure: kind, flags, weight, crossing, normal (4-6), the parameters (7-24), glint (25-28), record words 0-3 (29-32) and 4-7
+// (33-36), the extension list (37: MaterialsClosureExtensionList's word), two extension slots of two units (38-53, slot k's unit u
+// at 38 + 8k + 4u) and their strengths (54-55). Units past what the compile holds (MATERIALS_EXTENSION_SLOTS,
+// MATERIALS_EXTENSION_SLOT_UNITS) read as zero.
+#define FORM_CLOSURE 56u
 #define FORM_WORDS (FORM_HEAD + FORM_NODE * MATERIALS_FORM_MAX_NODES + FORM_CLOSURE * MATERIALS_FORM_MAX_CLOSURES)
-#define RECORD_CAP 64u // words per record slot in the pools
+#define RECORD_CAP 128u // words per record slot in the pools (layout 8 with 32-byte records and two-unit extensions passes 64)
 
 float3 ReadFloat3(StructuredBuffer<uint> b, uint at) { return asfloat(uint3(b[at], b[at + 1u], b[at + 2u])); }
 float4 ReadFloat4(StructuredBuffer<uint> b, uint at) { return asfloat(uint4(b[at], b[at + 1u], b[at + 2u], b[at + 3u])); }
@@ -108,10 +112,33 @@ MaterialsForm ReadForm(StructuredBuffer<uint> b, uint at)
         c.mediumTransmittance = ReadFloat3(b, o + 21u);
         c.mediumDistance = asfloat(b[o + 24u]);
         c.glint = ReadFloat4(b, o + 25u);
+        c.glintUv = 0.0f.xx;
+        c.glintGrad = 0.0f.xxxx;
         c.record = ReadFloat4(b, o + 29u);
+#if SLAB_REGISTERED_RECORD_WORDS > 4
+        c.record1 = ReadFloat4(b, o + 33u);
+#endif
+#if MATERIALS_REGISTERED_EXTENSIONS
+        c.extensions = 0u;
+        [unroll]
+        for (uint k = 0; k < 2u * SLAB_EXTENSION_SLOT_UNITS; ++k)
+        {
+            c.extensionParameters[k] = 0.0f.xxxx;
+        }
+#endif
+        MaterialsClosureSetExtensionList(c, b[o + 37u]);
         f.closures[i] = c;
-        f.glintWords[i] = uint4(b[o + 33u], b[o + 34u], b[o + 35u], b[o + 36u]);
-        f.glintStrength[i] = asfloat(b[o + 37u]);
+        [unroll]
+        for (uint s = 0; s < MATERIALS_EXTENSION_SLOTS; ++s)
+        {
+            [unroll]
+            for (uint u = 0; u < MATERIALS_EXTENSION_SLOT_UNITS; ++u)
+            {
+                const uint w = o + 38u + 8u * s + 4u * u;
+                f.extensionWords[i][s * MATERIALS_EXTENSION_SLOT_UNITS + u] = uint4(b[w], b[w + 1u], b[w + 2u], b[w + 3u]);
+            }
+            f.extensionStrength[i][s] = asfloat(b[o + 54u + s]);
+        }
     }
     return f;
 }
@@ -170,11 +197,32 @@ void WriteForm(uint at, MaterialsForm f)
         results[o + 24u] = asuint(c.mediumDistance);
         Write4(o + 25u, c.glint);
         Write4(o + 29u, c.record);
-        results[o + 33u] = f.glintWords[i].x;
-        results[o + 34u] = f.glintWords[i].y;
-        results[o + 35u] = f.glintWords[i].z;
-        results[o + 36u] = f.glintWords[i].w;
-        results[o + 37u] = asuint(f.glintStrength[i]);
+#if SLAB_REGISTERED_RECORD_WORDS > 4
+        Write4(o + 33u, c.record1);
+#else
+        Write4(o + 33u, 0.0f.xxxx);
+#endif
+        results[o + 37u] = MaterialsClosureExtensionList(c);
+        [unroll]
+        for (uint k = 0; k < 18u; ++k)
+        {
+            results[o + 38u + k] = 0u;
+        }
+        [unroll]
+        for (uint s = 0; s < MATERIALS_EXTENSION_SLOTS; ++s)
+        {
+            [unroll]
+            for (uint u = 0; u < MATERIALS_EXTENSION_SLOT_UNITS; ++u)
+            {
+                const uint4 words = f.extensionWords[i][s * MATERIALS_EXTENSION_SLOT_UNITS + u];
+                const uint w = o + 38u + 8u * s + 4u * u;
+                results[w] = words.x;
+                results[w + 1u] = words.y;
+                results[w + 2u] = words.z;
+                results[w + 3u] = words.w;
+            }
+            results[o + 54u + s] = asuint(f.extensionStrength[i][s]);
+        }
     }
 }
 

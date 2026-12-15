@@ -45,8 +45,10 @@ namespace slab::mg {
 	// one of whose sides alone reads a texture or a custom node is a branch, and the unselected side is not evaluated). 10: OP5
 	// stage 5d (fused branches: lazy conditionals in one block with the same condition share one branch). 11: OP5 stage 4g (a
 	// closure's glint_texcoord: MaterialsClosure.glintUv, glintGrad and MATERIALS_CLOSURE_GLINT_COORD). 12: OP7.6 (no overlay
-	// plan tables or sink defines: overlays compose after evaluation, in the compose pass).
-	inline constexpr uint32_t kHlslGeneratorVersion = 12;
+	// plan tables or sink defines: overlays compose after evaluation, in the compose pass). 13: OP8.1b (extension nodes:
+	// MaterialsClosure.extensions and extensionParameters, <ns>_EXTENSIONS and kClosureExtensionComponents; record inputs past
+	// four floats in record1).
+	inline constexpr uint32_t kHlslGeneratorVersion = 13;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {
@@ -100,6 +102,10 @@ namespace slab::mg {
 		ClosureKind kind = ClosureKind::Slab;
 		bool field = false; // a field surface's closure (the host supplies it)
 		uint32_t recordComponents = 0; // a registered kind's record inputs, in floats (the count its EncodeRecord takes)
+		// Its registered extensions (extension nodes; the glint is a closure input) in storage order after the glint, and each one's
+		// parameters in floats (the count its Encode takes).
+		std::vector<ExtensionKind> extensions;
+		std::vector<uint32_t> extensionComponents;
 		std::vector<HlslPathStep> path;
 	};
 

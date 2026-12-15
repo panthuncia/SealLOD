@@ -102,10 +102,10 @@ namespace {
 		double PdfLocal(const SlabTables&, const SurfaceClosure&, Vec3 l, Vec3, uint32_t) const override { return l.z > 0.0 ? l.z / kPi : 0.0; }
 		ClosureShape Shape(const SlabTables&, const SurfaceClosure& c) const override { return { 1.0, AlbedoOf(c), Splat(0.0) }; }
 		double GuideInverseEss(const SlabTables&, const SurfaceClosure&, double) const override { return 1.0; }
-		std::array<uint32_t, 4> EncodeRecord(std::span<const double> p) const override {
+		KindWords EncodeRecord(std::span<const double> p) const override {
 			return { std::bit_cast<uint32_t>(static_cast<float>(p.empty() ? 0.0 : p[0])), 0u, 0u, 0u };
 		}
-		SurfaceClosure FromBase(const SurfaceClosure& base, const std::array<uint32_t, 4>&) const override {
+		SurfaceClosure FromBase(const SurfaceClosure& base, const KindWords&) const override {
 			const Vec3 albedo = SlabClosureParameters(base).diffuseAlbedo;
 			SurfaceClosure c;
 			c.kind = Id();
@@ -153,7 +153,28 @@ namespace {
 		ExternalDiffuseStandIn m_lobe;
 	};
 
+	// An extension kind whose node a document declares (OP8.1, id 24): `amount` in word 1, payload p0.
+	class SheenExtension final : public ExtensionKindModel {
+	public:
+		ExtensionKind Id() const override { return static_cast<ExtensionKind>(24); }
+		std::string_view Name() const override { return "MTLX_SHEEN"; }
+		std::string_view HlslType() const override { return "MtlxSheen"; }
+		std::string_view HlslInclude() const override { return "mtlxSheen.hlsli"; }
+		std::vector<KindRecordInput> ParameterInputs() const override { return { { "amount", 1, false, { 0.5, 0.0, 0.0, 0.0 } } }; }
+		KindWords Encode(std::span<const double> p) const override {
+			KindWords w{};
+			w[1] = std::bit_cast<uint32_t>(static_cast<float>(p.empty() ? 0.5 : p[0]));
+			return w;
+		}
+		KindPayload PayloadOf(const KindWords& w) const override { return { std::bit_cast<float>(w[1]), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; }
+		std::vector<SurfaceExtension> ExampleExtensions() const override { return {}; }
+	};
+
 	void RegisterTestKind() {
+		static const SheenExtension sheen;
+		if (!FindExtensionKind(sheen.Name())) {
+			RegisterExtensionKind(sheen); // its schema comes from the document below
+		}
 		static const TintedStandIn tinted;
 		if (!FindClosureKind(tinted.Name())) {
 			RegisterClosureKind(tinted);
@@ -621,6 +642,40 @@ namespace {
 			const std::vector<double> padded = KindRecordValues(module, std::vector<double>{ 0.25, 0.5 });
 			Require(padded == std::vector<double>{ 0.25, 0.5, 1.0, 1.0 }, "missing record components take the inputs' defaults");
 			Require(Material(mtlx::LoadString(Libs(), document("0.3")), "M", true).proxy, "a document with another default is an error");
+		}
+		{
+			// An extension node (OP8.1): a document's br_ext_* definition derives the schema the kind's module registers.
+			const auto document = [](const char* amountDefault) {
+				return std::string(R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodedef name="ND_br_ext_mtlx_sheen" node="br_ext_mtlx_sheen" nodegroup="pbr">
+    <input name="in" type="brsurface" />
+    <input name="amount" type="float" value=")") + amountDefault + R"(" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <br_slab name="slab" type="brsurface">
+    <input name="roughness" type="float" value="0.3" />
+  </br_slab>
+  <br_ext_mtlx_sheen name="sheen" type="brsurface">
+    <input name="in" type="brsurface" nodename="slab" />
+    <input name="amount" type="float" value="0.25" />
+  </br_ext_mtlx_sheen>
+  <br_material name="M" type="material">
+    <input name="surface" type="brsurface" nodename="sheen" />
+  </br_material>
+</materialx>)";
+			};
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), document("0.5"));
+			const MaterialGraph& g = Material(r, "M").graph;
+			const ExtensionSchemaId id = FindExtensionSchema("br_ext_mtlx_sheen");
+			Require(id != kInvalid && GetExtensionSchema(id).kind == static_cast<ExtensionKind>(24), "the document registered the extension's schema");
+			Require(SameExtensionSchema(GetExtensionSchema(id), RegisteredExtensionSchema(*FindExtensionKind("MTLX_SHEEN"))), "the module's schema");
+			const NodeId sheen = FindNode(g, "sheen");
+			Require(g.body.nodes[sheen].cls == NodeClass::Extension, "an extension node");
+			const ReferenceMaterial m = Evaluate(g);
+			Require(m.closures.size() == 1 && m.closures[0].extensions.size() == 1 && m.closures[0].extensions[0].payload[0] == double(0.25f),
+				"the extension's payload is the model's of the document's amount");
+			Require(Material(mtlx::LoadString(Libs(), document("0.4")), "M", true).proxy, "a document with another default is an error");
 		}
 		{
 			const mtlx::LoadResult r = Load("custom_node.mtlx");

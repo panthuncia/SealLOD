@@ -21,7 +21,7 @@
 
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/MaterialDescription.h"
-#include "ExampleMaterialKinds/ExternalDiffuse.h"
+#include "ExampleMaterialKinds/ExampleKinds.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialHlsl.h"

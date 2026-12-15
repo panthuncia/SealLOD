@@ -24,8 +24,8 @@ namespace slab::mg {
 
 		bool IsSurfaceNode(const MaterialGraph &g, NodeId id) {
 			const Node &n = g.body.nodes[id];
-			if (n.cls == NodeClass::Closure) {
-				return true;
+			if (n.cls == NodeClass::Closure || n.cls == NodeClass::Extension) {
+				return true; // an extension node labels the closures it extends (the reference lowers them under its name)
 			}
 			if (n.cls != NodeClass::External && n.cls != NodeClass::Custom) {
 				return false;
@@ -107,7 +107,7 @@ namespace slab::mg {
 		std::vector<slab::NodeId> sources;
 		NormalForm form = FlattenStructure(m.lowered, none, &sources);
 
-		// Annotations: the normal each closure uses (canonical ports: one port, one basis) and its glint variant.
+		// Annotations: the normal each closure uses (canonical ports: one port, one basis) and its extensions (the glint first).
 		const MaterialGraph &cg = program.canonical;
 		std::map<std::pair<uint64_t, uint64_t>, uint32_t> bases;
 		std::vector<bool> remove(form.closures.size(), false);
@@ -118,15 +118,24 @@ namespace slab::mg {
 				remove[i] = true; // the reference's stand-in for the empty surface: storage prunes it (N3)
 				continue;
 			}
-			const NodeId id = ParseLabel(label);
+			NodeId id = ParseLabel(label);
+			// An extension node's label: the chain of extension nodes down to its closure (the canonical graph has them only over
+			// leaves), inner first.
+			std::vector<ExtensionKind> applied;
+			while (id < cg.body.nodes.size() && cg.body.nodes[id].cls == NodeClass::Extension) {
+				applied.insert(applied.begin(), GetExtensionSchema(cg.body.nodes[id].def).kind);
+				const std::span<const Input> x = cg.InputsOf(cg.body, id);
+				id = !x.empty() && x[0].source == InputSource::Connection ? x[0].port.node : kInvalid;
+			}
+			bool glint = false;
 			std::pair<uint64_t, uint64_t> key{0xFFFF0000ull + i, 0}; // unknown: its own normal
 			if (id < cg.body.nodes.size() && cg.body.nodes[id].cls == NodeClass::Closure) {
 				const KindSchema &schema = GetKindSchema(cg.body.nodes[id].def);
 				const std::span<const Input> x = cg.InputsOf(cg.body, id);
 				for (uint32_t k = 0; k < schema.inputs.size() && k < x.size(); ++k) {
 					const KindSchemaInput &si = schema.inputs[k];
-					if (si.role == KindInputRole::Glint && x[k].source == InputSource::Literal) {
-						c.variant = cg.literals[x[k].literal].b;
+					if (si.role == KindInputRole::Glint && x[k].source == InputSource::Literal && cg.literals[x[k].literal].b) {
+						glint = true;
 					}
 					if (si.role == KindInputRole::Normal) {
 						key = x[k].source == InputSource::Connection ? std::make_pair(uint64_t(x[k].port.node), uint64_t(x[k].port.output))
@@ -137,9 +146,10 @@ namespace slab::mg {
 				key = {0xFFFF0000ull + id, 2}; // a field or custom surface: its own normal
 				const Node &n = cg.body.nodes[id];
 				if (n.cls == NodeClass::Custom && n.def < cg.customDefs.size()) {
-					c.variant = cg.customDefs[n.def].surface.Glints() > 0; // the declared shape's glint (OP7.2)
+					glint = cg.customDefs[n.def].surface.Glints() > 0; // the declared shape's glint (OP7.2)
 				}
 			}
+			c.extensions = ClosureExtensions(c.parameters.kind, glint, applied);
 			const auto [it, inserted] = bases.emplace(key, static_cast<uint32_t>(bases.size()));
 			c.basis = it->second;
 			(void)inserted;

@@ -55,8 +55,8 @@ void MaterialsComposeAppend(inout MaterialsForm result, MaterialsForm part, uint
                 c.crossing = crossing;
             }
             result.closures[to] = c;
-            result.glintWords[to] = part.glintWords[n];
-            result.glintStrength[to] = part.glintStrength[n];
+            result.extensionWords[to] = part.extensionWords[n];
+            result.extensionStrength[to] = part.extensionStrength[n];
         }
         result.kind[to] = part.kind[n];
         result.alive[to] = part.alive[n];

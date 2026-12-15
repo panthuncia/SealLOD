@@ -39,7 +39,7 @@ namespace slab {
 	// Inputs of a single slab after value evaluation.
 	struct SlabParameters {
 		ClosureKind kind = ClosureKind::Slab; // a fuzz slab's colour is diffuseAlbedo, its fuzz roughness roughness
-		std::array<uint32_t, 4> kindRecord{}; // a registered kind's record (SlabDesc::kindRecord)
+		KindWords kindRecord{}; // a registered kind's record (SlabDesc::kindRecord), RecordWords() of it used
 		Vec3 diffuseAlbedo = Splat(0.8);
 		Vec3 f0 = Splat(0.04);
 		Vec3 f90 = Splat(1.0);

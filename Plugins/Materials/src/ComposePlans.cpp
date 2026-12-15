@@ -48,8 +48,21 @@ namespace materials {
 			while (label < normals.size() && !(normals[label].x == normal.x && normals[label].y == normal.y && normals[label].z == normal.z)) ++label;
 			if (label == normals.size()) normals.push_back(normal);
 			const bool medium = decoded.form.closures[i].parameters.hasMedium;
-			const bool glint = i < decoded.extras.size() && decoded.extras[i].glint;
+			const bool glint = i < decoded.extras.size() && decoded.extras[i].HasGlint();
 			key.flags |= ((medium ? 1u : 0u) | (glint ? 2u : 0u) | ((std::min)(label, 3u) << 2)) << (6u + 4u * static_cast<uint32_t>(i));
+		}
+		// The extension table word as the encoder writes it (materialOverlayCompose.hlsl's MaterialsTreeExtensionTable): the
+		// extensions' closures and kinds in storage order, when the record has the table.
+		key.table = 0;
+		if (header.extensionTable) {
+			uint32_t entries = 0;
+			for (size_t i = 0; i < n && i < decoded.extras.size(); ++i) {
+				for (const slab::RecordExtension &e : decoded.extras[i].extensions) {
+					key.table |= (static_cast<uint32_t>(i) | (static_cast<uint32_t>(e.kind) << 2)) << (3u + 7u * entries);
+					++entries;
+				}
+			}
+			key.table |= entries;
 		}
 		return true;
 	}
@@ -59,7 +72,7 @@ namespace materials {
 		if (!program.fitted || program.fits.empty() || program.fitShape.closures.empty()) return out;
 		const slab::mg::ProgramFit &fit = program.fits.front();
 		// The stored surface: the shape fitted with the high preset's plan, encoded as the kernel stores it (one normal per basis,
-		// glint variants), then decoded as the compose pass decodes it (canonical order, the decoder's node ids).
+		// extensions with neutral payloads), then decoded as the compose pass decodes it (canonical order, the decoder's node ids).
 		slab::RecordSurface surface;
 		try {
 			surface.form = slab::ApplyFitPlan(slab::BakedSlabTables(), NominalWeights(program.fitShape), fit.plan);
@@ -71,7 +84,11 @@ namespace materials {
 			const double tilt = 0.25 * static_cast<double>(c.basis);
 			const double length = std::sqrt(1.0 + tilt * tilt);
 			extras.normal = { tilt / length, 0.0, 1.0 / length };
-			extras.glint = c.variant;
+			for (const slab::ExtensionKind kind : c.extensions) {
+				slab::RecordExtension e;
+				e.kind = kind;
+				extras.extensions.push_back(e);
+			}
 			surface.extras.push_back(extras);
 		}
 		slab::EncodedSurface encoded;
@@ -83,7 +100,7 @@ namespace materials {
 		} catch (const std::exception &) {
 			return out;
 		}
-		// The planner reads the decoded closures' shape annotations: their basis labels and variants.
+		// The planner reads the decoded closures' shape annotations: their basis labels and extensions.
 		{
 			std::vector<slab::Vec3> normals;
 			for (size_t i = 0; i < decoded.form.closures.size(); ++i) {
@@ -92,7 +109,10 @@ namespace materials {
 				while (label < normals.size() && !(normals[label].x == normal.x && normals[label].y == normal.y && normals[label].z == normal.z)) ++label;
 				if (label == normals.size()) normals.push_back(normal);
 				decoded.form.closures[i].basis = label;
-				decoded.form.closures[i].variant = i < decoded.extras.size() && decoded.extras[i].glint;
+				decoded.form.closures[i].extensions = {};
+				if (i < decoded.extras.size()) {
+					for (const slab::RecordExtension &e : decoded.extras[i].extensions) decoded.form.closures[i].extensions.Add(e.kind);
+				}
 			}
 		}
 		for (const slab::OverlayOperator op : { slab::OverlayOperator::MixOver, slab::OverlayOperator::LayerOver }) {
@@ -122,7 +142,7 @@ namespace materials {
 		uint32_t opsAt = kComposeTableHeaderWords + kComposeEntryWords * static_cast<uint32_t>(unique.size());
 		for (const ComposePlan *p : unique) {
 			if (p->ops.size() > 0xFFFFu) throw std::length_error("ComposePlanTable: a plan past 65535 ops");
-			table.insert(table.end(), { p->key.shape, p->key.flags, p->source, opsAt | (static_cast<uint32_t>(p->ops.size()) << 16) });
+			table.insert(table.end(), { p->key.shape, p->key.flags, p->source, opsAt | (static_cast<uint32_t>(p->ops.size()) << 16), p->key.table });
 			opsAt += static_cast<uint32_t>(p->ops.size());
 		}
 		if (opsAt > 0xFFFFu) throw std::length_error("ComposePlanTable: past 65535 words");

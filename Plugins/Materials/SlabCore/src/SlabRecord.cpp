@@ -24,20 +24,26 @@ namespace slab {
 		constexpr uint32_t kSlabClosureBit = 16;
 		constexpr uint32_t kFuzzClosureBit = 17;
 		constexpr uint32_t kRegisteredClosureBit = 18;
-		constexpr uint32_t kGlintBit = 19;
+		constexpr uint32_t kExtensionsBit = 19;
 		constexpr uint32_t kDielectricCoverBit = 20;
 		constexpr uint32_t kFuzzCoverBit = 21;
 		constexpr uint32_t kOpaqueCoverBit = 22;
+		constexpr uint32_t kExtensionTableBit = 23;
 		constexpr uint32_t kWrittenBit = 31;
 
 		// --- Record fields (§4, §5) ---------------------------------------------------------------------------------------
 		constexpr uint32_t kShapeKindShift = 10; // closure i's kind at bits 10 + 5 i
 		constexpr uint32_t kKindBits = 5;
 		constexpr uint32_t kMediumBit = 30;     // Slab payload word 0
-		constexpr uint32_t kVariantBit = 31;    // Slab payload word 0
+		constexpr uint32_t kExtendedBit = 31;   // payload word 0 of every closure kind: the closure has extensions
 		constexpr uint32_t kSlabBasisShift = 30; // Slab payload word 1
 		constexpr uint32_t kFuzzBasisShift = 16; // Fuzz payload word 1
-		constexpr uint32_t kGlintStrengthShift = 26; // glint payload word 1, 6 bits (SlabGlint.h leaves them free)
+		constexpr uint32_t kStrengthShift = 26; // glint payload word 1, a registered extension's word 0: 6 bits
+		constexpr uint32_t kStrengthMask = 63u << kStrengthShift;
+		// The extension table word: entry count in bits 0-2, entry e at bits 3 + 7 e: closure index (2 bits), kind id (5 bits).
+		constexpr uint32_t kTableCountBits = 3;
+		constexpr uint32_t kTableEntryShift = 3;
+		constexpr uint32_t kTableEntryBits = 7;
 
 		uint32_t Field(uint32_t bits, uint32_t shift, uint32_t width) { return (bits >> shift) & ((1u << width) - 1u); }
 		uint32_t Put(uint32_t value, uint32_t shift, uint32_t width) { return (value & ((1u << width) - 1u)) << shift; }
@@ -88,13 +94,34 @@ namespace slab {
 			if (kind == static_cast<uint32_t>(ClosureKind::Fuzz)) {
 				return kRecordFuzzWords;
 			}
-			if (IsRegisteredKindId(kind)) {
-				return kRecordRegisteredWords;
-			}
 			if (kind == static_cast<uint32_t>(ClosureKind::Slab)) {
 				return kRecordSlabWords;
 			}
-			throw std::invalid_argument("storage layout 7 has no payload for closure kind " + std::to_string(kind));
+			if (IsRegisteredKindId(kind)) {
+				const ClosureKindModel* model = nullptr;
+				try {
+					model = &KindOf(static_cast<ClosureKind>(kind));
+				} catch (const std::out_of_range&) {
+					model = nullptr;
+				}
+				if (model != nullptr) {
+					return kRecordSlabWords + model->RecordWords();
+				}
+			}
+			throw std::invalid_argument("storage layout 8 has no payload for closure kind " + std::to_string(kind));
+		}
+
+		uint32_t ExtensionWords(uint32_t kind) {
+			const ExtensionKindModel* model = nullptr;
+			try {
+				model = &KindOf(static_cast<ExtensionKind>(kind));
+			} catch (const std::out_of_range&) {
+				model = nullptr;
+			}
+			if (model == nullptr) {
+				throw std::invalid_argument("storage layout 8 has no payload for extension kind " + std::to_string(kind));
+			}
+			return 4u * model->Units();
 		}
 
 		// The form read back as a binary tree: nodes 0..C-1 are the closures, C + s is split s.
@@ -203,7 +230,7 @@ namespace slab {
 		}
 
 		Vec3 ExtrasNormal(const RecordSurface& s, size_t i) { return s.extras.empty() ? Vec3{ 0.0, 0.0, 1.0 } : Normalize(s.extras[i].normal); }
-		bool ExtrasGlint(const RecordSurface& s, size_t i) { return !s.extras.empty() && s.extras[i].glint; }
+		bool ExtrasExtended(const RecordSurface& s, size_t i) { return !s.extras.empty() && !s.extras[i].extensions.empty(); }
 
 		size_t GuideNormalClosure(const RecordSurface& s, const GuideSets& sets) {
 			size_t best = 0;
@@ -295,13 +322,28 @@ namespace slab {
 
 	} // namespace
 
+	uint32_t RecordClosureWords(ClosureKind kind) { return PayloadWords(static_cast<uint32_t>(kind)); }
+
+	uint32_t RecordExtensionWords(ExtensionKind kind) { return ExtensionWords(static_cast<uint32_t>(kind)); }
+
+	RecordExtension MakeGlintRecordExtension(const GlintContext& context, double strength) {
+		const std::array<uint32_t, 4> g = EncodeGlint(context);
+		RecordExtension e;
+		e.kind = ExtensionKind::Glint;
+		e.words = { g[0], g[1] & ~kStrengthMask, g[2], g[3], 0u, 0u, 0u, 0u };
+		e.strength = strength;
+		return e;
+	}
+
+	GlintContext GlintContextOf(const RecordExtension& e) { return DecodeGlint({ e.words[0], e.words[1] & ~kStrengthMask, e.words[2], e.words[3] }); }
+
 	uint32_t EncodeRecordHeader(const RecordHeader& h) {
 		return Put(h.layoutVersion, kVersionShift, kVersionBits) | Put(h.closureCount, kClosuresShift, kClosuresBits)
 			| Put(h.coverCount, kCoversShift, kCoversBits) | Put(h.extraBases, kBasesShift, kBasesBits) | Bit(h.simple, kSimpleBit)
 			| Bit(h.domain, kDomainBit) | Bit(h.overlay, kOverlayBit) | Bit(h.stateSum, kStateSumBit) | Bit(h.slabClosure, kSlabClosureBit)
-			| Bit(h.fuzzClosure, kFuzzClosureBit) | Bit(h.registeredClosure, kRegisteredClosureBit) | Bit(h.glint, kGlintBit)
+			| Bit(h.fuzzClosure, kFuzzClosureBit) | Bit(h.registeredClosure, kRegisteredClosureBit) | Bit(h.extensions, kExtensionsBit)
 			| Bit(h.dielectricCover, kDielectricCoverBit) | Bit(h.fuzzCover, kFuzzCoverBit) | Bit(h.opaqueCover, kOpaqueCoverBit)
-			| Bit(h.written, kWrittenBit);
+			| Bit(h.extensionTable, kExtensionTableBit) | Bit(h.written, kWrittenBit);
 	}
 
 	RecordHeader DecodeRecordHeader(uint32_t bits) {
@@ -317,7 +359,8 @@ namespace slab {
 		h.slabClosure = Field(bits, kSlabClosureBit, 1) != 0;
 		h.fuzzClosure = Field(bits, kFuzzClosureBit, 1) != 0;
 		h.registeredClosure = Field(bits, kRegisteredClosureBit, 1) != 0;
-		h.glint = Field(bits, kGlintBit, 1) != 0;
+		h.extensions = Field(bits, kExtensionsBit, 1) != 0;
+		h.extensionTable = Field(bits, kExtensionTableBit, 1) != 0;
 		h.dielectricCover = Field(bits, kDielectricCoverBit, 1) != 0;
 		h.fuzzCover = Field(bits, kFuzzCoverBit, 1) != 0;
 		h.opaqueCover = Field(bits, kOpaqueCoverBit, 1) != 0;
@@ -336,7 +379,7 @@ namespace slab {
 		if (h.simple) {
 			return LightingClass::Simple;
 		}
-		if (h.closureCount <= 2u && h.coverCount <= 1u && !h.registeredClosure && h.extraBases <= 1u) {
+		if (h.closureCount <= 2u && h.coverCount <= 1u && !h.registeredClosure && h.extraBases <= 1u && !h.extensionTable) {
 			return LightingClass::Small;
 		}
 		return LightingClass::General;
@@ -349,7 +392,7 @@ namespace slab {
 			return false;
 		}
 		const SlabParameters& p = s.form.closures[0].parameters;
-		if (p.kind != ClosureKind::Slab || ExtrasGlint(s, 0)) {
+		if (p.kind != ClosureKind::Slab || ExtrasExtended(s, 0)) {
 			return false;
 		}
 		const Vec3 d = p.f90 - F90FromF0(p.f0);
@@ -399,7 +442,7 @@ namespace slab {
 			throw std::invalid_argument("EncodeSurface: no closures (a domain pixel writes its header alone)");
 		}
 		if (input.form.closures.size() > kRecordMaxClosures) {
-			throw std::invalid_argument("EncodeSurface: storage layout 7 holds at most 4 closures; fit the surface first");
+			throw std::invalid_argument("EncodeSurface: storage holds at most 4 closures; fit the surface first");
 		}
 		if (!input.extras.empty() && input.extras.size() != input.form.closures.size()) {
 			throw std::invalid_argument("EncodeSurface: extras must be empty or one per closure");
@@ -483,7 +526,7 @@ namespace slab {
 			h.slabClosure = h.slabClosure || p.kind == ClosureKind::Slab;
 			h.fuzzClosure = h.fuzzClosure || p.kind == ClosureKind::Fuzz;
 			h.registeredClosure = h.registeredClosure || IsRegistered(p);
-			h.glint = h.glint || ExtrasGlint(s, i);
+			h.extensions = h.extensions || ExtrasExtended(s, i);
 			if (InTop(form, i)) {
 				++h.coverCount;
 				h.fuzzCover = h.fuzzCover || IsFuzz(p);
@@ -509,37 +552,78 @@ namespace slab {
 			const NormalFormClosure& c = form.closures[i];
 			const SlabParameters& p = c.parameters;
 			if (IsFuzz(p)) {
-				out.record.push_back(PackRgb10(p.diffuseAlbedo, true));
+				out.record.push_back(PackRgb10(p.diffuseAlbedo, true) | Bit(ExtrasExtended(s, i), kExtendedBit));
 				out.record.push_back(Unorm(p.roughness, 16) | Put(basisOf[i], kFuzzBasisShift, 2));
 				continue;
 			}
 			const uint32_t w0 = p.hasMedium ? PackRgb10(MediumTransmittance(p, (std::max)(c.crossing, 0.0)), false) | (1u << kMediumBit)
 											: PackRgb10(p.diffuseAlbedo, true);
-			out.record.push_back(w0 | Bit(ExtrasGlint(s, i), kVariantBit));
+			out.record.push_back(w0 | Bit(ExtrasExtended(s, i), kExtendedBit));
 			out.record.push_back(PackRgb10(p.f0, true) | Put(basisOf[i], kSlabBasisShift, 2));
 			out.record.push_back(PackRgb10(p.f90, false));
 			// A medium closure has no diffuse lobe: the high half holds its cover's darkening instead (1, physical, is the only
 			// value the normal form makes; OpenPBR's coat_darkening would go here).
 			out.record.push_back(Unorm(p.roughness, 16) | (Unorm(p.hasMedium ? 1.0 : p.diffuseRoughness, 16) << 16));
 			if (IsRegistered(p)) {
-				out.record.insert(out.record.end(), p.kindRecord.begin(), p.kindRecord.end());
+				const uint32_t recordWords = PayloadWords(static_cast<uint32_t>(p.kind)) - kRecordSlabWords;
+				out.record.insert(out.record.end(), p.kindRecord.begin(), p.kindRecord.begin() + recordWords);
 			}
 		}
-		// Extra bases, then variants in closure order.
+		// Extra bases, then the extensions in closure order: one glint per flagged closure without the table (layout 7's
+		// bytes), else the table word and each payload at its kind's size.
 		for (size_t b = 1; b < bases.size(); ++b) {
 			const auto oct = OctEncode(bases[b]);
 			out.record.push_back(Snorm16(oct[0]) | (Snorm16(oct[1]) << 16));
 		}
+		struct Entry {
+			uint32_t closure;
+			const RecordExtension* extension;
+		};
+		std::vector<Entry> entries;
+		bool table = false;
 		for (size_t i = 0; i < n; ++i) {
-			if (!ExtrasGlint(s, i)) {
-				continue;
+			if (s.extras.empty()) {
+				break;
 			}
-			if (IsFuzz(form.closures[i].parameters)) {
-				throw std::invalid_argument("EncodeSurface: a Fuzz closure has no specular lobe to carry a glint");
+			const std::vector<RecordExtension>& list = s.extras[i].extensions;
+			if (list.size() > kMaxExtensionsPerClosure) {
+				throw std::invalid_argument("EncodeSurface: a closure carries more than 2 extensions; fit the surface first");
 			}
-			std::array<uint32_t, 4> g = EncodeGlint(s.extras[i].glintContext);
-			g[1] = (g[1] & ~(63u << kGlintStrengthShift)) | (Unorm(s.extras[i].glintStrength, 6) << kGlintStrengthShift);
-			out.record.insert(out.record.end(), g.begin(), g.end());
+			table = table || list.size() > 1;
+			for (size_t k = 0; k < list.size(); ++k) {
+				const RecordExtension& e = list[k];
+				for (size_t j = 0; j < k; ++j) {
+					if (list[j].kind == e.kind) {
+						throw std::invalid_argument("EncodeSurface: two extensions of one kind on a closure");
+					}
+				}
+				ExtensionWords(static_cast<uint32_t>(e.kind)); // rejects kinds storage has no payload for
+				if (IsFuzz(form.closures[i].parameters) && KindOf(e.kind).Interface() == ExtensionInterface::Distribution) {
+					throw std::invalid_argument("EncodeSurface: a Fuzz closure has no specular lobe for a Distribution extension");
+				}
+				table = table || e.kind != ExtensionKind::Glint;
+				entries.push_back({ static_cast<uint32_t>(i), &e });
+			}
+		}
+		if (table) {
+			if (entries.size() > kRecordMaxExtensions) {
+				throw std::invalid_argument("EncodeSurface: more than 4 extensions in one record; fit the surface first");
+			}
+			uint32_t word = Put(static_cast<uint32_t>(entries.size()), 0, kTableCountBits);
+			for (size_t e = 0; e < entries.size(); ++e) {
+				const uint32_t entry = Put(entries[e].closure, 0, 2) | Put(static_cast<uint32_t>(entries[e].extension->kind), 2, kKindBits);
+				word |= Put(entry, kTableEntryShift + kTableEntryBits * static_cast<uint32_t>(e), kTableEntryBits);
+			}
+			out.record.push_back(word);
+			h.extensionTable = true;
+		}
+		for (const Entry& entry : entries) {
+			const RecordExtension& e = *entry.extension;
+			const uint32_t words = ExtensionWords(static_cast<uint32_t>(e.kind));
+			std::array<uint32_t, 8> w = e.words;
+			const uint32_t strengthWord = e.kind == ExtensionKind::Glint ? 1u : 0u;
+			w[strengthWord] = (w[strengthWord] & ~kStrengthMask) | (Unorm(e.strength, 6) << kStrengthShift);
+			out.record.insert(out.record.end(), w.begin(), w.begin() + words);
 		}
 		out.header = EncodeRecordHeader(h);
 		return out;
@@ -552,21 +636,29 @@ namespace slab {
 		}
 		const uint32_t n = h.closureCount;
 		uint32_t words = n; // shape and fractions
-		uint32_t variants = 0;
+		uint32_t extended = 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			const uint32_t kind = Field(record[0], kShapeKindShift + kKindBits * i, kKindBits);
-			if (kind != static_cast<uint32_t>(ClosureKind::Fuzz) && Field(record[words], kVariantBit, 1) != 0) {
-				++variants;
-			}
+			extended += Field(record[words], kExtendedBit, 1);
 			words += PayloadWords(kind);
 		}
-		return words + h.extraBases * kRecordBasisWords + variants * kRecordGlintWords;
+		words += h.extraBases * kRecordBasisWords;
+		if (!h.extensionTable) {
+			return words + extended * kRecordGlintWords;
+		}
+		const uint32_t table = record[words++];
+		const uint32_t count = Field(table, 0, kTableCountBits);
+		for (uint32_t e = 0; e < count; ++e) {
+			const uint32_t entry = Field(table, kTableEntryShift + kTableEntryBits * e, kTableEntryBits);
+			words += ExtensionWords(Field(entry, 2, kKindBits));
+		}
+		return words;
 	}
 
 	RecordSurface DecodeSurface(uint32_t header, const GuideTexels& g, std::span<const uint32_t> record) {
 		const RecordHeader h = DecodeRecordHeader(header);
 		if (h.layoutVersion != kRecordLayoutVersion) {
-			throw std::invalid_argument("DecodeSurface: not a layout 7 header");
+			throw std::invalid_argument("DecodeSurface: not a layout 8 header");
 		}
 		RecordSurface s;
 		s.emission = { FromHalf(g.emissive[0]), FromHalf(g.emissive[1]), FromHalf(g.emissive[2]) };
@@ -646,7 +738,7 @@ namespace slab {
 		// Payloads.
 		uint32_t at = n;
 		std::vector<uint32_t> basisOf(n, 0);
-		std::vector<bool> glint(n, false);
+		std::vector<bool> extended(n, false);
 		const auto need = [&](uint32_t words) {
 			if (at + words > record.size()) {
 				throw std::invalid_argument("DecodeSurface: short record");
@@ -661,6 +753,7 @@ namespace slab {
 			p.emission = Splat(0.0);
 			const bool inTop = InTop(s.form, i);
 			c.crossing = inTop ? 1.0 : -1.0;
+			extended[i] = Field(record[at], kExtendedBit, 1) != 0;
 			if (kind == static_cast<uint32_t>(ClosureKind::Fuzz)) {
 				p.diffuseAlbedo = UnpackRgb10(record[at], true);
 				p.roughness = FromUnorm(record[at + 1], 16);
@@ -672,7 +765,6 @@ namespace slab {
 			}
 			const uint32_t w0 = record[at];
 			p.hasMedium = Field(w0, kMediumBit, 1) != 0;
-			glint[i] = Field(w0, kVariantBit, 1) != 0;
 			if (p.hasMedium) {
 				p.diffuseAlbedo = Splat(0.0);
 				p.mediumTransmittance = UnpackRgb10(w0, false);
@@ -687,10 +779,11 @@ namespace slab {
 			p.diffuseRoughness = p.hasMedium ? 0.0 : FromUnorm(record[at + 3] >> 16, 16);
 			at += kRecordSlabWords;
 			if (IsRegisteredKindId(kind)) {
-				for (uint32_t k = 0; k < 4; ++k) {
+				const uint32_t recordWords = PayloadWords(kind) - kRecordSlabWords;
+				for (uint32_t k = 0; k < recordWords; ++k) {
 					p.kindRecord[k] = record[at + k];
 				}
-				at += 4;
+				at += recordWords;
 			}
 		}
 		std::vector<Vec3> bases{ basis0 };
@@ -704,13 +797,41 @@ namespace slab {
 				throw std::invalid_argument("DecodeSurface: a basis index past the table");
 			}
 			s.extras[i].normal = bases[basisOf[i]];
-			if (glint[i]) {
-				need(kRecordGlintWords);
-				const std::array<uint32_t, 4> words{ record[at], record[at + 1], record[at + 2], record[at + 3] };
-				at += kRecordGlintWords;
-				s.extras[i].glint = true;
-				s.extras[i].glintContext = DecodeGlint(words);
-				s.extras[i].glintStrength = FromUnorm(words[1] >> kGlintStrengthShift, 6);
+		}
+		// The extensions: one glint per flagged closure without the table, else the table's entries in order.
+		const auto read = [&](uint32_t closure, uint32_t kind) {
+			const uint32_t words = ExtensionWords(kind);
+			need(words);
+			RecordExtension e;
+			e.kind = static_cast<ExtensionKind>(kind);
+			for (uint32_t k = 0; k < words; ++k) {
+				e.words[k] = record[at + k];
+			}
+			at += words;
+			const uint32_t strengthWord = e.kind == ExtensionKind::Glint ? 1u : 0u;
+			e.strength = FromUnorm(e.words[strengthWord] >> kStrengthShift, 6);
+			e.words[strengthWord] &= ~kStrengthMask;
+			if (closure >= n || !extended[closure]) {
+				throw std::invalid_argument("DecodeSurface: an extension on a closure whose payload has no extension bit");
+			}
+			s.extras[closure].extensions.push_back(e);
+		};
+		if (!h.extensionTable) {
+			for (uint32_t i = 0; i < n; ++i) {
+				if (extended[i]) {
+					read(i, static_cast<uint32_t>(ExtensionKind::Glint));
+				}
+			}
+		} else {
+			need(kRecordExtensionTableWords);
+			const uint32_t table = record[at++];
+			const uint32_t count = Field(table, 0, kTableCountBits);
+			if (count == 0 || count > kRecordMaxExtensions) {
+				throw std::invalid_argument("DecodeSurface: bad extension table count");
+			}
+			for (uint32_t e = 0; e < count; ++e) {
+				const uint32_t entry = Field(table, kTableEntryShift + kTableEntryBits * e, kTableEntryBits);
+				read(Field(entry, 0, 2), Field(entry, 2, kKindBits));
 			}
 		}
 		return s;

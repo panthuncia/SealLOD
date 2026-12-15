@@ -19,7 +19,6 @@ namespace slab {
 
 		using detail::SpecularAlbedo;
 
-		FuzzParameters FuzzOf(const SlabParameters& p) { return { Clamp01(p.diffuseAlbedo), std::clamp(p.roughness, 0.0, 1.0) }; }
 
 		bool Transmits(const SlabParameters& p) { return p.hasMedium || p.kind == ClosureKind::Fuzz; }
 
@@ -42,13 +41,8 @@ namespace slab {
 			return m;
 		}
 
-		// A closure as the kinds see it (SlabNormalForm.cpp KindClosureOf).
-		SurfaceClosure KindClosure(const SlabParameters& p) {
-			if (p.kind == ClosureKind::Fuzz) {
-				return MakeFuzzClosure(FuzzOf(p));
-			}
-			return KindOf(p.kind).FromBase(MakeSlabClosure(p), p.kindRecord);
-		}
+		// A closure as the kinds see it.
+		SurfaceClosure KindClosure(const SlabParameters& p) { return MakeKindClosure(p); }
 
 		LobeValues AverageLobes(const SlabTables& t, const SlabParameters& p) {
 			if (p.kind == ClosureKind::Slab) {
@@ -166,12 +160,7 @@ namespace slab {
 			return p;
 		}
 
-		uint32_t KindPayloadWords(ClosureKind kind) {
-			if (kind == ClosureKind::Slab) {
-				return kRecordSlabWords;
-			}
-			return kind == ClosureKind::Fuzz ? kRecordFuzzWords : kRecordRegisteredWords;
-		}
+		uint32_t KindPayloadWords(ClosureKind kind) { return RecordClosureWords(kind); }
 
 		// The surface form read as a binary tree whose nodes keep their ids while the fit rewrites it: closures 0..C-1, splits
 		// C.., then the Mix splits a Sink adds. tables == nullptr is the shape mode the planner runs: structure only.
@@ -332,9 +321,10 @@ namespace slab {
 			void Merge(int i, int j) {
 				const int top = ClusterTop(i);
 				const double wj = nodes[j].weight;
-				// The shape annotations: one normal stays one; two become their (new) average. A glint is kept if either has one.
+				// The shape annotations: one normal stays one; two become their (new) average. An extension is kept if either has it
+				// (MergeExtensions: the first's, then the second's, up to two).
 				const uint32_t basis = nodes[i].closure.basis == nodes[j].closure.basis ? nodes[i].closure.basis : FreshBasis();
-				const bool variant = nodes[i].closure.variant || nodes[j].closure.variant;
+				const ExtensionKindList extensions = UnionExtensionKinds(nodes[i].closure.extensions, nodes[j].closure.extensions);
 				const bool slab = nodes[i].closure.parameters.kind != nodes[j].closure.parameters.kind;
 				if (tables != nullptr) {
 					NormalFormClosure a = nodes[i].closure;
@@ -346,7 +336,7 @@ namespace slab {
 					nodes[i].closure.parameters.kind = ClosureKind::Slab; // different kinds merge as Slab
 				}
 				nodes[i].closure.basis = basis;
-				nodes[i].closure.variant = variant;
+				nodes[i].closure.extensions = extensions;
 				AddToAncestors(j, top, -wj);
 				AddToAncestors(i, top, wj);
 				nodes[i].weight += wj;
@@ -385,9 +375,9 @@ namespace slab {
 				presence = (std::min)(presence, 1.0);
 				const double share = 1.0 / static_cast<double>(leaves.size());
 				for (int k : leaves) {
-					nodes[k].closure.variant = nodes[k].closure.variant || nodes[t].closure.variant;
+					nodes[k].closure.extensions = UnionExtensionKinds(nodes[k].closure.extensions, nodes[t].closure.extensions);
 					const uint32_t basis = nodes[k].closure.basis;
-					const bool variant = nodes[k].closure.variant;
+					const ExtensionKindList extensions = nodes[k].closure.extensions;
 					double added = nodes[t].weight * (1.0 - presence) * share;
 					if (tables != nullptr) {
 						NormalFormClosure top = nodes[t].closure;
@@ -396,7 +386,7 @@ namespace slab {
 						base.weight = nodes[k].weight;
 						nodes[k].closure = FoldCover(*tables, top, base, w, presence, share, foldRoughness);
 						nodes[k].closure.basis = basis;
-						nodes[k].closure.variant = variant;
+						nodes[k].closure.extensions = extensions;
 						added = nodes[k].closure.weight - nodes[k].weight;
 					} else if (nodes[t].closure.parameters.kind != nodes[k].closure.parameters.kind) {
 						nodes[k].closure.parameters.kind = ClosureKind::Slab; // a fold merges through ToSlab
@@ -440,17 +430,17 @@ namespace slab {
 				case FitOpKind::Merge: Merge(static_cast<int>(op.first), static_cast<int>(op.second)); break;
 				case FitOpKind::Fold: Fold(static_cast<int>(op.first)); break;
 				case FitOpKind::Sink: Sink(static_cast<int>(op.first), static_cast<int>(op.second)); break;
-				case FitOpKind::DropVariant: nodes[op.first].closure.variant = false; break;
+				case FitOpKind::DropExtension: nodes[op.first].closure.extensions.PopBack(); break;
 				case FitOpKind::ToSlab: {
 					Node& n = nodes[op.first];
 					if (tables != nullptr) {
 						NormalFormClosure c = n.closure;
 						c.weight = n.weight;
 						const uint32_t basis = c.basis;
-						const bool variant = c.variant;
+						const ExtensionKindList extensions = c.extensions;
 						n.closure = slab::ToSlab(*tables, c);
 						n.closure.basis = basis;
-						n.closure.variant = variant;
+						n.closure.extensions = extensions;
 					} else {
 						n.closure.parameters.kind = ClosureKind::Slab;
 					}
@@ -461,8 +451,8 @@ namespace slab {
 
 			FitCounts Counts() const {
 				FitCounts c;
-				uint32_t payload = 0, variants = 0;
-				bool slab = true;
+				uint32_t payload = 0, units = 0;
+				bool slab = true, table = false;
 				std::set<uint32_t> bases;
 				for (size_t n = 0; n < nodes.size(); ++n) {
 					if (!nodes[n].alive || !IsLeaf(static_cast<int>(n))) {
@@ -472,13 +462,19 @@ namespace slab {
 					++c.closures;
 					c.covers += IsCover(static_cast<int>(n)) ? 1u : 0u;
 					payload += 4u * KindPayloadWords(closure.parameters.kind);
-					variants += closure.variant ? 1u : 0u;
+					c.extensions += closure.extensions.Size();
+					table = table || closure.extensions.Size() > 1;
+					for (ExtensionKind kind : closure.extensions) {
+						units += RecordExtensionWords(kind) / 4u;
+						table = table || kind != ExtensionKind::Glint;
+					}
 					slab = slab && closure.parameters.kind == ClosureKind::Slab;
 					bases.insert(closure.basis);
 				}
-				const bool simple = c.closures == 1 && slab && variants == 0;
+				const bool simple = c.closures == 1 && slab && c.extensions == 0;
 				c.recordBytes = c.closures == 0 || simple ? 0u
-					: 4u * c.closures + payload + 4u * kRecordBasisWords * static_cast<uint32_t>(bases.size() - 1) + 4u * kRecordGlintWords * variants;
+					: 4u * c.closures + payload + 4u * kRecordBasisWords * static_cast<uint32_t>(bases.size() - 1) + 16u * units
+						+ (table ? 4u * kRecordExtensionTableWords : 0u);
 				return c;
 			}
 
@@ -544,7 +540,8 @@ namespace slab {
 		std::vector<Candidate> GenericCandidates(const FitTree& t, const FitBudget& budget) {
 			const FitCounts c = t.Counts();
 			const int closuresOver = c.closures > budget.closures ? 1 : 0;
-			const int bytesOver = c.recordBytes > budget.recordBytes ? 1 : 0;
+			// More extensions than storage holds counts as over the byte cap: the same last resorts reduce both.
+			const int bytesOver = c.recordBytes > budget.recordBytes || c.extensions > kRecordMaxExtensions ? 1 : 0;
 			const int coversOver = c.covers > budget.covers ? 1 : 0;
 			const bool coversOnly = coversOver && !closuresOver && !bytesOver;
 			std::vector<Candidate> out;
@@ -590,8 +587,8 @@ namespace slab {
 					const NormalFormClosure& closure = t.nodes[n].closure;
 					Candidate k;
 					k.reduces = 1;
-					if (closure.variant) {
-						k.op = { FitOpKind::DropVariant, static_cast<uint32_t>(n), 0, 4 };
+					if (!closure.extensions.Empty()) {
+						k.op = { FitOpKind::DropExtension, static_cast<uint32_t>(n), 0, 4 };
 						out.push_back(k);
 					} else if (IsRegisteredKindId(static_cast<uint32_t>(closure.parameters.kind))) {
 						k.op = { FitOpKind::ToSlab, static_cast<uint32_t>(n), 0, 5 };
@@ -690,18 +687,12 @@ namespace slab {
 	} // namespace
 
 	Vec3 LeafTransmittanceOf(const SlabTables& tables, const NormalFormClosure& c) {
-		const SlabParameters& p = c.parameters;
-		if (p.kind == ClosureKind::Fuzz) {
-			const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(p), 1.0);
-			return KindOf(fuzz).Transmission(tables, fuzz, 1.0);
+		// The closure's cover role (ClosureKindModel::MakeCover): a Dielectric cover's media, any other kind's tau(1).
+		const SurfaceCover cover = MakeClosureCover(c.parameters, c.crossing);
+		if (cover.kind == CoverKind::Dielectric) {
+			return DielectricCoverParametersOf(cover).transmittance;
 		}
-		if (!p.hasMedium) {
-			return Splat(0.0);
-		}
-		if (c.crossing <= 0.0) {
-			return Splat(1.0);
-		}
-		return detail::PowVec(Clamp01(p.mediumTransmittance), c.crossing / (std::max)(p.mediumDistance, 1.0e-12));
+		return KindOf(cover).Transmission(tables, cover, 1.0);
 	}
 
 	NormalFormClosure ToSlab(const SlabTables& tables, const NormalFormClosure& c) {
@@ -805,24 +796,8 @@ namespace slab {
 		const NormalFormClosure sb = ToSlab(tables, base);
 
 		// t over b: the layer fit.
-		CoverSummary summary;
-		summary.coverage = 1.0;
+		CoverSummary summary = SummaryOfCover(MakeClosureCover(top.parameters, top.crossing));
 		summary.weight = top.weight;
-		if (top.parameters.kind == ClosureKind::Fuzz) {
-			summary.kind = CoverKind::Fuzz;
-			summary.transmittance = Splat(1.0);
-			summary.top.kind = ClosureKind::Fuzz;
-			summary.top.diffuseAlbedo = top.parameters.diffuseAlbedo;
-			summary.top.roughness = top.parameters.roughness;
-			summary.top.f0 = Splat(0.0);
-			summary.top.f90 = Splat(0.0);
-		} else {
-			summary.transmittance = top.parameters.hasMedium ? tTop : Splat(0.0);
-			summary.top.diffuseAlbedo = Splat(0.0);
-			summary.top.f0 = top.parameters.f0;
-			summary.top.f90 = top.parameters.f90;
-			summary.top.roughness = top.parameters.roughness;
-		}
 		const CoverModel cover(summary);
 		const Vec3 tau = cover.Transmission(1.0);
 		const Vec3 twice = tau * tau;
@@ -903,20 +878,38 @@ namespace slab {
 		return { sum * (1.0 / (length * (wa + wb))), (std::min)(alpha2 + 2.0 * (1.0 - length) / length, 1.0) };
 	}
 
-	GlintFit MergeGlint(const GlintFit& a, const GlintFit& b, double wa, double wb) {
+	std::vector<RecordExtension> MergeExtensions(const std::vector<RecordExtension>& a, const std::vector<RecordExtension>& b, double wa, double wb) {
 		if (wb <= 0.0) {
 			return a;
 		}
 		if (wa <= 0.0) {
 			return b;
 		}
-		GlintFit out;
-		out.present = a.present || b.present;
-		if (!out.present) {
-			return out;
+		const double s = wa + wb;
+		std::vector<RecordExtension> out;
+		for (const RecordExtension& e : a) {
+			RecordExtension merged = e;
+			const auto other = std::find_if(b.begin(), b.end(), [&](const RecordExtension& x) { return x.kind == e.kind; });
+			merged.strength = (e.strength * wa + (other != b.end() ? other->strength * wb : 0.0)) / s;
+			out.push_back(merged);
 		}
-		out.context = a.present ? a.context : b.context;
-		out.strength = ((a.present ? a.strength : 0.0) * wa + (b.present ? b.strength : 0.0) * wb) / (wa + wb);
+		for (const RecordExtension& e : b) {
+			if (std::none_of(a.begin(), a.end(), [&](const RecordExtension& x) { return x.kind == e.kind; })) {
+				RecordExtension merged = e;
+				merged.strength = e.strength * wb / s;
+				out.push_back(merged);
+			}
+		}
+		while (out.size() > kMaxExtensionsPerClosure) {
+			// The lightest goes; among equals, the last.
+			size_t lightest = out.size() - 1;
+			for (size_t k = out.size(); k-- > 0;) {
+				if (out[k].strength < out[lightest].strength) {
+					lightest = k;
+				}
+			}
+			out.erase(out.begin() + static_cast<std::ptrdiff_t>(lightest));
+		}
 		return out;
 	}
 
@@ -929,7 +922,7 @@ namespace slab {
 		case FitOpKind::Merge: return "merge";
 		case FitOpKind::Fold: return "fold";
 		case FitOpKind::Sink: return "sink";
-		case FitOpKind::DropVariant: return "dropvariant";
+		case FitOpKind::DropExtension: return "dropextension";
 		case FitOpKind::ToSlab: return "toslab";
 		}
 		return "?";

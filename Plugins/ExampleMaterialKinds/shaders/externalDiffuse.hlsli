@@ -108,8 +108,8 @@ struct SlabClosureExternalDiffuse : ISlabClosureKind
     }
 
     // The record of the material's parameters (ExternalDiffuseKindModel::EncodeRecord): sigma (0.5 when absent), then the
-    // tint's r, g, b (1 when absent; one value is grey), each clamped to [0, 1].
-    uint4 EncodeRecord(float4 parameters, uint count)
+    // tint's r, g, b (1 when absent; one value is grey), each clamped to [0, 1]. A 4-word record: record1 is zero.
+    void EncodeRecord(float4 parameters, float4 parameters1, uint count, out uint4 record0, out uint4 record1)
     {
         const float sigma = count > 0u ? saturate(parameters.x) : 0.5f;
         float3 tint = 1.0f.xxx;
@@ -123,13 +123,14 @@ struct SlabClosureExternalDiffuse : ISlabClosureKind
             tint.y = count > 2u ? saturate(parameters.z) : 1.0f;
             tint.z = count > 3u ? saturate(parameters.w) : 1.0f;
         }
-        return uint4(asuint(sigma), asuint(tint));
+        record0 = uint4(asuint(sigma), asuint(tint));
+        record1 = uint4(0u, 0u, 0u, 0u);
     }
 
     // A Slab closure turned into this kind (the base's diffuse albedo, p0.rgb, times the record's tint).
-    SlabSurfaceClosure FromBase(SlabSurfaceClosure base, uint4 record)
+    SlabSurfaceClosure FromBase(SlabSurfaceClosure base, uint4 record0, uint4 record1)
     {
-        return SlabMakeExternalDiffuseClosure(base.p0.rgb * asfloat(record.yzw), asfloat(record.x), base.normal, base.weight, base.cover);
+        return SlabMakeExternalDiffuseClosure(base.p0.rgb * asfloat(record0.yzw), asfloat(record0.x), base.normal, base.weight, base.cover);
     }
 };
 

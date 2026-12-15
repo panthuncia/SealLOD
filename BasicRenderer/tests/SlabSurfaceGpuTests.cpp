@@ -4,7 +4,7 @@
 // compared: Evaluate, DirectionalAlbedo, Sample (direction, then the CPU's pdf and value at the GPU's direction), Pdf,
 // Emission and the guide. Surfaces: the CPU tests' dielectric, metals, EON, varnished metal, velvet and fuzz over the
 // varnished metal (nested covers), a two-closure mix with distinct normals, a near-mirror dielectric at the roughness
-// floor, and glinted metals and a glinted varnish base (the Glint distribution variant, P5b.2) at sparse to dense levels. Lights cover the whole sphere, so zero responses
+// floor, and glinted metals and a glinted varnish base (the Glint extension, P5b.2) at sparse to dense levels. Lights cover the whole sphere, so zero responses
 // below each closure's horizon are checked too.
 
 #include <algorithm>
@@ -33,7 +33,7 @@ namespace {
 		int32_t header[4];
 		float closureData[kSurfaceMaxClosures * 5][4]; // p0 p1 p2 (normal, weight) (kind, cover)
 		float coverData[kSurfaceMaxCovers * 5][4];     // p0 p1 p2 (normal, coverage) (kind, weight, parent)
-		float variantData[4][4];                       // p0 p1 p2 (kind, closure, count)
+		float extensionData[4][4];                     // p0 p1 p2 (kind, closure, count, strength)
 		float emission[4];
 	};
 	static_assert(sizeof(SurfaceCase) == 16 * (9 + 5 * kSurfaceMaxClosures + 5 * kSurfaceMaxCovers));
@@ -124,7 +124,7 @@ namespace {
 	}
 
 	EvaluatedSurface Glinted(EvaluatedSurface s, const GlintContext& g, uint32_t closure) {
-		s.variants.push_back(MakeGlintVariant(g, closure));
+		s.extensions.push_back(MakeGlintExtension(g, closure));
 		return s;
 	}
 
@@ -190,9 +190,9 @@ namespace {
 			Put(c.coverData[k * 5 + 3], cover.normal, cover.coverage);
 			Put(c.coverData[k * 5 + 4], { double(cover.kind), cover.weight, double(cover.parent) }, 0.0);
 		}
-		for (const SurfaceVariant& d : s.variants) {
-			PutPayload(&c.variantData[0], d.payload);
-			Put(c.variantData[3], { double(d.kind), double(d.closure), double(s.variants.size()) }, 0.0);
+		for (const SurfaceExtension& d : s.extensions) {
+			PutPayload(&c.extensionData[0], d.payload);
+			Put(c.extensionData[3], { double(d.kind), double(d.closure), double(s.extensions.size()) }, d.strength);
 		}
 		Put(c.emission, s.emission, 0.0);
 	}
@@ -219,12 +219,13 @@ namespace {
 			cover.parent = int(c.coverData[k * 5 + 4][2]);
 			s.covers.push_back(cover);
 		}
-		if (c.variantData[3][2] > 0.0f) {
-			SurfaceVariant d;
-			d.payload = GetPayload(&c.variantData[0]);
-			d.kind = VariantKind(uint32_t(c.variantData[3][0]));
-			d.closure = uint32_t(c.variantData[3][1]);
-			s.variants.push_back(d);
+		if (c.extensionData[3][2] > 0.0f) {
+			SurfaceExtension d;
+			d.payload = GetPayload(&c.extensionData[0]);
+			d.kind = ExtensionKind(uint32_t(c.extensionData[3][0]));
+			d.closure = uint32_t(c.extensionData[3][1]);
+			d.strength = c.extensionData[3][3];
+			s.extensions.push_back(d);
 		}
 		s.emission = Get(c.emission);
 		s.emissionCover = c.header[2];
@@ -342,13 +343,13 @@ int main() {
 			// at sigma 1e-3, grazing half vectors on a smooth base): the glint's own conditioning, allowed on top of each
 			// glint-sensitive tolerance as 8 x that, at the direction compared.
 			const auto Conditioning = [&](Vec3 light) {
-				if (model.Surface().variants.empty()) return 0.0;
-				const SurfaceVariant& d = model.Surface().variants[0];
+				if (model.Surface().extensions.empty()) return 0.0;
+				const SurfaceExtension& d = model.Surface().extensions[0];
 				const SurfaceClosure& closure = model.Surface().closures[d.closure];
 				const LocalFrame frame = MakeLocalFrame(closure.normal);
 				const double roughness = KindOf(closure).Shape(tables, closure).roughness, alpha = roughness * roughness;
 				const Vec3 h = Normalize(frame.ToLocal(light) + frame.ToLocal(Get(c.v)));
-				return h.z > 0.0 ? 8.0 * 6.0e-8 / GlintAngularSigma(GlintDiskComplement(h, alpha), alpha, GlintVariantContext(d).microRoughness) : 0.0;
+				return h.z > 0.0 ? 8.0 * 6.0e-8 / GlintAngularSigma(GlintDiskComplement(h, alpha), alpha, GlintExtensionContext(d).microRoughness) : 0.0;
 			};
 			const SurfaceResponse f = model.Evaluate(l, v);
 			e[kEvaluate] = (std::max)(TripleError(out + 0, f.diffuse, 1.0e-3), TripleError(out + 4, f.specular, 1.0e-3));
@@ -356,14 +357,14 @@ int main() {
 			e[kAlbedo] = (std::max)(TripleError(out + 8, a.diffuse, 1.0e-3), TripleError(out + 12, a.specular, 1.0e-3));
 			e[kEmission] = TripleError(out + 24, model.Emission(v), 1.0e-6);
 			e[kPdf] = ScalarError(out[27], model.Pdf(l, v), 1.0e-3);
-			if (!model.Surface().variants.empty()) {
-				const SurfaceVariant& d = model.Surface().variants[0];
+			if (!model.Surface().extensions.empty()) {
+				const SurfaceExtension& d = model.Surface().extensions[0];
 				const SurfaceClosure& closure = model.Surface().closures[d.closure];
 				const LocalFrame frame = MakeLocalFrame(closure.normal);
 				const double roughness = KindOf(closure).Shape(tables, closure).roughness;
 				const Vec3 h = Normalize(frame.ToLocal(l) + frame.ToLocal(v));
 				// S has mean 1: an absolute floor of 1e-2 on that scale.
-				e[kModulation] = h.z > 0.0 ? ScalarError(out[30], KindOf(d).Modulation(d, roughness * roughness, h), 1.0e-2) : 0.0;
+				e[kModulation] = h.z > 0.0 ? ScalarError(out[30], KindOf(d).Modulation(d, roughness * roughness, h, frame), 1.0e-2) : 0.0;
 			}
 			{
 				const double conditioning = Conditioning(l);

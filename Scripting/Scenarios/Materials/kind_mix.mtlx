@@ -1,0 +1,214 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    KindMix.cs: the example module's registered kinds per pixel (Materials_Overhaul_Plan.md §11.4, OP8.1). The demo registers
+    them at startup (Plugins/ExampleMaterialKinds, example_kinds::RegisterExampleKinds): the closure kinds EXTERNAL_DIFFUSE (16,
+    a 16-byte record) and EXTERNAL_TWO_TONE (17, a 32-byte record) and the Distribution extension EXAMPLE_BRUSH (16).
+
+    Each mixed material's weight is w = clamp(material.kindMix + material.kindPixel p, 0, 1), two per-frame dynamic values
+    (default 0) the scenario sets, and p a per-pixel weight: a texture's red channel (a placeholder file: the demo samples its
+    procedural texture there, 0.15 to 0.85) or a procedural ramp (the UV set's v). One program serves every step, so no
+    endpoint is folded away at compile time:
+      M_km_diffuse        EXTERNAL_DIFFUSE alone (warm, sigma 0.8)            the endpoint w = 0 of the two Mixes below
+      M_km_slab           a blue Slab alone (roughness 0.3)                    the endpoint w = 1
+      M_km_mix_tex        Mix(EXTERNAL_DIFFUSE, Slab, w), p the texture's channel
+      M_km_mix_ramp       Mix(EXTERNAL_DIFFUSE, Slab, w), p the ramp
+      M_km_coat_diffuse   Layer(coat, EXTERNAL_DIFFUSE)                        the endpoint w = 0 of M_km_coat_mix
+      M_km_coat_slab      Layer(coat, Slab)                                    its endpoint w = 1
+      M_km_coat_mix       Layer(coat, Mix(EXTERNAL_DIFFUSE, Slab, w)), p the ramp
+      M_km_two_tone       EXTERNAL_TWO_TONE alone (A warm, B blue: B where light and view graze)
+      M_km_mix_two_tone   Mix(EXTERNAL_TWO_TONE, Slab, w), p the texture's channel; endpoints M_km_two_tone and M_km_slab
+      M_km_brush_plain    a polished copper Slab (roughness 0.3)
+      M_km_brush          the same with br_ext_example_brush: amplitude material.kindPixel (0.2 + the texture's channel), so
+                          0 (the plain Slab) except at the scenario's per-pixel step; direction world +x
+  -->
+
+  <!-- The definitions the example module registers with its kinds (RegisteredKindSchema, RegisteredExtensionSchema): a closure
+       kind's are br_slab's inputs FromBase starts from, then the kind's record; an extension's are `in`, then its parameters.
+       A document must declare them the same, defaults included. -->
+  <nodedef name="ND_br_external_diffuse" node="br_external_diffuse" nodegroup="pbr" doc="EXTERNAL_DIFFUSE (kind id 16): Fujii Oren-Nayar diffuse, sigma and tint as its record.">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="f90" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="roughness" type="float" value="0.5" />
+    <input name="diffuse_roughness" type="float" value="0.0" />
+    <input name="emission" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="sigma" type="float" value="0.5" />
+    <input name="tint" type="color3" value="1.0, 1.0, 1.0" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodedef name="ND_br_external_two_tone" node="br_external_two_tone" nodegroup="pbr" doc="EXTERNAL_TWO_TONE (kind id 17): a two-colour reciprocal diffuse, colours A and B as its 32-byte record.">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="f90" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="roughness" type="float" value="0.5" />
+    <input name="diffuse_roughness" type="float" value="0.0" />
+    <input name="emission" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="color_a" type="color3" value="0.8, 0.3, 0.2" />
+    <input name="color_b" type="color3" value="0.2, 0.4, 0.9" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodedef name="ND_br_ext_example_brush" node="br_ext_example_brush" nodegroup="pbr" doc="EXAMPLE_BRUSH (extension id 16): S(h) = 1 + a cos(2 phi_h) about a world direction.">
+    <input name="in" type="brsurface" />
+    <input name="amplitude" type="float" value="0.5" />
+    <input name="direction" type="vector3" value="1.0, 0.0, 0.0" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+
+  <!-- The weights: w = clamp(kindMix + kindPixel p, 0, 1) with p the texture's channel (w_tex) or the ramp (w_ramp), and the
+       brush's amplitude kindPixel (0.2 + the texture's channel). -->
+  <nodegraph name="NG_weights">
+    <texcoord name="uv" type="vector2" />
+    <image name="tex" type="color3">
+      <input name="file" type="filename" value="textures/kind_mix_weight.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <extract name="tex_r" type="float">
+      <input name="in" type="color3" nodename="tex" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="ramp" type="float">
+      <input name="in" type="vector2" nodename="uv" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <br_external name="kind_mix" type="float">
+      <input name="name" type="string" value="material.kindMix" />
+      <input name="default" type="float" value="0.0" />
+    </br_external>
+    <br_external name="kind_pixel" type="float">
+      <input name="name" type="string" value="material.kindPixel" />
+      <input name="default" type="float" value="0.0" />
+    </br_external>
+    <multiply name="pixel_tex" type="float">
+      <input name="in1" type="float" nodename="kind_pixel" />
+      <input name="in2" type="float" nodename="tex_r" />
+    </multiply>
+    <multiply name="pixel_ramp" type="float">
+      <input name="in1" type="float" nodename="kind_pixel" />
+      <input name="in2" type="float" nodename="ramp" />
+    </multiply>
+    <add name="sum_tex" type="float">
+      <input name="in1" type="float" nodename="kind_mix" />
+      <input name="in2" type="float" nodename="pixel_tex" />
+    </add>
+    <add name="sum_ramp" type="float">
+      <input name="in1" type="float" nodename="kind_mix" />
+      <input name="in2" type="float" nodename="pixel_ramp" />
+    </add>
+    <clamp name="w_tex_c" type="float">
+      <input name="in" type="float" nodename="sum_tex" />
+    </clamp>
+    <clamp name="w_ramp_c" type="float">
+      <input name="in" type="float" nodename="sum_ramp" />
+    </clamp>
+    <add name="tex_lifted" type="float">
+      <input name="in1" type="float" nodename="tex_r" />
+      <input name="in2" type="float" value="0.2" />
+    </add>
+    <multiply name="brush_amplitude" type="float">
+      <input name="in1" type="float" nodename="kind_pixel" />
+      <input name="in2" type="float" nodename="tex_lifted" />
+    </multiply>
+    <output name="w_tex" type="float" nodename="w_tex_c" />
+    <output name="w_ramp" type="float" nodename="w_ramp_c" />
+    <output name="amplitude" type="float" nodename="brush_amplitude" />
+  </nodegraph>
+
+  <br_external_diffuse name="clay" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.75, 0.5, 0.35" />
+    <input name="sigma" type="float" value="0.8" />
+  </br_external_diffuse>
+  <br_slab name="blue" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.2, 0.35, 0.6" />
+    <input name="roughness" type="float" value="0.3" />
+  </br_slab>
+  <br_external_two_tone name="two_tone" type="brsurface">
+    <input name="color_a" type="color3" value="0.85, 0.55, 0.2" />
+    <input name="color_b" type="color3" value="0.15, 0.45, 0.95" />
+  </br_external_two_tone>
+  <br_slab name="coat" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.08" />
+    <input name="medium" type="boolean" value="true" />
+    <input name="medium_transmittance" type="color3" value="0.95, 0.85, 0.7" />
+    <input name="medium_distance" type="float" value="0.0005" />
+  </br_slab>
+  <br_slab name="copper" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.95, 0.64, 0.54" />
+    <input name="roughness" type="float" value="0.3" />
+  </br_slab>
+
+  <br_mix name="mix_tex" type="brsurface">
+    <input name="bg" type="brsurface" nodename="clay" />
+    <input name="fg" type="brsurface" nodename="blue" />
+    <input name="mix" type="float" nodegraph="NG_weights" output="w_tex" />
+  </br_mix>
+  <br_mix name="mix_ramp" type="brsurface">
+    <input name="bg" type="brsurface" nodename="clay" />
+    <input name="fg" type="brsurface" nodename="blue" />
+    <input name="mix" type="float" nodegraph="NG_weights" output="w_ramp" />
+  </br_mix>
+  <br_layer name="coat_diffuse" type="brsurface">
+    <input name="top" type="brsurface" nodename="coat" />
+    <input name="base" type="brsurface" nodename="clay" />
+    <input name="thickness" type="float" value="0.0005" />
+  </br_layer>
+  <br_layer name="coat_slab" type="brsurface">
+    <input name="top" type="brsurface" nodename="coat" />
+    <input name="base" type="brsurface" nodename="blue" />
+    <input name="thickness" type="float" value="0.0005" />
+  </br_layer>
+  <br_layer name="coat_mix" type="brsurface">
+    <input name="top" type="brsurface" nodename="coat" />
+    <input name="base" type="brsurface" nodename="mix_ramp" />
+    <input name="thickness" type="float" value="0.0005" />
+  </br_layer>
+  <br_mix name="mix_two_tone" type="brsurface">
+    <input name="bg" type="brsurface" nodename="two_tone" />
+    <input name="fg" type="brsurface" nodename="blue" />
+    <input name="mix" type="float" nodegraph="NG_weights" output="w_tex" />
+  </br_mix>
+  <br_ext_example_brush name="brushed" type="brsurface">
+    <input name="in" type="brsurface" nodename="copper" />
+    <input name="amplitude" type="float" nodegraph="NG_weights" output="amplitude" />
+    <input name="direction" type="vector3" value="1.0, 0.0, 0.0" />
+  </br_ext_example_brush>
+
+  <br_material name="M_km_diffuse" type="material">
+    <input name="surface" type="brsurface" nodename="clay" />
+  </br_material>
+  <br_material name="M_km_slab" type="material">
+    <input name="surface" type="brsurface" nodename="blue" />
+  </br_material>
+  <br_material name="M_km_mix_tex" type="material">
+    <input name="surface" type="brsurface" nodename="mix_tex" />
+  </br_material>
+  <br_material name="M_km_mix_ramp" type="material">
+    <input name="surface" type="brsurface" nodename="mix_ramp" />
+  </br_material>
+  <br_material name="M_km_coat_diffuse" type="material">
+    <input name="surface" type="brsurface" nodename="coat_diffuse" />
+  </br_material>
+  <br_material name="M_km_coat_slab" type="material">
+    <input name="surface" type="brsurface" nodename="coat_slab" />
+  </br_material>
+  <br_material name="M_km_coat_mix" type="material">
+    <input name="surface" type="brsurface" nodename="coat_mix" />
+  </br_material>
+  <br_material name="M_km_two_tone" type="material">
+    <input name="surface" type="brsurface" nodename="two_tone" />
+  </br_material>
+  <br_material name="M_km_mix_two_tone" type="material">
+    <input name="surface" type="brsurface" nodename="mix_two_tone" />
+  </br_material>
+  <br_material name="M_km_brush_plain" type="material">
+    <input name="surface" type="brsurface" nodename="copper" />
+  </br_material>
+  <br_material name="M_km_brush" type="material">
+    <input name="surface" type="brsurface" nodename="brushed" />
+  </br_material>
+</materialx>

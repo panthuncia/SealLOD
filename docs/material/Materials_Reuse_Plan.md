@@ -54,7 +54,7 @@ explicitly (`--target BasicRenderer` builds only the library). Never `build.cmd`
 `SARPRendererHost` builds compile-only (`SARP_SKYRIM_DIR` empty) wherever a stage touches shared headers or shaders SARP compiles.
 
 **Scenes:** `Scripting/Scenarios/Materials/MaterialBaselines.cs`, layouts `fixtures`, `gltfext`, `glint` and `kinds` (the last
-with `BR_EXAMPLE_MATERIAL_KINDS=1`), in `deferred_vsm`, `stochastic` and `pathtraced`, plus `Scripting/Scenarios/hair/hair_single.cs`.
+with the example kind registered: `BR_EXAMPLE_MATERIAL_KINDS=1` then, at startup since OP8.1), in `deferred_vsm`, `stochastic` and `pathtraced`, plus `Scripting/Scenarios/hair/hair_single.cs`.
 Each run is under 60 s. Compare with `material_image_compare.py` and per-object means against stage R0's two warm runs. Path
 tracing differs run to run more than raster (extraction plan, trap 8); compare it over two runs. The demo exe is
 `BasicRenderer/BasicRenderer/RelWithDebInfo/BasicRenderer.exe` (the runtime directory's own copy is stale); run from a private

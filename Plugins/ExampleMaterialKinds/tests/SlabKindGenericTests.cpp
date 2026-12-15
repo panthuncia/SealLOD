@@ -1,7 +1,8 @@
 // SlabKindGenericTests (P5b.5; BasicRenderer's docs/material/Materials_Module_Plan.md stage 11): the checks every slab kind
-// must pass, run over every kind in SlabCore's registry, built-in and registered alike. This test registers the example kind
-// defined outside the materials module (EXTERNAL_DIFFUSE, ExampleMaterialKinds/ExternalDiffuse.h) first, so it runs beside the
-// built-ins; a module that registers its own kinds runs the same checks by linking this file's checks with its registration.
+// must pass, run over every kind in SlabCore's registry, built-in and registered alike. This test registers the example kinds
+// defined outside the materials module (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE and EXAMPLE_BRUSH, ExampleMaterialKinds/ExampleKinds.h)
+// first, so they run beside the built-ins; a module that registers its own kinds runs the same checks by linking this file's
+// checks with its registration. EXAMPLE_BRUSH's world direction is also checked against a tilted closure frame.
 //
 // Closure kinds, at each of the kind's ExampleClosures and a spread of views:
 //   albedo       Albedo(mu_v) against a stratified estimate through the kind's own sampler and pdf, per lobe; total <= 1
@@ -12,14 +13,25 @@
 //   from base    a registered kind's FromBase of a Slab closure has the kind's id and keeps the normal, weight and cover
 // Cover kinds: Transmission in [0, 1] over mu; MeanRoundTrip no more than (2 int tau mu dmu)^2, one exact cosine-weighted
 // crossing each way (the Fuzz cover's equals it; the Dielectric cover's takes T(1)^2 for a crossing, the mean slant path,
-// without refraction, so it is darker); Interreflection finite and non-negative. Variant kinds: Modulation finite, non-negative, zero below the horizon.
+// without refraction, so it is darker); Interreflection finite and non-negative. Every closure kind's cover role (MakeCover at
+// each example, medium and opaque) gives a cover of a known kind that passes the cover checks. Extension kinds: a Distribution
+// extension's Modulation finite, non-negative, zero below the horizon and of mean 1 under the GGX D it modulates; Encode of
+// the parameters' defaults fills only Units() x 4 words and leaves the strength bits clear, and PayloadOf reads it back finite.
+//
+// Besides the example kind, this test registers two test-only kinds (ids 30 and 31; TestKinds.h, shared with BasicRenderer's
+// GPU tests): TEST_RIPPLE, a two-unit Distribution extension (S = 1 + a cos(k phi_h), mean 1 under any isotropic D), and
+// TEST_VEIL, a closure kind with a 32-byte record and its own cover role (a grey veil transmitting T one way), so the
+// registered paths of both are checked here.
 
-#include <ExampleMaterialKinds/ExternalDiffuse.h>
+#include <ExampleMaterialKinds/ExampleKinds.h>
 #include <SlabCore/SlabKinds.h>
 #include <SlabCore/SlabSurface.h>
 #include <SlabCore/SlabTables.h>
 
+#include "TestKinds.h"
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -28,6 +40,9 @@
 #include <vector>
 
 using namespace slab;
+using test_kinds::kTestRipple;
+using test_kinds::kTestVeil;
+using test_kinds::kTestVeilCover;
 
 namespace {
 
@@ -217,14 +232,12 @@ namespace {
 		std::printf("  albedo error %.3g, average albedo error %.3g\n", kindAlbedo, kindAverage);
 	}
 
-	void CheckCoverKind(const SlabTables& t, const CoverKindModel& kind) {
-		const std::vector<SurfaceCover> examples = kind.ExampleCovers();
-		Check(!examples.empty(), std::string(kind.Name()) + ": no example covers");
+	void CheckCovers(const SlabTables& t, const CoverKindModel& kind, const std::vector<SurfaceCover>& examples, const std::string& what) {
 		std::vector<double> gx, gw;
 		GaussLegendre(64, gx, gw);
 		for (size_t e = 0; e < examples.size(); ++e) {
 			const SurfaceCover& c = examples[e];
-			const std::string name = std::string(kind.Name()) + " example " + std::to_string(e);
+			const std::string name = std::string(kind.Name()) + " " + what + " " + std::to_string(e);
 			Check(c.kind == kind.Id(), name + ": example of another kind");
 			Vec3 crossing;
 			for (size_t i = 0; i < gx.size(); ++i) {
@@ -250,20 +263,85 @@ namespace {
 		}
 	}
 
-	void CheckVariantKind(const VariantKindModel& kind) {
-		const std::vector<SurfaceVariant> examples = kind.ExampleVariants();
-		Check(!examples.empty(), std::string(kind.Name()) + ": no example variants");
+	void CheckCoverKind(const SlabTables& t, const CoverKindModel& kind) {
+		const std::vector<SurfaceCover> examples = kind.ExampleCovers();
+		Check(!examples.empty(), std::string(kind.Name()) + ": no example covers");
+		CheckCovers(t, kind, examples, "example");
+	}
+
+	// A closure kind's cover role: the cover each example makes in a top, as a medium (T(1) 0.8) and as an opaque closure.
+	void CheckCoverRole(const SlabTables& t, const ClosureKindModel& kind) {
+		size_t made = 0;
+		for (const SurfaceClosure& c : kind.ExampleClosures()) {
+			CoverSource source;
+			source.closure = c;
+			source.base = kind.Id() == ClosureKind::Slab || kind.Id() == ClosureKind::Fuzz ? c : MakeSlabClosure(SlabParameters{}, c.normal);
+			for (double transmittance : { 0.8, 0.0 }) {
+				source.transmittance = Splat(kind.Id() == ClosureKind::Fuzz ? 1.0 : transmittance);
+				const SurfaceCover cover = kind.MakeCover(source, 1.0, 0.75, kSurfaceNoCover);
+				Check(cover.coverage == 1.0 && cover.weight == 0.75 && cover.parent == kSurfaceNoCover,
+					std::string(kind.Name()) + ": MakeCover does not keep the coverage, weight and parent");
+				const CoverKindModel* coverKind = nullptr;
+				try {
+					coverKind = &KindOf(cover.kind);
+				} catch (const std::exception&) {
+					coverKind = nullptr;
+				}
+				Check(coverKind != nullptr, std::string(kind.Name()) + ": its cover role makes a cover of an unknown kind");
+				if (coverKind == nullptr) continue;
+				Check(kind.CoverModel() == nullptr || coverKind == kind.CoverModel(), std::string(kind.Name()) + ": its cover is not its CoverModel's kind");
+				CheckCovers(t, *coverKind, { cover }, std::string("role of ") + std::string(kind.Name()));
+				++made;
+			}
+		}
+		std::printf("  cover role: %zu covers checked\n", made);
+	}
+
+	void CheckExtensionKind(const ExtensionKindModel& kind) {
+		const std::vector<SurfaceExtension> examples = kind.ExampleExtensions();
+		Check(!examples.empty(), std::string(kind.Name()) + ": no example extensions");
+		Check(kind.Units() == 1 || kind.Units() == 2, std::string(kind.Name()) + ": Units() is not 1 or 2");
+		// Encode of the parameters' defaults: only the declared words, the strength bits clear, PayloadOf finite.
+		std::vector<double> defaults;
+		for (const KindRecordInput& input : kind.ParameterInputs()) {
+			for (uint32_t c = 0; c < input.components; ++c) defaults.push_back(input.defaultValue[c]);
+		}
+		Check(defaults.size() <= 4 * kind.Units(), std::string(kind.Name()) + ": parameters past its words");
+		const KindWords words = kind.Encode(defaults);
+		for (uint32_t k = 4 * kind.Units(); k < words.size(); ++k) Check(words[k] == 0u, std::string(kind.Name()) + ": Encode writes past its units");
+		Check((words[kind.Id() == ExtensionKind::Glint ? 1 : 0] >> 26) == 0u, std::string(kind.Name()) + ": Encode writes the strength bits");
+		for (double v : kind.PayloadOf(words)) Check(std::isfinite(v), std::string(kind.Name()) + ": PayloadOf is not finite");
+		std::vector<double> gx, gw;
+		GaussLegendre(48, gx, gw);
+		const LocalFrame up = MakeLocalFrame({ 0.0, 0.0, 1.0 }); // the examples are in the local frame of a +z normal
 		for (size_t e = 0; e < examples.size(); ++e) {
-			const SurfaceVariant& d = examples[e];
+			const SurfaceExtension& d = examples[e];
 			const std::string name = std::string(kind.Name()) + " example " + std::to_string(e);
 			Check(d.kind == kind.Id(), name + ": example of another kind");
+			if (kind.Interface() != ExtensionInterface::Distribution) continue;
 			for (double alpha : { 0.05, 0.3, 0.8 }) {
 				for (int i = 0; i < 64; ++i) {
 					const Vec3 h = Direction(std::cos(0.5 * kPi * (i + 0.5) / 64.0), 0.37 * i);
-					const double m = kind.Modulation(d, alpha, h);
+					const double m = kind.Modulation(d, alpha, h, up);
 					Check(std::isfinite(m) && m >= 0.0, name + ": modulation not finite and non-negative");
 				}
-				Check(kind.Modulation(d, alpha, Direction(-0.3, 1.0)) == 0.0, name + ": modulation below the horizon");
+				Check(kind.Modulation(d, alpha, Direction(-0.3, 1.0), up) == 0.0, name + ": modulation below the horizon");
+			}
+			// Mean 1 under the GGX D it modulates (projected: D(h) h.z integrates to 1), at a rough alpha for the registered kinds
+			// (a glint's mean holds over its footprint's lattice, SlabGlintTests, not at one lattice point).
+			if (IsRegisteredKindId(uint32_t(kind.Id()))) {
+				const double alpha = 0.5, a2 = alpha * alpha;
+				double mean = 0.0;
+				constexpr int kPhi = 256;
+				for (size_t i = 0; i < gx.size(); ++i) {
+					const double mu = gx[i];
+					const double d2 = mu * mu * (a2 - 1.0) + 1.0;
+					const double D = a2 / (kPi * d2 * d2);
+					for (int j = 0; j < kPhi; ++j) {
+						mean += D * mu * kind.Modulation(d, alpha, Direction(mu, 2.0 * kPi * (j + 0.5) / kPhi), up) * gw[i] * (2.0 * kPi / kPhi);
+					}
+				}
+				Check(std::abs(mean - 1.0) < 1.0e-3, name + ": modulation mean " + std::to_string(mean) + ", not 1");
 			}
 		}
 	}
@@ -273,6 +351,8 @@ namespace {
 int main() {
 	try {
 		example_kinds::RegisterExampleKinds({});
+		RegisterClosureKind(kTestVeil);
+		RegisterExtensionKind(kTestRipple);
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
@@ -287,12 +367,17 @@ int main() {
 		Check(FindClosureKind("EXTERNAL_DIFFUSE") == &example_kinds::ExternalDiffuseKind(), "FindClosureKind finds it by name");
 		Check(GenerateRegisteredKindsHlsl().find("case SLAB_CLOSURE_KIND_EXTERNAL_DIFFUSE:") != std::string::npos,
 			"the registered dispatch has the registered kind");
+		Check(FindClosureKind("EXTERNAL_TWO_TONE") == &example_kinds::ExternalTwoToneKind() && example_kinds::ExternalTwoToneKind().RecordWords() == 8,
+			"EXTERNAL_TWO_TONE is registered with a 32-byte record");
+		Check(FindExtensionKind("EXAMPLE_BRUSH") == &example_kinds::ExampleBrushExtension(), "EXAMPLE_BRUSH is registered");
 
 		const SlabTables& tables = BakedSlabTables(); // the tables the renderer uploads
-		size_t closures = 0, covers = 0, variants = 0;
+		Check(&KindOf(static_cast<CoverKind>(31)) == &kTestVeilCover, "registering a closure kind registers its cover role");
+		size_t closures = 0, covers = 0, extensions = 0;
 		for (const ClosureKindModel* kind : ClosureKinds()) {
 			std::printf("closure kind %s (%u)\n", std::string(kind->Name()).c_str(), uint32_t(kind->Id()));
 			CheckClosureKind(tables, *kind);
+			CheckCoverRole(tables, *kind);
 			++closures;
 		}
 		for (const CoverKindModel* kind : CoverKinds()) {
@@ -300,16 +385,35 @@ int main() {
 			CheckCoverKind(tables, *kind);
 			++covers;
 		}
-		for (const VariantKindModel* kind : VariantKinds()) {
-			std::printf("variant kind %s (%u)\n", std::string(kind->Name()).c_str(), uint32_t(kind->Id()));
-			CheckVariantKind(*kind);
-			++variants;
+		for (const ExtensionKindModel* kind : ExtensionKinds()) {
+			std::printf("extension kind %s (%u, %u units)\n", std::string(kind->Name()).c_str(), uint32_t(kind->Id()), kind->Units());
+			CheckExtensionKind(*kind);
+			++extensions;
 		}
-		Check(closures == 3, "the built-in closure kinds and the registered one");
+		Check(closures == 5, "the built-in closure kinds, the example kinds and TEST_VEIL");
+		Check(extensions == 3, "the glint, EXAMPLE_BRUSH and TEST_RIPPLE");
+		{
+			// EXAMPLE_BRUSH measures phi_h from its world direction's projection into the closure's tangent plane: under a tilted
+			// normal, S is 1 + a along that projection, 1 - a across it, and 1 when the direction is the normal.
+			const Vec3 n = Normalize(Vec3{ 0.3, -0.4, 0.866 });
+			const LocalFrame frame = MakeLocalFrame(n);
+			const ExtensionKindModel& brush = example_kinds::ExampleBrushExtension();
+			const SurfaceExtension e = example_kinds::MakeExampleBrushExtension(0.7, { 1.0, 0.2, 0.0 });
+			const Vec3 d = frame.ToLocal({ e.payload[1], e.payload[2], e.payload[3] });
+			const Vec3 t = Normalize(Vec3{ d.x, d.y, 0.0 }), b = { -t.y, t.x, 0.0 };
+			const double along = brush.Modulation(e, 0.3, Normalize(t * 0.6 + Vec3{ 0.0, 0.0, 0.8 }), frame);
+			const double across = brush.Modulation(e, 0.3, Normalize(b * 0.6 + Vec3{ 0.0, 0.0, 0.8 }), frame);
+			const SurfaceExtension normal = example_kinds::MakeExampleBrushExtension(0.7, n);
+			const double parallel = brush.Modulation(normal, 0.3, Normalize(Vec3{ 0.5, 0.1, 0.8 }), frame);
+			Check(std::abs(along - 1.7) < 1.0e-4 && std::abs(across - 0.3) < 1.0e-4 && std::abs(parallel - 1.0) < 1.0e-3,
+				"EXAMPLE_BRUSH in a tilted frame: along " + std::to_string(along) + ", across " + std::to_string(across) + ", parallel " +
+					std::to_string(parallel));
+			std::printf("  EXAMPLE_BRUSH tilted frame: along %.6f across %.6f parallel %.6f\n", along, across, parallel);
+		}
 		for (const Worst* w : { &g_albedo, &g_histogram, &g_average, &g_furnace, &g_meanRoundTrip }) {
 			std::printf("  %-16s worst %.3g (tolerance %.3g) at %s\n", w->name, w->worst, w->tolerance, w->where.c_str());
 		}
-		std::printf("%zu closure, %zu cover, %zu variant kinds\n", closures, covers, variants);
+		std::printf("%zu closure, %zu cover, %zu extension kinds\n", closures, covers, extensions);
 		if (g_failures != 0) {
 			std::printf("SlabKindGenericTests: %d failure(s)\n", g_failures);
 			return 1;

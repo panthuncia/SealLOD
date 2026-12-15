@@ -22,61 +22,26 @@ namespace slab {
 			return tables;
 		}
 
-		FuzzParameters FuzzOf(const SlabParameters& p) { return { Clamp01(p.diffuseAlbedo), std::clamp(p.roughness, 0.0, 1.0) }; }
-
-		Vec3 PowVec(Vec3 base, double exponent) {
-			const auto p = [&](double b) { return std::pow(std::clamp(b, 0.0, 1.0), exponent); };
-			return { p(base.x), p(base.y), p(base.z) };
-		}
-
-		// As SlabCompose.cpp: a medium slab's normal-incidence transmittance through `thickness` meters; opaque transmits nothing.
-		Vec3 MediumTransmittance(const SlabParameters& p, double thickness) {
-			if (!p.hasMedium) {
-				return Splat(0.0);
-			}
-			if (thickness <= 0.0) {
-				return Splat(1.0);
-			}
-			return PowVec(p.mediumTransmittance, thickness / (std::max)(p.mediumDistance, 1.0e-12));
-		}
-
 		LobeValues Scale(const LobeValues& a, Vec3 s) { return { a.diffuse * s, a.specular * s }; }
 		LobeValues Scale(const LobeValues& a, double s) { return { a.diffuse * s, a.specular * s }; }
 		LobeValues Add(const LobeValues& a, const LobeValues& b) { return { a.diffuse + b.diffuse, a.specular + b.specular }; }
 
-		// A closure's interface as a cover, given it is present (SlabCompose.cpp MakeCover for a one-slab top).
+		// A closure's interface as a cover, given it is present: its kind's cover role (ClosureKindModel::MakeCover), as the
+		// reference's cover summary.
 		CoverSummary LeafCover(const NormalFormClosure& closure) {
-			CoverSummary cover;
-			cover.coverage = 1.0;
+			CoverSummary cover = SummaryOfCover(MakeClosureCover(closure.parameters, closure.crossing));
 			cover.weight = closure.weight;
-			const SlabParameters& p = closure.parameters;
-			if (p.kind == ClosureKind::Fuzz) {
-				cover.kind = CoverKind::Fuzz;
-				cover.transmittance = Splat(1.0);
-				cover.top.kind = ClosureKind::Fuzz;
-				cover.top.diffuseAlbedo = p.diffuseAlbedo;
-				cover.top.roughness = p.roughness;
-				cover.top.f0 = Splat(0.0);
-				cover.top.f90 = Splat(0.0);
-				return cover;
-			}
-			cover.transmittance = MediumTransmittance(p, (std::max)(closure.crossing, 0.0));
-			SlabParameters interface;
-			interface.diffuseAlbedo = Splat(0.0);
-			interface.f0 = p.f0;
-			interface.f90 = p.f90;
-			interface.roughness = p.roughness;
-			cover.top = interface;
 			return cover;
 		}
 
-		// One-way normal-incidence transmittance of a leaf, given it is present (SlabCompose.cpp Statistics of a slab).
+		// One-way normal-incidence transmittance of a leaf, given it is present (SlabCompose.cpp Statistics of a slab): a
+		// Dielectric cover's media, any other cover kind's tau(1).
 		Vec3 LeafTransmittance(const NormalFormClosure& closure) {
-			if (closure.parameters.kind == ClosureKind::Fuzz) {
-				const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(closure.parameters), 1.0);
-				return KindOf(fuzz).Transmission(FuzzTables(), fuzz, 1.0);
+			const SurfaceCover cover = MakeClosureCover(closure.parameters, closure.crossing);
+			if (cover.kind == CoverKind::Dielectric) {
+				return DielectricCoverParametersOf(cover).transmittance;
 			}
-			return MediumTransmittance(closure.parameters, (std::max)(closure.crossing, 0.0));
+			return KindOf(cover).Transmission(cover.kind == CoverKind::Fuzz ? FuzzTables() : KindReferenceTables(), cover, 1.0);
 		}
 
 		// The form read back as a binary tree: nodes 0..C-1 are the closures, C + s is split s.
@@ -592,12 +557,7 @@ namespace slab {
 			std::vector<int8_t> m_state;
 		};
 
-		SurfaceClosure KindClosureOf(const SlabParameters& p) {
-			if (p.kind == ClosureKind::Fuzz) {
-				return MakeFuzzClosure(FuzzOf(p));
-			}
-			return KindOf(p.kind).FromBase(MakeSlabClosure(p), p.kindRecord);
-		}
+		SurfaceClosure KindClosureOf(const SlabParameters& p) { return MakeKindClosure(p); }
 
 		// The Layer splits closure i lies beneath, outermost first, as split-tree node ids.
 		std::vector<int> ChainOf(const NormalForm& form, size_t i) {

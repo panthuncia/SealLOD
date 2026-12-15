@@ -41,12 +41,13 @@ namespace slab {
 	// slabSurface.hlsli's capacities.
 	inline constexpr uint32_t kSurfaceMaxClosures = 3;
 	inline constexpr uint32_t kSurfaceMaxCovers = 2;
-	inline constexpr uint32_t kSurfaceMaxVariants = 1;
 
 	struct EvaluatedSurface {
 		std::vector<SurfaceClosure> closures;
 		std::vector<SurfaceCover> covers;
-		std::vector<SurfaceVariant> variants; // at most kSurfaceMaxVariants; Evaluate applies each to its closure's specular
+		// At most kMaxExtensionsPerClosure per closure; Evaluate applies each Distribution extension to its closure's specular
+		// (S' = 1 + strength (S - 1)).
+		std::vector<SurfaceExtension> extensions;
 		Vec3 emission;
 		int emissionCover = kSurfaceNoCover;
 	};

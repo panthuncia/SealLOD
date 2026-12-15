@@ -23,11 +23,16 @@
 // closure needs a host with MATERIALS_PROGRAM_GLINTS
 // (materialProgram.hlsli): the kernel encodes the storage words of its glint context (SlabEncodeGlint) from the closure's glint
 // inputs at its glint coordinate (MATERIALS_CLOSURE_GLINT_COORD), or at the host's MaterialsHostDefaultGlintUv when it has none.
-// Without it the kernel drops the variant (the smooth lobe, as the fit's DropVariant).
+// Without it the kernel drops the glint (the smooth lobe, as the fit's DropExtension).
 //
 // A registered closure kind's record inputs are encoded here, after the pending merges, by the kind's GPU EncodeRecord
-// (SlabExtensionEncodeRecord, MaterialsKinds/slabRegisteredKinds.hlsli): from the form on, MaterialsClosure.record holds the
-// record, as the fixed path's slab row does.
+// (SlabRegisteredClosureKindEncodeRecord, MaterialsKinds/slabRegisteredKinds.hlsli): from the form on, MaterialsClosure.record
+// (and record1, for an 8-word record) holds the record, as the fixed path's slab row does.
+//
+// A closure's registered extensions (extension nodes, MaterialHlsl.cpp; a program that has them defines
+// <MATERIAL_PROGRAM>_EXTENSIONS) are encoded here too: each one's parameters by its kind's GPU Encode
+// (SlabRegisteredExtensionKindEncode) into the form's extension slot after the glint's, at strength 1. A program without
+// them compiles none of it.
 
 #ifndef MATERIAL_PROGRAM
 #error "materialKernel.hlsli: define MATERIAL_PROGRAM as the generated program's namespace"
@@ -164,6 +169,8 @@ float4 MaterialsEvaluateThroughputKernel(MaterialsHostKernelInput input, Materia
 #define MATERIALS_KERNEL_CAT(a, b) MATERIALS_KERNEL_CAT2(a, b)
 #define MATERIALS_KERNEL_PROGRAM_CLOSURES MATERIALS_KERNEL_CAT(MATERIAL_PROGRAM, _FORM_CLOSURES)
 #define MATERIALS_KERNEL_PROGRAM_SINKS MATERIALS_KERNEL_CAT(MATERIAL_PROGRAM, _FORM_SINKS)
+// 1 when the program's closures carry registered extensions (its file defines <program>_EXTENSIONS), else 0.
+#define MATERIALS_KERNEL_PROGRAM_EXTENSIONS MATERIALS_KERNEL_CAT(MATERIAL_PROGRAM, _EXTENSIONS)
 
 #ifndef MATERIALS_FORM_MAX_CLOSURES
 #define MATERIALS_FORM_MAX_CLOSURES MATERIALS_KERNEL_PROGRAM_CLOSURES
@@ -205,17 +212,65 @@ MaterialsForm MaterialsKernelForm(MaterialsHostKernelInput input, MATERIAL_PROGR
         // lerps them before encoding); the kind's EncodeRecord makes the record storage and lighting read (FromBase).
         if (MaterialsKindIsRegisteredClosure(c.kind))
         {
-            c.record = asfloat(SlabExtensionEncodeRecord(c.kind, c.record, MATERIAL_PROGRAM::kClosureRecordComponents[i]));
+#if SLAB_REGISTERED_RECORD_WORDS > 4
+            const float4 inputs1 = c.record1;
+#else
+            const float4 inputs1 = 0.0f.xxxx;
+#endif
+            uint4 record0;
+            uint4 record1;
+            SlabRegisteredClosureKindEncodeRecord(c.kind, c.record, inputs1, MATERIAL_PROGRAM::kClosureRecordComponents[i], record0, record1);
+            c.record = asfloat(record0);
+#if SLAB_REGISTERED_RECORD_WORDS > 4
+            c.record1 = asfloat(record1);
+#endif
         }
         if ((c.flags & MATERIALS_CLOSURE_GLINT) != 0u)
         {
 #if defined(MATERIALS_PROGRAM_GLINTS)
-            f.glintWords[i] = MaterialsKernelGlintWords(input, c);
-            f.glintStrength[i] = 1.0f;
+            f.extensionWords[i][0] = MaterialsKernelGlintWords(input, c);
+            f.extensionStrength[i][0] = 1.0f;
 #else
             c.flags &= ~MATERIALS_CLOSURE_GLINT;
 #endif
         }
+#if MATERIALS_REGISTERED_EXTENSIONS
+#if MATERIALS_KERNEL_PROGRAM_EXTENSIONS
+        // The registered extensions follow the glint (Materials_Storage_Layout.md §5.6), up to the closure's two slots.
+        const uint glintSlots = (c.flags & MATERIALS_CLOSURE_GLINT) != 0u && c.kind != 1u ? 1u : 0u;
+        const uint registered = c.extensions & 3u;
+        [unroll]
+        for (uint k = 0; k < 2u; ++k)
+        {
+            const uint slot = glintSlots + k;
+            if (k >= registered || slot >= MATERIALS_EXTENSION_SLOTS)
+            {
+                continue;
+            }
+            uint4 words0;
+            uint4 words1;
+            const float4 parameters1 = MATERIALS_EXTENSION_SLOT_UNITS > 1 ? c.extensionParameters[min(k * MATERIALS_EXTENSION_SLOT_UNITS + 1u, 2u * MATERIALS_EXTENSION_SLOT_UNITS - 1u)] : 0.0f.xxxx;
+            SlabRegisteredExtensionKindEncode((c.extensions >> (2u + 5u * k)) & 31u, c.extensionParameters[k * MATERIALS_EXTENSION_SLOT_UNITS], parameters1,
+                MATERIAL_PROGRAM::kClosureExtensionComponents[i * 2u + k], words0, words1);
+            [unroll]
+            for (uint m = 0; m < MATERIALS_EXTENSION_SLOTS; ++m)
+            {
+                if (m == slot)
+                {
+                    f.extensionWords[i][m * MATERIALS_EXTENSION_SLOT_UNITS] = words0;
+#if MATERIALS_EXTENSION_SLOT_UNITS > 1
+                    f.extensionWords[i][m * MATERIALS_EXTENSION_SLOT_UNITS + 1u] = words1;
+#endif
+                    f.extensionStrength[i][m] = 1.0f;
+                }
+            }
+        }
+        c.extensions &= ~MATERIALS_EXTENSIONS_GLINT_LAST; // the glint, if any, is first
+        MaterialsClosureSetExtensionList(c, MaterialsClosureExtensionList(c)); // a third extension falls off
+#else
+        c.extensions = 0u;
+#endif
+#endif
         f.closures[i] = c;
     }
     [unroll]

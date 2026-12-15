@@ -29,8 +29,10 @@
 struct MaterialsForm
 {
     MaterialsClosure closures[MATERIALS_FORM_MAX_CLOSURES];
-    uint4 glintWords[MATERIALS_FORM_MAX_CLOSURES]; // the glint context as storage holds it (SlabEncodeGlint), with MATERIALS_CLOSURE_GLINT
-    float glintStrength[MATERIALS_FORM_MAX_CLOSURES]; // Materials_Fit.md §2: S' = 1 + s (S - 1)
+    // Closure i's extensions as storage holds them, slot k its k-th in storage order (MaterialsClosureExtensionList; the glint's
+    // words are SlabEncodeGlint's), and their strengths (Materials_Fit.md §2: S' = 1 + s (S - 1)).
+    uint4 extensionWords[MATERIALS_FORM_MAX_CLOSURES][MATERIALS_EXTENSION_UNITS];
+    float extensionStrength[MATERIALS_FORM_MAX_CLOSURES][MATERIALS_EXTENSION_SLOTS];
     int parent[MATERIALS_FORM_MAX_NODES];
     uint side[MATERIALS_FORM_MAX_NODES];
     int child0[MATERIALS_FORM_MAX_NODES];
@@ -70,7 +72,11 @@ MaterialsForm MaterialsFormEmpty()
     for (uint i = 0; i < MATERIALS_FORM_MAX_CLOSURES; ++i)
     {
         f.closures[i] = MaterialsDefaultClosure();
-        f.glintStrength[i] = 1.0f;
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            f.extensionStrength[i][k] = 1.0f;
+        }
     }
     f.root = MATERIALS_FORM_NONE;
     f.coverage = 1.0f;
@@ -329,8 +335,8 @@ struct MaterialsTree
     uint splitAt;   // 2 bits per split: its point m, the last closure of its first child
     float weight[MATERIALS_TREE_SLOTS]; // area weights from the root (the root's need not be 1)
     MaterialsClosure closures[MATERIALS_TREE_CLOSURES];
-    uint4 glintWords[MATERIALS_TREE_CLOSURES];
-    float glintStrength[MATERIALS_TREE_CLOSURES];
+    uint4 extensionWords[MATERIALS_TREE_CLOSURES][MATERIALS_EXTENSION_UNITS]; // MaterialsForm's
+    float extensionStrength[MATERIALS_TREE_CLOSURES][MATERIALS_EXTENSION_SLOTS];
     float coverage;  // C (MaterialsForm)
     float3 occupied; // U = C T (MaterialsForm)
     float occlusion;
@@ -354,7 +360,11 @@ MaterialsTree MaterialsTreeEmpty()
     for (uint i = 0; i < MATERIALS_TREE_CLOSURES; ++i)
     {
         t.closures[i] = MaterialsDefaultClosure();
-        t.glintStrength[i] = 1.0f;
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            t.extensionStrength[i][k] = 1.0f;
+        }
     }
     t.coverage = 1.0f;
     t.occlusion = 1.0f;
@@ -606,8 +616,8 @@ MaterialsTree MaterialsTreeFromForm(MaterialsForm f)
             if ((survivors & (1u << c)) != 0u && rank[c] == j)
             {
                 t.closures[j] = f.closures[c];
-                t.glintWords[j] = f.glintWords[c];
-                t.glintStrength[j] = f.glintStrength[c];
+                t.extensionWords[j] = f.extensionWords[c];
+                t.extensionStrength[j] = f.extensionStrength[c];
                 t.weight[j] = f.weight[c];
             }
         }
@@ -689,8 +699,8 @@ MaterialsForm MaterialsFormFromTree(MaterialsTree t)
         if (i < n)
         {
             f.closures[i] = t.closures[i];
-            f.glintWords[i] = t.glintWords[i];
-            f.glintStrength[i] = t.glintStrength[i];
+            f.extensionWords[i] = t.extensionWords[i];
+            f.extensionStrength[i] = t.extensionStrength[i];
         }
     }
     f.root = n == 1u ? 0 : (int)n;

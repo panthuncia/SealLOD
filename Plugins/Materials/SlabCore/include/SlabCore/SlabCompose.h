@@ -59,6 +59,7 @@
 //     and is composed that way. Other correlations (a weight shared between a top and a Mix below it, for example) are
 //     composed as independent, which is wrong for them; EnumerateCoverageStatistics measures the error.
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -78,13 +79,16 @@ namespace slab {
 
 	// A covering top as the closures beneath it see it.
 	struct CoverSummary {
-		CoverKind kind = CoverKind::Dielectric; // Fuzz: top.diffuseAlbedo is the fuzz colour, roughness its roughness
+		// Fuzz: top.diffuseAlbedo is the fuzz colour, roughness its roughness. A registered cover kind (a registered closure
+		// kind's cover role, ids 16-31): kindPayload is its SurfaceCover payload, and its kind answers (CoverModel).
+		CoverKind kind = CoverKind::Dielectric;
 		double coverage = 0.0;         // C_t
 		Vec3 transmittance;            // T_t(1), given the top is present
 		SlabParameters top;            // the top's interface, area-averaged over its slabs (not "interface": a Windows macro)
 		NodeId node = kInvalidId;      // the Layer this cover comes from
 		double weight = 0.0;           // the Layer's area weight from the root: the closures beneath sum to at most this
 		uint32_t instance = 0;         // distinct per Layer context, so closures under the same cover share its interreflection
+		std::array<double, 12> kindPayload{};
 	};
 
 	// A cover's interreflection factors g (see above), for the closures beneath it.
@@ -132,6 +136,15 @@ namespace slab {
 
 	// The cosine inside a medium of relative IOR ior for an outside cosine mu (Snell); 1 when mu is 1.
 	double RefractedCosine(double mu, double ior);
+
+	// A cover as the reference's summary: a Dielectric cover's interface and T(1), a Fuzz cover's colour and roughness, any
+	// other kind's payload. Coverage and weight are the cover's.
+	struct SurfaceCover; // SlabKinds.h
+	CoverSummary SummaryOfCover(const SurfaceCover& cover);
+	// The tables a registered cover kind is evaluated with in the reference (CoverModel): BuildSlabTables' output, built once on
+	// first use (SlabCore does not link the baked tables; built-in covers never need them; Materials_Cutover.md W82).
+	struct SlabTables;
+	const SlabTables& KindReferenceTables();
 
 	// A cover with its interface model built once, for per-light evaluation.
 	class CoverModel {
