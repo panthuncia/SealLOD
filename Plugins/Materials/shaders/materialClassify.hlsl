@@ -11,14 +11,20 @@
 //   bool MaterialsHostClassifyPixel(uint2 pixel, out uint bin, out uint64_t visibility)
 //                                         the material bin of a pixel the module evaluates, and its visibility key; false for
 //                                         a pixel with no surface or one the host shades itself
+// and, with compose lists (MaterialEvaluation.h Options::compose; OP7.6), defines MATERIALS_HOST_CLASSIFY_COMPOSE and implements
+//   bool MaterialsHostClassifyPixel(uint2 pixel, out uint bin, out uint64_t visibility, out bool compose)
+//                                         the same, and whether the compose pass visits the pixel for its Field overlay sources
+//                                         (its object may have opted into one: include/composeList.hlsli's field region)
 
 #include "ORGModuleServices/Modules/orgModuleAbi.hlsli"
 #include "ORGModuleServices/Modules/orgWaveIntrinsics.hlsli"
 #include "MaterialsShaders/include/materialClassifyRootConstants.h"
+#include "MaterialsShaders/include/materialOverlayRootConstants.h"
 #include "MaterialsHost/materials_classify.hlsli"
 #include "MaterialsShaders/include/materialClassification.hlsli"
 #include "MaterialsShaders/include/materialPrefixScan.hlsli"
 #include "MaterialsShaders/include/surfaceTargets.hlsli"
+#include "MaterialsShaders/include/composeList.hlsli"
 
 // Records come in blocks of 32 (surfaceRecord.hlsli MATERIALS_RECORD_BLOCK).
 #define MATERIAL_CLASSIFY_RECORD_BLOCK 32u
@@ -42,6 +48,15 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
     {
         RWStructuredBuffer<uint> recordCursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordCursor)];
         recordCursor[0] = 0u;
+    }
+    // The compose lists' commands (OP7.6): empty each frame. The compose buffers are optional slots: a classification without
+    // Options::compose (the ray hits') does not declare them and never reaches these reads (D47).
+    if (tid.x == 0u && (MATERIALS_COMPOSE_FLAGS & MATERIALS_COMPOSE_LISTS_ON) != 0u)
+    {
+        RWStructuredBuffer<uint> commands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Evaluation::ComposeCommands)];
+        RWStructuredBuffer<uint> formCommands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Evaluation::ComposeFormCommands)];
+        MaterialsComposeClearCommand(commands, 0u, MATERIALS_COMPOSE_LIST_FIELD);
+        MaterialsComposeClearCommand(formCommands, 0u, MATERIALS_COMPOSE_LIST_FORM);
     }
 }
 
@@ -157,10 +172,24 @@ void BuildPixelListCS(uint3 dtid : SV_DispatchThreadID)
     }
     uint bin;
     uint64_t visibility;
+#if defined(MATERIALS_HOST_CLASSIFY_COMPOSE)
+    bool compose;
+    if (!MaterialsHostClassifyPixel(dtid.xy, bin, visibility, compose))
+    {
+        return;
+    }
+    // The compose pass's field region (OP7.6): the pixels whose object may compose a Field source.
+    if (compose && (MATERIALS_COMPOSE_FLAGS & MATERIALS_COMPOSE_LISTS_ON) != 0u)
+    {
+        RWStructuredBuffer<uint> commands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Evaluation::ComposeCommands)];
+        MaterialsComposeAppend(commands, 0u, MATERIALS_COMPOSE_LIST_FIELD, MaterialsComposePackPixel(dtid.xy));
+    }
+#else
     if (!MaterialsHostClassifyPixel(dtid.xy, bin, visibility))
     {
         return;
     }
+#endif
     StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::Offsets)];
     RWStructuredBuffer<uint> writeCursors = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::WriteCursors)];
     RWStructuredBuffer<PixelRef> pixelList = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelList)];

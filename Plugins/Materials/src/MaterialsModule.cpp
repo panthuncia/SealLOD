@@ -48,8 +48,10 @@ uint32_t BinBufferStride(BinBuffer buffer)
 constexpr BinBuffer kBinBuffers[] = { BinBuffer::PixelCounts, BinBuffer::Offsets, BinBuffer::WriteCursors, BinBuffer::RecordBases,
     BinBuffer::BlockSums, BinBuffer::ScannedBlockSums, BinBuffer::Commands };
 
-// The Frame buffers made for each graph: one PixelRef per pixel of the extent, and the pixel total.
-constexpr std::string_view kFrameBuffers[] = { evaluation::res::PixelList, evaluation::res::TotalPixelCount };
+// The Frame buffers made for each graph: one PixelRef per pixel of the extent, and the pixel total; the compose lists and their
+// commands (OP7.6).
+constexpr std::string_view kFrameBuffers[] = { evaluation::res::PixelList, evaluation::res::TotalPixelCount, evaluation::res::ComposeList,
+    evaluation::res::ComposeCommands, evaluation::res::ComposeFormCommands };
 
 // The program storage group's families: the capacities the host's tables started with before (BasicRenderer's program table).
 struct ProgramSpec { ProgramBuffer buffer; uint32_t stride; uint64_t capacity; };
@@ -338,6 +340,16 @@ void Module::ProvideExports(org::modules::facade::ExportSetup& exports)
         total->SetName("Materials " + instance + " TotalPixelCount");
         org::memory::SetResourceUsageHint(*total, "Material evaluation buffers");
         exports.Provide(ClassificationExport(classification, evaluation::res::TotalPixelCount), std::move(total));
+        const auto frameBuffer = [&](std::string_view name, uint64_t elements, uint32_t stride, std::string_view label) {
+            auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(elements, stride, true, false, false, rhi::HeapType::DeviceLocal);
+            buffer->SetAllowAlias(true);
+            buffer->SetName("Materials " + instance + " " + std::string(label));
+            org::memory::SetResourceUsageHint(*buffer, "Material evaluation buffers");
+            exports.Provide(ClassificationExport(classification, name), std::move(buffer));
+        };
+        frameBuffer(evaluation::res::ComposeList, uint64_t(evaluation::kComposeLists) * extent.width * extent.height, sizeof(uint32_t), "ComposeList");
+        frameBuffer(evaluation::res::ComposeCommands, evaluation::kCommandStride / sizeof(uint32_t), sizeof(uint32_t), "ComposeCommands");
+        frameBuffer(evaluation::res::ComposeFormCommands, evaluation::kCommandStride / sizeof(uint32_t), sizeof(uint32_t), "ComposeFormCommands");
     }
     std::scoped_lock lock(m_mutex);
     for (size_t classification = 0; classification < m_surfaces.size(); ++classification) {

@@ -35,6 +35,8 @@
 //                    program with that coverage bucket live (OP6.3b, below); 0: the row's own
 //     coverage       uint2: (coverage case, raster sample bits) while the row is bound to a programmable coverage (OP6.3c,
 //                    below); (0, 0): the row's coverage row
+//     compose        1 while an object drawing the row opted into a Field source (SetInstanceOverlay; OP7.6): the classification
+//                    lists the row's pixels for the compose pass (materials_classify.hlsli); 0: not listed
 //   Builtin::MaterialPrograms::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap's skinned key)
 // The module's:
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
@@ -297,11 +299,13 @@ namespace br::render {
 		std::vector<BrMaterialPathTraceProgram> programs;
 	};
 	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet();
-	// The screen overlay's layers (OP7.5; BrMaterialProgramTable::SetOverlayLayer), as the evaluation's Overlay stage takes them
-	// (materials::evaluation::OverlayLayer: key = the program's key | kMaterialProgramOverlayLayer). Empty: the graph builds no
-	// Overlay stage and no target (BrMaterialOverlayLayersPresent). Thread-safe; updated each commit.
-	std::shared_ptr<const std::vector<::materials::evaluation::OverlayLayer>> BrMaterialOverlayLayers();
-	bool BrMaterialOverlayLayersPresent();
+	// Whether a material row lists its pixels for the compose pass (an object drawing it opted into a Field source; OP7.6): the
+	// row records carry it (the compose word). Thread-safe.
+	bool BrMaterialComposeRowsPresent();
+	// The compose pass's Field pipelines' defines (materials::evaluation::FieldComposeDefines): BasicRenderer's program host, its
+	// compose hooks (MaterialsHost/materials_compose.hlsli) and the overlay dispatch over every registered source (written once
+	// per set of sources). Empty without a registered source. Thread-safe.
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialComposeFieldDefines();
 	// The binding table's rows the classification may read in a frame that binds `state`'s publications: the bound binding
 	// table's entries (0 before the first publication, or without a program table).
 	uint32_t BrMaterialProgramBindingRows(const PublishedRendererState* state);
@@ -391,17 +395,11 @@ namespace br::render {
 		// others ignore it. Values are encoded as SetDynamicValue's. Uploaded with the next commit.
 		void SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value);
 		// Acceptance domain. Sets (binding) or clears (null) one object's overlay opt-in (Materials/OverlaySources.h; OP7.1): its
-		// pixels compose the binding's source with its weight policy, whichever program draws them. `materialRows`: the material
-		// rows the object draws, which bind to their programs' compose variants while an object drawing them opts in (OP7.4); other
-		// rows keep their programs. False (and nothing set) when the source is not registered (MaterialOverlaySources). Uploaded
-		// with the next commit.
+		// pixels compose the binding's source with its weight policy in the compose pass, whichever program draws them (OP7.6).
+		// `materialRows`: the material rows the object draws, whose pixels the classification lists for that pass while an object
+		// drawing them opts in (the row records' compose word). No program changes and nothing compiles. False (and nothing set)
+		// when the source is not registered (MaterialOverlaySources). Uploaded with the next commit.
 		bool SetInstanceOverlay(uint64_t objectId, const ::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows);
-		// Acceptance domain. Sets (binding) or removes (null) the screen overlay layer `id` (OP7.5; BrMaterialOverlayLayers): an
-		// instance of the binding's program accumulated over `layer`'s box into the per-pixel overlay. The program is registered as
-		// any bound program is (its file, bin and variants); the layer holds an instance of it, with the fixture textures (as Bind's).
-		// Published from the commit after the next kInstanceGraceCommits, so frames bind the storage holding its instance. An error,
-		// or empty.
-		std::string SetOverlayLayer(uint64_t id, const MaterialProgramBinding* binding, const MaterialOverlayLayer& layer);
 
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
@@ -470,23 +468,11 @@ namespace br::render {
 		void WantVoxelVariant(uint32_t programIndex);
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
 		// With `compose`, the entry is a compose variant (OP7.4): its bins compose the instance's overlay over those sources.
-		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error, const ::materials::OverlaySourceSet* compose = nullptr);
-		// Compose variants (OP7.4). Whether an object drawing the row opted into an overlay source; the sources the row's objects
-		// opt into (their names, sorted, '\n'-separated: the compose key, OP7.5, W45); a program's compose variant for a key
-		// (made at the first call; the program itself when it has none: no such sources, blended, the proxy); the program a row
-		// binds to; a row moved to the program its opt-ins ask for (a copy of its newest instance, pending until the program is
-		// live); a retired base registered again.
-		bool Composing(uint32_t materialRow) const;
-		std::string RowComposeKey(uint32_t materialRow) const;
-		uint32_t EnsureComposeVariant(uint32_t base, const std::string& key);
-		uint32_t ComposeTarget(uint32_t materialRow, uint32_t program);
-		void RetargetRow(uint32_t materialRow);
-		uint32_t EnsureLiveBase(uint32_t base);
+		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
 		// Instance rows are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
-		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances. `instance`: in place of
-		// the binding's (a compose variant's identity).
+		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances.
 		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const std::vector<std::string>& streams,
-			const ::materials::ResolveProgramTexture& resolve, const slab::mg::Instance* instance = nullptr);
+			const ::materials::ResolveProgramTexture& resolve);
 		// The displacement bound of an instance row's binding (OP6.4), for the row records' displacement entries.
 		void SetDisplacementBound(uint32_t instanceRow, const MaterialProgramBinding& binding);
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
@@ -511,18 +497,11 @@ namespace br::render {
 		std::unordered_map<uint32_t, uint32_t> m_rowProxies;     // material row -> its proxy instance row, while it is bound
 		struct ObjectOverlay {
 			std::string source;         // the source it opts into
-			std::vector<uint32_t> rows; // the material rows it draws (OP7.4)
+			std::vector<uint32_t> rows; // the material rows it draws
 		};
 		std::unordered_map<uint64_t, ObjectOverlay> m_objectOverlayRows; // opted-in object -> its source and rows
 		std::unordered_map<uint32_t, std::map<std::string, uint32_t>> m_composeRows; // material row -> per source, opted-in objects drawing it
-		struct OverlayLayerEntry {
-			uint32_t program = 0;
-			uint32_t instanceRow = 0;
-			MaterialOverlayLayer layer;
-			uint32_t commits = 0; // commits since it was set
-		};
-		std::map<uint64_t, OverlayLayerEntry> m_overlayLayers; // by id, in id order
-		void PublishOverlayLayers();
+		std::shared_ptr<const ::materials::OverlaySourceSet> m_composeSourceSet; // the sources the runtime's compose plans are for
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
@@ -549,8 +528,10 @@ namespace br::render {
 			DisplacementEntry displacement;
 			ForwardBucketEntry forwardBuckets;
 			CoverageEntry coverage;
+			uint32_t compose = 0;  // 1: an object drawing the row opted into a Field source (OP7.6)
+			uint32_t reserved = 0;
 		};
-		static_assert(sizeof(RowRecord) == 56u);
+		static_assert(sizeof(RowRecord) == 64u);
 		// The table's families in the module's program storage group (above).
 		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kHostFamilyCount };
 		std::shared_ptr<org::modules::IModulePublicationService> m_publication;

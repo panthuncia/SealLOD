@@ -55,12 +55,6 @@ void Renderer::SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::v
     m_pMaterialManager->SetInstanceMaterialOverlay(std::move(objects), std::move(binding), std::move(done));
 }
 
-void Renderer::SetMaterialOverlayLayer(uint64_t id, std::shared_ptr<const br::render::MaterialProgramBinding> binding,
-    const br::render::MaterialOverlayLayer& layer, std::function<void(std::string)> done) {
-    if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
-    m_pMaterialManager->SetMaterialOverlayLayer(id, std::move(binding), layer, std::move(done));
-}
-
 void Renderer::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, std::function<void(std::size_t)> done) {
     if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
     m_pMaterialManager->EditMaterialBaseColor(std::move(name), color, std::move(done));

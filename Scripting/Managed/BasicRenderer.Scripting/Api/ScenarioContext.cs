@@ -31,7 +31,6 @@ public sealed class ScenarioContext
         Scene = new SceneApi(this);
         Settings = new SettingsApi();
         Commands = new CommandsApi(this);
-        Materials = new MaterialsApi(Commands);
         Capture = new CaptureApi(this);
         Gui = new GuiApi();
     }
@@ -61,9 +60,6 @@ public sealed class ScenarioContext
     public SettingsApi Settings { get; }
 
     public CommandsApi Commands { get; }
-
-    /// <summary>Material programs' run-time composition: decals (see <see cref="MaterialsApi"/>).</summary>
-    public MaterialsApi Materials { get; }
 
     public CaptureApi Capture { get; }
 

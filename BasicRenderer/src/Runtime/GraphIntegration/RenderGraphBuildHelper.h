@@ -95,34 +95,16 @@ inline void BuildVisibilityMaterialBinningPipeline(org::RenderGraph* graph, cons
 inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt)
 {
     const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt);
-    // The screen overlay (OP7.5): its target, the Overlay stage that accumulates the layers into it and the Compose stage that
-    // composes it over the evaluated surface, only while a layer (a decal) is published; the graph is rebuilt when that changes
-    // (RendererFrameUpdate.cpp), so a frame without layers pays nothing.
-    const bool overlay = br::render::BrMaterialOverlayLayersPresent();
-    if (overlay) {
-        const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
-        org::TextureDescription desc;
-        desc.arraySize = 1;
-        desc.channels = 4;
-        desc.isCubemap = false;
-        desc.hasUAV = true;
-        desc.hasSRV = true;
-        desc.format = rhi::Format::R32G32B32A32_UInt;
-        desc.generateMipMaps = false;
-        desc.allowAlias = true;
-        desc.imageDimensions.push_back({ resolution.x * 2u, resolution.y * 2u, 0, 0 });
-        auto target = org::PixelBuffer::CreateSharedUnmaterialized(desc);
-        org::memory::SetResourceUsageHint(*target, "Material evaluation");
-        target->SetName("Materials Screen Overlay");
-        graph->RegisterResource(materials::evaluation::res::OverlayTarget, target);
-        graph->BuildPass<materials::evaluation::Pass>("MaterialOverlayLayersPass", options, materials::evaluation::Stage::Overlay);
-        TagPassTechnique(graph, "MaterialOverlayLayersPass", "Primary Visibility::GBuffer Construction::Material Groups");
-    }
+    // The compose stages (OP7.6) compose the overlay sources over the pixels the classification lists, built while a source is
+    // registered (options.compose); the graph is rebuilt when the sources change (RendererFrameUpdate.cpp), so a frame without
+    // them pays nothing, and an object opting in or out changes no graph.
     graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", options, materials::evaluation::Stage::Evaluate);
     TagPassTechnique(graph, "EvaluateMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Material Groups");
-    if (overlay) {
+    if (options.compose) {
         graph->BuildPass<materials::evaluation::Pass>("MaterialOverlayComposePass", options, materials::evaluation::Stage::Compose);
         TagPassTechnique(graph, "MaterialOverlayComposePass", "Primary Visibility::GBuffer Construction::Material Groups");
+        graph->BuildPass<materials::evaluation::Pass>("MaterialOverlayComposeFormPass", options, materials::evaluation::Stage::ComposeForm);
+        TagPassTechnique(graph, "MaterialOverlayComposeFormPass", "Primary Visibility::GBuffer Construction::Material Groups");
     }
 }
 

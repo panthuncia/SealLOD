@@ -297,14 +297,15 @@ void Renderer::Update(float elapsedSeconds) {
             if (!first) RequestGraphRebuild(std::format("material coverage dispatch {:016x}", id));
         }
     }
-    // O(1): the screen overlay's layers (OP7.5; decals) appeared or all went: the graph builds the Overlay stage and its target
-    // only while there are layers (RenderGraphBuildHelper.h BuildMaterialEvaluationPipeline).
+    // An overlay source registered (OP7.6): the compose pass's Field pipelines include every registered source's dispatch
+    // (BrMaterialComposeFieldDefines). An object opting in or out changes no graph.
     {
-        static bool overlayLayers = false;
-        const bool present = br::render::BrMaterialOverlayLayersPresent();
-        if (present != overlayLayers) {
-            overlayLayers = present;
-            RequestGraphRebuild(present ? "screen overlay layers added" : "screen overlay layers removed");
+        static const ::materials::OverlaySourceSet* overlaySources = nullptr;
+        const auto sources = br::render::MaterialOverlaySources();
+        if (sources.get() != overlaySources) {
+            const bool first = overlaySources == nullptr && !currentRenderGraph;
+            overlaySources = sources.get();
+            if (!first) RequestGraphRebuild("overlay source registered");
         }
     }
     // A capture after a pass the graph has no copy for yet adds one: a structural change.

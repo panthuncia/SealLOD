@@ -331,34 +331,6 @@ namespace {
 		}
 	}
 
-	// OP7.4: a program's compose variant (ComposeProgram) carries the overlay plans a compile with the sources' shapes makes, under
-	// an identity of its own, while the program's identity stays free of the sources. The source is the terrain's shape (one
-	// slab, MixOver; Materials/OverlaySources.h OverlaySlabShape), over the busy program (more closures than the high budget
-	// once composed).
-	void TestComposeProgram() {
-		NormalForm one;
-		one.closures.push_back({});
-		one.closures.back().weight = 1.0;
-		const std::vector<OverlayShape> terrain = {{"terrain", OverlayOperator::MixOver, one}};
-		const CompileResult plain = Compile(Busy(0.4));
-		CompileOptions o;
-		o.overlays = terrain;
-		const CompileResult compiled = Compile(Busy(0.4), o);
-		const auto variant = ComposeProgram(*plain.program, terrain);
-		Require(variant != nullptr && plain.program->overlayFits.empty(), "a compose variant of a plain program");
-		Require(variant->hash != plain.program->hash && variant->hash == ComposeProgram(*plain.program, terrain)->hash, "its own identity, deterministic");
-		Require(variant->overlayFits.size() == compiled.program->overlayFits.size(), "an overlay plan per source and preset");
-		for (size_t k = 0; k < variant->overlayFits.size(); ++k) {
-			const ProgramOverlayFit &a = variant->overlayFits[k], &b = compiled.program->overlayFits[k];
-			Require(a.source == b.source && a.preset == b.preset && a.plan.Describe() == b.plan.Describe(), "the compile's plan: " + a.plan.Describe());
-			Require(a.plan.withinBudget, a.preset + ": the composed pixel fits the budget");
-		}
-		Require(!variant->family.valid && variant->layouts.size() == plain.program->layouts.size(), "no family; the program's layouts");
-		Require(ComposeProgram(*plain.program, {}) == nullptr, "no sources: no variant");
-		std::printf("  compose variant (busy, terrain): %zu closures before, high plan %s\n", plain.program->fitShape.closures.size(),
-					variant->overlayFits.front().plan.Describe().c_str());
-	}
-
 	void TestReport() {
 		NormalForm one;
 		one.closures.push_back({});
@@ -410,7 +382,7 @@ namespace {
 int main() {
 	const TestCase tests[] = {
 		{"kind pair table", TestKindPairTable}, {"weight independence", TestWeightIndependence}, {"identity", TestIdentity},
-		{"glint drop", TestGlintDrop},			{"registered ToSlab", TestRegisteredToSlab},		 {"overlays", TestOverlays}, {"compose program", TestComposeProgram},
+		{"glint drop", TestGlintDrop},			{"registered ToSlab", TestRegisteredToSlab},		 {"overlays", TestOverlays},
 		{"report", TestReport},
 	};
 	int failed = 0;

@@ -494,24 +494,32 @@ namespace {
 		std::string error;
 		Require(set.Add(materials::PlaneOverlaySource("ground"), &error), "a source registers");
 		Require(!set.Add(materials::PlaneOverlaySource("ground"), &error) && !error.empty(), "a name registers once");
-		materials::OverlaySourceDesc screen = materials::PlaneOverlaySource("decal", slab::OverlayOperator::LayerOver);
-		screen.domain = materials::OverlayDomain::Screen;
-		screen.include = "Test/decal.hlsli";
-		screen.function = "TestDecal";
-		Require(set.Add(screen, &error), "a screen source registers");
+		materials::OverlaySourceDesc other = materials::PlaneOverlaySource("other", slab::OverlayOperator::LayerOver);
+		other.include = "Test/other.hlsli";
+		other.distanceFunction = "TestOtherDistance";
+		other.surfaceFunction = "TestOtherSurface";
+		other.nearLimit = 64.0f;
+		Require(set.Add(other, &error), "a second source registers");
 		materials::OverlaySourceDesc empty = materials::PlaneOverlaySource("empty");
 		empty.shape.closures.clear();
 		Require(!set.Add(empty, &error), "an empty shape is refused");
-		const auto shapes = set.Shapes();
-		Require(shapes.size() == 2u && shapes[0].name == "ground" && shapes[1].op == slab::OverlayOperator::LayerOver && set.MaxClosures() == 1u, "the shapes");
-		Require(set.Find("decal") && !set.Find("missing"), "find by name");
-		Require(materials::OverlaySourceId("a") == 0xe40c292cu, "the id: FNV-1a 32 of the name, as the compiler's kOverlaySources");
+		materials::OverlaySourceDesc nearless = materials::PlaneOverlaySource("nearless");
+		nearless.nearLimit = 0.0f;
+		Require(!set.Add(nearless, &error), "a source without a near limit is refused");
+		Require(set.Find("other") && !set.Find("missing") && set.Find("ground")->nearLimit == 1024.0f, "find by name; the default near limit");
+		Require(materials::OverlaySourceId("a") == 0xe40c292cu, "the id: FNV-1a 32 of the name");
 		const std::string text = set.DispatchText();
 		const std::string groundCase = std::format("case 0x{:08x}u", materials::OverlaySourceId("ground"));
-		const size_t screenIf = text.find("#if defined(MATERIALS_OVERLAY_SCREEN)");
-		Require(text.find("#include \"MaterialsShaders/include/overlayPlane.hlsli\"") < screenIf && text.find(groundCase) != std::string::npos &&
-					screenIf != std::string::npos && text.find("TestDecal(q, r, o)") > text.find("#if defined(MATERIALS_OVERLAY_SCREEN)", text.find("MaterialsOverlayDispatch")),
-				"the dispatch: field sources always, screen sources under MATERIALS_OVERLAY_SCREEN");
+		const std::string otherCase = std::format("case 0x{:08x}u", materials::OverlaySourceId("other"));
+		const size_t nearAt = text.find("float MaterialsOverlayNearLimit(uint sourceId)");
+		const size_t distanceAt = text.find("bool MaterialsOverlayDistance(uint sourceId");
+		const size_t surfaceAt = text.find("bool MaterialsOverlaySurface(uint sourceId");
+		Require(text.find("#include \"MaterialsShaders/include/overlayPlane.hlsli\"") < nearAt && text.find("#include \"Test/other.hlsli\"") < nearAt &&
+					nearAt < distanceAt && distanceAt < surfaceAt && surfaceAt != std::string::npos && text.find(groundCase) != std::string::npos &&
+					text.find(std::format("asfloat(0x{:08x}u)", std::bit_cast<uint32_t>(64.0f))) < distanceAt &&
+					text.find("TestOtherDistance(q, r, distance)") > text.find(otherCase, distanceAt) &&
+					text.find("TestOtherSurface(q, r, t)") > text.find(otherCase, surfaceAt) && text.find("MATERIALS_OVERLAY_SCREEN") == std::string::npos,
+				"the dispatch: each source's near limit, distance (with its operator) and surface");
 
 		TempDir temp;
 		materials::ProgramSourceStore store(temp.path / "generated", temp.path / "archive");
@@ -528,7 +536,6 @@ namespace {
 		binding.weight = 0.75f;
 		binding.offset = -0.1f;
 		binding.band = 0.2f;
-		binding.heightScale = 2.0f;
 		binding.thickness = 0.01f;
 		binding.sourceA = { 0.5f, 0.4f, 1.0f, 0.0f };
 		binding.sourceB = { 0.3f, 0.2f, 0.1f, 0.0f };
@@ -554,24 +561,24 @@ namespace {
 					materials::FindInstanceRecord(storage.instanceRecords, 43u, materials::kOverlayRecordProgram) != materials::kInstanceRecordEmpty,
 				"a cleared opt-in has no record");
 
-		// Policies: constant is the weight; height ramps over the band from offset + scale * h, a step without a band, 0 and 1 at
-		// the band's ends, and continuous inside.
+		// Policies: constant is the weight; height ramps over the band from the offset, a step without a band, 0 and 1 at the
+		// band's ends, and continuous inside.
 		using materials::OverlayPolicy;
 		using materials::OverlayWeight;
-		Require(OverlayWeight(OverlayPolicy::Constant, 0.4f, 9, 9, 9, -100, 5) == 0.4f && OverlayWeight(OverlayPolicy::Constant, 2.0f, 0, 0, 0, 0, 0) == 1.0f,
+		Require(OverlayWeight(OverlayPolicy::Constant, 0.4f, 9, 9, -100) == 0.4f && OverlayWeight(OverlayPolicy::Constant, 2.0f, 0, 0, 0) == 1.0f,
 				"constant");
-		Require(OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 1, 0, 0) == 0.0f && OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 1, 10, 0) == 1.0f &&
-					OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 1, 5, 0) == 0.5f,
+		Require(OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 0) == 0.0f && OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 10) == 1.0f &&
+					OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 5) == 0.5f,
 				"height: the band's ends and middle (Community Shaders' offset 0)");
-		Require(OverlayWeight(OverlayPolicy::Height, 1, -0.2f, 0.2f, 1, 0.0f, 0) == 1.0f && OverlayWeight(OverlayPolicy::Height, 1, -0.2f, 0.2f, 1, -0.2f, 0) == 0.0f,
+		Require(OverlayWeight(OverlayPolicy::Height, 1, -0.2f, 0.2f, 0.0f) == 1.0f && OverlayWeight(OverlayPolicy::Height, 1, -0.2f, 0.2f, -0.2f) == 0.0f,
 				"height: a deposit above the surface (offset -band)");
-		Require(OverlayWeight(OverlayPolicy::Height, 0.5f, 0, 1, 2, 1.5f, 0.25f) == 0.5f && OverlayWeight(OverlayPolicy::Height, 1, 0, 1, 2, 0.4f, 0.25f) == 0.0f,
-				"height: the program's blend.height raises the threshold");
-		Require(OverlayWeight(OverlayPolicy::Height, 1, 0, 0, 1, 0.0f, 0) == 1.0f && OverlayWeight(OverlayPolicy::Height, 1, 0, 0, 1, -1e-6f, 0) == 0.0f,
+		Require(OverlayWeight(OverlayPolicy::Height, 0.5f, 0.5f, 1, 1.5f) == 0.5f && OverlayWeight(OverlayPolicy::Height, 1, 0.5f, 1, 0.4f) == 0.0f,
+				"height: the offset raises the threshold");
+		Require(OverlayWeight(OverlayPolicy::Height, 1, 0, 0, 0.0f) == 1.0f && OverlayWeight(OverlayPolicy::Height, 1, 0, 0, -1e-6f) == 0.0f,
 				"height: a step without a band");
 		float previous = 0.0f, largest = 0.0f;
 		for (int k = 0; k <= 1000; ++k) {
-			const float w = OverlayWeight(OverlayPolicy::Height, 1, 0, 10, 1, -1.0f + 12.0f * k / 1000.0f, 0);
+			const float w = OverlayWeight(OverlayPolicy::Height, 1, 0, 10, -1.0f + 12.0f * k / 1000.0f);
 			largest = (std::max)(largest, std::abs(w - previous));
 			previous = w;
 		}
@@ -583,7 +590,8 @@ namespace {
 	void TestComposePlans() {
 		using namespace materials;
 		const slab::NormalForm slabShape = OverlaySlabShape();
-		Require(ProgramComposePlans(*Plain().program, kComposeSourceScreen, slabShape).empty(), "compose plans: a simple program has none");
+		const uint32_t field = OverlaySourceId("field");
+		Require(ProgramComposePlans(*Plain().program, field, slabShape).empty(), "compose plans: a simple program has none");
 
 		library::OpenPBRSurfaceArguments arguments;
 		arguments.name = "runtime_coated";
@@ -592,7 +600,7 @@ namespace {
 		arguments.fuzz = true;
 		arguments.fuzzWeight = 0.5;
 		const ProgramSource coated = Make(library::BuildOpenPBRSurface(arguments), "coated");
-		const std::vector<ComposePlan> plans = ProgramComposePlans(*coated.program, kComposeSourceScreen, slabShape);
+		const std::vector<ComposePlan> plans = ProgramComposePlans(*coated.program, field, slabShape);
 		Require(plans.size() == 2, std::format("compose plans: a coated, fuzzed program has one per operator (got {})", plans.size()));
 		const uint32_t closures = plans[0].key.flags & 7u;
 		Require(closures >= 2 && closures <= 4, "compose plans: the key counts the stored closures");
@@ -609,12 +617,29 @@ namespace {
 		for (uint32_t e = 0; e < table[0]; ++e) {
 			const uint32_t *entry = &table[kComposeTableHeaderWords + kComposeEntryWords * e];
 			const uint32_t first = entry[3] & 0xFFFFu, count = entry[3] >> 16;
-			Require(entry[0] == plans[e].key.shape && entry[1] == plans[e].key.flags && entry[2] == kComposeSourceScreen, "compose plans: an entry's key");
+			Require(entry[0] == plans[e].key.shape && entry[1] == plans[e].key.flags && entry[2] == field, "compose plans: an entry's key");
 			Require(count == plans[e].ops.size() && first + count <= table.size(), "compose plans: an entry's ops");
 			Require(std::equal(plans[e].ops.begin(), plans[e].ops.end(), table.begin() + first), "compose plans: an entry's op words");
 			ops += count;
 		}
 		Require(table.size() == kComposeTableHeaderWords + kComposeEntryWords * 2u + ops, "compose plans: the table's size");
+
+		// Plans per source (OP7.6): a runtime makes each program's plans for every source it composes, under the source's id,
+		// and a change of sources remakes them.
+		ProgramRuntime runtime;
+		const uint32_t program = runtime.Add(coated);
+		Require(runtime.Program(program).composePlans.empty(), "compose plans: none without sources");
+		const uint32_t other = OverlaySourceId("other");
+		runtime.SetComposeSources({ { field, slabShape }, { other, slabShape } });
+		const auto &perSource = runtime.Program(program).composePlans;
+		Require(perSource.size() == 2u * plans.size() && perSource[0].source == field && perSource[plans.size()].source == other &&
+					perSource[plans.size()].key.shape == plans[0].key.shape,
+				"compose plans: per source, under its id");
+		ProgramStorage storage;
+		runtime.BuildStorage(storage);
+		Require(storage.composePlans.size() > kComposeTableHeaderWords && storage.composePlans[0] == 2u * plans.size(), "compose plans: both sources in the table");
+		runtime.SetComposeSources({});
+		Require(runtime.Program(program).composePlans.empty(), "compose plans: remade when the sources change");
 	}
 
 } // namespace

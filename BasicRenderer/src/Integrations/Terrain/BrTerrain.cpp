@@ -35,11 +35,11 @@ namespace br::render {
 			}
 			::materials::OverlaySourceDesc source;
 			source.name = kTerrainOverlaySourceName;
-			source.domain = ::materials::OverlayDomain::Field;
 			source.op = slab::OverlayOperator::MixOver;
 			source.shape = ::materials::OverlaySlabShape();
 			source.include = "MaterialsHost/terrain_overlay_source.hlsli";
-			source.function = "BrTerrainOverlaySource";
+			source.distanceFunction = "BrTerrainOverlayDistance";
+			source.surfaceFunction = "BrTerrainOverlaySurface";
 			std::string error;
 			if (!RegisterMaterialOverlaySource(std::move(source), &error)) spdlog::error("Terrain: the terrain overlay source: {}", error);
 		});

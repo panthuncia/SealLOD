@@ -46,29 +46,30 @@ per-instance values, and the storage images the kernel's load hooks read. The ho
 geometry variants and pipelines beside it (BasicRenderer: `BrMaterialProgramTable`). `ProgramRuntimeTests` runs it with no
 host and no device.
 
-Overlay sources (`include/Materials/OverlaySources.h`; plan §7, OP7.1) are run-time composition's second operand: a source has a
-name, a domain (`Field`, `Screen`), an operator, a static shape and an HLSL sample function. `OverlaySourceSet` gives their shapes
-to the compiler (`CompileOptions::overlays`: every program's overlay plans) and generates the dispatch
-(`ProgramSourceStore::WriteOverlayDispatch`, `MaterialsPrograms/o_<id>.hlsli`). An instance's binding (source, weight policy,
-parameters) is a record in the per-instance table under `kOverlayRecordProgram` (`ProgramRuntime::SetObjectOverlay`). The kernel's
-compose step (`materialOverlay.hlsli`, with `MATERIALS_KERNEL_COMPOSE` and `MATERIALS_OVERLAY_DISPATCH`) reads it, asks the host
-for the sample's position and normal (`MaterialsHostOverlayQuery`), samples the source and weighs it (`surfaceOverlayPolicy.hlsli`:
-`constant`, `height`; CPU twin `OverlayWeight`). `overlayPlane.hlsli` is a ready-made plane source (`PlaneOverlaySource`).
-Since OP7.4 a host composes only where an instance opts in: `slab::mg::ComposeProgram` (SlabCore `MaterialCompiler.h`) makes a
-program's compose variant (the program with its overlay plans, its own hash), the host registers it as another runtime program
-and moves the opted-in rows onto it with `ProgramRuntime::CopyInstance` (`MaterialInstancePool::Copy`); every other row keeps
-the plain program. A source's closures count their own normal basis in the plans (`ComposeOverlay`).
+Overlay sources (`include/Materials/OverlaySources.h`; plan §7, OP7.1, OP7.6) are run-time composition's second operand: a
+source has a name, an operator, a static shape, a near limit (the deepest pixel it composes over, default 1024) and two HLSL
+functions: its signed distance at a sample and its surface there. The weight comes first (`surfaceOverlayPolicy.hlsli`:
+`constant`, `height`; CPU twin `OverlayWeight`), so the surface is evaluated only where the weight is above 0 (the blend study's R1).
+`OverlaySourceSet` generates the dispatch (`ProgramSourceStore::WriteOverlayDispatch`, `MaterialsPrograms/o_<id>.hlsli`).
+An instance's binding (source, weight policy, parameters) is a record in the per-instance table under `kOverlayRecordProgram`
+(`ProgramRuntime::SetObjectOverlay`). `overlayPlane.hlsli` is a ready-made plane source (`PlaneOverlaySource`). Programs compile
+without sources: no program, bin or ray-hit pipeline depends on them.
 
-The screen overlay (decals; plan §7, OP7.5) composes outside the program kernels. The host publishes layers (a program, a
-projected box, an operator and weight); the `Overlay` stage (`materialOverlayAccumulate.hlsl`) clears the overlay target and
-runs each layer's program over its box, accumulating one slab, coverage, operator and thickness per pixel
-(`shaders/include/overlayLayers.hlsli` has the target's layout). The `Compose` stage (`materialOverlayCompose.hlsl`), after
-evaluation, decodes each covered pixel's stored surface, composes the overlay by MixOver or LayerOver, refits with a plan read
-as data and re-encodes, its record from the pool's tail. The plans (`include/Materials/ComposePlans.h`) are built per program
-from its high-preset stored shape (`ProgramComposePlans`, two operators) and published as `Materials::Programs::ComposePlans`,
-found by the stored shape's key; a shape with no plan composes only when the composed form is within the high budget. A host
-builds the two stages and the target (`evaluation::res::OverlayTarget`) only while it has a layer, and precompiles their
-pipelines from `OverlayClearPipelineDesc` and `ComposePipelineDesc`. OP7.6 moves `Field` sources onto the same pass.
+Composition (plan §7; OP7.6) of `Field` sources runs outside the program kernels, after evaluation, in the `Compose` and
+`ComposeForm` stages (`materialOverlayCompose.hlsl`) over the compose lists (`shaders/include/composeList.hlsli`): the classification
+lists the pixels whose row record marks them as composing (`MATERIALS_HOST_CLASSIFY_COMPOSE`). `Compose` takes each listed pixel's
+object weight (`MaterialsHostComposeObject`, the source's near limit, `MaterialsHostComposeQuery`, the source's distance and
+policy), and only where it is above 0 decodes the stored surface, evaluates the source's surface, composes by MixOver or LayerOver
+on the canonical tree in registers and re-encodes, its record from the pool's tail. A pixel whose composed form exceeds its budget
+goes to the form list, and `ComposeForm` composes it with the plan for its stored shape and source, read as data
+(`include/Materials/ComposePlans.h`: `ProgramComposePlans`, per program and per registered source,
+`ProgramRuntime::SetComposeSources`, published as `Materials::Programs::ComposePlans`); a shape with no plan keeps its surface.
+A host builds the two stages while it has a `Field` source (`Options::compose`, `Options::fieldDefines` from `FieldComposeDefines`)
+and precompiles their pipelines from `ComposePipelineDescs`. Opting an instance in or out changes its row record only: it compiles
+nothing and rebuilds no graph.
+
+Decals are not overlays: OP7.5's screen overlay was deleted in OP7.6a, and decals draw as geometry
+(docs/material/Materials_Decal_Review.md).
 
 Custom surface nodes (OP7.2; `SlabCore/MaterialGraph.h` `CustomNodeDef::surface`, MaterialX `brshape`) are custom nodes whose
 output is a surface with a declared shape (one Slab closure, with or without a glint): their HLSL function writes a

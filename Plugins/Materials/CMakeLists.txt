@@ -85,6 +85,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialClassification.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/include/Materials/RootConstants/materialClassifyRootConstants.h"
     "${CMAKE_CURRENT_LIST_DIR}/include/Materials/RootConstants/materialOverlayRootConstants.h"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/composeList.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialClosure.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDebug.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialDynamicRecord.hlsli"
@@ -102,7 +103,6 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWrite.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlib.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlibDispatch.hlsli"
-    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/overlayLayers.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/overlayPlane.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabBindingSpan.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabClosureEval.hlsli"
@@ -134,7 +134,6 @@ set(MATERIALS_SHADER_INCLUDE_FILES
 set(MATERIALS_SHADER_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/materialClassify.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/materialEvaluate.hlsl"
-    "${CMAKE_CURRENT_LIST_DIR}/shaders/materialOverlayAccumulate.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/materialOverlayCompose.hlsl")
 # The registered kinds' dispatch with none registered (P5b.5; SlabCore's GenerateRegisteredKindsHlsl, which SlabSurfaceTests checks
 # it against): staged beside the module's shader folder in MaterialsKinds/, the kKindsShaderPrefix root a host registers when no

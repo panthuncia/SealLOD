@@ -37,7 +37,7 @@ namespace materials {
 			entry.closures = std::max(entry.closures, after.closures);
 		}
 		entry.recordWords = (recordBytes + 3u) / 4u;
-		entry.composePlans = ProgramComposePlans(program, kComposeSourceScreen, OverlaySlabShape());
+		entry.composePlans = MakeComposePlans(program);
 		entry.dynamicLayout = program.Constants(slab::mg::ConstantClass::PerFrameDynamic);
 		entry.instanceLayout = program.Constants(slab::mg::ConstantClass::PerInstance);
 		entry.feedback = source.source.feedback;
@@ -48,6 +48,22 @@ namespace materials {
 		m_byKey.emplace(entry.key, index);
 		m_programs.push_back(std::move(entry));
 		return index;
+	}
+
+	std::vector<ComposePlan> ProgramRuntime::MakeComposePlans(const slab::mg::Program &program) const {
+		std::vector<ComposePlan> plans;
+		for (const ComposeSource &source : m_composeSources) {
+			auto more = ProgramComposePlans(program, source.id, source.shape);
+			plans.insert(plans.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+		}
+		return plans;
+	}
+
+	void ProgramRuntime::SetComposeSources(std::vector<ComposeSource> sources) {
+		m_composeSources = std::move(sources);
+		for (RuntimeProgram &p : m_programs) {
+			if (!p.retired && p.source.program) p.composePlans = MakeComposePlans(*p.source.program);
+		}
 	}
 
 	ProgramRuntime::Registration ProgramRuntime::Register(ProgramSource source, ProgramSourceStore &store) {

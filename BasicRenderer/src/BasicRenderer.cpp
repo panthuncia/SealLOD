@@ -3266,10 +3266,11 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             });
             return nlohmann::json{ { "posted", true }, { "object", object }, { "slot", slot } };
         });
-        // material.overlay {object | id, source, policy, weight, offset, band, height_scale, thickness, source_a, source_b | clear:true}:
+        // material.overlay {object | id, source, policy, weight, offset, band, thickness, source_a, source_b | clear:true}:
         // opts objects into an overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1; Materials/OverlaySources.h), or
         // out (clear). `object` and `id` name objects as material.instance's do. policy "constant" (w = weight) or "height"
-        // (w = weight * saturate((d - offset - height_scale * blend.height) / band), d the depth below the source's surface).
+        // (w = weight * saturate((d - offset) / band), d the depth below the source's surface). The program's blend.height term
+        // is gone (OP7.6, owner answer 4): height_scale is refused.
         // source_a, source_b: the source's parameters (demo.ground: A = (height, roughness, sample normal > 0.5), B = base colour).
         m_commands.Register("material.overlay", [&renderer](const br::diagnostics::ControlRequest& request) {
             std::shared_ptr<::materials::OverlayBinding> binding;
@@ -3285,7 +3286,8 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 binding->weight = request.args.value("weight", 1.0f);
                 binding->offset = request.args.value("offset", 0.0f);
                 binding->band = request.args.value("band", 0.0f);
-                binding->heightScale = request.args.value("height_scale", 1.0f);
+                if (request.args.contains("height_scale"))
+                    throw std::runtime_error("material.overlay: height_scale is gone (blend.height is not read; OP7.6)");
                 binding->thickness = request.args.value("thickness", 0.0f);
                 const auto four = [&](const char* name, std::array<float, 4>& out) {
                     if (!request.args.contains(name)) return;
@@ -3310,7 +3312,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             const std::string object = request.args.value("object", std::string());
             if (object.empty() && wantedIds.empty()) throw std::runtime_error("material.overlay needs 'object' or 'id'");
             // Objects resolve at the next scene mutation point, as material.instance's names do, with the materials their mesh
-            // instances draw (OP7.4: those rows draw through their programs' compose variants).
+            // instances draw (OP7.6: those rows list their pixels for the compose pass).
             auto* subscription = new br::render::SceneMutationSubscription();
             *subscription = renderer.AddSceneMutationHook([&renderer, subscription, object, wantedIds, binding, done](Scene& scene) {
                 std::map<uint64_t, std::vector<uint32_t>> objects;
@@ -3348,72 +3350,6 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 delete subscription;
             });
             return nlohmann::json{ { "posted", true }, { "object", object }, { "source", what } };
-        });
-        // material.decal {id, file, name, center, size, direction, op, weight, thickness | id, clear:true}: sets (or removes) a screen
-        // overlay layer, a decal (docs/material/Materials_Overhaul_Plan.md §7, OP7.5; BasicRenderer/Assets/MaterialOverlay.h): the
-        // MaterialX material `name` of `file` (compiled as material.program compiles), accumulated over a box centred at `center`,
-        // `size` (width, height, depth) along its axes, projecting along `direction` (default straight down), with operator
-        // `op` ("mix", the default, or "layer"), `weight` scaling the program's coverage (default 1) and the LayerOver `thickness`.
-        // Objects show decals where they opt into the "decals" source (material.overlay {source: "decals"}).
-        m_commands.Register("material.decal", [&renderer](const br::diagnostics::ControlRequest& request) {
-            const uint64_t id = request.args.value("id", uint64_t{ 1 });
-            const auto done = [id](std::string error) {
-                if (error.empty()) spdlog::info("material.decal: layer {} set", id);
-                else spdlog::error("material.decal: layer {}: {}", id, error);
-            };
-            if (request.args.value("clear", false)) {
-                renderer.SetMaterialOverlayLayer(id, nullptr, br::render::MaterialOverlayLayer{}, done);
-                return nlohmann::json{ { "posted", true }, { "id", id }, { "cleared", true } };
-            }
-#if BASICRENDERER_DEMO_HAS_MTLX
-            const std::string file = request.args.value("file", std::string());
-            const std::string name = request.args.value("name", std::string());
-            if (file.empty()) throw std::runtime_error("material.decal needs 'file' (or 'clear')");
-            static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
-                ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB);
-            if (!libraries) throw std::runtime_error("material.decal: cannot load the MaterialX libraries");
-            static const slab::mg::ProviderRegistry providers = [] {
-                slab::mg::ProviderRegistry registry;
-                slab::mg::RegisterHostProviders(registry);
-                return registry;
-            }();
-            const ::materials::mtlx::LoadResult loaded = ::materials::mtlx::LoadFile(*libraries, file);
-            const ::materials::mtlx::LoadedMaterial* source = nullptr;
-            for (const auto& candidate : loaded.materials) {
-                if (name.empty() || candidate.name == name) {
-                    source = &candidate;
-                    break;
-                }
-            }
-            if (!source) throw std::runtime_error("material.decal: no material '" + name + "' in '" + file + "'");
-            slab::mg::CompileOptions options;
-            options.tables = &slab::BakedSlabTables();
-            const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
-            if (!compiled.Ok()) throw std::runtime_error("material.decal: '" + source->name + "' does not compile");
-            auto binding = std::make_shared<br::render::MaterialProgramBinding>();
-            binding->material = "decal:" + source->name;
-            binding->program = compiled.program;
-            binding->instance = compiled.instance;
-            binding->source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
-            if (!binding->source.ok) throw std::runtime_error("material.decal: no HLSL for '" + source->name + "'");
-            const auto three = [&](const char* key, std::array<float, 3> fallback) {
-                if (!request.args.contains(key)) return fallback;
-                const auto& v = request.args.at(key);
-                if (!v.is_array() || v.size() != 3) throw std::runtime_error(std::string("material.decal '") + key + "' must be 3 numbers");
-                return std::array<float, 3>{ v[0].get<float>(), v[1].get<float>(), v[2].get<float>() };
-            };
-            br::render::MaterialOverlayLayer layer = br::render::MakeMaterialOverlayBox(three("center", { 0.0f, 0.0f, 0.0f }),
-                three("size", { 1.0f, 1.0f, 1.0f }), three("direction", { 0.0f, -1.0f, 0.0f }));
-            const std::string op = request.args.value("op", std::string("mix"));
-            if (op != "mix" && op != "layer") throw std::runtime_error("material.decal: op is 'mix' or 'layer'");
-            layer.op = op == "layer" ? 1u : 0u;
-            layer.weight = request.args.value("weight", 1.0f);
-            layer.thickness = request.args.value("thickness", 0.0f);
-            renderer.SetMaterialOverlayLayer(id, binding, layer, done);
-            return nlohmann::json{ { "posted", true }, { "id", id }, { "program", source->name } };
-#else
-            throw std::runtime_error("material.decal needs a build with BASICRENDERER_WITH_MATERIALX");
-#endif
         });
         m_commands.Register("material.programs", [](const br::diagnostics::ControlRequest&) {
             const auto stats = br::diagnostics::LastMaterialProgramStats();

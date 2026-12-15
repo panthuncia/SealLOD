@@ -5,12 +5,13 @@
 //   w0       constant policy, w = 0                                -> surfaces equal to none (the endpoint is the program)
 //   w05      constant, w = 0.5, the source's normal the sample's   -> half way: hdr mean change half of ground's
 //   w1       constant, w = 1, the source's normal the sample's     -> the source alone: matches ground
-//   height   height policy: the plane at the sphere's centre, offset 0, band 0.3, the program's blend.height (a wave) added
+//   height   height policy: the plane at the sphere's centre, offset 0, band 0.3 (the program's blend.height is not read:
+//            OP7.6, owner answer 4)
 //   ground   the sphere bound to M_blend_ground (the source's slab as a program), no overlay
 // BLEND_STEPS=sweep (blend-animated): constant w = k / 8, k = 0..8, then ground: the change grows linearly in w.
 // BLEND_LAYOUT=cs (blend-cs): Community Shaders' terrain blend (Materials_Overhaul_Plan.md §11.2, OD31): the floor lowered by the
-// band, the plane (the terrain's height) at y = 0, the sphere sunk through the plane into the floor; height policy, offset 0, band 0.2, no
-// blend.height (scale 0): the sphere's part below the plane fades into the ground towards the floor, as CS's depth-offset blend
+// band, the plane (the terrain's height) at y = 0, the sphere sunk through the plane into the floor; height policy, offset 0,
+// band 0.2: the sphere's part below the plane fades into the ground towards the floor, as CS's depth-offset blend
 // fades a mesh into the terrain over 10 units. Steps none and cs.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
@@ -68,7 +69,7 @@ public sealed class ProgramBlend : Scenario
         await Capture(ctx, Path.Combine(root, "none"), "no overlay");
 
         if (cs) {
-            Overlay(ctx, new { @object = "rock", source = "demo.ground", policy = "height", offset = 0.0, band, height_scale = 0.0,
+            Overlay(ctx, new { @object = "rock", source = "demo.ground", policy = "height", offset = 0.0, band,
                 source_a = new[] { 0.0, GroundRoughness, 1.0 }, source_b = GroundColour });
             await Capture(ctx, Path.Combine(root, "cs"), "Community Shaders' blend");
         } else if (steps == "sweep") {
@@ -83,7 +84,7 @@ public sealed class ProgramBlend : Scenario
             await Capture(ctx, Path.Combine(root, "w05"), "w = 0.5");
             Overlay(ctx, Constant(1.0));
             await Capture(ctx, Path.Combine(root, "w1"), "w = 1");
-            Overlay(ctx, new { @object = "rock", source = "demo.ground", policy = "height", offset = 0.0, band = 0.3, height_scale = 1.0,
+            Overlay(ctx, new { @object = "rock", source = "demo.ground", policy = "height", offset = 0.0, band = 0.3,
                 source_a = new[] { 0.5, GroundRoughness, 1.0 }, source_b = GroundColour });
             await Capture(ctx, Path.Combine(root, "height"), "height policy");
         }

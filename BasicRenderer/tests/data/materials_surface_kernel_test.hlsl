@@ -1,5 +1,5 @@
 // MaterialsSurfaceGpuTests' kernel part: one generated program (MATERIAL_PROGRAM_FILE, namespace MATERIAL_PROGRAM) through
-// materialKernel.hlsli's fitted kernel, with MATERIALS_KERNEL_COMPOSE optional (a synthetic overlay source). Compiled per
+// materialKernel.hlsli's fitted kernel. Compiled per
 // fixture program for a compile check and the instruction count; the host is MaterialsCodegenGpuTests'.
 
 StructuredBuffer<float4> fuzzTable : register(t8);
@@ -19,32 +19,6 @@ StructuredBuffer<float4> averageTable : register(t11);
 
 StructuredBuffer<MaterialsInstanceRow> g_rows : register(t2);
 
-#if MATERIALS_KERNEL_COMPOSE
-// The synthetic source: one dielectric slab ("wet", MixOver) or one fuzz ("moss", LayerOver), by the sample's index.
-bool MaterialsHostOverlaySource(MaterialsHostKernelInput input, MaterialsInstanceRow row, out MaterialsKernelOverlay o)
-{
-    const bool fuzz = (input.index & 1u) != 0u;
-    MaterialsClosure c = MaterialsDefaultClosure();
-    c.kind = fuzz ? 1u : 0u;
-    c.weight = 1.0f;
-    c.diffuseAlbedo = fuzz ? float3(0.6f, 0.5f, 0.4f) : float3(0.3f, 0.32f, 0.35f);
-    c.roughness = fuzz ? 0.6f : 0.25f;
-    o.source = MaterialsFormEmpty();
-    o.source.closures[0] = c;
-    o.source.weight[0] = 1.0f;
-    o.source.alive[0] = true;
-    o.source.closureCount = 1u;
-    o.source.nodeCount = 1u;
-    o.source.root = 0;
-    o.source.coverage = 1.0f;
-    o.source.occlusion = 1.0f;
-    o.op = fuzz ? MATERIALS_OVERLAY_LAYER_OVER : MATERIALS_OVERLAY_MIX_OVER;
-    o.weight = asfloat(g_params[0].x);
-    o.thickness = 0.3f;
-    o.sourceId = fuzz ? MATERIALS_SURFACE_MOSS_ID : MATERIALS_SURFACE_WET_ID; // FNV-1a 32 of the names (the test defines them)
-    return true;
-}
-#endif
 
 [numthreads(1, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)

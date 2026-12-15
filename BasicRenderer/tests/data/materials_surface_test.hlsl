@@ -424,14 +424,14 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     results[i * 12u + 9u] = asuint(pdfIntegral);
     results[i * 12u + 10u] = missed;
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_POLICY
-    // cases per case: policy, then (weight, offset, band, height scale), distance, blend height.
+    // cases per case: policy, then (weight, offset, band, unused), distance, unused.
     if (i >= CaseCount())
     {
         return;
     }
     const uint at = i * 7u;
     const float4 params = float4(asfloat(cases[at + 1u]), asfloat(cases[at + 2u]), asfloat(cases[at + 3u]), asfloat(cases[at + 4u]));
-    results[i] = asuint(MaterialsOverlayWeight(cases[at], params, asfloat(cases[at + 5u]), asfloat(cases[at + 6u])));
+    results[i] = asuint(MaterialsOverlayWeight(cases[at], params, asfloat(cases[at + 5u])));
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COST
     const float3 v = normalize(ReadFloat3(second, 4u));
     SlabSurfaceResponse sum = (SlabSurfaceResponse)0;

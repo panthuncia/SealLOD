@@ -8,22 +8,19 @@
 //   feedback   one footprint per coordinate base (materialFootprint.hlsli), where the host asks for it
 //   values     the generated EvaluateSurface: values, closures, weights, C and U in registers
 //   form       the pending Parameter-mode merges, then the surface as one tree (MaterialsForm; surfaceForm.hlsli)
-//   compose    run-time composition with the instance's overlay source (plan §7.1): MATERIALS_KERNEL_COMPOSE
 //   emission   N8's fold at the view direction
-//   fit        the preset's plan (SlabFit.h ApplyFitPlan), or the overlay plan for a composed form: MATERIALS_KERNEL_FIT
+//   fit        the preset's plan (SlabFit.h ApplyFitPlan): MATERIALS_KERNEL_FIT
+//
+// Overlay sources compose after evaluation, over the stored surface (OP7.6: the compose pass, materialOverlayCompose.hlsl), not
+// in the kernel.
 //
 // The includer includes materialProgram.hlsli, its host file and the program's generated file, then defines
 // MATERIAL_PROGRAM as the program's namespace (mp_<key>) before including this. MaterialsEvaluateKernel (the generated
 // surface as is) is always there; MaterialsEvaluateFittedKernel needs MATERIALS_KERNEL_FIT=1.
 //
-// The form's capacity comes from the program's file (mp_<key>_FORM_CLOSURES, _FORM_SINKS, _OVERLAY_SINKS) unless the includer
-// defines MATERIALS_FORM_MAX_CLOSURES and MATERIALS_FORM_MAX_SINKS itself (a shader that holds several programs). With
-// MATERIALS_KERNEL_COMPOSE the host defines MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES (its sources' most closures, default 1) and
-//
-//   bool MaterialsHostOverlaySource(MaterialsHostKernelInput input, MaterialsInstanceRow row, out MaterialsKernelOverlay o)
-//
-// which returns false when the instance has no overlay. A host with registered overlay sources (Materials/OverlaySources.h)
-// defines MATERIALS_OVERLAY_DISPATCH instead, and materialOverlay.hlsli implements it from the instance's overlay record. A glint closure needs a host with MATERIALS_PROGRAM_GLINTS
+// The form's capacity comes from the program's file (mp_<key>_FORM_CLOSURES, _FORM_SINKS) unless the includer
+// defines MATERIALS_FORM_MAX_CLOSURES and MATERIALS_FORM_MAX_SINKS itself (a shader that holds several programs). A glint
+// closure needs a host with MATERIALS_PROGRAM_GLINTS
 // (materialProgram.hlsli): the kernel encodes the storage words of its glint context (SlabEncodeGlint) from the closure's glint
 // inputs at its glint coordinate (MATERIALS_CLOSURE_GLINT_COORD), or at the host's MaterialsHostDefaultGlintUv when it has none.
 // Without it the kernel drops the variant (the smooth lobe, as the fit's DropVariant).
@@ -35,14 +32,8 @@
 #ifndef MATERIAL_PROGRAM
 #error "materialKernel.hlsli: define MATERIAL_PROGRAM as the generated program's namespace"
 #endif
-#ifndef MATERIALS_KERNEL_COMPOSE
-#define MATERIALS_KERNEL_COMPOSE 0
-#endif
 #ifndef MATERIALS_KERNEL_FIT
 #define MATERIALS_KERNEL_FIT 0
-#endif
-#if MATERIALS_KERNEL_COMPOSE && !MATERIALS_KERNEL_FIT
-#error "MATERIALS_KERNEL_COMPOSE needs MATERIALS_KERNEL_FIT: the composed form is fitted with the overlay plan"
 #endif
 
 #if defined(MATERIALS_PROGRAM_GLINTS)
@@ -159,17 +150,13 @@ bool MaterialsEvaluateCoverageKernel(MaterialsHostKernelInput input, MaterialsIn
 
 // The throughput-only kernel (passes that need only how much light a surface lets through: AVBOIT's occupancy and capture;
 // Materials_Cutover.md A3): the surface slice's root coverage C and occupied transmittance U, as float4(U, C), without the form,
-// the fit, the emission fold or footprint feedback. They are the fitted tree's C and U: the fit and the fold keep them. A
-// composed form (MATERIALS_KERNEL_COMPOSE) changes them, so a composing host has no such kernel: it runs
-// MaterialsEvaluateFittedKernel.
-#if !MATERIALS_KERNEL_COMPOSE
+// the fit, the emission fold or footprint feedback. They are the fitted tree's C and U: the fit and the fold keep them.
 float4 MaterialsEvaluateThroughputKernel(MaterialsHostKernelInput input, MaterialsInstanceRow row)
 {
     const MaterialsHostSample s = MaterialsHostFetch(input, row, MATERIAL_PROGRAM::kRequirementsSurface);
     const MATERIAL_PROGRAM::Surface surface = MATERIAL_PROGRAM::EvaluateSurface(s, row);
     return float4(surface.occupied, surface.coverage);
 }
-#endif
 
 #if MATERIALS_KERNEL_FIT
 
@@ -177,29 +164,12 @@ float4 MaterialsEvaluateThroughputKernel(MaterialsHostKernelInput input, Materia
 #define MATERIALS_KERNEL_CAT(a, b) MATERIALS_KERNEL_CAT2(a, b)
 #define MATERIALS_KERNEL_PROGRAM_CLOSURES MATERIALS_KERNEL_CAT(MATERIAL_PROGRAM, _FORM_CLOSURES)
 #define MATERIALS_KERNEL_PROGRAM_SINKS MATERIALS_KERNEL_CAT(MATERIAL_PROGRAM, _FORM_SINKS)
-#define MATERIALS_KERNEL_PROGRAM_OVERLAY_SINKS MATERIALS_KERNEL_CAT(MATERIAL_PROGRAM, _OVERLAY_SINKS)
 
-#if MATERIALS_KERNEL_COMPOSE
-#ifndef MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES
-#define MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES 1
-#endif
-#ifndef MATERIALS_FORM_MAX_CLOSURES
-#define MATERIALS_FORM_MAX_CLOSURES (MATERIALS_KERNEL_PROGRAM_CLOSURES + MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES)
-#endif
-#ifndef MATERIALS_FORM_MAX_SINKS
-#if MATERIALS_KERNEL_PROGRAM_OVERLAY_SINKS > MATERIALS_KERNEL_PROGRAM_SINKS
-#define MATERIALS_FORM_MAX_SINKS MATERIALS_KERNEL_PROGRAM_OVERLAY_SINKS
-#else
-#define MATERIALS_FORM_MAX_SINKS MATERIALS_KERNEL_PROGRAM_SINKS
-#endif
-#endif
-#else
 #ifndef MATERIALS_FORM_MAX_CLOSURES
 #define MATERIALS_FORM_MAX_CLOSURES MATERIALS_KERNEL_PROGRAM_CLOSURES
 #endif
 #ifndef MATERIALS_FORM_MAX_SINKS
 #define MATERIALS_FORM_MAX_SINKS MATERIALS_KERNEL_PROGRAM_SINKS
-#endif
 #endif
 
 #include "MaterialsShaders/include/surfaceForm.hlsli"
@@ -274,36 +244,6 @@ MaterialsForm MaterialsKernelForm(MaterialsHostKernelInput input, MATERIAL_PROGR
     return f;
 }
 
-#if MATERIALS_KERNEL_COMPOSE
-// The instance's overlay (the host's): a fresh source form, the operator, its weight (MixOver w, LayerOver c), the LayerOver
-// thickness, and the source's id (FNV-1a 32 of its name, as kOverlaySources holds it).
-struct MaterialsKernelOverlay
-{
-    MaterialsForm source;
-    uint op;
-    float weight;
-    float thickness;
-    uint sourceId;
-};
-
-// The host's (see the top of this file); defined after this file.
-bool MaterialsHostOverlaySource(MaterialsHostKernelInput input, MaterialsInstanceRow row, out MaterialsKernelOverlay o);
-
-// The overlay plan for (source, operator, preset), or ~0u when the program has none.
-uint MaterialsKernelOverlayPlan(uint sourceId, uint op, uint preset)
-{
-    [loop]
-    for (uint p = 0; p < MATERIAL_PROGRAM::kOverlayPlanCount; ++p)
-    {
-        if (MATERIAL_PROGRAM::kOverlaySources[p] == sourceId && MATERIAL_PROGRAM::kOverlayOperators[p] == op && MATERIAL_PROGRAM::kOverlayPresets[p] == preset)
-        {
-            return p;
-        }
-    }
-    return ~0u;
-}
-#endif
-
 // The fitted form for one sample: preset indexes the program's presets (MATERIAL_PROGRAM::kFitPresetCount: SurfaceLite). v is
 // the view direction (world, unit, towards the viewer) for N8's emission fold. A program that is not fitted has no plans: its
 // form is returned as generated (the record encoder then keeps its first four closures).
@@ -312,55 +252,20 @@ MaterialsForm MaterialsEvaluateFittedKernel(MaterialsHostKernelInput input, Mate
     MaterialsForm f = MaterialsKernelForm(input, MaterialsEvaluateKernel(input, row));
     uint first = 0u;
     uint last = 0u;
-    bool overlayOps = false;
     if (preset < MATERIAL_PROGRAM::kFitPlanCount)
     {
         first = MATERIAL_PROGRAM::kFitPlanStart[preset];
         last = MATERIAL_PROGRAM::kFitPlanStart[preset + 1u];
     }
-#if MATERIALS_KERNEL_COMPOSE
-    MaterialsKernelOverlay o;
-    if (MaterialsHostOverlaySource(input, row, o))
-    {
-        // N10, N11: the endpoints leave one side whole. A source the program has no plan for is not composed: storage holds
-        // at most four closures, and only a plan made for the composed shape guarantees that.
-        const uint endpoint = MaterialsComposeEndpoint(o.op, o.weight, f, o.source);
-        const uint plan = MaterialsKernelOverlayPlan(o.sourceId, o.op, preset);
-        if (endpoint == MATERIALS_COMPOSE_SOURCE)
-        {
-            f = o.source;
-            f.overlay = true;
-            first = 0u;
-            last = 0u;
-        }
-        else if (endpoint == MATERIALS_COMPOSE_BOTH && plan != ~0u)
-        {
-            f = MaterialsComposeOverlay(f, o.source, o.op, o.weight, o.thickness);
-            first = MATERIAL_PROGRAM::kOverlayPlanStart[plan];
-            last = MATERIAL_PROGRAM::kOverlayPlanStart[plan + 1u];
-            overlayOps = true;
-        }
-    }
-#endif
     MaterialsFormFoldEmission(f, v);
     // One call site for every plan: MaterialsFitApplyOp is large, and inlining it per branch multiplies the kernel.
     [loop]
     for (uint k = first; k < last; ++k)
     {
-#if MATERIALS_KERNEL_COMPOSE
-        const uint op = overlayOps ? MATERIAL_PROGRAM::kOverlayOps[k] : MATERIAL_PROGRAM::kFitOps[k];
-#else
-        const uint op = MATERIAL_PROGRAM::kFitOps[k];
-#endif
-        MaterialsFitApplyOp(f, op);
+        MaterialsFitApplyOp(f, MATERIAL_PROGRAM::kFitOps[k]);
     }
     return f;
 }
-
-#if MATERIALS_KERNEL_COMPOSE && defined(MATERIALS_OVERLAY_DISPATCH)
-// The host's registered overlay sources (OP7.1): materialOverlay.hlsli implements MaterialsHostOverlaySource.
-#include "MaterialsShaders/include/materialOverlay.hlsli"
-#endif
 
 #endif // MATERIALS_KERNEL_FIT
 

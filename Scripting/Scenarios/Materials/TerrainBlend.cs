@@ -2,18 +2,18 @@
 // renderer's terrain integration registers the Field source "terrain" (MaterialsHost/terrain_overlay_source.hlsli: the terrain's
 // surface and its depth below the terrain's base heights). The demo's heightfield (demo.terrain, the four layers) holds two
 // spheres sunk into it:
-//   rock      dielectric_r40.glb bound to blend_programs.mtlx's M_blend_rock (one slab, a blend_height wave)
+//   rock      dielectric_r40.glb bound to blend_programs.mtlx's M_blend_rock (one slab)
 //   layered   metal_r20.glb bound to M_blend_layered (four closures, the high budget: composed with the terrain's slab, five,
-//             which the compose variant's overlay plan fits back to four)
-// Only these two objects opt in: their rows draw through their programs' compose variants, every other row (the terrain's) keeps
-// its program. Steps (TB_STEPS=main, the default):
+//             which the compose pass's plan for the terrain source fits back to four)
+// Only these two objects opt in: their rows' pixels list for the compose pass (OP7.6), every other row (the terrain's) does not.
+// Steps (TB_STEPS=main, the default):
 //   none      no overlay
-//   blend     height policy over the band above the terrain: offset -0.25, band 0.25, the programs' blend_height added
-//             (height_scale 1) and the terrain's own blend height (its layers' height, source_a.y 0.1): the spheres take the
-//             terrain's surface where they meet it, fading out 0.25 above it, the edge waving with both heights
+//   blend     height policy over the band above the terrain: offset -0.25, band 0.25, and the terrain's own blend height (its
+//             layers' height, source_a.y 0.1): the spheres take the terrain's surface where they meet it, fading out 0.25
+//             above it, the edge waving with the terrain's height (the programs' blend.height is not read: OP7.6, owner answer 4)
 // TB_STEPS=sweep (terrain-blend-animated): the blend with band 0.05, 0.15, 0.25, 0.35, 0.45 (offset -band; raster).
-// TB_STEPS=cs (terrain-blend-cs): Community Shaders' terrain blend (§11.3): the band above the terrain, no blend.height
-//   (offset -0.25, band 0.25, height_scale 0: w = 1 at the terrain's surface, 0 a band above it). Steps none and cs.
+// TB_STEPS=cs (terrain-blend-cs): Community Shaders' terrain blend (§11.3): the band above the terrain, no terrain height
+//   (offset -0.25, band 0.25: w = 1 at the terrain's surface, 0 a band above it). Steps none and cs.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/TerrainBlend.cs --script-exit
@@ -74,25 +74,25 @@ public sealed class TerrainBlend : Scenario
 
         await CaptureModes(ctx, root, "none", modes, spp);
         if (steps == "cs") {
-            Overlay(ctx, Blend(offset: -0.25, band: 0.25, heightScale: 0.0, terrainHeight: 0.0));
+            Overlay(ctx, Blend(offset: -0.25, band: 0.25, terrainHeight: 0.0));
             await CaptureModes(ctx, root, "cs", modes, spp);
         } else if (steps == "sweep") {
             for (int k = 0; k < 5; k++) {
-                Overlay(ctx, Blend(offset: -(0.05 + 0.1 * k), band: 0.05 + 0.1 * k, heightScale: 1.0, terrainHeight: TerrainHeightScale));
+                Overlay(ctx, Blend(offset: -(0.05 + 0.1 * k), band: 0.05 + 0.1 * k, terrainHeight: TerrainHeightScale));
                 await CaptureModes(ctx, root, $"band{k}", modes, spp);
             }
         } else {
-            Overlay(ctx, Blend(offset: -0.25, band: 0.25, heightScale: 1.0, terrainHeight: TerrainHeightScale));
+            Overlay(ctx, Blend(offset: -0.25, band: 0.25, terrainHeight: TerrainHeightScale));
             await CaptureModes(ctx, root, "blend", modes, spp);
         }
         ctx.Log($"terrain-blend: captured ({string.Join(",", modes)}, {steps}); programs {ctx.Commands.Invoke("material.programs")}");
     }
 
     // Both spheres: the terrain source of set 0, the terrain's own blend height scaled by terrainHeight (a.y).
-    static IEnumerable<object> Blend(double offset, double band, double heightScale, double terrainHeight) =>
+    static IEnumerable<object> Blend(double offset, double band, double terrainHeight) =>
         new[] { "rock", "layered" }.Select(name => (object)new
         {
-            @object = name, source = "terrain", policy = "height", offset, band, height_scale = heightScale,
+            @object = name, source = "terrain", policy = "height", offset, band,
             source_a = new[] { 0.0, terrainHeight },
         });
 

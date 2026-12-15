@@ -35,7 +35,6 @@ set(BR_SCRIPTING_MANAGED_SOURCES
     "${BR_SCRIPTING_MANAGED_DIR}/Api/CommandsApi.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/Entity.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/GuiApi.cs"
-    "${BR_SCRIPTING_MANAGED_DIR}/Api/MaterialsApi.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/Math.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/Scenario.cs"
     "${BR_SCRIPTING_MANAGED_DIR}/Api/ScenarioContext.cs"

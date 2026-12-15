@@ -78,7 +78,8 @@ namespace materials {
 		uint32_t displacementCase = 0;           // its displacement case (ProgramSourceStore.h), 0: none
 		uint32_t coverageCase = 0;               // its coverage case (ProgramSourceStore.h: programmable coverage), 0: none
 		bool proxy = false;                      // the host's proxy program (MarkProxy): never retires, never coalesces or parents
-		// The compose pass's plans for its stored surface (ComposePlans.h; OP7.5): the screen overlay under each operator.
+		// The compose pass's plans for its stored surface (ComposePlans.h; OP7.5, OP7.6): per source (the screen overlay's and
+		// each SetComposeSources source's) under each operator.
 		std::vector<ComposePlan> composePlans;
 		// Coalescing (Coalesce).
 		uint32_t pixels = 0;                     // its pixels at the last Coalesce
@@ -122,6 +123,13 @@ namespace materials {
 		// A new entry for a program not found (the caller has checked Find). Its source must have compiled and been fitted. Its
 		// include path is its source's; its displacement case DisplacementCase's.
 		uint32_t Add(ProgramSource source);
+		// The host's overlay sources the compose pass composes (OverlaySources.h; OP7.6): their ids and shapes. Every program's
+		// plans are made for each of these; a change remakes them (the next BuildStorage's table).
+		struct ComposeSource {
+			uint32_t id = 0;
+			slab::NormalForm shape;
+		};
+		void SetComposeSources(std::vector<ComposeSource> sources);
 		// The program's entry: found by its key, else its file written through `store` (with its archive copy) and a new entry
 		// with the store's displacement case. `notes` gets what a host should log (a displacement case another program holds,
 		// texture roles with no footprint base of their own).
@@ -158,7 +166,7 @@ namespace materials {
 		void ReplaceInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance, std::span<const std::string> streams,
 							 const ResolveProgramTexture &resolve);
 		// A new instance of `program` with row `row`'s data (MaterialInstancePool::Copy): `program` has the row's program's layout
-		// (its compose variant, OP7.4). Its footprint offsets are the row's; it keeps no family data. No use: the host retains it.
+		// Its footprint offsets are the row's; it keeps no family data. No use: the host retains it.
 		uint32_t CopyInstance(uint32_t row, uint32_t program);
 		void Retain(uint32_t row);
 		// The last release frees the row (after the grace).
@@ -232,6 +240,9 @@ namespace materials {
 		Config m_config;
 		std::deque<RuntimeProgram> m_programs; // stable addresses: hosts keep pointers to entries
 		std::unordered_map<std::string, uint32_t> m_byKey;
+		std::vector<ComposeSource> m_composeSources; // SetComposeSources
+		// A program's compose plans: the screen overlay's, then each compose source's.
+		std::vector<ComposePlan> MakeComposePlans(const slab::mg::Program &program) const;
 		MaterialInstancePool m_instances;
 		std::vector<uint32_t> m_uses; // per instance row
 		struct Freeing {

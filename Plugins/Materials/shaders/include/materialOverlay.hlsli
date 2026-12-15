@@ -1,66 +1,30 @@
 #ifndef MATERIALS_MATERIAL_OVERLAY_HLSLI
 #define MATERIALS_MATERIAL_OVERLAY_HLSLI
 
-// The kernel's overlay source from the host's registered sources (Materials_Overhaul_Plan.md §7, OP7.1;
-// Materials/OverlaySources.h). materialKernel.hlsli includes this, with MATERIALS_KERNEL_COMPOSE, when the host defines
-// MATERIALS_OVERLAY_DISPATCH as the include path of its overlay dispatch (MaterialsPrograms/o_<id>.hlsli). It implements the
-// kernel's MaterialsHostOverlaySource:
+// The host's Field overlay sources (Materials_Overhaul_Plan.md §7, OP7.1, OP7.6; Materials/OverlaySources.h) in the compose pass
+// (materialOverlayCompose.hlsl with MATERIALS_COMPOSE_FIELD): the host defines MATERIALS_OVERLAY_DISPATCH as the include path of
+// its overlay dispatch (MaterialsPrograms/o_<id>.hlsli), which this includes, and the pass reads
 //
-//   record   the instance's overlay record: (its object's stable scene id, MATERIALS_OVERLAY_RECORD_PROGRAM) in the per-instance
-//            record table (module storage only; MaterialsHostStableSceneId); none: not composed
-//   query    the host's MaterialsHostOverlayQuery (materialOverlayTypes.hlsli)
-//   source   the generated dispatch over the registered sources: the source's surface, its distance and operator
-//   weight   the record's policy (surfaceOverlayPolicy.hlsli), with the program's blend.height export for the height policy:
-//            the host defines MATERIALS_OVERLAY_BLEND_HEIGHT as its EvaluateBlend index when the program has one
+//   record   the object's overlay record: (its stable scene id, MATERIALS_OVERLAY_RECORD_PROGRAM) in the per-instance record
+//            table (module storage); none: not composed
+//   weight   the dispatch's distance (MaterialsOverlayDistance) and the record's policy (surfaceOverlayPolicy.hlsli), within the
+//            source's near limit (MaterialsOverlayNearLimit)
+//   source   only where the weight is above 0 (the blend study's R1): the dispatch's surface (MaterialsOverlaySurface)
 //
-// A source's HLSL builds on MaterialsOverlaySample and MaterialsOverlayFormFromClosure below.
+// A source's HLSL builds on MaterialsTreeFromClosure (surfaceForm.hlsli) for one closure.
 
+#include "MaterialsShaders/include/materialOverlayTypes.hlsli"
 #include "MaterialsShaders/include/surfaceOverlayPolicy.hlsli"
+#include "MaterialsShaders/include/materialDynamicRecord.hlsli"
 
 #define MATERIALS_OVERLAY_RECORD_PROGRAM 0xFFFFFFFEu // Materials/OverlaySources.h kOverlayRecordProgram
 
-struct MaterialsOverlaySample
-{
-    MaterialsForm source; // the source's surface (its shape's structure)
-    float distance;       // the sample's signed distance below the source's surface (world units)
-};
-
-MaterialsOverlaySample MaterialsOverlaySampleNone()
-{
-    MaterialsOverlaySample o;
-    o.source = MaterialsFormEmpty();
-    o.distance = 0.0f;
-    return o;
-}
-
-// A one-closure surface.
-MaterialsForm MaterialsOverlayFormFromClosure(MaterialsClosure c)
-{
-    MaterialsForm f = MaterialsFormEmpty();
-    c.weight = 1.0f;
-    f.closures[0] = c;
-    f.weight[0] = 1.0f;
-    f.alive[0] = true;
-    f.closureCount = 1u;
-    f.nodeCount = 1u;
-    f.root = 0;
-    return f;
-}
-
 #include MATERIALS_OVERLAY_DISPATCH
 
-// The sample's overlay record; false: its object has none.
-bool MaterialsOverlayLoadRecord(MaterialsHostSample s, out MaterialsOverlayRecord r)
+// The object's overlay record; false: it has none.
+bool MaterialsOverlayFindRecord(uint2 stableSceneId, out MaterialsOverlayRecord r)
 {
     r = (MaterialsOverlayRecord)0;
-#if defined(MATERIALS_PROGRAM_STORAGE_MODULE)
-    uint instanceRow;
-    uint program;
-    uint2 stableSceneId;
-    if (!MaterialsHostStableSceneId(s, instanceRow, program, stableSceneId))
-    {
-        return false;
-    }
     StructuredBuffer<uint4> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::InstanceRecords)];
     const uint first = MaterialsFindInstanceRecord(table, 0u, stableSceneId, MATERIALS_OVERLAY_RECORD_PROGRAM);
     if (first == MATERIALS_INSTANCE_RECORD_EMPTY)
@@ -77,48 +41,39 @@ bool MaterialsOverlayLoadRecord(MaterialsHostSample s, out MaterialsOverlayRecor
     r.a = asfloat(records[first + 2u]);
     r.b = asfloat(records[first + 3u]);
     return true;
-#else
-    return false;
-#endif
 }
 
-bool MaterialsHostOverlaySource(MaterialsHostKernelInput input, MaterialsInstanceRow row, out MaterialsKernelOverlay o)
+// The record's source's weight at the query (above 0) and its operator; false: not composed here (beyond the near limit, no
+// source, the w = 0 endpoint). The weight comes first: a pixel the policy gives 0 keeps its surface and evaluates no source
+// surface.
+bool MaterialsOverlayWeightAt(MaterialsOverlayRecord r, MaterialsOverlayQuery q, out float weight, out uint op)
 {
-    o.source = MaterialsFormEmpty();
-    o.op = 0u;
-    o.weight = 0.0f;
-    o.thickness = 0.0f;
-    o.sourceId = 0u;
-    const MaterialsHostSample s = MaterialsHostFetch(input, row, MATERIAL_PROGRAM::kRequirementsSurface);
-    MaterialsOverlayRecord r;
-    if (!MaterialsOverlayLoadRecord(s, r))
+    weight = 0.0f;
+    op = 0u;
+    if (!(q.linearDepth <= MaterialsOverlayNearLimit(r.sourceId)))
     {
         return false;
     }
-    MaterialsOverlayQuery q;
-    if (!MaterialsHostOverlayQuery(s, q))
+    float distance;
+    if (!MaterialsOverlayDistance(r.sourceId, q, r, distance, op))
     {
         return false;
     }
-    MaterialsOverlaySample sample;
-    uint op;
-    if (!MaterialsOverlayDispatch(r.sourceId, q, r, sample, op))
-    {
-        return false;
-    }
-    float blendHeight = 0.0f;
-#if defined(MATERIALS_OVERLAY_BLEND_HEIGHT)
-    if (r.policy == MATERIALS_OVERLAY_POLICY_HEIGHT)
-    {
-        blendHeight = MATERIAL_PROGRAM::EvaluateBlend(s, row, MATERIALS_OVERLAY_BLEND_HEIGHT).x;
-    }
-#endif
-    o.source = sample.source;
-    o.op = op;
-    o.weight = MaterialsOverlayWeight(r.policy, r.policyParams, sample.distance, blendHeight);
-    o.thickness = r.thickness;
-    o.sourceId = r.sourceId;
-    return true;
+    weight = MaterialsOverlayWeight(r.policy, r.policyParams, distance);
+    return weight > 0.0f;
+}
+
+// The record's source's surface at the query; false: none here.
+bool MaterialsOverlaySourceAt(MaterialsOverlayRecord r, MaterialsOverlayQuery q, out MaterialsTree source)
+{
+    return MaterialsOverlaySurface(r.sourceId, q, r, source) && source.count > 0u;
+}
+
+// Both: the weight, then the surface only where it is above 0.
+bool MaterialsOverlayEvaluate(MaterialsOverlayRecord r, MaterialsOverlayQuery q, out float weight, out uint op, out MaterialsTree source)
+{
+    source = MaterialsTreeEmpty();
+    return MaterialsOverlayWeightAt(r, q, weight, op) && MaterialsOverlaySourceAt(r, q, source);
 }
 
 #endif // MATERIALS_MATERIAL_OVERLAY_HLSLI

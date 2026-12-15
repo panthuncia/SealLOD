@@ -64,8 +64,6 @@
 //             coverage cost runs, OP6.3d).
 //             SLAB_OVERLAY_WEIGHT=<w> opts the card into the demo's overlay source demo.ground (OP7.1, material.overlay:
 //             constant policy, weight w), for the compose step's cost.
-//             SLAB_DECAL_WEIGHT=<w> sets a decal (OP7.5: blend_programs.mtlx's M_blend_ground, MixOver at weight w) over a box
-//             that holds the card, projected towards it from the camera's side, for the decal passes' cost (Overlay and Compose).
 //
 // SLAB_BASELINE_PROFILE=1 times the modes instead of capturing them (P0.4): per mode, one profile.run labelled
 // "<lighting>/<mode>" (raster modes only), waited for to the end. Needs --sampling-config config/slab_baseline_sampling.json and
@@ -220,12 +218,6 @@ public sealed class MaterialBaselines : Scenario
                 source_a = new[] { 0.0, 0.8, 1.0 }, source_b = new[] { 0.35, 0.25, 0.15 },
             });
             ctx.Log($"overlay: {opted}");
-        }
-        if (layout == "coverage" && Environment.GetEnvironmentVariable("SLAB_DECAL_WEIGHT") is { Length: > 0 } decalWeight) {
-            string blend = Path.Combine(ctx.ScenarioDirectory, "blend_programs.mtlx");
-            var decal = ctx.Materials.Decal(1, blend, "M_blend_ground", new Vec3(0f, 0.5f, 0f), new Vec3(2f, 2f, 2f), direction: new Vec3(0f, 0f, -1f),
-                weight: double.Parse(decalWeight, System.Globalization.CultureInfo.InvariantCulture));
-            ctx.Log($"decal: {decal}");
         }
         if (layout == "coverage" && Environment.GetEnvironmentVariable("SLAB_COVERAGE_PROGRAM") is { Length: > 0 } program) {
             string document = File.Exists(program) ? Path.GetFullPath(program)

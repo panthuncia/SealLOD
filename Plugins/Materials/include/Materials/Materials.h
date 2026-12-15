@@ -54,10 +54,13 @@ namespace evaluation {
         // record), host-written; its record base, the exclusive scan of its records' words (BlockScan, BlockOffsets).
         inline constexpr std::string_view BinRecordWords = "Materials::Evaluation::BinRecordWords";    // per bin
         inline constexpr std::string_view RecordBases = "Materials::Evaluation::RecordBases";          // per bin
-        // The screen overlay (OP7.5; MaterialEvaluation.h Stage::Overlay and Stage::Compose): a 2D R32G32B32A32_UInt texture of
-        // twice the render extent with SRV and UAV (overlayLayers.hlsli has its layout). Only a host that builds those stages
-        // creates it.
-        inline constexpr std::string_view OverlayTarget = "Materials::Evaluation::OverlayTarget";
+        // The compose lists (OP7.6, MaterialEvaluation.h Stage::Compose; include/composeList.hlsli): the pixels to compose, one packed
+        // pixel (x | y << 16) each, kComposeLists regions of one per pixel of the extent; the command over the field region
+        // (appended by the classification); the command over the form region (appended by the Field compose's tree pass). Frame
+        // buffers per classification (MaterialsModule.cpp).
+        inline constexpr std::string_view ComposeList = "Materials::Evaluation::ComposeList";
+        inline constexpr std::string_view ComposeCommands = "Materials::Evaluation::ComposeCommands";         // kCommandStride
+        inline constexpr std::string_view ComposeFormCommands = "Materials::Evaluation::ComposeFormCommands"; // kCommandStride
     } // namespace res
 } // namespace evaluation
 

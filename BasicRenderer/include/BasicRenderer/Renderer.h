@@ -82,7 +82,6 @@ class SettingsSnapshot;
 namespace br::render {
 struct FrameBuild;
 struct MaterialProgramBinding;
-struct MaterialOverlayLayer;
 struct FrameBuildInputs;
 struct FrameBuildJob;
 struct FrameBuildOutputs;
@@ -214,17 +213,11 @@ public:
         std::function<void(std::size_t)> done);
     // Any thread: opts objects into an overlay source (binding; null: out), composed over their programs' surfaces at run time
     // (BasicRenderer/Assets/MaterialOverlay.h, Materials/OverlaySources.h). Each object is its stable scene id with the material
-    // ids (Material::GetMaterialID) its mesh instances draw: those materials' rows draw through their programs' compose variants
-    // while an object drawing them opts in. `done` runs on the material acceptance domain with the number of objects changed (0
+    // ids (Material::GetMaterialID) its mesh instances draw: those materials' rows list their primary pixels for the Field
+    // compose passes while an object drawing them opts in (no compile, no graph rebuild). `done` runs on the material acceptance domain with the number of objects changed (0
     // when the source is not registered).
     void SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::vector<uint32_t>>> objects,
         std::shared_ptr<const ::materials::OverlayBinding> binding, std::function<void(std::size_t)> done);
-    // Any thread: sets (binding) or removes (null) the screen overlay layer `id` (OP7.5; a decal): an instance of the binding's
-    // program accumulated over the layer's box (BasicRenderer/Assets/MaterialOverlay.h MakeMaterialOverlayBox) into the per-pixel
-    // overlay, which the compose pass applies to every primary pixel it covers. The graph builds the overlay's passes and target
-    // only while a layer is published. `done` runs on the material acceptance domain with an error, or empty.
-    void SetMaterialOverlayLayer(uint64_t id, std::shared_ptr<const br::render::MaterialProgramBinding> binding, const br::render::MaterialOverlayLayer& layer,
-        std::function<void(std::string)> done);
     // The same as RequestOutputSize (kept for hosts that call it from WM_SIZE).
     void OnResize(UINT newWidth, UINT newHeight) { RequestOutputSize(newWidth, newHeight); }
     void Update(float elapsedSeconds);

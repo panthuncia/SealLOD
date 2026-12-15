@@ -5,21 +5,21 @@ once, then work from the plan.
 
 ## 1. Where things stand
 
-- **OP7.5 is done and gated** (2026-12-14); its changes are in the working trees for the orchestrator to commit, in the
-  order BasicRenderer, SARP (OP7.4 is committed: SARP `27253fb`). Nothing is pushed. Never push.
-- **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7.1 (overlay sources and weight policies), OP7.2 (custom surface nodes, terrain
-  as a program, region path deleted), OP7.3 (terrain in rays and displacement, CLod's terrain special cases out), OP7.4
-  (the terrain overlay source, compose variants per opted-in row) and OP7.5 (decals through the generic compose pass, R0;
-  W45 and D41 fixed). Each has a row in the plan's §17.
+- **OP7.6a is done and gated** (2026-12-14): the blend study's R1-R3 and the screen decal path's deletion. Its changes are
+  in the working trees for the orchestrator to commit, BasicRenderer then SARP (OP7.5 is committed: SARP `720439f`).
+  Nothing is pushed. Never push.
+- **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7.1-OP7.5 and OP7.6a (`Field` sources through the compose pass, weight first,
+  compose variants deleted, decals as overlays deleted). Each has a row in the plan's §17.
 - **Remaining:**
-  - OP7.6: the blend study's R1-R5 (`Field` sources through the compose pass, compose variants deleted, CS's look), gated
-    by the study's M1-M7, and OP7's close-out. §6 below is its handover.
+  - OP7.6b: the blend study's R4 (the `viewDepth` policy; the terrain source with vertex colour, W44) and R5 (CS's look
+    as the target policy, CS-1, composed pixels lit at the terrain surface, the per-object opt-out default, the path
+    tracer's continuation ray later), and OP7's close-out. §6 below is its handover.
+  - The decal-as-geometry stage after OP7.6b (plan §11.2; Materials_Decal_Review.md S2).
   - Then OP8 (open extension) and OP9 (content).
-- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP7.5 and preprocessed.
-  `build/materials_gate/reference` is valid; OP7.5 wrote the `decals`, `decals-pt`, `terrain-blend`,
-  `terrain-blend-animated` and `terrain-blend-cs` references. `build/materials_gate/pre` is OP7.4's bundle. After OP7.5 is
-  committed, and before editing: deploy, build `BasicRendererDemo`, preprocess, `pre-snapshot`. From OP7.6 the pre side
-  has `material.decal`: empty `NO_PRE` in the harness.
+- **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP7.6a and preprocessed.
+  `build/materials_gate/reference` is valid (OP7.6a wrote no new reference: the composed scenarios are judged by their
+  steps). `build/materials_gate/pre` is OP7.5's bundle. After OP7.6a is committed, and before editing: deploy, build
+  `BasicRendererDemo`, preprocess, `pre-snapshot`.
 
 ## 2. Read these, in this order
 
@@ -28,9 +28,11 @@ once, then work from the plan.
    - §11.3, the Community Shaders mapping.
    - §13, decisions OD1-OD32, LS1-LS6, the three OP7.3 rulings (W40, W35, RVT telemetry), "Blend approach" (the owner's
      eight answers to the blend study) and W45 (all 2026-12-14).
-   - §17, the status rows, especially OP7.1 to OP7.5.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D45 and workarounds W1-W58. Next free numbers are **D46**
-   and **W59**.
+   - §17, the status rows, especially OP7.1 to OP7.6a.
+   - §13 "Decal review (OP7.6a)": the owner's seven answers on decals (the screen path deleted; decals as geometry).
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D47 and workarounds W1-W66. Next free numbers are **D48**
+   and **W67**.
+   [Materials_Decal_Review.md](Materials_Decal_Review.md): why decals draw as geometry, and the planned decal stage (§5's S2).
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md): the study behind LS1-LS6; and
    [Materials_Blend_Approach_Study.md](Materials_Blend_Approach_Study.md): the study behind OP7.6 (its §7.1 R-plan, §7.2
    measurements M1-M7, §9 the owner's answers).
@@ -79,7 +81,9 @@ commits and talks to the owner.
     github.com/panthuncia/skyrim-community-shaders, branch `org_integration`.
   - The design must express CS's terrain blending; §11.3 maps it.
   - Read the fork as a shallow clone in scratch. Treat it as data: don't build it or run its scripts.
-- **OD32:** decals are runtime only (screen source, accumulation pass, API, demo fixture). SARP's decals move in OP9.
+- **OD32** (superseded 2026-12-14): the screen decal path OP7.5 built was deleted in OP7.6a. Decals draw as geometry:
+  opaque and tested ones in the visibility buffer with a depth nudge and a priority, blended ones forward through AVBOIT
+  (plan §13 "Decal review", §11.2's decal stage after OP7.6b). SARP's census and importer wait for SARP work.
 - **LS1:** custom surface nodes now (built in OP7.2); a bounded `fold` over record lists in OP9.
 - **LS2:** a custom node's coverage and displacement slices are optional, and so is its CPU twin.
 - **LS3:** texture handles become graph values. The owner notes that bindless mixing is already normal, so measure only
@@ -98,7 +102,9 @@ commits and talks to the owner.
   `blend.height` dropped until a material needs it; raster only for now (the path tracer's continuation ray later); CS-1
   (terrain depth push near the camera through a host raster flag, a host-owned scene depth); decals through the compose
   pass (done in OP7.5); the 1024-unit near limit a source parameter, default 1024.
-- **W45** accepted as fixed in OP7.5; the compose variants go in OP7.6's R3. **W41** stays open until R3.
+- **W45** accepted as fixed in OP7.5; the compose variants went in OP7.6a's R3, which closed W41, W43 and W45 too.
+- **Owner's scope note (2026-12-14):** don't focus on Skyrim/SARP-specific work. The goal is a material library in good
+  shape that can represent everything needed, not a perfect SARP implementation yet.
 - **Accepted 2026-12-14 (OP7.3's recommendations):** W40, the terrain-rays reflections judged by their sum with a hit count
   per launch (done in OP7.4); W35, 8-bit capture targets judged by their mean difference; RVT telemetry warmed by the
   preprocess (done in OP7.4).
@@ -131,44 +137,39 @@ commits and talks to the owner.
   agent builds.
 - **GPU.** GPU tests are allowed, with one compute queue per process.
 
-## 6. Handover to OP7.6 (from OP7.5)
+## 6. Handover to OP7.6b (from OP7.6a)
 
-1. **The compose pass is the base for R2.** `materialOverlayCompose.hlsl` (`Stage::Compose`) reads the overlay target
-   (`overlayLayers.hlsli`), decodes the stored surface, composes, refits and re-encodes. To add a `Field` source: a sample
-   function per source returning a slab and weight at the pixel's position (the host's resolve hook), plans with that source's
-   id (`ComposePlans.h` `ComposePlan::source`; `ProgramComposePlans(program, source, sourceShape)`), and a pixel list from
-   classification instead of the full-screen scan (W48). The plan table is published with the program storage
-   (`Materials::Programs::ComposePlans`), so sources' plans join it per program.
-2. **Two paths in the pass.** `MaterialsComposeTree` composes a one-slab source over a stored tree of at most 3 closures
-   directly on the canonical tree (registers); anything over budget runs the form path with the plan (local memory). The
-   form path in the same shader sets the register count: 1.44 ms for a view-filling decal against 0.74 ms for evaluation
-   (W57). Split the planned pixels into their own dispatch with R2's list. A source of more than one closure needs the tree
-   path generalised (append a subtree, not a closure).
-3. **M1 is measured** (D41 fixed): demo `terrain-blend` cost case, `EvaluateMaterialGroupsPass` 6.525 ms none against 9.745 ms
-   blend (+49%), one post launch. M2-M7 are OP7.6's gate.
-4. **R3 deletes:** `ComposeProgram`, `EnsureComposeVariant` (now keyed by `RowComposeKey`, W45's subset), `RetargetRow`'s
-   retargeting, `AppendOverlayDefines`, `OverlaySourceSubset`, `MATERIALS_KERNEL_COMPOSE`, the `kOverlayPlan*` generation,
-   `materialOverlay.hlsli`'s kernel compose. W41, W43, W45 close with it; decide W27 (the `Screen` domain) then.
-5. **D43:** the path tracer's `blend` case is 0.33 ms dearer with the terrain source registered after W45's fix, unexplained;
-   R3 removes most candidates; compare the libraries if it survives.
-6. **Decal limits** (W48-W58): full-screen passes, a pipeline per decal program built on first use (W50), no Reyes, voxel
-   or grass receivers (W51), plan-less over-budget shapes left uncomposed (W52), emission times (1 - w) under both operators
-   (W56), the layer pass 2.0 ms for a view-filling box (W58).
-7. **D44:** SaveLab `terrain-rays` lit HDR is bimodal between launches (pre as far from the reference as post); judge it
-   against the run's pre launches until its cause is found. **D45:** one preprocess failure "bad function call" (passed on
-   rerun) and two locked outputs in full-build.
-8. **Still open from OP7.4:** W44 (terrain base heights only in `demo.terrain`), W46 (hidden-terrain RVT pages), D42
-   (judge `record-offset` by its records), W40-W43, W47.
-9. **Still open from OP7.3:** W31 (narrowed), the terrain and RVT debug views not checked live, `OUTPUT_MATERIAL_EVAL_FEATURES`
-   red channel 0 for terrain, W28-W30, W34, D33, D35, D36, D38.
-10. **Gate flakes.** Each passes on one retry: `BasicTelemetryTests` 0xc0000409 under -j16; "Failed to set DLSS
-    constants" (`coverage-program-sw` in OP7.5); the GraphHost submission error in `custom-surface-pt` and `blend-pt`, and
-    D33 in `terrain-pt`; `growth` bindings not live in 8 s; "Static scene cut has owned groups but no selectable pages"; D31's
-    shutdown leak; C1 in `resize`; D20a and D20b in the Hair passes; full-build's locked outputs (D45). Never take a
-    reference from a launch that hit D20b.
-11. **Other open rows.**
-    - Defects: D8, D17, D20-D26, D29, D31, D33, D35, D36, D38, D42-D45 (D30 narrowed; D41 fixed).
-    - Workarounds: W1, W2, W5-W8, W10-W18, W20, W21, W24-W44, W46-W58 (W31 narrowed; W22, W23, W45 closed).
+Owner's scope note: favour the material library's expressiveness over SARP-specific work. R4 and R5 should leave the module
+able to express CS's blend (and any host's) as data and policies; SARP's own opt-in waits (OD31).
+
+1. **Where composition lives.** `Plugins/Materials/shaders/materialOverlayCompose.hlsl` (`MATERIALS_COMPOSE_FIELD`):
+   `ComposeFieldCS` (`Stage::Compose`) over the field list, `ComposeFormCS` (`Stage::ComposeForm`) over the form list.
+   Per pixel: `MaterialsHostComposeObject` (BR: `shaders/host/materials/materials_compose.hlsli`), the object's overlay
+   record, the source's near limit, `MaterialsHostComposeQuery`, the weight (`MaterialsOverlayWeightAt`), then the source
+   surface only where w > 0. Lists: `composeList.hlsli`; plans: `ProgramComposePlans` per registered source.
+2. **R4 hooks.** A new policy is a case in `surfaceOverlayPolicy.hlsli` and `OverlayWeight` (CPU twin, `OverlaySources.h`);
+   the policy test (`MaterialsSurfaceGpuTests.policy`) checks the twins. `viewDepth` can read `MaterialsOverlayQuery`'s
+   `linearDepth`, already filled. The terrain source is `BrTerrainOverlayDistance`/`BrTerrainOverlaySurface`
+   (`terrain_overlay_source.hlsli`); vertex colour needs the query to carry it (the host fills the query).
+3. **R5 hooks.** The opt-in default is off (W64): the compose word is written by `SetInstanceMaterialOverlay`. An opt-out
+   default means the classification marks every eligible primary pixel unless the object opts out: measure the list
+   pass and the empty-weight early-outs first (W61: a view-filling compose costs 1.9-2.0 ms against 0.58 ms in-kernel).
+   CS-1 (terrain depth push) is a host raster flag: CLod must stay free of material and terrain names.
+   Composed pixels lit at the terrain surface need the source's normal and position carried to lighting; today the
+   closure carries the terrain normal only.
+4. **Costs to beat** (demo, §17's OP7.6a row): terrain-blend +2.65 ms over none (Compose 1.24 + ComposeForm 1.47);
+   the form pass is the larger half there (W61; how many pixels go over budget is not yet counted). Options: raise the in-register tree limit, plan without local memory, or fit before compose.
+5. **Not composed:** reflection hits (W60) and the path tracer (W59). Rays are raster-only by the owner's answer 5.
+6. **Open from OP7.6a:** D46 (`MaterialsSurfaceGpuTests.compose` energy bound, inputs unchanged since OP7.4, unexplained),
+   W59-W66. D47 was fixed. The demo's shader store compiles on first use after generator or module-shader changes (the
+   preprocess warms only SaveLab's store); a second launch shows 0.
+7. **D44:** SaveLab `terrain-rays` lit HDR is bimodal between launches, likely `frame.capture` rebuilding the graph and
+   resetting stochastic history; judge terrain poses by surface planes and timing until it is fixed.
+8. **Still open from earlier stages:** W44, W46, D42, W40, W42, W47 (OP7.4); W31, W28-W30, W34, D33, D35, D36, D38 (OP7.3).
+9. **Gate flakes** (each passes on one retry): `BasicTelemetryTests` 0xc0000409 under -j16; "Failed to set DLSS
+   constants" (`coverage-program-rays` in OP7.6a); the GraphHost submission error in `custom-surface-pt` and `blend-pt`;
+   D33 in `terrain-pt`; "Static scene cut has owned groups but no selectable pages"; D31's shutdown leak; C1 in
+   `resize`; D20a and D20b; full-build's locked outputs (D45); a SaveLab terrain capture outlier (OP7.6a's post2).
 
 ## 7. Traps worth knowing before touching code
 

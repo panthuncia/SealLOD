@@ -25,6 +25,7 @@
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Integrations/Terrain/BrTerrain.h"
 #include "Lighting/PathTracing/PathTracePrograms.h"
 #include "Camera/Lens/LensManager.h"
 #include <BasicRenderer/Streaming/TaskScheduler.h>
@@ -373,10 +374,13 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				result.slowest = names[index];
 			}
 		});
-	// The screen overlay's own pipelines (OP7.5): its clear and the compose pass, which no program changes; a scene's first decal
-	// builds them.
+	// The compose stages' pipelines (OP7.6), which no program changes, over the registered overlay sources (the terrain's,
+	// registered here as a runtime registers it; BrMaterialComposeFieldDefines). A scene's first opted-in object builds nothing.
 	if (!defines.empty()) {
-		for (const auto& desc : { ::materials::evaluation::OverlayClearPipelineDesc(), ::materials::evaluation::ComposePipelineDesc() }) {
+		br::render::RegisterBrTerrainOverlaySource();
+		const std::vector<org::modules::ComputePipelineDesc> overlayDescs =
+			::materials::evaluation::ComposePipelineDescs(br::render::BrMaterialComposeFieldDefines(), {});
+		for (const auto& desc : overlayDescs) {
 			ShaderInfoBundle info;
 			info.computeShader = ToShaderInfo(desc.shader);
 			try {

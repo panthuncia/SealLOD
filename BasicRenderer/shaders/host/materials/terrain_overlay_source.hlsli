@@ -2,12 +2,13 @@
 #define HOST_MATERIALS_TERRAIN_OVERLAY_SOURCE_HLSLI
 
 // The terrain overlay source (Materials_Overhaul_Plan.md §7, OP7.4): a Field source BasicRenderer's terrain integration
-// registers as "terrain" (BrTerrainOverlaySource.cpp). At the sample's world position it gives the terrain's surface below or
-// above it, one Slab closure (the terrain module's terrain.sample, TerrainEvaluateSurface: the RVT's pages where resident, the
-// direct layer evaluation where not; the dominant layer's glint is dropped, the source's shape is one slab), and the sample's
-// depth below the terrain: the base surface's height (TerrainSampleSurfaceHeight) plus the terrain's blend height (its layers'
-// geometric height, TerrainSampleGeometricHeight*, times a.y). The closure's normal is the terrain's (the RVT's normal over the
-// base surface's), so the composed pixel takes the terrain's normal where the terrain wins.
+// registers as "terrain" (BrTerrain.cpp). Its two functions (Materials/OverlaySources.h; OP7.6's R1: the weight first):
+//   distance  the sample's depth below the terrain: the base surface's height (TerrainSampleSurfaceHeight) plus the terrain's
+//             blend height (its layers' geometric height, TerrainSampleGeometricHeight*, times a.y), minus the sample's height
+//   surface   the terrain's surface at the sample's position projected onto the base surface, one Slab closure (the terrain
+//             module's TerrainEvaluateSurface: the RVT's pages where resident, the direct layer evaluation where not; the dominant
+//             layer's glint is dropped, the source's shape is one slab). The closure's normal is the terrain's (the RVT's normal
+//             over the base surface's), so the composed pixel takes the terrain's normal where the terrain wins.
 //
 // The record's parameters: a.x the terrain set, a.y the terrain blend height's scale (0: the base surface alone). A sample
 // outside the set's regions, or in a region with no base surface, is not composed.
@@ -16,9 +17,15 @@
 
 #if defined(MATERIALS_HOST_RASTER_SAMPLE) || defined(MATERIALS_HOST_POINT_ONLY)
 
-bool BrTerrainOverlaySource(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out MaterialsOverlaySample o)
+bool BrTerrainOverlayDistance(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance)
 {
-    o = MaterialsOverlaySampleNone();
+    distance = 0.0f;
+    return false;
+}
+
+bool BrTerrainOverlaySurface(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out MaterialsTree t)
+{
+    t = MaterialsTreeEmpty();
     return false;
 }
 
@@ -26,9 +33,29 @@ bool BrTerrainOverlaySource(MaterialsOverlayQuery q, MaterialsOverlayRecord r, o
 
 #include "include/materials/terrainMaterial.hlsli"
 
-bool BrTerrainOverlaySource(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out MaterialsOverlaySample o)
+bool BrTerrainOverlayDistance(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out float distance)
 {
-    o = MaterialsOverlaySampleNone();
+    distance = 0.0f;
+    const uint terrainSet = uint(max(r.a.x, 0.0f));
+    float surfaceHeight;
+    float3 surfaceNormal;
+    if (!TerrainSampleSurfaceHeight(terrainSet, q.positionWS, surfaceHeight, surfaceNormal))
+    {
+        return false;
+    }
+    float terrainBlendHeight = 0.0f;
+    if (r.a.y != 0.0f)
+    {
+        const float3 position = float3(q.positionWS.x, surfaceHeight, q.positionWS.z);
+        terrainBlendHeight = r.a.y * TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(terrainSet, position, q.dpdxWS, q.dpdyWS);
+    }
+    distance = surfaceHeight + terrainBlendHeight - q.positionWS.y;
+    return true;
+}
+
+bool BrTerrainOverlaySurface(MaterialsOverlayQuery q, MaterialsOverlayRecord r, out MaterialsTree t)
+{
+    t = MaterialsTreeEmpty();
     const uint terrainSet = uint(max(r.a.x, 0.0f));
     float surfaceHeight;
     float3 surfaceNormal;
@@ -38,11 +65,6 @@ bool BrTerrainOverlaySource(MaterialsOverlayQuery q, MaterialsOverlayRecord r, o
     }
     // The terrain at the sample's position projected onto it (world +Y), its gradients the sample's.
     const float3 position = float3(q.positionWS.x, surfaceHeight, q.positionWS.z);
-    float terrainBlendHeight = 0.0f;
-    if (r.a.y != 0.0f)
-    {
-        terrainBlendHeight = r.a.y * TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(terrainSet, position, q.dpdxWS, q.dpdyWS);
-    }
     TerrainSurface surface = BrTerrainSurfaceEmpty();
     TerrainEvaluateSurface(0u, terrainSet, position, q.dpdxWS, q.dpdyWS, surfaceNormal, 1.0f.xxx, surface);
     const SlabMaterialBase base = BrTerrainSlabBase(surface);
@@ -56,8 +78,7 @@ bool BrTerrainOverlaySource(MaterialsOverlayQuery q, MaterialsOverlayRecord r, o
     const float normalLengthSq = dot(surface.normalWS, surface.normalWS);
     c.normal = normalLengthSq > 1.0e-8f ? surface.normalWS * rsqrt(normalLengthSq) : surfaceNormal;
     c.emission = surface.emissive;
-    o.source = MaterialsOverlayFormFromClosure(c);
-    o.distance = surfaceHeight + terrainBlendHeight - q.positionWS.y;
+    t = MaterialsTreeFromClosure(c);
     return true;
 }
 

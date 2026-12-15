@@ -1,11 +1,10 @@
 #ifndef MATERIALS_OVERLAY_ROOT_CONSTANTS_H
 #define MATERIALS_OVERLAY_ROOT_CONSTANTS_H
 
-// The screen overlay's constants (Materials_Overhaul_Plan.md §7, OP7.5; MaterialEvaluation.h Stage::Overlay): the per-pixel
-// overlay target, which the Overlay stage accumulates program evaluations into and the Compose stage composes over the stored
-// surface (overlayLayers.hlsli), and the layer the Overlay stage's step accumulates (materialOverlayAccumulate.hlsl). Shared by C++
+// The compose stages' constants (Materials_Overhaul_Plan.md §7, OP7.6; MaterialEvaluation.h Stage::Compose). Shared by C++
 // (Materials/RootConstants/) and HLSL (staged as MaterialsShaders/include/). MaterialEvaluation.cpp writes them; a host keeps its own
-// constants clear of kMaterialsOverlayRootConstantMask (64 bits: the slots are past 31).
+// constants clear of kMaterialsOverlayRootConstantMask (64 bits: the slot is past 31). (OP7.5's screen overlay target and layer
+// constants, slots 20-36, went with the screen overlay in OP7.6.)
 
 #ifdef __cplusplus
 #include <cstdint>
@@ -13,32 +12,15 @@
 using enum org::modules::abi::MiscUintRootConstant;
 #endif
 
-// The overlay target's descriptor index (the Overlay stage's UAV, the Compose stage's SRV).
-#define MATERIALS_OVERLAY_TARGET UintRootConstant20
-// The Overlay stage's layer: rows 0-2 of its world-to-layer transform (3x4, row-major, as float bits: the layer is the unit box
-// centred on the origin, projected along its z), its instance row, operator (0 MixOver, 1 LayerOver), weight and LayerOver
-// thickness (float bits).
-#define MATERIALS_OVERLAY_LAYER_M00 UintRootConstant21
-#define MATERIALS_OVERLAY_LAYER_M01 UintRootConstant22
-#define MATERIALS_OVERLAY_LAYER_M02 UintRootConstant23
-#define MATERIALS_OVERLAY_LAYER_M03 UintRootConstant24
-#define MATERIALS_OVERLAY_LAYER_M10 UintRootConstant25
-#define MATERIALS_OVERLAY_LAYER_M11 UintRootConstant26
-#define MATERIALS_OVERLAY_LAYER_M12 UintRootConstant27
-#define MATERIALS_OVERLAY_LAYER_M13 UintRootConstant28
-#define MATERIALS_OVERLAY_LAYER_M20 UintRootConstant29
-#define MATERIALS_OVERLAY_LAYER_M21 UintRootConstant30
-#define MATERIALS_OVERLAY_LAYER_M22 UintRootConstant31
-#define MATERIALS_OVERLAY_LAYER_M23 UintRootConstant32
-#define MATERIALS_OVERLAY_LAYER_ROW UintRootConstant33
-#define MATERIALS_OVERLAY_LAYER_OP UintRootConstant34
-#define MATERIALS_OVERLAY_LAYER_WEIGHT UintRootConstant35
-#define MATERIALS_OVERLAY_LAYER_THICKNESS UintRootConstant36
+// The compose lists (OP7.6; MaterialEvaluation.h Options::compose, include/composeList.hlsli), in the stages that touch them (Reset,
+// PixelList, Compose, ComposeForm): MATERIALS_COMPOSE_LISTS_ON, the classification clears the commands and lists its pixels to
+// compose.
+#define MATERIALS_COMPOSE_FLAGS UintRootConstant37
+#define MATERIALS_COMPOSE_LISTS_ON 1u
 
 #ifdef __cplusplus
-inline constexpr std::uint32_t kMaterialsOverlayFirstRootConstant = MATERIALS_OVERLAY_TARGET;
-inline constexpr std::uint32_t kMaterialsOverlayLayerFirstRootConstant = MATERIALS_OVERLAY_LAYER_M00;
-inline constexpr std::uint32_t kMaterialsOverlayRootConstantCount = 17u;
+inline constexpr std::uint32_t kMaterialsOverlayFirstRootConstant = MATERIALS_COMPOSE_FLAGS;
+inline constexpr std::uint32_t kMaterialsOverlayRootConstantCount = 1u;
 inline constexpr std::uint64_t kMaterialsOverlayRootConstantMask = ((std::uint64_t{ 1 } << kMaterialsOverlayRootConstantCount) - 1u)
 	<< kMaterialsOverlayFirstRootConstant;
 #endif

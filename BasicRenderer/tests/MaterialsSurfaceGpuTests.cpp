@@ -1027,19 +1027,20 @@ namespace {
 
 	// --- The kernel ----------------------------------------------------------------------------------------------------------
 
-	// Every fixture program's generated file through materialKernel.hlsli's fitted kernel (MATERIALS_KERNEL_FIT, with and
-	// without MATERIALS_KERNEL_COMPOSE): a compile check and the DXIL instruction counts. Running it is stage 2's (the host).
+	// Every fixture program's generated file through materialKernel.hlsli's fitted kernel (MATERIALS_KERNEL_FIT): a compile check
+	// and the DXIL instruction counts. Running it is stage 2's (the host). Overlays compose after evaluation (OP7.6: the compose
+	// pass, TestCompose below), not in the kernel.
 	void TestKernel(const std::vector<Fixture> &fixtures) {
 		const std::filesystem::path root = std::filesystem::path(MATERIALS_SURFACE_OUTPUT_DIR);
 		std::filesystem::create_directories(root / "MaterialsPrograms");
 		struct Job {
 			std::string name;
 			GeneratedProgram generated;
-			uint32_t fit = 0, compose = 0;
+			uint32_t fit = 0;
 			std::string error;
 		};
 		std::vector<Job> jobs;
-		uint32_t replanned = 0, overlayPlans = 0, plans = 0;
+		uint32_t replanned = 0, plans = 0;
 		for (const Fixture &f : fixtures) {
 			if (f.registered) {
 				continue;
@@ -1052,7 +1053,6 @@ namespace {
 				continue;
 			}
 			replanned += j.generated.fitReplanned ? 1u : 0u;
-			overlayPlans += static_cast<uint32_t>(j.generated.overlayPlans.size());
 			plans += static_cast<uint32_t>(j.generated.fitPlans.size());
 			std::ofstream(root / "MaterialsPrograms" / j.generated.fileName, std::ios::binary) << j.generated.source;
 			jobs.push_back(std::move(j));
@@ -1066,10 +1066,6 @@ namespace {
 					std::vector<std::wstring> defines = {L"MATERIAL_PROGRAM_FILE=\"" + wide(j.generated.includePath) + L"\"",
 														 L"MATERIAL_PROGRAM=" + wide(j.generated.ns), L"MATERIALS_KERNEL_FIT=1"};
 					CompileComputeShader(MATERIALS_SURFACE_KERNEL_SHADER, includes, defines, &j.fit, L"cs_6_2");
-					defines.push_back(L"MATERIALS_KERNEL_COMPOSE=1");
-					defines.push_back(std::format(L"MATERIALS_SURFACE_WET_ID=0x{:08x}u", HlslInputId("wet")));
-					defines.push_back(std::format(L"MATERIALS_SURFACE_MOSS_ID=0x{:08x}u", HlslInputId("moss")));
-					CompileComputeShader(MATERIALS_SURFACE_KERNEL_SHADER, includes, defines, &j.compose, L"cs_6_2");
 				} catch (const std::exception &e) {
 					j.error = e.what();
 				}
@@ -1078,8 +1074,8 @@ namespace {
 		for (auto &w : work) {
 			w.get();
 		}
-		uint32_t maxFit = 0, maxCompose = 0;
-		std::string maxFitName, maxComposeName;
+		uint32_t maxFit = 0;
+		std::string maxFitName;
 		for (const Job &j : jobs) {
 			if (!j.error.empty()) {
 				Fail("kernel " + j.name + ": " + j.error.substr(0, 600));
@@ -1089,18 +1085,13 @@ namespace {
 				maxFit = j.fit;
 				maxFitName = j.name;
 			}
-			if (j.compose > maxCompose) {
-				maxCompose = j.compose;
-				maxComposeName = j.name;
-			}
 			if (std::getenv("MATERIALS_SURFACE_DEBUG")) {
-				std::printf("  kernel %s: %u closures, fit %u, compose %u instructions\n", j.name.c_str(),
-							static_cast<uint32_t>(j.generated.surface.closures.size()), j.fit, j.compose);
+				std::printf("  kernel %s: %u closures, fit %u instructions\n", j.name.c_str(),
+							static_cast<uint32_t>(j.generated.surface.closures.size()), j.fit);
 			}
 		}
-		std::printf("kernel: %zu programs compiled (%u fit plans, %u overlay plans, %u replanned on the generated shape); DXIL instructions at most "
-					"%u fitted (%s), %u composed (%s)\n",
-					jobs.size(), plans, overlayPlans, replanned, maxFit, maxFitName.c_str(), maxCompose, maxComposeName.c_str());
+		std::printf("kernel: %zu programs compiled (%u fit plans, %u replanned on the generated shape); DXIL instructions at most %u fitted (%s)\n",
+					jobs.size(), plans, replanned, maxFit, maxFitName.c_str());
 	}
 
 	// --- Compose ---------------------------------------------------------------------------------------------------------
@@ -1352,35 +1343,33 @@ namespace {
 	}
 
 	// Overlay weight policies (OP7.1; Materials/OverlaySources.h): surfaceOverlayPolicy.hlsli against OverlayWeight over sweeps of
-	// the distance, both policies, with and without a band and a blend height. The weight is what the kernel composes with, so
-	// its endpoints (0 and 1 at the band's ends, the step without a band) are exact.
+	// the distance, both policies, with and without a band. The weight is what the compose pass composes with, so its endpoints
+	// (0 and 1 at the band's ends, the step without a band) are exact.
 	void TestPolicy() {
 		struct Case {
 			materials::OverlayPolicy policy;
-			float weight, offset, band, scale, distance, height;
+			float weight, offset, band, distance;
 		};
 		std::vector<Case> cases;
 		for (const float band : {0.0f, 0.1f, 10.0f}) {
 			for (const float offset : {0.0f, -band, 0.25f}) {
-				for (const float height : {0.0f, 0.3f}) {
-					for (int k = 0; k <= 64; ++k) {
-						const float d = -12.0f + 24.0f * static_cast<float>(k) / 64.0f;
-						cases.push_back({materials::OverlayPolicy::Height, 1.0f, offset, band, 2.0f, d, height});
-						cases.push_back({materials::OverlayPolicy::Height, 0.6f, offset, band, 1.0f, d * 0.05f, height});
-					}
+				for (int k = 0; k <= 64; ++k) {
+					const float d = -12.0f + 24.0f * static_cast<float>(k) / 64.0f;
+					cases.push_back({materials::OverlayPolicy::Height, 1.0f, offset, band, d});
+					cases.push_back({materials::OverlayPolicy::Height, 0.6f, offset, band, d * 0.05f});
 				}
 			}
 		}
 		for (const float w : {0.0f, 0.3f, 1.0f, 1.5f, -0.5f}) {
-			cases.push_back({materials::OverlayPolicy::Constant, w, 0.0f, 1.0f, 1.0f, 3.0f, 0.0f});
+			cases.push_back({materials::OverlayPolicy::Constant, w, 0.0f, 1.0f, 3.0f});
 		}
 		// The band's ends exactly.
-		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 1.0f, 0.0f, 0.0f});
-		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 1.0f, 10.0f, 0.0f});
+		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 0.0f});
+		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 10.0f});
 		std::vector<uint32_t> words;
 		for (const Case &c : cases) {
 			words.insert(words.end(), {static_cast<uint32_t>(c.policy), std::bit_cast<uint32_t>(c.weight), std::bit_cast<uint32_t>(c.offset), std::bit_cast<uint32_t>(c.band),
-									   std::bit_cast<uint32_t>(c.scale), std::bit_cast<uint32_t>(c.distance), std::bit_cast<uint32_t>(c.height)});
+									   0u, std::bit_cast<uint32_t>(c.distance), 0u});
 		}
 		const uint32_t n = static_cast<uint32_t>(cases.size());
 		const std::vector<uint32_t> out = Run(Shader(kPolicy), words, {}, {}, n, n);
@@ -1388,7 +1377,7 @@ namespace {
 		uint32_t exact = 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			const Case &c = cases[i];
-			const float cpu = materials::OverlayWeight(c.policy, c.weight, c.offset, c.band, c.scale, c.distance, c.height);
+			const float cpu = materials::OverlayWeight(c.policy, c.weight, c.offset, c.band, c.distance);
 			const float gpu = std::bit_cast<float>(out[i]);
 			exact += gpu == cpu ? 1u : 0u;
 			e.Add(std::abs(static_cast<double>(gpu) - cpu), std::format("case {} (d {}, band {})", i, c.distance, c.band));

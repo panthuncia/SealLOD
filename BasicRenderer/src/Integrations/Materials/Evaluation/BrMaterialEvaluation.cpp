@@ -54,10 +54,10 @@ namespace br::render {
                 && (kCLodFetchRootConstantMask & kMaterialsHostRootConstantMask) == 0u
                 && (kCLodMaterialResolveRootConstantMask & kMaterialsHostRootConstantMask) == 0u,
             "the material evaluation passes' root constant ranges overlap");
-        // The module's screen overlay constants (OP7.5) are past slot 31: a 64-bit mask.
+        // The module's compose constants (OP7.6) are past slot 31: a 64-bit mask.
         static_assert((kMaterialsOverlayRootConstantMask & (uint64_t{ kMaterialsClassifyRootConstantMask } | kCLodFetchRootConstantMask
                 | kCLodMaterialResolveRootConstantMask | kMaterialsHostRootConstantMask)) == 0u,
-            "the screen overlay's root constants overlap the material evaluation passes' others");
+            "the compose stages' root constants overlap the material evaluation passes' others");
 
         constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
 
@@ -197,20 +197,14 @@ namespace br::render {
                 frame.constants.emplace_back(MATERIALS_HOST_PROGRAM_BINDING_ROWS, BrMaterialProgramBindingRows(context.published));
                 return true;
             }
-            case Stage::Overlay: {
-                // The screen overlay's layers (OP7.5), with the evaluation's fetch constants: the layers' programs fetch as a bin does.
-                if (!update) return false;
+            case Stage::Compose:
+            case Stage::ComposeForm:
+                // The overlay sources composed over the stored surface (OP7.6), over the compose lists: the render extent, and the
+                // fetch's constants a Field source's query reads.
                 frame.width = resolution.x;
                 frame.height = resolution.y;
-                if (const auto layers = BrMaterialOverlayLayers()) frame.layers = *layers;
                 frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, CLodReyesUseNormalMaps() ? 1u : 0u);
                 frame.constants.emplace_back(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT, std::bit_cast<uint32_t>(CLodReyesObjectNormalMapBlend()));
-                return true;
-            }
-            case Stage::Compose:
-                // The screen overlay composed over the stored surface (OP7.5): the module's shader, the render extent.
-                frame.width = resolution.x;
-                frame.height = resolution.y;
                 return true;
             case Stage::Evaluate: {
                 // Evaluation takes its programs from an update's publication only.
@@ -415,12 +409,17 @@ namespace br::render {
         options.shaderDirectory = BrModuleShaderDirectory(materials::kShaderPrefix);
         const ClusterViews views{ inputs.visibleClusters, inputs.reyesDiceQueue, inputs.visibleClusterTransformIndices,
             CLodReyesPatchVisibilityIndexBase(inputs.visibleClusterCapacity) };
+        // The compose stages (OP7.6): their pipelines over every registered overlay source, built while one is registered; an
+        // object opting in or out changes neither.
+        options.fieldDefines = BrMaterialComposeFieldDefines();
+        options.compose = !options.fieldDefines.empty();
         options.declare = [inputs, views, terrainRvtEnabled](org::PassBuilder& builder, Stage stage) -> HostBindings {
             switch (stage) {
             case Stage::Histogram:
             case Stage::PixelList: return DeclareClassify(builder, views);
-            case Stage::Overlay:
             case Stage::Evaluate: return DeclareEvaluate(builder, inputs, terrainRvtEnabled);
+            case Stage::Compose:
+            case Stage::ComposeForm: return DeclareEvaluate(builder, inputs, terrainRvtEnabled); // a Field source's pixels fetch as a bin's (materials_compose.hlsli)
             case Stage::Reset:
             case Stage::Commands: builder.ConstantBuffer(Builtin::PerFrameBuffer); return {};
             default: return {};

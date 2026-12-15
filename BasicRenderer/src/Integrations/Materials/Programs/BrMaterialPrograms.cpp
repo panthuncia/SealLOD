@@ -58,11 +58,8 @@ namespace br::render {
 		// The programs published for the path tracer (stage 9).
 		std::mutex g_pathTraceProgramsMutex;
 		std::shared_ptr<const BrMaterialPathTracePrograms> g_pathTracePrograms = std::make_shared<BrMaterialPathTracePrograms>();
-		// The screen overlay's layers (OP7.5), as last published.
-		std::mutex g_overlayLayersMutex;
-		std::shared_ptr<const std::vector<::materials::evaluation::OverlayLayer>> g_overlayLayers =
-			std::make_shared<std::vector<::materials::evaluation::OverlayLayer>>();
-		std::atomic<bool> g_overlayLayersPresent{ false };
+		// Whether a material row lists its pixels for the compose pass (an object drawing it opted into a Field source; OP7.6).
+		std::atomic<bool> g_composeRowsPresent{ false };
 		// Material table rows whose CLod geometry has voxels (NoteBrMaterialVoxelGeometryRows): every row noted, and those noted
 		// since the table last took them. A row is never forgotten: a reused row keeps the note, which costs at most a voxel
 		// variant no pixel uses.
@@ -82,9 +79,9 @@ namespace br::render {
 		}
 
 		// The process's overlay sources (Materials/OverlaySources.h; MaterialOverlay.h), registered at any time (OP7.4, W23): no
-		// program's identity depends on them. A source is never changed or removed, so a set of source names always means the same
-		// sources. A compose variant holds only the sources its rows opt into (OP7.5, W45): its dispatch is written over that set,
-		// once per set (by its text).
+		// program's identity depends on them. A source is never changed or removed. The compose pass's Field pipelines
+		// (materials::evaluation::ComposePipelineDescs; OP7.6) include one dispatch over every registered source, written once per
+		// set (by its text): an object opting in or out compiles nothing.
 		struct OverlaySourceRegistry {
 			std::mutex mutex;
 			std::shared_ptr<const ::materials::OverlaySourceSet> set = std::make_shared<::materials::OverlaySourceSet>();
@@ -101,67 +98,10 @@ namespace br::render {
 			return registry.set;
 		}
 
-		// The registered sources named in `names` ('\n'-separated, as BrMaterialProgramTable's compose keys), in registration order.
-		::materials::OverlaySourceSet OverlaySourceSubset(const ::materials::OverlaySourceSet& sources, std::string_view names) {
-			::materials::OverlaySourceSet subset;
-			for (const ::materials::OverlaySourceDesc& source : sources.Sources()) {
-				bool named = false;
-				for (size_t start = 0; start <= names.size();) {
-					const size_t end = std::min(names.find('\n', start), names.size());
-					named = named || names.substr(start, end - start) == source.name;
-					start = end + 1;
-				}
-				if (named) subset.Add(source);
-			}
-			return subset;
-		}
-
-		// The defines composing a compose variant's kernel with its sources (OP7.4: only compose variants, the programs of rows
-		// whose objects opted in, compose; W22; OP7.5: only the sources those rows opt into, W45). MATERIALS_OVERLAY_BLEND_HEIGHT:
-		// the program's blend.height export (EvaluateBlend's index), which the height policy reads.
-		void AppendOverlayDefines(std::vector<org::modules::PipelineShaderDefine>& defines, const slab::mg::GeneratedProgram* source,
-			const ::materials::OverlaySourceSet& sources) {
-			if (sources.Empty()) return;
-			std::shared_ptr<const ::materials::ProgramDispatch> dispatch;
-			{
-				auto& registry = OverlaySources();
-				std::scoped_lock lock(registry.mutex);
-				const std::string text = sources.DispatchText();
-				auto& made = registry.dispatches[text];
-				if (!made) {
-					std::string error;
-					made = BrMaterialProgramSources().WriteOverlayDispatch(text, sources.Sources().size(), error);
-					if (made) {
-						spdlog::info("Material programs: overlay dispatch {:016x} over {} source(s)", made->id, sources.Sources().size());
-					} else {
-						spdlog::error("Material programs: cannot write the overlay dispatch ({}); compose variants do not compose", error);
-						registry.dispatches.erase(text);
-						return;
-					}
-				}
-				dispatch = made;
-			}
-			if (!dispatch) return;
-			defines.push_back({ L"MATERIALS_KERNEL_COMPOSE", L"1" });
-			defines.push_back({ L"MATERIALS_OVERLAY_DISPATCH", dispatch->defineValue });
-			defines.push_back({ L"MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES", std::to_wstring(sources.MaxClosures()) });
-			if (source) {
-				const auto height = std::find(source->blends.begin(), source->blends.end(), "height");
-				if (height != source->blends.end())
-					defines.push_back({ L"MATERIALS_OVERLAY_BLEND_HEIGHT", std::format(L"{}u", height - source->blends.begin()) });
-			}
-		}
-
-		// Whether a define is one AppendOverlayDefines adds.
-		bool IsOverlayDefine(const org::modules::PipelineShaderDefine& d) {
-			return d.name == L"MATERIALS_KERNEL_COMPOSE" || d.name == L"MATERIALS_OVERLAY_DISPATCH" || d.name == L"MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES" ||
-				d.name == L"MATERIALS_OVERLAY_BLEND_HEIGHT";
-		}
-
 		// A program bin's defines: the module's, BasicRenderer's program host (OD25: a shader that runs programs names its host), and
 		// no embedded debug info (PSOManager.cpp, BR_SHADER_OMIT_DEBUG_INFO). Program bins are many and generated; debug info is
 		// about a third of each compile (Materials_Cutover.md stage 5b, P3). BR_PROGRAM_SHADER_DEBUG_INFO=1 keeps it; the define
-		// is in the store key, so either choice keeps its own artifacts. A compose variant's adds the overlay defines (EnsureProgram).
+		// is in the store key, so either choice keeps its own artifacts.
 		std::vector<org::modules::PipelineShaderDefine> HostProgramBinDefines(std::string_view includePath, const slab::mg::GeneratedProgram& source) {
 			auto defines = ::materials::evaluation::ProgramBinDefines(includePath, source.ns);
 			for (const auto& [name, value] : BrProgramHostInterface().defines)
@@ -175,9 +115,8 @@ namespace br::render {
 		}
 
 		// A forward bucket's defines (stage 6): the bin's, with the forward host in place of the evaluation entry.
-		// Forward/AVBOIT does not compose (W24): its throughput-only kernel has no compose step.
 		std::vector<org::modules::PipelineShaderDefine> ForwardDefinesFromBin(std::vector<org::modules::PipelineShaderDefine> defines) {
-			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM" || IsOverlayDefine(d); });
+			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
 			defines.push_back({ L"BR_MATERIALS_FORWARD_PROGRAM", L"1" });
 			return defines;
 		}
@@ -186,7 +125,7 @@ namespace br::render {
 		// sample the program's coverage slice reads.
 		std::vector<org::modules::PipelineShaderDefine> CoverageDefinesFromBin(std::vector<org::modules::PipelineShaderDefine> defines,
 			const slab::mg::Program& program) {
-			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM" || IsOverlayDefine(d); });
+			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
 			defines.push_back({ L"BR_MATERIALS_COVERAGE_PROGRAM", L"1" });
 			defines.push_back({ L"CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS", std::format(L"{:#x}u", BrCoverageRasterSampleRequirements(program)) });
 			return defines;
@@ -249,13 +188,6 @@ namespace br::render {
 		bool retired = false;      // the runtime retired it: bin released, pipeline dropped; the index is never reused
 		bool live = false;         // a binding into its bin went live
 		bool hostEvaluationDebug = false; // its binding's (MaterialProgramBinding::hostEvaluationDebug)
-		// Compose variants (OP7.4): a program's variant for rows whose objects opt into overlay sources, made at the first such
-		// row, one per set of sources the rows opt into (OP7.5, W45; the key: the sources' names, sorted, '\n'-separated). A
-		// variant names its base and its key; a base its variants by key.
-		uint32_t composeBase = UINT32_MAX;
-		std::string composeKey;
-		std::map<std::string, uint32_t> composeVariants;
-		bool noCompose = false; // the proxy and blended programs (W24) have no compose variant
 		// The Reyes patch and voxel variants (stage 3f), made at bind (stage 5b): Reyes for a displacing program, voxel for a
 		// program bound to a material row whose CLod geometry has voxels (NoteBrMaterialVoxelGeometryRows).
 		struct GeometryVariant {
@@ -402,12 +334,6 @@ namespace br::render {
 		if ((key & kMaterialProgramReyesPatchGeometry) != 0u) defines.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
 		if ((key & kMaterialProgramVoxelGeometry) != 0u) defines.push_back({ L"PSO_CLOD_VOXEL", L"1" });
 		if ((key & kMaterialProgramRayHitGeometry) != 0u) defines.push_back({ L"PSO_CLOD_RAY_HIT", L"1" });
-		// A screen overlay layer (OP7.5): the program on a primary pixel inside the layer's box, its UVs the box's; a layer does not
-		// compose.
-		if ((key & kMaterialProgramOverlayLayer) != 0u) {
-			std::erase_if(defines, IsOverlayDefine);
-			defines.push_back({ L"MATERIALS_HOST_OVERLAY_LAYER", L"1" });
-		}
 		return defines;
 	}
 
@@ -561,8 +487,7 @@ namespace br::render {
 		static const slab::mg::CompileOptions options = [] {
 			slab::mg::CompileOptions o;
 			o.families.push_back(slab::mg::library::OpenPBRSurfaceFamily());
-			// No overlay shapes (OP7.4): a program's overlay plans are its compose variant's (slab::mg::ComposeProgram), made for
-			// the rows whose objects opt in.
+			// No overlay shapes: a program's compose plans are the runtime's, per registered source (ProgramRuntime; OP7.6).
 			return o;
 		}();
 		return options;
@@ -585,6 +510,30 @@ namespace br::render {
 	}
 
 	std::shared_ptr<const ::materials::OverlaySourceSet> MaterialOverlaySources() { return OverlaySourceSnapshot(); }
+
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialComposeFieldDefines() {
+		auto& registry = OverlaySources();
+		std::scoped_lock lock(registry.mutex);
+		if (registry.set->Empty()) return {};
+		const std::string text = registry.set->DispatchText();
+		auto& made = registry.dispatches[text];
+		if (!made) {
+			std::string error;
+			made = BrMaterialProgramSources().WriteOverlayDispatch(text, registry.set->Sources().size(), error);
+			if (!made) {
+				spdlog::error("Material programs: cannot write the overlay dispatch ({}); Field sources do not compose", error);
+				registry.dispatches.erase(text);
+				return {};
+			}
+			spdlog::info("Material programs: overlay dispatch {:016x} over {} source(s)", made->id, registry.set->Sources().size());
+		}
+		// The program host's defines (BrProgramHostInterface), without debug info as a program bin's (HostProgramBinDefines).
+		std::vector<org::modules::PipelineShaderDefine> host;
+		for (const auto& [name, value] : BrProgramHostInterface().defines)
+			host.push_back({ std::wstring(name.begin(), name.end()), std::wstring(value.begin(), value.end()) });
+		host.push_back({ L"BR_SHADER_OMIT_DEBUG_INFO", L"1" });
+		return ::materials::evaluation::FieldComposeDefines(std::move(host), L"MaterialsHost/materials_compose.hlsli", made->defineValue);
+	}
 
 	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error) {
 		const ::materials::ProgramSourceStore::Written written = BrMaterialProgramSources().Ensure(source);
@@ -615,10 +564,10 @@ namespace br::render {
 		}
 		result.defines = WriteContentProgramSource(source, result.error);
 		if (result.defines.empty()) return result;
-		// The contributor's pass is not a bin: no evaluation entry, and the contributor names its own program host. Its host has
-		// no overlay query: contributors do not compose (W25).
+		// The contributor's pass is not a bin: no evaluation entry, and the contributor names its own program host. Contributors
+		// do not compose (W25).
 		std::erase_if(result.defines, [](const org::modules::PipelineShaderDefine& d) {
-			return d.name == L"MATERIALS_EVALUATE_PROGRAM" || d.name == L"MATERIALS_PROGRAM_HOST_FILE" || IsOverlayDefine(d);
+			return d.name == L"MATERIALS_EVALUATE_PROGRAM" || d.name == L"MATERIALS_PROGRAM_HOST_FILE";
 		});
 		result.key = source.key;
 		const std::vector<uint8_t>& block = compiled.instance.block;
@@ -680,12 +629,7 @@ namespace br::render {
 	}
 	bool BrMaterialProgramsHaveFourClosures() { return g_fourClosures.load(std::memory_order_acquire); }
 
-	std::shared_ptr<const std::vector<::materials::evaluation::OverlayLayer>> BrMaterialOverlayLayers() {
-		std::scoped_lock lock(g_overlayLayersMutex);
-		return g_overlayLayers;
-	}
-
-	bool BrMaterialOverlayLayersPresent() { return g_overlayLayersPresent.load(std::memory_order_acquire); }
+	bool BrMaterialComposeRowsPresent() { return g_composeRowsPresent.load(std::memory_order_acquire); }
 
 	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet() {
 		std::scoped_lock lock(g_pathTraceProgramsMutex);
@@ -767,10 +711,6 @@ namespace br::render {
 		for (const uint32_t row : materialRows) DropPendingRow(row);
 		AddInstanceUse(instanceRow); // the pending binding's
 		m_pending.push_back({ programIndex, instanceRow, materialRows });
-		// Rows whose objects opted into an overlay source take the program's compose variant (OP7.4).
-		for (const uint32_t row : materialRows) {
-			if (Composing(row)) RetargetRow(row);
-		}
 		m_dirty = true;
 		spdlog::info("Material programs: '{}' bound to {} material row(s), program {} ({} record words, {} closures after the fit)",
 			binding.material, materialRows.size(), programIndex, m_programs[programIndex]->rt->recordWords,
@@ -778,7 +718,7 @@ namespace br::render {
 		return {};
 	}
 
-	uint32_t BrMaterialProgramTable::EnsureProgram(const MaterialProgramBinding& binding, std::string& error, const ::materials::OverlaySourceSet* compose) {
+	uint32_t BrMaterialProgramTable::EnsureProgram(const MaterialProgramBinding& binding, std::string& error) {
 		// One table entry per generated program: the runtime registers it, writing its file and archive copy and joining its
 		// displacement case to the dispatch (stage 4c2); the host's side by the same index.
 		const std::string fileKey = binding.source.fileName;
@@ -808,7 +748,6 @@ namespace br::render {
 			std::scoped_lock lock(registry.mutex);
 			if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
 			registry.defines[programIndex] = HostProgramBinDefines(program->rt->includePath, binding.source);
-			if (compose) AppendOverlayDefines(registry.defines[programIndex], &binding.source, *compose);
 			if (registry.hostEvaluationDebug.size() <= programIndex) registry.hostEvaluationDebug.resize(programIndex + 1u, false);
 			registry.hostEvaluationDebug[programIndex] = binding.hostEvaluationDebug;
 			// The proxy's bins also serve rows bound to programs whose geometry variant is not live yet: they read the row's
@@ -821,8 +760,6 @@ namespace br::render {
 		program->forward.eligible = binding.program->alphaMode == slab::mg::AlphaMode::Blend && program->DisplacementCase() == 0u &&
 			programIndex + 1u <= kMaterialRasterMaxForwardProgramSlot;
 		program->hostEvaluationDebug = binding.hostEvaluationDebug;
-		// Forward/AVBOIT does not compose (W24), nor does the proxy (its rows are waiting for their program).
-		program->noCompose = binding.program->alphaMode == slab::mg::AlphaMode::Blend || &binding == BrMaterialProxyProgram();
 		if (program->forward.eligible) {
 			for (uint32_t skinned = 0; skinned < 2u; ++skinned) {
 				program->forward.buckets[skinned].flags = BrMaterialProgramForwardFlags(binding.program->twoSided, skinned != 0u,
@@ -853,157 +790,19 @@ namespace br::render {
 		return programIndex;
 	}
 
-	bool BrMaterialProgramTable::Composing(uint32_t materialRow) const { return m_composeRows.contains(materialRow); }
-
-	std::string BrMaterialProgramTable::RowComposeKey(uint32_t materialRow) const {
-		// std::map keeps the names sorted, so a set of sources has one key.
-		std::string key;
-		if (const auto found = m_composeRows.find(materialRow); found != m_composeRows.end()) {
-			for (const auto& [source, objects] : found->second) {
-				if (!key.empty()) key += '\n';
-				key += source;
-			}
-		}
-		return key;
-	}
-
-	uint32_t BrMaterialProgramTable::EnsureLiveBase(uint32_t base) {
-		if (base >= m_programs.size() || !m_programs[base]->retired) return base;
-		// A retired base (its rows all composed for its idle commits): a new entry from the same source.
-		const ::materials::ProgramSource& source = m_runtime.Program(base).source;
-		MaterialProgramBinding binding;
-		binding.material = source.material;
-		binding.program = source.program;
-		binding.instance = source.instance;
-		binding.source = source.source;
-		binding.hostEvaluationDebug = m_programs[base]->hostEvaluationDebug;
-		std::string error;
-		const uint32_t index = EnsureProgram(binding, error);
-		if (index == UINT32_MAX) {
-			spdlog::error("Material programs: {} cannot be registered again: {}", m_programs[base]->rt->name, error);
-			return base;
-		}
-		return index;
-	}
-
-	uint32_t BrMaterialProgramTable::EnsureComposeVariant(uint32_t base, const std::string& key) {
-		if (base >= m_programs.size() || key.empty()) return base;
-		Program& b = *m_programs[base];
-		if (b.noCompose || b.composeBase != UINT32_MAX || b.retired) return base;
-		if (const auto found = b.composeVariants.find(key); found != b.composeVariants.end() && !m_programs[found->second]->retired) return found->second;
-		// The variant holds the sources its rows opt into, no others (W45): its dispatch and its overlay plans are theirs.
-		const auto registered = OverlaySourceSnapshot();
-		if (!registered) return base;
-		const ::materials::OverlaySourceSet sources = OverlaySourceSubset(*registered, key);
-		if (sources.Empty()) return base;
-		const ::materials::ProgramSource& source = b.rt->source;
-		const auto program = slab::mg::ComposeProgram(*source.program, sources.Shapes());
-		if (!program) return base;
-		MaterialProgramBinding binding;
-		binding.material = source.material;
-		binding.program = program;
-		binding.instance = source.instance;
-		binding.instance.program = program->hash;
-		binding.source = slab::mg::GenerateProgramHlsl(*program, ContentProgramProviders());
-		binding.hostEvaluationDebug = b.hostEvaluationDebug;
-		if (!binding.source.ok) {
-			spdlog::error("Material programs: the compose variant of {} was not generated; its rows do not compose", b.rt->name);
-			return base;
-		}
-		std::string error;
-		const uint32_t variant = EnsureProgram(binding, error, &sources);
-		if (variant == UINT32_MAX) {
-			spdlog::error("Material programs: the compose variant of {} has no entry ({}); its rows do not compose", b.rt->name, error);
-			return base;
-		}
-		// EnsureProgram may have grown m_programs: the entries themselves do not move.
-		m_programs[variant]->composeBase = base;
-		m_programs[variant]->composeKey = key;
-		b.composeVariants[key] = variant;
-		std::string names = key;
-		std::ranges::replace(names, '\n', ',');
-		spdlog::info("Material programs: {} composes as {} ({} closures, {} record words after the fit; the program {} closures) for its "
-			"opted-in rows (sources {})", b.rt->name, m_programs[variant]->rt->name, m_programs[variant]->rt->closures, m_programs[variant]->rt->recordWords,
-			b.rt->closures, names);
-		return variant;
-	}
-
-	uint32_t BrMaterialProgramTable::ComposeTarget(uint32_t materialRow, uint32_t program) {
-		return Composing(materialRow) ? EnsureComposeVariant(program, RowComposeKey(materialRow)) : program;
-	}
-
-	void BrMaterialProgramTable::RetargetRow(uint32_t materialRow) {
-		// The row's newest binding: its newest pending one (BindRow's or a scripted Bind's), else its live one, else its target
-		// (not the proxy's). A scripted binding does not replace the row's content target (m_rowInstances), so the target is the
-		// newest only when nothing else is.
-		uint32_t program = UINT32_MAX;
-		uint32_t instanceRow = UINT32_MAX;
-		for (const PendingBinding& pending : m_pending) {
-			if (std::ranges::find(pending.materialRows, materialRow) != pending.materialRows.end()) {
-				program = pending.program;
-				instanceRow = pending.instanceRow;
-			}
-		}
-		if (program == UINT32_MAX) {
-			if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
-				program = m_runtime.ProgramOf(live->second);
-				instanceRow = live->second;
-			}
-		}
-		const auto target = m_rowInstances.find(materialRow);
-		if (program == UINT32_MAX && target != m_rowInstances.end()) {
-			program = target->second.program;
-			instanceRow = target->second.instanceRow;
-		}
-		const bool fromTarget = target != m_rowInstances.end() && target->second.instanceRow == instanceRow;
-		if (program == UINT32_MAX || program >= m_programs.size() || program == m_proxyProgram) return;
-		const uint32_t base = EnsureLiveBase(m_programs[program]->composeBase != UINT32_MAX ? m_programs[program]->composeBase : program);
-		const uint32_t desired = ComposeTarget(materialRow, base);
-		if (desired == program) return;
-		// A family program's live row may run on a parent with a family instance: the copy is of the row's own instance either way.
-		const uint32_t copy = m_runtime.CopyInstance(instanceRow, desired);
-		if (m_displacementBounds.size() <= copy) {
-			m_displacementBounds.resize(copy + 1u, 0.0f);
-			m_displacementTerrainScale.resize(copy + 1u, false);
-		}
-		if (instanceRow < m_displacementBounds.size()) {
-			m_displacementBounds[copy] = m_displacementBounds[instanceRow];
-			m_displacementTerrainScale[copy] = m_displacementTerrainScale[instanceRow];
-		}
-		DropPendingRow(materialRow);
-		if (fromTarget) {
-			ReleaseInstanceUse(target->second.instanceRow);
-			target->second = { desired, copy };
-			AddInstanceUse(copy);
-		}
-		AddInstanceUse(copy); // the pending binding's
-		m_pending.push_back({ desired, copy, { materialRow } });
-		m_dirty = true;
-	}
-
 	std::string BrMaterialProgramTable::BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::materials::ResolveProgramTexture& resolve,
 		const slab::mg::Instance* proxy) {
 		if (!binding.program || !binding.source.ok) return "the program did not compile or generate";
 		if (!binding.program->fitted || binding.program->fits.empty()) return "the program has no fit plans (the kernel needs them)";
 		std::string error;
-		uint32_t programIndex = EnsureProgram(binding, error);
+		const uint32_t programIndex = EnsureProgram(binding, error);
 		if (programIndex == UINT32_MAX) return error;
-		// A row whose objects opted into an overlay source binds to the program's compose variant (OP7.4), with the instance in
-		// the variant's identity (the same layout).
-		slab::mg::Instance composed;
-		const slab::mg::Instance* instance = &binding.instance;
-		if (const uint32_t variant = ComposeTarget(materialRow, programIndex); variant != programIndex) {
-			composed = binding.instance;
-			composed.program = m_programs[variant]->rt->source.program->hash;
-			instance = &composed;
-			programIndex = variant;
-		}
 		// Every stream the program reads counts as present: the host returns each stream's default where a mesh lacks it.
 		const std::vector<std::string>& streams = binding.source.streams;
 		try {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
 				// The runtime refreshes the instance's family data with it.
-				m_runtime.ReplaceInstance(found->second.instanceRow, programIndex, *instance, streams, resolve);
+				m_runtime.ReplaceInstance(found->second.instanceRow, programIndex, binding.instance, streams, resolve);
 				SetDisplacementBound(found->second.instanceRow, binding);
 				// A row live on a family parent repacks its instance there too (stage 5d).
 				if (m_runtime.HasFamilyData(found->second.instanceRow) && !binding.instance.familyBlock.empty()) {
@@ -1024,7 +823,7 @@ namespace br::render {
 				m_dirty = true;
 				return {};
 			}
-			const uint32_t instanceRow = AddInstance(programIndex, binding, streams, resolve, instance);
+			const uint32_t instanceRow = AddInstance(programIndex, binding, streams, resolve);
 			DropPendingRow(materialRow);
 			// The row's target: its own use, and the pending binding's. The live binding (if any) keeps its instance until the new
 			// one goes live.
@@ -1059,8 +858,8 @@ namespace br::render {
 	}
 
 	uint32_t BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
-		const std::vector<std::string>& streams, const ::materials::ResolveProgramTexture& resolve, const slab::mg::Instance* instance) {
-		const uint32_t instanceRow = m_runtime.AddInstance(programIndex, instance ? *instance : binding.instance, streams, resolve);
+		const std::vector<std::string>& streams, const ::materials::ResolveProgramTexture& resolve) {
+		const uint32_t instanceRow = m_runtime.AddInstance(programIndex, binding.instance, streams, resolve);
 		SetDisplacementBound(instanceRow, binding);
 		return instanceRow;
 	}
@@ -1236,6 +1035,15 @@ namespace br::render {
 		// closest hit build with the base tables, so no row waits on the fixed path for it, and the path tracer holds its output
 		// until it is in.
 		EnsureProxyProgram();
+		// The compose pass's plans (OP7.6): every program's for each registered Field source, remade when a source registers.
+		if (auto sources = MaterialOverlaySources(); sources != m_composeSourceSet) {
+			std::vector<::materials::ProgramRuntime::ComposeSource> compose;
+			for (const ::materials::OverlaySourceDesc& source : sources->Sources())
+				compose.push_back({ ::materials::OverlaySourceId(source.name), source.shape });
+			m_runtime.SetComposeSources(std::move(compose));
+			m_composeSourceSet = std::move(sources);
+			m_dirty = true;
+		}
 		for (const uint32_t index : m_runtime.Tick()) {
 			auto& program = m_programs[index];
 			if (program->bin != UINT32_MAX) {
@@ -1418,7 +1226,6 @@ namespace br::render {
 		// Whether a live program stores 4-closure pixels (the specular IBL's class 5 draw, stochastic's wide class).
 		g_fourClosures.store(m_runtime.HasFourClosures([this](uint32_t q) { return ProgramLive(q); }), std::memory_order_release);
 		PublishPathTracePrograms();
-		PublishOverlayLayers();
 		{
 			const Stats stats = GetStats();
 			std::scoped_lock lock(g_lastStatsMutex);
@@ -2027,7 +1834,11 @@ namespace br::render {
 		std::vector<uint32_t> bucketFlags(std::max<size_t>(m_publishedBucketFlags.size(), 64u), 0u);
 		std::ranges::copy(m_publishedBucketFlags, bucketFlags.begin());
 		// The row records: one per material row the bindings or the proxies name (at least 1024, as each table had).
-		std::vector<RowRecord> records(std::max(entries.size(), proxies.size()));
+		size_t recordCount = std::max(entries.size(), proxies.size());
+		for (const auto& [row, sources] : m_composeRows) recordCount = std::max<size_t>(recordCount, size_t{ row } + 1u);
+		std::vector<RowRecord> records(recordCount);
+		// The compose word (OP7.6): an object drawing the row opted into a Field source, so its pixels list for the compose pass.
+		for (const auto& [row, sources] : m_composeRows) records[row].compose = 1u;
 		for (size_t row = 0; row < records.size(); ++row) {
 			RowRecord& record = records[row];
 			if (row < entries.size()) {
@@ -2068,9 +1879,8 @@ namespace br::render {
 	bool BrMaterialProgramTable::SetInstanceOverlay(uint64_t objectId, const ::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows) {
 		if (binding && !MaterialOverlaySources()->Find(binding->source)) return false;
 		m_runtime.SetObjectOverlay(objectId, binding ? ::materials::PackOverlayRecord(*binding) : std::vector<std::array<uint32_t, 4>>{});
-		// The rows the object draws compose while any object drawing them opts in (OP7.4): they move to their programs' compose
-		// variants for the sources their objects opt into (OP7.5, W45), and back when the last opts out.
-		std::vector<uint32_t> changed;
+		// The rows the object draws list their pixels for the compose pass while any object drawing them opts in (the row records'
+		// compose word, OP7.6): no program changes, nothing compiles.
 		if (const auto previous = m_objectOverlayRows.find(objectId); previous != m_objectOverlayRows.end()) {
 			for (const uint32_t row : previous->second.rows) {
 				if (const auto sources = m_composeRows.find(row); sources != m_composeRows.end()) {
@@ -2078,7 +1888,6 @@ namespace br::render {
 						sources->second.erase(count);
 					if (sources->second.empty()) m_composeRows.erase(sources);
 				}
-				changed.push_back(row);
 			}
 			m_objectOverlayRows.erase(previous);
 		}
@@ -2088,79 +1897,12 @@ namespace br::render {
 			rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
 			for (const uint32_t row : rows) {
 				++m_composeRows[row][binding->source];
-				changed.push_back(row);
 			}
 			m_objectOverlayRows[objectId] = { binding->source, std::move(rows) };
 		}
-		std::ranges::sort(changed);
-		changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
-		for (const uint32_t row : changed) RetargetRow(row);
+		g_composeRowsPresent.store(!m_composeRows.empty(), std::memory_order_release);
 		m_dirty = true;
 		return true;
-	}
-
-	std::string BrMaterialProgramTable::SetOverlayLayer(uint64_t id, const MaterialProgramBinding* binding, const MaterialOverlayLayer& layer) {
-		const auto remove = [&] {
-			if (const auto found = m_overlayLayers.find(id); found != m_overlayLayers.end()) {
-				ReleaseInstanceUse(found->second.instanceRow);
-				m_overlayLayers.erase(found);
-			}
-		};
-		if (!binding) {
-			remove();
-			m_dirty = true;
-			return {};
-		}
-		if (!binding->program || !binding->source.ok) return "the program did not compile or generate";
-		if (!binding->program->fitted || binding->program->fits.empty()) return "the program has no fit plans (the kernel needs them)";
-		std::string error;
-		const uint32_t programIndex = EnsureProgram(*binding, error);
-		if (programIndex == UINT32_MAX) return error;
-		// The fixture textures, as Bind's.
-		const auto resolve = [](uint32_t, const slab::mg::RoleBinding& role) {
-			::materials::ProgramTextureBinding t;
-			t.descriptorIndex = kProceduralTexture | (Fnv32(role.file) % 997u + 1u);
-			t.samplerIndex = AddressMode(role.uaddressmode) | (AddressMode(role.vaddressmode) << 4u);
-			return t;
-		};
-		uint32_t instanceRow = 0;
-		try {
-			instanceRow = AddInstance(programIndex, *binding, binding->source.streams, resolve);
-		} catch (const std::exception& e) {
-			return e.what();
-		}
-		AddInstanceUse(instanceRow); // the layer's
-		remove();
-		m_overlayLayers[id] = { programIndex, instanceRow, layer, 0u };
-		m_dirty = true;
-		spdlog::info("Material programs: overlay layer {} is {} (program {}, instance row {}, {}, weight {})", id, m_programs[programIndex]->rt->name,
-			programIndex, instanceRow, layer.op == 0u ? "MixOver" : "LayerOver", layer.weight);
-		return {};
-	}
-
-	void BrMaterialProgramTable::PublishOverlayLayers() {
-		// A layer is published once the storage holding its instance has had kInstanceGraceCommits commits to reach the frames.
-		auto layers = std::make_shared<std::vector<::materials::evaluation::OverlayLayer>>();
-		for (auto& [id, entry] : m_overlayLayers) {
-			if (entry.commits < kInstanceGraceCommits) {
-				++entry.commits;
-				continue;
-			}
-			if (entry.program >= m_programs.size() || m_programs[entry.program]->retired) continue;
-			::materials::evaluation::OverlayLayer published;
-			published.key = m_programs[entry.program]->key | kMaterialProgramOverlayLayer;
-			published.worldToLayer = entry.layer.worldToLayer;
-			published.instanceRow = entry.instanceRow;
-			published.op = entry.layer.op;
-			published.weight = entry.layer.weight;
-			published.thickness = entry.layer.thickness;
-			layers->push_back(published);
-		}
-		std::scoped_lock lock(g_overlayLayersMutex);
-		if (*layers == *g_overlayLayers) return;
-		spdlog::info("Material programs: {} screen overlay layer(s) published", layers->size());
-		g_overlayLayersPresent.store(!layers->empty(), std::memory_order_release);
-		g_overlayLayers = std::move(layers);
 	}
 
 	void BrMaterialProgramTable::GiveDynamicValues() {

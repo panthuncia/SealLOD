@@ -119,10 +119,7 @@ rules apply afterwards.
 | `kMergeTargets` | Merge m's target slot |
 | `kFitPresetCount`, `kFitPlanCount` | The plan counts: `kFitPlanCount` is `kFitPresetCount + 1`, or 0 when the program is not fitted |
 | `kFitPlanStart`, `kFitOps` | One plan per preset in `Program::fits` order, then SurfaceLite's |
-| `kOverlayPlanCount`, `kOverlaySources` | The overlay plans; a source is FNV-1a 32 of its name |
-| `kOverlayOperators`, `kOverlayPresets` | Each overlay plan's operator and preset index |
-| `kOverlayPlanStart`, `kOverlayOps` | Each overlay plan's ops |
-| `mp_<key>_FORM_CLOSURES`, `_FORM_SINKS`, `_OVERLAY_SINKS` | Macros before the namespace. They size the kernel's form; the surface files test them with `#if`. |
+| `mp_<key>_FORM_CLOSURES`, `_FORM_SINKS` | Macros before the namespace. They size the kernel's form; the surface files test them with `#if`. |
 
 The compiler makes its plans for `Program::fitShape`. Before using them, the generator checks that the generated slots
 have the same shape: the same closures in order, with the same kinds and paths, and the same split kinds.
@@ -189,13 +186,8 @@ Cost, in DXIL instructions (cs_6_0, decode and prepare included in the first lig
 program's presets; `kFitPresetCount` selects SurfaceLite. The kernel runs these steps:
 1. `MaterialsEvaluateKernel` produces the generated `Surface`.
 2. `MaterialsKernelForm` applies the pending merges and builds the tree from `kClosurePaths` and `kSplitKinds`.
-3. Compose (`MATERIALS_KERNEL_COMPOSE=1`) works as follows:
-   - The host's `MaterialsHostOverlaySource` returns the source form, the operator, the weight, the thickness and the
-     source id.
-   - At an endpoint the kernel keeps one side (§5).
-   - Otherwise it composes the two forms, then selects the overlay plan for (source, operator, preset).
-   - A source the program has no plan for is ignored, because only a plan made for the composed shape keeps the result
-     within 4 closures.
+3. (Compose was a kernel step here until OP7.6; it is now the module's compose pass after evaluation,
+   `materialOverlayCompose.hlsl`, with plans as data, `ComposePlans.h`.)
 4. `MaterialsFormFoldEmission(form, v)` folds the emission.
 5. The kernel applies the chosen plan. `MaterialsFitApplyOp` has a single call site; a call site per branch doubled
    the shader.
@@ -209,8 +201,7 @@ With `MATERIALS_PROGRAM_FOOTPRINTS`, the kernel writes each coordinate base's fi
 `InterlockedMin` per base). The buffer layout and encoding are in `materialFootprint.hlsli`. Without the define the kernel
 writes no feedback (OP5 stage 3e, Materials_Cutover.md §5; host macros until OP6b.5).
 
-The form's capacity comes from the program's macros unless the includer sets it. `MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES`
-(default 1) adds room for the source.
+The form's capacity comes from the program's macros unless the includer sets it.
 
 DXIL instructions across the fixtures (cs_6_2):
 

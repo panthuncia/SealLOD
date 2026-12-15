@@ -8,6 +8,10 @@
 // Root constants (the CLod fetch's, set by the host's half of the pass, Integrations/Materials/Evaluation): the visible
 // clusters, the Reyes dice queue and patch index base, the palette side band; and the host's own (materialsHostRootConstants.h):
 // the voxel bin, the rows of the program bindings and the reflection hits.
+//
+// Compose lists (OP7.6; MaterialsShaders/materialClassify.hlsl, MATERIALS_HOST_CLASSIFY_COMPOSE): a primary triangle pixel whose
+// material row's record has its compose word (an object drawing the row opted into a Field source) is listed for the compose
+// pass. Reflection hits, Reyes patches and voxels are not (Materials_Cutover.md W60, W63).
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -50,8 +54,9 @@ uint MaterialsHostProgramGeometryVariantBin(uint variantBinOfGeometry, uint fall
 // features (Reyes patch, voxel); ClodHostMaterialBin turns them into a bin. A material bound to a compiled program
 // (Materials_Program_Bins.md) is evaluated in its program's bin, or in its program's Reyes patch or voxel geometry variant
 // bin (OP5 stage 3f).
-uint MaterialsHostClusterBin(uint clusterIndex)
+uint MaterialsHostClusterBin(uint clusterIndex, out bool compose)
 {
+    compose = false;
     bool isReyesPatch = false;
     if (clusterIndex >= VISBUF_REYES_PATCH_INDEX_BASE && VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX != 0xFFFFFFFFu)
     {
@@ -90,6 +95,11 @@ uint MaterialsHostClusterBin(uint clusterIndex)
     }
     const uint materialSlot = CLodResolveMaterialSlot(instanceData, paletteIndex);
     const uint variantBin = ClodHostMaterialBin(materialSlot, isReyesPatch ? CLOD_GEOMETRY_FEATURE_REYES_PATCH : 0u);
+    if (!isReyesPatch && MATERIALS_HOST_PROGRAM_BINDING_ROWS != 0u)
+    {
+        const uint materialDataIndex = ClodHostMaterialDataIndex(materialSlot);
+        compose = materialDataIndex < MATERIALS_HOST_PROGRAM_BINDING_ROWS && BrLoadMaterialRowRecord(materialDataIndex).compose != 0u;
+    }
     uint4 binding;
     if (!MaterialsHostProgramBinding(materialSlot, binding))
     {
@@ -112,9 +122,12 @@ uint2 MaterialsHostClassifyExtent()
     return uint2(perFrame.screenResX, perFrame.screenResY);
 }
 
-bool MaterialsHostClassifyPixel(uint2 pixel, out uint bin, out uint64_t visibility)
+#define MATERIALS_HOST_CLASSIFY_COMPOSE 1
+
+bool MaterialsHostClassifyPixel(uint2 pixel, out uint bin, out uint64_t visibility, out bool compose)
 {
     bin = 0u;
+    compose = false;
 #if defined(MATERIALS_HOST_RAY_HITS)
     visibility = 0u;
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
@@ -141,9 +154,15 @@ bool MaterialsHostClassifyPixel(uint2 pixel, out uint bin, out uint64_t visibili
     {
         return false; // SARP grass
     }
-    bin = MaterialsHostClusterBin(clusterIndex);
+    bin = MaterialsHostClusterBin(clusterIndex, compose);
     return true;
 #endif
+}
+
+bool MaterialsHostClassifyPixel(uint2 pixel, out uint bin, out uint64_t visibility)
+{
+    bool compose;
+    return MaterialsHostClassifyPixel(pixel, bin, visibility, compose);
 }
 
 #endif // HOST_MATERIALS_CLASSIFY_HLSLI

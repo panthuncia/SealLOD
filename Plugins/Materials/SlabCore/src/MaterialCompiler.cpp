@@ -2521,33 +2521,6 @@ namespace slab::mg {
 		return std::move(r.instance);
 	}
 
-	std::shared_ptr<const Program> ComposeProgram(const Program &program, const std::vector<OverlayShape> &overlays, const std::vector<BudgetPreset> &budgets) {
-		if (!program.fitted || overlays.empty()) {
-			return nullptr;
-		}
-		auto variant = std::make_shared<Program>(program);
-		variant->overlayFits.clear();
-		for (const OverlayShape &overlay : overlays) {
-			for (const BudgetPreset &preset : budgets) {
-				ProgramOverlayFit o;
-				o.source = overlay.name;
-				o.preset = preset.name;
-				o.op = overlay.op;
-				o.plan = PlanOverlayFit(variant->fitShape, overlay.shape, overlay.op, preset.budget);
-				variant->overlayFits.push_back(std::move(o));
-			}
-		}
-		variant->family = {};
-		Hasher h(program.hash.value);
-		h.U(0xC0B05E).U(budgets.size());
-		for (const BudgetPreset &b : budgets) {
-			h.Str(b.name).U(b.budget.closures).U(b.budget.covers).U(b.budget.recordBytes);
-		}
-		HashOverlayShapes(h, overlays);
-		variant->hash.value = h.Get();
-		return variant;
-	}
-
 	// --- The compile-evaluate check -------------------------------------------------------------------------------------------
 
 	namespace {

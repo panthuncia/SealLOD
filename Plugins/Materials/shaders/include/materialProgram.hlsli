@@ -35,9 +35,6 @@
 //       float2 ddx, float2 ddy)          a texture sample of a binding role, D3D texture space, explicit gradients
 //   bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure closure)
 //                                        a surface-valued external (a field surface) as one closure; false: the default surface
-//   bool MaterialsHostOverlayQuery(MaterialsHostSample s, out MaterialsOverlayQuery q)
-//                                        the sample's place for an overlay source (materialOverlayTypes.hlsli); read only by
-//                                        kernels compiled with MATERIALS_OVERLAY_DISPATCH (materialOverlay.hlsli)
 //
 // Storage. The instance data's three reads:
 //   uint4 MaterialsHostLoadConstantRow(uint byteOffset)   16 bytes of the constant pool (byteOffset a multiple of 16)

@@ -361,6 +361,17 @@ MaterialsTree MaterialsTreeEmpty()
     return t;
 }
 
+// A one-closure tree (an overlay source's one slab, OP7.6): the closure at weight 1, opaque.
+MaterialsTree MaterialsTreeFromClosure(MaterialsClosure c)
+{
+    MaterialsTree t = MaterialsTreeEmpty();
+    c.weight = 1.0f;
+    t.count = 1u;
+    t.closures[0] = c;
+    t.weight[0] = 1.0f;
+    return t;
+}
+
 bool MaterialsTreeExists(MaterialsTree t, uint lo, uint hi)
 {
     return lo == hi ? lo < t.count : ((t.splits >> (MaterialsTreeSlot(lo, hi) - MATERIALS_TREE_CLOSURES)) & 1u) != 0u;

@@ -2514,8 +2514,7 @@ namespace slab::mg {
 			s += "#include \"" + inc + "\"\n";
 		}
 		// The kernel's form capacity (materialKernel.hlsli; preprocessor values, since the surface files size arrays and test them).
-		s += std::format("\n#define {}_FORM_CLOSURES {}\n#define {}_FORM_SINKS {}\n#define {}_OVERLAY_SINKS {}\n", out.ns, std::max(closures, 1u), out.ns,
-						 out.formSinks, out.ns, out.overlaySinks);
+		s += std::format("\n#define {}_FORM_CLOSURES {}\n#define {}_FORM_SINKS {}\n", out.ns, std::max(closures, 1u), out.ns, out.formSinks);
 		s += "\nnamespace " + out.ns + "\n{\n";
 		const auto constant = [&](const char *name, uint64_t value) { s += std::format("\tstatic const uint {} = 0x{:x}u;\n", name, value); };
 		constant("kRequirementsSurface", out.requirementsSurface);
@@ -2598,24 +2597,6 @@ namespace slab::mg {
 		constant("kFitPlanCount", out.fitPlans.size()); // kFitPresetCount + 1, or 0 for a program that is not fitted
 		array("kFitPlanStart", planStart);
 		array("kFitOps", ops);
-		std::vector<uint32_t> overlayStart{0}, overlayOps, overlayOperators, overlaySources, overlayPresets;
-		for (const HlslOverlayPlan &plan : out.overlayPlans) {
-			for (const FitOp &op : plan.plan.ops) {
-				overlayOps.push_back(FitOpWord(op));
-			}
-			overlayStart.push_back(static_cast<uint32_t>(overlayOps.size()));
-			overlayOperators.push_back(static_cast<uint32_t>(plan.op));
-			overlaySources.push_back(HlslInputId(plan.source));
-			overlayPresets.push_back(plan.preset);
-		}
-		s += "\t// Overlay plans (PlanOverlayFit on the composed form): source id (FNV-1a 32 of its name), operator (0 MixOver, 1 LayerOver),\n";
-		s += "\t// preset index; ops as above on ComposeOverlay's node ids.\n";
-		constant("kOverlayPlanCount", out.overlayPlans.size());
-		array("kOverlaySources", overlaySources);
-		array("kOverlayOperators", overlayOperators);
-		array("kOverlayPresets", overlayPresets);
-		array("kOverlayPlanStart", overlayStart);
-		array("kOverlayOps", overlayOps);
 		s += "\n\t// The in-register normal form (Materials_Normal_Form.md). Merges: a Parameter-mode Mix of two Slab or Fuzz closures whose\n";
 		s += "\t// merge (SlabFit.h MergeClosures) is the kernel's fit step: the closure keeps its own parameters, the source and weight wait here.\n";
 		s += "\tstruct Surface\n\t{\n";

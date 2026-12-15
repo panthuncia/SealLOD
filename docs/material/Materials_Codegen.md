@@ -52,9 +52,9 @@ includes `materialKernel.hlsli`.
   `kBlendCount`, `kAlphaMode`, `kTwoSided`, `kCoverageClass`, `kDisplacementComponents`, `kMaxPath`.
 - Arrays: `kClosureKinds`, `kClosurePathLength`, `kClosurePaths` (`split << 1 | side`, root first) and `kSplitKinds`.
 - The fit (generator 2, Materials_Surface_Gpu.md §4): `kMergeTargets`; `kFitPresetCount`, `kFitPlanCount`,
-  `kFitPlanStart`, `kFitOps` (each preset's plan, then SurfaceLite's); `kOverlayPlanCount`, `kOverlaySources`,
-  `kOverlayOperators`, `kOverlayPresets`, `kOverlayPlanStart`, `kOverlayOps`. Before the namespace, the macros
-  `mp_<key>_FORM_CLOSURES`, `_FORM_SINKS` and `_OVERLAY_SINKS` size the kernel's form.
+  `kFitPlanStart`, `kFitOps` (each preset's plan, then SurfaceLite's). Before the namespace, the macros
+  `mp_<key>_FORM_CLOSURES` and `_FORM_SINKS` size the kernel's form. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12:
+  composition's plans are data, `ComposePlans.h`.)
 - `struct Surface`: closures, merge sources and weights, split weights, `coverage` (C), `occupied` (U) and `occlusion`.
 
 **Functions, one per slice (plan §4.1 stage 5).** Each takes `(MaterialsHostSample s, MaterialsInstanceRow row)`:
@@ -225,24 +225,18 @@ reference does.
 - `MaterialsHostFetch(input, row, kRequirementsSurface)` fetches only what the requirement mask names.
 - `EvaluateSurface` runs next.
 - It returns the generated `Surface` as is. `MaterialsEvaluateFittedKernel(input, row, v, preset)` (with
-  `MATERIALS_KERNEL_FIT=1`) turns it into a fitted `MaterialsForm`: merges, compose (`MATERIALS_KERNEL_COMPOSE=1`), N8's
-  emission fold, then the preset's plan. Materials_Surface_Gpu.md §7 has the details.
+  `MATERIALS_KERNEL_FIT=1`) turns it into a fitted `MaterialsForm`: merges, N8's emission fold, then the preset's plan. Materials_Surface_Gpu.md §7 has the details. Materials_Surface_Gpu.md §7 has the details.
 
 `MaterialsEvaluateCoverageKernel` is the visibility test for masked programs: coverage ≥ cutoff.
 
 `MaterialsEvaluateThroughputKernel` (OP6.3d) is for passes that need only how much light a surface lets through (AVBOIT's
 occupancy and capture): the surface slice's C and U as `float4(U, C)`, without the form, the fit, the emission fold or footprint
-feedback. The fit and the fold keep C and U, so they equal the fitted tree's; a composing host (`MATERIALS_KERNEL_COMPOSE`)
-has no such kernel and runs the fitted one.
+feedback. The fit and the fold keep C and U, so they equal the fitted tree's.
 
-Compose (OP7.1). With `MATERIALS_KERNEL_COMPOSE` and `MATERIALS_OVERLAY_DISPATCH` (the host's generated `o_<id>.hlsli`), the
-kernel includes `materialOverlay.hlsli`, which implements `MaterialsHostOverlaySource` for every host: the instance's overlay
-record (module storage, program key `kOverlayRecordProgram`), the host's `MaterialsHostOverlayQuery`, the source's sample
-through the dispatch, and the weight policy. The `height` policy reads the program's `blend.height` through
-`EvaluateBlend(s, row, MATERIALS_OVERLAY_BLEND_HEIGHT)`; the host passes the export's index as that define when the program
-has one, so the generated text and the generator version do not change. `MATERIALS_KERNEL_OVERLAY_MAX_CLOSURES` sizes the form
-for the largest overlay plan. A composed pixel's record is the larger of the program's and its overlay plans' (same preset):
-`ProgramRuntime::Add` sizes the bin's record words from both, so a composed pixel is not projected to the simple pixel.
+Compose (OP7.1-OP7.5) was a kernel step under `MATERIALS_KERNEL_COMPOSE`, with overlay plans generated into the program.
+OP7.6 deleted it: composition runs after evaluation in the module's compose pass (`materialOverlayCompose.hlsl`; the Materials
+README, "Composition"), and the kernel knows no source. The `height` policy reads the source's signed distance alone
+(`blend.height` went with the kernel step).
 
 The host implements the file `MATERIALS_PROGRAM_HOST_FILE` names (BasicRenderer's is `MaterialsHost/materials_program_host.hlsli`).
 The complete list is in `materialProgram.hlsli`'s
