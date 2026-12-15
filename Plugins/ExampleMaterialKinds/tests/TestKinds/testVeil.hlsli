@@ -2,62 +2,65 @@
 #define TEST_KINDS_TEST_VEIL_HLSLI
 
 // TEST_VEIL (SLAB_CLOSURE_KIND_TEST_VEIL and SLAB_COVER_KIND_TEST_VEIL, id 31): a test-only closure kind with an 8-word record
-// whose word 4 is its veil's T (a float), kept in the payload's p2.w; its BSDF is Lambertian of p0.rgb (no table). In a Layer's
-// top it makes a TEST_VEIL cover: tau(mu) = T one way, no interreflection. CPU twins: ../TestKinds.h TestVeilClosure, TestVeilCover.
+// whose word 4 is its veil's T (a float), kept in the payload's p2.w; its BSDF is the Slab kind's on its base payload (which
+// leaves p2.w unused). In a Layer's top it makes a TEST_VEIL cover: tau(mu) = T one way, no interreflection. CPU twins:
+// ../TestKinds.h TestVeilClosure, TestVeilCover.
+
+SlabSurfaceClosure SlabTestVeilAsSlab(SlabSurfaceClosure c)
+{
+    SlabSurfaceClosure s = c;
+    s.kind = SLAB_CLOSURE_KIND_SLAB;
+    return s;
+}
 
 struct SlabClosureTestVeil : ISlabClosureKind
 {
     SlabSurfaceResponse EvaluateLocal(SlabSurfaceClosure c, float3 l, float3 v)
     {
-        SlabSurfaceResponse r;
-        r.diffuse = l.z > 0.0f && v.z > 0.0f ? saturate(c.p0.rgb) * SLAB_INV_PI : 0.0f.xxx;
-        r.specular = 0.0f.xxx;
-        return r;
+        SlabClosureSlab k;
+        return k.EvaluateLocal(SlabTestVeilAsSlab(c), l, v);
     }
 
     SlabSurfaceResponse Albedo(SlabSurfaceClosure c, float muV)
     {
-        SlabSurfaceResponse r;
-        r.diffuse = muV > 0.0f ? saturate(c.p0.rgb) : 0.0f.xxx;
-        r.specular = 0.0f.xxx;
-        return r;
+        SlabClosureSlab k;
+        return k.Albedo(SlabTestVeilAsSlab(c), muV);
     }
 
     SlabSurfaceResponse AverageAlbedo(SlabSurfaceClosure c)
     {
-        SlabSurfaceResponse r;
-        r.diffuse = saturate(c.p0.rgb);
-        r.specular = 0.0f.xxx;
-        return r;
+        SlabClosureSlab k;
+        return k.AverageAlbedo(SlabTestVeilAsSlab(c));
     }
 
     bool LobeEligible(SlabSurfaceClosure c, uint lobe)
     {
-        return lobe == SLAB_LOBE_DIFFUSE && max(c.p0.x, max(c.p0.y, c.p0.z)) > 0.0f;
+        SlabClosureSlab k;
+        return k.LobeEligible(SlabTestVeilAsSlab(c), lobe);
     }
 
     float3 SampleLocal(SlabSurfaceClosure c, float3 v, float2 u, uint lobe)
     {
-        return SlabSampleCosine(u);
+        SlabClosureSlab k;
+        return k.SampleLocal(SlabTestVeilAsSlab(c), v, u, lobe);
     }
 
     float PdfLocal(SlabSurfaceClosure c, float3 l, float3 v, uint lobe)
     {
-        return l.z > 0.0f ? l.z * SLAB_INV_PI : 0.0f;
+        SlabClosureSlab k;
+        return k.PdfLocal(SlabTestVeilAsSlab(c), l, v, lobe);
     }
 
     SlabClosureShape Shape(SlabSurfaceClosure c)
     {
-        SlabClosureShape shape;
-        shape.roughness = 1.0f;
-        shape.diffuseColor = saturate(c.p0.rgb);
-        shape.specularColor = 0.0f.xxx;
-        return shape;
+        SlabClosureSlab k;
+        return k.Shape(SlabTestVeilAsSlab(c));
     }
 
     float GuideInverseEss(SlabSurfaceClosure c, float muV)
     {
-        return 1.0f;
+        SlabClosureSlab k;
+        return k.GuideInverseEss(SlabTestVeilAsSlab(c), muV);
     }
 
     // The record: word 4 is T, clamped to [0, 1] (0.5 when absent); the rest zero.
@@ -71,9 +74,7 @@ struct SlabClosureTestVeil : ISlabClosureKind
     {
         SlabSurfaceClosure c = base;
         c.kind = SLAB_CLOSURE_KIND_TEST_VEIL;
-        c.p0 = float4(base.p0.rgb, 0.0f);
-        c.p1 = 0.0f.xxxx;
-        c.p2 = float4(0.0f, 0.0f, 0.0f, asfloat(record1.x));
+        c.p2.w = asfloat(record1.x);
         return c;
     }
 

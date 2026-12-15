@@ -87,10 +87,9 @@ namespace example_kinds {
 			}
 
 			std::vector<SurfaceClosure> ExampleClosures() const override {
-				// No channel at an albedo of exactly 1: under the Fuzz cover a white Lambertian base exceeds the furnace by 1.7%
-				// (Materials_Cutover.md D58), which these examples would report as this kind's.
-				return { MakeExternalTwoToneClosure({ 0.8, 0.3, 0.2 }, { 0.2, 0.4, 0.9 }), MakeExternalTwoToneClosure({ 0.95, 0.95, 0.95 }, { 0.95, 0.95, 0.95 }),
-					MakeExternalTwoToneClosure({ 0.0, 0.0, 0.0 }, { 1.0, 0.9, 0.8 }), MakeExternalTwoToneClosure({ 0.95, 0.5, 0.0 }, { 0.0, 0.5, 1.0 }) };
+				// A white case (A = B = 1: exactly Lambertian, albedo 1), which the layered furnace holds at 1 under every cover.
+				return { MakeExternalTwoToneClosure({ 0.8, 0.3, 0.2 }, { 0.2, 0.4, 0.9 }), MakeExternalTwoToneClosure({ 1.0, 1.0, 1.0 }, { 1.0, 1.0, 1.0 }),
+					MakeExternalTwoToneClosure({ 0.0, 0.0, 0.0 }, { 1.0, 0.9, 0.8 }), MakeExternalTwoToneClosure({ 1.0, 0.5, 0.0 }, { 0.0, 0.5, 1.0 }) };
 			}
 		};
 

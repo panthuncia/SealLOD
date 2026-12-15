@@ -225,7 +225,7 @@ float3 MaterialsLeafTransmittance(MaterialsClosure c)
     if (c.kind == 1u)
     {
         const float4 ltc = SlabLookupFuzz(saturate(c.roughness), 1.0f);
-        return (ltc.x > MATERIALS_FUZZ_MIN_AINV ? 1.0f - ltc.z : 1.0f).xxx;
+        return (1.0f - ltc.w).xxx; // the reciprocal lobe's albedo (slabCoverFuzz.hlsli Transmission)
     }
     if ((c.flags & MATERIALS_CLOSURE_MEDIUM) == 0u)
     {

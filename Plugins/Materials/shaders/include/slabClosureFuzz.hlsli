@@ -3,9 +3,10 @@
 
 // The Fuzz closure kind (SLAB_CLOSURE_KIND_FUZZ): the fuzz layer's own reflection, a sheen lobe (Zeltner, Burley and Chiang
 // 2022, "Practical Multiple-Scattering Sheen Using Linearly Transformed Cosines", as OpenPBR 1.1's fuzz uses it). Lobe 0 is
-// the sheen, color R(mu_v) D_LTC(l) / mu_l in a frame turned about the normal so v has no y component; lobe 1 is empty. The
-// LTC maps the upper hemisphere onto itself, so the lobe integrates to color R(mu_v) and samples exactly. Where the table
-// holds no lobe (its zero entries, where R is 0 too) the lobe reflects nothing and samples the cosine. CPU twin: SlabCore
+// the sheen made reciprocal, color (f(l, v) + f(v, l)) / 2 of the LTC lobe f(l, v) = R(mu_v) D_v(l) / mu_l, D_v the LTC in a
+// frame turned about the normal so v has no y component (Materials_Cutover.md M1); lobe 1 is empty. Its albedo is
+// color A(mu_v), A = (R + X) / 2 from the table. It samples the LTC of v (exact for the first half, an unbiased proposal for
+// the whole). Where the table holds no lobe (its zero entries, where R is 0 too) that LTC samples the cosine. CPU twin: SlabCore
 // SlabKinds.cpp FuzzClosureKindModel. Included by slabKinds.hlsli; needs slabSurface.hlsli's types and helpers.
 //
 // Payload: p0 = (color, fuzz roughness), p1 and p2 unused.
@@ -45,6 +46,19 @@ float SlabFuzzLtcDensity(float4 ltc, float3 l)
     return max(o.z / len, 0.0f) * SLAB_INV_PI * jacobian;
 }
 
+// The LTC lobe R(mu_from) D_from(to) / mu_to (both above the horizon): one half of the reciprocal lobe.
+float SlabFuzzLobe(float roughness, float3 to, float3 from)
+{
+    const float4 ltc = SlabLookupFuzz(roughness, from.z);
+    if (ltc.x <= SLAB_FUZZ_MIN_AINV)
+    {
+        return 0.0f;
+    }
+    const float2 cs = SlabFuzzViewAzimuth(from);
+    const float3 aligned = float3(to.x * cs.x + to.y * cs.y, -to.x * cs.y + to.y * cs.x, to.z);
+    return ltc.z * SlabFuzzLtcDensity(ltc, aligned) / to.z;
+}
+
 struct SlabClosureFuzz : ISlabClosureKind
 {
     SlabSurfaceResponse EvaluateLocal(SlabSurfaceClosure c, float3 l, float3 v)
@@ -56,14 +70,8 @@ struct SlabClosureFuzz : ISlabClosureKind
         {
             return r;
         }
-        const float4 ltc = SlabLookupFuzz(saturate(c.p0.w), v.z);
-        if (ltc.x <= SLAB_FUZZ_MIN_AINV)
-        {
-            return r;
-        }
-        const float2 cs = SlabFuzzViewAzimuth(v);
-        const float3 lv = float3(l.x * cs.x + l.y * cs.y, -l.x * cs.y + l.y * cs.x, l.z);
-        r.specular = saturate(c.p0.rgb) * (ltc.z * SlabFuzzLtcDensity(ltc, lv) / l.z);
+        const float roughness = saturate(c.p0.w);
+        r.specular = saturate(c.p0.rgb) * (0.5f * (SlabFuzzLobe(roughness, l, v) + SlabFuzzLobe(roughness, v, l)));
         return r;
     }
 
@@ -76,8 +84,7 @@ struct SlabClosureFuzz : ISlabClosureKind
         {
             return r;
         }
-        const float4 ltc = SlabLookupFuzz(saturate(c.p0.w), muV);
-        r.specular = ltc.x > SLAB_FUZZ_MIN_AINV ? saturate(c.p0.rgb) * ltc.z : 0.0f.xxx;
+        r.specular = saturate(c.p0.rgb) * SlabLookupFuzz(saturate(c.p0.w), muV).w;
         return r;
     }
 

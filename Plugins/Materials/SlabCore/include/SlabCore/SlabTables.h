@@ -26,8 +26,10 @@ namespace slab {
 		std::vector<std::array<float, 4>> average; // [roughness]: 2 int mu (a, b, a k, b k) dmu, k = (1 - Ess) / Ess
 		// The fuzz (sheen) lobe: Zeltner, Burley and Chiang 2022's LTC fit as OpenPBR publishes it (openpbr-bsdf
 		// impl/data/openpbr_ltc_data.h), [fuzz roughness][mu] on its own axes (both [0, 1], endpoints included): the inverse
-		// transform (aInv, bInv), the lobe's directional albedo R, and in w the albedo's cosine-weighted average
-		// 2 int R mu dmu at that roughness (the same in every mu column).
+		// transform (aInv, bInv), the LTC lobe's directional albedo R, and in w the directional albedo A = (R + X) / 2 of the
+		// reciprocal lobe the fuzz closure evaluates, (f(l, v) + f(v, l)) / 2, X(mu) being the LTC lobe's albedo with light
+		// and view swapped (Materials_Cutover.md M1). Then one more row of fuzzRoughnessCount entries: x is A's cosine-weighted
+		// average 2 int A mu dmu at each roughness (which equals R's: X and R have the same average by reciprocity).
 		uint32_t fuzzRoughnessCount = 32;
 		uint32_t fuzzMuCount = 32;
 		std::vector<std::array<float, 4>> fuzz;
@@ -38,7 +40,8 @@ namespace slab {
 	SlabTables BuildSlabTables(uint32_t grid = 64, uint32_t momentSteps = 256);
 
 	// The tables the renderer uploads: BuildSlabTables' output baked into SlabCore/src/SlabTablesBaked.inc by
-	// tools/SlabTablesBake.cpp (library SlabTablesBaked). SlabSurfaceGpuTests checks them against a fresh build.
+	// tools/SlabTablesBake.cpp, which SlabCore compiles (its own lookups read these). SlabSurfaceGpuTests checks them against a
+	// fresh build.
 	const SlabTables& BakedSlabTables();
 
 	// The tables as slabTables.hlsli reads them: bilinear, clamped to the axes.
@@ -47,15 +50,17 @@ namespace slab {
 	// The compensated specular albedo's cosine-weighted average: F0 A + F90 B + F0^2 C + F0 F90 D over the moments.
 	Vec3 LookupSpecularAverage(const SlabTables& tables, Vec3 f0, Vec3 f90, double roughness);
 
-	// The fuzz table from OpenPBR's data and its averages (BuildSlabTables and BakedSlabTables both call it; it is source
-	// data, not a quadrature, so it is not baked).
+	// The fuzz table from OpenPBR's data, the reciprocal lobe's albedo and its averages (BuildSlabTables and BakedSlabTables both
+	// call it; a few milliseconds of quadrature over OpenPBR's source data, so it is not baked).
 	std::vector<std::array<float, 4>> BuildFuzzTable(uint32_t roughnessCount, uint32_t muCount);
 	struct FuzzLtc {
 		double aInv = 0.0;
 		double bInv = 0.0;
-		double reflectance = 0.0; // R(mu): the lobe's directional albedo
+		double reflectance = 0.0; // R(mu): the LTC lobe's directional albedo (the lobe's normalisation)
+		double albedo = 0.0;      // A(mu) = (R + X) / 2: the reciprocal lobe's directional albedo
 	};
-	// The fuzz lobe at (fuzz roughness, mu), bilinear; and its albedo's cosine-weighted average, linear in roughness.
+	// The fuzz lobe at (fuzz roughness, mu), bilinear; and the reciprocal lobe's albedo's cosine-weighted average, linear in
+	// roughness.
 	FuzzLtc LookupFuzz(const SlabTables& tables, double roughness, double mu);
 	double LookupFuzzAverage(const SlabTables& tables, double roughness);
 

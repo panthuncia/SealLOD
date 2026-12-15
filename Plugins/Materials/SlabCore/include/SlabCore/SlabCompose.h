@@ -45,8 +45,8 @@
 //   grazing albedo a few percent off 1.
 //
 // Fuzz slabs (SlabDesc::kind, P5b.1) are composed by their kinds (SlabKinds.h), as the lighting's SlabSurface composes
-// them: a Layer whose top is W?(fuzz) is a Fuzz cover (tau(mu) = 1 - R(mu), its own interreflection and mean round trip),
-// and the fuzz slab is a Fuzz closure (the sheen lobe), evaluated, averaged and sampled by its kind from the fuzz table.
+// them: a Layer whose top is W?(fuzz) is a Fuzz cover (tau(mu) = 1 - A(mu), A the reciprocal sheen's albedo; its own
+// interreflection and mean round trip), and the fuzz slab is a Fuzz closure (the sheen lobe), evaluated, averaged and sampled by its kind from the fuzz table.
 // Its straight-through transmittance is tau(1).
 //
 // Choices the guide leaves open, made here:
@@ -141,10 +141,6 @@ namespace slab {
 	// other kind's payload. Coverage and weight are the cover's.
 	struct SurfaceCover; // SlabKinds.h
 	CoverSummary SummaryOfCover(const SurfaceCover& cover);
-	// The tables a registered cover kind is evaluated with in the reference (CoverModel): BuildSlabTables' output, built once on
-	// first use (SlabCore does not link the baked tables; built-in covers never need them; Materials_Cutover.md W82).
-	struct SlabTables;
-	const SlabTables& KindReferenceTables();
 
 	// A cover with its interface model built once, for per-light evaluation.
 	class CoverModel {

@@ -405,10 +405,10 @@ namespace {
 		Timer timer{ "merge rules" };
 		// The fuzz merge inverts R(1) over roughness; it must be monotone for the inverse to be continuous.
 		{
-			double previous = LookupFuzz(Tables(), 0.0, 1.0).reflectance;
-			const bool rising = LookupFuzz(Tables(), 1.0, 1.0).reflectance >= previous;
+			double previous = LookupFuzz(Tables(), 0.0, 1.0).albedo;
+			const bool rising = LookupFuzz(Tables(), 1.0, 1.0).albedo >= previous;
 			for (int i = 1; i <= 400; ++i) {
-				const double r = LookupFuzz(Tables(), i / 400.0, 1.0).reflectance;
+				const double r = LookupFuzz(Tables(), i / 400.0, 1.0).albedo;
 				Require(rising ? r >= previous - 1e-12 : r <= previous + 1e-12, Fmt("fuzz R(1) is not monotone in roughness at %.3f", i / 400.0));
 				previous = r;
 			}
@@ -533,6 +533,20 @@ namespace {
 	};
 	const TestTwoUnitExtension kTwoUnit;
 
+	// A second test-only Distribution extension (id 22, one unit), for a merge whose two closures carry three kinds.
+	class TestThirdExtension final : public ExtensionKindModel {
+	public:
+		ExtensionKind Id() const override { return static_cast<ExtensionKind>(22); }
+		std::string_view Name() const override { return "TEST_FIT_EXT_THIRD"; }
+		std::string_view HlslType() const override { return "SlabExtensionTestFitThird"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testFit.hlsli"; }
+		uint32_t Units() const override { return 1; }
+		KindWords Encode(std::span<const double>) const override { return {}; }
+		KindPayload PayloadOf(const KindWords&) const override { return {}; }
+		std::vector<SurfaceExtension> ExampleExtensions() const override { return {}; }
+	};
+	const TestThirdExtension kThird;
+
 	// Record bytes count extensions by unit, plus the table word; DropExtension removes a closure's last extension first.
 	void TestExtensionBytes() {
 		RegisterExtensionKind(kTwoUnit);
@@ -566,6 +580,40 @@ namespace {
 		Require(CountFit(mix).extensions == 6 && !CountFit(mix).Within({ 4, 2, 0xffffffffu }), "six extensions are over storage's four");
 		const FitPlan six = PlanFit(mix, { 4, 2, 0xffffffffu });
 		Require(six.withinBudget && six.after.extensions <= kRecordMaxExtensions, "the fit brings six extensions to four: " + six.Describe());
+
+		// W78: a merge whose union of kinds would pass kMaxExtensionsPerClosure is preceded by the DropExtension of the second
+		// closure's kinds that do not fit, so the shape and the values (MergeExtensions, the GPU's) keep the same kinds.
+		RegisterExtensionKind(kThird);
+		NormalForm three;
+		NormalFormClosure ca = c;
+		ca.weight = 0.5;
+		ca.path = { { 0, 0 } };
+		ca.extensions.Add(ExtensionKind::Glint);
+		ca.extensions.Add(kTwoUnit.Id());
+		NormalFormClosure cb = ca;
+		cb.path = { { 0, 1 } };
+		cb.extensions = {};
+		cb.extensions.Add(kThird.Id());
+		cb.extensions.Add(kTwoUnit.Id());
+		three.closures = { ca, cb };
+		three.splits = { { SplitKind::Mix, 0.5 } };
+		const FitPlan merged = PlanFit(three, { 1, 0, 0xffffffffu });
+		bool dropped = false;
+		ExtensionKindList kept;
+		for (size_t i = 0; i + 1 < merged.ops.size(); ++i) {
+			const FitOp& drop = merged.ops[i];
+			const FitOp& next = merged.ops[i + 1];
+			if (drop.kind == FitOpKind::DropExtension && next.kind == FitOpKind::Merge && drop.first == next.second) {
+				const NormalFormClosure& second = three.closures[next.second];
+				const NormalFormClosure& first = three.closures[next.first];
+				dropped = !first.extensions.Has(second.extensions[drop.second]);
+				kept = first.extensions;
+			}
+		}
+		Require(merged.withinBudget && dropped, "a DropExtension of the kind the merge cannot keep precedes it: " + merged.Describe());
+		const NormalForm fitted = ApplyFitPlan(BuildSlabTables(), three, merged);
+		const ExtensionKindList& got = fitted.closures.empty() ? ExtensionKindList{} : fitted.closures[0].extensions;
+		Require(fitted.closures.size() == 1 && got.Size() == 2 && got[0] == kept[0] && got[1] == kept[1], "the merged closure keeps the first's two kinds");
 	}
 
 	// --- Fixtures ---------------------------------------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 #ifndef SLAB_COVER_FUZZ_HLSLI
 #define SLAB_COVER_FUZZ_HLSLI
 
-// The Fuzz cover kind (SLAB_COVER_KIND_FUZZ): what the fuzz layer does to everything beneath it. The fibres reflect R(mu)
-// of what crosses them (coloured: the fuzz closure) and pass the rest untinted, tau(mu) = 1 - R(mu). From below, light that
+// The Fuzz cover kind (SLAB_COVER_KIND_FUZZ): what the fuzz layer does to everything beneath it. The fibres reflect A(mu)
+// of what crosses them (coloured: the fuzz closure's reciprocal lobe) and pass the rest untinted, tau(mu) = 1 - A(mu). From below, light that
 // meets the layer again returns color E_avg of it downward and escapes 1 - E_avg; the interreflection sums those passes so a
 // white Lambertian under a white fuzz returns all that entered. CPU twin: SlabCore SlabKinds.cpp FuzzCoverKindModel, which
 // derives it. Included by slabKinds.hlsli; needs slabSurface.hlsli's types and helpers.
@@ -30,8 +30,7 @@ struct SlabCoverFuzz : ISlabCoverKind
 {
     float3 Transmission(SlabSurfaceCover c, float mu)
     {
-        const float4 ltc = SlabLookupFuzz(saturate(c.p0.w), saturate(mu));
-        return (ltc.x > SLAB_FUZZ_MIN_AINV ? 1.0f - ltc.z : 1.0f).xxx;
+        return (1.0f - SlabLookupFuzz(saturate(c.p0.w), saturate(mu)).w).xxx;
     }
 
     // R = (a_d + a_s) color E_avg returns down a pass, (a_d + a_s) (1 - E_avg) escapes; the later passes are routed to the

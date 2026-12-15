@@ -48,22 +48,60 @@ namespace slab {
 
 	std::vector<std::array<float, 4>> BuildFuzzTable(uint32_t roughnessCount, uint32_t muCount) {
 		if (roughnessCount != kFuzzLtcSize || muCount != kFuzzLtcSize) throw std::invalid_argument("the fuzz table is OpenPBR's 32 x 32");
-		std::vector<std::array<float, 4>> table(size_t(roughnessCount) * muCount);
-		for (size_t i = 0; i < table.size(); ++i) {
+		const size_t entries = size_t(roughnessCount) * muCount;
+		std::vector<std::array<float, 4>> table(entries + roughnessCount);
+		for (size_t i = 0; i < entries; ++i) {
 			const FuzzEntry& e = kFuzzLtcData[i];
 			table[i] = { e.aInv, e.bInv, std::clamp(e.reflectance, 0.0f, 1.0f), 0.0f };
 		}
-		// 2 int R(mu) mu dmu along each row, R as the lookup interpolates it.
+		// A = (R + X) / 2 per entry. X(mu_v) = (1 / mu_v) int R(mu_l) D_l(v) mu_l dl, D_l the LTC density of the lobe for view l
+		// (in l's azimuth frame), R and the LTC as the lookup interpolates them: midpoint in mu_l, over phi in [0, pi] (the
+		// integrand is even in phi). Measured against 512 x 512: within 1e-3 but at fuzz roughness 0.1 and mu 0 (0.015 on X,
+		// where A is 0.85); X's cosine-weighted average equals R's within 1e-5. mu = 0 is taken at 1e-3.
+		constexpr uint32_t kMuSteps = 64, kPhiSteps = 32;
+		std::vector<uint32_t> rows(roughnessCount);
+		std::iota(rows.begin(), rows.end(), 0u);
+		std::for_each(std::execution::par, rows.begin(), rows.end(), [&](uint32_t r) {
+			const double roughness = double(r) / double(roughnessCount - 1);
+			std::array<std::array<double, 4>, kMuSteps> lobes{}; // (aInv, bInv, R, mu_l) at each mu_l node
+			for (uint32_t i = 0; i < kMuSteps; ++i) {
+				const double mu = (double(i) + 0.5) / double(kMuSteps);
+				lobes[i] = { FuzzBilinear(table, roughnessCount, muCount, roughness, mu, 0), FuzzBilinear(table, roughnessCount, muCount, roughness, mu, 1),
+					FuzzBilinear(table, roughnessCount, muCount, roughness, mu, 2), mu };
+			}
+			for (uint32_t m = 0; m < muCount; ++m) {
+				const double muV = (std::max)(double(m) / double(muCount - 1), 1.0e-3);
+				const double sinV = std::sqrt((std::max)(1.0 - muV * muV, 0.0));
+				double sum = 0.0;
+				for (const std::array<double, 4>& lobe : lobes) {
+					const double aInv = lobe[0], bInv = lobe[1];
+					if (aInv <= 1.0e-4) continue; // no lobe (kFuzzMinAInv)
+					double density = 0.0;
+					for (uint32_t j = 0; j < kPhiSteps; ++j) {
+						const double phi = (double(j) + 0.5) / double(kPhiSteps) * kPi;
+						// v in l's view-aligned frame; SlabKinds.cpp FuzzLtcDensity.
+						const double x = sinV * std::cos(phi), y = sinV * std::sin(phi), z = muV;
+						const double ox = aInv * x + bInv * z, oy = aInv * y, oz = z;
+						const double len = std::sqrt(ox * ox + oy * oy + oz * oz);
+						if (len > 0.0) density += (std::max)(oz / len, 0.0) * kInvPi * aInv * aInv / (std::max)(len * len * len, 1.0e-6);
+					}
+					sum += lobe[2] * density * lobe[3];
+				}
+				const double x = sum * (1.0 / kMuSteps) * (2.0 * kPi / kPhiSteps) / muV;
+				const size_t i = size_t(r) * muCount + m;
+				table[i][3] = float(std::clamp(0.5 * (double(table[i][2]) + x), 0.0, 1.0));
+			}
+		});
+		// 2 int A(mu) mu dmu along each row, A as the lookup interpolates it, into the averages row.
 		constexpr uint32_t kSteps = 4096;
 		for (uint32_t r = 0; r < roughnessCount; ++r) {
 			const double roughness = double(r) / double(roughnessCount - 1);
 			double sum = 0.0;
 			for (uint32_t i = 0; i < kSteps; ++i) {
 				const double mu = (double(i) + 0.5) / double(kSteps);
-				sum += FuzzBilinear(table, roughnessCount, muCount, roughness, mu, 2) * mu;
+				sum += FuzzBilinear(table, roughnessCount, muCount, roughness, mu, 3) * mu;
 			}
-			const float average = float(2.0 * sum / double(kSteps));
-			for (uint32_t m = 0; m < muCount; ++m) table[size_t(r) * muCount + m][3] = average;
+			table[entries + r] = { float(2.0 * sum / double(kSteps)), 0.0f, 0.0f, 0.0f };
 		}
 		return table;
 	}
@@ -73,11 +111,16 @@ namespace slab {
 		ltc.aInv = FuzzBilinear(t.fuzz, t.fuzzRoughnessCount, t.fuzzMuCount, roughness, mu, 0);
 		ltc.bInv = FuzzBilinear(t.fuzz, t.fuzzRoughnessCount, t.fuzzMuCount, roughness, mu, 1);
 		ltc.reflectance = FuzzBilinear(t.fuzz, t.fuzzRoughnessCount, t.fuzzMuCount, roughness, mu, 2);
+		ltc.albedo = FuzzBilinear(t.fuzz, t.fuzzRoughnessCount, t.fuzzMuCount, roughness, mu, 3);
 		return ltc;
 	}
 
 	double LookupFuzzAverage(const SlabTables& t, double roughness) {
-		return FuzzBilinear(t.fuzz, t.fuzzRoughnessCount, t.fuzzMuCount, roughness, 0.0, 3);
+		uint32_t r0;
+		double tr;
+		Cell(roughness, 0.0, 1.0, t.fuzzRoughnessCount, r0, tr);
+		const size_t row = size_t(t.fuzzRoughnessCount) * t.fuzzMuCount;
+		return t.fuzz[row + r0][0] + (t.fuzz[row + r0 + 1][0] - t.fuzz[row + r0][0]) * tr;
 	}
 
 	SlabTables BuildSlabTables(uint32_t grid, uint32_t momentSteps) {

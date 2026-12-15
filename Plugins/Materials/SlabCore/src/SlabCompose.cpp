@@ -11,21 +11,7 @@ namespace slab {
 
 	namespace {
 
-		// The fuzz kinds read only the fuzz table: built once from OpenPBR's data (BuildFuzzTable), the rest left empty.
-		const SlabTables& FuzzTables() {
-			static const SlabTables tables = [] {
-				SlabTables t;
-				t.fuzz = BuildFuzzTable(t.fuzzRoughnessCount, t.fuzzMuCount);
-				return t;
-			}();
-			return tables;
-		}
-
 		FuzzParameters FuzzOf(const SlabParameters& p) { return { Clamp01(p.diffuseAlbedo), std::clamp(p.roughness, 0.0, 1.0) }; }
-
-		// The tables kind closures evaluate with here: the fuzz table alone. A registered kind that reads the GGX tables gets
-		// empty ones from the composer (its own generic tests use the full tables).
-		const SlabTables& KindTables() { return FuzzTables(); }
 
 		Vec3 PowVec(Vec3 base, double exponent) {
 			const auto p = [&](double b) { return std::pow(std::clamp(b, 0.0, 1.0), exponent); };
@@ -90,7 +76,7 @@ namespace slab {
 				case NodeKind::Slab:
 					if (m_slabs[n.slab].kind == ClosureKind::Fuzz) {
 						const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(m_slabs[n.slab]), 1.0);
-						return { 1.0, KindOf(fuzz).Transmission(FuzzTables(), fuzz, 1.0) };
+						return { 1.0, KindOf(fuzz).Transmission(BakedSlabTables(), fuzz, 1.0) };
 					}
 					return { 1.0, MediumTransmittance(m_slabs[n.slab], thickness) };
 				case NodeKind::Mix: {
@@ -342,11 +328,6 @@ namespace slab {
 		return cover;
 	}
 
-	const SlabTables& KindReferenceTables() {
-		static const SlabTables tables = BuildSlabTables();
-		return tables;
-	}
-
 	namespace {
 		bool IsRegisteredCover(const CoverSummary& c) { return c.kind != CoverKind::Dielectric && c.kind != CoverKind::Fuzz; }
 		SurfaceCover RegisteredCover(const CoverSummary& c) {
@@ -365,11 +346,11 @@ namespace slab {
 	Vec3 CoverModel::Transmission(double mu) const {
 		if (IsRegisteredCover(m_cover)) {
 			const SurfaceCover c = RegisteredCover(m_cover);
-			return KindOf(c).Transmission(KindReferenceTables(), c, mu);
+			return KindOf(c).Transmission(BakedSlabTables(), c, mu);
 		}
 		if (m_cover.kind == CoverKind::Fuzz) {
 			const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(m_cover.top), m_cover.coverage);
-			return KindOf(fuzz).Transmission(FuzzTables(), fuzz, mu);
+			return KindOf(fuzz).Transmission(BakedSlabTables(), fuzz, mu);
 		}
 		const double m = std::clamp(mu, 1.0e-6, 1.0);
 		const Vec3 reflected = m_interface.SpecularDirectionalAlbedo(m);
@@ -415,11 +396,11 @@ namespace slab {
 	Vec3 CoverModel::MeanRoundTrip() const {
 		if (IsRegisteredCover(m_cover)) {
 			const SurfaceCover c = RegisteredCover(m_cover);
-			return KindOf(c).MeanRoundTrip(KindReferenceTables(), c);
+			return KindOf(c).MeanRoundTrip(BakedSlabTables(), c);
 		}
 		if (m_cover.kind == CoverKind::Fuzz) {
 			const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(m_cover.top), m_cover.coverage);
-			return KindOf(fuzz).MeanRoundTrip(FuzzTables(), fuzz);
+			return KindOf(fuzz).MeanRoundTrip(BakedSlabTables(), fuzz);
 		}
 		const Vec3 t2 = Clamp01(m_cover.transmittance) * Clamp01(m_cover.transmittance);
 		const Vec3 crossing = (Splat(1.0) - Clamp01(AverageAlbedo())) * t2;
@@ -429,11 +410,11 @@ namespace slab {
 	CoverScale CoverModel::Interreflection(Vec3 belowDiffuse, Vec3 belowSpecular) const {
 		if (IsRegisteredCover(m_cover)) {
 			const SurfaceCover c = RegisteredCover(m_cover);
-			return KindOf(c).Interreflection(KindReferenceTables(), c, belowDiffuse, belowSpecular);
+			return KindOf(c).Interreflection(BakedSlabTables(), c, belowDiffuse, belowSpecular);
 		}
 		if (m_cover.kind == CoverKind::Fuzz) {
 			const SurfaceCover fuzz = MakeFuzzCover(FuzzOf(m_cover.top), m_cover.coverage);
-			return KindOf(fuzz).Interreflection(FuzzTables(), fuzz, belowDiffuse, belowSpecular);
+			return KindOf(fuzz).Interreflection(BakedSlabTables(), fuzz, belowDiffuse, belowSpecular);
 		}
 		return CoverInterreflection(AverageAlbedo(), m_ior, m_cover.transmittance, belowDiffuse, belowSpecular);
 	}
@@ -466,7 +447,7 @@ namespace slab {
 			LobeValues albedo;
 			if (IsKindClosure(i)) {
 				const SurfaceClosure fuzz = KindClosure(i);
-				const SurfaceResponse average = KindOf(fuzz).AverageAlbedo(KindTables(), fuzz);
+				const SurfaceResponse average = KindOf(fuzz).AverageAlbedo(BakedSlabTables(), fuzz);
 				albedo = { average.diffuse, average.specular };
 			} else {
 				albedo = AverageLobeAlbedo(closure.parameters, m_models[i].SpecularAverageAlbedo());
@@ -523,7 +504,7 @@ namespace slab {
 		const LobeValues transfer = ClosureTransfer(closure, l.z, v.z);
 		if (IsKindClosure(closure)) {
 			const SurfaceClosure fuzz = KindClosure(closure);
-			const SurfaceResponse f = KindOf(fuzz).EvaluateLocal(KindTables(), fuzz, l, v);
+			const SurfaceResponse f = KindOf(fuzz).EvaluateLocal(BakedSlabTables(), fuzz, l, v);
 			return transfer.specular * f.specular + transfer.diffuse * f.diffuse;
 		}
 		return transfer.specular * m_models[closure].EvaluateSpecular(l, v) + transfer.diffuse * m_models[closure].EvaluateDiffuse(l, v);
@@ -568,12 +549,12 @@ namespace slab {
 					Vec3 lobeSum;
 					for (uint32_t a = 0; a < gridSize; ++a) {
 						for (uint32_t b = 0; b < gridSize; ++b) {
-							const Vec3 l = kind.SampleLocal(KindTables(), fuzz, v, (a + 0.5) / gridSize, (b + 0.5) / gridSize, lobe);
-							const double pdf = kind.PdfLocal(KindTables(), fuzz, l, v, lobe);
+							const Vec3 l = kind.SampleLocal(BakedSlabTables(), fuzz, v, (a + 0.5) / gridSize, (b + 0.5) / gridSize, lobe);
+							const double pdf = kind.PdfLocal(BakedSlabTables(), fuzz, l, v, lobe);
 							if (l.z <= 0.0 || !(pdf > 0.0)) {
 								continue;
 							}
-							const SurfaceResponse f = kind.EvaluateLocal(KindTables(), fuzz, l, v);
+							const SurfaceResponse f = kind.EvaluateLocal(BakedSlabTables(), fuzz, l, v);
 							const LobeValues transfer = ClosureTransfer(i, l.z, v.z);
 							lobeSum += lobe == kSpecularLobe ? f.specular * transfer.specular * (l.z / pdf) : f.diffuse * transfer.diffuse * (l.z / pdf);
 						}

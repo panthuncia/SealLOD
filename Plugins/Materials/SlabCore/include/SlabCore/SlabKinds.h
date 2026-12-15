@@ -307,7 +307,7 @@ namespace slab {
 	FuzzParameters FuzzClosureParameters(const SurfaceClosure& c);
 
 	// The Fuzz cover kind: what the fuzz layer does to everything beneath it. The fibres reflect E(mu) = R(mu) of what
-	// crosses them (coloured, the fuzz closure's) and pass the rest, untinted: tau(mu) = 1 - R(mu). From below, light that
+	// crosses them (coloured, the fuzz closure's) and pass the rest, untinted: tau(mu) = 1 - A(mu). From below, light that
 	// meets the layer again returns color E_avg of it downward and escapes 1 - E_avg; the interreflection sums those passes.
 	// Payload: (color, roughness) (0, 0) (0, 0); its coverage is the fuzz weight.
 	SurfaceCover MakeFuzzCover(const FuzzParameters& p, double coverage, Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0, int parent = kSurfaceNoCover);

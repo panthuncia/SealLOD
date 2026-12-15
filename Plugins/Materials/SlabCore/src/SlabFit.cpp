@@ -75,6 +75,15 @@ namespace slab {
 		double Mean(double a, double b, double wa, double wb, double s) { return (a * wa + b * wb) / s; }
 		Vec3 Mean(Vec3 a, Vec3 b, double wa, double wb, double s) { return (a * wa + b * wb) * (1.0 / s); }
 
+		// The larger root of qa x^2 + qb x + qc = 0 (qa >= 0, qb > 0), in the form without cancellation: -2 qc / (qb + sqrt(disc)).
+		// The textbook (-qb + sqrt(disc)) / (2 qa) loses every digit in float when qa is small against qb (ToSlab's qa = k1 a1 is
+		// about 1e-6, MatchSpecular's qa = C about 3e-4), so the GPU fit read F0 0.78 for 0.94 (Materials_Cutover.md D66).
+		// `otherwise` where qb + sqrt(disc) vanishes.
+		double QuadraticRoot(double qa, double qb, double qc, double otherwise) {
+			const double denominator = qb + std::sqrt((std::max)(qb * qb - 4.0 * qa * qc, 0.0));
+			return denominator > 1.0e-12 ? -2.0 * qc / denominator : otherwise;
+		}
+
 		// Sets the specular average per channel to `target` (A F0 + B F90 + C F0^2 + D F0 F90) with F90 as the free parameter, so
 		// F0 (normal incidence) is kept. Where F90 would leave [0, 1], F90 is clamped and F0 solved instead (within [0, 1]).
 		// Continuous in the target and in F0.
@@ -90,7 +99,7 @@ namespace slab {
 					// C F0^2 + (A + D F90) F0 + B F90 - goal = 0 at the clamped F90.
 					f90 = std::clamp(f90, 0.0, 1.0);
 					const double qa = m.c, qb = m.a + m.d * f90, qc = m.b * f90 - goal;
-					g0 = qa > 1.0e-12 ? (-qb + std::sqrt((std::max)(qb * qb - 4.0 * qa * qc, 0.0))) / (2.0 * qa) : (qb > 1.0e-12 ? -qc / qb : f0);
+					g0 = QuadraticRoot(qa, qb, qc, f0);
 					g0 = std::clamp(g0, 0.0, 1.0);
 				}
 				p.f0[i] = g0;
@@ -117,7 +126,11 @@ namespace slab {
 			MatchDiffuse(p, SpecularAverage(t, p), target.diffuse);
 		}
 
-		SlabParameters MergeSlabParameters(const SlabTables& t, const SlabParameters& a, const SlabParameters& b, double wa, double wb) {
+		// la and lb: the average lobe albedos the merge keeps (the area-weighted mean). MergeClosures passes the inputs' own,
+		// before ToSlab, so a merge of any kinds keeps their energy: ToSlab matches the diffuse at normal incidence, not on
+		// average (EXTERNAL_TWO_TONE's average moved 0.067; Materials_Cutover.md D68).
+		SlabParameters MergeSlabParameters(const SlabTables& t, const SlabParameters& a, const SlabParameters& b, double wa, double wb, const LobeValues& la,
+			const LobeValues& lb) {
 			const double s = wa + wb;
 			SlabParameters p = a;
 			p.kind = ClosureKind::Slab;
@@ -129,8 +142,6 @@ namespace slab {
 			p.emission = Mean(a.emission, b.emission, wa, wb, s);
 			const auto r4 = [](double r) { return r * r * r * r; };
 			p.roughness = std::sqrt(std::sqrt(Mean(r4(a.roughness), r4(b.roughness), wa, wb, s)));
-			const LobeValues la = AverageLobes(t, a);
-			const LobeValues lb = AverageLobes(t, b);
 			MatchAverages(t, p, { Mean(la.diffuse, lb.diffuse, wa, wb, s), Mean(la.specular, lb.specular, wa, wb, s) });
 			return p;
 		}
@@ -139,10 +150,10 @@ namespace slab {
 			const double s = wa + wb;
 			SlabParameters p = a;
 			p.diffuseAlbedo = Mean(Clamp01(a.diffuseAlbedo), Clamp01(b.diffuseAlbedo), wa, wb, s);
-			// The roughness whose normal-incidence reflectance R(1) is the area mean of the inputs' (the cover's tau(1) = 1 - R(1), so
-			// U is kept), found in the inputs' roughness interval (R is continuous there; SlabFitTests checks it is monotone).
+			// The roughness whose normal-incidence albedo A(1) is the area mean of the inputs' (the cover's tau(1) = 1 - A(1), so
+			// U is kept), found in the inputs' roughness interval (A is continuous there; SlabFitTests checks it is monotone).
 			const double ra = std::clamp(a.roughness, 0.0, 1.0), rb = std::clamp(b.roughness, 0.0, 1.0);
-			const auto reflectance = [&](double r) { return LookupFuzz(t, r, 1.0).reflectance; };
+			const auto reflectance = [&](double r) { return LookupFuzz(t, r, 1.0).albedo; };
 			const double goal = Mean(reflectance(ra), reflectance(rb), wa, wb, s);
 			double lo = (std::min)(ra, rb), hi = (std::max)(ra, rb);
 			const bool rising = reflectance(hi) >= reflectance(lo);
@@ -430,7 +441,7 @@ namespace slab {
 				case FitOpKind::Merge: Merge(static_cast<int>(op.first), static_cast<int>(op.second)); break;
 				case FitOpKind::Fold: Fold(static_cast<int>(op.first)); break;
 				case FitOpKind::Sink: Sink(static_cast<int>(op.first), static_cast<int>(op.second)); break;
-				case FitOpKind::DropExtension: nodes[op.first].closure.extensions.PopBack(); break;
+				case FitOpKind::DropExtension: nodes[op.first].closure.extensions.RemoveAt(op.second); break;
 				case FitOpKind::ToSlab: {
 					Node& n = nodes[op.first];
 					if (tables != nullptr) {
@@ -588,7 +599,7 @@ namespace slab {
 					Candidate k;
 					k.reduces = 1;
 					if (!closure.extensions.Empty()) {
-						k.op = { FitOpKind::DropExtension, static_cast<uint32_t>(n), 0, 4 };
+						k.op = { FitOpKind::DropExtension, static_cast<uint32_t>(n), closure.extensions.Size() - 1, 4 };
 						out.push_back(k);
 					} else if (IsRegisteredKindId(static_cast<uint32_t>(closure.parameters.kind))) {
 						k.op = { FitOpKind::ToSlab, static_cast<uint32_t>(n), 0, 5 };
@@ -600,14 +611,33 @@ namespace slab {
 			return out;
 		}
 
+		// Appends an operation to a plan and applies it to the shape. Before a Merge whose two extension lists would union past
+		// kMaxExtensionsPerClosure, the second closure's kinds that would not fit are dropped first (highest index first), so
+		// the merge never chooses among extensions by weight (Materials_Cutover.md W78).
+		void Push(FitTree& t, FitPlan& plan, const FitOp& op) {
+			if (op.kind == FitOpKind::Merge) {
+				const ExtensionKindList& a = t.nodes[op.first].closure.extensions;
+				const ExtensionKindList& b = t.nodes[op.second].closure.extensions;
+				const ExtensionKindList kept = UnionExtensionKinds(a, b);
+				for (uint32_t k = b.Size(); k-- > 0;) {
+					if (!kept.Has(b[k])) {
+						const FitOp drop{ FitOpKind::DropExtension, op.second, k, 4 };
+						plan.ops.push_back(drop);
+						t.Apply(drop);
+					}
+				}
+			}
+			plan.ops.push_back(op);
+			t.Apply(op);
+		}
+
 		void FinishGeneric(FitTree& t, const FitBudget& budget, FitPlan& plan) {
 			for (int guard = 0; guard < 256 && !t.Counts().Within(budget); ++guard) {
 				const std::vector<Candidate> c = GenericCandidates(t, budget);
 				if (c.empty()) {
 					break;
 				}
-				plan.ops.push_back(c.front().op);
-				t.Apply(c.front().op);
+				Push(t, plan, c.front().op);
 			}
 		}
 
@@ -725,7 +755,7 @@ namespace slab {
 				const double qa = k1 * g1.a;
 				const double qb = g1.a + k1 * f90 * g1.b;
 				const double qc = f90 * g1.b - s1;
-				f0 = qa > 1.0e-12 ? (-qb + std::sqrt((std::max)(qb * qb - 4.0 * qa * qc, 0.0))) / (2.0 * qa) : (qb > 1.0e-12 ? -qc / qb : 0.0);
+				f0 = QuadraticRoot(qa, qb, qc, 0.0);
 				f0 = std::clamp(f0, 0.0, 1.0);
 				// f0 A + f90 B + f0^2 C + f0 f90 D = savg
 				const double denominator = m.b + f0 * m.d;
@@ -738,6 +768,16 @@ namespace slab {
 		const double fon1 = LookupFon(tables, 0.0, 1.0);
 		for (int i = 0; i < 3; ++i) {
 			p.diffuseAlbedo[i] = std::clamp(normal.diffuse[i] / (std::max)(fon1 * (1.0 - spec1[i]), 1.0e-6), 0.0, 1.0);
+		}
+		// Never more diffuse on average than the kind: a kind whose diffuse rises away from the normal is matched at normal
+		// incidence, one whose diffuse falls is matched on average (EXTERNAL_TWO_TONE gained 0.067 of average albedo;
+		// Materials_Cutover.md D68).
+		{
+			SlabParameters q = p;
+			MatchDiffuse(q, SpecularAverage(tables, p), model.AverageAlbedo(tables, k).diffuse);
+			for (int i = 0; i < 3; ++i) {
+				p.diffuseAlbedo[i] = (std::min)(p.diffuseAlbedo[i], q.diffuseAlbedo[i]);
+			}
 		}
 		if (c.parameters.kind == ClosureKind::Fuzz) {
 			SetTransmittance(out, true, Splat(1.0));
@@ -773,7 +813,7 @@ namespace slab {
 		}
 		const NormalFormClosure sa = ToSlab(tables, a);
 		const NormalFormClosure sb = ToSlab(tables, b);
-		out.parameters = MergeSlabParameters(tables, sa.parameters, sb.parameters, wa, wb);
+		out.parameters = MergeSlabParameters(tables, sa.parameters, sb.parameters, wa, wb, AverageLobes(tables, a.parameters), AverageLobes(tables, b.parameters));
 		// The leaf transmittance of the originals, area-weighted, so U is kept.
 		const Vec3 transmittance = Mean(LeafTransmittanceOf(tables, a), LeafTransmittanceOf(tables, b), wa, wb, s);
 		SetTransmittance(out, sa.parameters.hasMedium || sb.parameters.hasMedium, transmittance);
@@ -933,7 +973,7 @@ namespace slab {
 		for (size_t i = 0; i < ops.size(); ++i) {
 			const FitOp& op = ops[i];
 			s << (i ? "; " : "") << FitOpKindName(op.kind) << ' ' << op.first;
-			if (op.kind == FitOpKind::Merge || op.kind == FitOpKind::Sink) {
+			if (op.kind == FitOpKind::Merge || op.kind == FitOpKind::Sink || op.kind == FitOpKind::DropExtension) {
 				s << ',' << op.second;
 			}
 		}
@@ -1041,8 +1081,7 @@ namespace slab {
 					break;
 				}
 				std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.Key() < b.Key(); });
-				plan.ops.push_back(candidates.front().op);
-				t.Apply(candidates.front().op);
+				Push(t, plan, candidates.front().op);
 			}
 		} else if (!t.Counts().Within(budget) && s == 1 && t.Foldable(t.root)) {
 			for (int k : t.FoldBases(t.root)) {

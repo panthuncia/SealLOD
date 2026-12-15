@@ -458,7 +458,9 @@ namespace slab {
 		for (size_t i = 0; i < n; ++i) {
 			const Vec3 normal = ExtrasNormal(s, i);
 			size_t b = 0;
-			while (b < bases.size() && Dot(bases[b], normal) < 1.0 - 1.0e-12) {
+			// A normal within 1e-6 (in the cosine) of a basis uses it, as the GPU encoder (surfaceRecord.hlsli), which cannot
+			// tell closer normals apart in float (Materials_Cutover.md D67).
+			while (b < bases.size() && Dot(bases[b], normal) < 1.0 - 1.0e-6) {
 				++b;
 			}
 			if (b == bases.size()) {

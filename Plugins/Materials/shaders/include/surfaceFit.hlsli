@@ -91,6 +91,20 @@ void MaterialsFitSetTransmittance(inout MaterialsClosure c, bool medium, float3 
     c.mediumTransmittance = saturate(transmittance);
 }
 
+// SlabFit.cpp QuadraticRoot: the larger root of qa x^2 + qb x + qc = 0 (qa >= 0, qb > 0) as -2 qc / (qb + sqrt(disc)), which
+// keeps its digits in float when qa is small against qb (the textbook form cancels; Materials_Cutover.md D66).
+float MaterialsFitQuadraticRoot(float qa, float qb, float qc, float otherwise)
+{
+    const float denominator = qb + sqrt(max(qb * qb - 4.0f * qa * qc, 0.0f));
+    return denominator > 1.0e-12f ? -2.0f * qc / denominator : otherwise;
+}
+
+float3 MaterialsFitQuadraticRoot3(float qa, float3 qb, float3 qc)
+{
+    const float3 denominator = qb + sqrt(max(qb * qb - 4.0f * qa * qc, 0.0f));
+    return select(denominator > 1.0e-12f, -2.0f * qc / max(denominator, 1.0e-30f), 0.0f.xxx);
+}
+
 // SlabFit.cpp MatchSpecular: the specular average to `target` per channel with F90 free; where F90 leaves [0, 1] it is
 // clamped and F0 solved.
 void MaterialsFitMatchSpecular(inout MaterialsClosure c, float3 target)
@@ -110,7 +124,7 @@ void MaterialsFitMatchSpecular(inout MaterialsClosure c, float3 target)
             const float qa = m.z;
             const float qb = m.x + m.w * f90;
             const float qc = m.y * f90 - goal;
-            g0 = qa > 1.0e-12f ? (-qb + sqrt(max(qb * qb - 4.0f * qa * qc, 0.0f))) / (2.0f * qa) : (qb > 1.0e-12f ? -qc / qb : f0);
+            g0 = MaterialsFitQuadraticRoot(qa, qb, qc, f0);
             g0 = saturate(g0);
         }
         c.f0[i] = g0;
@@ -134,8 +148,10 @@ void MaterialsFitMatchAverages(inout MaterialsClosure c, float3 diffuse, float3 
     MaterialsFitMatchDiffuse(c, MaterialsFitSpecularAverage(c), diffuse);
 }
 
-// SlabFit.cpp MergeSlabParameters, the roughness widened by `widen` in alpha^2 (two normals' spread; 0 for one normal).
-MaterialsClosure MaterialsFitMergeSlabParameters(MaterialsClosure a, MaterialsClosure b, float wa, float wb, float widen)
+// SlabFit.cpp MergeSlabParameters, the roughness widened by `widen` in alpha^2 (two normals' spread; 0 for one normal); la and
+// lb the average lobe albedos kept (the inputs' own before ToSlab, D68).
+MaterialsClosure MaterialsFitMergeSlabParameters(MaterialsClosure a, MaterialsClosure b, float wa, float wb, float widen, SlabSurfaceResponse la,
+    SlabSurfaceResponse lb)
 {
     const float s = wa + wb;
     MaterialsClosure p = a;
@@ -150,8 +166,6 @@ MaterialsClosure MaterialsFitMergeSlabParameters(MaterialsClosure a, MaterialsCl
     const float rb = b.roughness * b.roughness;
     const float alpha2 = (ra * ra * wa + rb * rb * wb) / s;
     p.roughness = sqrt(sqrt(widen > 0.0f ? min(alpha2 + widen, 1.0f) : alpha2));
-    const SlabSurfaceResponse la = MaterialsFitAverageLobes(a);
-    const SlabSurfaceResponse lb = MaterialsFitAverageLobes(b);
     MaterialsFitMatchAverages(p, (la.diffuse * wa + lb.diffuse * wb) / s, (la.specular * wa + lb.specular * wb) / s);
     return p;
 }
@@ -164,15 +178,15 @@ MaterialsClosure MaterialsFitMergeFuzzParameters(MaterialsClosure a, MaterialsCl
     p.diffuseAlbedo = (saturate(a.diffuseAlbedo) * wa + saturate(b.diffuseAlbedo) * wb) / s;
     const float ra = saturate(a.roughness);
     const float rb = saturate(b.roughness);
-    const float goal = (SlabLookupFuzz(ra, 1.0f).z * wa + SlabLookupFuzz(rb, 1.0f).z * wb) / s;
+    const float goal = (SlabLookupFuzz(ra, 1.0f).w * wa + SlabLookupFuzz(rb, 1.0f).w * wb) / s;
     float lo = min(ra, rb);
     float hi = max(ra, rb);
-    const bool rising = SlabLookupFuzz(hi, 1.0f).z >= SlabLookupFuzz(lo, 1.0f).z;
+    const bool rising = SlabLookupFuzz(hi, 1.0f).w >= SlabLookupFuzz(lo, 1.0f).w;
     [loop]
     for (uint it = 0; it < MATERIALS_FIT_FUZZ_BISECTIONS; ++it)
     {
         const float mid = 0.5f * (lo + hi);
-        if ((SlabLookupFuzz(mid, 1.0f).z < goal) == rising)
+        if ((SlabLookupFuzz(mid, 1.0f).w < goal) == rising)
         {
             lo = mid;
         }
@@ -223,7 +237,7 @@ MaterialsClosure MaterialsFitToSlab(MaterialsClosure c)
         const float qa = k1 * g1.a;
         const float3 qb = g1.a + k1 * f90 * g1.b;
         const float3 qc = f90 * g1.b - s1;
-        f0 = qa > 1.0e-12f ? (-qb + sqrt(max(qb * qb - 4.0f * qa * qc, 0.0f))) / (2.0f * qa) : select(qb > 1.0e-12f, -qc / max(qb, 1.0e-30f), 0.0f.xxx);
+        f0 = MaterialsFitQuadraticRoot3(qa, qb, qc);
         f0 = saturate(f0);
         // f0 A + f90 B + f0^2 C + f0 f90 D = savg
         const float3 denominator = m.y + f0 * m.w;
@@ -234,6 +248,10 @@ MaterialsClosure MaterialsFitToSlab(MaterialsClosure c)
     const float3 spec1 = MaterialsFitSpecularAlbedo(saturate(f0), saturate(f90), g1);
     const float fon1 = SlabLookupFon(0.0f, 1.0f);
     result.diffuseAlbedo = saturate(normal.diffuse / max(fon1 * (1.0f - spec1), 1.0e-6f));
+    // Never more diffuse on average than the kind (SlabFit.cpp ToSlab, D68).
+    MaterialsClosure averaged = result;
+    MaterialsFitMatchDiffuse(averaged, MaterialsFitSpecularAverage(result), SlabClosureKindAverageAlbedo(k).diffuse);
+    result.diffuseAlbedo = min(result.diffuseAlbedo, averaged.diffuseAlbedo);
     if (c.kind == 1u)
     {
         MaterialsFitSetTransmittance(result, true, 1.0f.xxx);
@@ -275,7 +293,7 @@ MaterialsClosure MaterialsFitMergeClosures(MaterialsClosure a, MaterialsClosure 
     }
     const MaterialsClosure sa = MaterialsFitToSlab(a);
     const MaterialsClosure sb = MaterialsFitToSlab(b);
-    const MaterialsClosure p = MaterialsFitMergeSlabParameters(sa, sb, wa, wb, widen);
+    const MaterialsClosure p = MaterialsFitMergeSlabParameters(sa, sb, wa, wb, widen, MaterialsFitAverageLobes(a), MaterialsFitAverageLobes(b));
     result.kind = 0u;
     MaterialsClearRecord(result);
     result.flags = (result.flags & ~MATERIALS_CLOSURE_MEDIUM) | (p.flags & MATERIALS_CLOSURE_MEDIUM);
@@ -808,12 +826,26 @@ void MaterialsFitApplyOp(inout MaterialsForm f, uint op)
     }
     else if (kind == MATERIALS_FIT_DROP_EXTENSION)
     {
-        // The closure's last extension goes (SlabFit.cpp DropExtension).
+        // The closure's extension at index second goes; a later one moves down (SlabFit.cpp DropExtension, W78).
         MaterialsClosure c = f.closures[first];
         const uint list = MaterialsClosureExtensionList(c);
         const uint count = MaterialsExtensionListCount(list);
-        MaterialsClosureSetExtensionList(c, count > 1u ? (list & 0x7cu) | 1u : 0u);
+        const bool shift = second == 0 && count > 1u;
+        const uint kept = shift ? MaterialsExtensionListKind(list, 1u) : MaterialsExtensionListKind(list, 0u);
+        MaterialsClosureSetExtensionList(c, count > 1u ? (kept << 2u) | 1u : 0u);
         f.closures[first] = c;
+#if MATERIALS_REGISTERED_EXTENSIONS
+        if (shift && MATERIALS_EXTENSION_SLOTS > 1u)
+        {
+            const uint last = MATERIALS_EXTENSION_SLOTS - 1u;
+            f.extensionStrength[first][0] = f.extensionStrength[first][last];
+            [unroll]
+            for (uint u = 0; u < MATERIALS_EXTENSION_SLOT_UNITS; ++u)
+            {
+                f.extensionWords[first][u] = f.extensionWords[first][last * MATERIALS_EXTENSION_SLOT_UNITS + u];
+            }
+        }
+#endif
     }
     else if (kind == MATERIALS_FIT_TO_SLAB)
     {

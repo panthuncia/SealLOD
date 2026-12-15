@@ -1,8 +1,8 @@
 #pragma once
 // Test-only slab kinds (OP8.1): TEST_RIPPLE (id 30), a two-unit Distribution extension (S = 1 + a cos(k phi_h), mean 1 under any
 // isotropic D), and TEST_VEIL (id 31), a closure kind with a 32-byte record and its own cover role (a grey veil transmitting T
-// one way). TEST_VEIL's BSDF is Lambertian, so it reads no table: NormalFormModel and the composer hand a registered kind the
-// fuzz table alone (SlabNormalForm.cpp, SlabCompose.cpp FuzzTables). SlabKindGenericTests checks them on the CPU; BasicRenderer's SlabKindGenericGpuTests and MaterialsSurfaceGpuTests
+// one way). TEST_VEIL's BSDF is the Slab kind's on its base, so it reads the GGX tables (the CPU reference evaluates kinds with
+// the baked tables, Materials_Cutover.md W85). SlabKindGenericTests checks them on the CPU; BasicRenderer's SlabKindGenericGpuTests and MaterialsSurfaceGpuTests
 // register them and compare their HLSL twins (TestKinds/testRipple.hlsli, TestKinds/testVeil.hlsli beside this file) on WARP.
 
 #include <SlabCore/SlabKinds.h>
@@ -73,36 +73,30 @@ namespace test_kinds {
 	};
 	inline const TestVeilCover kTestVeilCover;
 
-	// TEST_VEIL: a Lambertian closure of its base's diffuse albedo (payload p0.rgb), with a 32-byte record whose word 4 is its
-	// veil's T (a float), kept in the payload's p2.w; in a top it makes a TEST_VEIL cover.
+	// TEST_VEIL: the Slab BSDF of its base (the base's Slab payload, whose p2.w the Slab kind leaves unused), with a 32-byte
+	// record whose word 4 is its veil's T (a float), kept in that p2.w; in a top it makes a TEST_VEIL cover.
 	class TestVeilClosure final : public ClosureKindModel {
 	public:
 		ClosureKind Id() const override { return static_cast<ClosureKind>(31); }
 		std::string_view Name() const override { return "TEST_VEIL"; }
 		std::string_view HlslType() const override { return "SlabClosureTestVeil"; }
 		std::string_view HlslInclude() const override { return "TestKinds/testVeil.hlsli"; }
-		static Vec3 AlbedoOf(const SurfaceClosure& c) { return Clamp01(Vec3{ c.payload[0], c.payload[1], c.payload[2] }); }
-		SurfaceResponse EvaluateLocal(const SlabTables&, const SurfaceClosure& c, Vec3 l, Vec3 v) const override {
-			SurfaceResponse r;
-			if (l.z > 0.0 && v.z > 0.0) r.diffuse = AlbedoOf(c) * kInvPi;
-			return r;
+		static SurfaceClosure AsSlab(const SurfaceClosure& c) {
+			SurfaceClosure s = c;
+			s.kind = ClosureKind::Slab;
+			return s;
 		}
-		SurfaceResponse Albedo(const SlabTables&, const SurfaceClosure& c, double muV) const override {
-			SurfaceResponse r;
-			if (muV > 0.0) r.diffuse = AlbedoOf(c);
-			return r;
+		static const ClosureKindModel& Slab() { return KindOf(ClosureKind::Slab); }
+		SurfaceResponse EvaluateLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v) const override { return Slab().EvaluateLocal(t, AsSlab(c), l, v); }
+		SurfaceResponse Albedo(const SlabTables& t, const SurfaceClosure& c, double muV) const override { return Slab().Albedo(t, AsSlab(c), muV); }
+		SurfaceResponse AverageAlbedo(const SlabTables& t, const SurfaceClosure& c) const override { return Slab().AverageAlbedo(t, AsSlab(c)); }
+		bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const override { return Slab().LobeEligible(AsSlab(c), lobe); }
+		Vec3 SampleLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 v, double u0, double u1, uint32_t lobe) const override {
+			return Slab().SampleLocal(t, AsSlab(c), v, u0, u1, lobe);
 		}
-		SurfaceResponse AverageAlbedo(const SlabTables&, const SurfaceClosure& c) const override { return { AlbedoOf(c), Vec3{} }; }
-		bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const override { return lobe == kDiffuseLobe && MaxComponent(AlbedoOf(c)) > 0.0; }
-		Vec3 SampleLocal(const SlabTables&, const SurfaceClosure&, Vec3, double u0, double u1, uint32_t) const override { return SampleCosine(u0, u1); }
-		double PdfLocal(const SlabTables&, const SurfaceClosure&, Vec3 l, Vec3, uint32_t) const override { return l.z > 0.0 ? l.z * kInvPi : 0.0; }
-		ClosureShape Shape(const SlabTables&, const SurfaceClosure& c) const override {
-			ClosureShape shape;
-			shape.roughness = 1.0;
-			shape.diffuseColor = AlbedoOf(c);
-			return shape;
-		}
-		double GuideInverseEss(const SlabTables&, const SurfaceClosure&, double) const override { return 1.0; }
+		double PdfLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v, uint32_t lobe) const override { return Slab().PdfLocal(t, AsSlab(c), l, v, lobe); }
+		ClosureShape Shape(const SlabTables& t, const SurfaceClosure& c) const override { return Slab().Shape(t, AsSlab(c)); }
+		double GuideInverseEss(const SlabTables& t, const SurfaceClosure& c, double muV) const override { return Slab().GuideInverseEss(t, AsSlab(c), muV); }
 		uint32_t RecordWords() const override { return 8; }
 		std::vector<KindRecordInput> RecordInputs() const override { return { { "veil", 1, false, { 0.5, 0, 0, 0 } } }; }
 		KindWords EncodeRecord(std::span<const double> p) const override {
@@ -113,7 +107,7 @@ namespace test_kinds {
 		SurfaceClosure FromBase(const SurfaceClosure& base, const KindWords& record) const override {
 			SurfaceClosure c = base;
 			c.kind = Id();
-			c.payload = { base.payload[0], base.payload[1], base.payload[2], 0, 0, 0, 0, 0, 0, 0, 0, double(std::bit_cast<float>(record[4])) };
+			c.payload[11] = double(std::bit_cast<float>(record[4]));
 			return c;
 		}
 		SurfaceCover MakeCover(const CoverSource& source, double coverage, double weight, int parent) const override {

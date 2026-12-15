@@ -39,18 +39,20 @@ namespace slab {
 	// --- Leaf rules ------------------------------------------------------------------------------------------------------
 
 	// The one-way transmittance at normal incidence of a closure as a leaf of the form (what NormalFormStatistics counts for
-	// it): a medium slab's T(1) over its crossing distance, a fuzz's 1 - R(1), 0 for an opaque closure.
+	// it): a medium slab's T(1) over its crossing distance, a fuzz's 1 - A(1) (SlabTables.h), 0 for an opaque closure.
 	Vec3 LeafTransmittanceOf(const SlabTables& tables, const NormalFormClosure& c);
 
 	// Two exclusive alternatives as one closure; a.weight and b.weight are the area weights. Same kind: area-weighted
 	// parameters (roughness in alpha^2 = r^4), then F90 (F0 where F90 clamps) and the diffuse albedo solved so the result's
-	// average albedos equal the inputs' weighted means. Different kinds: ToSlab of each, then as Slab. The medium
+	// average albedos equal the inputs' weighted means. Different kinds: ToSlab of each, then as Slab, matched to the inputs'
+	// own average albedos (not their ToSlab's). The medium
 	// flag is the inputs' OR, with the area-weighted leaf transmittance (so U is kept). The path is a's.
 	NormalFormClosure MergeClosures(const SlabTables& tables, const NormalFormClosure& a, const NormalFormClosure& b);
 
 	// Any closure as a Slab closure: the identity for Slab. Other kinds: roughness from the kind's Shape; F0 and F90 so the
 	// specular albedo matches the kind's at normal incidence and its hemispherical average; the diffuse albedo so the
-	// diffuse albedo matches at normal incidence. A Fuzz closure becomes a clear medium slab (T = 1), so as a cover it
+	// diffuse albedo matches at normal incidence, or the kind's diffuse average where that is lower (never more energy than the
+	// kind). A Fuzz closure becomes a clear medium slab (T = 1), so as a cover it
 	// transmits what the fuzz did at normal incidence. Registered kinds go through FromBase, then the same.
 	NormalFormClosure ToSlab(const SlabTables& tables, const NormalFormClosure& c);
 
@@ -80,7 +82,8 @@ namespace slab {
 	// closures' extensions: an extension of a kind both carry keeps the first's payload (a glint's lattice is not merged)
 	// with the area-weighted strength; one only an input carries keeps its payload with its strength weighted by that
 	// input's area (the other's is the smooth lobe, strength 0). In a's order, then b's. Past kMaxExtensionsPerClosure the
-	// heavier (area-weighted strength) are kept, in that order. A weight of 0 returns the other input unchanged.
+	// heavier (area-weighted strength) are kept, in that order; a fit plan never reaches that case (it drops what would not fit
+	// before the merge, FitOpKind::DropExtension). A weight of 0 returns the other input unchanged.
 	std::vector<RecordExtension> MergeExtensions(const std::vector<RecordExtension>& a, const std::vector<RecordExtension>& b, double wa, double wb);
 
 	// --- Shapes, budgets and plans ---------------------------------------------------------------------------------------
@@ -114,10 +117,13 @@ namespace slab {
 		Fold = 1,  // first is a Layer whose top is one closure: the top folds into every base leaf; a Layer bottom is
 		           // rotated first (Layer(t, Layer(T, B)) = Layer(Layer(t, T), B)) and t folds into T
 		Sink = 2,  // first is a closure and second a Layer of the same Mix cluster: the closure moves into the Layer's bottom
-		// The two last resorts of the byte cap (Materials_Storage_Layout.md §7), in this order, only while the record is over
-		// its cap (or holds more than kRecordMaxExtensions extensions): drop first's last extension (its interface's rule: a
-		// Distribution extension goes to strength 0, the smooth lobe; a Fresnel or Frame one would bake into the closure), then
-		// ToSlab a registered kind's closure.
+		// Drops closure first's extension at index second (later ones move down; its interface's rule: a Distribution
+		// extension goes to strength 0, the smooth lobe; a Fresnel or Frame one would bake into the closure). Plans emit it in
+		// two places: before a Merge whose union of the two closures' extension kinds would pass kMaxExtensionsPerClosure, for
+		// the second closure's kinds that would not fit (highest index first), so the merge's shape (UnionExtensionKinds) and
+		// its values (MergeExtensions) keep the same kinds (W78); and as the first of the byte cap's two last resorts
+		// (Materials_Storage_Layout.md §7), only while the record is over its cap (or holds more than kRecordMaxExtensions
+		// extensions), on the closure's last extension. The other last resort, after it, is ToSlab of a registered kind's closure.
 		DropExtension = 3,
 		ToSlab = 4,
 	};

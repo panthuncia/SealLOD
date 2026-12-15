@@ -219,16 +219,24 @@ namespace slab {
 				return { MakeFuzzClosure({ Splat(0.9), 0.5 }), MakeFuzzClosure({ { 1.0, 0.6, 0.3 }, 0.3 }) };
 			}
 
+			// The reciprocal lobe (f(l, v) + f(v, l)) / 2 of the LTC lobe f(l, v) = R(mu_v) D_v(l) / mu_l, D_v the LTC density
+			// in v's azimuth frame (Materials_Cutover.md M1: the LTC lobe alone is not reciprocal, 0.22 of the response at
+			// the worst pair). Its directional albedo is A = (R + X) / 2 (SlabTables.h); its sampler stays the LTC of v.
 			SurfaceResponse EvaluateLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v) const override {
 				SurfaceResponse r;
 				if (l.z <= 0.0 || v.z <= 0.0) return r;
 				const FuzzParameters p = FuzzClosureParameters(c);
-				const FuzzLtc ltc = LookupFuzz(t, std::clamp(p.roughness, 0.0, 1.0), v.z);
-				if (ltc.aInv <= kFuzzMinAInv) return r;
-				double cs, sn;
-				ViewAzimuth(v, cs, sn);
-				const Vec3 lv = { l.x * cs + l.y * sn, -l.x * sn + l.y * cs, l.z };
-				r.specular = Clamp01(p.color) * (ltc.reflectance * FuzzLtcDensity(ltc, lv) / l.z);
+				const double roughness = std::clamp(p.roughness, 0.0, 1.0);
+				const auto lobe = [&](Vec3 to, Vec3 from) {
+					// R(mu_from) D_from(to) / mu_to
+					const FuzzLtc ltc = LookupFuzz(t, roughness, from.z);
+					if (ltc.aInv <= kFuzzMinAInv) return 0.0;
+					double cs, sn;
+					ViewAzimuth(from, cs, sn);
+					const Vec3 aligned = { to.x * cs + to.y * sn, -to.x * sn + to.y * cs, to.z };
+					return ltc.reflectance * FuzzLtcDensity(ltc, aligned) / to.z;
+				};
+				r.specular = Clamp01(p.color) * (0.5 * (lobe(l, v) + lobe(v, l)));
 				return r;
 			}
 
@@ -237,7 +245,7 @@ namespace slab {
 				if (muV <= 0.0) return r;
 				const FuzzParameters p = FuzzClosureParameters(c);
 				const FuzzLtc ltc = LookupFuzz(t, std::clamp(p.roughness, 0.0, 1.0), muV);
-				if (ltc.aInv > kFuzzMinAInv) r.specular = Clamp01(p.color) * ltc.reflectance;
+				r.specular = Clamp01(p.color) * ltc.albedo;
 				return r;
 			}
 
@@ -301,7 +309,7 @@ namespace slab {
 			Vec3 Transmission(const SlabTables& t, const SurfaceCover& c, double mu) const override {
 				const FuzzParameters p = FuzzCoverParameters(c);
 				const FuzzLtc ltc = LookupFuzz(t, std::clamp(p.roughness, 0.0, 1.0), std::clamp(mu, 0.0, 1.0));
-				return Splat(ltc.aInv > kFuzzMinAInv ? 1.0 - ltc.reflectance : 1.0);
+				return Splat(1.0 - ltc.albedo);
 			}
 
 			// Each pass from below meets the fuzz with the albedos a_d + a_s of what it left; color E_avg of it returns down

@@ -412,6 +412,9 @@ namespace {
 			for (const NormalFormStep &st : c.path) {
 				std::printf(" %u.%u", st.split, st.side);
 			}
+			for (uint32_t k = 0; k < c.extensions.Size(); ++k) {
+				std::printf("%s%u", k ? "," : " ext ", static_cast<uint32_t>(c.extensions[k]));
+			}
 			std::printf("\n");
 		}
 	}
@@ -549,6 +552,17 @@ namespace {
 				RecordExtension x;
 				x.kind = test_kinds::kTestRipple.Id();
 				x.words = test_kinds::kTestRipple.Encode(std::vector<double>{Round(r.U()), Round(r.U(1.0, 16.0))});
+				x.strength = r.U(0.2, 1.0);
+				e.extensions.insert(r.I(2) == 0 ? e.extensions.begin() : e.extensions.end(), x);
+				++extensions;
+			}
+			if (o.glints && o.registered && c.parameters.kind != ClosureKind::Fuzz && r.I(3) == 0 && extensions < kRecordMaxExtensions &&
+				e.extensions.size() < kMaxExtensionsPerClosure) {
+				// EXAMPLE_BRUSH (one unit), a third kind: two closures can then carry three between them, which a merge cannot
+				// keep, so plans drop one first (SlabFit.h DropExtension, W78).
+				RecordExtension x;
+				x.kind = example_kinds::kExampleBrushId;
+				x.words = example_kinds::ExampleBrushExtension().Encode(std::vector<double>{Round(r.U(0.0, 0.9)), Round(r.U(-1.0, 1.0)), Round(r.U(-1.0, 1.0)), 0.5});
 				x.strength = r.U(0.2, 1.0);
 				e.extensions.insert(r.I(2) == 0 ? e.extensions.begin() : e.extensions.end(), x);
 			}
@@ -1041,8 +1055,18 @@ namespace {
 			params.Add(fe, cases[i].name + " " + cases[i].plan.Describe());
 			response.Add(re, cases[i].name);
 		}
-		std::printf("fit: %u plans (%u fixture presets), parameters within %.3g (%s), response within %.3g relative (%s)\n", n, fixturePlans, params.value,
-					params.where.c_str(), response.value, response.where.c_str());
+		// Plans that drop an extension kind before a merge (SlabFit.h DropExtension, W78): the GPU's merged kinds must be the plan's.
+		uint32_t dropsBeforeMerge = 0;
+		for (const FitCase &c : cases) {
+			for (size_t k = 0; k + 1 < c.plan.ops.size(); ++k) {
+				dropsBeforeMerge += c.plan.ops[k].kind == FitOpKind::DropExtension && c.plan.ops[k + 1].kind == FitOpKind::Merge ? 1u : 0u;
+			}
+		}
+		std::printf("fit: %u plans (%u fixture presets, %u extension drops before a merge), parameters within %.3g (%s), response within %.3g relative (%s)\n", n,
+					fixturePlans, dropsBeforeMerge, params.value, params.where.c_str(), response.value, response.where.c_str());
+		if (g_registered && dropsBeforeMerge == 0) {
+			Fail("fit: no random plan drops an extension kind before a merge (the W78 case is not exercised)");
+		}
 		if (params.value > 1.0e-2 || response.value > 1.0e-2) {
 			Fail(std::format("fit: GPU vs ApplyFitPlan parameters {:.3g}, response {:.3g}", params.value, response.value));
 		}
@@ -1726,7 +1750,8 @@ namespace {
 											  cases, pool, views, size_t(threads) * 12, threads);
 		const auto luminance = [](Vec3 c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; };
 		// Reciprocity through the lighting mode, each pair both ways: kReciprocity upper directions l per view, on a Fibonacci spiral.
-		// NormalFormModel's own at the same pairs: the model is reciprocal where its kinds are (the fuzz sheen is not).
+		// NormalFormModel's own at the same pairs: the model is reciprocal but for the Slab BSDF's GGX multiple-scattering
+		// compensation (Turquin's, at the view only: small for a dielectric, up to 0.56 for a rough metal; Materials_Cutover.md M1).
 		constexpr uint32_t kReciprocity = 16;
 		std::vector<std::pair<Vec3, Vec3>> reciprocityPairs; // (l, v), per view
 		for (uint32_t v = 0; v < viewCount; ++v) {
@@ -1761,18 +1786,18 @@ namespace {
 				c = (std::max)(c, relative(model.Evaluate(l, v), model.Evaluate(v, l)));
 			}
 		});
-		Worst bias, furnace, pdfMass, reciprocity, modelReciprocityWorst, modelReciprocityNoFuzz, reciprocityExcess;
+		Worst bias, furnace, pdfMass, reciprocity, modelReciprocityWorst, modelReciprocityNoMetal, reciprocityNoMetal, reciprocityExcess;
 		double pdfLow = 2.0;
 		std::string pdfLowWhere;
 		uint32_t compared = 0, missed = 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			// The quadrature resolves lobes of roughness 0.4 and up; sharper surfaces are checked by the furnace bound alone.
 			double roughness = 1.0;
-			bool fuzz = false;
+			bool metal = false; // a closure whose GGX compensation is large (F0 above 0.1)
 			for (const NormalFormClosure &c : decoded[i].form.closures) {
 				if (c.weight > 0.0) {
 					roughness = (std::min)(roughness, c.parameters.roughness);
-					fuzz = fuzz || c.parameters.kind == ClosureKind::Fuzz;
+					metal = metal || (c.parameters.kind != ClosureKind::Fuzz && (std::max)({c.parameters.f0.x, c.parameters.f0.y, c.parameters.f0.z}) > 0.1);
 				}
 			}
 			for (uint32_t v = 0; v < viewCount; ++v) {
@@ -1793,8 +1818,9 @@ namespace {
 				furnace.Add((std::max)({sampled.x, sampled.y, sampled.z}) - 4.0 * sigma, where);
 				reciprocity.Add(gpuReciprocity[i * viewCount + v], where);
 				modelReciprocityWorst.Add(cpuReciprocity[i * viewCount + v], where);
-				if (!fuzz) {
-					modelReciprocityNoFuzz.Add(cpuReciprocity[i * viewCount + v], where);
+				if (!metal) {
+					modelReciprocityNoMetal.Add(cpuReciprocity[i * viewCount + v], where);
+					reciprocityNoMetal.Add(gpuReciprocity[i * viewCount + v], where);
 				}
 				reciprocityExcess.Add(gpuReciprocity[i * viewCount + v] - cpuReciprocity[i * viewCount + v], where);
 				if (roughness >= 0.4) {
@@ -1815,10 +1841,11 @@ namespace {
 		std::printf("  white furnace: largest sampled albedo channel less 4 sigma %.4f (%s)\n", furnace.value, furnace.where.c_str());
 		std::printf("  pdf integral: %.4f to %.4f (%s; %s)\n", pdfLow, pdfMass.value, pdfLowWhere.c_str(), pdfMass.where.c_str());
 		std::printf("  quadrature directions with f cos > 0 and pdf 0: %u\n", missed);
-		std::printf("  reciprocity, largest relative difference: GPU %.3g (%s), NormalFormModel %.3g (%s), %.3g without fuzz (%s); GPU beyond the model "
-					"%.3g (%s)\n",
-					reciprocity.value, reciprocity.where.c_str(), modelReciprocityWorst.value, modelReciprocityWorst.where.c_str(), modelReciprocityNoFuzz.value,
-					modelReciprocityNoFuzz.where.c_str(), reciprocityExcess.value, reciprocityExcess.where.c_str());
+		std::printf("  reciprocity, largest relative difference: GPU %.3g (%s), NormalFormModel %.3g (%s); without a metal GPU %.3g (%s), NormalFormModel %.3g "
+					"(%s); GPU beyond the model %.3g (%s)\n",
+					reciprocity.value, reciprocity.where.c_str(), modelReciprocityWorst.value, modelReciprocityWorst.where.c_str(), reciprocityNoMetal.value,
+					reciprocityNoMetal.where.c_str(), modelReciprocityNoMetal.value, modelReciprocityNoMetal.where.c_str(), reciprocityExcess.value,
+					reciprocityExcess.where.c_str());
 		// A device that runs the shader wrongly can return zeros, which pass every bound above.
 		if (compared == 0 || pdfLow < 0.9) {
 			Fail(std::format("sampling: the pdf integrates to {:.4f} ({}): the shader did not run as written", pdfLow, pdfLowWhere));
@@ -1835,7 +1862,12 @@ namespace {
 		if (missed > 0) {
 			Fail(std::format("sampling: {} quadrature directions with f cos > 0 the sampler cannot reach", missed));
 		}
-		// The model is reciprocal where its kinds are (the fuzz sheen is not); the GPU must add no asymmetry of its own.
+		// Reciprocity with a limit (M1): surfaces without a metal, fuzz included, are reciprocal but for a dielectric's small GGX
+		// compensation (measured 0.0156, a rough dielectric, the model's own); with a metal the compensation's asymmetry is M1's
+		// residual, and the GPU must add none of its own.
+		if (reciprocityNoMetal.value > 2.0e-2) {
+			Fail(std::format("sampling: GPU lighting not reciprocal without a metal: {:.3g} ({})", reciprocityNoMetal.value, reciprocityNoMetal.where));
+		}
 		if (reciprocityExcess.value > 3.0e-2) {
 			Fail(std::format("sampling: GPU lighting less reciprocal than NormalFormModel by {:.3g} ({})", reciprocityExcess.value, reciprocityExcess.where));
 		}

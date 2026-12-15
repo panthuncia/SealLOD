@@ -30,7 +30,8 @@ std::span<const LookupTable> LookupTables() {
                 Texels(baked.fon) },
             LookupTable{ res::Slab::SpecularMoments, "Slab Specular Moments", baked.roughnessCount, 1, TableFormat::R32G32B32A32_Float, 4,
                 Texels(baked.average) },
-            LookupTable{ res::Slab::FuzzTable, "Slab Fuzz Table", baked.fuzzMuCount, baked.fuzzRoughnessCount,
+            // [fuzz roughness][mu], then the averages row (fuzzRoughnessCount entries, as wide as a mu row).
+            LookupTable{ res::Slab::FuzzTable, "Slab Fuzz Table", baked.fuzzMuCount, baked.fuzzRoughnessCount + 1,
                 TableFormat::R32G32B32A32_Float, 4, Texels(baked.fuzz) },
         };
     }();

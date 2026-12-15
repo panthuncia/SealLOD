@@ -12,16 +12,6 @@ namespace slab {
 
 	namespace {
 
-		// The fuzz kinds read only the fuzz table (as in SlabCompose.cpp).
-		const SlabTables& FuzzTables() {
-			static const SlabTables tables = [] {
-				SlabTables t;
-				t.fuzz = BuildFuzzTable(t.fuzzRoughnessCount, t.fuzzMuCount);
-				return t;
-			}();
-			return tables;
-		}
-
 		LobeValues Scale(const LobeValues& a, Vec3 s) { return { a.diffuse * s, a.specular * s }; }
 		LobeValues Scale(const LobeValues& a, double s) { return { a.diffuse * s, a.specular * s }; }
 		LobeValues Add(const LobeValues& a, const LobeValues& b) { return { a.diffuse + b.diffuse, a.specular + b.specular }; }
@@ -41,7 +31,7 @@ namespace slab {
 			if (cover.kind == CoverKind::Dielectric) {
 				return DielectricCoverParametersOf(cover).transmittance;
 			}
-			return KindOf(cover).Transmission(cover.kind == CoverKind::Fuzz ? FuzzTables() : KindReferenceTables(), cover, 1.0);
+			return KindOf(cover).Transmission(BakedSlabTables(), cover, 1.0);
 		}
 
 		// The form read back as a binary tree: nodes 0..C-1 are the closures, C + s is split s.
@@ -691,7 +681,7 @@ namespace slab {
 			m_covers.emplace_back(LeafCover(c));
 			if (IsKindClosure(i)) {
 				const SurfaceClosure kind = KindClosureOf(c.parameters);
-				const SurfaceResponse average = KindOf(kind).AverageAlbedo(FuzzTables(), kind);
+				const SurfaceResponse average = KindOf(kind).AverageAlbedo(BakedSlabTables(), kind);
 				albedo[i] = { average.diffuse, average.specular };
 			} else {
 				albedo[i] = AverageLobeAlbedo(c.parameters, m_models[i].SpecularAverageAlbedo());
@@ -789,7 +779,7 @@ namespace slab {
 			const LobeValues transfer = ClosureTransfer(i, l.z, v.z);
 			if (IsKindClosure(i)) {
 				const SurfaceClosure kind = KindClosureOf(m_form.closures[i].parameters);
-				const SurfaceResponse f = KindOf(kind).EvaluateLocal(FuzzTables(), kind, l, v);
+				const SurfaceResponse f = KindOf(kind).EvaluateLocal(BakedSlabTables(), kind, l, v);
 				sum += transfer.specular * f.specular + transfer.diffuse * f.diffuse;
 				continue;
 			}
@@ -830,12 +820,12 @@ namespace slab {
 					Vec3 lobeSum;
 					for (uint32_t a = 0; a < gridSize; ++a) {
 						for (uint32_t b = 0; b < gridSize; ++b) {
-							const Vec3 l = model.SampleLocal(FuzzTables(), kind, v, (a + 0.5) / gridSize, (b + 0.5) / gridSize, lobe);
-							const double pdf = model.PdfLocal(FuzzTables(), kind, l, v, lobe);
+							const Vec3 l = model.SampleLocal(BakedSlabTables(), kind, v, (a + 0.5) / gridSize, (b + 0.5) / gridSize, lobe);
+							const double pdf = model.PdfLocal(BakedSlabTables(), kind, l, v, lobe);
 							if (l.z <= 0.0 || !(pdf > 0.0)) {
 								continue;
 							}
-							const SurfaceResponse f = model.EvaluateLocal(FuzzTables(), kind, l, v);
+							const SurfaceResponse f = model.EvaluateLocal(BakedSlabTables(), kind, l, v);
 							const LobeValues transfer = ClosureTransfer(i, l.z, v.z);
 							lobeSum += lobe == kSpecularLobe ? f.specular * transfer.specular * (l.z / pdf) : f.diffuse * transfer.diffuse * (l.z / pdf);
 						}

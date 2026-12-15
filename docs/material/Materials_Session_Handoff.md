@@ -25,7 +25,7 @@ once, then work from the plan.
   decals will be revisited later").
 - **Next: OP9 (content)**, §8 below. It has no stage table yet: the first step is to plan it (a §11.5, as §11.2 and §11.4
   were), with owner questions.
-- **Next free numbers:** **D66** and **W100**.
+- **Next free numbers:** **D69** and **W103** (OP9.1 used D66-D68 and W100-W102).
 - **Deployed state.** The deployed SARP host, the demo and the SaveLab shader store are at OP8.5 and preprocessed.
   `build/materials_gate/reference` (with `reference/op84_grass`) and `build/materials_gate/pre` (OP8.4's bundle, taken at
   OP8.5's start) are kept. After OP8.5 is committed and before editing: `pre-snapshot --git-head`.
@@ -37,7 +37,7 @@ once, then work from the plan.
      points as built).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP8.1 to OP8.5 and the OP8 close-out row.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D65 and workarounds W1-W99. Next free are **D66** and **W100**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D68 and workarounds W1-W102. Next free are **D69** and **W103**.
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md) (LS1-LS6: `fold` and the `land` function are OP9's) and
    [Materials_Language_Reference.md](Materials_Language_Reference.md).
 4. The module READMEs: `Plugins/Materials/README.md`, `Plugins/ExampleMaterialKinds`, `Plugins/ExampleMaterialProviders`,
@@ -136,16 +136,17 @@ commits and talks to the owner.
 
 Materials_Cutover.md §7 has each row's reason and exit. Grouped:
 
-- **OP8's own:** W77 (Fresnel and Frame extensions refused: no lighting dispatch), W78, W80, W82, W84-W86 (kind and
-  extension modelling limits), W88 (the provider library's XML subset reader), W89 (provider resources are the union over
+- **OP8's own:** W77 (Fresnel and Frame extensions refused: no lighting dispatch), W80, W84 (kind and extension
+  modelling limits; W78, W82, W85 and W86 closed in OP9.1), W88 (the provider library's XML subset reader), W89 (provider resources are the union over
   the run's programs), W90 (the terrain graph is still C++), W91 (coverage ray hits declare no provider resources), W92
   (CLod's attribute sets keep UV-set names), W93 (glTF `_name` attributes), W94 (screen and instance view addressing not
   built), W95 (only the demo registers the example modules), W97 (hair, §7 below), W98 (the defaults view in program bins
-  only), W99 (the example contributor is raster only). D58 (Fuzz cover over a white Lambertian above the furnace, 1.017).
+  only), W99 (the example contributor is raster only). D58 fixed in OP9.1 (the reciprocal sheen).
+- **OP9.1's:** W67 (Sink not energy-correct: residual recorded with the design), W100 (fuzz lobe furnace allowance), W101
+  (closed-form layered albedo bound), W102 (GPU per-kind fit checks live in `MaterialsSurfaceGpuTests.registered`).
 - **Gate state and flakes:** D60 (static streaming's "owned groups but no selectable pages", judged run-wide, W87), D62
-  (demo launches failing at frame 2 after the first attach), D63 (terrain surfaces read wrong over the whole frame at the capture in
-  some post launches of the terrain and terrain-grass poses: once in OP8.4, twice in OP8.5's gate; the next step is in the
-  row), D65 (`program-kinds`' A/A pair above the 1% HDR rule in some launches, surfaces identical). Older flakes, each passing on one retry: `BasicTelemetryTests`
+  (demo launches failing at frame 2 after the first attach), D63 fixed 2026-12-15 (RVT pages baked from texture table rows not yet published: stand-in rows now record a deficit;
+  watch the terrain poses), D65 (`program-kinds`' A/A pair above the 1% HDR rule in some launches, surfaces identical). Older flakes, each passing on one retry: `BasicTelemetryTests`
   0xc0000409 under -j16; "Failed to set DLSS constants"; the GraphHost submission error in `custom-surface-pt` and
   `blend-pt`; D33 in `terrain-pt`; D31's shutdown leak; C1 in `resize`; D20a and D20b; full-build's locked outputs (D45);
   `OpenRenderGraphExternalResourceTests` under -j16 (D53); demo `displacement` on the first launch after a preprocess
@@ -153,7 +154,7 @@ Materials_Cutover.md §7 has each row's reason and exit. Grouped:
   `upscaled-hdr` is reported, not judged (D48); `terrain-rays` stays bimodal (D50, D51).
 - **From OP7:** W59-W66 and W75 (the path tracer composes nothing; reflection hits not composed), W61, W68, W69, W76
   (compose cost), W70-W74 (the depth push), D42, D43, D46, D49.
-- **Earlier:** W28-W31, W34, W40, W42, W44, W46, W47; D33, D35, D36, D38; the M1 reciprocity item.
+- **Earlier:** W28-W31, W34, W40, W42, W44, W46, W47; D33, D35, D36, D38; the M1 reciprocity item (OP9.1: sheen fixed, Slab's Turquin compensation left for an owner decision).
 
 ## 7. Hair onto the module API (W97), for the hair session
 

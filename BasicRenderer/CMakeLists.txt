@@ -899,7 +899,7 @@ endif()
 # links the loader; the renderer library does not (OD14). The loader's target is defined after this directory, so link by name.
 if(BASICRENDERER_WITH_MATERIALX AND TARGET MaterialXCore)
     get_target_property(_demo_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
-    target_link_libraries(${BASICRENDERER_DEMO_TARGET} PRIVATE ORGMaterialsMtlx SlabTablesBaked)
+    target_link_libraries(${BASICRENDERER_DEMO_TARGET} PRIVATE ORGMaterialsMtlx)
     target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=1
         "BASICRENDERER_DEMO_MTLX_LIBRARIES=\"${_demo_mtlx_libraries}\""
         "BASICRENDERER_DEMO_MTLX_BRLIB=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/brlib\"")
@@ -994,7 +994,7 @@ if(WIN32)
         "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
     # slabSurface.hlsli (the shared closure lighting API, P4.0) on WARP against SlabCore's SlabSurfaceModel.
     add_executable(SlabSurfaceGpuTests "tests/SlabSurfaceGpuTests.cpp")
-    target_link_libraries(SlabSurfaceGpuTests PRIVATE SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
+    target_link_libraries(SlabSurfaceGpuTests PRIVATE SlabCore Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(SlabSurfaceGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
     target_compile_features(SlabSurfaceGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(SlabSurfaceGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
@@ -1003,7 +1003,7 @@ if(WIN32)
     # Every slab kind's HLSL through the generated dispatch on WARP against its SlabCore model, the example kind from outside
     # the materials module registered (P5b.5).
     add_executable(SlabKindGenericGpuTests "tests/SlabKindGenericGpuTests.cpp")
-    target_link_libraries(SlabKindGenericGpuTests PRIVATE ORGExampleMaterialKinds::ExampleMaterialKinds SlabTablesBaked Microsoft::DirectX-Headers d3d12 dxgi)
+    target_link_libraries(SlabKindGenericGpuTests PRIVATE ORGExampleMaterialKinds::ExampleMaterialKinds Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(SlabKindGenericGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include" "${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/tests")
     target_compile_features(SlabKindGenericGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(SlabKindGenericGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
@@ -2077,7 +2077,7 @@ target_include_directories(PipelineRecipeTests PRIVATE "${BASICRENDERER_SOURCE_R
 target_link_libraries(MaterialBinTests PRIVATE ${PROJECT_NAME})
 target_include_directories(MaterialBinTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_link_libraries(MaterialOwnershipGuardTests PRIVATE ${PROJECT_NAME})
-target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} SlabCore SlabTablesBaked ORGExampleMaterialKinds::ExampleMaterialKinds)
+target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} SlabCore ORGExampleMaterialKinds::ExampleMaterialKinds)
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_features(MaterialDescriptionGraphTests PRIVATE cxx_std_23)

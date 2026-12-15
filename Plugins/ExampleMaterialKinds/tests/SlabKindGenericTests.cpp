@@ -9,7 +9,14 @@
 //   sampling     a histogram of SampleLocal's directions (mu, phi bins) against PdfLocal integrated over each bin
 //   pdf          a sampled direction above the horizon has PdfLocal > 0; EvaluateLocal is zero below either horizon
 //   average      AverageAlbedo against 2 int Albedo(mu) mu dmu (Gauss-Legendre)
-//   layering     the closure under each cover kind's examples (SlabSurfaceModel): directional albedo finite and <= 1
+//   layering     the closure under each cover kind's examples (SlabSurfaceModel): the layered BSDF's albedo, its integral by
+//                stratified sampling of the surface's own lobe mixture, finite and <= 1 (the furnace); the closed-form
+//                DirectionalAlbedo within its approximation bound of that integral (D58: the closed form averages the
+//                covers' transfer over nine directions per lobe, which a cover that reflects most at grazing, the Fuzz, is
+//                not resolved by: 1.017 at a white base whose layered BSDF integrates to 0.999)
+//   reciprocity  f(l, v) against f(v, l), alone and under every cover example
+//   fit          ToSlab and a merge of two Mix siblings of the kind (SlabFit.h), as excess over the kind's albedo at mu 1, on
+//                average and over views; the absolute ToSlab error is printed per kind
 //   from base    a registered kind's FromBase of a Slab closure has the kind's id and keeps the normal, weight and cover
 // Cover kinds: Transmission in [0, 1] over mu; MeanRoundTrip no more than (2 int tau mu dmu)^2, one exact cosine-weighted
 // crossing each way (the Fuzz cover's equals it; the Dielectric cover's takes T(1)^2 for a crossing, the mean slant path,
@@ -24,7 +31,9 @@
 // registered paths of both are checked here.
 
 #include <ExampleMaterialKinds/ExampleKinds.h>
+#include <SlabCore/SlabFit.h>
 #include <SlabCore/SlabKinds.h>
+#include <SlabCore/SlabNormalForm.h>
 #include <SlabCore/SlabSurface.h>
 #include <SlabCore/SlabTables.h>
 
@@ -106,7 +115,157 @@ namespace {
 	Worst g_histogram{ "histogram", 1.0 }; // in units of the bin's allowance
 	Worst g_average{ "average albedo", 6.0e-3 };
 	Worst g_furnace{ "layered furnace", 1.0e-3 };
+	// The closed form against the integral (absolute): measured 0.040 at worst (2026-12-15: the Slab metal example under the Fuzz
+	// cover example at mu_v 1; a white base under it 0.018). SlabSurfaceTests bounds the same approximation on its own surfaces.
+	// The renderer's lighting does not use this closed form (the form path's guide and split sum have their own transfer).
+	Worst g_layeredAlbedo{ "layered albedo approximation", 5.0e-2 };
+
+	// The integral of a surface's f cos over the hemisphere at v: each lobe of its mixture gets an n x n stratified grid of its
+	// own sampler, weighted by its probability (one-sample MIS with the balance heuristic, the lobe chosen deterministically).
+	Vec3 IntegratedAlbedo(const SlabSurfaceModel& model, Vec3 v, uint32_t n = 256) {
+		const std::vector<double> p = model.LobeProbabilities(v);
+		double start = 0.0;
+		Vec3 sum;
+		for (size_t k = 0; k < p.size(); ++k) {
+			if (p[k] > 0.0) {
+				Vec3 lobe;
+				for (uint32_t a = 0; a < n; ++a) {
+					for (uint32_t b = 0; b < n; ++b) {
+						const SurfaceSample s = model.Sample(v, { (a + 0.5) / n, (b + 0.5) / n, start + 0.5 * p[k] });
+						if (s.valid && s.lobe == k) lobe += s.value;
+					}
+				}
+				sum += lobe * (p[k] / (double(n) * n));
+			}
+			start += p[k];
+		}
+		return sum;
+	}
 	Worst g_meanRoundTrip{ "mean round trip", 1.0e-3 }; // its excess over the exact crossings, squared
+	// The fit, per kind (OP9.1; Materials_Fit.md §3), as excess over the kind's own albedo (energy). ToSlab matches the specular
+	// at normal incidence and on average, and the diffuse at normal incidence or on average, whichever is lower: never above the
+	// kind at mu 1 or on average (measured 1.6e-5 at mu 1, the fuzz's solve; 1e-15 on average). A merge of two Mix siblings
+	// keeps the weighted mean of their average albedos (1.8e-15). Away from the normal both may pass the kind's albedo where the
+	// lobe shape moves: measured 0.113 at mu 0.1 for EXTERNAL_TWO_TONE (its diffuse falls to grazing, the Slab's does not); the
+	// fit's own pairs reach 0.109 (fuzz + fuzz).
+	Worst g_toSlabNormal{ "ToSlab excess at mu 1", 1.0e-4 };
+	Worst g_toSlabDirectional{ "ToSlab albedo excess", 0.12 };
+	Worst g_toSlabAverage{ "ToSlab average excess", 1.0e-9 };
+	Worst g_mergeAverage{ "merge average excess", 1.0e-9 };
+	Worst g_mergeDirectional{ "merge albedo excess", 0.12 };
+
+	// Reciprocity (Materials_Cutover.md M1): max over channels of |f(l, v) - f(v, l)| / (max f + 0.02), over 16 lights on a
+	// Fibonacci spiral at three views, as MaterialsSurfaceGpuTests' sampling part measures the lighting; each closure alone and
+	// under every cover example. Every kind and cover is reciprocal (measured 0 but float noise) but for the Slab BSDF's GGX
+	// multiple-scattering compensation (Turquin's, which scales by 1 / E(mu_v) at the view only): 0.0017 for a dielectric,
+	// 0.19 for the metal example (rougher metals reach 0.56; M1's residual, an owner decision). The Slab kind and TEST_VEIL,
+	// whose BSDF is the Slab kind's, are held to that residual; everything else to 1e-3.
+	Worst g_reciprocity{ "reciprocity", 1.0e-3 };
+	Worst g_reciprocityCompensated{ "reciprocity (GGX compensation)", 0.2 };
+
+	template <class Evaluate>
+	double Asymmetry(Evaluate&& f) {
+		double worst = 0.0;
+		for (double z : { 0.9, 0.5, 0.15 }) {
+			const double s = std::sqrt(1.0 - z * z);
+			const Vec3 v{ 0.6 * s, 0.8 * s, z };
+			for (uint32_t k = 0; k < 16; ++k) {
+				const double lz = 0.05 + 0.95 * (k + 0.5) / 16, phi = 2.39996323 * k, r = std::sqrt((std::max)(1.0 - lz * lz, 0.0));
+				const Vec3 l{ r * std::cos(phi), r * std::sin(phi), lz };
+				const Vec3 a = f(l, v), b = f(v, l);
+				const double scale = (std::max)(MaxComponent(a), MaxComponent(b)) + 0.02;
+				worst = (std::max)(worst, MaxAbs(a - b) / scale);
+			}
+		}
+		return worst;
+	}
+
+	// The fit's view of a kind: parameters (a registered kind's record from EncodeRecord) over a few bases.
+	std::vector<SlabParameters> FitCases(const ClosureKindModel& kind) {
+		std::vector<SlabParameters> out;
+		if (kind.Id() == ClosureKind::Fuzz) {
+			for (const auto& [color, roughness] : { std::pair{ Vec3{ 0.8, 0.3, 0.3 }, 0.4 }, std::pair{ Vec3{ 1.0, 1.0, 1.0 }, 0.8 }, std::pair{ Vec3{ 0.2, 0.5, 0.9 }, 0.2 } }) {
+				SlabParameters p;
+				p.kind = ClosureKind::Fuzz;
+				p.diffuseAlbedo = color;
+				p.roughness = roughness;
+				p.f0 = Splat(0.0);
+				p.f90 = Splat(0.0);
+				out.push_back(p);
+			}
+			return out;
+		}
+		SlabParameters dielectric;
+		dielectric.diffuseAlbedo = { 0.6, 0.5, 0.4 };
+		dielectric.roughness = 0.4;
+		SlabParameters metal;
+		metal.diffuseAlbedo = Splat(0.0);
+		metal.f0 = { 0.9, 0.6, 0.3 };
+		metal.roughness = 0.25;
+		SlabParameters rough;
+		rough.diffuseAlbedo = { 0.3, 0.6, 0.8 };
+		rough.f0 = Splat(0.05);
+		rough.roughness = 0.85;
+		rough.diffuseRoughness = 0.5;
+		for (SlabParameters p : { dielectric, metal, rough }) {
+			p.kind = kind.Id();
+			if (IsRegisteredKindId(uint32_t(kind.Id()))) {
+				p.kindRecord = kind.EncodeRecord(std::vector<double>{ 0.3, 1.0, 0.5, 0.25 });
+			}
+			out.push_back(p);
+		}
+		return out;
+	}
+
+	Vec3 AlbedoOf(const SlabTables& t, const SlabParameters& p, double mu) {
+		const SurfaceClosure c = MakeKindClosure(p);
+		return KindOf(c).Albedo(t, c, mu).Total();
+	}
+
+	Vec3 AverageOf(const SlabTables& t, const SlabParameters& p) {
+		const SurfaceClosure c = MakeKindClosure(p);
+		return KindOf(c).AverageAlbedo(t, c).Total();
+	}
+
+	// ToSlab's albedo error against the kind's own, and the energy of a merge of two Mix siblings of the kind.
+	void CheckFit(const SlabTables& t, const ClosureKindModel& kind) {
+		const std::vector<SlabParameters> cases = FitCases(kind);
+		const std::string name(kind.Name());
+		double toSlab = 0.0, merge = 0.0;
+		for (size_t i = 0; i < cases.size(); ++i) {
+			NormalFormClosure c;
+			c.parameters = cases[i];
+			const NormalFormClosure s = ToSlab(t, c);
+			Check(s.parameters.kind == ClosureKind::Slab, name + ": ToSlab gives a Slab closure");
+			const std::string at = name + " case " + std::to_string(i);
+			g_toSlabNormal.Add((std::max)(0.0, MaxComponent(AlbedoOf(t, s.parameters, 1.0) - AlbedoOf(t, c.parameters, 1.0))), at);
+			for (double mu : { 0.1, 0.3, 0.6 }) {
+				const Vec3 d = AlbedoOf(t, s.parameters, mu) - AlbedoOf(t, c.parameters, mu);
+				toSlab = (std::max)(toSlab, MaxAbs(d));
+				g_toSlabDirectional.Add((std::max)(0.0, MaxComponent(d)), at + " mu " + std::to_string(mu));
+			}
+			g_toSlabAverage.Add((std::max)(0.0, MaxComponent(AverageOf(t, s.parameters) - AverageOf(t, c.parameters))), at);
+			for (size_t j = i + 1; j < cases.size(); ++j) {
+				for (const double wa : { 0.5, 0.2 }) {
+					NormalFormClosure a = c, b;
+					b.parameters = cases[j];
+					a.weight = wa;
+					b.weight = 1.0 - wa;
+					const NormalFormClosure m = MergeClosures(t, a, b);
+					const std::string pair = name + " cases " + std::to_string(i) + "," + std::to_string(j) + " w " + std::to_string(wa);
+					const Vec3 mean = AverageOf(t, a.parameters) * a.weight + AverageOf(t, b.parameters) * b.weight;
+					g_mergeAverage.Add((std::max)(0.0, MaxComponent(AverageOf(t, m.parameters) - mean)), pair);
+					for (double mu : { 0.1, 0.3, 0.6, 1.0 }) {
+						const Vec3 directional = AlbedoOf(t, a.parameters, mu) * a.weight + AlbedoOf(t, b.parameters, mu) * b.weight;
+						const double e = (std::max)(0.0, MaxComponent(AlbedoOf(t, m.parameters, mu) - directional));
+						merge = (std::max)(merge, e);
+						g_mergeDirectional.Add(e, pair + " mu " + std::to_string(mu));
+					}
+				}
+			}
+		}
+		std::printf("  ToSlab albedo error %.3g, merge albedo excess %.3g\n", toSlab, merge);
+	}
 
 	void CheckClosureKind(const SlabTables& t, const ClosureKindModel& kind) {
 		const std::vector<SurfaceClosure> examples = kind.ExampleClosures();
@@ -212,11 +371,30 @@ namespace {
 					s.covers.push_back(cover);
 					const SlabSurfaceModel model(t, s);
 					for (double muV : { 0.1, 0.5, 1.0 }) {
-						const Vec3 a = model.DirectionalAlbedo(Direction(muV, 0.3)).Total();
+						const Vec3 v = Direction(muV, 0.3);
+						const Vec3 a = IntegratedAlbedo(model, v);
+						const Vec3 closed = model.DirectionalAlbedo(v).Total();
 						const std::string at = name + " under " + std::string(coverKind->Name()) + " mu_v " + std::to_string(muV);
-						Check(Finite(a) && MinComponent(a) >= 0.0, at + ": layered albedo not finite and non-negative");
+						Check(Finite(a) && MinComponent(a) >= 0.0 && Finite(closed) && MinComponent(closed) >= 0.0,
+							at + ": layered albedo not finite and non-negative");
 						g_furnace.Add((std::max)(0.0, MaxComponent(a) - 1.0), at);
+						g_layeredAlbedo.Add(MaxAbs(closed - a), at);
 					}
+				}
+			}
+			// Reciprocity of the closure alone and under each cover kind's examples (SlabSurfaceModel's Evaluate is f cos).
+			Worst& reciprocity = kind.Id() == ClosureKind::Slab || kind.Id() == kTestVeil.Id() ? g_reciprocityCompensated : g_reciprocity;
+			reciprocity.Add(Asymmetry([&](Vec3 l, Vec3 v) { return kind.EvaluateLocal(t, c, l, v).Total(); }), name);
+			for (const CoverKindModel* coverKind : CoverKinds()) {
+				for (const SurfaceCover& cover : coverKind->ExampleCovers()) {
+					EvaluatedSurface s;
+					SurfaceClosure under = c;
+					under.cover = 0;
+					s.closures.push_back(under);
+					s.covers.push_back(cover);
+					const SlabSurfaceModel model(t, s);
+					reciprocity.Add(Asymmetry([&](Vec3 l, Vec3 v) { return model.Evaluate(l, v).Total() * (1.0 / l.z); }),
+						name + " under " + std::string(coverKind->Name()));
 				}
 			}
 			// A registered kind is built from a Slab closure (closure 0 of an extension pixel).
@@ -378,6 +556,7 @@ int main() {
 			std::printf("closure kind %s (%u)\n", std::string(kind->Name()).c_str(), uint32_t(kind->Id()));
 			CheckClosureKind(tables, *kind);
 			CheckCoverRole(tables, *kind);
+			CheckFit(tables, *kind);
 			++closures;
 		}
 		for (const CoverKindModel* kind : CoverKinds()) {
@@ -410,7 +589,8 @@ int main() {
 					std::to_string(parallel));
 			std::printf("  EXAMPLE_BRUSH tilted frame: along %.6f across %.6f parallel %.6f\n", along, across, parallel);
 		}
-		for (const Worst* w : { &g_albedo, &g_histogram, &g_average, &g_furnace, &g_meanRoundTrip }) {
+		for (const Worst* w : { &g_albedo, &g_histogram, &g_average, &g_furnace, &g_layeredAlbedo, &g_meanRoundTrip, &g_toSlabNormal, &g_toSlabDirectional,
+				 &g_toSlabAverage, &g_mergeAverage, &g_mergeDirectional, &g_reciprocity, &g_reciprocityCompensated }) {
 			std::printf("  %-16s worst %.3g (tolerance %.3g) at %s\n", w->name, w->worst, w->tolerance, w->where.c_str());
 		}
 		std::printf("%zu closure, %zu cover, %zu extension kinds\n", closures, covers, extensions);

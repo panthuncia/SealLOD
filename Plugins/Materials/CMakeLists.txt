@@ -71,7 +71,7 @@ add_library(ORGMaterials STATIC
 add_library(ORGMaterials::Materials ALIAS ORGMaterials)
 set_target_properties(ORGMaterials PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 target_include_directories(ORGMaterials PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(ORGMaterials PUBLIC SlabCore PRIVATE SlabTablesBaked)
+target_link_libraries(ORGMaterials PUBLIC SlabCore PRIVATE)
 # The surface contract and the closure-lighting declarations create and declare graph resources (OpenRenderGraph) and register
 # the contributor interface (ORGModuleServices). A host adds both before the module.
 if(NOT TARGET OpenRenderGraph::OpenRenderGraph OR NOT TARGET ORGModuleServices::ORGModuleServices)
@@ -184,13 +184,13 @@ add_executable(MaterialBindingSpanTests tests/MaterialBindingSpanTests.cpp src/M
 add_executable(ProgramRuntimeTests tests/ProgramRuntimeTests.cpp src/ProgramRuntime.cpp src/MaterialInstanceData.cpp
     src/MaterialDynamicRecord.cpp src/MaterialBindingSpans.cpp src/MaterialProgramSources.cpp src/ProgramSourceStore.cpp
     src/ProxyProgram.cpp src/ProgramFeedback.cpp src/OverlaySources.cpp src/ComposePlans.cpp)
-target_link_libraries(ProgramRuntimeTests PRIVATE SlabCore SlabTablesBaked)
+target_link_libraries(ProgramRuntimeTests PRIVATE SlabCore)
 target_include_directories(ProgramRuntimeTests PRIVATE "$<TARGET_PROPERTY:ORGModuleServices::ORGModuleServices,INTERFACE_INCLUDE_DIRECTORIES>")
 # Provider libraries (OP8.2): reading one, a malformed one's diagnostics, a late registration recompiling exactly the programs
 # that left its names unbound, and the store's provider resource sets.
 add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
     src/MaterialProgramSources.cpp)
-target_link_libraries(ProviderLibraryTests PRIVATE SlabCore SlabTablesBaked)
+target_link_libraries(ProviderLibraryTests PRIVATE SlabCore)
 foreach(_test MaterialBindingSpanTests ProgramRuntimeTests ProviderLibraryTests)
     target_include_directories(${_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set_target_properties(${_test} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
@@ -319,16 +319,16 @@ if(TARGET MaterialXFormat)
     # Every fixture loads, validates, links and evaluates in the reference; the mapping rows; the invalid documents. With
     # --testsuite: MaterialX's own stdlib test documents, every value output evaluated.
     add_executable(MaterialsMtlxLoadTests tests/MaterialsMtlxLoadTests.cpp)
-    target_link_libraries(MaterialsMtlxLoadTests PRIVATE ORGMaterialsMtlx SlabTablesBaked)
+    target_link_libraries(MaterialsMtlxLoadTests PRIVATE ORGMaterialsMtlx)
     set_target_properties(MaterialsMtlxLoadTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     # The compiler on the fixtures and MaterialX's test suite (docs/material/Materials_Compiler.md): every material and value
     # graph compiles, and its program with its instance data evaluates as the source does.
     add_executable(MaterialCompilerFixtureTests tests/MaterialCompilerFixtureTests.cpp)
-    target_link_libraries(MaterialCompilerFixtureTests PRIVATE ORGMaterialsMtlx SlabTablesBaked)
+    target_link_libraries(MaterialCompilerFixtureTests PRIVATE ORGMaterialsMtlx)
     set_target_properties(MaterialCompilerFixtureTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     # Compiles documents and prints each program's report, as text or JSON (docs/material/Materials_Compiler.md §10).
     add_executable(MaterialsCompileReport tools/MaterialsCompileReport.cpp)
-    target_link_libraries(MaterialsCompileReport PRIVATE ORGMaterialsMtlx SlabTablesBaked)
+    target_link_libraries(MaterialsCompileReport PRIVATE ORGMaterialsMtlx)
     set_target_properties(MaterialsCompileReport PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     # Writes SlabCore's table of brlib's library functions written in MaterialX (SlabCore/MaterialLibraryFunctions.h; the
     # definitions implemented by node graphs in brlib_ng.mtlx). The table is checked in; MaterialsLibraryFunctionsCheck fails

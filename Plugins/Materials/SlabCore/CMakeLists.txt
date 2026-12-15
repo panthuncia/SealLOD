@@ -78,6 +78,8 @@ add_library(SlabCore STATIC
     "src/SlabStorage.cpp"
     "src/SlabSurface.cpp"
     "src/SlabTables.cpp"
+    "src/SlabTablesBaked.cpp"
+    "src/SlabTablesBaked.inc"
     "src/SlabValidate.cpp"
 )
 target_include_directories(SlabCore PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include")
@@ -112,9 +114,9 @@ target_link_libraries(SlabCompilerTests PRIVATE SlabCore)
 add_executable(SlabNormalFormTests "tests/SlabNormalFormTests.cpp")
 target_link_libraries(SlabNormalFormTests PRIVATE SlabCore)
 
-# Links the baked tables: the fit reads the same tables the GPU does.
+# The fit reads the baked tables, the ones the GPU reads.
 add_executable(SlabFitTests "tests/SlabFitTests.cpp")
-target_link_libraries(SlabFitTests PRIVATE SlabCore SlabTablesBaked)
+target_link_libraries(SlabFitTests PRIVATE SlabCore)
 
 # Storage layout 7: the record encoder and decoder (docs/material/Materials_Storage_Layout.md).
 add_executable(SlabRecordTests "tests/SlabRecordTests.cpp")
@@ -135,37 +137,36 @@ target_compile_definitions(SlabSurfaceTests PRIVATE
 add_executable(MaterialGraphTests "tests/MaterialGraphTests.cpp")
 target_link_libraries(MaterialGraphTests PRIVATE SlabCore)
 add_executable(MaterialReferenceTests "tests/MaterialReferenceTests.cpp")
-target_link_libraries(MaterialReferenceTests PRIVATE SlabCore SlabTablesBaked)
+target_link_libraries(MaterialReferenceTests PRIVATE SlabCore)
 # The compiler's front half (OP2 stage 1; docs/material/Materials_Compiler.md): identity, layouts, instances, slices, coverage
 # classes, families and the compile-evaluate check on purpose-built graphs. The fixtures and MaterialX's test suite run in
 # MaterialCompilerFixtureTests (Plugins/Materials), which links the loader.
 add_executable(MaterialCompilerTests "tests/MaterialCompilerTests.cpp")
-target_link_libraries(MaterialCompilerTests PRIVATE SlabCore SlabTablesBaked)
+target_link_libraries(MaterialCompilerTests PRIVATE SlabCore)
 target_compile_definitions(MaterialCompilerTests PRIVATE
     "SLAB_INPUT_IDS_HLSL_PATH=\"${CMAKE_CURRENT_LIST_DIR}/../shaders/include/materialInputIds.hlsli\"")
 # OP2 stage 2: forward-mode derivatives against central finite differences, and the compiler's budget fit (plans per preset,
 # SurfaceLite, overlay plans, the fit error table per kind pair, the report).
 add_executable(MaterialDerivativeTests "tests/MaterialDerivativeTests.cpp")
-target_link_libraries(MaterialDerivativeTests PRIVATE SlabCore SlabTablesBaked)
+target_link_libraries(MaterialDerivativeTests PRIVATE SlabCore)
 add_executable(MaterialFitCompileTests "tests/MaterialFitCompileTests.cpp")
-target_link_libraries(MaterialFitCompileTests PRIVATE SlabCore SlabTablesBaked)
+target_link_libraries(MaterialFitCompileTests PRIVATE SlabCore)
 # The library's br_openpbr_surface (OP5 stage 1; docs/material/Materials_Cutover.md): variants compile and evaluate as their
 # source, the family coalesces, class 1 coverage, and the UV transform, normal decode and occlusion against written formulas.
 add_executable(MaterialLibraryTests "tests/MaterialLibraryTests.cpp")
-target_link_libraries(MaterialLibraryTests PRIVATE SlabCore SlabTablesBaked)
+target_link_libraries(MaterialLibraryTests PRIVATE SlabCore)
 
 # The f64 reference for scripts (furnace predictions and the like).
 add_executable(SlabReferenceTool "tools/SlabReferenceTool.cpp")
 target_link_libraries(SlabReferenceTool PRIVATE SlabCore)
 
-# The slab tables the renderer uploads, baked by SlabTablesBake into src/SlabTablesBaked.inc (slab::BakedSlabTables). A
-# library of its own, so the bake tool links SlabCore without the file it writes.
-add_library(SlabTablesBaked STATIC "src/SlabTablesBaked.cpp" "src/SlabTablesBaked.inc")
-target_link_libraries(SlabTablesBaked PUBLIC SlabCore)
+# The slab tables the renderer uploads are baked by SlabTablesBake into src/SlabTablesBaked.inc (slab::BakedSlabTables), which
+# SlabCore compiles: its own reference reads the tables the GPU reads (Materials_Cutover.md W82, W85). The bake tool writes the
+# file from BuildSlabTables and never reads it.
 add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
 target_link_libraries(SlabTablesBake PRIVATE SlabCore)
 
-foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests MaterialDerivativeTests MaterialFitCompileTests MaterialLibraryTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBaked SlabTablesBake)
+foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests MaterialDerivativeTests MaterialFitCompileTests MaterialLibraryTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBake)
     set_target_properties(${_slab_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_slab_target} PRIVATE NOMINMAX)
     if(MSVC)

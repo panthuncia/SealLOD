@@ -58,6 +58,19 @@ namespace slab {
 		void PopBack() {
 			if (count > 0) kinds[--count] = ExtensionKind{};
 		}
+		// Removes the kind at index i (later ones move down); nothing past the count.
+		void RemoveAt(uint32_t i) {
+			if (i >= count) return;
+			for (uint32_t k = i; k + 1 < count; ++k) kinds[k] = kinds[k + 1];
+			kinds[--count] = ExtensionKind{};
+		}
+		// The index of a kind, or count when absent.
+		uint32_t IndexOf(ExtensionKind kind) const {
+			for (uint32_t i = 0; i < count; ++i) {
+				if (kinds[i] == kind) return i;
+			}
+			return count;
+		}
 		void Clear() { *this = {}; }
 		bool operator==(const ExtensionKindList& o) const {
 			if (count != o.count) return false;
@@ -69,7 +82,8 @@ namespace slab {
 	};
 
 	// The first list's kinds, then the second's it lacks, up to kMaxExtensionsPerClosure (the fit's merge of two closures'
-	// shapes; Materials_Cutover.md W78).
+	// shapes). A fit plan never merges past it: it drops the second's kinds that would not fit first (DropExtension, SlabFit.h),
+	// so the merged shape and the merged values name the same survivors (Materials_Cutover.md W78).
 	inline ExtensionKindList UnionExtensionKinds(const ExtensionKindList& a, const ExtensionKindList& b) {
 		ExtensionKindList out = a;
 		for (ExtensionKind kind : b) out.Add(kind);

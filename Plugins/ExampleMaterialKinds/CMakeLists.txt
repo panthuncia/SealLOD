@@ -47,7 +47,7 @@ endfunction()
 # The generic kind checks over every kind, the example kinds and the test kinds (tests/TestKinds.h, their HLSL in tests/TestKinds/)
 # registered (CPU; BasicRenderer's SlabKindGenericGpuTests compares the HLSL twins on WARP).
 add_executable(SlabKindGenericTests tests/SlabKindGenericTests.cpp tests/TestKinds.h)
-target_link_libraries(SlabKindGenericTests PRIVATE ORGExampleMaterialKinds SlabTablesBaked)
+target_link_libraries(SlabKindGenericTests PRIVATE ORGExampleMaterialKinds)
 set_target_properties(SlabKindGenericTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 if(MSVC)
     target_compile_options(SlabKindGenericTests PRIVATE /EHsc)

@@ -7,8 +7,9 @@
 //   SLAB_TABLE_GGX(index)     float2: GGX single-scattering albedo split (a, b) at [roughness][mu]
 //   SLAB_TABLE_FON(index)     float:  E_FON(sigma, mu) at [sigma][mu]
 //   SLAB_TABLE_AVERAGE(index) float4: per roughness, 2 x the mu-weighted moments of a, b, a k and b k, k = (1 - Ess) / Ess
-//   SLAB_TABLE_FUZZ(index)    float4: the fuzz lobe's LTC (aInv, bInv), its albedo R and that albedo's cosine-weighted
-//                             average, at [fuzz roughness][mu] (SlabCore SlabTables::fuzz)
+//   SLAB_TABLE_FUZZ(index)    float4: the fuzz LTC lobe's (aInv, bInv), its albedo R and the reciprocal lobe's albedo A at
+//                             [fuzz roughness][mu]; then one row, x the cosine-weighted average of A per fuzz roughness
+//                             (SlabCore SlabTables::fuzz)
 // Axes: perceptual roughness clamped to [SLAB_MIN_ROUGHNESS, 1] in SLAB_TABLE_ROUGHNESS steps, sigma in [0, 1] in
 // SLAB_TABLE_SIGMA steps, mu in [0, 1] in SLAB_TABLE_MU steps; the fuzz table's fuzz roughness and mu both in [0, 1] in
 // SLAB_TABLE_FUZZ_SIZE steps; all endpoints included.
@@ -81,7 +82,7 @@ float SlabLookupFon(float sigma, float mu)
         lerp(SLAB_TABLE_FON(base + SLAB_TABLE_MU), SLAB_TABLE_FON(base + SLAB_TABLE_MU + 1u), tm), ts);
 }
 
-// The fuzz table at (fuzz roughness, mu), bilinear: (aInv, bInv, R, R's average).
+// The fuzz table at (fuzz roughness, mu), bilinear: (aInv, bInv, R, A).
 float4 SlabLookupFuzz(float roughness, float mu)
 {
     uint r0;
@@ -95,13 +96,14 @@ float4 SlabLookupFuzz(float roughness, float mu)
         lerp(SLAB_TABLE_FUZZ(base + SLAB_TABLE_FUZZ_SIZE), SLAB_TABLE_FUZZ(base + SLAB_TABLE_FUZZ_SIZE + 1u), tm), tr);
 }
 
-// The fuzz lobe's albedo averaged over cosine-weighted views, linear in roughness.
+// The reciprocal fuzz lobe's albedo A averaged over cosine-weighted views (the averages row), linear in roughness.
 float SlabFuzzAverage(float roughness)
 {
     uint r0;
     float tr;
     SlabTableCell(roughness, 0.0f, 1.0f, SLAB_TABLE_FUZZ_SIZE, r0, tr);
-    return lerp(SLAB_TABLE_FUZZ(r0 * SLAB_TABLE_FUZZ_SIZE).w, SLAB_TABLE_FUZZ((r0 + 1u) * SLAB_TABLE_FUZZ_SIZE).w, tr);
+    const uint row = SLAB_TABLE_FUZZ_SIZE * SLAB_TABLE_FUZZ_SIZE;
+    return lerp(SLAB_TABLE_FUZZ(row + r0).x, SLAB_TABLE_FUZZ(row + r0 + 1u).x, tr);
 }
 
 // EON's closed-form hemispherical average of E_FON: A (1 + B sigma).

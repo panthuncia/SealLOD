@@ -16,8 +16,8 @@ Target `ORGExampleMaterialKinds` (links SlabCore publicly and the materials modu
 | `EXAMPLE_BRUSH` | Distribution extension 16 | one 16 B unit | A mean-1 modulation of a closure's D, S = 1 + a cos 2 phi about a world direction projected into the tangent plane (amplitude at most 0.95). Node `br_ext_example_brush` (amplitude, direction). `ExampleKinds.h`, `shaders/exampleBrush.hlsli`. |
 
 Each closure kind keeps the default cover role (a dielectric cover of its base) when it sits in a top: covers are each
-closure kind's role, not kinds of their own (plan decision Q3 (c)). The example closures keep every channel at or below
-0.95 (Materials_Cutover.md W86, from D58).
+closure kind's role, not kinds of their own (plan decision Q3 (c)). `EXTERNAL_TWO_TONE`'s examples include a white case (A = B =
+1), which the generic tests' layered furnace holds at 1 under every cover (D58 and W86 closed in OP9.1).
 
 ## Registration
 
