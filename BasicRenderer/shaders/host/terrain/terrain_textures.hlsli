@@ -8,11 +8,14 @@
 //   TerrainHostSampleGrad              SampleMaterialTexture2DGrad: the resident image, and the wanted mip recorded in the
 //                                      streaming feedback buffer (word 2 * id, materialTextureStreaming.hlsli)
 //   TerrainHostTextureFullSize         the streaming metadata's full mip 0 size
-//   TerrainHostResidentTopMip          the streaming metadata's resident top mip
+//   TerrainHostResidentTopMip          the streaming metadata's resident top mip; 31 while the row has no image, whether
+//                                      the texture streams or not
 //   TerrainHostRequestTopMip           the streaming feedback buffer's word for the texture
 //
 // The module's page generation observes the streamed requests (TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER), through materialTextureStreaming.hlsli's
-// BR_TEXTURE_STREAMING_REQUEST_OBSERVER. Readers declare Builtin::PerFrameBuffer (the selected-mip debug view),
+// BR_TEXTURE_STREAMING_REQUEST_OBSERVER. A texture sampled through its stand-in descriptor (no image in its row yet) is
+// observed too, as wanting mip 30 with none resident, streamed or not: a page cached from the stand-in is re-rendered once
+// the image lands (D63). Readers declare Builtin::PerFrameBuffer (the selected-mip debug view),
 // Builtin::Material::TextureStreamingMetadataBuffer and, for requests, Builtin::Material::TextureStreamingFeedbackBuffer (BrTerrain's
 // declareTextures, and each consumer pass).
 
@@ -49,11 +52,16 @@ float2 TerrainHostTextureFullSize(uint streamingId, uint residentWidth, uint res
 uint TerrainHostResidentTopMip(uint streamingId)
 {
     const TextureStreamingGPUInfo streamingInfo = LoadTextureStreamingInfo(streamingId);
+    // No image yet, streamed or not (or no row yet): a page generated from the stand-in waits for it (D63).
+    if (streamingInfo.imageDescriptorIndex == 0xffffffffu)
+    {
+        return 31u;
+    }
     if ((streamingInfo.flags & kTextureStreamingFlagEnabled) == 0u)
     {
         return TERRAIN_HOST_NOT_STREAMED;
     }
-    return streamingInfo.imageDescriptorIndex != 0xffffffffu ? streamingInfo.residentTopMip : 31u;
+    return streamingInfo.residentTopMip;
 }
 
 void TerrainHostRequestTopMip(uint streamingId, uint mip)

@@ -17,7 +17,16 @@ TextureStreamingGPUInfo LoadTextureStreamingInfo(uint streamingTextureID)
     ConstantBuffer<PerFrameBuffer> textureTablePerFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     StructuredBuffer<TextureStreamingGPUInfo> textureStreamingMetadataBuffer =
         ResourceDescriptorHeap[textureTablePerFrame.textureImageTableDescriptorIndex];
-    return textureStreamingMetadataBuffer[streamingTextureID];
+    TextureStreamingGPUInfo row = textureStreamingMetadataBuffer[streamingTextureID];
+    // A row the table does not hold yet reads as zeros: a texture registered after the frame's table was published sits past
+    // its extent or in a row not yet written. A written row always has a mip count, so zeros mean "no image": sampling them
+    // as written would select descriptor 0 (D63: the RVT baked black pages, and recorded no deficit to re-render them).
+    if (row.totalMipCount == 0u && row.imageDescriptorIndex == 0u)
+    {
+        row.imageDescriptorIndex = 0xffffffffu;
+        row.samplerDescriptorIndex = 0xffffffffu;
+    }
+    return row;
 }
 
 // The descriptor a material texture samples: the image its streaming row publishes, else the material's own index.
