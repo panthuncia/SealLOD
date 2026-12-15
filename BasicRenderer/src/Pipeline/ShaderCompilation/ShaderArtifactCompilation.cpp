@@ -200,7 +200,8 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::unordered_set<uint64_t> blended;  // blended programs, by hash (their forward AVBOIT pipelines, below)
 	// Programmable coverage's programs, by hash (their coverage buckets' pipelines, below; OP6.3b).
 	std::map<uint64_t, std::shared_ptr<const slab::mg::Program>> coverage;
-	// Programs with the host's evaluation debug dimensions (the terrain program: MaterialProgramBinding::hostEvaluationDebug).
+	// Programs with the host's evaluation debug dimensions (MaterialProgramBinding::hostEvaluationDebug: the terrain program, and
+	// a program whose reads note their defaults, GeneratedProgram::notesDefaults, as BrMaterialPrograms.cpp EnsureProgram has it).
 	std::unordered_set<uint64_t> hostDebug;
 	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
 	// The providers, the modules' provider libraries among them (OP8.2: registered before anything compiles), as one snapshot.
@@ -236,7 +237,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 				return;
 			}
 			std::scoped_lock lock(mutex);
-			if (converted.terrain) hostDebug.insert(compiled.program->hash.value);
+			if (converted.terrain || source.notesDefaults) hostDebug.insert(compiled.program->hash.value);
 			if (compiled.program->twoSided) twoSided.insert(compiled.program->hash.value);
 			if (compiled.program->alphaMode == slab::mg::AlphaMode::Blend) blended.insert(compiled.program->hash.value);
 			if (br::render::BrMaterialProgramHasCoverageBuckets(*compiled.program, 0u)) coverage.emplace(compiled.program->hash.value, compiled.program);
@@ -274,15 +275,20 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			++result.reyesVariants;
 		}
 		// The terrain program's debug views (MaterialBinKeys.h kMaterialProgramHostDebugViews, as BrMaterialEvaluationProgramDefines
-		// adds them), on both its geometries, as the terrain evaluation's warm list had them.
+		// adds them), on both its geometries, as the terrain evaluation's warm list had them; a program noting its defaults the same
+		// (on the Reyes geometry only when it displaces).
 		// The RVT telemetry variants too (kMaterialProgramHostRvtTelemetry, with and without the debug views; owner decision
 		// 2026-12-14: no first-use compile for the telemetry switch).
 		if (hostDebug.contains(hash)) {
 			for (const bool reyesPatch : { false, true }) {
+				if (reyesPatch && ::materials::DisplacementCase(source) == 0u) continue;
 				for (const uint32_t dims : { 1u, 2u, 3u }) {
 					auto debug = all;
 					if (reyesPatch) debug.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
-					if ((dims & 1u) != 0u) debug.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
+					if ((dims & 1u) != 0u) {
+						debug.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
+						debug.push_back({ L"MATERIALS_PROGRAM_DEFAULTS_VIEW", L"1" });
+					}
 					if ((dims & 2u) != 0u) debug.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
 					defines.push_back(std::move(debug));
 					names.push_back(source.fileName + (reyesPatch ? " (Reyes" : " (") + (reyesPatch ? ", " : "") +

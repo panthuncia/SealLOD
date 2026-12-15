@@ -5,11 +5,15 @@ once, then work from the plan.
 
 ## 1. Where things stand
 
-- **OP8.1, OP8.2 and OP8.3 are done** (2026-12-15): the external kind per pixel and typed closure extensions (OP8.1); the
+- **OP8.1 to OP8.4 are done** (2026-12-15): the external kind per pixel and typed closure extensions (OP8.1); the
   provider API, provider libraries registered by path with late registration, per-program resource declarations, terrain on
   it (OP8.2); the example provider module `Plugins/ExampleMaterialProviders` with a function, a world-planar view its own pass
   writes and a named geometry stream (CLod attribute sets behind the host's per-mesh table), demo scenarios `providers` and
-  `providers-pt` (OP8.3; plan §17). Next: OP8.4, contributors as a module API. Next free numbers: **D63** and **W97**.
+  `providers-pt` (OP8.3); contributors as a module API (`materials::RegisterContributorProgram`), full contributor surfaces
+  with records (`materialSurfaceWriteForm.hlsli`), the example contributor module `Plugins/ExampleContributor` with a coat
+  (scenario `contributor-coat`), opaque instance handles (W8), D61 fixed, and the provider defaults debug view (OP8.4; plan
+  §17). Next: OP8.5, the close-out. Hair still registers through BasicRenderer's OpenPBR entry (W97). Next free numbers:
+  **D65** and **W100**.
 - **OP7 is done** (2026-12-14): OP7.1-OP7.5, OP7.6a and OP7.6b (the blend study's R4 and R5, and OP7's close-out). OP7.6b's
   changes are in the working trees for the orchestrator to commit: ClusterLOD and Terrain (submodules), then BasicRenderer,
   then SARP. Nothing is pushed. Never push.

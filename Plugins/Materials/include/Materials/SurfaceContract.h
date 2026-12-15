@@ -94,6 +94,7 @@ enum Use : uint32_t {
     kEvaluationWrite = 1u << 0,  // material evaluation writes it (unordered access)
     kContributorWrite = 1u << 1, // MaterialsWriteSurface writes it (the materials.surface.write interface)
     kLightingRead = 1u << 2,     // the closure lighting reads it (the deferred, IBL and stochastic hosts' surface loads)
+    kContributorRecordWrite = 1u << 3, // MaterialsWriteSurfaceForm stores a record through it (materials.surface.write.records)
 };
 
 struct Target {
@@ -138,14 +139,23 @@ using ResourceSink = std::function<void(const Target& target, std::shared_ptr<or
 void CreateTargets(uint32_t width, uint32_t height, uint32_t recordStride, const ResourceSink& sink);
 
 // The surface contributor interface: what a pass outside material evaluation declares to write the surface through
-// MaterialsWriteSurface (the V1 targets, the identity planes and the slab header; a contributor's pixel is simple or domain, so
-// it has no record). kWriteInclude defines MaterialsWriteSurface; the host implements its MaterialsHostSurfaceWriteTargets
-// (surfaceTargets.hlsli). The resources carry the host names (HostName).
+// MaterialsWriteSurface (the V1 targets, the identity planes and the slab header: a simple or domain pixel, no record).
+// kWriteInclude defines MaterialsWriteSurface; the host implements its MaterialsHostSurfaceWriteTargets (surfaceTargets.hlsli).
+// The resources carry the host names (HostName).
 inline constexpr std::string_view kWriteInterface = "materials.surface.write";
 inline constexpr std::string_view kWriteInclude = "MaterialsShaders/include/materialSurfaceWrite.hlsli";
 std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources();
 
-// Registers materials.surface.write (kWriteInclude).
+// A contributor's full surface (OP8.4; Materials/ContributorProgram.h): a pass whose program may give a complex pixel declares
+// this beside kWriteInterface and stores the kernel's fitted form with a record from the pool's tail (MaterialsWriteSurfaceForm,
+// kRecordWriteInclude): the record offset target, the record pool and its cursor. The host implements
+// MaterialsHostSurfaceRecordTargets (MaterialsHost/materials_surface_records.hlsli). A pass that declares it runs after the
+// frame's classification (which resets the cursor) and before the closure lighting reads the surface.
+inline constexpr std::string_view kRecordWriteInterface = "materials.surface.write.records";
+inline constexpr std::string_view kRecordWriteInclude = "MaterialsShaders/include/materialSurfaceWriteForm.hlsli";
+std::vector<org::modules::ShaderInterfaceResource> RecordWriteInterfaceResources();
+
+// Registers materials.surface.write (kWriteInclude) and materials.surface.write.records (kRecordWriteInclude).
 void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service);
 
 } // namespace materials::surface

@@ -1500,6 +1500,11 @@ namespace slab::mg {
 					}
 				}
 				if (state != BindingState::Bound && state != BindingState::Deferred) {
+					if (binding && binding->marker) {
+						// A marker declaration with no provider: every sample is marked (the provider defaults debug view).
+						Line("MATERIALS_PROGRAM_NOTE_DEFAULT();");
+						m_gen.out.notesDefaults = true;
+					}
 					return;
 				}
 				const ColorSpace space = state == BindingState::Bound ? binding->sourceColorSpace : decl.colorSpace;
@@ -1524,6 +1529,9 @@ namespace slab::mg {
 				}
 				const ProviderRegistration *provider = state == BindingState::Bound ? binding->provider.get() : nullptr;
 				string condition;
+				// A provider's read without a value at the sample takes the default and notes it (the provider defaults debug view);
+				// a host value or an unbound stream does not.
+				bool notes = false;
 				if (provider && provider->shape == ProviderShape::Function) {
 					// A Function provider (plan §3.3): its own HLSL, bool F(s, out float4 value, out float4 ddx, out float4 ddy), false
 					// for no value at this sample (the default). It never reaches the host.
@@ -1533,6 +1541,7 @@ namespace slab::mg {
 					}
 					m_gen.Include(provider->hlslFile);
 					condition = std::format("{}(s, q, qx, qy)", provider->hlslFunction);
+					notes = true;
 				} else if (provider && provider->shape == ProviderShape::ResourceView) {
 					// A resource view (OP8.3): the generated accessor over the export, its fallback and its state
 					// (materialProviderView.hlsli), addressed by the provider's standard addressing. It never reaches the host.
@@ -1540,6 +1549,7 @@ namespace slab::mg {
 					if (condition.empty()) {
 						return;
 					}
+					notes = true;
 				} else {
 					// A host value, or a geometry stream (unbound, or bound to a stream provider): the host answers a stream per mesh
 					// at the fetch, false where the sample's mesh has none (OP8.3; no presence bits in the instance row).
@@ -1547,12 +1557,18 @@ namespace slab::mg {
 					const HlslInputSource source = stream ? HlslInputSource::Stream : HlslInputSource::Host;
 					const uint32_t slot = m_gen.Input(decl.name, source, T, dual, false);
 					condition = std::format("MaterialsHostInput(s, {}u, 0x{:08x}u, {}u, q, qx, qy)", static_cast<uint32_t>(source), HlslInputId(decl.name), slot);
+					notes = provider != nullptr && provider->shape == ProviderShape::GeometryStream;
 				}
 				string assign = std::format("{} = {};", v, DecodeColor(FromFloat4("q", T), T, space));
 				if (dual) {
 					assign += std::format(" {} = {}; {} = {};", m_grad[n][0][0], FromFloat4("qx", T), m_grad[n][0][1], FromFloat4("qy", T));
 				}
-				Line(std::format("{{ float4 q, qx, qy; if ({}) {{ {} }} }}", condition, assign));
+				if (notes || (binding && binding->marker)) {
+					m_gen.out.notesDefaults = true;
+					Line(std::format("{{ float4 q, qx, qy; if ({}) {{ {} }} else {{ MATERIALS_PROGRAM_NOTE_DEFAULT(); }} }}", condition, assign));
+				} else {
+					Line(std::format("{{ float4 q, qx, qy; if ({}) {{ {} }} }}", condition, assign));
+				}
 			}
 
 			// A resource view's read (OP8.3; plan §3.3 "Resource view"): the coordinate its standard addressing names, read from the
@@ -2660,6 +2676,10 @@ namespace slab::mg {
 		s += "#include \"MaterialsShaders/include/materialProgram.hlsli\"\n";
 		for (const string &inc : gen.includes) {
 			s += "#include \"" + inc + "\"\n";
+		}
+		if (out.notesDefaults) {
+			// A host that shows the provider defaults view defines it before the program (materialProgramEvaluation.hlsli).
+			s += "#ifndef MATERIALS_PROGRAM_NOTE_DEFAULT\n#define MATERIALS_PROGRAM_NOTE_DEFAULT()\n#endif\n";
 		}
 		// The kernel's form capacity (materialKernel.hlsli; preprocessor values, since the surface files size arrays and test them).
 		s += std::format("\n#define {}_FORM_CLOSURES {}\n#define {}_FORM_SINKS {}\n", out.ns, std::max(closures, 1u), out.ns, out.formSinks);

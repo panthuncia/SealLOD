@@ -157,11 +157,11 @@ namespace {
 
 	const materials::ResolveProgramTexture kResolve = [](uint32_t, const RoleBinding &) { return materials::ProgramTextureBinding{}; };
 
-	uint32_t Bind(materials::ProgramRuntime &runtime, uint32_t program) {
+	materials::InstanceHandle Bind(materials::ProgramRuntime &runtime, uint32_t program) {
 		const auto &entry = runtime.Program(program);
-		const uint32_t row = runtime.AddInstance(program, entry.source.instance, kResolve);
-		runtime.Retain(row);
-		return row;
+		const materials::InstanceHandle handle = runtime.AddInstance(program, entry.source.instance, kResolve);
+		runtime.Retain(handle);
+		return handle;
 	}
 
 	void TestProgramsAndInstances() {
@@ -175,13 +175,13 @@ namespace {
 		Require(runtime.Program(a).dynamicLayout.slots.size() == 1u && runtime.Program(a).instanceLayout.slots.size() == 1u, "the value layouts");
 		Require(runtime.Program(b).dynamicLayout.slots.empty(), "the plain program has no per-frame slot");
 
-		const uint32_t a0 = Bind(runtime, a), a1 = Bind(runtime, a), b0 = Bind(runtime, b);
+		const materials::InstanceHandle a0 = Bind(runtime, a), a1 = Bind(runtime, a), b0 = Bind(runtime, b);
 		Require(runtime.ProgramOf(a0) == a && runtime.ProgramOf(a1) == a && runtime.ProgramOf(b0) == b, "instance programs");
 		Require(runtime.Program(a).instances == 2u && runtime.Program(b).instances == 1u, "instance counts");
 		materials::ProgramStorage storage;
 		runtime.BuildStorage(storage);
-		Require(storage.rows.size() == 3u && storage.rows[a0].program == a && storage.rows[b0].program == b, "rows");
-		Require(storage.rows[a0].constantOffset != storage.rows[a1].constantOffset, "each instance has its own block");
+		Require(storage.rows.size() == 3u && storage.rows[a0.Row()].program == a && storage.rows[b0.Row()].program == b, "rows");
+		Require(storage.rows[a0.Row()].constantOffset != storage.rows[a1.Row()].constantOffset, "each instance has its own block");
 		Require(storage.constants.size() * 16u == runtime.Instances().Constants().size(), "the constant pool");
 
 		// A second handle keeps the row; the last release frees it, and the next instance of its layout reuses it.
@@ -190,28 +190,61 @@ namespace {
 		Require(runtime.Instances().FreeRows() == 0u, "a held row is not freed");
 		runtime.Release(a1);
 		Require(runtime.Instances().FreeRows() == 1u && runtime.Program(a).instances == 1u, "the last release frees the row");
-		Require(Bind(runtime, a) == a1, "a freed row is reused by its layout");
+		const materials::InstanceHandle a2 = Bind(runtime, a);
+		Require(a2.Row() == a1.Row() && a2 != a1, "a freed row is reused by its layout, under a new generation");
+		// Releasing past the last use: the freed instance's handle is stale, so the extra release is refused, not counted (W8).
+		Require(runtime.Release(b0) && !runtime.Release(b0) && runtime.Program(b).instances == 0u, "a release past the last is refused");
+
+		// Held in its grace (instanceGraceCommits): live without uses, so a further release is a caller's error and throws.
+		materials::ProgramRuntime::Config graceConfig;
+		graceConfig.instanceGraceCommits = 2u;
+		materials::ProgramRuntime graced(graceConfig);
+		const materials::InstanceHandle g = Bind(graced, graced.Add(Plain()));
+		Require(graced.Release(g) && graced.IsLive(g), "a released instance stays live through its grace");
 		bool threw = false;
 		try {
-			runtime.Release(b0);
-			runtime.Release(b0);
+			graced.Release(g);
 		} catch (const std::logic_error &) {
 			threw = true;
 		}
-		Require(threw, "a row released more often than retained throws");
+		Require(threw, "a live instance released more often than retained throws");
+	}
+
+	// W8: a handle kept past its instance's release is refused by every call, also after another instance took its row, and the
+	// row's new instance is untouched by it.
+	void TestStaleHandles() {
+		materials::ProgramRuntime runtime;
+		const uint32_t a = runtime.Add(Valued());
+		const materials::InstanceHandle old = Bind(runtime, a);
+		Require(runtime.IsLive(old) && old.Valid() && !materials::InstanceHandle{}.Valid(), "a live handle; a default one names nothing");
+		Require(runtime.Release(old) && !runtime.IsLive(old), "the last release makes the handle stale");
+		const materials::InstanceHandle taker = Bind(runtime, a);
+		Require(taker.Row() == old.Row() && taker.Generation() != old.Generation(), "another instance takes the row");
+		Require(!runtime.IsLive(old) && runtime.IsLive(taker), "the old handle stays stale");
+		Require(!runtime.Retain(old) && !runtime.Release(old), "a stale handle is refused (retain, release)");
+		Require(runtime.ProgramOf(old) == materials::kNoProgram && runtime.Uses(old) == 0u, "a stale handle names no program and has no use");
+		Require(!runtime.ReplaceInstance(old, a, runtime.Program(a).source.instance, kResolve), "a stale handle cannot repack the row");
+		Require(!runtime.CopyInstance(old, a).Valid() && runtime.DisplacementTextures(old).empty() && !runtime.HasFamilyData(old),
+				"nor be copied or read");
+		Require(!runtime.AddFamilyInstance(a, old) && !runtime.ReplaceWithFamilyInstance(taker, a, old), "nor lend its family data");
+		runtime.SetDynamicValues({ { old, { { "material.fade", { 0.7f, 0, 0, 0 } } } } });
+		materials::ProgramStorage storage;
+		runtime.BuildStorage(storage);
+		Require(storage.dynamicOffsets[taker.Row()] == UINT32_MAX, "values set through a stale handle do not reach the row's new instance");
+		Require(runtime.Uses(taker) == 1u && runtime.Release(taker) && runtime.Instances().FreeRows() == 1u, "the new instance's uses are its own");
 	}
 
 	void TestValues() {
 		materials::ProgramRuntime runtime;
 		const uint32_t a = runtime.Add(Valued());
 		const uint32_t b = runtime.Add(Plain());
-		const uint32_t a0 = Bind(runtime, a), b0 = Bind(runtime, b);
+		const materials::InstanceHandle a0 = Bind(runtime, a), b0 = Bind(runtime, b);
 		runtime.SetDynamicValues({ { a0, { { "material.fade", { 0.3f, 0, 0, 0 } } } }, { b0, { { "material.fade", { 0.6f, 0, 0, 0 } } } } });
 		runtime.SetObjectValue(42u, "instance.tint", std::array<float, 4>{ 0.9f, 0.5f, 0.2f, 0.0f });
 		materials::ProgramStorage storage;
 		runtime.BuildStorage(storage);
-		Require(storage.dynamicOffsets.size() >= 64u && storage.dynamicOffsets[b0] == UINT32_MAX, "a program without the slot has no record");
-		const uint32_t first = storage.dynamicOffsets[a0];
+		Require(storage.dynamicOffsets.size() >= 64u && storage.dynamicOffsets[b0.Row()] == UINT32_MAX, "a program without the slot has no record");
+		const uint32_t first = storage.dynamicOffsets[a0.Row()];
 		Require(first != UINT32_MAX && first >= 1u, "the per-frame record");
 		std::vector<std::optional<Value>> slots{ Value::Float(0.3) };
 		const auto expected = materials::PackDynamicRecord(runtime.Program(a).dynamicLayout, slots);
@@ -230,8 +263,8 @@ namespace {
 		const auto plain = Plain();
 		const uint32_t a = runtime.Add(Valued());
 		const uint32_t b = runtime.Add(plain);
-		const uint32_t a0 = Bind(runtime, a);
-		const uint32_t b0 = Bind(runtime, b);
+		const materials::InstanceHandle a0 = Bind(runtime, a);
+		const materials::InstanceHandle b0 = Bind(runtime, b);
 		runtime.Release(b0);
 		Require(runtime.Instances().FreeRows() == 0u && runtime.Program(b).instances == 1u, "a released row waits for its grace");
 		runtime.Tick();
@@ -313,15 +346,15 @@ namespace {
 		Require(plain.source.displacementKey == 0u, "no displacement output, no slice key");
 
 		// A displacing instance reads its height at the finest footprint at once (D13).
-		const uint32_t row = runtime.AddInstance(1u, displacing.instance, kStreamed);
+		const materials::InstanceHandle row = runtime.AddInstance(1u, displacing.instance, kStreamed);
 		runtime.Retain(row);
 		const auto heights = runtime.DisplacementTextures(row);
 		Require(!heights.empty() && heights.front().second == materials::kFinestFootprint && heights.front().first >= 100u, "the height's textures at the finest footprint");
 
 		// A copy of the row (OP7.4: a compose variant's instance) is a new row of the given program with the row's data and no use.
-		const uint32_t copy = runtime.CopyInstance(row, 1u);
-		Require(copy != row && runtime.ProgramOf(copy) == 1u && runtime.Uses(copy) == 0u, "a copied row");
-		Require(runtime.FeedbackOffsets(copy) && runtime.FeedbackOffsets(row) && *runtime.FeedbackOffsets(copy) == *runtime.FeedbackOffsets(row),
+		const materials::InstanceHandle copy = runtime.CopyInstance(row, 1u);
+		Require(copy.Row() != row.Row() && runtime.ProgramOf(copy) == 1u && runtime.Uses(copy) == 0u, "a copied row");
+		Require(runtime.FeedbackOffsets(copy.Row()) && runtime.FeedbackOffsets(row.Row()) && *runtime.FeedbackOffsets(copy.Row()) == *runtime.FeedbackOffsets(row.Row()),
 				"the copy keeps the footprint offsets");
 		Require(runtime.DisplacementTextures(copy) == heights, "the copy reads the row's textures");
 
@@ -386,7 +419,7 @@ namespace {
 		Require(runtime.Program(child).InFamily() && runtime.Program(parent).InFamily(), "family members");
 		const auto &childSource = runtime.Program(child).source;
 		Require(!childSource.instance.familyBlock.empty(), "the child's instance has a family block");
-		const uint32_t childRow = runtime.AddInstance(child, childSource.instance, kStreamed);
+		const materials::InstanceHandle childRow = runtime.AddInstance(child, childSource.instance, kStreamed);
 		runtime.Retain(childRow);
 		Require(runtime.HasFamilyData(childRow), "the child's instance keeps its family data");
 		const auto all = [](uint32_t) { return true; };
@@ -402,7 +435,7 @@ namespace {
 		materials::ProgramRuntime fresh;
 		const uint32_t c = fresh.Add(FamilyChild());
 		const uint32_t p = fresh.Add(FamilyParent());
-		const uint32_t cRow = fresh.AddInstance(c, fresh.Program(c).source.instance, kStreamed);
+		const materials::InstanceHandle cRow = fresh.AddInstance(c, fresh.Program(c).source.instance, kStreamed);
 		fresh.Retain(cRow);
 		const materials::ProgramRuntime::CoalesceConfig config{ .pixels = 100u };
 		std::vector<uint32_t> pixels{ 50u, 5000u };
@@ -419,7 +452,7 @@ namespace {
 		const auto &constants = fresh.Instances().Constants();
 		const auto &familyBlock = fresh.Program(c).source.instance.familyBlock;
 		const size_t parentBytes = fresh.Program(p).source.program->Constants().size;
-		Require(parentBytes <= familyBlock.size() && std::memcmp(constants.data() + rows[*parentRow].constantOffset, familyBlock.data(), parentBytes) == 0,
+		Require(parentBytes <= familyBlock.size() && std::memcmp(constants.data() + rows[parentRow->Row()].constantOffset, familyBlock.data(), parentBytes) == 0,
 				"the parent's block from the family block");
 		Require(!fresh.AddFamilyInstance(p, *parentRow), "a parent's instance has no family data");
 	}
@@ -428,8 +461,9 @@ namespace {
 		materials::ProgramRuntime runtime({ .instanceGraceCommits = 0u });
 		const uint32_t child = runtime.Add(FamilyChild());
 		const auto &source = runtime.Program(child).source;
-		const uint32_t row = runtime.AddInstance(child, source.instance, kStreamed);
-		runtime.Retain(row);
+		const materials::InstanceHandle handle = runtime.AddInstance(child, source.instance, kStreamed);
+		runtime.Retain(handle);
+		const uint32_t row = handle.Row();
 		Require(runtime.ReadsStreamedTextures(row) && runtime.FeedbackOffsets(row) != nullptr, "a streamed instance with its offsets");
 
 		// A host readback that answers at once with the words `next` holds.
@@ -667,6 +701,7 @@ namespace {
 int main() {
 	try {
 		TestProgramsAndInstances();
+		TestStaleHandles();
 		TestValues();
 		TestOverlaySources();
 		TestGraceAndRetirement();

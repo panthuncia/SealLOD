@@ -223,4 +223,17 @@ void MaterialsHostWriteSurfaceIdentity(uint2 pixel, MaterialsHostSurfaceIdentity
 #endif
 }
 
+#if defined(MATERIALS_PROGRAM_DEFAULTS_VIEW)
+#include "include/materials/materialDebugViews.hlsli"
+// The provider defaults view (materialProgramEvaluation.hlsli; the bin's debug variant, BrMaterialEvaluationProgramDefines),
+// under its output type only.
+void MaterialsHostWriteProgramDefaults(uint2 pixel, bool defaulted)
+{
+    if (BrMaterialDebugView() == MATERIALS_DEBUG_VIEW_PROVIDER_DEFAULTS)
+    {
+        BrWriteMaterialDebugValue(pixel, defaulted ? MATERIALS_DEBUG_DEFAULT_MARKED : MATERIALS_DEBUG_DEFAULT_CLEAR);
+    }
+}
+#endif
+
 #endif // HOST_MATERIALS_PROGRAM_PIXEL_HLSLI

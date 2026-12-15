@@ -14,6 +14,14 @@
 #define MATERIALS_DEBUG_VIEW_SELECTED_MIP 7u      // the finest mip the material's samples selected
 #define MATERIALS_DEBUG_VIEW_PARALLAX_PIXELS 8u   // where parallax displaced the UVs
 #define MATERIALS_DEBUG_VIEW_BASE_COLOR 9u        // the base colour (albedo), linear
+// Where the program took a declaration's default (Materials_Overhaul_Plan.md §3.3 "Missing"): a provider that had no value at the
+// sample (a function or a view returning false, a mesh without the stream), or a `marker` declaration with no provider, which
+// marks every sample. A `default` declaration with no provider is the usual case and is not marked. The evaluation's own view:
+// a program bin's debug variant notes it (materialProgramEvaluation.hlsli MATERIALS_PROGRAM_DEFAULTS_VIEW).
+#define MATERIALS_DEBUG_VIEW_PROVIDER_DEFAULTS 10u
+// The view's values: a marked sample, and one that read every provider.
+#define MATERIALS_DEBUG_DEFAULT_MARKED float3(1.0f, 0.0f, 1.0f)
+#define MATERIALS_DEBUG_DEFAULT_CLEAR float3(0.0f, 0.25f, 0.0f)
 
 // The surface views, from the guide targets every surface writer stores (materialSurfaceGuides.hlsli: compiled programs,
 // contributors, the terrain and the transitional writer; surfaceRecord.hlsli MaterialsEncodeTree), so one implementation shows

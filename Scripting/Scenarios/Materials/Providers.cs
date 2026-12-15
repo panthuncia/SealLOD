@@ -9,8 +9,13 @@
 //   fallback  registered, the wetness producer off: red the ripple, green the view's fallback (0.5) on both spheres, blue the
 //             mask on the left sphere only (the right one's mesh has no such stream: its default, and one missing pair reported)
 //   wet       the producer on: green the module's texture, red and blue as in fallback
-// Per step <dir>/<mode>/<step>/: raster surface and hdr at a deterministic frame, or path traced accumulation.dds; <dir>/providers.json
-// the example.providers and material.programs replies after each step. SARP scripts/materials_gate.py (check_providers) judges them.
+//   outside   the left sphere moved to (-0.6, 0.5, -3.6), outside the view's region (x, z in [-2, 2]) and past the ripple's radius
+//             (3 m): red and green their defaults per sample (the accessors return false there), blue the mask
+// Per step <dir>/<mode>/<step>/: raster surface and hdr at a deterministic frame, or path traced accumulation.dds; in raster also
+// raw_defaults.bin, the provider defaults debug view (output type 80, materialDebug.hlsli MATERIALS_DEBUG_VIEW_PROVIDER_DEFAULTS:
+// magenta where a read took its default; the ripple's declaration is `marker`, so before the registration every sample is
+// marked); <dir>/providers.json the example.providers and material.programs replies after each step. SARP
+// scripts/materials_gate.py (check_providers) judges them.
 //
 //   set BR_DEMO_EXAMPLE_PROVIDERS=late
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/Providers.cs --script-exit
@@ -25,6 +30,8 @@ using System.Text.Json;
 public sealed class Providers : Scenario
 {
     static readonly string[] Spheres = { "mask_sphere", "mask_sphere_twin" };
+    static readonly (float x, float y, float z) OutsidePosition = (-0.6f, 0.5f, -3.6f);
+    const uint ProviderDefaultsOutput = 80u; // OutputTypes.h MATERIAL_PROVIDER_DEFAULTS
 
     public override async Task Run(ScenarioContext ctx)
     {
@@ -83,6 +90,12 @@ public sealed class Providers : Scenario
         await ctx.Frames(5);
         await Capture(ctx, Path.Combine(dir, "wet"), $"{mode}: the wetness producer on");
         report["wet"] = Snapshot(ctx);
+
+        // A sample outside the view's region and past the ripple's radius: both read their defaults there.
+        models[1].At(OutsidePosition.x, OutsidePosition.y, OutsidePosition.z);
+        await ctx.Frames(5);
+        await Capture(ctx, Path.Combine(dir, "outside"), $"{mode}: the left sphere outside the view's region");
+        report["outside"] = Snapshot(ctx);
         File.WriteAllText(Path.Combine(root, "providers.json"), JsonSerializer.Serialize(report));
         ctx.Log($"providers: captured ({mode}); {JsonSerializer.Serialize(report)}");
     }
@@ -129,6 +142,15 @@ public sealed class Providers : Scenario
             await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },
                 at_frame = atFrame, timeout_seconds = 20.0 });
             ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
+            // The provider defaults view: the evaluation's debug variant writes it (raster only).
+            ctx.Settings.Set("outputType", ProviderDefaultsOutput);
+            await ctx.Frames(10);
+            await ctx.WaitUntilStable();
+            await ctx.Frames(10);
+            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "raw_defaults.bin"), target = "raw:Builtin::DebugVisualization",
+                timeout_seconds = 20.0 });
+            ctx.Settings.Set("outputType", 0u);
+            await ctx.Frames(5);
         }
         ctx.Log($"providers: {what} captured to {directory}");
     }

@@ -70,7 +70,11 @@ public:
 	// or have explicitly failed. Duplicates already in the list are skipped.
 	static void AppendTextureDisplayRequirements(
 		const Material& material, std::vector<br::render::ArtifactRequirement>& requirements);
+	// A row artifact's acceptance: applies it, or retires it quietly when a newer source revision of the row was applied first
+	// (superseded, D61: true, and the material is dirtied again). False when it is refused.
 	bool ApplyMaterialRowArtifact(const br::render::MaterialRowArtifact& row);
+	// Dirties a material by id from any thread (as MarkMaterialDirty).
+	void RedirtyMaterial(uint32_t materialID);
 	void DecrementMaterialUsageCount(const Material& material);
 	void InitializeTextureStreaming(TextureFactory& textureFactory, uint32_t framesInFlight);
 	void ShutdownTextureStreaming();
@@ -164,10 +168,11 @@ private:
 	TaskScope m_snapshotCommitScope;
 	std::atomic_bool m_snapshotCommitScheduled{ false };
 	std::atomic_uint64_t m_snapshotCommitAttempts{ 0 };
-	// Row progress for DescribeSnapshotCommit: requests the graph took, rows applied, rows refused, the last row requested.
+	// Row progress for DescribeSnapshotCommit: requests the graph took, rows applied, refused and superseded, the last row requested.
 	std::atomic_uint64_t m_rowRequestsAccepted{ 0 };
 	std::atomic_uint64_t m_rowsApplied{ 0 };
 	std::atomic_uint64_t m_rowsRefused{ 0 };
+	std::atomic_uint64_t m_rowsSuperseded{ 0 }; // row artifacts retired because a newer revision applied first (D61)
 	std::atomic_uint32_t m_lastRequestedRowMaterial{ 0 };
 	// Dirty-material rows are rebuilt and journaled on the serialized material
 	// acceptance domain, never on the renderer thread.

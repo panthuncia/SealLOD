@@ -46,6 +46,8 @@
 #include "Integrations/Hair/BrHairShaderInterfaces.h"
 #include "Integrations/ExampleProviders/BrExampleProviders.h"
 #include <ExampleMaterialProviders/ExampleProviders.h>
+#include "Integrations/ExampleContributor/BrExampleContributor.h"
+#include <ExampleContributor/ExampleContributor.h>
 #include <Materials/ProviderLibrary.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include <BasicRenderer/Modules/BrModuleHost.h>
@@ -2167,6 +2169,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     br::hair::RegisterBrHairShaderInterfaces(moduleHost, std::filesystem::current_path() / "HairShaders",
         br::shaderstore::SourceRoot() / "shaders" / "host" / "hair");
     br::wind::RegisterBrWindShaderInterfaces(moduleHost, std::filesystem::current_path() / "WindShaders");
+    // The example surface contributor (Plugins/ExampleContributor, OP8.4: analytic spheres written into the surface with a
+    // material program, the coated variant storing records), opt-in: BR_DEMO_EXAMPLE_CONTRIBUTOR=1 adds its prefixes and view
+    // interface (before anything compiles) and its pass; example.contributor switches it.
+    const bool exampleContributor = [] {
+        const char* value = std::getenv("BR_DEMO_EXAMPLE_CONTRIBUTOR");
+        return value && value[0] == '1';
+    }();
+    if (exampleContributor) {
+        br::example_contributor::RegisterBrExampleContributorShaders(moduleHost, std::filesystem::current_path() / "ExampleContributorShaders",
+            br::shaderstore::SourceRoot() / "shaders" / "host" / "example_contributor");
+        spdlog::info("Demo: example surface contributor");
+    }
     const auto hairRuntime = std::make_shared<br::hair::HairRuntime>();
     // Opt-in: BR_DEMO_CLOD_ALPHA=1 adds CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode).
     br::pipeline::DemoPipelineOptions demoPipelineOptions;
@@ -2209,6 +2223,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     }
     if (exampleProviders) {
         br::example_providers::AddBrExampleProvidersExtensions(pipelineRecipe, &moduleHost, exampleProvidersShaders);
+    }
+    if (exampleContributor) {
+        std::string error;
+        if (!br::example_contributor::AddBrExampleContributorExtension(pipelineRecipe, &moduleHost, &error))
+            spdlog::error("Demo: the example surface contributor is not added: {}", error);
     }
     renderer.Initialize(hwnd, x_res, y_res, std::move(pipelineRecipe));
     hairRuntime->Initialize(std::make_shared<br::hair::BrHairSceneSource>(renderer), &moduleHost);
@@ -3481,6 +3500,45 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             return nlohmann::json{ { "registered", br::example_providers::BrExampleProvidersRegistered() }, { "wetness", runtime.wetness.load() },
                 { "phase", runtime.phase.load() }, { "frames", runtime.frames.load() }, { "available_frames", runtime.availableFrames.load() },
                 { "script_rebinds", ScriptPrograms().rebinds.load() }, { "missing_stream_pairs", br::diagnostics::LastMaterialProgramStats().missingStreamPairs } };
+        });
+        // example.contributor {variant, spheres}: the example surface contributor (OP8.4; BR_DEMO_EXAMPLE_CONTRIBUTOR=1): `variant`
+        // "plain", "coat" or "off" picks the program the pass runs (every variant's pipeline is declared with the pass), `spheres`
+        // ([{center: [x, y, z], radius, tint: [r, g, b]}], at most 4) sets the geometry. Replies with the state, the variants'
+        // programs and the pass's counts.
+        m_commands.Register("example.contributor", [](const br::diagnostics::ControlRequest& request) {
+            auto& runtime = ::example_contributor::GetRuntime();
+            const auto variants = br::example_contributor::BrExampleContributorVariants();
+            if (request.args.contains("variant")) {
+                const std::string name = request.args.value("variant", std::string("off"));
+                int index = -1;
+                for (size_t i = 0; i < variants.size(); ++i)
+                    if (variants[i].name == name) index = int(i);
+                if (index < 0 && name != "off") throw std::runtime_error("example.contributor: no variant '" + name + "'");
+                runtime.variant.store(index);
+            }
+            if (request.args.contains("spheres")) {
+                std::vector<::example_contributor::Sphere> spheres;
+                for (const auto& entry : request.args.at("spheres")) {
+                    ::example_contributor::Sphere sphere;
+                    const auto center = entry.value("center", std::vector<float>{ 0.0f, 0.0f, 0.0f });
+                    const auto tint = entry.value("tint", std::vector<float>{ 1.0f, 1.0f, 1.0f });
+                    if (center.size() != 3 || tint.size() != 3) throw std::runtime_error("example.contributor: center and tint take 3 values");
+                    sphere.center = { center[0], center[1], center[2] };
+                    sphere.tint = { tint[0], tint[1], tint[2] };
+                    sphere.radius = entry.value("radius", 0.5f);
+                    spheres.push_back(sphere);
+                }
+                if (spheres.size() > ::example_contributor::kMaxSpheres) throw std::runtime_error("example.contributor: at most 4 spheres");
+                runtime.SetSpheres(std::move(spheres));
+            }
+            nlohmann::json programs = nlohmann::json::array();
+            for (const auto& v : variants)
+                programs.push_back({ { "name", v.name }, { "key", std::format("{:016x}", v.key) }, { "record_words", v.recordWords },
+                    { "closures", v.closures } });
+            const int variant = runtime.variant.load();
+            return nlohmann::json{ { "added", !variants.empty() }, { "variant", variant >= 0 && size_t(variant) < variants.size() ? variants[size_t(variant)].name : std::string("off") },
+                { "spheres", runtime.Spheres().size() }, { "programs", programs }, { "frames", runtime.frames.load() },
+                { "drawn_frames", runtime.drawnFrames.load() } };
         });
         // The modules' publication service: posts, roots and, with BR_MODULE_PUBLICATION_VALIDATE=1, what the frames bound.
         m_commands.Register("module.publications", [](const br::diagnostics::ControlRequest&) {

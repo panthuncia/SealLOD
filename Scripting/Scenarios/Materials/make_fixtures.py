@@ -468,9 +468,7 @@ def main():
     # example providers' stream example.mask); its twin has none, so a program reading the stream takes the default there.
     mask = [min(max(p[1] / 0.5 * 0.5 + 0.5, 0.0), 1.0) for p in ball[0]]
     emit("mask_sphere.glb", ball, clay, scalars={"_example.mask": mask})
-    # (Its material differs from mask_sphere's by a hair: two models whose materials are equal in content, loaded together, have
-    # one refused at its first commit; Materials_Cutover.md D61.)
-    emit("mask_sphere_twin.glb", ball, pbr((0.8, 0.5, 0.31), 0.5, 0.0))
+    emit("mask_sphere_twin.glb", ball, clay)
     # Raster keys from programs (OP6.5): a card facing away from the coverage scene's camera (-Z, its back seen), opaque and
     # one-sided, so only a program's keys (alpha test, two-sided) show it; and its twin, masked and two-sided, whose material
     # already has those keys. Bound to one masked two-sided program, the two must render alike.

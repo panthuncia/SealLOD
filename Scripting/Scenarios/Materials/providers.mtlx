@@ -10,11 +10,14 @@
                               mask_sphere_twin.glb has none
     Each declaration's default is 0, which is what every channel reads until the library registers (BR_DEMO_EXAMPLE_PROVIDERS=late:
     the program links with all three unbound, and recompiles when they register). albedo = 0.1 + 0.8 (ripple, wetness, mask).
+    The ripple's declaration is missing="marker": while it has no provider the provider defaults debug view marks every sample
+    (the other two are "default", the usual case, and unmarked until a sample has no value).
   -->
   <nodegraph name="NG_providers">
     <br_external name="ripple" type="float">
       <input name="name" type="string" value="example.ripple" />
       <input name="default" type="float" value="0.0" />
+      <input name="missing" type="string" value="marker" />
     </br_external>
     <br_external name="wetness" type="float">
       <input name="name" type="string" value="example.wetness" />

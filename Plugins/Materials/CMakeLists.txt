@@ -30,6 +30,7 @@ add_subdirectory(SlabCore)
 add_library(ORGMaterials STATIC
     include/Materials/ClosureLighting.h
     include/Materials/ComposePlans.h
+    include/Materials/ContributorProgram.h
     include/Materials/MaterialBindingSpans.h
     include/Materials/MaterialDynamicRecord.h
     include/Materials/MaterialEvaluation.h
@@ -50,6 +51,7 @@ add_library(ORGMaterials STATIC
     include/Materials/ShaderRoots.h
     include/Materials/SurfaceContract.h
     src/ComposePlans.cpp
+    src/ContributorProgram.cpp
     src/MaterialBindingSpans.cpp
     src/MaterialDynamicRecord.cpp
     src/MaterialEvaluation.cpp
@@ -104,6 +106,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurface.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceGuides.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWrite.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWriteForm.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlib.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlibDispatch.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/overlayPlane.hlsli"

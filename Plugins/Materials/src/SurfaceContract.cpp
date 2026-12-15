@@ -20,6 +20,7 @@ namespace {
 constexpr uint32_t kEval = kEvaluationWrite;
 constexpr uint32_t kContrib = kContributorWrite;
 constexpr uint32_t kLight = kLightingRead;
+constexpr uint32_t kRecords = kContributorRecordWrite;
 
 // The order is the creation order and the order of every declaration list built from it.
 constexpr std::array kTargets{
@@ -35,10 +36,11 @@ constexpr std::array kTargets{
     Target{ "Materials Surface Identity", Format::R32G32_UInt, Group::V1, kEval | kContrib | kLight, plane::Identity },
     // The header, on every covered pixel (layout 7: simple, complex or domain; 0 = background).
     Target{ "Materials Surface Slab Header", Format::R32_UInt, Group::Slab, kEval | kContrib | kLight, plane::SlabHeader },
-    // A complex pixel's record offset and the record pool (layout 7); contributors write only simple and domain pixels.
-    Target{ "Materials Surface Record Offset", Format::R32_UInt, Group::Slab, kEval | kLight, plane::RecordOffset },
-    Target{ "Materials Surface Record Pool", Format::PoolWords, Group::Slab, kEval | kLight, plane::RecordPool },
-    Target{ "Materials Surface Record Cursor", Format::Counter, Group::Slab, kEval, plane::RecordCursor },
+    // A complex pixel's record offset and the record pool (layout 7); a contributor writes them through
+    // materials.surface.write.records only (kRecordWriteInterface, OP8.4).
+    Target{ "Materials Surface Record Offset", Format::R32_UInt, Group::Slab, kEval | kLight | kRecords, plane::RecordOffset },
+    Target{ "Materials Surface Record Pool", Format::PoolWords, Group::Slab, kEval | kLight | kRecords, plane::RecordPool },
+    Target{ "Materials Surface Record Cursor", Format::Counter, Group::Slab, kEval | kRecords, plane::RecordCursor },
     // The host's identity records, one per pixel.
     Target{ "Materials Surface Records", Format::Structured, Group::V1, kEval | kContrib | kLight, plane::Records },
 };
@@ -156,16 +158,30 @@ void CreateTargets(uint32_t width, uint32_t height, uint32_t recordStride, const
     }
 }
 
-std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources()
+namespace {
+
+std::vector<org::modules::ShaderInterfaceResource> UnorderedAccessTo(uint32_t uses)
 {
     std::vector<org::modules::ShaderInterfaceResource> resources;
-    for (std::string& name : TargetNames(kContributorWrite)) {
+    for (std::string& name : TargetNames(uses)) {
         org::modules::ShaderInterfaceResource resource;
         resource.name = std::move(name);
         resource.access = org::modules::ShaderInterfaceAccess::UnorderedAccess;
         resources.push_back(std::move(resource));
     }
     return resources;
+}
+
+} // namespace
+
+std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources()
+{
+    return UnorderedAccessTo(kContributorWrite);
+}
+
+std::vector<org::modules::ShaderInterfaceResource> RecordWriteInterfaceResources()
+{
+    return UnorderedAccessTo(kContributorRecordWrite);
 }
 
 void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service)
@@ -175,6 +191,12 @@ void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service)
     surfaceWrite.include = std::string(kWriteInclude);
     surfaceWrite.resources = WriteInterfaceResources();
     service.RegisterInterface(std::move(surfaceWrite));
+    // A contributor that stores records declares both (OP8.4).
+    org::modules::ShaderInterface recordWrite;
+    recordWrite.id = std::string(kRecordWriteInterface);
+    recordWrite.include = std::string(kRecordWriteInclude);
+    recordWrite.resources = RecordWriteInterfaceResources();
+    service.RegisterInterface(std::move(recordWrite));
 }
 
 } // namespace materials::surface

@@ -18,6 +18,10 @@
 //         out MaterialsInstanceRow row, out MaterialsProgramPixel info)
 //                                           the pixel's kernel input, its instance row and what the surface write stores
 //                                           beside the closures; false: nothing to write
+//   and, when it defines MATERIALS_PROGRAM_DEFAULTS_VIEW (a debug variant),
+//     void MaterialsHostWriteProgramDefaults(uint2 pixel, bool defaulted)
+//                                           the pixel's provider defaults view (materialDebug.hlsli
+//                                           MATERIALS_DEBUG_VIEW_PROVIDER_DEFAULTS): whether any read took its default
 
 #ifndef MATERIAL_PROGRAM_FILE
 #error "materialProgramEvaluation.hlsli: define MATERIAL_PROGRAM_FILE as the generated program's include path"
@@ -29,6 +33,12 @@
 #include "MaterialsShaders/include/surfaceTargets.hlsli"
 #include "MaterialsShaders/include/slabTableLoads.hlsli"
 #include "MaterialsShaders/include/materialProgram.hlsli"
+#if defined(MATERIALS_PROGRAM_DEFAULTS_VIEW)
+// The program notes each read that took its declaration's default (SlabCore MaterialHlsl.cpp: MATERIALS_PROGRAM_NOTE_DEFAULT,
+// empty unless defined before the program).
+static bool g_materialsProgramDefaulted = false;
+#define MATERIALS_PROGRAM_NOTE_DEFAULT() g_materialsProgramDefaulted = true
+#endif
 #include MATERIAL_PROGRAM_FILE
 
 void MaterialProgramPoolStore(uint address, uint value)
@@ -64,6 +74,9 @@ void MaterialEvaluateProgramPixel(uint2 pixel, uint64_t visibility, uint bin, ui
     {
         return;
     }
+#if defined(MATERIALS_PROGRAM_DEFAULTS_VIEW)
+    g_materialsProgramDefaulted = false;
+#endif
     const MaterialsForm form = MaterialsEvaluateFittedKernel(input, row, MaterialsHostSurfaceView(pixel), 0u);
     MaterialsTree tree = MaterialsTreeFromForm(form);
 
@@ -89,6 +102,9 @@ void MaterialEvaluateProgramPixel(uint2 pixel, uint64_t visibility, uint bin, ui
         info.motionVector, encoded.header, encoded.recordWords > 0u, offset);
 #if defined(MATERIALS_HOST_SURFACE_IDENTITY)
     MaterialsHostWriteSurfaceIdentity(pixel, info.identity);
+#endif
+#if defined(MATERIALS_PROGRAM_DEFAULTS_VIEW)
+    MaterialsHostWriteProgramDefaults(pixel, g_materialsProgramDefaulted);
 #endif
 }
 

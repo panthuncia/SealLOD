@@ -86,6 +86,9 @@ enum OutputType {
 	STOCHASTIC_LIGHTING = 77, // Stochastic lighting's lights alone (every analytic light), x / (1 + x) (docs/stochastic_lighting.md).
 	STOCHASTIC_LIGHTING_LOG = 78, // The same, log2(1 + 16 x) / 12 per channel: for measuring from 8-bit captures.
 	BENT_NORMAL = 79, // The world-space bent normal lighting uses (CORTAO's; the shading normal otherwise), * 0.5 + 0.5.
+	// Where a compiled program took a declaration's default (the materials module's provider defaults view, materialDebug.hlsli):
+	// magenta marked, dark green read every provider.
+	MATERIAL_PROVIDER_DEFAULTS = 80,
 };
 
 inline std::vector<std::string> OutputTypeNames = {
@@ -169,4 +172,5 @@ inline std::vector<std::string> OutputTypeNames = {
 	"Stochastic Lighting",
 	"Stochastic Lighting (log, for measuring)",
 	"Bent Normal",
+	"Material Provider Defaults",
 };

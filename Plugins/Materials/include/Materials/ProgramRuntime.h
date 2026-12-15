@@ -6,8 +6,10 @@
 //   - Programs, one entry per generated program, keyed by its file name (GeneratedProgram::fileName). An entry's index is the
 //     program's slot (MaterialsInstanceRow::program) and is never reused: a retired program's key is forgotten, so binding it
 //     again makes a new entry. A program with no instance for `retireIdleCommits` commits retires (Tick).
-//   - Instances: rows of a MaterialInstancePool, reference counted by the host's handles (Retain, Release). The last release
-//     frees the row after `instanceGraceCommits` commits (0: at once), so storage a frame still binds is not reused under it.
+//   - Instances: rows of a MaterialInstancePool, named by opaque handles (InstanceHandle: the row and the row's generation; W8)
+//     and reference counted by the host's uses (Retain, Release). The last release frees the row after `instanceGraceCommits`
+//     commits (0: at once), so storage a frame still binds is not reused under it; freeing bumps the row's generation, so every
+//     call refuses a handle kept past it, even after another instance took the row.
 //   - Values: per-frame dynamic values per instance (the host maps its material rows to instances and sets them), and
 //     per-instance values per object (its stable id) and slot, for every program with that slot.
 //   - Storage: the CPU images of what the kernel's load hooks read (BuildStorage), for the host to upload or publish.
@@ -108,6 +110,24 @@ namespace materials {
 		std::vector<uint32_t> composePlans;             // the compose pass's plan table (ComposePlans.h), the live programs'
 	};
 
+	// An instance (W8): its row in the pool and the generation the row had when the instance took it. Hosts keep it as it is: the
+	// row is what GPU tables name (Row: MaterialsInstanceRow's index, a binding word's), and the runtime refuses a handle whose
+	// row was freed since (IsLive false), whatever instance holds the row now. A default handle names no instance.
+	class InstanceHandle {
+	  public:
+		InstanceHandle() = default;
+		uint32_t Row() const { return m_row; }
+		uint32_t Generation() const { return m_generation; }
+		bool Valid() const { return m_row != UINT32_MAX; }
+		friend bool operator==(const InstanceHandle &, const InstanceHandle &) = default;
+
+	  private:
+		friend class ProgramRuntime;
+		InstanceHandle(uint32_t row, uint32_t generation) : m_row(row), m_generation(generation) {}
+		uint32_t m_row = UINT32_MAX;
+		uint32_t m_generation = 0;
+	};
+
 	class ProgramRuntime {
 	  public:
 		using Values = std::map<std::string, std::array<float, 4>>;
@@ -159,33 +179,39 @@ namespace materials {
 		};
 		void BinRecordWords(std::span<const BinProgram> bins, std::vector<uint32_t> &words) const;
 
-		// Instances. AddInstance returns a row with no use: the host retains it for each handle it keeps.
-		uint32_t AddInstance(uint32_t program, const slab::mg::Instance &instance,
-							 const ResolveProgramTexture &resolve);
-		// Repacks an instance row in place with a new instance of `program` (the row's program or one of the same layout).
-		void ReplaceInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance,
-							 const ResolveProgramTexture &resolve);
-		// A new instance of `program` with row `row`'s data (MaterialInstancePool::Copy): `program` has the row's program's layout
-		// Its footprint offsets are the row's; it keeps no family data. No use: the host retains it.
-		uint32_t CopyInstance(uint32_t row, uint32_t program);
-		void Retain(uint32_t row);
-		// The last release frees the row (after the grace).
-		void Release(uint32_t row);
-		uint32_t ProgramOf(uint32_t row) const { return m_instances.Rows()[row].program; }
-		// The instance's per-role footprint offsets (slab::mg::FeedbackOffsets), set when it is added or replaced.
-		const std::vector<float> *FeedbackOffsets(uint32_t row) const { return row < m_feedbackOffsets.size() ? &m_feedbackOffsets[row] : nullptr; }
-		// Whether a role of the instance reads a streamed texture (a streaming texture id in its span).
-		bool ReadsStreamedTextures(uint32_t row) const;
+		// Instances (W8: by handle). AddInstance returns an instance with no use: the host retains it for each place it keeps it.
+		// Every call taking a handle refuses a stale one (IsLive false): false, kNoProgram, an empty or invalid result.
+		InstanceHandle AddInstance(uint32_t program, const slab::mg::Instance &instance, const ResolveProgramTexture &resolve);
+		// Repacks the instance's row in place with a new instance of `program` (the row's program or one of the same layout).
+		bool ReplaceInstance(InstanceHandle handle, uint32_t program, const slab::mg::Instance &instance, const ResolveProgramTexture &resolve);
+		// A new instance of `program` with the instance's data (MaterialInstancePool::Copy): `program` has the instance's program's
+		// layout. Its footprint offsets are the instance's; it keeps no family data. No use: the host retains it.
+		InstanceHandle CopyInstance(InstanceHandle handle, uint32_t program);
+		bool Retain(InstanceHandle handle);
+		// The last release frees the row (after the grace), which makes every handle of it stale. Releasing a live instance with
+		// no use throws (a host's bookkeeping error); a stale handle is refused (false).
+		bool Release(InstanceHandle handle);
+		// Whether the handle names the instance its row holds: the row has not been freed since the handle was made.
+		bool IsLive(InstanceHandle handle) const {
+			return handle.Row() < m_generations.size() && m_generations[handle.Row()] == handle.Generation() && m_liveRows[handle.Row()];
+		}
+		uint32_t ProgramOf(InstanceHandle handle) const { return IsLive(handle) ? m_instances.Rows()[handle.Row()].program : kNoProgram; }
+		uint32_t Uses(InstanceHandle handle) const { return IsLive(handle) ? m_uses[handle.Row()] : 0u; }
 		// The textures a displacing instance's displacement slice reads, each at kFinestFootprint: a dicer reads the top mip of
 		// the height's resident window at once, before any footprint (Materials_Cutover.md D13). Empty for a non-displacing one.
-		std::vector<TextureFootprint> DisplacementTextures(uint32_t row) const;
-		// The row's handles (0: free, or freed after its grace).
+		std::vector<TextureFootprint> DisplacementTextures(InstanceHandle handle) const;
+		// By row, for what the GPU reports per row (footprint and pixel readbacks): the row's uses (0: free, or freed after its
+		// grace), its per-role footprint offsets (slab::mg::FeedbackOffsets, set when the instance is added or replaced) and
+		// whether a role of it reads a streamed texture (a streaming texture id in its span).
 		uint32_t Uses(uint32_t row) const { return row < m_uses.size() ? m_uses[row] : 0u; }
+		const std::vector<float> *FeedbackOffsets(uint32_t row) const { return row < m_feedbackOffsets.size() ? &m_feedbackOffsets[row] : nullptr; }
+		bool ReadsStreamedTextures(uint32_t row) const;
 		bool IsInstance(uint32_t row) const { return row < m_instances.Rows().size(); }
 		const MaterialInstancePool &Instances() const { return m_instances; }
 
-		// Values. Dynamic values are replaced as a whole set: per instance, the material values the host's rows give it.
-		void SetDynamicValues(std::vector<std::pair<uint32_t, Values>> values);
+		// Values. Dynamic values are replaced as a whole set: per instance, the material values the host's rows give it (stale
+		// handles are skipped).
+		void SetDynamicValues(std::vector<std::pair<InstanceHandle, Values>> values);
 		// Sets (value) or clears (nullopt) an object's per-instance value; every program with that slot reads it.
 		void SetObjectValue(uint64_t objectId, const std::string &slot, std::optional<std::array<float, 4>> value);
 		// Sets (a record, PackOverlayRecord's) or clears (empty) an object's overlay opt-in (Materials/OverlaySources.h): the record
@@ -218,13 +244,13 @@ namespace materials {
 		std::vector<Coalescence> Coalesce(std::span<const uint32_t> pixels, CoalesceConfig config, const std::function<bool(uint32_t)> &live,
 										  const std::function<bool(uint32_t parent, uint32_t child)> &covers);
 		// Whether the instance keeps family data (an instance of a family program added with a family block).
-		bool HasFamilyData(uint32_t row) const { return m_family.contains(row); }
-		// A new instance of `parent` from `familyRow`'s family data (the parent's slots sit at the family's offsets, so its block is
-		// the family block's first bytes; absent inputs take their neutral values). nullopt when the row has no family data or the
-		// layouts do not nest. The row has no use: the host retains it.
-		std::optional<uint32_t> AddFamilyInstance(uint32_t parent, uint32_t familyRow);
-		// Repacks `row` (an instance of `parent`) from `familyRow`'s family data; false when it cannot.
-		bool ReplaceWithFamilyInstance(uint32_t row, uint32_t parent, uint32_t familyRow);
+		bool HasFamilyData(InstanceHandle handle) const { return IsLive(handle) && m_family.contains(handle.Row()); }
+		// A new instance of `parent` from `family`'s family data (the parent's slots sit at the family's offsets, so its block is
+		// the family block's first bytes; absent inputs take their neutral values). nullopt when the instance has no family data,
+		// is stale, or the layouts do not nest. The new instance has no use: the host retains it.
+		std::optional<InstanceHandle> AddFamilyInstance(uint32_t parent, InstanceHandle family);
+		// Repacks `handle` (an instance of `parent`) from `family`'s family data; false when it cannot (either handle stale).
+		bool ReplaceWithFamilyInstance(InstanceHandle handle, uint32_t parent, InstanceHandle family);
 
 	  private:
 		struct FamilyData {
@@ -244,7 +270,10 @@ namespace materials {
 		// A program's compose plans: the screen overlay's, then each compose source's.
 		std::vector<ComposePlan> MakeComposePlans(const slab::mg::Program &program) const;
 		MaterialInstancePool m_instances;
-		std::vector<uint32_t> m_uses; // per instance row
+		std::vector<uint32_t> m_uses;        // per instance row
+		std::vector<uint32_t> m_generations; // per instance row: bumped when the row is freed (W8)
+		std::vector<bool> m_liveRows;        // per instance row: an instance holds it (added, not yet freed)
+		InstanceHandle Took(uint32_t row);   // a row an instance just took: its handle
 		struct Freeing {
 			uint32_t row = 0;
 			uint32_t commits = 0;

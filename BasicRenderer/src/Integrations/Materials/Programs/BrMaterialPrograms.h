@@ -444,7 +444,7 @@ namespace br::render {
 		struct Program;
 		struct PendingBinding {
 			uint32_t program = 0;
-			uint32_t instanceRow = 0;
+			::materials::InstanceHandle instance;
 			std::vector<uint32_t> materialRows;
 			uint32_t commits = 0; // commits it has waited (BR_TEST_PROGRAM_LIVE_DELAY_COMMITS)
 		};
@@ -470,38 +470,39 @@ namespace br::render {
 		// The GPU-modified footprint words' next version, posted only when the feedback grows: every word empty, at its size.
 		void PostFootprints();
 		// D13: a displacing row's height textures asked for at once, at bind and when it goes live, rather than after a readback.
-		void ReportDisplacementTextures(uint32_t instanceRow);
+		void ReportDisplacementTextures(::materials::InstanceHandle instance);
 		// Rows noted with voxel geometry since the last commit: the programs bound to them want their voxel variant.
 		void TakeVoxelGeometryRows();
 		void WantVoxelVariant(uint32_t programIndex);
 		// The table entry of the binding's program, its file written once; UINT32_MAX with `error` set on failure.
 		// With `compose`, the entry is a compose variant (OP7.4): its bins compose the instance's overlay over those sources.
 		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
-		// Instance rows are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
-		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances.
-		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const ::materials::ResolveProgramTexture& resolve);
+		// Instances are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
+		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances. The table keeps the
+		// runtime's handles (W8) and writes their rows into the binding words.
+		::materials::InstanceHandle AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const ::materials::ResolveProgramTexture& resolve);
 		// The displacement bound of an instance row's binding (OP6.4), for the row records' displacement entries.
-		void SetDisplacementBound(uint32_t instanceRow, const MaterialProgramBinding& binding);
+		void SetDisplacementBound(::materials::InstanceHandle instance, const MaterialProgramBinding& binding);
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
 		// variants are live where a child's are.
 		bool ProgramLive(uint32_t programIndex) const;
 		bool CoversVariants(uint32_t parent, uint32_t child) const;
-		// Moves a row's live binding to a new instance row of program `program` in its bin.
-		void MoveLiveRow(uint32_t materialRow, uint32_t instanceRow, uint32_t program);
+		// Moves a row's live binding to a new instance of program `program` in its bin.
+		void MoveLiveRow(uint32_t materialRow, ::materials::InstanceHandle instance, uint32_t program);
 		void RequestPixelCountReadback();
 		// The last pixel counts read back: per-program pixels, coalescing decisions, and the rows they move.
 		void Coalesce();
-		void AddInstanceUse(uint32_t instanceRow);
-		void ReleaseInstanceUse(uint32_t instanceRow);
+		void AddInstanceUse(::materials::InstanceHandle instance);
+		void ReleaseInstanceUse(::materials::InstanceHandle instance);
 		void DropPendingRow(uint32_t materialRow);
 
 		::materials::ProgramRuntime m_runtime;
 		std::vector<std::unique_ptr<Program>> m_programs; // by the runtime's program index
 		std::vector<PendingBinding> m_pending;
-		struct RowInstance { uint32_t program = 0; uint32_t instanceRow = 0; };
+		struct RowInstance { uint32_t program = 0; ::materials::InstanceHandle instance; };
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
-		std::unordered_map<uint32_t, uint32_t> m_liveRows;       // material row -> the instance row its binding words name
-		std::unordered_map<uint32_t, uint32_t> m_rowProxies;     // material row -> its proxy instance row, while it is bound
+		std::unordered_map<uint32_t, ::materials::InstanceHandle> m_liveRows;   // material row -> the instance its binding words name
+		std::unordered_map<uint32_t, ::materials::InstanceHandle> m_rowProxies; // material row -> its proxy instance, while it is bound
 		struct ObjectOverlay {
 			std::string source;         // the source it opts into
 			std::vector<uint32_t> rows; // the material rows it draws

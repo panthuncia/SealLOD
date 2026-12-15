@@ -546,38 +546,23 @@ namespace br::render {
 		return HostProgramBinDefines(written.includePath, source);
 	}
 
+	ContributorProgramHost GetContributorProgramHost() {
+		ContributorProgramHost host;
+		host.providers = ContentProgramProviders();
+		host.options.compile = ContentProgramOptions();
+		host.options.store = &BrMaterialProgramSources();
+		// A program bin's host defines (HostProgramBinDefines without the module's): the program host interface's, then the
+		// debug-info switch. The contributor names its own program host (the module drops MATERIALS_PROGRAM_HOST_FILE), and
+		// contributors do not compose (W25).
+		auto defines = HostProgramBinDefines({}, {});
+		const size_t moduleDefines = ::materials::evaluation::ProgramBinDefines({}, {}).size();
+		host.options.hostDefines.assign(defines.begin() + static_cast<std::ptrdiff_t>(moduleDefines), defines.end());
+		return host;
+	}
+
 	ContributorProgram RegisterContributorProgram(const slab::mg::library::OpenPBRSurfaceArguments& arguments) {
-		ContributorProgram result;
-		const auto providers = ContentProgramProviders();
-		const slab::mg::CompileResult compiled =
-			slab::mg::CompileMaterial(slab::mg::library::BuildOpenPBRSurface(arguments), *providers, ContentProgramOptions());
-		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || compiled.proxy) {
-			result.error = "the program does not compile";
-			for (const auto& diagnostic : compiled.diagnostics) result.error += "; " + diagnostic.message;
-			return result;
-		}
-		const slab::mg::GeneratedProgram source = slab::mg::GenerateProgramHlsl(*compiled.program, *providers);
-		if (!source.ok) {
-			result.error = "the program's HLSL was not generated";
-			return result;
-		}
-		result.defines = WriteContentProgramSource(source, result.error);
-		if (result.defines.empty()) return result;
-		// The contributor's pass is not a bin: no evaluation entry, and the contributor names its own program host. Contributors
-		// do not compose (W25).
-		std::erase_if(result.defines, [](const org::modules::PipelineShaderDefine& d) {
-			return d.name == L"MATERIALS_EVALUATE_PROGRAM" || d.name == L"MATERIALS_PROGRAM_HOST_FILE";
-		});
-		result.key = source.key;
-		const std::vector<uint8_t>& block = compiled.instance.block;
-		result.block.assign((block.size() + 15u) / 16u * 4u, 0u);
-		if (!block.empty()) std::memcpy(result.block.data(), block.data(), block.size());
-		for (const auto& binding : compiled.instance.bindings) result.roles.push_back(binding.file);
-		for (const auto& slot : compiled.program->Constants(slab::mg::ConstantClass::PerInstance).slots) {
-			result.instanceSlots.push_back({ slot.name, slot.offset });
-		}
-		result.ok = true;
-		return result;
+		const ContributorProgramHost host = GetContributorProgramHost();
+		return ::materials::RegisterContributorProgram(slab::mg::library::BuildOpenPBRSurface(arguments), *host.providers, host.options);
 	}
 
 	namespace {
@@ -702,9 +687,9 @@ namespace br::render {
 			t.samplerIndex = AddressMode(role.uaddressmode) | (AddressMode(role.vaddressmode) << 4u);
 			return t;
 		};
-		uint32_t instanceRow = 0;
+		::materials::InstanceHandle instance;
 		try {
-			instanceRow = AddInstance(programIndex, binding, resolve);
+			instance = AddInstance(programIndex, binding, resolve);
 		} catch (const std::exception& e) {
 			return e.what();
 		}
@@ -712,8 +697,8 @@ namespace br::render {
 			DropPendingRow(row);
 			SetBrMaterialRowStreams(row, binding.source.streams); // the missing-stream report and the stream table (OP8.3)
 		}
-		AddInstanceUse(instanceRow); // the pending binding's
-		m_pending.push_back({ programIndex, instanceRow, materialRows });
+		AddInstanceUse(instance); // the pending binding's
+		m_pending.push_back({ programIndex, instance, materialRows });
 		m_dirty = true;
 		spdlog::info("Material programs: '{}' bound to {} material row(s), program {} ({} record words, {} closures after the fit)",
 			binding.material, materialRows.size(), programIndex, m_programs[programIndex]->rt->recordWords,
@@ -752,7 +737,9 @@ namespace br::render {
 			if (registry.defines.size() <= programIndex) registry.defines.resize(programIndex + 1u);
 			registry.defines[programIndex] = HostProgramBinDefines(program->rt->includePath, binding.source);
 			if (registry.hostEvaluationDebug.size() <= programIndex) registry.hostEvaluationDebug.resize(programIndex + 1u, false);
-			registry.hostEvaluationDebug[programIndex] = binding.hostEvaluationDebug;
+			// The host's debug dimensions: the binding's (the terrain's), or a program whose reads note their defaults (the provider
+			// defaults view, materialProgramEvaluation.hlsli).
+			registry.hostEvaluationDebug[programIndex] = binding.hostEvaluationDebug || binding.source.notesDefaults;
 			// The proxy's bins also serve rows bound to programs whose geometry variant is not live yet: they read the row's
 			// proxy instance (materials_program_pixel.hlsli; Materials_Cutover.md stage 14b).
 			if (&binding == BrMaterialProxyProgram()) registry.defines[programIndex].push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" });
@@ -762,7 +749,7 @@ namespace br::render {
 		// evaluation entry.
 		program->forward.eligible = binding.program->alphaMode == slab::mg::AlphaMode::Blend && program->DisplacementCase() == 0u &&
 			programIndex + 1u <= kMaterialRasterMaxForwardProgramSlot;
-		program->hostEvaluationDebug = binding.hostEvaluationDebug;
+		program->hostEvaluationDebug = binding.hostEvaluationDebug || binding.source.notesDefaults;
 		if (program->forward.eligible) {
 			for (uint32_t skinned = 0; skinned < 2u; ++skinned) {
 				program->forward.buckets[skinned].flags = BrMaterialProgramForwardFlags(binding.program->twoSided, skinned != 0u,
@@ -804,14 +791,14 @@ namespace br::render {
 		try {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
 				// The runtime refreshes the instance's family data with it.
-				m_runtime.ReplaceInstance(found->second.instanceRow, programIndex, binding.instance, resolve);
-				SetDisplacementBound(found->second.instanceRow, binding);
+				m_runtime.ReplaceInstance(found->second.instance, programIndex, binding.instance, resolve);
+				SetDisplacementBound(found->second.instance, binding);
 				// A row live on a family parent repacks its instance there too (stage 5d).
-				if (m_runtime.HasFamilyData(found->second.instanceRow) && !binding.instance.familyBlock.empty()) {
+				if (m_runtime.HasFamilyData(found->second.instance) && !binding.instance.familyBlock.empty()) {
 					if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
 						const uint32_t liveProgram = m_runtime.ProgramOf(live->second);
 						if (liveProgram != programIndex && liveProgram != m_proxyProgram)
-							m_runtime.ReplaceWithFamilyInstance(live->second, liveProgram, found->second.instanceRow);
+							m_runtime.ReplaceWithFamilyInstance(live->second, liveProgram, found->second.instance);
 					}
 				}
 				// Its proxy instance too (the path tracer's fallback, stage 9).
@@ -823,17 +810,17 @@ namespace br::render {
 				m_dirty = true;
 				return {};
 			}
-			const uint32_t instanceRow = AddInstance(programIndex, binding, resolve);
+			const ::materials::InstanceHandle instance = AddInstance(programIndex, binding, resolve);
 			DropPendingRow(materialRow);
 			SetBrMaterialRowStreams(materialRow, binding.source.streams); // the missing-stream report and the stream table (OP8.3)
 			// The row's target: its own use, and the pending binding's. The live binding (if any) keeps its instance until the new
 			// one goes live.
-			if (const auto old = m_rowInstances.find(materialRow); old != m_rowInstances.end()) ReleaseInstanceUse(old->second.instanceRow);
-			m_rowInstances[materialRow] = { programIndex, instanceRow };
-			AddInstanceUse(instanceRow);
-			AddInstanceUse(instanceRow);
-			m_pending.push_back({ programIndex, instanceRow, { materialRow } });
-			ReportDisplacementTextures(instanceRow);
+			if (const auto old = m_rowInstances.find(materialRow); old != m_rowInstances.end()) ReleaseInstanceUse(old->second.instance);
+			m_rowInstances[materialRow] = { programIndex, instance };
+			AddInstanceUse(instance);
+			AddInstanceUse(instance);
+			m_pending.push_back({ programIndex, instance, { materialRow } });
+			ReportDisplacementTextures(instance);
 			// Its family data, for running on a parent (stage 5d), is the instance's: the runtime kept it, the textures resolved now.
 			if (IsVoxelGeometryRow(materialRow)) WantVoxelVariant(programIndex);
 			// Until it goes live, a row with no live binding renders through the proxy (stage 5c); a live row keeps its program.
@@ -843,13 +830,12 @@ namespace br::render {
 				MaterialProgramBinding proxyBinding = *BrMaterialProxyProgram();
 				proxyBinding.instance = *proxy;
 				ReleaseRowProxy(materialRow);
-				const uint32_t proxyRow = AddInstance(m_proxyProgram, proxyBinding, resolve);
-				AddInstanceUse(proxyRow);
-				m_rowProxies[materialRow] = proxyRow;
+				const ::materials::InstanceHandle proxyInstance = AddInstance(m_proxyProgram, proxyBinding, resolve);
+				AddInstanceUse(proxyInstance);
+				m_rowProxies[materialRow] = proxyInstance;
 				// A row live on the proxy (its offer's default instance, stage 14b) takes the new instance at once.
-				if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end() && live->second < m_runtime.Instances().Rows().size()
-					&& m_runtime.Instances().Rows()[live->second].program == m_proxyProgram)
-					MoveLiveRow(materialRow, proxyRow, m_proxyProgram);
+				if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end() && m_runtime.ProgramOf(live->second) == m_proxyProgram)
+					MoveLiveRow(materialRow, proxyInstance, m_proxyProgram);
 			}
 		} catch (const std::exception& e) {
 			return e.what();
@@ -858,14 +844,16 @@ namespace br::render {
 		return {};
 	}
 
-	uint32_t BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
+	::materials::InstanceHandle BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
 		const ::materials::ResolveProgramTexture& resolve) {
-		const uint32_t instanceRow = m_runtime.AddInstance(programIndex, binding.instance, resolve);
-		SetDisplacementBound(instanceRow, binding);
-		return instanceRow;
+		const ::materials::InstanceHandle instance = m_runtime.AddInstance(programIndex, binding.instance, resolve);
+		SetDisplacementBound(instance, binding);
+		return instance;
 	}
 
-	void BrMaterialProgramTable::SetDisplacementBound(uint32_t instanceRow, const MaterialProgramBinding& binding) {
+	void BrMaterialProgramTable::SetDisplacementBound(::materials::InstanceHandle instance, const MaterialProgramBinding& binding) {
+		if (!m_runtime.IsLive(instance)) return;
+		const uint32_t instanceRow = instance.Row();
 		if (m_displacementBounds.size() <= instanceRow) {
 			m_displacementBounds.resize(instanceRow + 1u, 0.0f);
 			m_displacementTerrainScale.resize(instanceRow + 1u, false);
@@ -875,21 +863,26 @@ namespace br::render {
 		m_displacementTerrainScale[instanceRow] = binding.displacementScale == MaterialDisplacementScale::Terrain;
 	}
 
-	void BrMaterialProgramTable::AddInstanceUse(uint32_t instanceRow) { m_runtime.Retain(instanceRow); }
+	void BrMaterialProgramTable::AddInstanceUse(::materials::InstanceHandle instance) {
+		if (!m_runtime.Retain(instance))
+			spdlog::error("Material programs: a use of instance row {} (generation {}), which was freed (a stale handle, W8)", instance.Row(),
+				instance.Generation());
+	}
 
-	void BrMaterialProgramTable::ReleaseInstanceUse(uint32_t instanceRow) {
-		if (m_runtime.Uses(instanceRow) == 0u) {
-			spdlog::error("Material programs: instance row {} released more often than used", instanceRow);
+	void BrMaterialProgramTable::ReleaseInstanceUse(::materials::InstanceHandle instance) {
+		if (m_runtime.Uses(instance) == 0u) {
+			spdlog::error("Material programs: instance row {} (generation {}) released more often than used{}", instance.Row(), instance.Generation(),
+				m_runtime.IsLive(instance) ? "" : " (a stale handle, W8)");
 			return;
 		}
-		m_runtime.Release(instanceRow);
+		m_runtime.Release(instance);
 	}
 
 	void BrMaterialProgramTable::DropPendingRow(uint32_t materialRow) {
 		for (auto it = m_pending.begin(); it != m_pending.end();) {
 			std::erase(it->materialRows, materialRow);
 			if (it->materialRows.empty()) {
-				ReleaseInstanceUse(it->instanceRow);
+				ReleaseInstanceUse(it->instance);
 				it = m_pending.erase(it);
 			} else {
 				++it;
@@ -926,13 +919,12 @@ namespace br::render {
 		EnsureProxyProgram();
 		// A row live on the proxy (the default instance it got at its offer) moves to the new instance without a gap.
 		const auto live = m_liveRows.find(materialRow);
-		const bool liveOnProxy = m_proxyProgram != UINT32_MAX && live != m_liveRows.end() && live->second < m_runtime.Instances().Rows().size()
-			&& m_runtime.Instances().Rows()[live->second].program == m_proxyProgram;
+		const bool liveOnProxy = m_proxyProgram != UINT32_MAX && live != m_liveRows.end() && m_runtime.ProgramOf(live->second) == m_proxyProgram;
 		if (liveOnProxy) {
 			DropPendingRow(materialRow);
 			ReleaseRowProxy(materialRow);
 			if (const auto target = m_rowInstances.find(materialRow); target != m_rowInstances.end()) {
-				ReleaseInstanceUse(target->second.instanceRow);
+				ReleaseInstanceUse(target->second.instance);
 				m_rowInstances.erase(target);
 			}
 		} else {
@@ -941,11 +933,11 @@ namespace br::render {
 		if (m_proxyProgram == UINT32_MAX) return;
 		MaterialProgramBinding proxyBinding = *BrMaterialProxyProgram();
 		proxyBinding.instance = proxy;
-		const uint32_t proxyRow = AddInstance(m_proxyProgram, proxyBinding, resolve);
-		AddInstanceUse(proxyRow);
+		const ::materials::InstanceHandle proxyInstance = AddInstance(m_proxyProgram, proxyBinding, resolve);
+		AddInstanceUse(proxyInstance);
 		// Made live by the commit's waiting-row pass once the proxy is published, like a row waiting for its program.
-		m_rowProxies[materialRow] = proxyRow;
-		if (liveOnProxy) MoveLiveRow(materialRow, proxyRow, m_proxyProgram);
+		m_rowProxies[materialRow] = proxyInstance;
+		if (liveOnProxy) MoveLiveRow(materialRow, proxyInstance, m_proxyProgram);
 		m_dirty = true;
 	}
 
@@ -967,7 +959,7 @@ namespace br::render {
 		DropPendingRow(materialRow);
 		ReleaseRowProxy(materialRow);
 		if (const auto target = m_rowInstances.find(materialRow); target != m_rowInstances.end()) {
-			ReleaseInstanceUse(target->second.instanceRow);
+			ReleaseInstanceUse(target->second.instance);
 			m_rowInstances.erase(target);
 		}
 		if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
@@ -1003,8 +995,8 @@ namespace br::render {
 			stats.liveRows += m_bindingWords[2u * row] != 0u ? 1u : 0u;
 		}
 		for (const PendingBinding& p : m_pending) stats.pendingRows += static_cast<uint32_t>(p.materialRows.size());
-		for (const auto& [row, instanceRow] : m_liveRows) {
-			const uint32_t program = m_runtime.Instances().Rows()[instanceRow].program;
+		for (const auto& [row, instance] : m_liveRows) {
+			const uint32_t program = m_runtime.ProgramOf(instance);
 			if (program == m_proxyProgram) {
 				++stats.proxyRows;
 			} else if (const auto target = m_rowInstances.find(row); target != m_rowInstances.end() && target->second.program != program) {
@@ -1158,14 +1150,14 @@ namespace br::render {
 			{
 				uint32_t made = 0;
 				uint32_t onParents = 0;
-				for (const auto& [row, proxyRow] : m_rowProxies) {
+				for (const auto& [row, proxyInstance] : m_rowProxies) {
 					if (m_liveRows.contains(row)) continue;
 					const auto target = m_rowInstances.find(row);
-					if (target != m_rowInstances.end() && m_runtime.HasFamilyData(target->second.instanceRow)) {
+					if (target != m_rowInstances.end() && m_runtime.HasFamilyData(target->second.instance)) {
 						const uint32_t parent = m_runtime.FindFamilyParent(target->second.program, [this](uint32_t q) { return ProgramLive(q); });
 						if (parent != ::materials::kNoProgram) {
-							if (const auto instanceRow = m_runtime.AddFamilyInstance(parent, target->second.instanceRow)) {
-								MoveLiveRow(row, *instanceRow, parent);
+							if (const auto instance = m_runtime.AddFamilyInstance(parent, target->second.instance)) {
+								MoveLiveRow(row, *instance, parent);
 								++onParents;
 								continue;
 							}
@@ -1173,10 +1165,10 @@ namespace br::render {
 					}
 					if (!proxyReady) continue;
 					if (2u * row + 1u >= m_bindingWords.size()) m_bindingWords.resize(2u * row + 2u, 0u);
-					m_bindingWords[2u * row] = proxyRow + 1u;
+					m_bindingWords[2u * row] = proxyInstance.Row() + 1u;
 					m_bindingWords[2u * row + 1u] = proxy.bin;
-					AddInstanceUse(proxyRow);
-					m_liveRows[row] = proxyRow;
+					AddInstanceUse(proxyInstance);
+					m_liveRows[row] = proxyInstance;
 					++made;
 				}
 				if (onParents != 0u) {
@@ -1213,19 +1205,19 @@ namespace br::render {
 			}
 			for (const uint32_t row : it->materialRows) {
 				if (2u * row + 1u >= m_bindingWords.size()) m_bindingWords.resize(2u * row + 2u, 0u);
-				m_bindingWords[2u * row] = it->instanceRow + 1u;
+				m_bindingWords[2u * row] = it->instance.Row() + 1u;
 				m_bindingWords[2u * row + 1u] = program.bin;
 				// The row's live binding holds a use; the one it replaces gives its use back.
-				AddInstanceUse(it->instanceRow);
+				AddInstanceUse(it->instance);
 				if (const auto live = m_liveRows.find(row); live != m_liveRows.end()) ReleaseInstanceUse(live->second);
-				m_liveRows[row] = it->instanceRow;
+				m_liveRows[row] = it->instance;
 			}
 			if (!program.live) spdlog::info("Material programs: {} live in bin {}", program.rt->name, program.bin);
 			m_programs[it->program]->live = true;
 			// Its streamed textures hold their bootstrap mip until a footprint reaches streaming: readiness waits for it (D12).
-			m_footprintFeedback.NoteLive(it->instanceRow, m_runtime);
-			ReportDisplacementTextures(it->instanceRow);
-			ReleaseInstanceUse(it->instanceRow); // the pending binding's
+			m_footprintFeedback.NoteLive(it->instance.Row(), m_runtime);
+			ReportDisplacementTextures(it->instance);
+			ReleaseInstanceUse(it->instance); // the pending binding's
 			it = m_pending.erase(it);
 			m_dirty = true;
 		}
@@ -1278,14 +1270,14 @@ namespace br::render {
 												 : ::materials::WordsReadback::Request{});
 	}
 
-	void BrMaterialProgramTable::ReportDisplacementTextures(uint32_t instanceRow) {
+	void BrMaterialProgramTable::ReportDisplacementTextures(::materials::InstanceHandle instance) {
 		// The dicer evaluates displacement at points with zero gradients (clodProgramDisplacement.hlsli), so it reads the top mip of
 		// the height's resident window. Until a footprint arrives that window is the bootstrap mip, and the surface dices flat
 		// (Materials_Cutover.md D13). The program's displacement slice's textures are asked for at their finest now. The readback's
 		// footprints take over at the next policy ticks, and the window comes down to the screen's demand after streaming's
 		// downgrade wait.
 		if (!m_footprintSink) return;
-		if (const auto reports = m_runtime.DisplacementTextures(instanceRow); !reports.empty()) m_footprintSink(reports);
+		if (const auto reports = m_runtime.DisplacementTextures(instance); !reports.empty()) m_footprintSink(reports);
 	}
 
 	::materials::WordsReadback::Request BrMaterialProgramTable::ReadbackRequest(const std::shared_ptr<org::IResourceResolver>& resolver,
@@ -1487,13 +1479,13 @@ namespace br::render {
 		return true;
 	}
 
-	void BrMaterialProgramTable::MoveLiveRow(uint32_t materialRow, uint32_t instanceRow, uint32_t program) {
+	void BrMaterialProgramTable::MoveLiveRow(uint32_t materialRow, ::materials::InstanceHandle instance, uint32_t program) {
 		if (2u * materialRow + 1u >= m_bindingWords.size()) m_bindingWords.resize(2u * materialRow + 2u, 0u);
-		m_bindingWords[2u * materialRow] = instanceRow + 1u;
+		m_bindingWords[2u * materialRow] = instance.Row() + 1u;
 		m_bindingWords[2u * materialRow + 1u] = m_programs[program]->bin;
-		AddInstanceUse(instanceRow);
+		AddInstanceUse(instance);
 		if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) ReleaseInstanceUse(live->second);
-		m_liveRows[materialRow] = instanceRow;
+		m_liveRows[materialRow] = instance;
 		m_dirty = true;
 	}
 
@@ -1623,8 +1615,8 @@ namespace br::render {
 		}
 		// The live rows of coalesced programs move to their parents, each on an instance from its target's family data.
 		std::vector<uint32_t> rows;
-		for (const auto& [row, instanceRow] : m_liveRows) {
-			const uint32_t program = m_runtime.ProgramOf(instanceRow);
+		for (const auto& [row, instance] : m_liveRows) {
+			const uint32_t program = m_runtime.ProgramOf(instance);
 			if (program < m_programs.size() && m_programs[program]->rt->coalescedInto != ::materials::kNoProgram) rows.push_back(row);
 		}
 		uint32_t moved = 0;
@@ -1633,9 +1625,9 @@ namespace br::render {
 			const auto target = m_rowInstances.find(row);
 			if (target == m_rowInstances.end() || target->second.program != program) continue;
 			const uint32_t parent = m_programs[program]->rt->coalescedInto;
-			const auto instanceRow = m_runtime.AddFamilyInstance(parent, target->second.instanceRow);
-			if (!instanceRow) continue;
-			MoveLiveRow(row, *instanceRow, parent);
+			const auto instance = m_runtime.AddFamilyInstance(parent, target->second.instance);
+			if (!instance) continue;
+			MoveLiveRow(row, *instance, parent);
 			++moved;
 		}
 		// What the bins hold (P1): bins with pixels, program bins among them, near-empty ones; logged on change.
@@ -1827,9 +1819,9 @@ namespace br::render {
 			m_rayHitLiveRows = rayHitLive;
 		}
 		uint32_t proxyRows = 1024u;
-		for (const auto& [row, proxyRow] : m_rowProxies) proxyRows = (std::max)(proxyRows, row + 1u);
+		for (const auto& [row, proxyInstance] : m_rowProxies) proxyRows = (std::max)(proxyRows, row + 1u);
 		std::vector<uint32_t> proxies(proxyRows, 0u);
-		for (const auto& [row, proxyRow] : m_rowProxies) proxies[row] = proxyRow + 1u;
+		for (const auto& [row, proxyInstance] : m_rowProxies) proxies[row] = proxyInstance.Row() + 1u;
 		// The record words of the bins this table holds (the runtime's, from program metadata).
 		{
 			std::vector<::materials::ProgramRuntime::BinProgram> bins;
@@ -1929,18 +1921,18 @@ namespace br::render {
 	void BrMaterialProgramTable::GiveDynamicValues() {
 		// The runtime packs the records; the table gives each instance row the dynamic values of the material row that binds it
 		// (live, target or pending; the first such row when several share an instance).
-		std::vector<std::pair<uint32_t, ::materials::ProgramRuntime::Values>> values;
+		std::vector<std::pair<::materials::InstanceHandle, ::materials::ProgramRuntime::Values>> values;
 		if (!m_dynamicValues.empty()) {
-			std::unordered_set<uint32_t> seen;
-			const auto give = [&](uint32_t materialRow, uint32_t instanceRow) {
+			std::unordered_set<uint32_t> seen; // instance rows
+			const auto give = [&](uint32_t materialRow, ::materials::InstanceHandle instance) {
 				const auto found = m_dynamicValues.find(materialRow);
-				if (found == m_dynamicValues.end() || !seen.insert(instanceRow).second) return;
-				values.emplace_back(instanceRow, found->second);
+				if (found == m_dynamicValues.end() || !seen.insert(instance.Row()).second) return;
+				values.emplace_back(instance, found->second);
 			};
-			for (const auto& [materialRow, instanceRow] : m_liveRows) give(materialRow, instanceRow);
-			for (const auto& [materialRow, target] : m_rowInstances) give(materialRow, target.instanceRow);
+			for (const auto& [materialRow, instance] : m_liveRows) give(materialRow, instance);
+			for (const auto& [materialRow, target] : m_rowInstances) give(materialRow, target.instance);
 			for (const PendingBinding& pending : m_pending) {
-				for (uint32_t materialRow : pending.materialRows) give(materialRow, pending.instanceRow);
+				for (uint32_t materialRow : pending.materialRows) give(materialRow, pending.instance);
 			}
 		}
 		m_runtime.SetDynamicValues(std::move(values));

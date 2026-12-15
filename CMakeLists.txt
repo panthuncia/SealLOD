@@ -445,6 +445,9 @@ add_subdirectory("Plugins/ExampleMaterialKinds")
 # Material providers supplied from outside the materials module (OP8.3): a function, a world-planar view its own pass writes and a
 # geometry stream, declared in a provider library; the demo registers them (src/Integrations/ExampleProviders).
 add_subdirectory("Plugins/ExampleMaterialProviders")
+# A surface contributor outside the materials module (OP8.4): analytic spheres a compute pass writes into the canonical surface
+# with a material program, a coated one storing records; the demo adds it (src/Integrations/ExampleContributor).
+add_subdirectory("Plugins/ExampleContributor")
 # The renderer compiles the modules' shaders at run time from a folder per module in its runtime root (beside shaders/), each
 # registered as the module's include prefix (src/Integrations/BrModuleShaderRoots.cpp: br::RegisterRendererShaderIncludePrefixes,
 # and the module again from its options' shaderDirectory). The VSM's come from VsmShaders/ ("VsmShaders/" prefix), through
@@ -571,6 +574,9 @@ example_material_kinds_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/Basi
 # The example material providers' HLSL and provider library (Plugins/ExampleMaterialProviders), registered as
 # "ExampleProvidersShaders/" by the demo at startup.
 example_providers_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleProvidersShaders")
+# The example contributor's HLSL (Plugins/ExampleContributor), registered as "ExampleContributorShaders/" by the demo when
+# BR_DEMO_EXAMPLE_CONTRIBUTOR=1.
+example_contributor_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleContributorShaders")
 foreach(_slab_gpu_test SlabGpuTests SlabComposeGpuTests SlabSurfaceGpuTests)
     if(TARGET ${_slab_gpu_test})
         add_dependencies(${_slab_gpu_test} BasicRenderer_MaterialsShaders)
@@ -581,6 +587,7 @@ add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")
 add_subdirectory("BasicRenderer/src/Integrations/Hair" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/Hair")
 add_subdirectory("BasicRenderer/src/Integrations/ExampleProviders" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/ExampleProviders")
+add_subdirectory("BasicRenderer/src/Integrations/ExampleContributor" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/ExampleContributor")
 
 add_subdirectory("CLodCacheTool")
 add_subdirectory("LensCore")

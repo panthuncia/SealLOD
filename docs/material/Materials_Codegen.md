@@ -123,6 +123,11 @@ includes `materialKernel.hlsli`.
   hash of the name and `slot` indexes `GeneratedProgram::inputs`.
 - Streams sit behind the row's presence bit. Space transforms read `MaterialsHostSpaceMatrix` and the implicit
   `Tworld`/`Bworld`/`Nworld` inputs.
+- (OP8.3, OP8.4) A function provider calls its own HLSL, a resource view `MaterialsViewRead`; a stream is a host input of
+  source `Stream` answered per mesh (no presence bit). Generator 15: where a provider's read (function, view, stream) returns
+  false the program takes the default and calls `MATERIALS_PROGRAM_NOTE_DEFAULT()`, and a `marker` declaration with no
+  provider calls it unconditionally; the file defines the macro empty unless the host defined it first
+  (`GeneratedProgram::notesDefaults`; the provider defaults debug view, `materialProgramEvaluation.hlsli`).
 
 **Custom nodes.**
 - The node's definition or its provider names a file and a function. The file is added to the program's includes.

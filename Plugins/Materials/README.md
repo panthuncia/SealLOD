@@ -102,6 +102,27 @@ instance are reported, W94), the export, its fallback texel when the state's ava
 the mesh's named CLod attribute sets), false where the mesh has none, so the declaration's default applies. The instance row
 carries no stream presence bits.
 
+Where a provider's read has no value at a sample (a function or view returning false, a mesh without the stream) the program
+takes the declaration's default and notes it, as it does always for a `marker` declaration with no provider
+(`MATERIALS_PROGRAM_NOTE_DEFAULT`, `GeneratedProgram::notesDefaults`; OP8.4). A program bin compiled with
+`MATERIALS_PROGRAM_DEFAULTS_VIEW` (a host's debug variant) hands each pixel's note to the host's
+`MaterialsHostWriteProgramDefaults`: the debug view `MATERIALS_DEBUG_VIEW_PROVIDER_DEFAULTS` (`materialDebug.hlsli`). Other hosts
+compile the notes out (W98).
+
+Contributors (OP8.4; `include/Materials/ContributorProgram.h`) are passes that write the surface of their own pixels (hair, grass,
+`Plugins/ExampleContributor`). `materials::RegisterContributorProgram(graph, providers, options)` compiles a surface graph against
+the host's providers and writes the program through the host's `ProgramSourceStore`, and returns what the contributor's pipeline
+compiles with (`defines`: the module's program defines, then `ContributorOptions::hostDefines`), its constant block, roles and
+instance slots, and `recordWords` and `closures`. With `ContributorOptions::records` a program that is not one simple slab (several
+closures, covers, extensions) defines `MATERIALS_CONTRIBUTOR_RECORD_WORDS`, and the pass writes the full surface with
+`MaterialsWriteSurfaceForm` (`shaders/include/materialSurfaceWriteForm.hlsli`, interface `materials.surface.write.records`): it
+encodes the kernel's form and takes its record from the pool's tail (`RecordCursor` word 0, grown by the host from the readback).
+A one-slab program keeps `MaterialsWriteSurface`, with no record. Materials knows nothing of the contributor's geometry: its
+host answers the program's host and `Stream` reads from its own data.
+
+The program runtime's instances are named by `InstanceHandle` (row and generation; W8, closed in OP8.4): a handle whose row was
+freed is refused by every call, so a stale handle cannot reach the instance that took its row.
+
 `tools/MaterialsNodeImport.py` translates MaterialX's genglsl function bodies to HLSL. It writes three checked-in files:
 `shaders/include/mxStdlib.hlsli` (the library), `shaders/include/mxStdlibDispatch.hlsli` (call any of them by table index)
 and `SlabCore/src/MaterialNodeImport.inc` (the table). Do not edit them by hand: rerun the tool. SlabCore compiles the

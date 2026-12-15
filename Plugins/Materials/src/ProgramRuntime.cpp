@@ -176,22 +176,33 @@ namespace materials {
 		return retired;
 	}
 
-	uint32_t ProgramRuntime::AddInstance(uint32_t program, const slab::mg::Instance &instance,
-										 const ResolveProgramTexture &resolve) {
+	InstanceHandle ProgramRuntime::Took(uint32_t row) {
+		if (row >= m_uses.size()) {
+			m_uses.resize(row + 1u, 0u);
+			m_generations.resize(row + 1u, 0u);
+			m_liveRows.resize(row + 1u, false);
+		}
+		m_liveRows[row] = true;
+		return InstanceHandle(row, m_generations[row]);
+	}
+
+	InstanceHandle ProgramRuntime::AddInstance(uint32_t program, const slab::mg::Instance &instance, const ResolveProgramTexture &resolve) {
 		RuntimeProgram &entry = m_programs.at(program);
 		const uint32_t row = m_instances.Add(program, *entry.source.program, instance, entry.source.source, resolve, false);
-		if (row >= m_uses.size()) m_uses.resize(row + 1u, 0u);
+		const InstanceHandle handle = Took(row);
 		++entry.instances;
 		entry.idleCommits = 0;
 		NoteInstance(row, program, instance, resolve, false);
-		return row;
+		return handle;
 	}
 
-	void ProgramRuntime::ReplaceInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance,
+	bool ProgramRuntime::ReplaceInstance(InstanceHandle handle, uint32_t program, const slab::mg::Instance &instance,
 										 const ResolveProgramTexture &resolve) {
+		if (!IsLive(handle)) return false;
 		const RuntimeProgram &entry = m_programs.at(program);
-		m_instances.Replace(row, *entry.source.program, instance, entry.source.source, resolve, false);
-		NoteInstance(row, program, instance, resolve, true);
+		m_instances.Replace(handle.Row(), *entry.source.program, instance, entry.source.source, resolve, false);
+		NoteInstance(handle.Row(), program, instance, resolve, true);
+		return true;
 	}
 
 	void ProgramRuntime::NoteInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance, const ResolveProgramTexture &resolve, bool replace) {
@@ -222,9 +233,10 @@ namespace materials {
 		return false;
 	}
 
-	std::vector<TextureFootprint> ProgramRuntime::DisplacementTextures(uint32_t row) const {
+	std::vector<TextureFootprint> ProgramRuntime::DisplacementTextures(InstanceHandle handle) const {
 		std::vector<TextureFootprint> reports;
-		if (row >= m_instances.Rows().size()) return reports;
+		if (!IsLive(handle)) return reports;
+		const uint32_t row = handle.Row();
 		const uint32_t programIndex = m_instances.Rows()[row].program;
 		if (programIndex >= m_programs.size()) return reports;
 		const RuntimeProgram &program = m_programs[programIndex];
@@ -241,35 +253,47 @@ namespace materials {
 		return reports;
 	}
 
-	uint32_t ProgramRuntime::CopyInstance(uint32_t row, uint32_t program) {
+	InstanceHandle ProgramRuntime::CopyInstance(InstanceHandle handle, uint32_t program) {
+		if (!IsLive(handle)) return {};
 		RuntimeProgram &entry = m_programs.at(program);
+		const uint32_t row = handle.Row();
 		const uint32_t copy = m_instances.Copy(row, program);
-		if (copy >= m_uses.size()) m_uses.resize(copy + 1u, 0u);
+		const InstanceHandle made = Took(copy);
 		++entry.instances;
 		entry.idleCommits = 0;
 		if (copy >= m_feedbackOffsets.size()) m_feedbackOffsets.resize(copy + 1u);
 		m_feedbackOffsets[copy] = row < m_feedbackOffsets.size() ? m_feedbackOffsets[row] : std::vector<float>{};
 		m_family.erase(copy);
-		return copy;
+		return made;
 	}
 
-	void ProgramRuntime::Retain(uint32_t row) { ++m_uses.at(row); }
+	bool ProgramRuntime::Retain(InstanceHandle handle) {
+		if (!IsLive(handle)) return false;
+		++m_uses[handle.Row()];
+		return true;
+	}
 
-	void ProgramRuntime::Release(uint32_t row) {
-		if (row >= m_uses.size() || m_uses[row] == 0u) throw std::logic_error("an instance row released more often than retained");
-		if (--m_uses[row] != 0u) return;
+	bool ProgramRuntime::Release(InstanceHandle handle) {
+		if (!IsLive(handle)) return false;
+		const uint32_t row = handle.Row();
+		if (m_uses[row] == 0u) throw std::logic_error("an instance released more often than retained");
+		if (--m_uses[row] != 0u) return true;
 		if (m_config.instanceGraceCommits == 0u) {
 			Free(row);
 		} else {
 			m_freeing.push_back({ row, 0u });
 		}
+		return true;
 	}
 
 	void ProgramRuntime::Free(uint32_t row) {
 		// Retained again during its grace: kept.
-		if (m_uses[row] != 0u) return;
+		if (m_uses[row] != 0u || !m_liveRows[row]) return;
 		const uint32_t program = m_instances.Rows()[row].program;
 		m_instances.Remove(row);
+		// Every handle of the row is stale from here (W8): the next instance to take it gets the next generation.
+		m_liveRows[row] = false;
+		++m_generations[row];
 		if (program < m_programs.size() && m_programs[program].instances != 0u) --m_programs[program].instances;
 		std::erase_if(m_dynamicValues, [row](const auto &entry) { return entry.first == row; });
 		m_family.erase(row);
@@ -368,8 +392,9 @@ namespace materials {
 		};
 	}
 
-	std::optional<uint32_t> ProgramRuntime::AddFamilyInstance(uint32_t parent, uint32_t familyRow) {
-		const auto family = m_family.find(familyRow);
+	std::optional<InstanceHandle> ProgramRuntime::AddFamilyInstance(uint32_t parent, InstanceHandle familyHandle) {
+		if (!IsLive(familyHandle)) return std::nullopt;
+		const auto family = m_family.find(familyHandle.Row());
 		if (family == m_family.end() || parent >= m_programs.size()) return std::nullopt;
 		const FamilyData data = family->second; // AddInstance may rehash m_family
 		const auto instance = MakeFamilyInstance(parent, data);
@@ -377,17 +402,23 @@ namespace materials {
 		return AddInstance(parent, *instance, FamilyResolve(parent, data));
 	}
 
-	bool ProgramRuntime::ReplaceWithFamilyInstance(uint32_t row, uint32_t parent, uint32_t familyRow) {
-		const auto family = m_family.find(familyRow);
+	bool ProgramRuntime::ReplaceWithFamilyInstance(InstanceHandle handle, uint32_t parent, InstanceHandle familyHandle) {
+		if (!IsLive(handle) || !IsLive(familyHandle)) return false;
+		const auto family = m_family.find(familyHandle.Row());
 		if (family == m_family.end() || parent >= m_programs.size()) return false;
 		const FamilyData data = family->second;
 		const auto instance = MakeFamilyInstance(parent, data);
 		if (!instance) return false;
-		ReplaceInstance(row, parent, *instance, FamilyResolve(parent, data));
-		return true;
+		return ReplaceInstance(handle, parent, *instance, FamilyResolve(parent, data));
 	}
 
-	void ProgramRuntime::SetDynamicValues(std::vector<std::pair<uint32_t, Values>> values) { m_dynamicValues = std::move(values); }
+	void ProgramRuntime::SetDynamicValues(std::vector<std::pair<InstanceHandle, Values>> values) {
+		m_dynamicValues.clear();
+		m_dynamicValues.reserve(values.size());
+		for (auto &[handle, set] : values) {
+			if (IsLive(handle)) m_dynamicValues.emplace_back(handle.Row(), std::move(set));
+		}
+	}
 
 	void ProgramRuntime::SetObjectValue(uint64_t objectId, const std::string &slot, std::optional<std::array<float, 4>> value) {
 		if (value) {

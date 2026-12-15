@@ -49,8 +49,9 @@ namespace slab::mg {
 	// plan tables or sink defines: overlays compose after evaluation, in the compose pass). 13: OP8.1b (extension nodes:
 	// MaterialsClosure.extensions and extensionParameters, <ns>_EXTENSIONS and kClosureExtensionComponents; record inputs past
 	// four floats in record1). 14: OP8.3 (no stream presence bits: the host answers a stream per mesh; function providers call
-	// their own HLSL, resource views the generated accessor, materialProviderView.hlsli).
-	inline constexpr uint32_t kHlslGeneratorVersion = 14;
+	// their own HLSL, resource views the generated accessor, materialProviderView.hlsli). 15: OP8.4 (a provider read that takes its
+	// default notes it, MATERIALS_PROGRAM_NOTE_DEFAULT, for the provider defaults debug view; a marker declaration always).
+	inline constexpr uint32_t kHlslGeneratorVersion = 15;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {
@@ -143,6 +144,9 @@ namespace slab::mg {
 		std::vector<HlslInput> inputs;
 		std::vector<HlslMatrixInput> matrices;
 		std::vector<std::string> streams; // geometry streams the program reads, sorted (the host's missing-stream report checks them)
+		// Whether a read can take its declaration's default and notes it (MATERIALS_PROGRAM_NOTE_DEFAULT, the provider defaults
+		// debug view, materialDebug.hlsli): a provider's read (function, view, stream) or a marker declaration with no provider.
+		bool notesDefaults = false;
 		std::vector<HlslSample> samples;
 		FeedbackPlan feedback; // footprint feedback: the bases FeedbackFootprint reports and each role's base and offset
 		HlslSurfaceLayout surface;

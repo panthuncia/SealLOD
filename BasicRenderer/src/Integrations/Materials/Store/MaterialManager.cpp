@@ -1538,7 +1538,30 @@ bool MaterialManager::ApplyMaterialRowArtifact(const br::render::MaterialRowArti
 	// Reached from the row reservation's acceptance callback, which the graph
 	// dispatches on TaskDomain::MaterialAcceptance.
 	RegistryLock registryLock(m_registryMutex);
+	// Superseded (D61): a newer source revision of the row was applied first, by a usage reservation's first-use commit
+	// (CreateMaterialUsageReservation), which applies its own capture of the material directly. The newest revision wins: this
+	// older artifact retires without applying, and the material is dirtied again, so a flush compares its current content with
+	// the row now applied and submits a row only where they differ.
+	if (const auto current = m_materialRowSourceRevisions.find(row.materialID);
+		current != m_materialRowSourceRevisions.end() && current->second > row.sourceRevision) {
+		basic_telemetry::AddCounter("SARP.Material.RowApplySuperseded");
+		m_rowsSuperseded.fetch_add(1, std::memory_order_relaxed);
+		registryLock.Unlock();
+		RedirtyMaterial(row.materialID);
+		return true;
+	}
 	return ApplyMaterialRowArtifactLocked(row);
+}
+
+void MaterialManager::RedirtyMaterial(uint32_t materialID) {
+	if (OnMaterialAcceptanceDomain()) {
+		if (m_dirtyMaterialIDSet.insert(materialID).second) m_dirtyMaterialIDs.push_back(materialID);
+		ScheduleDirtyMaterialFlush();
+		return;
+	}
+	PostMaterialMutation([this, materialID] {
+		if (m_dirtyMaterialIDSet.insert(materialID).second) m_dirtyMaterialIDs.push_back(materialID);
+	});
 }
 
 bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialRowArtifact& row) {
@@ -2800,10 +2823,10 @@ void MaterialManager::NoteRowRefused(const br::render::MaterialRowArtifact& row,
 }
 
 std::string MaterialManager::DescribeSnapshotCommit() const {
-	auto text = std::format("commit attempts {} scheduled {} desired revision {} acknowledged {}; rows requested {} applied {} refused {}",
+	auto text = std::format("commit attempts {} scheduled {} desired revision {} acknowledged {}; rows requested {} applied {} refused {} superseded {}",
 		m_snapshotCommitAttempts.load(std::memory_order_relaxed), m_snapshotCommitScheduled.load(std::memory_order_acquire), m_materialStateRevision,
 		m_acknowledgedMaterialPublishedRevision, m_rowRequestsAccepted.load(std::memory_order_relaxed), m_rowsApplied.load(std::memory_order_relaxed),
-		m_rowsRefused.load(std::memory_order_relaxed));
+		m_rowsRefused.load(std::memory_order_relaxed), m_rowsSuperseded.load(std::memory_order_relaxed));
 	if (const auto material = m_lastRequestedRowMaterial.load(std::memory_order_relaxed); material && m_rendererStateRequests) {
 		const auto row = m_rendererStateRequests->Diagnose({ br::render::ArtifactKind::Material, material, 0 });
 		text += std::format("; last row material {}: desired {} revision {} readiness {} blockers {} error '{}' chain '{}'", material,
