@@ -696,6 +696,7 @@ namespace br::render {
 		for (const uint32_t row : materialRows) {
 			DropPendingRow(row);
 			SetBrMaterialRowStreams(row, binding.source.streams); // the missing-stream report and the stream table (OP8.3)
+			m_scriptedRows.insert(row); // content offers and results for the row no longer replace it (D64)
 		}
 		AddInstanceUse(instance); // the pending binding's
 		m_pending.push_back({ programIndex, instance, materialRows });
@@ -954,6 +955,7 @@ namespace br::render {
 	}
 
 	void BrMaterialProgramTable::UnbindRow(uint32_t materialRow) {
+		m_scriptedRows.erase(materialRow);
 		SetRowRasterKeys(materialRow, std::nullopt);
 		SetBrMaterialRowStreams(materialRow, {});
 		DropPendingRow(materialRow);

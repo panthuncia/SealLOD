@@ -32,7 +32,8 @@ the table and the general extension path compile out, and a closure holds the gl
 | Record | `materials.surface.record-pool`, a structured buffer of uint (new) | Complex pixels only |
 
 A **simple** pixel stores exactly what it stores today: the guide targets and the header. A **complex** pixel adds 4 B
-of offset and its record. A **domain** pixel (a contributor's own BSDF) stores the guide targets and the header.
+of offset and its record. A **domain** pixel (a contributor's own BSDF) stores the guide targets and the header. A
+contributor whose material program is not one simple slab writes a complex pixel like evaluation does (OP8.4, section 4.1).
 
 Retired at layout 7: Payload0 and Payload1 (the coat), `br.surface.slab-fuzz`, `br.surface.slab-glint` and
 `materials.surface.slab-ext`. Their contents move into the record. The material table lookup for EON sigma
@@ -152,7 +153,9 @@ block is one contiguous run of 32 words.
   holds `O`.
 - **Word `k` of the record is at pool word `O + 32 k`.** A reader needs only `O`; it never needs `R`.
 - A contributor in the tail region allocates one block per wave with one atomic; the same formula holds with `i` its
-  lane.
+  lane. Built in OP8.4: `MaterialsWriteSurfaceForm` (`materialSurfaceWriteForm.hlsli`, through
+  `surfaceRecordAllocation.hlsli`) adds the wave's complex pixels' words to the record cursor's word 0 after the
+  classification reset it, as the compose pass does; `Plugins/ExampleContributor`'s coated variant is the first user.
 
 `SlabRecordTests` checks the formula on bins of sizes 1 to 100 and record sizes 1 to 24 words: every word has its own
 address inside its bin, and word `k` of neighbouring records is adjacent.
@@ -424,7 +427,8 @@ The coordinator folds these in.
 
 ## 10. Open
 
-- The GPU twin and its tests (OP4). The CPU code is the reference for it.
+- The GPU twin is done: layout 7's in OP4, layout 8's in OP8.1b (`surfaceRecord.hlsli`, `MaterialsSurfaceGpuTests`). The
+  CPU code stays the reference for it.
 - A compact `Slab` interface payload (8 B: `T(1)`, scalar F0 and F90, roughness) for medium closures whose F0 and F90 are
   grey. It would bring a coat over a base from 44 B to 36 B. Not measured; it needs a feature bit in the shape word's
   reserved bits.

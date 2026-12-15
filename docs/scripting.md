@@ -90,7 +90,44 @@ The examples are in [`Scripting/Scenarios/`](../Scripting/Scenarios):
 Their models are in `assets/`, written by `assets/make_assets.py`.
 
 Scenarios in subfolders need more than the scripting API: `hair/` drives the hair plugin's commands
-([hair.md](hair.md)). The tests compile them but run only the examples above on the fake host.
+([hair.md](hair.md)), and `Materials/` drives the materials commands below. The tests compile them but run only the
+examples above on the fake host.
+
+### The materials scenarios
+
+`Scripting/Scenarios/Materials/` holds the materials overhaul's fixtures
+([Materials_Overhaul_Plan.md](material/Materials_Overhaul_Plan.md)). Each file's header comment names its steps, its
+environment variables (output directory, modes) and how to launch it; SARP's `scripts/materials_gate.py` runs and judges
+them (`--scenarios`). They use these demo commands (`ctx.Commands.Invoke`, also served on the control pipe):
+
+| Command | Fields | What it does |
+|---|---|---|
+| `material.program` | `material`, `file`, `name`, `expect`, ... | Binds a compiled MaterialX program to every row of the named material ([Materials_Program_Bins.md](material/Materials_Program_Bins.md)). A scripted bind outranks the row's content program: a content compile that lands later leaves the row alone until `material.unbind` (D64). |
+| `material.unbind` | `name` (default `*`, all) | Removes the rows' program bindings, scripted or content. |
+| `material.programs` | | The program table's counts: programs, bins, live rows, displacement, forward, ray-hit and coverage rows, `missing_stream_pairs` (OP8.3). |
+| `material.set`, `material.time`, `material.dynamic`, `material.instance`, `material.overlay` | | Edits a material's base colour, holds the program time, sets a dynamic or per-instance value, opts an object into an overlay source. |
+| `example.providers` | `register`, `wetness`, `phase` | The example provider module (`Plugins/ExampleMaterialProviders`). `register: true` registers its provider library now, mid-run, so the programs that named its providers unbound recompile and rebind; `wetness` switches its view's producer pass (off: the view reads its fallback); `phase` moves the pattern. Replies with `registered`, `wetness`, `phase`, `frames`, `available_frames`, `script_rebinds` and `missing_stream_pairs`. |
+| `example.contributor` | `variant`, `spheres` | The example surface contributor (`Plugins/ExampleContributor`). `variant` is `plain` (one slab), `coat` (a coated program that stores records) or `off`; `spheres` is a list of at most 4 `{center: [x, y, z], radius, tint: [r, g, b]}`. Replies with the state, each variant's program (`name`, `key`, `record_words`, `closures`) and `frames`/`drawn_frames`. |
+| `surface.pick` | `x`, `y` | Decodes one pixel of the canonical surface (family, closures, records). |
+
+The example modules are opt-in, because their shader prefixes must be registered before anything compiles:
+
+| Variable | Effect |
+|---|---|
+| `BR_DEMO_EXAMPLE_PROVIDERS=startup` | Registers the example providers' shader root and provider library at startup, with the wetness pass. |
+| `BR_DEMO_EXAMPLE_PROVIDERS=late` | Registers the shader root and the pass, but the library only when `example.providers {register: true}` asks (`providers`, `providers-pt`). |
+| `BR_DEMO_EXAMPLE_CONTRIBUTOR=1` | Registers the example contributor's shaders, view interface and pass (`contributor-coat`); `example.contributor` then switches it. |
+
+The example closure kinds (`Plugins/ExampleMaterialKinds`) need no switch: the demo registers them at startup.
+
+**Debug views.** The `outputType` setting selects the renderer's debug output (`OutputTypes.h`). Output type 80,
+`MATERIAL_PROVIDER_DEFAULTS`, is the provider defaults view: magenta where a provider read of a material program took its
+default for the sample (a function or view returning false, such as a sample outside the view's region; a mesh without
+the stream), or where the program reads a `marker` declaration that no provider is bound to; dark green (0, 0.25, 0)
+elsewhere on program pixels. A view read through its fallback is not marked, and neither is an unbound `default`
+declaration. Only program bins draw it, in their debug variant (Materials_Cutover.md
+W98); ray hits, the path tracer, forward buckets and contributors do not. `Providers.cs` sets it with
+`ctx.Settings.Set("outputType", 80u)` and restores 0.
 
 **Implicit usings.** The compiler adds `System`, `System.Collections.Generic`, `System.Linq`, `System.Threading`,
 `System.Threading.Tasks` and `BasicRenderer.Scripting` (`ScenarioCompiler.GlobalUsings`).

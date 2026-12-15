@@ -5,7 +5,7 @@ The slab material system as an OpenRenderGraph module, extracted from BasicRende
 
 | Path | Contents |
 |---|---|
-| `SlabCore/` | The slab material language's CPU side: graph, validation, compiler, closure/cover/variant kinds with their CPU twins, the f64 reference, the storage encoding and the lookup tables. Targets `SlabCore`, `SlabTablesBaked`, its tests and tools. Needs openpbr-bsdf's LTC data (`SLABCORE_OPENPBR_BSDF_DIR`). |
+| `SlabCore/` | The slab material language's CPU side: graph, validation, compiler, closure kinds (each with its cover role) and closure extension kinds with their CPU twins, the f64 reference, the storage encoding (layout 8) and the lookup tables. Targets `SlabCore`, `SlabTablesBaked`, its tests and tools. Needs openpbr-bsdf's LTC data (`SLABCORE_OPENPBR_BSDF_DIR`). |
 | `include/Materials/Materials.h` | Target `ORGMaterials::Materials`: the shader prefix `MaterialsShaders/`, the host prefix `MaterialsHost/`, the resource names (`materials::res::*`, `materials::evaluation::res::*`, scan prefix `Materials::`) and the closure lookup tables a host uploads (`LookupTables()`). |
 | `include/Materials/MaterialEvaluation.h` | Material classification and evaluation (`materials::evaluation`): the seven passes (`Pass`, one per `Stage`, in order), their pipelines through the host's `IModulePipelineService`, the evaluation programs (`ProgramPipelineDesc`, `ProgramCache`) and the command layout. The host supplies `Options`: its resource declarations, per-frame bins and programs, and each program's defines. |
 | `shaders/materialClassify.hlsl`, `shaders/materialEvaluate.hlsl` | The passes' entry points (staged at the `MaterialsShaders/` root). Classification sorts the visibility buffer's pixels by bin (`materialClassification.hlsli`, `materialPrefixScan.hlsli`); evaluation runs a bin's compiled program over each pixel the host resolves and writes the surface (`materialProgramEvaluation.hlsli`, `materialSurfaceWrite.hlsli`). |
@@ -22,7 +22,14 @@ A host:
 
 BasicRenderer still keeps an adapter in `BasicRenderer/shaders/Include/slab/` (`slabLighting.hlsli`: its FragmentInfo to the
 closures). The contributor write (`materials.surface.write`) is the module's `shaders/include/materialSurfaceWrite.hlsli`;
-`Include/slab/surfaceContributor.hlsli` only forwards to it until hair's surface write includes the module's file.
+`Include/slab/surfaceContributor.hlsli` only forwards to it until hair's surface write includes the module's file (a hair
+session change, with W97 below).
+
+Three in-tree modules show what a module outside this one can add, each linking no more of it than it needs:
+[`Plugins/ExampleMaterialKinds`](../ExampleMaterialKinds/README.md) (closure kinds and a closure extension, OP8.1),
+[`Plugins/ExampleMaterialProviders`](../ExampleMaterialProviders/README.md) (a function, a resource view and a geometry
+stream, declared in a provider library, OP8.3) and [`Plugins/ExampleContributor`](../ExampleContributor/README.md) (a
+contributor pass with a coated program, OP8.4). The last two link no materials library at all.
 
 ## Public surface
 
@@ -81,6 +88,18 @@ output is a surface with a declared shape (one Slab closure, with or without a g
 field surface's ([Materials_Codegen.md](../../docs/material/Materials_Codegen.md), "Custom surface nodes"). A node is implemented by
 its own file and function or by a registered `Function` provider of its definition's name, as value custom nodes are.
 
+Registered kinds (`include/Materials/MaterialKinds.h`; P5b.5, OP8.1) are how a module adds closure kinds and closure
+extensions: a SlabCore model (`ClosureKindModel` or `ExtensionKindModel`, ids 16-31) with its CPU twin, and an HLSL struct
+under the module's own shader prefix. `materials::RegisterClosureKind` and `materials::RegisterExtensionKind` register the
+model, its node definition (`RegisteredKindSchema`, `RegisteredExtensionSchema`) and its shader root, before the host's first
+compile; the host then closes registration and writes the dispatch (`WriteRegisteredKindsHlsl`, under `MaterialsKinds/`), so
+every slab consumer reaches the kinds without being edited. Storage is layout 8 (SlabCore `SlabRecord.h`;
+[Materials_Storage_Layout.md](../../docs/material/Materials_Storage_Layout.md)): a registered closure is a base Slab payload
+plus its record of 16 or 32 bytes; a closure carries up to two extensions, each a kind id in the record's extension table and
+16-byte units (glint is the first Distribution extension). A cover is a closure kind's role (`CoverModel`, `MakeCover`):
+there is no standalone cover kind. Only Distribution extensions have a lighting dispatch (W77). Each extension has a
+drop-or-bake fit move (`DropExtension`).
+
 Provider libraries (`include/Materials/ProviderLibrary.h`; plan §11.4, OP8.2) are how a module that does not link this one
 declares its providers: a MaterialX document of `nodedef`s with `brhlsl` implementations and `br_external` declarations, the
 provider contract's terms as `br*` attributes (the header lists them). The host passes each library's path and shader root to
@@ -118,7 +137,11 @@ closures, covers, extensions) defines `MATERIALS_CONTRIBUTOR_RECORD_WORDS`, and 
 `MaterialsWriteSurfaceForm` (`shaders/include/materialSurfaceWriteForm.hlsli`, interface `materials.surface.write.records`): it
 encodes the kernel's form and takes its record from the pool's tail (`RecordCursor` word 0, grown by the host from the readback).
 A one-slab program keeps `MaterialsWriteSurface`, with no record. Materials knows nothing of the contributor's geometry: its
-host answers the program's host and `Stream` reads from its own data.
+host answers the program's host and `Stream` reads from its own data. The record path is a surface-target write for
+primary-visibility pixels; there is no hit-side form of it yet (W99). BasicRenderer hands its host's
+providers and options to contributors through `br::render::GetContributorProgramHost()`; SARP's grass and the example
+contributor call the module API with it, while hair still goes through BasicRenderer's OpenPBR-arguments overload
+`br::render::RegisterContributorProgram` (W97), which goes once hair moves.
 
 The program runtime's instances are named by `InstanceHandle` (row and generation; W8, closed in OP8.4): a handle whose row was
 freed is refused by every call, so a stale handle cannot reach the instance that took its row.

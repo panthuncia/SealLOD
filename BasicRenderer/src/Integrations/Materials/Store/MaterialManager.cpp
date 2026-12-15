@@ -776,6 +776,8 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 	}
 	PostMaterialMutation([this, job = std::move(offered)]() mutable {
 		if (!ContentRowCurrent(job)) return;
+		// A row a scripted binding holds keeps it (D64): no proxy bind, which would drop the scripted binding still pending.
+		if (m_programTable->IsScriptedRow(job.slot)) return;
 		if (!m_programTable->RowHasBinding(job.slot)) {
 			if (const auto proxy = br::render::MakeBrMaterialProxyInstance({}))
 				m_programTable->BindRowToProxy(job.slot, *proxy, [](uint32_t, const slab::mg::RoleBinding&) { return ::materials::ProgramTextureBinding{}; });
@@ -884,6 +886,12 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	ZoneScopedN("MaterialManager::ApplyContentCompileResult");
 	ContentProgramStats& stats = m_contentProgramStats;
 	const unsigned int materialSlot = result.job.slot;
+	// Scripted binds outrank content offers (D64): a content result that lands after a scripted `material.program` bind of the
+	// row, in whatever order the two arrived, neither binds, proxies nor unbinds the row, and leaves its coverage alone.
+	if (m_programTable->IsScriptedRow(materialSlot)) {
+		spdlog::info("Material programs: '{}' has a scripted binding; its content program result is not applied", result.job.name);
+		return;
+	}
 	// Names its link left unbound (OP8.2): a registration of one of them recompiles the row. One registered since this compile's
 	// snapshot was taken (the registration's recompile may have run before this result landed) recompiles it now.
 	{

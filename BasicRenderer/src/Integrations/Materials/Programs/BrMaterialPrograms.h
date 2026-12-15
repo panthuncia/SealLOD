@@ -167,6 +167,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -384,6 +385,9 @@ namespace br::render {
 		bool RowHasBinding(uint32_t materialRow) const {
 			return m_liveRows.contains(materialRow) || m_rowInstances.contains(materialRow) || m_rowProxies.contains(materialRow);
 		}
+		// Whether a scripted binding (Bind) holds the row. Scripted binds outrank content offers (D64): the host leaves such a row
+		// alone when a content compile result or offer for it arrives, whatever the order. UnbindRow releases the row.
+		bool IsScriptedRow(uint32_t materialRow) const { return m_scriptedRows.contains(materialRow); }
 		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
 		// Its instance rows are freed for reuse.
 		void UnbindRow(uint32_t materialRow);
@@ -503,6 +507,7 @@ namespace br::render {
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
 		std::unordered_map<uint32_t, ::materials::InstanceHandle> m_liveRows;   // material row -> the instance its binding words name
 		std::unordered_map<uint32_t, ::materials::InstanceHandle> m_rowProxies; // material row -> its proxy instance, while it is bound
+		std::unordered_set<uint32_t> m_scriptedRows; // material rows a scripted binding (Bind) holds, until UnbindRow (D64)
 		struct ObjectOverlay {
 			std::string source;         // the source it opts into
 			std::vector<uint32_t> rows; // the material rows it draws
