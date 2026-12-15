@@ -302,6 +302,13 @@ namespace br::import
 				std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(primitive.clodAppearanceHash));
 				primitives.back()["clodAppearance"] = hex;
 			}
+			// Named attribute sets (OP8.3): written only when a set is not TEXCOORD_n.
+			for (std::size_t set = 0; set < primitive.uvSetNames.size(); ++set) {
+				if (primitive.uvSetNames[set] != "TEXCOORD_" + std::to_string(set)) {
+					primitives.back()["uvSetNames"] = primitive.uvSetNames;
+					break;
+				}
+			}
 		}
 		out["primitives"] = std::move(primitives);
 		json parts = json::array();
@@ -380,6 +387,10 @@ namespace br::import
 				primitive.material = row.at("material").get<std::int32_t>();
 				if (const auto appearance = row.find("clodAppearance"); appearance != row.end()) {
 					primitive.clodAppearanceHash = std::stoull(appearance->get<std::string>(), nullptr, 16);
+				}
+				if (const auto names = row.find("uvSetNames"); names != row.end()) {
+					primitive.uvSetNames = names->get<std::vector<std::string>>();
+					if (primitive.uvSetNames.size() != primitive.uvSetCount) throw std::runtime_error("primitive uvSetNames do not match uvSets");
 				}
 				if (primitive.material >= static_cast<std::int32_t>(scene.materials.size())) throw std::runtime_error("primitive material index out of range");
 				scene.primitives.push_back(std::move(primitive));

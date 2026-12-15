@@ -28,7 +28,12 @@
 //   bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, out float4 value, out float4 ddx,
 //       out float4 ddy)                  an external value: source MATERIALS_INPUT_*, id the FNV-1a 32 hash of its name, slot
 //                                        its index in the program's input table; leading components of value are used; the
-//                                        gradients are read only for seeds; false: no value for this sample (the default)
+//                                        gradients are read only for seeds; false: no value for this sample (the default).
+//                                        MATERIALS_INPUT_STREAM: a named geometry stream (a geompropvalue the host's meshes
+//                                        may carry); the host answers from the sample's mesh and returns false where that mesh
+//                                        has no such stream (OP8.3: presence is per mesh, found at the fetch). Resource views
+//                                        and Function providers do not reach the host: the program reads them itself
+//                                        (materialProviderView.hlsli; the provider's own HLSL function)
 //   float4x4 MaterialsHostSpaceMatrix(MaterialsHostSample s, uint id, uint slot)   a space matrix, row-major, row vectors
 //                                        ("matrix.object_to_world", "matrix.model_to_world" by FNV-1a 32)
 //   float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry entry, uint role, uint sampleId, float2 uv,
@@ -110,7 +115,7 @@ struct MaterialsInstanceRow
     uint program;        // the program's slot in the host's program table (bins key on it)
     uint constantOffset; // byte offset of the instance's material-constant block in the constant pool (a multiple of 16)
     uint spanOffset;     // index of the instance's first binding span entry (one per binding role, in role order)
-    uint flags;          // bits 0-23: geometry stream presence (bit k: the program's stream k is present); 24-31: MATERIALS_ROW_*
+    uint flags;          // MATERIALS_ROW_* (bits 24-31; bits 0-23 are 0: a stream's presence is the host's, per mesh)
 };
 #define MATERIALS_ROW_PROXY 0x80000000u // the instance renders as its proxy (a required value is missing)
 
@@ -342,11 +347,6 @@ uint4 MaterialsConstantRow(MaterialsInstanceRow row, uint byteOffset)
 MaterialBindingSpanEntry MaterialsRoleEntry(MaterialsInstanceRow row, uint role)
 {
     return MaterialsHostLoadSpanEntry(row.spanOffset + role);
-}
-
-bool MaterialsStreamPresent(MaterialsInstanceRow row, uint stream)
-{
-    return stream < 24u && ((row.flags >> stream) & 1u) != 0u; // bits 24-31 are row flags
 }
 
 float4 MaterialsSampleRole(MaterialsHostSample s, MaterialsInstanceRow row, uint role, uint sampleId, float2 uv, float2 ddx, float2 ddy)

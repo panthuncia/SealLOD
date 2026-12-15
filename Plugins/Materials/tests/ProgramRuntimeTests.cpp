@@ -159,7 +159,7 @@ namespace {
 
 	uint32_t Bind(materials::ProgramRuntime &runtime, uint32_t program) {
 		const auto &entry = runtime.Program(program);
-		const uint32_t row = runtime.AddInstance(program, entry.source.instance, entry.source.source.streams, kResolve);
+		const uint32_t row = runtime.AddInstance(program, entry.source.instance, kResolve);
 		runtime.Retain(row);
 		return row;
 	}
@@ -313,7 +313,7 @@ namespace {
 		Require(plain.source.displacementKey == 0u, "no displacement output, no slice key");
 
 		// A displacing instance reads its height at the finest footprint at once (D13).
-		const uint32_t row = runtime.AddInstance(1u, displacing.instance, displacing.source.streams, kStreamed);
+		const uint32_t row = runtime.AddInstance(1u, displacing.instance, kStreamed);
 		runtime.Retain(row);
 		const auto heights = runtime.DisplacementTextures(row);
 		Require(!heights.empty() && heights.front().second == materials::kFinestFootprint && heights.front().first >= 100u, "the height's textures at the finest footprint");
@@ -386,7 +386,7 @@ namespace {
 		Require(runtime.Program(child).InFamily() && runtime.Program(parent).InFamily(), "family members");
 		const auto &childSource = runtime.Program(child).source;
 		Require(!childSource.instance.familyBlock.empty(), "the child's instance has a family block");
-		const uint32_t childRow = runtime.AddInstance(child, childSource.instance, childSource.source.streams, kStreamed);
+		const uint32_t childRow = runtime.AddInstance(child, childSource.instance, kStreamed);
 		runtime.Retain(childRow);
 		Require(runtime.HasFamilyData(childRow), "the child's instance keeps its family data");
 		const auto all = [](uint32_t) { return true; };
@@ -402,7 +402,7 @@ namespace {
 		materials::ProgramRuntime fresh;
 		const uint32_t c = fresh.Add(FamilyChild());
 		const uint32_t p = fresh.Add(FamilyParent());
-		const uint32_t cRow = fresh.AddInstance(c, fresh.Program(c).source.instance, fresh.Program(c).source.source.streams, kStreamed);
+		const uint32_t cRow = fresh.AddInstance(c, fresh.Program(c).source.instance, kStreamed);
 		fresh.Retain(cRow);
 		const materials::ProgramRuntime::CoalesceConfig config{ .pixels = 100u };
 		std::vector<uint32_t> pixels{ 50u, 5000u };
@@ -428,7 +428,7 @@ namespace {
 		materials::ProgramRuntime runtime({ .instanceGraceCommits = 0u });
 		const uint32_t child = runtime.Add(FamilyChild());
 		const auto &source = runtime.Program(child).source;
-		const uint32_t row = runtime.AddInstance(child, source.instance, source.source.streams, kStreamed);
+		const uint32_t row = runtime.AddInstance(child, source.instance, kStreamed);
 		runtime.Retain(row);
 		Require(runtime.ReadsStreamedTextures(row) && runtime.FeedbackOffsets(row) != nullptr, "a streamed instance with its offsets");
 

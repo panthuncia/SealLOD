@@ -5,8 +5,9 @@
 //
 //   - An instance row (16 bytes; HLSL MaterialsInstanceRow in materialProgram.hlsli): the program's slot in the host's program
 //     table, the byte offset of the instance's constant block in the pooled constant buffer, the offset of its binding span in
-//     the span pool, and flags (bits 0-23: the presence of the program's geometry streams, in GeneratedProgram::streams order;
-//     bit 31: the instance renders as its proxy).
+//     the span pool, and flags (bit 31: the instance renders as its proxy; the others are 0). A row says nothing of geometry
+//     streams: one row serves every mesh its material is drawn on, so a stream's presence is the host's to answer per mesh at
+//     the fetch (MaterialsHostInput's MATERIALS_INPUT_STREAM; Materials_Overhaul_Plan.md §11.4, Q2 (c), OP8.3).
 //   - The constant pool: every instance's material-constant block (slab::mg::Instance::block, the program's layout), each at a
 //     16-byte boundary. Per-frame and per-instance values are the host's dynamic records, not here.
 //   - The binding span pool: one entry per binding role of the program, in role order (the generated code reads
@@ -38,7 +39,6 @@ namespace materials {
 	};
 	static_assert(sizeof(MaterialInstanceRow) == 16);
 
-	inline constexpr uint32_t kInstanceRowStreamMask = 0x00FFFFFFu; // at most 24 geometry streams per program
 	inline constexpr uint32_t kInstanceRowProxy = 0x80000000u;
 	inline constexpr uint32_t kSpanConstantU = 0x01000000u; // HLSL MATERIALS_SPAN_CONSTANT_U
 	inline constexpr uint32_t kSpanConstantV = 0x02000000u;
@@ -50,10 +50,6 @@ namespace materials {
 	inline uint32_t PackProgramSpanRole(uint32_t role, const slab::mg::RoleBinding &binding) {
 		return (role & 0xFFu) | (binding.uaddressmode == "constant" ? kSpanConstantU : 0u) | (binding.vaddressmode == "constant" ? kSpanConstantV : 0u);
 	}
-
-	// The presence bits of a program's geometry streams for a mesh with the given streams (by name). Streams past bit 23 are
-	// never present (the generator reports programs that read more).
-	uint32_t StreamPresence(const slab::mg::GeneratedProgram &program, std::span<const std::string> meshStreams);
 
 	// The host's descriptors for one role's texture: the SRV and sampler indices and the streaming id.
 	struct ProgramTextureBinding {
@@ -68,14 +64,14 @@ namespace materials {
 	// each layout live at once.
 	class MaterialInstancePool {
 	  public:
-		// Packs an instance of `program` (its generated source for the stream order). Returns the row index. Throws
+		// Packs an instance of `program` (`source` is its generated source). Returns the row index. Throws
 		// std::invalid_argument when the instance is not the program's.
 		uint32_t Add(uint32_t programSlot, const slab::mg::Program &program, const slab::mg::Instance &instance, const slab::mg::GeneratedProgram &source,
-					 std::span<const std::string> meshStreams, const ResolveProgramTexture &resolve, bool proxy = false);
+					 const ResolveProgramTexture &resolve, bool proxy = false);
 		// Repacks row `row` in place for another instance of the same program (a value or texture edit): its constant block and
 		// spans keep their offsets. Throws std::invalid_argument when the row is not of `program`'s layout.
 		void Replace(uint32_t row, const slab::mg::Program &program, const slab::mg::Instance &instance, const slab::mg::GeneratedProgram &source,
-					 std::span<const std::string> meshStreams, const ResolveProgramTexture &resolve, bool proxy = false);
+					 const ResolveProgramTexture &resolve, bool proxy = false);
 
 		// A new row with row `row`'s data (its constant block, spans and flags) for program slot `programSlot` (a program of the
 		// same layout: a compose variant, OP7.4). Returns the new row's index.

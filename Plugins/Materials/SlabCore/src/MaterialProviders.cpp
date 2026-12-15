@@ -14,6 +14,14 @@ namespace slab::mg {
 		return "?";
 	}
 
+	ViewAddressing ParseViewAddressing(std::string_view name) {
+		if (name == "world-planar") return ViewAddressing::WorldPlanar;
+		if (name == "uv") return ViewAddressing::Uv;
+		if (name == "screen") return ViewAddressing::Screen;
+		if (name == "instance") return ViewAddressing::Instance;
+		return ViewAddressing::Invalid;
+	}
+
 	const char* ProviderDomainName(ProviderDomain domain) {
 		switch (domain) {
 		case ProviderDomain::Surface: return "Surface";

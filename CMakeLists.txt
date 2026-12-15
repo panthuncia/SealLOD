@@ -442,6 +442,9 @@ add_subdirectory("Plugins/Materials")
 # Slab kinds defined outside the materials module and registered with it (P5b.5, OP8.1): the generic kind tests' external kinds,
 # which the demo registers at startup (example_kinds::RegisterExampleKinds).
 add_subdirectory("Plugins/ExampleMaterialKinds")
+# Material providers supplied from outside the materials module (OP8.3): a function, a world-planar view its own pass writes and a
+# geometry stream, declared in a provider library; the demo registers them (src/Integrations/ExampleProviders).
+add_subdirectory("Plugins/ExampleMaterialProviders")
 # The renderer compiles the modules' shaders at run time from a folder per module in its runtime root (beside shaders/), each
 # registered as the module's include prefix (src/Integrations/BrModuleShaderRoots.cpp: br::RegisterRendererShaderIncludePrefixes,
 # and the module again from its options' shaderDirectory). The VSM's come from VsmShaders/ ("VsmShaders/" prefix), through
@@ -565,6 +568,9 @@ endif()
 # The example material kinds' HLSL (Plugins/ExampleMaterialKinds), registered as "ExampleKindsShaders/" by the demo's
 # registration of the kinds at startup.
 example_material_kinds_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleKindsShaders")
+# The example material providers' HLSL and provider library (Plugins/ExampleMaterialProviders), registered as
+# "ExampleProvidersShaders/" by the demo at startup.
+example_providers_stage_shaders(BasicRendererDemo "${CMAKE_BINARY_DIR}/BasicRenderer/ExampleProvidersShaders")
 foreach(_slab_gpu_test SlabGpuTests SlabComposeGpuTests SlabSurfaceGpuTests)
     if(TARGET ${_slab_gpu_test})
         add_dependencies(${_slab_gpu_test} BasicRenderer_MaterialsShaders)
@@ -574,6 +580,7 @@ add_subdirectory("CLodCore")
 add_subdirectory("Plugins/ProceduralWind")
 add_subdirectory("Plugins/Hair")
 add_subdirectory("BasicRenderer/src/Integrations/Hair" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/Hair")
+add_subdirectory("BasicRenderer/src/Integrations/ExampleProviders" "${CMAKE_CURRENT_BINARY_DIR}/Integrations/ExampleProviders")
 
 add_subdirectory("CLodCacheTool")
 add_subdirectory("LensCore")

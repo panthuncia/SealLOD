@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    The example module's providers (include/ExampleMaterialProviders/ExampleProviders.h), declared for a host whose materials
+    compile from MaterialX node graphs: the module links no materials library, so this document is data the host loads as a
+    provider library (the br* attributes are that host's terms; BasicRenderer's Materials/ProviderLibrary.h). The files resolve
+    under the module's prefix, ExampleProvidersShaders/. A material reads each by its br_external declaration name:
+
+      example.ripple    Function: ExampleRipple (exampleProviders.hlsli), from the world position; no value past its radius
+      example.wetness   Resource view, world-planar: the module's exports (ExampleProviders::Wetness, its fallback and state),
+                        read through the host's generated accessor; resource set example.wetness
+      example.mask      Geometry stream: the mesh's one-component attribute set "example.mask"; a mesh without it takes the default
+  -->
+  <br_external name="example_ripple" type="float" brshape="function" brfile="exampleProviders.hlsli" brfunction="ExampleRipple"
+               brrequires="position, gradients" brversion="1">
+    <input name="name" type="string" value="example.ripple" />
+  </br_external>
+  <br_external name="example_wetness" type="float" brshape="view" brdomain="field" brexport="ExampleProviders::Wetness"
+               brfallback="ExampleProviders::WetnessFallback" brstate="ExampleProviders::WetnessState" braddressing="world-planar"
+               brresources="example.wetness" brversion="1">
+    <input name="name" type="string" value="example.wetness" />
+  </br_external>
+  <br_external name="example_mask" type="float" brshape="stream" brversion="1">
+    <input name="name" type="string" value="example.mask" />
+  </br_external>
+</materialx>

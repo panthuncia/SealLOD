@@ -30,6 +30,7 @@
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Materials/Programs/BrProgramHostInterface.h"
+#include "Integrations/Materials/Programs/BrMeshStreams.h"
 #include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
@@ -647,6 +648,7 @@ namespace br::render {
 			const FamilySpec specs[] = {
 				{ kRowRecords, program_res::RowRecords, sizeof(RowRecord), 1024u },
 				{ kBucketFlags, program_res::BucketFlags, sizeof(uint32_t), 64u },
+				{ kMeshStreams, program_res::MeshStreams, sizeof(uint32_t), 64u },
 			};
 			const uint64_t forced = BrMaterialTableMinCapacity();
 			for (const FamilySpec& spec : specs) {
@@ -674,6 +676,7 @@ namespace br::render {
 	void BrMaterialProgramTable::AddResources(ResourceMap&, ResolverMap& resolvers) const {
 		resolvers[program_res::RowRecords] = m_hostResolvers[kRowRecords];
 		resolvers[program_res::BucketFlags] = m_hostResolvers[kBucketFlags];
+		resolvers[program_res::MeshStreams] = m_hostResolvers[kMeshStreams];
 	}
 
 	void BrMaterialProgramTable::EnsureBinCapacity(uint32_t bins) {
@@ -691,9 +694,8 @@ namespace br::render {
 		const uint32_t programIndex = EnsureProgram(binding, error);
 		if (programIndex == UINT32_MAX) return error;
 
-		// The instance: every stream the program reads counts as present, and textures are the procedural fixture textures
-		// (fixture documents name placeholder files; materials_program_host.hlsli).
-		const std::vector<std::string> streams = binding.source.streams;
+		// The instance: textures are the procedural fixture textures (fixture documents name placeholder files;
+		// materials_program_host.hlsli). Streams are the host's, per mesh (OP8.3).
 		const auto resolve = [](uint32_t, const slab::mg::RoleBinding& role) {
 			::materials::ProgramTextureBinding t;
 			t.descriptorIndex = kProceduralTexture | (Fnv32(role.file) % 997u + 1u);
@@ -702,11 +704,14 @@ namespace br::render {
 		};
 		uint32_t instanceRow = 0;
 		try {
-			instanceRow = AddInstance(programIndex, binding, streams, resolve);
+			instanceRow = AddInstance(programIndex, binding, resolve);
 		} catch (const std::exception& e) {
 			return e.what();
 		}
-		for (const uint32_t row : materialRows) DropPendingRow(row);
+		for (const uint32_t row : materialRows) {
+			DropPendingRow(row);
+			SetBrMaterialRowStreams(row, binding.source.streams); // the missing-stream report and the stream table (OP8.3)
+		}
 		AddInstanceUse(instanceRow); // the pending binding's
 		m_pending.push_back({ programIndex, instanceRow, materialRows });
 		m_dirty = true;
@@ -795,12 +800,11 @@ namespace br::render {
 		std::string error;
 		const uint32_t programIndex = EnsureProgram(binding, error);
 		if (programIndex == UINT32_MAX) return error;
-		// Every stream the program reads counts as present: the host returns each stream's default where a mesh lacks it.
-		const std::vector<std::string>& streams = binding.source.streams;
+		// Streams are not the instance's: the host answers each per mesh, the default where a mesh lacks it (OP8.3).
 		try {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
 				// The runtime refreshes the instance's family data with it.
-				m_runtime.ReplaceInstance(found->second.instanceRow, programIndex, binding.instance, streams, resolve);
+				m_runtime.ReplaceInstance(found->second.instanceRow, programIndex, binding.instance, resolve);
 				SetDisplacementBound(found->second.instanceRow, binding);
 				// A row live on a family parent repacks its instance there too (stage 5d).
 				if (m_runtime.HasFamilyData(found->second.instanceRow) && !binding.instance.familyBlock.empty()) {
@@ -813,16 +817,15 @@ namespace br::render {
 				// Its proxy instance too (the path tracer's fallback, stage 9).
 				if (proxy && m_proxyProgram != UINT32_MAX) {
 					if (const auto proxyRow = m_rowProxies.find(materialRow); proxyRow != m_rowProxies.end()) {
-						const MaterialProgramBinding& proxyBinding = *BrMaterialProxyProgram();
-						m_runtime.ReplaceInstance(proxyRow->second, m_proxyProgram, *proxy, proxyBinding.source.streams,
-							resolve);
+						m_runtime.ReplaceInstance(proxyRow->second, m_proxyProgram, *proxy, resolve);
 					}
 				}
 				m_dirty = true;
 				return {};
 			}
-			const uint32_t instanceRow = AddInstance(programIndex, binding, streams, resolve);
+			const uint32_t instanceRow = AddInstance(programIndex, binding, resolve);
 			DropPendingRow(materialRow);
+			SetBrMaterialRowStreams(materialRow, binding.source.streams); // the missing-stream report and the stream table (OP8.3)
 			// The row's target: its own use, and the pending binding's. The live binding (if any) keeps its instance until the new
 			// one goes live.
 			if (const auto old = m_rowInstances.find(materialRow); old != m_rowInstances.end()) ReleaseInstanceUse(old->second.instanceRow);
@@ -840,7 +843,7 @@ namespace br::render {
 				MaterialProgramBinding proxyBinding = *BrMaterialProxyProgram();
 				proxyBinding.instance = *proxy;
 				ReleaseRowProxy(materialRow);
-				const uint32_t proxyRow = AddInstance(m_proxyProgram, proxyBinding, proxyBinding.source.streams, resolve);
+				const uint32_t proxyRow = AddInstance(m_proxyProgram, proxyBinding, resolve);
 				AddInstanceUse(proxyRow);
 				m_rowProxies[materialRow] = proxyRow;
 				// A row live on the proxy (its offer's default instance, stage 14b) takes the new instance at once.
@@ -856,8 +859,8 @@ namespace br::render {
 	}
 
 	uint32_t BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
-		const std::vector<std::string>& streams, const ::materials::ResolveProgramTexture& resolve) {
-		const uint32_t instanceRow = m_runtime.AddInstance(programIndex, binding.instance, streams, resolve);
+		const ::materials::ResolveProgramTexture& resolve) {
+		const uint32_t instanceRow = m_runtime.AddInstance(programIndex, binding.instance, resolve);
 		SetDisplacementBound(instanceRow, binding);
 		return instanceRow;
 	}
@@ -938,7 +941,7 @@ namespace br::render {
 		if (m_proxyProgram == UINT32_MAX) return;
 		MaterialProgramBinding proxyBinding = *BrMaterialProxyProgram();
 		proxyBinding.instance = proxy;
-		const uint32_t proxyRow = AddInstance(m_proxyProgram, proxyBinding, proxyBinding.source.streams, resolve);
+		const uint32_t proxyRow = AddInstance(m_proxyProgram, proxyBinding, resolve);
 		AddInstanceUse(proxyRow);
 		// Made live by the commit's waiting-row pass once the proxy is published, like a row waiting for its program.
 		m_rowProxies[materialRow] = proxyRow;
@@ -960,6 +963,7 @@ namespace br::render {
 
 	void BrMaterialProgramTable::UnbindRow(uint32_t materialRow) {
 		SetRowRasterKeys(materialRow, std::nullopt);
+		SetBrMaterialRowStreams(materialRow, {});
 		DropPendingRow(materialRow);
 		ReleaseRowProxy(materialRow);
 		if (const auto target = m_rowInstances.find(materialRow); target != m_rowInstances.end()) {
@@ -1021,6 +1025,7 @@ namespace br::render {
 		stats.rayHitLiveRows = m_rayHitLiveRows;
 		stats.coverageLiveRows = m_coverageLiveRows;
 		stats.keyLiveRows = m_keyLiveRows;
+		stats.missingStreamPairs = static_cast<uint32_t>(BrMeshStreamsMissingPairs());
 		return stats;
 	}
 
@@ -1235,6 +1240,8 @@ namespace br::render {
 		// Whether a live program stores 4-closure pixels (the specular IBL's class 5 draw, stochastic's wide class).
 		g_fourClosures.store(m_runtime.HasFourClosures([this](uint32_t q) { return ProgramLive(q); }), std::memory_order_release);
 		PublishPathTracePrograms();
+		// Meshes registering named attribute sets a bound program reads (BrMeshStreams.h) repost the stream table.
+		if (BrMeshStreamsRevision() != m_meshStreamsRevision) m_dirty = true;
 		{
 			const Stats stats = GetStats();
 			std::scoped_lock lock(g_lastStatsMutex);
@@ -1866,6 +1873,11 @@ namespace br::render {
 		::materials::Module::Intents intents;
 		intents.emplace_back(m_hostFamilies[kRowRecords], ImageIntent(records));
 		intents.emplace_back(m_hostFamilies[kBucketFlags], ImageIntent(bucketFlags));
+		// The named geometry streams per mesh template row (OP8.3), at least the 64 words the family starts with.
+		m_meshStreamsRevision = BrMeshStreamsRevision();
+		std::vector<uint32_t> meshStreams = BrMeshStreamWords();
+		if (meshStreams.size() < 64u) meshStreams.resize(64u, 0u);
+		intents.emplace_back(m_hostFamilies[kMeshStreams], ImageIntent(meshStreams));
 		m_module->PostProgramStorage(storage, m_binRecordWords, std::move(intents));
 		++m_storagePosts;
 	}
@@ -1944,6 +1956,9 @@ namespace br::render {
 			for (const std::string_view name : { program_res::RowRecords, program_res::Rows, program_res::Constants, program_res::Spans,
 					 program_res::DynamicOffsets, program_res::Dynamic, program_res::InstanceRecords })
 				made.resources.push_back({ .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource });
+			// Named geometry streams per mesh (OP8.3: MaterialsProgramMeshStream; the table always exists, empty while no program reads
+			// a stream).
+			made.resources.push_back({ .name = std::string(program_res::MeshStreams), .access = ShaderInterfaceAccess::ShaderResource });
 			// Footprint feedback (MATERIALS_PROGRAM_FOOTPRINTS), which texture streaming's requests come from.
 			made.resources.push_back({ .name = std::string(program_res::Footprints), .access = ShaderInterfaceAccess::UnorderedAccess });
 			return made;
@@ -1954,7 +1969,8 @@ namespace br::render {
 	std::vector<org::modules::ShaderInterfaceResource> BrProgramHostPointResources() {
 		std::vector<org::modules::ShaderInterfaceResource> resources = BrProgramHostInterface().resources;
 		std::erase_if(resources, [](const org::modules::ShaderInterfaceResource& resource) {
-			return resource.name == program_res::InstanceRecords || resource.name == program_res::Footprints;
+			return resource.name == program_res::InstanceRecords || resource.name == program_res::Footprints ||
+				resource.name == program_res::MeshStreams;
 		});
 		return resources;
 	}

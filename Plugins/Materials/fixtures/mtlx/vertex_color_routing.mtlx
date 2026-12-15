@@ -3,8 +3,8 @@
   <!--
     Fixture: vertex-colour routing (Overhaul plan §10, §3.3 geometry streams, §9 Skyrim vertex colour and alpha).
     The mesh's colour set 0 (geomcolor) tints the albedo and its alpha drives a Mix towards moss. A named per-vertex stream
-    (geompropvalue "curvature", default 0) darkens crevices. On a mesh without the streams, instance registration clears
-    their presence bits and the defaults apply.
+    (geompropvalue "curvature", default 0) darkens crevices. On a mesh without the streams, the host answers that it has
+    none and the defaults apply.
   -->
   <nodegraph name="NG_vertex_streams">
     <geomcolor name="vcolor" type="color4">

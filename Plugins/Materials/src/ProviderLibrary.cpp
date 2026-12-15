@@ -475,6 +475,19 @@ namespace materials {
 				p.exportName = e.Get("brexport");
 				p.encoding = e.Get("brencoding");
 				p.addressing = e.Get("braddressing");
+				p.stateResource = e.Get("brstate");
+				if (p.shape == slab::mg::ProviderShape::ResourceView) {
+					// A view with a generated accessor (OP8.3) reads its coordinate from the host: world-planar the position, uv
+					// UV set 0. Screen and instance addressings parse; generation reports them (no accessor yet).
+					const slab::mg::ViewAddressing addressing = slab::mg::ParseViewAddressing(p.addressing);
+					if (!p.addressing.empty() && addressing == slab::mg::ViewAddressing::Invalid) {
+						Error(DiagnosticCode::ProviderInvalid, name, e.line,
+							"unknown braddressing '" + p.addressing + "' (world-planar, uv, screen or instance)");
+						ok = false;
+					}
+					if (addressing == slab::mg::ViewAddressing::WorldPlanar) p.requirements.bits |= slab::mg::kRequirePosition;
+					if (addressing == slab::mg::ViewAddressing::Uv) p.requirements.bits |= slab::mg::kRequireTexcoord;
+				}
 				if (p.shape == slab::mg::ProviderShape::Function) {
 					p.hlslFile = File(e.Get("brfile"));
 					p.hlslFunction = e.Get("brfunction");

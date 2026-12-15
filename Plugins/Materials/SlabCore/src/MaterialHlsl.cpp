@@ -381,7 +381,9 @@ namespace slab::mg {
 				std::set<string> streams;
 				for (uint32_t d = 0; d < g.externals.size() && d < link.bindings.size(); ++d) {
 					for (BindingState s : link.bindings[d].slice) {
-						if (s == BindingState::Deferred) {
+						const ProviderRegistration *provider = link.bindings[d].provider.get();
+						if (s == BindingState::Deferred ||
+							(s == BindingState::Bound && provider && provider->shape == ProviderShape::GeometryStream)) {
 							streams.insert(g.externals[d].name);
 						}
 					}
@@ -409,11 +411,6 @@ namespace slab::mg {
 				pin(g.outputs.occlusion);
 				for (const BlendExport &e : g.outputs.blend) {
 					pin(e.port);
-				}
-				if (out.streams.size() > 24) {
-					// The instance row has 24 presence bits (materialProgram.hlsli MaterialsInstanceRow::flags).
-					Report(Severity::Warning, kInvalid,
-						   std::format("{} geometry streams: those past the 24th are never present (their defaults)", out.streams.size()));
 				}
 			}
 
@@ -449,9 +446,6 @@ namespace slab::mg {
 				in.type = type;
 				in.gradient = gradient;
 				in.implicit = implicit;
-				if (source == HlslInputSource::Stream) {
-					in.stream = static_cast<uint32_t>(std::find(out.streams.begin(), out.streams.end(), name) - out.streams.begin());
-				}
 				out.inputs.push_back(in);
 				const uint32_t slot = static_cast<uint32_t>(out.inputs.size() - 1);
 				inputSlots[key] = slot;
@@ -1528,22 +1522,64 @@ namespace slab::mg {
 									 DecodeColor(Bcast(read, slot->type, T), T, space)));
 					return;
 				}
-				HlslInputSource source = HlslInputSource::Host;
-				if (state == BindingState::Deferred) {
-					source = HlslInputSource::Stream;
-				} else if (binding->provider && binding->provider->shape == ProviderShape::ResourceView) {
-					source = HlslInputSource::View;
-				}
-				const uint32_t slot = m_gen.Input(decl.name, source, T, dual, false);
-				string condition = std::format("MaterialsHostInput(s, {}u, 0x{:08x}u, {}u, q, qx, qy)", static_cast<uint32_t>(source), HlslInputId(decl.name), slot);
-				if (source == HlslInputSource::Stream) {
-					condition = std::format("MaterialsStreamPresent(row, {}u) && ", m_gen.out.inputs[slot].stream) + condition;
+				const ProviderRegistration *provider = state == BindingState::Bound ? binding->provider.get() : nullptr;
+				string condition;
+				if (provider && provider->shape == ProviderShape::Function) {
+					// A Function provider (plan §3.3): its own HLSL, bool F(s, out float4 value, out float4 ddx, out float4 ddy), false
+					// for no value at this sample (the default). It never reaches the host.
+					if (provider->hlslFunction.empty()) {
+						m_gen.Report(Severity::Error, n, "function provider " + provider->name + " has no HLSL function");
+						return;
+					}
+					m_gen.Include(provider->hlslFile);
+					condition = std::format("{}(s, q, qx, qy)", provider->hlslFunction);
+				} else if (provider && provider->shape == ProviderShape::ResourceView) {
+					// A resource view (OP8.3): the generated accessor over the export, its fallback and its state
+					// (materialProviderView.hlsli), addressed by the provider's standard addressing. It never reaches the host.
+					condition = ViewRead(n, *provider);
+					if (condition.empty()) {
+						return;
+					}
+				} else {
+					// A host value, or a geometry stream (unbound, or bound to a stream provider): the host answers a stream per mesh
+					// at the fetch, false where the sample's mesh has none (OP8.3; no presence bits in the instance row).
+					const bool stream = state == BindingState::Deferred || (provider && provider->shape == ProviderShape::GeometryStream);
+					const HlslInputSource source = stream ? HlslInputSource::Stream : HlslInputSource::Host;
+					const uint32_t slot = m_gen.Input(decl.name, source, T, dual, false);
+					condition = std::format("MaterialsHostInput(s, {}u, 0x{:08x}u, {}u, q, qx, qy)", static_cast<uint32_t>(source), HlslInputId(decl.name), slot);
 				}
 				string assign = std::format("{} = {};", v, DecodeColor(FromFloat4("q", T), T, space));
 				if (dual) {
 					assign += std::format(" {} = {}; {} = {};", m_grad[n][0][0], FromFloat4("qx", T), m_grad[n][0][1], FromFloat4("qy", T));
 				}
 				Line(std::format("{{ float4 q, qx, qy; if ({}) {{ {} }} }}", condition, assign));
+			}
+
+			// A resource view's read (OP8.3; plan §3.3 "Resource view"): the coordinate its standard addressing names, read from the
+			// host (the world position, or UV set 0), then MaterialsViewRead over the provider's export, fallback and state, named by
+			// their resources (the slot scan binds them; each is optional: a pass whose graph lacks one reads it as absent). Returns
+			// the condition (q, qx, qy set when true), or empty after reporting an addressing with no generated accessor.
+			string ViewRead(NodeId n, const ProviderRegistration &provider) {
+				const ViewAddressing addressing = ParseViewAddressing(provider.addressing);
+				const char *input = addressing == ViewAddressing::WorldPlanar ? "Pworld" : addressing == ViewAddressing::Uv ? "uv0" : nullptr;
+				if (!input || provider.exportName.empty() || provider.fallbackResource.empty() || provider.stateResource.empty()) {
+					m_gen.Report(Severity::Error, n,
+								 std::format("resource view {}: no accessor for addressing '{}' with export '{}', fallback '{}', state '{}' (world-planar and uv "
+											 "are generated)",
+											 provider.name, provider.addressing, provider.exportName, provider.fallbackResource, provider.stateResource));
+					return {};
+				}
+				m_gen.Include("MaterialsShaders/include/materialProviderView.hlsli");
+				const uint32_t slot = m_gen.Input(input, HlslInputSource::Host, addressing == ViewAddressing::Uv ? BaseType::Vector2 : BaseType::Vector3, false, true);
+				const string coord = m_gen.Unique("vc");
+				const string present = m_gen.Unique("vp");
+				Line(std::format("float4 {}, {}x, {}y;", coord, coord, coord));
+				Line(std::format("const bool {} = MaterialsHostInput(s, MATERIALS_INPUT_HOST, 0x{:08x}u, {}u, {}, {}x, {}y);", present, HlslInputId(input), slot, coord,
+								 coord, coord));
+				return std::format("{} && MaterialsViewRead({}u, {}, {}x, {}y, OptionalResourceDescriptorIndex({}), OptionalResourceDescriptorIndex({}), "
+								   "OptionalResourceDescriptorIndex({}), q, qx, qy)",
+								   present, static_cast<uint32_t>(addressing), coord, coord, coord, provider.exportName, provider.fallbackResource,
+								   provider.stateResource);
 			}
 
 			// A custom node's HLSL function (its own, else its registered function provider's), its file included; empty when it
@@ -2754,10 +2790,9 @@ namespace slab::mg {
 					continue; // read through a path the backend folded away: no role samples it
 				}
 				const HlslInput &in = out.inputs[slot];
-				string condition = std::format("MaterialsHostInput(s, {}u, 0x{:08x}u, {}u, q, qx, qy)", static_cast<uint32_t>(in.source), in.id, slot);
-				if (in.source == HlslInputSource::Stream) {
-					condition = std::format("MaterialsStreamPresent(row, {}u) && ", in.stream) + condition;
-				}
+				// A stream's host answers false where the sample's mesh lacks it (OP8.3). Views and function providers have no
+				// input by their name, so they are no base here.
+				const string condition = std::format("MaterialsHostInput(s, {}u, 0x{:08x}u, {}u, q, qx, qy)", static_cast<uint32_t>(in.source), in.id, slot);
 				body += std::format("\t\tif (base == {}u) {{ float4 q, qx, qy; if ({}) {{ return MaterialsFootprintLog2{}(qx, qy); }} }}\n", b, condition,
 									base.components == 3 ? "Planes" : "Uv");
 				bases = b + 1u;

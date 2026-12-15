@@ -14,7 +14,8 @@
 //   - per-frame and per-instance values from the host's dynamic records (the program's other two layouts);
 //   - textures through the instance's binding span, one entry per binding role (row.spanOffset + role);
 //   - external values through the host's input accessor (MaterialsHostInput), keyed by a hash of the declaration's name and
-//     the program's input slot; geometry streams behind the instance row's presence bits;
+//     the program's input slot; geometry streams too (the host answers per mesh, false where the mesh has none);
+//   - resource views through the generated accessor (materialProviderView.hlsli) and function providers through their HLSL;
 //   - imported MaterialX functions from MaterialsShaders/include/mxStdlib.hlsli, called by name;
 //   - custom nodes' HLSL from the file their definition names (a registered prefix).
 // Gradients follow the program's derivative plan: duals only on its dual nodes, SampleGrad at samples, three-point evaluation
@@ -47,14 +48,15 @@ namespace slab::mg {
 	// closure's glint_texcoord: MaterialsClosure.glintUv, glintGrad and MATERIALS_CLOSURE_GLINT_COORD). 12: OP7.6 (no overlay
 	// plan tables or sink defines: overlays compose after evaluation, in the compose pass). 13: OP8.1b (extension nodes:
 	// MaterialsClosure.extensions and extensionParameters, <ns>_EXTENSIONS and kClosureExtensionComponents; record inputs past
-	// four floats in record1).
-	inline constexpr uint32_t kHlslGeneratorVersion = 13;
+	// four floats in record1). 14: OP8.3 (no stream presence bits: the host answers a stream per mesh; function providers call
+	// their own HLSL, resource views the generated accessor, materialProviderView.hlsli).
+	inline constexpr uint32_t kHlslGeneratorVersion = 14;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {
 		Host = 0,	// a host value by name (geometric values, time, frame, named host providers)
-		Stream = 1, // a geometry stream: behind the instance row's presence bit `stream`
-		View = 2,	// a resource view provider's accessor (the host's, by name)
+		Stream = 1, // a geometry stream: the host answers per mesh, false where the sample's mesh has none (OP8.3)
+		View = 2,	// reserved: resource views read through the generated accessor (materialProviderView.hlsli), never the host
 	};
 
 	// One external value the program reads through MaterialsHostInput (its `slot` argument indexes this list).
@@ -62,7 +64,6 @@ namespace slab::mg {
 		std::string name;
 		HlslInputSource source = HlslInputSource::Host;
 		uint32_t id = 0;			// FNV-1a 32 of the name: the host's switch key
-		uint32_t stream = kInvalid; // Stream: the bit in the instance row's presence mask (index into GeneratedProgram::streams)
 		BaseType type = BaseType::Invalid;
 		bool gradient = false; // a seed: the program reads its gradients
 		bool implicit = false; // read by a rule (a space transform's frame, a closure normal's fallback), not a declaration
@@ -141,7 +142,7 @@ namespace slab::mg {
 		std::string source;
 		std::vector<HlslInput> inputs;
 		std::vector<HlslMatrixInput> matrices;
-		std::vector<std::string> streams; // geometry streams, in presence-bit order
+		std::vector<std::string> streams; // geometry streams the program reads, sorted (the host's missing-stream report checks them)
 		std::vector<HlslSample> samples;
 		FeedbackPlan feedback; // footprint feedback: the bases FeedbackFootprint reports and each role's base and offset
 		HlslSurfaceLayout surface;

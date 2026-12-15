@@ -93,6 +93,15 @@ archived in the preprocess as `resource_set.txt`), which the host declares on th
 by a small XML reader, not MaterialX (OD14); `MaterialsMtlxValidate` checks it in the host's tests. `ProviderLibraryTests` covers
 parsing, the stated diagnostics and late registration. The terrain module's `terrain_providers.mtlx` is the first user.
 
+The other two shapes (OP8.3; `Plugins/ExampleMaterialProviders` is the example of each): a **resource view** (`brshape="view"`,
+`braddressing`, `brexport`, `brfallback`, `brstate`) is read through the generated accessor `MaterialsViewRead`
+(`shaders/include/materialProviderView.hlsli`): the coordinate its addressing names (world-planar or UV set 0; screen and
+instance are reported, W94), the export, its fallback texel when the state's availability word is clear, and no value outside
+[0, 1]². Each resource is named by `OptionalResourceDescriptorIndex`, so a pass that does not declare it reads it as absent. A
+**geometry stream** (`brshape="stream"`) is a host input of source `Stream`: the host answers it per mesh (BasicRenderer from
+the mesh's named CLod attribute sets), false where the mesh has none, so the declaration's default applies. The instance row
+carries no stream presence bits.
+
 `tools/MaterialsNodeImport.py` translates MaterialX's genglsl function bodies to HLSL. It writes three checked-in files:
 `shaders/include/mxStdlib.hlsli` (the library), `shaders/include/mxStdlibDispatch.hlsli` (call any of them by table index)
 and `SlabCore/src/MaterialNodeImport.inc` (the table). Do not edit them by hand: rerun the tool. SlabCore compiles the

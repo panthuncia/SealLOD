@@ -309,6 +309,8 @@ void PathTraceProgramSlots(inout PathTraceProgramSlotsParameters parameters)
     parameters.value = ResourceDescriptorIndex(Materials::Programs::Constants) + ResourceDescriptorIndex(Materials::Programs::Spans)
         + ResourceDescriptorIndex(Materials::Programs::DynamicOffsets) + ResourceDescriptorIndex(Materials::Programs::Dynamic)
         + ResourceDescriptorIndex(Materials::Programs::InstanceRecords) + ResourceDescriptorIndex(Materials::Programs::Footprints);
+    // The meshes' named geometry streams (OP8.3, BrMeshStreams.h), which a program's stream read looks up at a hit.
+    parameters.value += OptionalResourceDescriptorIndex(Builtin::MaterialPrograms::MeshStreams);
     // What programs' providers read at a hit: the provider resource sets (OP8.2; the terrain program's surface nodes read the
     // terrain module's sampling resources), and CLod's normal spread, which the terrain's surface node applies
     // (TerrainHost/terrain_material_nodes.hlsli).

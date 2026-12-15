@@ -651,6 +651,53 @@ void TestAppearanceBlocksRoundTrip(const fs::path& root, const SourceMesh& sourc
 	}
 }
 
+// Named attribute sets (Materials_Overhaul_Plan.md §11.4 Q2 (c), OP8.3): a one-component set beside a UV set stores no second
+// component and marks its descriptors (components 1); the UV set's descriptors keep components 0 (meaning 2), so two-component
+// data is stored as before. Every page decodes the one-component set's second component as 0 and its first near the source's
+// range (simplification solves moved vertices' values). A set's weight reaches the simplifier without changing the stored layout.
+void TestAttributeSetRoundTrip(const fs::path& root, const SourceMesh& source)
+{
+	std::vector<MeshUvSetData> sets = SheetUvSet(source);
+	MeshUvSetData mask;
+	mask.name = "example.mask";
+	mask.components = 1u;
+	mask.weight = 0.05f;
+	for (const DirectX::XMFLOAT2& uv : sets.front().values) mask.values.push_back({ 0.25f + 0.5f * uv.x, 0.0f });
+	sets.push_back(mask);
+	ClusterLODBuilderSettings settings = GetDefaultBuilderSettings();
+	const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+		source.vertices, MeshVertexLayout::BaseVertexSize, nullptr, 0u, source.indices, sets, VertexFlags::VERTEX_NORMALS, settings);
+	CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/attribute-sets", "", false };
+	CHECK(CLodCacheLoader::SavePrebuilt(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+	const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(FindMetadataFile(root, "/attribute-sets"));
+	CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok);
+	const auto pages = ReadAllPages(opened);
+	uint32_t meshlets = 0;
+	float lowest = 1.0f, highest = 0.0f;
+	for (uint32_t meshPage = 0; meshPage < opened.data.prebuiltData.trianglePageCount && meshPage < pages.size(); ++meshPage) {
+		CLodCache::TrianglePage page;
+		if (!CLodCache::TrianglePage::Parse(pages[meshPage], page)) {
+			++g_failures;
+			continue;
+		}
+		CHECK(page.UvSetCount() == 2u);
+		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
+			const CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+			CHECK(page.UvComponents(meshletIndex, 0u) == 2u && page.UvComponents(meshletIndex, 1u) == 1u && page.UvComponents(meshletIndex, 2u) == 0u);
+			for (uint32_t vertex = 0; vertex < meshlet.vertexCount; ++vertex) {
+				const DirectX::XMFLOAT2 value = page.Uv(meshletIndex, meshlet, 1u, vertex);
+				CHECK(value.y == 0.0f);
+				lowest = std::min(lowest, value.x);
+				highest = std::max(highest, value.x);
+			}
+			++meshlets;
+		}
+	}
+	std::fprintf(stderr, "attribute sets: %u meshlets, mask decoded in [%g, %g]\n", meshlets, lowest, highest);
+	CHECK(meshlets > 0u && lowest >= 0.25f - 0.02f && highest <= 0.75f + 0.02f && highest > lowest);
+	CheckTerminalGeometryMatchesSource(opened.data.prebuiltData, pages, source);
+}
+
 // The builder defaults are the recommended build, every one can be turned back off from the environment, and the cache key
 // follows the effective values: a variable set to its default keys the same caches as leaving it unset, any other value does not.
 void TestDefaultsAndCacheKey()
@@ -1216,6 +1263,7 @@ int main()
 		TestVoxelReplaceClosure();
 		TestOpenFailures(root);
 		TestAppearanceBlocksRoundTrip(root, source);
+		TestAttributeSetRoundTrip(root, source);
 		TestDefaultsAndCacheKey();
 		TestClusterHostWord(root);
 		TestOpacityMicromapRoundTrip(root);

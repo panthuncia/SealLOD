@@ -44,6 +44,9 @@
 #include "Integrations/Hair/BrHairExtension.h"
 #include "Integrations/Hair/BrHairSceneSource.h"
 #include "Integrations/Hair/BrHairShaderInterfaces.h"
+#include "Integrations/ExampleProviders/BrExampleProviders.h"
+#include <ExampleMaterialProviders/ExampleProviders.h>
+#include <Materials/ProviderLibrary.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
@@ -2139,6 +2142,21 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
     example_kinds::RegisterExampleKinds(std::filesystem::current_path() / "ExampleKindsShaders");
     spdlog::info("registered the example material kinds");
+    // The example module's material providers (Plugins/ExampleMaterialProviders, OP8.3: a function, a world-planar view its own pass
+    // writes and a geometry stream), opt-in: BR_DEMO_EXAMPLE_PROVIDERS=startup registers its provider library now, =late only when
+    // example.providers {register: true} asks (mid-run registration: the programs that named its providers unbound recompile and
+    // rebind). Either adds its prefix (before anything compiles) and its wetness pass.
+    const std::filesystem::path exampleProvidersShaders = std::filesystem::current_path() / "ExampleProvidersShaders";
+    const std::string exampleProvidersMode = [] {
+        const char* mode = std::getenv("BR_DEMO_EXAMPLE_PROVIDERS");
+        return std::string(mode ? mode : "");
+    }();
+    const bool exampleProviders = exampleProvidersMode == "startup" || exampleProvidersMode == "late";
+    if (exampleProviders) {
+        br::example_providers::RegisterBrExampleProvidersShaderRoot(exampleProvidersShaders);
+        if (exampleProvidersMode == "startup") br::example_providers::RegisterBrExampleProviders(exampleProvidersShaders);
+        spdlog::info("Demo: example material providers ({})", exampleProvidersMode);
+    }
     br::BrModuleHost moduleHost({ &statisticalSampling.Commands(), {} });
     br::render::CLodModuleHostScope clodModuleHostScope(&moduleHost);
     if (auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>()) {
@@ -2188,6 +2206,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }, br::render::kShadingEpoch, br::render::MakeBrOitBindings());
         spdlog::info("Demo: transparency sample spheres at {} {} {} (ring radius {}).", params.center[0], params.center[1],
             params.center[2], params.ringRadius);
+    }
+    if (exampleProviders) {
+        br::example_providers::AddBrExampleProvidersExtensions(pipelineRecipe, &moduleHost, exampleProvidersShaders);
     }
     renderer.Initialize(hwnd, x_res, y_res, std::move(pipelineRecipe));
     hairRuntime->Initialize(std::make_shared<br::hair::BrHairSceneSource>(renderer), &moduleHost);
@@ -2778,6 +2799,167 @@ const char* DemoStatisticalSamplingRun::PhaseName() const
         return "unknown";
     }
 
+// Script program bindings (material.program) and their providers (OP8.3): each compiles against the materials module's provider
+// registry as of the call (::materials::Providers(), which the renderer fills with its host values and the modules' libraries),
+// noting the names its link left unbound. A registration that adds one of them (example.providers {register: true}) recompiles
+// and rebinds that material's program with its original arguments (ProviderDependents), on the registering thread.
+struct ScriptProgramBindings {
+    std::mutex mutex;
+    ::materials::ProviderDependents dependents;
+    std::map<uint64_t, nlohmann::json> args; // by material name hash
+    std::atomic<uint64_t> rebinds{ 0 };
+    uint64_t listener = 0;
+};
+ScriptProgramBindings& ScriptPrograms() {
+    static ScriptProgramBindings bindings;
+    return bindings;
+}
+
+nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args) {
+#if BASICRENDERER_DEMO_HAS_MTLX
+    const std::string material = args.value("material", std::string());
+    const std::string file = args.value("file", std::string());
+    const std::string name = args.value("name", std::string());
+    if (material.empty() || file.empty()) throw std::runtime_error("material.program needs 'material' and 'file'");
+    static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
+        ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB);
+    if (!libraries) throw std::runtime_error("material.program: cannot load the MaterialX libraries");
+    // The module registry as of now: the renderer's host values and the modules' libraries. Before the renderer has registered
+    // its own (its first content program does), the host's built-ins with what is there.
+    std::shared_ptr<const slab::mg::ProviderRegistry> registry = ::materials::Providers().Snapshot();
+    if (!registry || !registry->Find("Pworld")) {
+        auto made = registry ? std::make_shared<slab::mg::ProviderRegistry>(*registry) : std::make_shared<slab::mg::ProviderRegistry>();
+        slab::mg::RegisterHostProviders(*made);
+        registry = std::move(made);
+    }
+    const slab::mg::ProviderRegistry& providers = *registry;
+    const ::materials::mtlx::LoadResult loaded = ::materials::mtlx::LoadFile(*libraries, file);
+    const ::materials::mtlx::LoadedMaterial* source = nullptr;
+    for (const auto& candidate : loaded.materials) {
+        if (name.empty() || candidate.name == name) {
+            source = &candidate;
+            break;
+        }
+    }
+    const auto firstError = [](const std::vector<slab::mg::Diagnostic>& diagnostics) {
+        for (const auto& d : diagnostics) {
+            if (d.severity == slab::mg::Severity::Error) return d.nodeName + ": " + d.message;
+        }
+        return std::string();
+    };
+    if (!source) throw std::runtime_error("material.program: no material '" + name + "' in '" + file + "' " + firstError(loaded.diagnostics));
+    slab::mg::CompileOptions options;
+    options.tables = &slab::BakedSlabTables();
+    const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
+    if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
+    {
+        // The names its link left unbound: a registration adding one rebinds the material with these arguments.
+        auto& bindings = ScriptPrograms();
+        std::scoped_lock lock(bindings.mutex);
+        const uint64_t key = std::hash<std::string>{}(material);
+        bindings.args[key] = args;
+        bindings.dependents.Note(key, compiled.unboundNames);
+        if (!bindings.listener) {
+            bindings.listener = ::materials::Providers().Listen([&renderer](const std::vector<std::string>& names) {
+                auto& b = ScriptPrograms();
+                std::vector<nlohmann::json> again;
+                {
+                    std::scoped_lock relock(b.mutex);
+                    for (const uint64_t invalidated : b.dependents.TakeInvalidated(names)) {
+                        if (const auto it = b.args.find(invalidated); it != b.args.end()) again.push_back(it->second);
+                    }
+                }
+                for (const auto& previous : again) {
+                    try {
+                        BindScriptProgram(renderer, previous);
+                        b.rebinds.fetch_add(1);
+                        spdlog::info("material.program: '{}' recompiled for newly registered providers", previous.value("material", std::string()));
+                    } catch (const std::exception& e) {
+                        spdlog::error("material.program: rebinding '{}' after a provider registration: {}", previous.value("material", std::string()), e.what());
+                    }
+                }
+            });
+        }
+    }
+    const auto fnv = [](std::string_view text) {
+        uint32_t h = 0x811c9dc5u;
+        for (const unsigned char c : text) h = (h ^ c) * 0x01000193u;
+        return h;
+    };
+    // materials_program_host.hlsli's procedural texture (MaterialsCodegenGpuTests' TestTexel), at a coordinate the reference
+    // has already addressed.
+    const slab::mg::TexelFixture proceduralTexels = [fnv](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
+        const double k = [](double x) { return x - std::floor(x); }(static_cast<double>(static_cast<float>(fnv(q.file) % 997u + 1u) * 0.618034f));
+        const double tau = 6.28318530718, a = q.uv[0] - std::floor(q.uv[0]), b = q.uv[1] - std::floor(q.uv[1]);
+        return std::array<double, 4>{ 0.5 + 0.35 * std::sin(tau * (a + k)), 0.5 + 0.35 * std::cos(tau * (b + 0.5 * k)),
+            0.5 + 0.3 * std::sin(tau * (a + b + 0.25 * k)), 0.6 + 0.3 * std::cos(tau * (a - b + k)) };
+    };
+    if (const std::string expect = args.value("expect", std::string()); !expect.empty()) {
+        std::ofstream csv(expect, std::ios::trunc);
+        csv << "u,v,header,closures,base_r,base_g,base_b,roughness,spec_r,spec_g,spec_b\n";
+        const slab::mg::GeneratedProgram generated = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
+        const uint32_t kGrid = std::clamp(args.value("expect_grid", 64u), 2u, 256u);
+        for (uint32_t j = 0; j < kGrid; ++j) {
+            for (uint32_t i = 0; i < kGrid; ++i) {
+                const double u = (i + 0.5) / kGrid, v = (j + 0.5) / kGrid;
+                slab::mg::ReferenceInputs inputs;
+                for (const auto& input : generated.inputs) {
+                    if (input.type == slab::mg::BaseType::Vector2) inputs.sample.values[input.name] = slab::mg::Value::Vector2(u, v);
+                }
+                inputs.texels = proceduralTexels;
+                const auto form = slab::mg::FitForm(*compiled.program, compiled.instance, providers, &slab::BakedSlabTables(), inputs);
+                if (!form) continue;
+                slab::RecordSurface surface;
+                surface.form = slab::ApplyFitPlan(slab::BakedSlabTables(), *form, compiled.program->fits.front().plan);
+                surface.extras.assign(surface.form.closures.size(), {});
+                const slab::EncodedSurface e = slab::EncodeSurface(surface);
+                const auto half = [](uint16_t h) { return DirectX::PackedVector::XMConvertHalfToFloat(h); };
+                csv << std::format("{},{},{},{},{},{},{},{},{},{},{}\n", u, v, e.header, surface.form.closures.size(),
+                    e.guide.baseColorOpacity[0], e.guide.baseColorOpacity[1], e.guide.baseColorOpacity[2], half(e.guide.normalRoughness[3]),
+                    e.guide.specularAo[0], e.guide.specularAo[1], e.guide.specularAo[2]);
+            }
+        }
+        spdlog::info("material.program: CPU reference of '{}' written to '{}'", source->name, expect);
+    }
+    br::render::MaterialProgramBinding binding;
+    binding.material = material;
+    binding.program = compiled.program;
+    binding.instance = compiled.instance;
+    binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
+    if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
+    // `displacement_bound`: the largest displacement of a displacing program, object units (MaterialProgramBinding).
+    binding.displacementBound = args.value("displacement_bound", 0.0f);
+    // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the
+    // reference reads through their CPU twin. `mask_size` (default 256) squared texels.
+    if (compiled.program->alphaMode == slab::mg::AlphaMode::Mask && compiled.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {
+        const uint32_t size = std::clamp(args.value("mask_size", 256u), 4u, 4096u);
+        const auto start = std::chrono::steady_clock::now();
+        auto mask = std::make_shared<slab::mg::CoverageMask>(
+            slab::mg::BakeCoverageMask(*compiled.program, compiled.instance, providers, proceduralTexels, { size, size }));
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (mask->ok) spdlog::info("material.program: '{}' coverage baked into a {}x{} mask ({}) in {:.1f} ms", source->name, size, size, mask->wrap ? "wrap" : "clamp", ms);
+        else spdlog::error("material.program: '{}' coverage does not bake: {}", source->name, mask->reason);
+        // `mask_out`: the mask as a binary PGM, row 0 at v = 0.
+        if (const std::string out = args.value("mask_out", std::string()); !out.empty() && mask->ok) {
+            std::ofstream pgm(out, std::ios::binary | std::ios::trunc);
+            pgm << "P5\n" << mask->width << " " << mask->height << "\n255\n";
+            pgm.write(reinterpret_cast<const char*>(mask->texels.data()), static_cast<std::streamsize>(mask->texels.size()));
+        }
+        binding.coverageMask = std::move(mask);
+    }
+    const std::string program = source->name;
+    renderer.BindMaterialProgram(std::move(binding), [material, program](std::string error) {
+        if (error.empty()) spdlog::info("material.program: '{}' bound to '{}'", program, material);
+        else spdlog::error("material.program: '{}' on '{}': {}", program, material, error);
+    });
+    return nlohmann::json{ { "posted", true }, { "material", material }, { "program", program } };
+#else
+    (void)renderer;
+    (void)args;
+    throw std::runtime_error("material.program needs a build with BASICRENDERER_WITH_MATERIALX");
+#endif
+}
+
 void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWND hwnd)
     {
         // The demo's control commands (TESTING.md). The pipe and C# scenarios (ctx.Command) both reach them through m_commands.
@@ -3079,115 +3261,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
         // checking captured surface targets (Materials_Program_Bins.md, "Validation"). Class 2 coverage is baked here into a
         // `mask_size` (default 256) square mask before the bind (OP6.2b); `mask_out` writes it as a PGM.
         m_commands.Register("material.program", [&renderer](const br::diagnostics::ControlRequest& request) {
-#if BASICRENDERER_DEMO_HAS_MTLX
-            const std::string material = request.args.value("material", std::string());
-            const std::string file = request.args.value("file", std::string());
-            const std::string name = request.args.value("name", std::string());
-            if (material.empty() || file.empty()) throw std::runtime_error("material.program needs 'material' and 'file'");
-            static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
-                ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB);
-            if (!libraries) throw std::runtime_error("material.program: cannot load the MaterialX libraries");
-            static const slab::mg::ProviderRegistry providers = [] {
-                slab::mg::ProviderRegistry registry;
-                slab::mg::RegisterHostProviders(registry);
-                return registry;
-            }();
-            const ::materials::mtlx::LoadResult loaded = ::materials::mtlx::LoadFile(*libraries, file);
-            const ::materials::mtlx::LoadedMaterial* source = nullptr;
-            for (const auto& candidate : loaded.materials) {
-                if (name.empty() || candidate.name == name) {
-                    source = &candidate;
-                    break;
-                }
-            }
-            const auto firstError = [](const std::vector<slab::mg::Diagnostic>& diagnostics) {
-                for (const auto& d : diagnostics) {
-                    if (d.severity == slab::mg::Severity::Error) return d.nodeName + ": " + d.message;
-                }
-                return std::string();
-            };
-            if (!source) throw std::runtime_error("material.program: no material '" + name + "' in '" + file + "' " + firstError(loaded.diagnostics));
-            slab::mg::CompileOptions options;
-            options.tables = &slab::BakedSlabTables();
-            const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
-            if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
-            const auto fnv = [](std::string_view text) {
-                uint32_t h = 0x811c9dc5u;
-                for (const unsigned char c : text) h = (h ^ c) * 0x01000193u;
-                return h;
-            };
-            // materials_program_host.hlsli's procedural texture (MaterialsCodegenGpuTests' TestTexel), at a coordinate the reference
-            // has already addressed.
-            const slab::mg::TexelFixture proceduralTexels = [fnv](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
-                const double k = [](double x) { return x - std::floor(x); }(static_cast<double>(static_cast<float>(fnv(q.file) % 997u + 1u) * 0.618034f));
-                const double tau = 6.28318530718, a = q.uv[0] - std::floor(q.uv[0]), b = q.uv[1] - std::floor(q.uv[1]);
-                return std::array<double, 4>{ 0.5 + 0.35 * std::sin(tau * (a + k)), 0.5 + 0.35 * std::cos(tau * (b + 0.5 * k)),
-                    0.5 + 0.3 * std::sin(tau * (a + b + 0.25 * k)), 0.6 + 0.3 * std::cos(tau * (a - b + k)) };
-            };
-            if (const std::string expect = request.args.value("expect", std::string()); !expect.empty()) {
-                std::ofstream csv(expect, std::ios::trunc);
-                csv << "u,v,header,closures,base_r,base_g,base_b,roughness,spec_r,spec_g,spec_b\n";
-                const slab::mg::GeneratedProgram generated = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
-                const uint32_t kGrid = std::clamp(request.args.value("expect_grid", 64u), 2u, 256u);
-                for (uint32_t j = 0; j < kGrid; ++j) {
-                    for (uint32_t i = 0; i < kGrid; ++i) {
-                        const double u = (i + 0.5) / kGrid, v = (j + 0.5) / kGrid;
-                        slab::mg::ReferenceInputs inputs;
-                        for (const auto& input : generated.inputs) {
-                            if (input.type == slab::mg::BaseType::Vector2) inputs.sample.values[input.name] = slab::mg::Value::Vector2(u, v);
-                        }
-                        inputs.texels = proceduralTexels;
-                        const auto form = slab::mg::FitForm(*compiled.program, compiled.instance, providers, &slab::BakedSlabTables(), inputs);
-                        if (!form) continue;
-                        slab::RecordSurface surface;
-                        surface.form = slab::ApplyFitPlan(slab::BakedSlabTables(), *form, compiled.program->fits.front().plan);
-                        surface.extras.assign(surface.form.closures.size(), {});
-                        const slab::EncodedSurface e = slab::EncodeSurface(surface);
-                        const auto half = [](uint16_t h) { return DirectX::PackedVector::XMConvertHalfToFloat(h); };
-                        csv << std::format("{},{},{},{},{},{},{},{},{},{},{}\n", u, v, e.header, surface.form.closures.size(),
-                            e.guide.baseColorOpacity[0], e.guide.baseColorOpacity[1], e.guide.baseColorOpacity[2], half(e.guide.normalRoughness[3]),
-                            e.guide.specularAo[0], e.guide.specularAo[1], e.guide.specularAo[2]);
-                    }
-                }
-                spdlog::info("material.program: CPU reference of '{}' written to '{}'", source->name, expect);
-            }
-            br::render::MaterialProgramBinding binding;
-            binding.material = material;
-            binding.program = compiled.program;
-            binding.instance = compiled.instance;
-            binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
-            if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
-            // `displacement_bound`: the largest displacement of a displacing program, object units (MaterialProgramBinding).
-            binding.displacementBound = request.args.value("displacement_bound", 0.0f);
-            // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the
-            // reference reads through their CPU twin. `mask_size` (default 256) squared texels.
-            if (compiled.program->alphaMode == slab::mg::AlphaMode::Mask && compiled.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {
-                const uint32_t size = std::clamp(request.args.value("mask_size", 256u), 4u, 4096u);
-                const auto start = std::chrono::steady_clock::now();
-                auto mask = std::make_shared<slab::mg::CoverageMask>(
-                    slab::mg::BakeCoverageMask(*compiled.program, compiled.instance, providers, proceduralTexels, { size, size }));
-                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-                if (mask->ok) spdlog::info("material.program: '{}' coverage baked into a {}x{} mask ({}) in {:.1f} ms", source->name, size, size, mask->wrap ? "wrap" : "clamp", ms);
-                else spdlog::error("material.program: '{}' coverage does not bake: {}", source->name, mask->reason);
-                // `mask_out`: the mask as a binary PGM, row 0 at v = 0.
-                if (const std::string out = request.args.value("mask_out", std::string()); !out.empty() && mask->ok) {
-                    std::ofstream pgm(out, std::ios::binary | std::ios::trunc);
-                    pgm << "P5\n" << mask->width << " " << mask->height << "\n255\n";
-                    pgm.write(reinterpret_cast<const char*>(mask->texels.data()), static_cast<std::streamsize>(mask->texels.size()));
-                }
-                binding.coverageMask = std::move(mask);
-            }
-            const std::string program = source->name;
-            renderer.BindMaterialProgram(std::move(binding), [material, program](std::string error) {
-                if (error.empty()) spdlog::info("material.program: '{}' bound to '{}'", program, material);
-                else spdlog::error("material.program: '{}' on '{}': {}", program, material, error);
-            });
-            return nlohmann::json{ { "posted", true }, { "material", material }, { "program", program } };
-#else
-            (void)renderer;
-            (void)request;
-            throw std::runtime_error("material.program needs a build with BASICRENDERER_WITH_MATERIALX");
-#endif
+            return BindScriptProgram(renderer, request.args);
         });
         // material.programs: the content program table as of its last commit (Materials_Cutover.md stage 3a): programs, those retired
         // after going unused, the registry bins they hold, rows live and pending, instance rows and the free ones.
@@ -3388,7 +3462,25 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 { "forward_programs", stats.forwardPrograms }, { "forward_buckets", stats.forwardBuckets },
                 { "forward_live_rows", stats.forwardLiveRows },
                 { "ray_hit_programs", stats.rayHitPrograms }, { "ray_hit_live_rows", stats.rayHitLiveRows }, { "coverage_live_rows", stats.coverageLiveRows },
-                { "key_live_rows", stats.keyLiveRows } };
+                { "key_live_rows", stats.keyLiveRows },
+                // Named geometry streams (OP8.3): (material row, mesh) pairs reported for a stream the mesh lacks.
+                { "missing_stream_pairs", stats.missingStreamPairs } };
+        });
+        // example.providers {register, wetness, phase}: the example material providers (OP8.3; BR_DEMO_EXAMPLE_PROVIDERS): `register`
+        // registers their library now (mid-run: the script programs that named them unbound rebind), `wetness` switches the
+        // wetness view's producer (off: the view reads its fallback), `phase` moves its pattern. Replies with the state and counts.
+        m_commands.Register("example.providers", [](const br::diagnostics::ControlRequest& request) {
+            auto& runtime = ::example_providers::GetRuntime();
+            if (request.args.value("register", false)) {
+                std::string error;
+                if (!br::example_providers::RegisterBrExampleProviders(std::filesystem::current_path() / "ExampleProvidersShaders", &error))
+                    throw std::runtime_error("example.providers: the library does not register: " + error);
+            }
+            if (request.args.contains("wetness")) runtime.wetness.store(request.args.value("wetness", true));
+            if (request.args.contains("phase")) runtime.phase.store(request.args.value("phase", 0.0f));
+            return nlohmann::json{ { "registered", br::example_providers::BrExampleProvidersRegistered() }, { "wetness", runtime.wetness.load() },
+                { "phase", runtime.phase.load() }, { "frames", runtime.frames.load() }, { "available_frames", runtime.availableFrames.load() },
+                { "script_rebinds", ScriptPrograms().rebinds.load() }, { "missing_stream_pairs", br::diagnostics::LastMaterialProgramStats().missingStreamPairs } };
         });
         // The modules' publication service: posts, roots and, with BR_MODULE_PUBLICATION_VALIDATE=1, what the frames bound.
         m_commands.Register("module.publications", [](const br::diagnostics::ControlRequest&) {

@@ -907,7 +907,7 @@ namespace {
 			t.samplerIndex = AddressMode(b.uaddressmode) | (AddressMode(b.vaddressmode) << 4);
 			return t;
 		};
-		pool.Add(0, *c.program, c.instance, g, g.streams, resolve);
+		pool.Add(0, *c.program, c.instance, g, resolve);
 		// Row reuse (OP5 stage 3a): a removed row is taken by the next Add of its layout and packed in place, so the pools do not
 		// grow and hold the same bytes.
 		{
@@ -915,7 +915,7 @@ namespace {
 			const auto constants = pool.Constants();
 			const auto spans = pool.Spans();
 			pool.Remove(0);
-			const uint32_t again = pool.Add(0, *c.program, c.instance, g, g.streams, resolve);
+			const uint32_t again = pool.Add(0, *c.program, c.instance, g, resolve);
 			if (again != 0u || pool.FreeRows() != 0u || pool.Rows().size() != rows.size() || pool.Constants() != constants ||
 				Bytes(pool.Spans()) != Bytes(spans) || Bytes(pool.Rows()) != Bytes(rows)) {
 				c.failure = "instance row reuse: a removed row was not taken back in place";

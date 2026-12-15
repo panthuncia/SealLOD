@@ -2135,6 +2135,7 @@ br::import::SceneCacheDescription DescribeScene(
                 record.vertexSize = format.vertexSize;
                 record.skinningVertexSize = format.skinningVertexSize;
                 record.uvSetCount = format.uvSetCount;
+                record.uvSetNames = format.uvSetNames;
                 record.material = describer.PrimitiveMaterial(primitives[primitiveIndex]);
                 indices.push_back(static_cast<uint32_t>(scene.primitives.size()));
                 scene.primitives.push_back(std::move(record));
@@ -2246,7 +2247,8 @@ std::optional<br::import::ImportedAssetPayload> LoadImportedAssetFromSceneCache(
             // its CLod pages).
             MeshIngestBuilder ingest(primitive.vertexSize, primitive.skinningVertexSize, primitive.vertexFlags);
             std::vector<MeshUvSetData> uvSets(primitive.uvSetCount);
-            for (uint32_t set = 0; set < primitive.uvSetCount; ++set) uvSets[set].name = "TEXCOORD_" + std::to_string(set);
+            for (uint32_t set = 0; set < primitive.uvSetCount; ++set)
+                uvSets[set].name = set < primitive.uvSetNames.size() ? primitive.uvSetNames[set] : "TEXCOORD_" + std::to_string(set);
             ingest.SetUvSets(std::move(uvSets));
             meshes[index] = ingest.Build(realizer.GetMaterial(primitive.material), std::move(prebuilt[index]), MeshCpuDataPolicy::ReleaseAfterUpload);
         }

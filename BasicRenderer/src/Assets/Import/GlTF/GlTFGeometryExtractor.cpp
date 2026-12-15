@@ -365,6 +365,31 @@ AccessorInfo GetAccessorInfo(const json& gltf, size_t accessorIndex) {
 	return info;
 }
 
+// A primitive's named attribute sets beyond its UV sets (OP8.3; Materials_Overhaul_Plan.md §11.4 Q2 (c)): the glTF 2.0
+// application-specific attributes (names beginning with an underscore) of one or two components. "_example.mask" becomes the
+// set "example.mask", stored after the TEXCOORD sets, in name order. Attributes of other shapes are not read. A primitive
+// without TEXCOORD sets keeps none (set 0 is the material UV set; Materials_Cutover.md W93).
+struct NamedAttributeSet {
+	std::string name;
+	size_t accessor = 0;
+	uint32_t components = 0;
+};
+std::vector<NamedAttributeSet> NamedAttributeSets(const json& gltf, const json& attributes) {
+	std::vector<NamedAttributeSet> sets;
+	if (!attributes.contains("TEXCOORD_0") || !gltf.contains("accessors")) return sets;
+	const auto& accessors = gltf["accessors"];
+	for (auto it = attributes.begin(); it != attributes.end(); ++it) {
+		const std::string& key = it.key();
+		if (key.size() < 2 || key[0] != '_' || !it.value().is_number_unsigned()) continue;
+		const size_t accessor = it.value().get<size_t>();
+		if (accessor >= accessors.size()) continue;
+		const std::string type = accessors[accessor].value("type", std::string());
+		if (type != "SCALAR" && type != "VEC2") continue;
+		sets.push_back({ key.substr(1), accessor, type == "SCALAR" ? 1u : 2u });
+	}
+	return sets;
+}
+
 BufferViewInfo GetBufferViewInfo(const json& gltf, size_t bufferViewIndex) {
 	const auto& bufferViews = gltf.at("bufferViews");
 	if (bufferViewIndex >= bufferViews.size()) {
@@ -1342,11 +1367,12 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	}
     std::vector<MeshUvSetData> uvSets;
     if (hasAnyTexcoordSet && prebuiltData.has_value()) {
-        // A cached mesh's UVs are in its CLod pages. The sets are named so the mesh knows how many there are; their
-        // values only feed estimates made from source geometry, which a cached mesh does not keep.
-        uvSets.resize(static_cast<size_t>(maxTexcoordSetIndex) + 1u);
-        for (uint32_t setIndex = 0; setIndex <= maxTexcoordSetIndex; ++setIndex) {
-            uvSets[setIndex].name = "TEXCOORD_" + std::to_string(setIndex);
+        // A cached mesh's UVs are in its CLod pages. The sets are named so the mesh knows how many there are, and which
+        // named attribute set is which (OP8.3); their values only feed estimates made from source geometry, which a cached
+        // mesh does not keep.
+        uvSets.resize(format.uvSetNames.size());
+        for (size_t setIndex = 0; setIndex < format.uvSetNames.size(); ++setIndex) {
+            uvSets[setIndex].name = format.uvSetNames[setIndex];
         }
     }
     else if (hasAnyTexcoordSet) {
@@ -1378,6 +1404,36 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
                         static_cast<float>(ReadComponentAsDouble(uvBytes, componentType, uvBase + componentBytes * 1, accessor.normalized)));
                 }
             }
+        }
+
+        // The named attribute sets (OP8.3): one or two components each, after the UV sets.
+        for (const NamedAttributeSet& named : NamedAttributeSets(doc.gltf, attributes)) {
+            const AccessorInfo accessor = GetAccessorInfo(doc.gltf, named.accessor);
+            if (accessor.count != vertexCount) {
+                throw std::runtime_error("glTF attribute _" + named.name + " accessor count mismatch");
+            }
+            MeshUvSetData set;
+            set.name = named.name;
+            set.components = named.components;
+            set.values.assign(vertexCount, XMFLOAT2(0.0f, 0.0f));
+            constexpr size_t kChunkSize = 32768;
+            for (size_t firstVertex = 0; firstVertex < vertexCount; firstVertex += kChunkSize) {
+                const size_t chunkVertexCount = std::min(kChunkSize, vertexCount - firstVertex);
+                size_t stride = 0;
+                size_t components = 0;
+                int componentType = 0;
+                const auto bytes = ReadAccessorRawWindow(doc, named.accessor, firstVertex, chunkVertexCount, &stride, &components, &componentType);
+                const size_t componentBytes = BytesPerComponent(componentType);
+                for (size_t i = 0; i < chunkVertexCount; ++i) {
+                    const size_t base = i * stride;
+                    const float x = static_cast<float>(ReadComponentAsDouble(bytes, componentType, base, accessor.normalized));
+                    const float y = named.components > 1u
+                        ? static_cast<float>(ReadComponentAsDouble(bytes, componentType, base + componentBytes, accessor.normalized))
+                        : 0.0f;
+                    set.values[firstVertex + i] = XMFLOAT2(x, y);
+                }
+            }
+            uvSets.push_back(std::move(set));
         }
     }
     ingest.SetUvSets(std::move(uvSets));
@@ -1658,9 +1714,18 @@ PrimitiveFormat DescribePrimitiveFormat(const json& gltf, const std::string& sou
 		const auto setIndex = static_cast<uint32_t>(std::stoul(it.key().substr(strlen("TEXCOORD_"))));
 		format.uvSetCount = (std::max)(format.uvSetCount, setIndex + 1u);
 	}
+	for (uint32_t set = 0; set < format.uvSetCount; ++set) format.uvSetNames.push_back("TEXCOORD_" + std::to_string(set));
+	// Named attribute sets follow (OP8.3). They change what the CLod pages hold, so they name the cache entry.
+	std::string attributeNames;
+	for (const NamedAttributeSet& set : NamedAttributeSets(gltf, attributes)) {
+		format.uvSetNames.push_back(set.name);
+		attributeNames += (attributeNames.empty() ? "" : ",") + set.name;
+	}
+	format.uvSetCount = static_cast<std::uint32_t>(format.uvSetNames.size());
 
 	format.identity.sourceIdentifier = sourceIdentifier;
 	format.identity.primPath = "/glTF/Mesh/" + std::to_string(meshIndex) + "/Primitive/" + std::to_string(primitiveIndex);
+	if (!attributeNames.empty()) format.identity.primPath += "/Attributes/" + attributeNames;
 	format.identity.subsetName = "";
 	if (primitive.contains("material") && gltf.contains("materials")) {
 		const size_t materialIndex = primitive["material"].get<size_t>();

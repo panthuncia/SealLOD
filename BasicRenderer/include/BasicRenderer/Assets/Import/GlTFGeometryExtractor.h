@@ -94,6 +94,9 @@ struct PrimitiveFormat {
 	unsigned int vertexSize = 0;
 	unsigned int skinningVertexSize = 0;
 	std::uint32_t uvSetCount = 0;
+	// The sets' names, uvSetCount of them: TEXCOORD_n, then the named attribute sets (glTF "_<name>" attributes of one or two
+	// components, as "<name>"; OP8.3). A primitive with attribute sets has them in its identity's primPath.
+	std::vector<std::string> uvSetNames;
 };
 PrimitiveFormat DescribePrimitiveFormat(const nlohmann::json& gltf, const std::string& sourceIdentifier, size_t meshIndex, size_t primitiveIndex);
 // The same, reading the source file at sourcePath for what only it holds: with the stage 6 colour-weighted texture term enabled

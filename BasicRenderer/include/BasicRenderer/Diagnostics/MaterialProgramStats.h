@@ -27,6 +27,7 @@ namespace br::diagnostics {
 		uint32_t rayHitLiveRows = 0;         // material rows whose reflection hits evaluate through their program
 		uint32_t coverageLiveRows = 0;       // material rows whose coverage tests run their program (class 3, OP6.3b)
 		uint32_t keyLiveRows = 0;            // material rows drawing in their program's raster key's bucket (OP6.5)
+		uint32_t missingStreamPairs = 0;     // (material row, mesh) pairs reported for a geometry stream the mesh lacks (OP8.3)
 	};
 
 	// The stats as of the program table's last commit.

@@ -5,9 +5,11 @@ once, then work from the plan.
 
 ## 1. Where things stand
 
-- **OP8.1 and OP8.2 are done** (2026-12-15): the external kind per pixel and typed closure extensions (OP8.1); the provider
-  API, provider libraries registered by path with late registration, per-program resource declarations, terrain on it
-  (OP8.2; plan §17). Next: OP8.3, the example provider module.
+- **OP8.1, OP8.2 and OP8.3 are done** (2026-12-15): the external kind per pixel and typed closure extensions (OP8.1); the
+  provider API, provider libraries registered by path with late registration, per-program resource declarations, terrain on
+  it (OP8.2); the example provider module `Plugins/ExampleMaterialProviders` with a function, a world-planar view its own pass
+  writes and a named geometry stream (CLod attribute sets behind the host's per-mesh table), demo scenarios `providers` and
+  `providers-pt` (OP8.3; plan §17). Next: OP8.4, contributors as a module API. Next free numbers: **D63** and **W97**.
 - **OP7 is done** (2026-12-14): OP7.1-OP7.5, OP7.6a and OP7.6b (the blend study's R4 and R5, and OP7's close-out). OP7.6b's
   changes are in the working trees for the orchestrator to commit: ClusterLOD and Terrain (submodules), then BasicRenderer,
   then SARP. Nothing is pushed. Never push.
@@ -33,8 +35,8 @@ once, then work from the plan.
      eight answers to the blend study) and W45 (all 2026-12-14).
    - §17, the status rows, especially OP7.1 to OP7.6b and the OP7 close-out row.
    - §13 "Decal review (OP7.6a)": the owner's seven answers on decals (the screen path deleted; decals as geometry).
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D54 and workarounds W1-W76. Next free numbers are **D55**
-   and **W77**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D62 and workarounds W1-W96. Next free numbers are **D63**
+   and **W97**.
    [Materials_Decal_Review.md](Materials_Decal_Review.md): why decals draw as geometry, and the planned decal stage (§5's S2).
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md): the study behind LS1-LS6; and
    [Materials_Blend_Approach_Study.md](Materials_Blend_Approach_Study.md): the study behind OP7.6 (its §7.1 R-plan, §7.2

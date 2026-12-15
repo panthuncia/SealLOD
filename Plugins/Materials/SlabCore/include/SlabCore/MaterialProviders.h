@@ -37,6 +37,16 @@ namespace slab::mg {
 		PerFrameDynamic, // material.*: one value per material per frame
 		PerInstance,     // instance.*: one value per instance
 	};
+	// A resource view's standard addressing (plan §3.3). The value is materialProviderView.hlsli's MATERIALS_VIEW_ADDRESSING_*.
+	enum class ViewAddressing : uint8_t {
+		WorldPlanar = 0, // a planar projection of the world position (the producer's state carries the U and V rows)
+		Uv,              // UV set 0
+		Screen,
+		Instance,
+		Invalid,
+	};
+	// "world-planar", "uv", "screen", "instance"; anything else Invalid.
+	ViewAddressing ParseViewAddressing(std::string_view name);
 	const char* ProviderShapeName(ProviderShape shape);
 	const char* ProviderDomainName(ProviderDomain domain);
 
@@ -93,10 +103,14 @@ namespace slab::mg {
 		SlotClass slotClass = SlotClass::None;
 		std::string fallbackResource; // ResourceView: what a sample reads when the producer did not run (required)
 		// ResourceView: the export the view reads (the producer's published name), its texel encoding and its addressing
-		// ("world_planar", "uv", "screen", "instance"; plan §3.3). Carried for the host; OP8.3 generates the accessors.
+		// ("world-planar", "uv", "screen", "instance"; plan §3.3). OP8.3 generates world-planar and uv (materialProviderView.hlsli);
+		// screen and instance are carried but report at generation.
 		std::string exportName;
 		std::string encoding;
 		std::string addressing;
+		// ResourceView: the producer's state buffer (StructuredBuffer<uint4>: [0].x available this frame, [1] and [2] the planar
+		// U and V rows for world-planar), read each sample to choose the export or the fallback (OP8.3).
+		std::string stateResource;
 		// Resource sets its implementation reads beyond the program host: names a host maps to the resources the passes running
 		// a program that binds it declare (OP8.2; Materials_Overhaul_Plan.md §11.4), e.g. "terrain.sampling".
 		std::vector<std::string> resources;

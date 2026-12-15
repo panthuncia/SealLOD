@@ -176,10 +176,10 @@ namespace materials {
 		return retired;
 	}
 
-	uint32_t ProgramRuntime::AddInstance(uint32_t program, const slab::mg::Instance &instance, std::span<const std::string> streams,
+	uint32_t ProgramRuntime::AddInstance(uint32_t program, const slab::mg::Instance &instance,
 										 const ResolveProgramTexture &resolve) {
 		RuntimeProgram &entry = m_programs.at(program);
-		const uint32_t row = m_instances.Add(program, *entry.source.program, instance, entry.source.source, streams, resolve, false);
+		const uint32_t row = m_instances.Add(program, *entry.source.program, instance, entry.source.source, resolve, false);
 		if (row >= m_uses.size()) m_uses.resize(row + 1u, 0u);
 		++entry.instances;
 		entry.idleCommits = 0;
@@ -187,10 +187,10 @@ namespace materials {
 		return row;
 	}
 
-	void ProgramRuntime::ReplaceInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance, std::span<const std::string> streams,
+	void ProgramRuntime::ReplaceInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance,
 										 const ResolveProgramTexture &resolve) {
 		const RuntimeProgram &entry = m_programs.at(program);
-		m_instances.Replace(row, *entry.source.program, instance, entry.source.source, streams, resolve, false);
+		m_instances.Replace(row, *entry.source.program, instance, entry.source.source, resolve, false);
 		NoteInstance(row, program, instance, resolve, true);
 	}
 
@@ -374,7 +374,7 @@ namespace materials {
 		const FamilyData data = family->second; // AddInstance may rehash m_family
 		const auto instance = MakeFamilyInstance(parent, data);
 		if (!instance) return std::nullopt;
-		return AddInstance(parent, *instance, m_programs[parent].source.source.streams, FamilyResolve(parent, data));
+		return AddInstance(parent, *instance, FamilyResolve(parent, data));
 	}
 
 	bool ProgramRuntime::ReplaceWithFamilyInstance(uint32_t row, uint32_t parent, uint32_t familyRow) {
@@ -383,7 +383,7 @@ namespace materials {
 		const FamilyData data = family->second;
 		const auto instance = MakeFamilyInstance(parent, data);
 		if (!instance) return false;
-		ReplaceInstance(row, parent, *instance, m_programs[parent].source.source.streams, FamilyResolve(parent, data));
+		ReplaceInstance(row, parent, *instance, FamilyResolve(parent, data));
 		return true;
 	}
 

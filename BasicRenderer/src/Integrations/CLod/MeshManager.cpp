@@ -38,8 +38,18 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
+#include "Integrations/Materials/Programs/BrMeshStreams.h"
 
 namespace {
+
+// A template row's named attribute sets and material rows, for programs' geometry streams (BrMeshStreams.h, OP8.3).
+void NoteMeshStreams(uint32_t meshTemplateIndex, const Mesh& mesh, std::span<const uint32_t> materialRows) {
+	const auto& sets = mesh.GetUvSets();
+	std::vector<std::string> names;
+	names.reserve(sets.size());
+	for (const auto& set : sets) names.push_back(set.name);
+	br::render::SetBrMeshStreams(meshTemplateIndex, names, materialRows, mesh.GetGlobalID());
+}
 
 size_t ReserveBytesWithImportHeadroom(size_t requestedBytes, size_t minimumHeadroomBytes) {
 	if (requestedBytes == 0) {
@@ -561,6 +571,13 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			continue;
 		}
 		registration.meshTemplateIndex = created[rowIndex].meshTemplateIndex;
+		{
+			const auto& request = requests[requestIndex];
+			std::vector<uint32_t> materialRows;
+			if (request.palette.size() <= 1u) materialRows.push_back(request.mesh->GetPerMeshCBData().materialDataIndex);
+			else for (const auto& entry : request.palette) materialRows.push_back(MaterialPaletteRecord(entry).materialDataIndex);
+			NoteMeshStreams(registration.meshTemplateIndex, *request.mesh, materialRows);
+		}
 		registration.skinnedAssemblyTypeSlot = descs[rowIndex].row.skinningInstanceSlot;
 		registration.skinnedAssemblyBounds = descs[rowIndex].row.boundingSphere;
 		registration.skinnedBoundsScale = descs[rowIndex].row.deformedBoundsScale;
@@ -611,6 +628,10 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 	mesh->SetPerMeshBufferIndex(perMeshIndex);
 
 	const auto meshTemplateIndex = static_cast<uint32_t>(mesh->GetPerMeshInstanceBufferOffset() / sizeof(PerMeshInstanceCB));
+	{
+		const uint32_t materialRow = mesh->GetMesh()->GetPerMeshCBData().materialDataIndex;
+		NoteMeshStreams(meshTemplateIndex, *mesh->GetMesh(), std::span<const uint32_t>(&materialRow, 1u));
+	}
 	if (activation.registered && m_store->TrackInstance(meshTemplateIndex, asset, activation.wasInactive)) {
 		m_clodStreamingInstanceIndexByPtr[mesh] = meshTemplateIndex;
 	}

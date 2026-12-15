@@ -400,6 +400,7 @@ set(SOURCES
     "src/Lighting/Lights/LightStateArtifacts.cpp"
     "src/Integrations/Materials/Evaluation/BrMaterialEvaluation.cpp"
     "src/Integrations/Materials/Programs/BrMaterialPrograms.cpp"
+    "src/Integrations/Materials/Programs/BrMeshStreams.cpp"
     "src/Integrations/Materials/Programs/BrProviderResources.cpp"
     "src/Integrations/Materials/Store/MaterialStateArtifacts.cpp"
     "src/Scene/Objects/ObjectBufferStateArtifacts.cpp"
@@ -1899,6 +1900,7 @@ PRIVATE
     BasicRenderer::ProceduralWindPlugin
     ORGTransparency::Samples  # BR_DEMO_OIT_SAMPLE
     ORGExampleMaterialKinds::ExampleMaterialKinds  # registered at startup (RegisterExampleKinds)
+    BasicRenderer::ExampleProvidersPlugin  # the example material providers (OP8.3), registered at startup or by example.providers
     ${BASICRENDERER_SPDLOG_TARGET}
     imgui::imgui
     Pix::headers

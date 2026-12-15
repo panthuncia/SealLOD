@@ -37,6 +37,8 @@
 //                    below); (0, 0): the row's coverage row
 //     compose        1 while an object drawing the row opted into a Field source (SetInstanceOverlay; OP7.6): the classification
 //                    lists the row's pixels for the compose pass (materials_classify.hlsli); 0: not listed
+//   Builtin::MaterialPrograms::MeshStreams  uint words: per mesh template row, the named attribute sets programs read as
+//                                   geometry streams (BrMeshStreams.h; OP8.3)
 //   Builtin::MaterialPrograms::BucketFlags  uint per published raster bucket: its MaterialRasterFlags (the remap's skinned key)
 // The module's:
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
@@ -206,6 +208,8 @@ namespace br::render {
 		// The table's own (above).
 		inline constexpr std::string_view RowRecords = "Builtin::MaterialPrograms::RowRecords";
 		inline constexpr std::string_view BucketFlags = "Builtin::MaterialPrograms::BucketFlags";
+		// Per mesh template row, the named attribute sets programs read as streams (BrMeshStreams.h; OP8.3).
+		inline constexpr std::string_view MeshStreams = "Builtin::MaterialPrograms::MeshStreams";
 	} // namespace program_res
 
 	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases; its define value is
@@ -475,8 +479,7 @@ namespace br::render {
 		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
 		// Instance rows are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
 		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances.
-		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const std::vector<std::string>& streams,
-			const ::materials::ResolveProgramTexture& resolve);
+		uint32_t AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const ::materials::ResolveProgramTexture& resolve);
 		// The displacement bound of an instance row's binding (OP6.4), for the row records' displacement entries.
 		void SetDisplacementBound(uint32_t instanceRow, const MaterialProgramBinding& binding);
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
@@ -537,7 +540,8 @@ namespace br::render {
 		};
 		static_assert(sizeof(RowRecord) == 64u);
 		// The table's families in the module's program storage group (above).
-		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kHostFamilyCount };
+		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kMeshStreams, kHostFamilyCount };
+		uint64_t m_meshStreamsRevision = 0; // BrMeshStreamsRevision at the last post
 		std::shared_ptr<org::modules::IModulePublicationService> m_publication;
 		std::shared_ptr<::materials::Module> m_module;
 		std::array<org::modules::IModulePublicationService::FamilyId, kHostFamilyCount> m_hostFamilies{};

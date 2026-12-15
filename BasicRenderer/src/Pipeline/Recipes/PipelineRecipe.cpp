@@ -87,7 +87,8 @@ PipelineRecipe& PipelineRecipe::AddTechnique(std::shared_ptr<const IRenderTechni
 
 PipelineRecipe& PipelineRecipe::AddExtension(std::string id, RenderGraphExtensionFactory factory, uint32_t epoch)
 {
-    if (!br::render::IsFrameEpoch(epoch)) throw std::invalid_argument("PipelineRecipe::AddExtension: " + id + " has no frame epoch");
+    if (!br::render::IsFrameEpoch(epoch) && epoch != br::render::kNoFrameEpoch)
+        throw std::invalid_argument("PipelineRecipe::AddExtension: " + id + " has no frame epoch");
     m_extensionEpochs.emplace_back(id, epoch);
     m_extensions.emplace_back(std::move(id), std::move(factory));
     return *this;
@@ -95,7 +96,8 @@ PipelineRecipe& PipelineRecipe::AddExtension(std::string id, RenderGraphExtensio
 
 PipelineRecipe& PipelineRecipe::AddExtension(std::string id, RenderGraphExtensionFactory factory, uint32_t epoch, org::ModuleBindings bindings)
 {
-    if (!br::render::IsFrameEpoch(epoch)) throw std::invalid_argument("PipelineRecipe::AddExtension: " + id + " has no frame epoch");
+    if (!br::render::IsFrameEpoch(epoch) && epoch != br::render::kNoFrameEpoch)
+        throw std::invalid_argument("PipelineRecipe::AddExtension: " + id + " has no frame epoch");
     m_extensionBindings.emplace_back(id, std::move(bindings));
     return AddExtension(std::move(id), std::move(factory), epoch);
 }
@@ -121,6 +123,25 @@ PipelineRecipe& PipelineRecipe::ClearExtensions()
     m_extensions.clear();
     m_extensionEpochs.clear();
     m_extensionBindings.clear();
+    return *this;
+}
+
+PipelineRecipe& PipelineRecipe::KeepExtensionWhenPathTraced(const std::string& id)
+{
+    if (std::find(m_pathTracedExtensions.begin(), m_pathTracedExtensions.end(), id) == m_pathTracedExtensions.end()) {
+        m_pathTracedExtensions.push_back(id);
+    }
+    return *this;
+}
+
+PipelineRecipe& PipelineRecipe::RetainPathTracedExtensions()
+{
+    const auto dropped = [this](const std::string& id) {
+        return std::find(m_pathTracedExtensions.begin(), m_pathTracedExtensions.end(), id) == m_pathTracedExtensions.end();
+    };
+    std::erase_if(m_extensions, [&](const auto& entry) { return dropped(entry.first); });
+    std::erase_if(m_extensionEpochs, [&](const auto& entry) { return dropped(entry.first); });
+    std::erase_if(m_extensionBindings, [&](const auto& entry) { return dropped(entry.first); });
     return *this;
 }
 
@@ -350,8 +371,9 @@ PipelineRecipe MakePathTracedRecipe(const PipelineRecipe& base)
     if (debugUi) recipe.Add<DebugUiTechnique>();
     if (present) recipe.Add<PresentTechnique>();
 
-    // Wind and grass anchor on raster passes, which would silently misorder without them, and neither is traced yet.
-    recipe.ClearExtensions();
+    // Wind and grass anchor on raster passes, which would silently misorder without them, and neither is traced yet. An
+    // extension whose anchors exist in a path-traced frame says so with KeepExtensionWhenPathTraced.
+    recipe.RetainPathTracedExtensions();
     return recipe;
 }
 

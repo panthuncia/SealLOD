@@ -478,11 +478,64 @@ float MaterialsProgramParallaxFade(MaterialsHostSample s)
     return 1.0f - smoothstep(fadeStart, fadeEnd, sqrt(max(distanceSquared, 1.0e-10f)));
 }
 
+// A named geometry stream (MATERIALS_INPUT_STREAM; Materials_Overhaul_Plan.md §11.4 Q2 (c), OP8.3): a named attribute set of the
+// sample's mesh, found by name id in the mesh template's row of Builtin::MaterialPrograms::MeshStreams (BrMeshStreams.h: word 0
+// the row count, word 1 + t the offset of row t's list or 0, a list [count, (id, set) ...]). False where the mesh has no such
+// set: the declaration's default. Raster samples, points and voxels carry no named sets.
+bool MaterialsProgramMeshStream(MaterialsHostSample s, uint id, out float4 value, out float4 ddx, out float4 ddy)
+{
+    value = 0.0f.xxxx;
+    ddx = 0.0f.xxxx;
+    ddy = 0.0f.xxxx;
+#if defined(MATERIALS_HOST_RASTER_SAMPLE) || defined(MATERIALS_HOST_POINT_ONLY) || defined(PSO_CLOD_VOXEL)
+    return false;
+#else
+    const uint tableIndex = OptionalResourceDescriptorIndex(Builtin::MaterialPrograms::MeshStreams);
+    if (tableIndex == 0xFFFFFFFFu || s.pointUvSet != MATERIALS_HOST_NOT_POINT)
+    {
+        return false;
+    }
+    StructuredBuffer<uint> table = ResourceDescriptorHeap[tableIndex];
+    const uint meshTemplate = ClodHostLoadDrawRecord(s.geo.drawRecordIndex).meshTemplateIndex;
+    if (meshTemplate >= table[0])
+    {
+        return false;
+    }
+    const uint list = table[1u + meshTemplate];
+    if (list == 0u)
+    {
+        return false;
+    }
+    const uint count = table[list];
+    for (uint entry = 0u; entry < count; ++entry)
+    {
+        if (table[list + 1u + entry * 2u] == id)
+        {
+            const ClodUvSample uv = ClodFetchUvSet(s.geo, table[list + 2u + entry * 2u]);
+            value = float4(uv.uv, 0.0f, 0.0f);
+            ddx = float4(uv.dUVdx, 0.0f, 0.0f);
+            ddy = float4(uv.dUVdy, 0.0f, 0.0f);
+            return true;
+        }
+    }
+    return false;
+#endif
+}
+
 bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, out float4 value, out float4 ddx, out float4 ddy)
 {
     value = 0.0f.xxxx;
     ddx = 0.0f.xxxx;
     ddy = 0.0f.xxxx;
+    if (source == MATERIALS_INPUT_STREAM)
+    {
+        // A geometric name read as a stream (uv1, color0) is the host's own; any other name is the mesh's.
+        if (id != MATERIALS_PROGRAM_INPUT_UV1 && id != MATERIALS_PROGRAM_INPUT_UV2 && id != MATERIALS_PROGRAM_INPUT_UV3 &&
+            id != MATERIALS_PROGRAM_INPUT_UV0 && id != MATERIALS_PROGRAM_INPUT_COLOR0)
+        {
+            return MaterialsProgramMeshStream(s, id, value, ddx, ddy);
+        }
+    }
     uint uvSet = 0xFFFFFFFFu;
     switch (id)
     {

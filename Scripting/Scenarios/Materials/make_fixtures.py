@@ -38,6 +38,9 @@ fixture's material identity is its file name. Standard library only; the outputs
     keys_card.glb          upright opaque one-sided quad facing -Z (its back toward the coverage camera), checker texture:
                            a program's raster keys (OP6.5) show it
     keys_card_twin.glb     the same card masked (cutoff 0.5) and two-sided: what keys_card must look like under one program
+    mask_sphere.glb        clay_sphere with a one-component attribute "_example.mask" (0 at the bottom to 1 at the top): the
+                           example providers' geometry stream example.mask (OP8.3)
+    mask_sphere_twin.glb   the same sphere without it: a program reading the stream takes its default there
     floor.glb              20 m grey dielectric plane, roughness 0.7
     furnace.hdr            uniform environment of radiance 1 (white furnace)
     black.hdr              uniform environment of radiance 0 (sun-only lighting)
@@ -137,7 +140,7 @@ def bumps_normal_png(size=128, cells=6, slope=0.9):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
-def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=None):
+def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=None, scalars=None):
     positions, normals, uvs, indices = mesh
     blob = bytearray()
     views, accessors = [], []
@@ -167,6 +170,10 @@ def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=N
     if uvs1 is not None:
         add([c for t in uvs1 for c in t], "f", "VEC2", ARRAY_BUFFER, len(uvs1))
         attributes["TEXCOORD_1"] = 4
+    # Named one-component attributes ("_example.mask": a geometry stream, OP8.3), after every other accessor.
+    for attribute, values in (scalars or {}).items():
+        add(list(values), "f", "SCALAR", ARRAY_BUFFER, len(values))
+        attributes[attribute] = len(accessors) - 1
 
     gltf = {
         "asset": {"version": "2.0", "generator": "BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py"},
@@ -457,6 +464,13 @@ def main():
     emit("masked_card_uv1.glb", card_mesh, card_uv1, image=checker_png(), uvs1=turned)
     emit("masked_card_uv1_twin.glb", (card_mesh[0], card_mesh[1], turned, card_mesh[3]), card, image=checker_png())
     emit("floor.glb", quad(20.0, 20.0, upright=False), pbr((0.5, 0.5, 0.5), 0.7, 0.0))
+    # A named geometry stream (OP8.3): clay_sphere with "_example.mask", one component, 0 at the bottom to 1 at the top (the
+    # example providers' stream example.mask); its twin has none, so a program reading the stream takes the default there.
+    mask = [min(max(p[1] / 0.5 * 0.5 + 0.5, 0.0), 1.0) for p in ball[0]]
+    emit("mask_sphere.glb", ball, clay, scalars={"_example.mask": mask})
+    # (Its material differs from mask_sphere's by a hair: two models whose materials are equal in content, loaded together, have
+    # one refused at its first commit; Materials_Cutover.md D61.)
+    emit("mask_sphere_twin.glb", ball, pbr((0.8, 0.5, 0.31), 0.5, 0.0))
     # Raster keys from programs (OP6.5): a card facing away from the coverage scene's camera (-Z, its back seen), opaque and
     # one-sided, so only a program's keys (alpha test, two-sided) show it; and its twin, masked and two-sided, whose material
     # already has those keys. Bound to one masked two-sided program, the two must render alike.

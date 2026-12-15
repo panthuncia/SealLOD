@@ -160,10 +160,10 @@ namespace materials {
 		void BinRecordWords(std::span<const BinProgram> bins, std::vector<uint32_t> &words) const;
 
 		// Instances. AddInstance returns a row with no use: the host retains it for each handle it keeps.
-		uint32_t AddInstance(uint32_t program, const slab::mg::Instance &instance, std::span<const std::string> streams,
+		uint32_t AddInstance(uint32_t program, const slab::mg::Instance &instance,
 							 const ResolveProgramTexture &resolve);
 		// Repacks an instance row in place with a new instance of `program` (the row's program or one of the same layout).
-		void ReplaceInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance, std::span<const std::string> streams,
+		void ReplaceInstance(uint32_t row, uint32_t program, const slab::mg::Instance &instance,
 							 const ResolveProgramTexture &resolve);
 		// A new instance of `program` with row `row`'s data (MaterialInstancePool::Copy): `program` has the row's program's layout
 		// Its footprint offsets are the row's; it keeps no family data. No use: the host retains it.

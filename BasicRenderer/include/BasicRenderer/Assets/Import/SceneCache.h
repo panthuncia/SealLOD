@@ -100,6 +100,8 @@ namespace br::import
 		std::uint32_t vertexSize = 0;
 		std::uint32_t skinningVertexSize = 0;
 		std::uint32_t uvSetCount = 0;
+		// The sets' names when one is not TEXCOORD_n (named attribute sets, OP8.3); empty otherwise.
+		std::vector<std::string> uvSetNames;
 		// Index into SceneCacheDescription::materials; -1 is the default material.
 		std::int32_t material = -1;
 		// Stage 6: MeshCacheIdentity::appearanceHash, set only by builds that weigh texture damage by colour (written only then).

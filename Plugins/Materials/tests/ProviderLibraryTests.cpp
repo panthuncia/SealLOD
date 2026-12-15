@@ -87,6 +87,88 @@ namespace {
 				&& wetness.fallbackResource == "black" && wetness.exportName == "test.wetness" && wetness.encoding == "unorm8"
 				&& wetness.addressing == "world-planar" && wetness.resources == std::vector<std::string>({ "test.atlas" }),
 			"the external value view");
+		Require((wetness.requirements.bits & kRequirePosition) != 0u, "a world-planar view requires the position");
+	}
+
+	// The three provider shapes a module ships (OP8.3), as generated code reads them: a Function provider calls its own HLSL, a
+	// resource view the generated accessor over its export, fallback and state, and a geometry stream (bound or unbound) the host,
+	// which answers per mesh. No instance-row presence bits.
+	constexpr const char* kShapes = R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <br_external name="ripple" type="float" brshape="function" brfile="shapes.hlsli" brfunction="ShapesRipple" brrequires="position">
+    <input name="name" type="string" value="shapes.ripple" />
+  </br_external>
+  <br_external name="wet" type="float" brshape="view" brdomain="field" brfallback="Shapes::WetFallback" brexport="Shapes::Wet"
+               brstate="Shapes::WetState" braddressing="world-planar" brresources="shapes.wet">
+    <input name="name" type="string" value="shapes.wet" />
+  </br_external>
+  <br_external name="uvwet" type="float" brshape="view" brfallback="Shapes::WetFallback" brexport="Shapes::Wet"
+               brstate="Shapes::WetState" braddressing="uv">
+    <input name="name" type="string" value="shapes.uvwet" />
+  </br_external>
+  <br_external name="screenwet" type="float" brshape="view" brfallback="Shapes::WetFallback" brexport="Shapes::Wet"
+               brstate="Shapes::WetState" braddressing="screen">
+    <input name="name" type="string" value="shapes.screenwet" />
+  </br_external>
+  <br_external name="mask" type="float" brshape="stream">
+    <input name="name" type="string" value="shapes.mask" />
+  </br_external>
+</materialx>
+)";
+
+	void TestProviderShapes() {
+		const materials::ProviderLibrary library = materials::ParseProviderLibrary(kShapes, "ShapesHost/", "shapes.mtlx");
+		Require(!library.HasErrors() && library.providers.size() == 5u, "the shapes library:\n" + FormatDiagnostics(library.diagnostics));
+		Require(library.providers[1].stateResource == "Shapes::WetState" && (library.providers[2].requirements.bits & kRequireTexcoord) != 0u,
+			"a view's state, and a uv view's texcoord requirement");
+		ProviderRegistry registry;
+		RegisterHostProviders(registry);
+		for (const ProviderRegistration& p : library.providers) Require(registry.Register(p).empty(), "registers " + p.name);
+
+		const auto build = [&](const std::vector<std::string>& externals, bool unboundStream) {
+			MaterialGraphBuilder b("shapes");
+			Port product = MaterialGraphBuilder::Out(b.External(externals.front(), { BaseType::Float, Space::None }, Value::Float(0.5)));
+			for (size_t i = 1; i < externals.size(); ++i) {
+				const NodeId e = b.External(externals[i], { BaseType::Float, Space::None }, Value::Float(0.5));
+				product = MaterialGraphBuilder::Out(b.Node("multiply", BaseType::Float, { Arg("in1", product), Arg("in2", MaterialGraphBuilder::Out(e)) }));
+			}
+			if (unboundStream) {
+				const NodeId g = b.GeomProp("shapes_curvature", BaseType::Float, Value::Float(1.0));
+				product = MaterialGraphBuilder::Out(b.Node("multiply", BaseType::Float, { Arg("in1", product), Arg("in2", MaterialGraphBuilder::Out(g)) }));
+			}
+			const NodeId s = b.Closure("br_slab", { Arg("roughness", product), Arg("diffuse_albedo", Value::Color3(0.5, 0.5, 0.5)) });
+			b.Outputs().surface = MaterialGraphBuilder::Out(s);
+			return b.Build();
+		};
+		const CompileResult compiled = CompileMaterial(build({ "shapes.ripple", "shapes.wet", "shapes.uvwet", "shapes.mask" }, true), registry);
+		Require(compiled.Ok(), "the shapes program compiles:\n" + FormatDiagnostics(compiled.diagnostics));
+		const GeneratedProgram g = GenerateProgramHlsl(*compiled.program, registry);
+		Require(g.ok, "the shapes program generates:\n" + FormatDiagnostics(g.diagnostics));
+		const auto has = [&](const std::string& text) { return g.source.find(text) != std::string::npos; };
+		Require(has("#include \"ShapesHost/shapes.hlsli\"") && has("ShapesRipple(s, q, qx, qy)"), "the function provider calls its HLSL");
+		Require(has("#include \"MaterialsShaders/include/materialProviderView.hlsli\"") && has("MaterialsViewRead(0u, ") && has("MaterialsViewRead(1u, ")
+				&& has("OptionalResourceDescriptorIndex(Shapes::Wet)") && has("OptionalResourceDescriptorIndex(Shapes::WetFallback)")
+				&& has("OptionalResourceDescriptorIndex(Shapes::WetState)"),
+			"the views read through the generated accessor, by their resources");
+		Require(!has("MaterialsStreamPresent") && !has("MATERIALS_INPUT_VIEW"), "no presence bits, and no view reaches the host");
+		Require(g.resources == std::vector<std::string>({ "shapes.wet" }), "the view's resource set");
+		bool mask = false, curvature = false, pworld = false, uv0 = false;
+		for (const HlslInput& in : g.inputs) {
+			mask = mask || (in.name == "shapes.mask" && in.source == HlslInputSource::Stream);
+			curvature = curvature || (in.name.find("shapes_curvature") != std::string::npos && in.source == HlslInputSource::Stream);
+			pworld = pworld || (in.name == "Pworld" && in.source == HlslInputSource::Host);
+			uv0 = uv0 || (in.name == "uv0" && in.source == HlslInputSource::Host);
+			Require(in.name != "shapes.wet" && in.name != "shapes.uvwet" && in.name != "shapes.ripple", "a view or function provider is no host input");
+		}
+		Require(mask && curvature && pworld && uv0, "the bound and unbound streams are host stream inputs; the views' coordinates host inputs");
+		Require(std::find(g.streams.begin(), g.streams.end(), "shapes.mask") != g.streams.end(), "the program lists its streams");
+
+		// An addressing with no generated accessor reports at generation.
+		const CompileResult screen = CompileMaterial(build({ "shapes.screenwet" }, false), registry);
+		Require(screen.Ok(), "the screen view's program compiles");
+		const GeneratedProgram s = GenerateProgramHlsl(*screen.program, registry);
+		Require(!s.ok && Has(s.diagnostics, DiagnosticCode::NotImplemented, Severity::Error, "no accessor for addressing 'screen'"),
+			"a screen view reports:\n" + FormatDiagnostics(s.diagnostics));
 	}
 
 	// A malformed library: the diagnostic it gives, and nothing registered.
@@ -131,6 +213,8 @@ namespace {
 			DiagnosticCode::ProviderInvalid, "unknown brdomain 'sky'");
 		ExpectRejected(Wrap(R"(<br_external name="e" type="float" brslot="always"><input name="name" type="string" value="x.y" /></br_external>)"),
 			DiagnosticCode::ProviderInvalid, "unknown brslot 'always'");
+		ExpectRejected(Wrap(R"(<br_external name="e" type="float" brshape="view" brfallback="f" braddressing="planar"><input name="name" type="string" value="x.y" /></br_external>)"),
+			DiagnosticCode::ProviderInvalid, "unknown braddressing 'planar'");
 		ExpectRejected("<materialx attr=\"a &bogus; b\" />", DiagnosticCode::LoadFailed, "unknown entity &bogus;");
 
 		// A definition with no brhlsl implementation is a warning: it provides nothing, and the rest registers.
@@ -287,6 +371,7 @@ int main() {
 	try {
 		TestParse();
 		TestMalformed();
+		TestProviderShapes();
 		TestLateRegistration();
 		TestResourceSets();
 	} catch (const std::exception& e) {

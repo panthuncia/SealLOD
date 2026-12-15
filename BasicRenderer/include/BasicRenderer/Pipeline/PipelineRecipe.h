@@ -373,12 +373,19 @@ public:
     }
 
     bool Contains(TechniqueId id) const;
-    // epoch: the frame epoch the extension's passes belong to (br::render::kVisibilityEpoch, ...; FrameEpochs.h).
+    // epoch: the frame epoch the extension's passes belong to (br::render::kVisibilityEpoch, ...; FrameEpochs.h). kNoFrameEpoch:
+    // the extension is made into every frame graph and each pass takes the epoch of the pass it follows; for an extension that
+    // adds no pass, so its resources (exports a pass of another extension writes) are in every epoch's graph that reads them.
     PipelineRecipe& AddExtension(std::string id, RenderGraphExtensionFactory factory, uint32_t epoch = br::render::kVisibilityEpoch);
     // As above, for a module: bindings map its logical resource names, symbolic anchors and epochs onto the renderer's
     // (org::ModuleBindings, OpenRenderGraph docs/module-bindings.md). The frame graph host applies them to each instance.
     PipelineRecipe& AddExtension(std::string id, RenderGraphExtensionFactory factory, uint32_t epoch, org::ModuleBindings bindings);
     PipelineRecipe& ClearExtensions();
+    // Marks an added extension as one whose passes are valid in a path-traced frame (its anchors exist there), so
+    // MakePathTracedRecipe keeps it. Extensions are dropped from path-traced recipes otherwise.
+    PipelineRecipe& KeepExtensionWhenPathTraced(const std::string& id);
+    // Drops every extension not marked by KeepExtensionWhenPathTraced.
+    PipelineRecipe& RetainPathTracedExtensions();
 
     ResourceBindings& Bindings() { return m_bindings; }
     const ResourceBindings& Bindings() const { return m_bindings; }
@@ -396,6 +403,7 @@ private:
     std::vector<std::pair<std::string, RenderGraphExtensionFactory>> m_extensions;
     std::vector<std::pair<std::string, uint32_t>> m_extensionEpochs;
     std::vector<std::pair<std::string, org::ModuleBindings>> m_extensionBindings;
+    std::vector<std::string> m_pathTracedExtensions;
 };
 
 namespace Slots {
