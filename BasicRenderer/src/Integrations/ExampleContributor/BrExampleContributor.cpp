@@ -105,6 +105,7 @@ namespace br::example_contributor {
 		for (const bool coat : { false, true }) {
 			::materials::ContributorOptions programOptions = programHost.options;
 			programOptions.records = true;
+			programOptions.usageName = coat ? "example contributor (coat)" : "example contributor (plain)";
 			const ::materials::ContributorProgram program = ::materials::RegisterContributorProgram(
 				slab::mg::library::BuildOpenPBRSurface(VariantArguments(coat)), *programHost.providers, programOptions);
 			if (!program.ok) {

@@ -16,7 +16,8 @@ namespace br::render {
 	// What BasicRenderer's own programs compile with, for materials::RegisterContributorProgram: the providers (the materials
 	// module's registry as of the call, with the renderer's host inputs and the modules' provider libraries), the content programs'
 	// compile options, the renderer's program source store (the generated folder and the archive the preprocess warms from) and
-	// its program host interface's defines (and BR_SHADER_OMIT_DEBUG_INFO, as a program bin's, unless BR_PROGRAM_SHADER_DEBUG_INFO=1).
+	// its program host interface's defines (and BR_SHADER_OMIT_DEBUG_INFO, as a program bin's, unless BR_PROGRAM_SHADER_DEBUG_INFO=1),
+	// and known usage under the content options' name (`usageOptions` "content"; a contributor sets its `usageName`; W155).
 	// The contributor's shader names its own program host. Thread-safe.
 	struct ContributorProgramHost {
 		std::shared_ptr<const slab::mg::ProviderRegistry> providers;

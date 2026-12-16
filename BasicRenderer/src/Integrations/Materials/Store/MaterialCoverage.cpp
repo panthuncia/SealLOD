@@ -78,17 +78,20 @@ namespace br::render {
 		const std::shared_ptr<const MaterialDescription> source = material.GetProgramSource();
 		const std::shared_ptr<const MaterialGraphSource> graphSource = material.GetGraphSource();
 		if (!source && !graphSource) return DescriptionMaterialCoverage(material);
+		// A graph-sourced row has no description coverage (CS1b): without its program's row it tests nothing (no micromaps).
+		const auto fallback = [&] { return graphSource ? MaterialCoverage{} : DescriptionMaterialCoverage(material); };
 		const br::materials::MaterialDescriptionGraph converted = source ? br::materials::BuildMaterialDescriptionGraph(*source)
 			: br::materials::BuildMaterialGraphSourceGraph(*graphSource);
-		if (converted.gaps != 0u) return DescriptionMaterialCoverage(material);
+		if (converted.gaps != 0u) return fallback();
 		const auto providers = ContentProgramProviders();
 		const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, *providers, ContentProgramOptions());
-		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) return DescriptionMaterialCoverage(material);
+		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) return fallback();
 		const slab::mg::CoverageRow row = slab::mg::DeriveCoverageRow(*compiled.program, compiled.instance, *providers);
 		const auto textures = CoverageRowTextures(row, compiled.instance, converted.textures);
-		MaterialCoverage description = DescriptionMaterialCoverage(material);
 		auto coverage = ProgramMaterialCoverage(*compiled.program, row, textures);
-		if (!coverage) return description;
+		if (!coverage) return fallback();
+		if (graphSource) return *coverage;
+		MaterialCoverage description = DescriptionMaterialCoverage(material);
 		// The program's row computes the description's coverage: the material table then keeps the description's micromap identity
 		// (MaterialManager::BuildCoverageRow), so the bake takes the description's exact values rather than the derived ones.
 		if (SameMaterialCoverage(*coverage, description)) {

@@ -14,6 +14,7 @@
 #include "SlabCore/SlabKinds.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "SlabCore/MaterialProcedurals.h"
+#include "SlabCore/MaterialRow.h"
 #if BASICRENDERER_HAS_MTLX
 #include "Materials/MaterialsMtlx.h"
 #endif
@@ -523,23 +524,14 @@ namespace br::materials {
 	}
 
 	std::vector<MaterialGraphImage> MaterialGraphImages(const slab::mg::MaterialGraph& graph) {
+		// The graph's images (slab::mg::DeriveMaterialRowTraits, the row's streaming set), once per file and decode.
 		std::vector<MaterialGraphImage> images;
-		const auto scan = [&](const slab::mg::GraphBody& body) {
-			for (const slab::mg::Node& node : body.nodes) {
-				for (uint32_t i = 0; i < node.inputCount; ++i) {
-					const slab::mg::Input& in = body.inputs[node.firstInput + i];
-					if (in.source != slab::mg::InputSource::Literal || in.literal >= graph.literals.size()) continue;
-					const slab::mg::Value& value = graph.literals[in.literal];
-					if (value.type != slab::mg::BaseType::Filename || value.s.empty()) continue;
-					const bool srgb = node.colorSpace == slab::mg::ColorSpace::SrgbRec709;
-					if (std::none_of(images.begin(), images.end(), [&](const MaterialGraphImage& m) { return m.file == value.s && m.srgb == srgb; })) {
-						images.push_back({ value.s, srgb });
-					}
-				}
+		for (const slab::mg::MaterialRowImage& image : slab::mg::DeriveMaterialRowTraits(graph).images) {
+			const bool srgb = image.colorSpace == slab::mg::ColorSpace::SrgbRec709;
+			if (std::none_of(images.begin(), images.end(), [&](const MaterialGraphImage& m) { return m.file == image.file && m.srgb == srgb; })) {
+				images.push_back({ image.file, srgb });
 			}
-		};
-		scan(graph.body);
-		for (const slab::mg::GraphFunction& function : graph.functions) scan(function.body);
+		}
 		return images;
 	}
 

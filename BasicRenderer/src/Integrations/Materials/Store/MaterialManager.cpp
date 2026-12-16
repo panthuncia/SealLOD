@@ -42,6 +42,7 @@
 #include <SlabCore/MaterialCoverage.h>
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
+#include <SlabCore/MaterialRow.h>
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Materials/Store/MaterialCoverageRow.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
@@ -221,13 +222,15 @@ namespace {
 
 	// The material's data with the record flags a program's pixel stores besides the surface's (MakePerMaterialCB folds them
 	// into the host row's recordFlags): metallic workflow (bit 8), coat (9), fuzz (10), glint (12), as the fixed writer
-	// (deleted in stage 14d) stored them, from the material's factors. Terrain's vary by pixel: its surface node sets them
-	// (TerrainHost/terrain_material_nodes.hlsli, OP7.2), so its row carries none.
+	// (deleted in stage 14d) stored them, from the material's factors; a graph-sourced row's from its source
+	// (Material::GraphRecordFlags, CS1b). Terrain's vary by pixel: its surface node sets them (TerrainHost/terrain_material_nodes.hlsli,
+	// OP7.2), so its row carries none.
 	MaterialData CaptureMaterialData(const Material& material) {
 		MaterialData data = material.GetData();
 		const OpenPBRMaterialParameters& openPbr = material.GetOpenPBRMaterial();
 		data.programRecordFlags = (data.metallicFactor > 0.0f ? (1u << 8u) : 0u) | (openPbr.coatWeight > 0.0f ? (1u << 9u) : 0u) |
 			(openPbr.fuzzWeight > 0.0f ? (1u << 10u) : 0u) | (data.glintEnabled != 0u ? (1u << 12u) : 0u);
+		if (const std::optional<uint32_t> graph = material.GraphRecordFlags()) data.programRecordFlags = *graph;
 		if ((data.materialFlags & MaterialFlags::MATERIAL_TERRAIN) != 0u) data.programRecordFlags = 0u;
 		return data;
 	}
@@ -1018,9 +1021,12 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	coverage.textures = br::render::CoverageRowTextures(coverage.row, result.compiled.instance, result.converted.textures);
 	coverage.programmable = coverage.alphaTest && program.coverage.cls == slab::mg::CoverageClass::Programmable;
 	coverage.keyEligible = BrProgramKeyEligible(program);
-	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage); none for class 3.
-	if (const auto row = br::render::ProgramMaterialCoverage(program, coverage.row, coverage.textures))
-		coverage.ommIdentity = br::render::MaterialCoverageOmmIdentity(*row);
+	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage); none for class 3
+	// (slab::mg::CoverageRowMicromapEligible, then the host's own condition: processed textures).
+	if (slab::mg::CoverageRowMicromapEligible(program, coverage.row)) {
+		if (const auto row = br::render::ProgramMaterialCoverage(program, coverage.row, coverage.textures))
+			coverage.ommIdentity = br::render::MaterialCoverageOmmIdentity(*row);
+	}
 	++stats.coverageClasses[(std::min)(static_cast<size_t>(program.coverage.cls), stats.coverageClasses.size() - 1u)];
 	if (coverage.row.test) ++(coverage.row.exact ? stats.coverageExact : stats.coverageProjected);
 	if (coverage.row.test && coverage.row.uvSet != 0u) ++stats.coverageUvSet;
@@ -1058,7 +1064,8 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 		bool differs = false;
 		const PerMaterialCoverageCB row = BuildCoverageRow(materialSlot, m_materialUploadSignatures[materialSlot].materialData, &differs);
 		if (row.source == kMaterialCoverageSourceDescription && result.coverage.test && !result.coverage.reads.empty()) ++stats.coverageUnresolved;
-		if (differs) {
+		// A graph-sourced row has no description coverage to differ from (CS1b): its row tests nothing until the program binds.
+		if (differs && !result.job.graphSource) {
 			++stats.coverageDiffers;
 			spdlog::info("Material programs: '{}' coverage differs from the description's (factor {} cutoff {} reads {}; description factor {} cutoff {} reads {})",
 				result.job.name, row.factor, row.cutoff, row.reads & kMaterialCoverageReadCountMask,

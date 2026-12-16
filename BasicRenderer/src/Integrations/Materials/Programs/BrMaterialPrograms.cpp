@@ -566,6 +566,8 @@ namespace br::render {
 		host.providers = ContentProgramProviders();
 		host.options.compile = ContentProgramOptions();
 		host.options.store = &BrMaterialProgramSources();
+		// Known usage under the content programs' options name (the preprocess maps "content" back; W155).
+		host.options.usageOptions = "content";
 		// A program bin's host defines (HostProgramBinDefines without the module's): the program host interface's, then the
 		// debug-info switch. The contributor names its own program host (the module drops MATERIALS_PROGRAM_HOST_FILE), and
 		// contributors do not compose (W25).

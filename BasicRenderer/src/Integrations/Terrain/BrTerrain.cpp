@@ -317,7 +317,8 @@ namespace br::render {
 				br::materials::TerrainGraphArguments row;
 				row.sampleFlags = br::materials::kTerrainSampleGeometricDisplacement;
 				const slab::mg::MaterialGraph graph = br::materials::BuildTerrainMaterialGraph(row, TerrainMaterialForm::Land);
-				const ContributorProgramHost host = GetContributorProgramHost();
+				ContributorProgramHost host = GetContributorProgramHost();
+				host.options.usageName = "terrain RVT bake";
 				const ::materials::ContributorProgram program = ::materials::RegisterContributorProgram(graph, *host.providers, host.options);
 				if (!program.ok) {
 					spdlog::error("Terrain: the RVT's bake program does not compile ({}); the RVT bakes the module's evaluation", program.error);

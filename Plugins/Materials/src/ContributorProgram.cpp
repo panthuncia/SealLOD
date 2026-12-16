@@ -42,6 +42,9 @@ namespace materials {
 			result.error = "cannot archive the program's file: " + written.archiveError;
 			return result;
 		}
+		// Known usage (W155), as ProgramRuntime::Register records a content program's.
+		if (!options.usageOptions.empty())
+			options.store->RecordUsage(ProgramSourceStore::MakeUsage(program, source, graph, options.usageName, options.usageOptions, false));
 		// A program bin's defines without the bin's entry, then the host's (the contributor names its own program host).
 		result.defines = evaluation::ProgramBinDefines(written.includePath, source.ns);
 		std::erase_if(result.defines, [](const org::modules::PipelineShaderDefine &d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });

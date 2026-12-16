@@ -118,6 +118,10 @@ public:
     // as content changes (the program table's displacement dispatch, MATERIALS_DISPLACEMENT_DISPATCH), so the runtime that
     // starts with the new value finds its pipelines compiled. Returns the bundles compiled; failures are logged, not dropped.
     std::size_t PrecompileRecordedShaderBundlesWithDefine(const std::wstring& name, const std::wstring& value);
+    // Compiles again every recorded bundle that has one of `renames`' (name, old value) defines, each such define given its new
+    // value: a generated include renamed since the bundle was recorded (a material program's file and namespace after a
+    // generator change, recorded by a contributor's pass; Materials_Cutover.md W155). Returns the bundles compiled.
+    std::size_t PrecompileRecordedShaderBundlesRenamingDefines(const std::map<std::pair<std::wstring, std::wstring>, std::wstring>& renames);
     // Compiles again, with `defines` ahead of their own, every recorded compute bundle `select` takes that has none of them: a
     // variant every pipeline of a family adds first (the ray hit defines, CLodRtHitDefines: the program table's coverage
     // dispatch, OP6.3c), so a runtime that starts with it finds those pipelines compiled although no run recorded them (their

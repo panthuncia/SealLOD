@@ -86,6 +86,10 @@ struct ContentMaterialPrograms {
 	std::size_t knownCompiled = 0;   // known programs compiled again with their identity
 	std::size_t notReproduced = 0;   // known programs no registry gives the identity of (logged by name; a runtime compiles them)
 	std::size_t dropped = 0;         // archived programs not seen for kProgramSetKeepGenerations preprocesses
+	// Known programs whose file was another generator's, and the recorded bundles that included an old file compiled again with
+	// the new one (a contributor's pass; Materials_Cutover.md W155).
+	std::size_t renamedPrograms = 0;
+	std::size_t renamedBundles = 0;
 	std::string archiveRejected;     // why the archive's compiled side was not this build's (its sources were still compiled)
 	uint32_t generation = 0;         // the archive's generation written
 	bool archiveWritten = false;

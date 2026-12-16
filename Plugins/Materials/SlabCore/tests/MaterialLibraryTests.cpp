@@ -31,6 +31,7 @@
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
+#include "SlabCore/MaterialRow.h"
 #include "SlabCore/SlabKindIds.h"
 #include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabTables.h"
@@ -1008,6 +1009,42 @@ namespace {
 		return v;
 	}
 
+	// The row traits (MaterialRow.h; CS1b, W121): what a host's row states agrees with the program the graph compiles to: its alpha
+	// mode and sides, every texture the program binds among the graph's images (the streaming set), each image once per colour
+	// space, and the micromap rule (a mask not of programmable coverage).
+	void TestRowTraits() {
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		for (const auto& [what, g] : GltfVariants()) {
+			const MaterialGraph graph = BuildGltfMaterial(g);
+			const MaterialRowTraits traits = DeriveMaterialRowTraits(graph);
+			const CompileResult r = CompileMaterial(graph, Host(), options);
+			Require(r.Ok() && !HasErrors(r.diagnostics), what + ": does not compile");
+			Require(traits.alphaMode == r.program->alphaMode && traits.alphaMode == g.alphaMode, what + ": the row's alpha mode is not the program's");
+			Require(traits.twoSided == r.program->twoSided && traits.twoSided == g.twoSided, what + ": the row's sides are not the program's");
+			Require(!traits.displacement, what + ": a glTF material does not displace");
+			for (const RoleBinding& binding : r.instance.bindings) {
+				Require(std::any_of(traits.images.begin(), traits.images.end(), [&](const MaterialRowImage& i) { return i.file == binding.file; }),
+					what + ": the program binds " + binding.file + ", which is not among the row's images");
+			}
+			for (size_t i = 0; i < traits.images.size(); ++i)
+				for (size_t j = i + 1; j < traits.images.size(); ++j)
+					Require(!(traits.images[i] == traits.images[j]), what + ": an image is listed twice: " + traits.images[i].file);
+			if (g.baseColorTexture.Present()) {
+				Require(std::any_of(traits.images.begin(), traits.images.end(), [&](const MaterialRowImage& i) { return i.file == g.baseColorTexture.file; }),
+					what + ": the base colour image is not listed");
+			}
+			const CoverageRow row = DeriveCoverageRow(*r.program, r.instance, Host());
+			const bool eligible = g.alphaMode == AlphaMode::Mask && r.program->coverage.cls != CoverageClass::Programmable;
+			Require(CoverageRowMicromapEligible(*r.program, row) == eligible, what + ": the micromap rule");
+		}
+		// A blended graph is no micromap candidate, whatever its row.
+		GltfMaterialArguments blend = GltfTextured();
+		blend.alphaMode = AlphaMode::Blend;
+		const CompileResult b = Compile(BuildGltfMaterial(blend));
+		Require(!CoverageRowMicromapEligible(*b.program, DeriveCoverageRow(*b.program, b.instance, Host())), "blend: no micromaps");
+	}
+
 	// Each glTF variant builds, compiles, evaluates as its source and generates HLSL in br_gltf_material's family; and the brlib
 	// functions it calls (written in MaterialX) give the closures, coverage and occlusion of br_openpbr_surface built from the
 	// same material (GltfProxyArguments, whose F0 and emission are stated in C++ from the glTF formulas) at the fixture's values.
@@ -1334,6 +1371,7 @@ int main() {
 		{ "gltf", TestGltf },
 		{ "gltf extensions", TestGltfExtensions },
 		{ "gltf procedurals", TestGltfProcedurals },
+		{ "row traits", TestRowTraits },
 		{ "variants", TestVariants },
 		{ "family", TestFamily },
 		{ "coverage class", TestCoverageClass },

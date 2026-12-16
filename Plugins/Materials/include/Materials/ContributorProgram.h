@@ -41,6 +41,13 @@ namespace materials {
 		// pixels may be complex is still compiled, and its contributor writes the fitted form's first closure as one slab
 		// (MaterialsWriteSurface: the form before OP8.4, which grass and hair use); recordWords is reported either way.
 		bool records = false;
+		// Known usage (ProgramSetArchive.h; Materials_Cutover.md W155): the host's name for `compile` (as ProgramSource::options names
+		// a content program's), and the name the program is recorded under (diagnostics). With a name for the options, the
+		// program's graph is recorded through the store as Register records a content program's, so the host's offline compile
+		// builds the program again after a generator or compiler change, and a contributor's pipelines recorded with its old file
+		// are compiled again with the new one (the host's replay). Empty: nothing recorded.
+		std::string usageOptions;
+		std::string usageName = "contributor";
 	};
 
 	struct ContributorProgram {

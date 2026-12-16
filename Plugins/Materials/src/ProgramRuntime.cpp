@@ -89,18 +89,8 @@ namespace materials {
 		}
 		r.archiveError = written.archiveError;
 		// Known usage (OP9.7, W150): the program's source, so the next offline compile builds it again, whatever host made it.
-		if (source.graph) {
-			ProgramSetEntry usage;
-			usage.identity = source.program->hash.value;
-			usage.fileName = source.source.fileName;
-			usage.ns = source.source.ns;
-			usage.name = source.material;
-			usage.options = source.options;
-			usage.hostDebug = source.hostDebug;
-			usage.source = slab::mg::SerializeMaterialGraph(*source.graph);
-			SetProgramSetLink(usage, *source.program);
-			store.RecordUsage(usage);
-		}
+		if (source.graph)
+			store.RecordUsage(ProgramSourceStore::MakeUsage(*source.program, source.source, *source.graph, source.material, source.options, source.hostDebug));
 		const std::string ns = source.source.ns;
 		r.program = Add(std::move(source));
 		r.added = true;

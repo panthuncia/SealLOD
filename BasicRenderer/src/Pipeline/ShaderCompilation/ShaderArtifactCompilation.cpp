@@ -779,6 +779,30 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		spdlog::warn("Content material programs: no displacement dispatch: {}", error);
 	}
 
+	// Known programs whose file was another generator's (W155): a recorded pipeline that includes the old file (a contributor's
+	// pass names its program's file and namespace; no program bin of the preprocess's covers it) compiled again with the new one,
+	// so the runtime that registers the program again finds its pipelines compiled.
+	{
+		std::map<std::pair<std::wstring, std::wstring>, std::wstring> renames;
+		for (const Item& item : items) {
+			if (item.identity == 0u || item.link.fileName.empty()) continue;
+			const auto found = programs.find(item.identity);
+			if (found == programs.end() || found->second.fileName == item.link.fileName) continue;
+			const auto before = ::materials::evaluation::ProgramBinDefines(std::string(slab::mg::kProgramsIncludePrefix) + item.link.fileName, item.link.ns);
+			const auto after = ::materials::evaluation::ProgramBinDefines(found->second.includePath,
+				found->second.ns);
+			for (std::size_t i = 0; i < before.size() && i < after.size(); ++i) {
+				if (before[i].name != L"MATERIAL_PROGRAM_FILE" && before[i].name != L"MATERIAL_PROGRAM") continue;
+				renames[{ before[i].name, before[i].value }] = after[i].value;
+			}
+			++result.renamedPrograms;
+		}
+		if (!renames.empty()) {
+			InitializeShaderArtifactCompiler();
+			result.renamedBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesRenamingDefines(renames);
+		}
+	}
+
 	// The program-set archive (OP9.7): each written program with its source and the variants compiled for it, the generation and
 	// the provider registrations, beside the sets written above. A runtime of this build seeds from it.
 	{
@@ -828,7 +852,8 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, coveragePrograms, coveragePipelines,
 		coverageDispatch.empty() ? "none" : coverageDispatch, coverageCases, coverageRayBundles, pathTraceHits,
 		derivedFailures.size(), archiveWritten ? "" : " (not written)", generation, content, archived, usage, usageUnreadable, knownCompiled,
-		notReproduced, dropped, archiveRejected.empty() ? std::string() : "; the previous archive was another build's: " + archiveRejected);
+		notReproduced, dropped, archiveRejected.empty() ? std::string() : "; the previous archive was another build's: " + archiveRejected) +
+		std::format("; {} known programs renamed, {} recorded bundles compiled with their new files", renamedPrograms, renamedBundles);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const

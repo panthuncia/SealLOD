@@ -18,6 +18,8 @@
 #include <BasicRenderer/Assets/MaterialCoverage.h>
 #include "Resources/PixelBuffer.h"
 #include "Render/MemoryIntrospectionAPI.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include <SlabCore/MaterialRow.h>
 
 const char* MaterialSourceFamilyName(MaterialSourceFamily family) {
     switch (family) {
@@ -273,161 +275,98 @@ void Material::RecordProgramSource(const MaterialDescription& desc) {
 }
 
 namespace {
-    // The row description of a graph-sourced glTF material (W121): the fixed slots, factors and flags the row, the ray tracing
-    // alpha test and the opacity micromap bake read, mapped as the glTF importer mapped them before OP9.5.
-    MaterialDescription GltfRowDescription(const MaterialGraphSource& source) {
-        const slab::mg::library::GltfMaterialArguments& g = source.gltf;
-        const auto asset = [&](const slab::mg::library::TextureSlot& slot) -> std::shared_ptr<TextureAsset> {
-            if (!slot.Present()) return nullptr;
-            const auto found = source.textures.find(slot.file);
-            return found != source.textures.end() ? found->second : nullptr;
-        };
-        const auto bind = [&](TextureAndConstant& binding, const slab::mg::library::TextureSlot& slot, size_t channelCount) {
-            binding.texture = asset(slot);
-            binding.uvSetIndex = slot.uvSet;
-            binding.channels.assign(slot.channels.begin(), slot.channels.begin() + channelCount);
-        };
-        const auto f3 = [](const std::array<double, 3>& v) {
-            return DirectX::XMFLOAT3{ static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]) };
-        };
-
-        MaterialDescription desc;
-        desc.name = g.name;
-        desc.baseColor = { nullptr, 1.0f, { 0, 1, 2, 3 } };
-        desc.metallic = { nullptr, static_cast<float>(g.metallicFactor), { 2 } };
-        desc.roughness = { nullptr, static_cast<float>(g.roughnessFactor), { 1 } };
-        desc.emissive = { nullptr, 1.0f, { 0, 1, 2 } };
-        desc.opacity = { nullptr, 1.0f, { 3 } };
-        desc.aoMap = { nullptr, 1.0f, { 0 } };
-        desc.heightMap = { nullptr, 1.0f, { 0 } };
-        desc.normal = { nullptr, 1.0f, { 0, 1, 2 } };
-        desc.invertNormalGreen = false;
-        desc.diffuseColor = { static_cast<float>(g.baseColorFactor[0]), static_cast<float>(g.baseColorFactor[1]),
-            static_cast<float>(g.baseColorFactor[2]), static_cast<float>(g.baseColorFactor[3]) };
-        if (g.baseColorTexture.Present()) bind(desc.baseColor, g.baseColorTexture, 4);
-        if (g.metallicTexture.Present()) bind(desc.metallic, g.metallicTexture, 1);
-        if (g.roughnessTexture.Present()) bind(desc.roughness, g.roughnessTexture, 1);
-        if (g.normal.texture.Present()) {
-            bind(desc.normal, g.normal.texture, 3);
-            if (g.normal.reconstructZ) desc.normal.channels[2] = 4u;
-            desc.normal.factor = static_cast<float>(g.normal.scale);
-            // The graph's frame reads an OpenGL map as stored; the row's fixed decode flips green for one
-            // (MaterialDescriptionGraph's converter: invertGreen = !invertNormalGreen for a tangent-space map).
-            desc.invertNormalGreen = !g.normal.invertGreen;
+    // The record flags a graph-sourced row's pixels store besides its surface flags (MaterialManager::CaptureMaterialData: metallic
+    // workflow 8, coat 9, fuzz 10, glint 12). A glTF source's from its arguments, as its factors give them; a network's or
+    // document's from the importer's description of the same material (W156). No shading reads them.
+    uint32_t GraphSourceRecordFlags(const MaterialGraphSource& source) {
+        if (source.kind == MaterialGraphSourceKind::Gltf) {
+            const slab::mg::library::GltfMaterialArguments& g = source.gltf;
+            if (g.unlit) return g.glint ? (1u << 12u) : 0u;
+            return (g.metallicFactor > 0.0 ? (1u << 8u) : 0u) | (g.clearcoat && g.clearcoatFactor > 0.0 ? (1u << 9u) : 0u) |
+                (g.sheen ? (1u << 10u) : 0u) | (g.glint ? (1u << 12u) : 0u);
         }
-        if (g.occlusionTexture.Present()) {
-            bind(desc.aoMap, g.occlusionTexture, 1);
-            desc.aoMap.factor = static_cast<float>(g.occlusionStrength);
-        }
-        const float strength = static_cast<float>(g.emissiveStrength);
-        desc.emissiveColor = { static_cast<float>(g.emissiveFactor[0]) * strength, static_cast<float>(g.emissiveFactor[1]) * strength,
-            static_cast<float>(g.emissiveFactor[2]) * strength, 1.0f };
-        if (g.emissiveTexture.Present()) bind(desc.emissive, g.emissiveTexture, 3);
+        if (!source.row) return 0u;
+        const MaterialDescription& d = *source.row;
+        const OpenPBRMaterialParameters openPbr = BuildCanonicalOpenPBRMaterial(d);
+        return (d.metallic.factor.Get() > 0.0f ? (1u << 8u) : 0u) | (openPbr.coatWeight > 0.0f ? (1u << 9u) : 0u) |
+            (openPbr.fuzzWeight > 0.0f ? (1u << 10u) : 0u) | (d.glintEnabled ? (1u << 12u) : 0u);
+    }
 
-        if (g.alphaMode == slab::mg::AlphaMode::Mask) {
-            desc.blendState = BlendState::BLEND_STATE_MASK;
-            desc.alphaCutoff = static_cast<float>(g.alphaCutoff);
-        } else if (g.alphaMode == slab::mg::AlphaMode::Blend) {
-            desc.blendState = BlendState::BLEND_STATE_BLEND;
+    TechniqueDescriptor TechniqueFromRowTraits(const slab::mg::MaterialRowTraits& traits) {
+        TechniqueDescriptor tech{};
+        tech.passes.insert(Engine::Primary::ShadowMapsPass); // All materials cast shadows
+        if (traits.alphaMode == slab::mg::AlphaMode::Blend) {
+            tech.alphaBlend = true;
+            tech.passes.insert(Engine::Primary::OITAccumulationPass);
         } else {
-            desc.diffuseColor.w = 1.0f;
-            desc.opacity.factor = 1.0f;
+            if (traits.alphaMode == slab::mg::AlphaMode::Mask) {
+                tech.alphaTest = true;
+                tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsAlphaTest;
+            }
+            tech.passes.insert(Engine::Primary::GBufferPass);
         }
-        desc.forceDoubleSided = g.twoSided;
-        desc.uvTransform.offset = { static_cast<float>(g.textureTransform.offset[0]), static_cast<float>(g.textureTransform.offset[1]) };
-        desc.uvTransform.scale = { static_cast<float>(g.textureTransform.scale[0]), static_cast<float>(g.textureTransform.scale[1]) };
-        desc.uvTransform.rotation = static_cast<float>(g.textureTransform.rotation);
-
-        const auto toOpenPBR = [&] {
-            if (desc.materialModel == MaterialModel::OpenPBR) return;
-            desc.openPBR = TranslateLegacyMaterialDescriptionToOpenPBR(desc);
-            desc.materialModel = MaterialModel::OpenPBR;
-        };
-        if (g.unlit) {
-            // The base colour is the emission, through the base colour's texture; no diffuse, no specular, no normal map, no occlusion.
-            desc.emissiveColor = { desc.diffuseColor.x, desc.diffuseColor.y, desc.diffuseColor.z, 1.0f };
-            desc.emissive = desc.baseColor;
-            desc.emissive.factor = 1.0f;
-            desc.emissive.channels.resize(3);
-            desc.diffuseColor = { 0.0f, 0.0f, 0.0f, desc.diffuseColor.w };
-            desc.metallic.factor = 0.0f;
-            desc.resolvedSpecularF0 = { 0.0f, 0.0f, 0.0f };
-            desc.normal.texture = nullptr;
-            desc.invertNormalGreen = false;
-            desc.aoMap.texture = nullptr;
-        } else {
-            // KHR_materials_ior and KHR_materials_specular: F0 = min(F0(ior) x specularColorFactor, 1) x specularFactor. The defaults
-            // keep the description's 0.04 as stored.
-            if (g.ior != 1.5 || g.specularFactor != 1.0 || g.specularColorFactor != std::array<double, 3>{ 1.0, 1.0, 1.0 }) {
-                const float ior = (std::max)(static_cast<float>(g.ior), 1.0f);
-                const float f = (ior - 1.0f) / (ior + 1.0f);
-                const float iorF0 = f * f;
-                const float specularFactor = std::clamp(static_cast<float>(g.specularFactor), 0.0f, 1.0f);
-                const DirectX::XMFLOAT3 color = f3(g.specularColorFactor);
-                desc.resolvedSpecularF0 = {
-                    (std::min)(iorF0 * (std::max)(color.x, 0.0f), 1.0f) * specularFactor,
-                    (std::min)(iorF0 * (std::max)(color.y, 0.0f), 1.0f) * specularFactor,
-                    (std::min)(iorF0 * (std::max)(color.z, 0.0f), 1.0f) * specularFactor };
-            }
-            if (g.clearcoat && g.clearcoatFactor > 0.0) {
-                toOpenPBR();
-                desc.openPBR.coatWeight = static_cast<float>(g.clearcoatFactor);
-                desc.openPBR.coatRoughness = static_cast<float>(g.clearcoatRoughnessFactor);
-                desc.openPBR.coatIor = 1.5f;
-                desc.openPBR.coatColor = { 1.0f, 1.0f, 1.0f };
-                if (g.clearcoatTexture.Present()) bind(desc.openPBRTextures.coatWeight, g.clearcoatTexture, 1);
-                if (g.clearcoatRoughnessTexture.Present()) bind(desc.openPBRTextures.coatRoughness, g.clearcoatRoughnessTexture, 1);
-            }
-            if (g.sheen) {
-                toOpenPBR();
-                desc.openPBR.fuzzWeight = 1.0f;
-                desc.openPBR.fuzzColor = f3(g.sheenColorFactor);
-                desc.openPBR.fuzzRoughness = static_cast<float>(g.sheenRoughnessFactor);
-                if (g.sheenColorTexture.Present()) bind(desc.openPBRTextures.fuzzColor, g.sheenColorTexture, 3);
-                if (g.sheenRoughnessTexture.Present()) bind(desc.openPBRTextures.fuzzRoughness, g.sheenRoughnessTexture, 1);
-            }
-            if (g.glint) {
-                desc.glintEnabled = true;
-                desc.glint.density = static_cast<float>(g.glintDensity);
-                desc.glint.microRoughness = static_cast<float>(g.glintMicroRoughness);
-                desc.glint.filterWidth = static_cast<float>(g.glintFilterWidth);
-            }
-            desc.extensionKind.name = g.kindName;
-            for (const double value : g.kindParameters) desc.extensionKind.parameters.push_back(static_cast<float>(value));
-            if (g.transmissionFactor > 0.0) {
-                toOpenPBR();
-                desc.openPBR.transmissionWeight = static_cast<float>(g.transmissionFactor);
-                desc.openPBR.transmissionColor = f3(g.attenuationColor);
-                desc.openPBR.transmissionDepth = static_cast<float>(g.attenuationDistance);
-                desc.openPBR.geometryThinWalled = g.thinWalled;
-            }
-        }
-        return desc;
+        // The program states its sides (its raster key, BrMaterialProgramKeyFlags): an alpha test does not imply two sides here.
+        if (traits.twoSided) tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsDoubleSided;
+        return tech;
     }
 }
 
 std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family) {
-    if (source.kind != MaterialGraphSourceKind::Gltf) {
-        // A USD network or document (OP9.6): the row is the importer's description of the same material (W121).
-        MaterialDescription row = source.row ? *source.row : MaterialDescription{};
-        row.sourceFamily = family;
-        auto material = CreateShared(row);
-        material->m_programSource.reset();
-        material->m_graphSource = std::make_shared<MaterialGraphSource>(source);
-        return material;
-    }
-    MaterialDescription row = GltfRowDescription(source);
-    row.sourceFamily = family;
-    auto material = CreateShared(row);
     auto graphSource = std::make_shared<MaterialGraphSource>(source);
-    // The row's rule decides the sides (a base colour texture with alpha draws both), and the program follows the row.
-    graphSource->gltf.twoSided = PickDescriptionDoubleSided(row);
-    // BR_TEST_GLINT_ALL forces a glint on the row (CreateShared); the program follows it.
-    if (material->m_programSource && material->m_programSource->glintEnabled && !graphSource->gltf.glint) {
-        graphSource->gltf.glint = true;
-        graphSource->gltf.glintDensity = material->m_programSource->glint.density;
+    if (graphSource->kind == MaterialGraphSourceKind::Gltf) {
+        slab::mg::library::GltfMaterialArguments& g = graphSource->gltf;
+        // BasicRenderer's sides rule (the host's, applied to the source so the program and the row both follow it): glTF's
+        // doubleSided, or a base colour texture whose alpha is not all opaque.
+        if (g.baseColorTexture.Present()) {
+            const auto found = graphSource->textures.find(g.baseColorTexture.file);
+            if (found != graphSource->textures.end() && found->second && !found->second->Meta().alphaIsAllOpaque) g.twoSided = true;
+        }
+        // BR_TEST_GLINT_ALL gives every material a glint of that density.
+        if (const float density = TestForcedGlintDensity(); density > 0.0f && !g.glint) {
+            g.glint = true;
+            g.glintDensity = density;
+        }
     }
-    material->m_programSource.reset();
+
+    // The row from the graph the program compiles from (slab::mg::DeriveMaterialRowTraits; Materials_Cutover.md W121, W141): its
+    // alpha mode, sides and images. A network the walker refuses or a document that does not load has an empty graph: an opaque
+    // row (the program's proxy is opaque too) with the source's sides.
+    const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(*graphSource);
+    const slab::mg::MaterialRowTraits traits = slab::mg::DeriveMaterialRowTraits(converted.graph);
+
+    uint32_t flags = MaterialFlags::MATERIAL_PBR;
+    if (traits.alphaMode == slab::mg::AlphaMode::Mask) flags |= MaterialFlags::MATERIAL_ALPHA_TEST;
+    if (traits.twoSided) flags |= MaterialFlags::MATERIAL_DOUBLE_SIDED;
+    if (!traits.images.empty()) flags |= MaterialFlags::MATERIAL_TEXTURED;
+    const std::string name = graphSource->kind == MaterialGraphSourceKind::Gltf ? graphSource->gltf.name
+        : graphSource->row ? graphSource->row->name : graphSource->documentMaterial;
+    auto material = std::shared_ptr<Material>(new Material(name, static_cast<MaterialFlags>(flags), static_cast<PSOFlags>(0u)));
+    material->m_technique = TechniqueFromRowTraits(traits);
+    material->m_sourceFamily = family;
+    material->m_baseColorFactor = { 1.0f, 1.0f, 1.0f, 1.0f };
+    material->m_emissiveFactor = { 0.0f, 0.0f, 0.0f, 1.0f };
+    material->m_metallicFactor = 0.0f;
+    material->m_roughnessFactor = 1.0f;
+    MaterialData& data = material->m_materialData;
+    // No fixed slots: until the program binds, the coverage row tests nothing (factor 1, no reads) and no micromap answers for it;
+    // the bound program's coverage row (MaterialManager::ApplyContentCoverage) carries the reads and the micromap identity.
+    data.baseColorFactor = material->m_baseColorFactor;
+    data.emissiveFactor = material->m_emissiveFactor;
+    data.metallicFactor = 0.0f;
+    data.roughnessFactor = 1.0f;
+    data.alphaCutoff = 0.5f;
+    data.textureScale = 1.0f;
+    data.ommIdentity = 0u;
+    material->m_graphRecordFlags = GraphSourceRecordFlags(*graphSource);
+    // The importer's identity of the material (a network's or document's description carries it).
+    if (graphSource->row) {
+        const MaterialDescription& row = *graphSource->row;
+        data.sourceMaterialId = { static_cast<std::uint32_t>(row.sourceMaterialIdentity), static_cast<std::uint32_t>(row.sourceMaterialIdentity >> 32u) };
+        data.semanticFamily = row.semanticFamily;
+        data.surfaceFlags = row.surfaceFlags;
+        data.diagnosticReason = row.diagnosticReason;
+        material->m_diagnosticReason = row.diagnosticReason;
+    }
     material->m_graphSource = std::move(graphSource);
     return material;
 }
@@ -497,15 +436,26 @@ void Material::ForEachReferencedTexture(const std::function<void(const std::shar
     visitTexture(m_openPBRTextures.fuzzWeight.texture);
     visitTexture(m_openPBRTextures.fuzzRoughness.texture);
     for (const auto& additional : m_additionalTextures) visitTexture(additional.binding.texture);
-    // A USD network's or document's images (OP9.6b): the program binds them, and the importer loads them apart from the row's
-    // (a glTF source's are the row's own).
-    if (m_graphSource && m_graphSource->kind != MaterialGraphSourceKind::Gltf) {
+    // A graph source's images (OP9.5, OP9.6b; CS1b): the program binds them, and a graph-sourced row has no fixed slots.
+    if (m_graphSource) {
         for (const auto& [file, texture] : m_graphSource->textures) visitTexture(texture);
     }
 }
 
 MaterialDescription Material::ToCacheDescription() const
 {
+    // A graph-sourced material has no description of its own: a network's or document's is the importer's (the USD manifest stores
+    // it beside the source, version 13), a glTF source's names the material only (the scene cache stores its arguments).
+    if (m_graphSource) {
+        MaterialDescription desc = m_graphSource->row ? *m_graphSource->row : MaterialDescription{};
+        if (!m_graphSource->row) desc.name = m_name;
+        for (TextureAndConstant* slot : { &desc.baseColor, &desc.normal, &desc.aoMap, &desc.heightMap, &desc.metallic, &desc.roughness,
+                 &desc.emissive, &desc.opacity }) {
+            if (slot->sourcePath.empty() && slot->texture) slot->sourcePath = slot->texture->Meta().filePath;
+        }
+        desc.sourceFamily = m_sourceFamily;
+        return desc;
+    }
     auto sourcePathFor = [](const std::string& logicalPath, const std::shared_ptr<TextureAsset>& texture) {
         if (!logicalPath.empty()) {
             return logicalPath;

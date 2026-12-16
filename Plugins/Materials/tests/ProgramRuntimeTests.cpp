@@ -543,6 +543,15 @@ namespace {
 			Require(recorded.size() == 1u && recorded.front().identity == withGraph.program->hash.value && recorded.front().options == "content" &&
 						recorded.front().source == SerializeMaterialGraph(graph) && recorded.front().bound == withGraph.program->providerVersions,
 					"Register records the program's usage with its link");
+			// A contributor's entry (RegisterContributorProgram, W155) is the same entry under its own name and options name.
+			const materials::ProgramSetEntry contributor = materials::ProgramSourceStore::MakeUsage(*withGraph.program, withGraph.source, graph,
+				"contributor", "content", false);
+			usageStore.RecordUsage(contributor);
+			const auto taken = usageStore.TakeUsage();
+			Require(taken.size() == 1u && taken.front().name == "contributor" && taken.front().identity == recorded.front().identity &&
+						taken.front().fileName == withGraph.source.fileName && taken.front().ns == withGraph.source.ns &&
+						taken.front().source == recorded.front().source && taken.front().bound == recorded.front().bound && !taken.front().hostDebug,
+					"a contributor's usage entry is its program's");
 		}
 
 		// Another build's archive (another generator) is rejected: its sets are not used, and it is never misread.

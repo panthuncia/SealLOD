@@ -1831,6 +1831,50 @@ std::size_t PSOManager::PrecompileRecordedShaderBundlesWithDefine(const std::wst
     return compiled.load();
 }
 
+std::size_t PSOManager::PrecompileRecordedShaderBundlesRenamingDefines(
+    const std::map<std::pair<std::wstring, std::wstring>, std::wstring>& renames)
+{
+    std::vector<std::unique_ptr<RecordedShaderBundle>> bundles;
+    if (renames.empty()) return 0;
+    {
+        std::unordered_set<std::string> seen;
+        std::ifstream in(ShaderBundleManifestPath(), std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            if (line.empty()) continue;
+            auto recorded = ParseShaderBundle(line);
+            if (!recorded) continue;
+            bool renamed = false;
+            for (std::size_t index = 0; index < recorded->bundle.defines.size(); ++index) {
+                auto& define = recorded->bundle.defines[index];
+                if (!define.Name || !define.Value) continue;
+                const auto found = renames.find({ std::wstring(define.Name), std::wstring(define.Value) });
+                if (found == renames.end()) continue;
+                // The define's strings are recorded->strings[2i], [2i + 1] (ParseManifestDefines).
+                recorded->strings[index * 2 + 1] = found->second;
+                define.Value = recorded->strings[index * 2 + 1].c_str();
+                renamed = true;
+            }
+            if (!renamed) continue;
+            const std::string key = recorded->library ? SerializeShaderLibrary(*recorded->library, recorded->bundle.defines)
+                                                      : SerializeShaderBundle(recorded->bundle);
+            if (seen.insert(key).second) bundles.push_back(std::move(recorded));
+        }
+    }
+    std::atomic<std::size_t> compiled{ 0 };
+    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundlesRenamingDefines", bundles.size(), [&](std::size_t index) {
+        const auto& recorded = *bundles[index];
+        try {
+            if (recorded.library) CompileShaderLibraryForBackend(*recorded.library, recorded.bundle.defines, rhi::Backend::D3D12);
+            else CompileShadersForBackend(recorded.bundle, rhi::Backend::D3D12);
+            compiled.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (const std::exception& error) {
+            spdlog::warn("Recorded shader bundle does not compile with its renamed program: {}", error.what());
+        }
+    });
+    return compiled.load();
+}
+
 std::size_t PSOManager::PrecompileRecordedShaderBundlesWithLeadingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
     const std::function<bool(const ShaderInfo& compute)>& select)
 {

@@ -18,6 +18,7 @@
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
 #include <map>
 #include <memory>
+#include <optional>
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProcedurals.h>
 
@@ -37,9 +38,11 @@ enum class MaterialGraphSourceKind : uint8_t {
 // keys); the program names the textures by the asset's file as a description's do (BuildMaterialGraphSourceGraph). A document's
 // images are named by the loader's resolved paths, the keys of `textures` for that kind.
 //
-// The row (flags, technique, the fixed texture slots the ray tracing alpha test and the opacity micromap bake read) is made
-// from a description (W121): the glTF arguments' mapping (Material.cpp GltfRowDescription), or `row`, the USD importer's
-// description of the same material.
+// The row (flags, technique, two-sidedness, the texture streaming set) is derived from the graph the program compiles from
+// (slab::mg::DeriveMaterialRowTraits, Material::CreateFromGraphSource; CS1b, W121, W141), and the alpha test's reads and micromap
+// identity from the bound program's coverage row; a graph-sourced row has no fixed texture slots. A network's or document's `row`
+// is the USD importer's description of the same material: the gprim's sides, the proxy's arguments and the record flags come from
+// it (W156), and the USD manifest stores it.
 struct MaterialGraphSource {
     MaterialGraphSourceKind kind = MaterialGraphSourceKind::Gltf;
     slab::mg::library::GltfMaterialArguments gltf;
@@ -47,7 +50,7 @@ struct MaterialGraphSource {
     uint32_t shaderNode = 0;
     std::string document;
     std::string documentMaterial;
-    std::shared_ptr<const MaterialDescription> row; // Network and Document: the row's description (required)
+    std::shared_ptr<const MaterialDescription> row; // Network and Document: the importer's description (sides, proxy, record flags)
     std::map<std::string, std::shared_ptr<TextureAsset>> textures;
 };
 
@@ -153,9 +156,9 @@ public:
         tagged.sourceFamily = family;
         return CreateShared(tagged);
     }
-    static std::shared_ptr<Material> CreateShared(const MaterialDescription& desc) {
-        // Test switch (Materials_Cutover.md stage 4g): BR_TEST_GLINT_ALL=<density> gives every material a glint of that
-        // density, on the fixed path and in programs alike, so content without glints checks the glint footprint.
+    // Test switch (Materials_Cutover.md stage 4g): BR_TEST_GLINT_ALL=<density> gives every material a glint of that density, on
+    // the fixed path and in programs alike, so content without glints checks the glint footprint. 0 when unset.
+    static float TestForcedGlintDensity() {
         static const float forcedGlintDensity = [] {
             char* value = nullptr;
             size_t length = 0;
@@ -164,7 +167,10 @@ public:
             free(value);
             return density;
         }();
-        if (forcedGlintDensity > 0.0f && !desc.glintEnabled) {
+        return forcedGlintDensity;
+    }
+    static std::shared_ptr<Material> CreateShared(const MaterialDescription& desc) {
+        if (const float forcedGlintDensity = TestForcedGlintDensity(); forcedGlintDensity > 0.0f && !desc.glintEnabled) {
             MaterialDescription forced = desc;
             forced.glintEnabled = true;
             forced.glint.density = forcedGlintDensity;
@@ -310,17 +316,20 @@ public:
         material->RecordProgramSource(desc);
         return material;
     }
-    // A material whose program is built from `source` (OP9.5). Its row (flags, technique, the fixed texture slots the ray
-    // tracing alpha test and the opacity micromap bake read) is made from the source through an internal description
-    // (Materials_Cutover.md W121); its program source is the graph source, not that description. The source's twoSided is set
-    // to the row's rule (glTF doubleSided, or a base colour texture with alpha, PickDescriptionDoubleSided). A network or
-    // document source (OP9.6) brings its row's description (MaterialGraphSource::row).
+    // A material whose program is built from `source` (OP9.5, OP9.6). Its row is derived from the graph its program compiles
+    // from (slab::mg::DeriveMaterialRowTraits; CS1b, Materials_Cutover.md W121, W141): the alpha mode gives the technique (blend:
+    // the OIT pass; mask: the alpha test) and MATERIAL_ALPHA_TEST, the graph's sides MATERIAL_DOUBLE_SIDED, its images the
+    // texture streaming set (ForEachReferencedTexture). No fixed slots and no description coverage: until the program binds,
+    // the coverage row tests nothing and no micromap answers for it. A glTF source's twoSided is set to BasicRenderer's rule
+    // first (glTF doubleSided, or a base colour texture whose alpha is not all opaque), so the program and the row follow it.
     static std::shared_ptr<Material> CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family);
     ~Material();
     // Keeps the description for content programs and its content family (CreateShared from a description calls it).
     void RecordProgramSource(const MaterialDescription& desc);
     // The graph source of a material made by CreateFromGraphSource (its content program is built from it); null otherwise.
     std::shared_ptr<const MaterialGraphSource> GetGraphSource() const { return m_graphSource; }
+    // A graph-sourced row's record flags (MaterialManager::CaptureMaterialData); nullopt for a description's (from its factors).
+    std::optional<uint32_t> GraphRecordFlags() const { return m_graphRecordFlags; }
 
     void SetHeightmap(std::shared_ptr<TextureAsset> heightmap);
     void SetTextureScale(float scale);
@@ -420,6 +429,7 @@ private:
     MaterialSourceFamily m_sourceFamily = MaterialSourceFamily::Unknown;
     std::shared_ptr<const MaterialDescription> m_programSource;
     std::shared_ptr<const MaterialGraphSource> m_graphSource; // CreateFromGraphSource; m_programSource is then null
+    std::optional<uint32_t> m_graphRecordFlags;               // CreateFromGraphSource
     OpenPBRMaterialParameters m_openPBRMaterial = {};
     OpenPBRTextureBindings m_openPBRTextures = {};
     std::vector<MaterialAdditionalTexture> m_additionalTextures;

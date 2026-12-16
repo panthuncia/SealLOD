@@ -9,6 +9,8 @@
 #include <sstream>
 #include <system_error>
 
+#include "SlabCore/MaterialGraphSerial.h"
+
 namespace materials {
 
 	namespace {
@@ -464,6 +466,20 @@ namespace materials {
 				archive.providers = std::move(providers);
 			},
 			error);
+	}
+
+	ProgramSetEntry ProgramSourceStore::MakeUsage(const slab::mg::Program &program, const slab::mg::GeneratedProgram &source,
+												   const slab::mg::MaterialGraph &graph, std::string name, std::string options, bool hostDebug) {
+		ProgramSetEntry usage;
+		usage.identity = program.hash.value;
+		usage.fileName = source.fileName;
+		usage.ns = source.ns;
+		usage.name = std::move(name);
+		usage.options = std::move(options);
+		usage.hostDebug = hostDebug;
+		usage.source = slab::mg::SerializeMaterialGraph(graph);
+		SetProgramSetLink(usage, program);
+		return usage;
 	}
 
 	void ProgramSourceStore::RecordUsage(const ProgramSetEntry &entry) {

@@ -201,6 +201,14 @@ host answers the program's host and `Stream` reads from its own data. The record
 primary-visibility pixels; there is no hit-side form of it yet (W99). BasicRenderer hands its host's
 providers and options to contributors through `br::render::GetContributorProgramHost()`; SARP's grass, hair and the
 example contributor call the module API with it (CS1 moved hair and deleted BasicRenderer's OpenPBR-arguments overload, W97).
+With `ContributorOptions::usageOptions` (the host's name for the compile options; BasicRenderer's host sets `content`) the
+program's graph is recorded as known usage under `usageName`, as `ProgramRuntime::Register` records a content program's
+(`ProgramSourceStore::MakeUsage`; CS1b, W155), so the host's offline compile builds it after a generator change.
+
+A host's material row comes from the material's graph and program, not from a description (SlabCore `MaterialRow.h`; CS1b,
+W121): `DeriveMaterialRowTraits` gives the alpha mode, sides, displacement and images (the texture streaming set), the
+program's coverage row the alpha test's reads, and `CoverageRowMicromapEligible` whether a micromap bake may answer for it.
+The host keeps its own row format and policies (BasicRenderer: `Material::CreateFromGraphSource`).
 
 A displacing program's bound is derived from its displacement slice per instance (`ProgramRuntime::DisplacementBound`,
 interval arithmetic in `slab::mg::DisplacementBound`; CS1, W18); hosts supply none. A slice with no finite bound is no

@@ -314,8 +314,8 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `KHR_texture_transform` (one per material, the first slot's: Materials_Cutover.md W124), `KHR_materials_iridescence` and
   `KHR_materials_anisotropy` (typed extensions, §1.10) and `KHR_texture_procedurals` (below).
   `KHR_materials_dispersion` and `KHR_materials_diffuse_transmission` are refused with a warning, the base kept;
-  `KHR_materials_variants` is out of scope. The row is still made from an internal description (W121), and a registered
-  kind's base is built in C++ (W123).
+  `KHR_materials_variants` is out of scope. A registered kind's base is built in C++ (W123). The material's row comes from
+  its graph and program (below, "Rows").
 - **`KHR_texture_procedurals`** (SlabCore `MaterialProcedurals.h`: `ProceduralGraph`, `BuildProceduralOutput`). A texture
   slot may name a procedural graph and output instead of a file; it is sampled as a texel (a float splatted, a `vector2` as
   (x, y, 0, 1), three channels with alpha 1). A node resolves by its `nodedef` or by category and types (`ResolveNodeDef`);
@@ -337,8 +337,19 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   - Primvars a network reads are streams (§1.5).
   - Kept on the description path, with a warning naming the reason: a displacement (W138), content with BRNifly's
     metadata (W139), an unmapped node, a network `CheckSurfaceNetwork` refuses. A network that does not build or a document
-    that does not load renders as the proxy. The row is the importer's description of the material (W141).
+    that does not load renders as the proxy, on an opaque row. The row comes from the graph and program (below, "Rows");
+    the importer's description of the material (`MaterialGraphSource::row`) still gives the gprim's sides, the proxy's
+    arguments and the record flags (W156).
   - The USD material manifest stores the network or document (`USDMaterialCache`, `kManifestVersion`).
+- **Rows** (SlabCore `MaterialRow.h`; CS1b, W121, W141). A host's material row is derived from the graph the program
+  compiles from, not from a description, so the two cannot disagree. `DeriveMaterialRowTraits(graph)` gives the alpha mode,
+  two-sidedness, whether the material displaces and every image it samples with its decode; the bound program's coverage row
+  (`DeriveCoverageRow`) gives the alpha test's reads, and `CoverageRowMicromapEligible` whether an opacity micromap bake may
+  answer for it (a mask whose coverage is not programmable, at most two reads; a constant mask bakes all opaque). BasicRenderer packs them in
+  `Material::CreateFromGraphSource`: blend draws in the OIT pass, mask is alpha tested, the graph's sides are the raster
+  key's, the images are the texture streaming set; there are no fixed texture slots, and until the program binds the
+  coverage row tests nothing and no micromap answers for it. Descriptions (NIF content, BRNifly USD content, W139) keep
+  their own row until OP10 lowers them to graph sources, which then take this path.
 
 ### 1.10 Typed extensions (OP9.5b)
 
@@ -391,8 +402,11 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   Entries unseen for `kProgramSetKeepGenerations` preprocesses are dropped.
 - **Known usage.** `ProgramRuntime::Register` records each program it newly registers whose `ProgramSource` names its source
   graph (`graph`, `options`, `hostDebug`) as `MaterialsPrograms/usage/u_<identity>.bin`, with its link, for any host (CS1,
-  W150); the next preprocess compiles and deletes them. A contributor program (`RegisterContributorProgram`) records none
-  (W155).
+  W150); the next preprocess compiles and deletes them. A contributor program (`RegisterContributorProgram`) records its
+  graph the same way when `ContributorOptions::usageOptions` names its compile options (BasicRenderer's contributor host:
+  `content`), under `usageName` (CS1b, W155). After a generator change the preprocess compiles every recorded pipeline that
+  included a known program's old file again with its new file and namespace (`PrecompileRecordedShaderBundlesRenamingDefines`:
+  a contributor's pass, which no program bin covers).
 - **Preprocess.** `PreprocessMaterialPrograms` (`BasicRenderer/Assets/ShaderArtifactCompilation.h`) compiles content
   graphs, the terrain forms, the archive's programs and the usage files against the registries it is given, a known
   program against the one that binds exactly its link (`ProgramSetLinkMatches`, W148), else the first. The demo runs it as

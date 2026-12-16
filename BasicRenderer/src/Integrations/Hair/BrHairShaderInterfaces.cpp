@@ -102,7 +102,8 @@ std::vector<std::pair<std::string, std::string>> HairProgramDefines()
     }
     // Through the module's API with BasicRenderer's host (as SARP's grass; Materials_Cutover.md W97). Hair stays one slab: no
     // records (host.options.records false).
-    const br::render::ContributorProgramHost host = br::render::GetContributorProgramHost();
+    br::render::ContributorProgramHost host = br::render::GetContributorProgramHost();
+    host.options.usageName = "hair";
     const ::materials::ContributorProgram program =
         ::materials::RegisterContributorProgram(slab::mg::library::BuildOpenPBRSurface(HairArguments()), *host.providers, host.options);
     if (!program.ok) {
