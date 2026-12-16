@@ -783,4 +783,413 @@
     </transformnormal>
     <output name="out" type="vector3" nodename="N_world" />
   </nodegraph>
+
+  <!-- ======================================================================== -->
+  <!-- Surface shaders (OP9.5)                                                  -->
+  <!-- ======================================================================== -->
+
+  <!-- MaterialX's surface shaders as brlib functions (Materials_Overhaul_Plan.md §11.5 OP9.5). Each shader is a base function,
+       which makes the base slab, and one function per layer over it (a coat, a sheen or fuzz), which takes the surface beneath
+       as `base` and returns it layered. A caller calls the layer functions only for the layers a material has, so which closures
+       exist is structure and every number is instance data. The loader maps open_pbr_surface, standard_surface and gltf_pbr
+       onto these; the glTF importer calls the gltf_pbr ones (SlabCore/MaterialLibrary.h BuildGltfMaterial). Specular F90 is
+       left derived (saturate(50 F0)), as everywhere in brlib. A coat is 1 mm thick: its medium's transmittance is stated at one
+       crossing of that distance. -->
+
+  <!-- Normal-incidence reflectance of a dielectric of index `ior` in air, ((ior - 1) / (ior + 1))^2, the index held at 1 or more. -->
+  <nodedef name="ND_br_ior_f0_float" node="br_ior_f0" nodegroup="pbr" doc="F0 of a dielectric interface with air.">
+    <input name="ior" type="float" value="1.5" doc="The index of refraction." />
+    <output name="out" type="float" default="0.04" />
+  </nodedef>
+  <nodegraph name="NG_br_ior_f0_float" nodedef="ND_br_ior_f0_float">
+    <max name="F_ior" type="float">
+      <input name="in1" type="float" interfacename="ior" />
+      <input name="in2" type="float" value="1.0" />
+    </max>
+    <subtract name="F_num" type="float">
+      <input name="in1" type="float" nodename="F_ior" />
+      <input name="in2" type="float" value="1.0" />
+    </subtract>
+    <add name="F_den" type="float">
+      <input name="in1" type="float" nodename="F_ior" />
+      <input name="in2" type="float" value="1.0" />
+    </add>
+    <divide name="F_ratio" type="float">
+      <input name="in1" type="float" nodename="F_num" />
+      <input name="in2" type="float" nodename="F_den" />
+    </divide>
+    <multiply name="F_f0" type="float">
+      <input name="in1" type="float" nodename="F_ratio" />
+      <input name="in2" type="float" nodename="F_ratio" />
+    </multiply>
+    <output name="out" type="float" nodename="F_f0" />
+  </nodegraph>
+
+  <!-- glTF 2.0's metallic-roughness base with KHR_materials_ior, KHR_materials_specular and KHR_materials_emissive_strength:
+       diffuse = base_color (1 - metallic); F0 = mix(min(F0(ior) specular_color, 1) specular, base_color, metallic) (a metal's
+       F0 is its base colour, unscaled by specular); emission = emissive emissive_strength. Glints (BR_materials_glint) are the
+       base slab's Glint variant. -->
+  <nodedef name="ND_br_gltf_pbr_base" node="br_gltf_pbr_base" nodegroup="pbr" doc="glTF's metallic-roughness base slab.">
+    <input name="base_color" type="color3" value="1, 1, 1" doc="baseColorFactor.rgb times the texture, linear." />
+    <input name="metallic" type="float" value="1" />
+    <input name="roughness" type="float" value="1" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="specular" type="float" value="1" doc="KHR_materials_specular specularFactor." />
+    <input name="specular_color" type="color3" value="1, 1, 1" doc="KHR_materials_specular specularColorFactor." />
+    <input name="ior" type="float" value="1.5" doc="KHR_materials_ior." />
+    <input name="emissive" type="color3" value="0, 0, 0" />
+    <input name="emissive_strength" type="float" value="1" doc="KHR_materials_emissive_strength." />
+    <input name="glint" type="boolean" value="false" uniform="true" doc="Structure: BR_materials_glint." />
+    <input name="glint_density" type="float" value="1000000.0" />
+    <input name="glint_micro_roughness" type="float" value="0.02" />
+    <input name="glint_filter_width" type="float" value="1.0" />
+    <input name="glint_texcoord" type="vector2" value="0.0, 0.0" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_gltf_pbr_base" nodedef="ND_br_gltf_pbr_base">
+    <br_ior_f0 name="G_iorf0" type="float">
+      <input name="ior" type="float" interfacename="ior" />
+    </br_ior_f0>
+    <multiply name="G_tinted" type="color3">
+      <input name="in1" type="color3" interfacename="specular_color" />
+      <input name="in2" type="float" nodename="G_iorf0" />
+    </multiply>
+    <min name="G_clamped" type="color3">
+      <input name="in1" type="color3" nodename="G_tinted" />
+      <input name="in2" type="float" value="1.0" />
+    </min>
+    <multiply name="G_dielectric" type="color3">
+      <input name="in1" type="color3" nodename="G_clamped" />
+      <input name="in2" type="float" interfacename="specular" />
+    </multiply>
+    <mix name="G_f0" type="color3">
+      <input name="bg" type="color3" nodename="G_dielectric" />
+      <input name="fg" type="color3" interfacename="base_color" />
+      <input name="mix" type="float" interfacename="metallic" />
+    </mix>
+    <subtract name="G_dielectric_share" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" interfacename="metallic" />
+    </subtract>
+    <multiply name="G_diffuse" type="color3">
+      <input name="in1" type="color3" interfacename="base_color" />
+      <input name="in2" type="float" nodename="G_dielectric_share" />
+    </multiply>
+    <multiply name="G_emission" type="color3">
+      <input name="in1" type="color3" interfacename="emissive" />
+      <input name="in2" type="float" interfacename="emissive_strength" />
+    </multiply>
+    <br_slab name="G_base" type="brsurface">
+      <input name="diffuse_albedo" type="color3" nodename="G_diffuse" />
+      <input name="f0" type="color3" nodename="G_f0" />
+      <input name="roughness" type="float" interfacename="roughness" />
+      <input name="emission" type="color3" nodename="G_emission" />
+      <input name="glint" type="boolean" interfacename="glint" />
+      <input name="glint_density" type="float" interfacename="glint_density" />
+      <input name="glint_micro_roughness" type="float" interfacename="glint_micro_roughness" />
+      <input name="glint_filter_width" type="float" interfacename="glint_filter_width" />
+      <input name="glint_texcoord" type="vector2" interfacename="glint_texcoord" />
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_slab>
+    <output name="out" type="brsurface" nodename="G_base" />
+  </nodegraph>
+
+  <!-- KHR_materials_unlit: the colour is the radiance the surface leaves with, lit by nothing: emission, no diffuse, no
+       specular (F0 0, so the derived F90 is 0). -->
+  <nodedef name="ND_br_gltf_unlit" node="br_gltf_unlit" nodegroup="pbr" doc="glTF's unlit surface.">
+    <input name="color" type="color3" value="1, 1, 1" doc="baseColorFactor.rgb times the texture, linear." />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_gltf_unlit" nodedef="ND_br_gltf_unlit">
+    <br_slab name="U_slab" type="brsurface">
+      <input name="diffuse_albedo" type="color3" value="0, 0, 0" />
+      <input name="f0" type="color3" value="0, 0, 0" />
+      <input name="roughness" type="float" value="1.0" />
+      <input name="emission" type="color3" interfacename="color" />
+    </br_slab>
+    <output name="out" type="brsurface" nodename="U_slab" />
+  </nodegraph>
+
+  <!-- KHR_materials_clearcoat over `base`: an untinted dielectric coat of the extension's fixed index 1.5, weight clearcoat,
+       its own roughness and normal (the geometric normal unless clearcoatNormalTexture is read). -->
+  <nodedef name="ND_br_gltf_clearcoat" node="br_gltf_clearcoat" nodegroup="pbr" doc="glTF's clearcoat over a surface.">
+    <input name="base" type="brsurface" value="" doc="The surface beneath." />
+    <input name="clearcoat" type="float" value="0" />
+    <input name="clearcoat_roughness" type="float" value="0" />
+    <input name="clearcoat_normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_gltf_clearcoat" nodedef="ND_br_gltf_clearcoat">
+    <br_slab name="C_coat" type="brsurface">
+      <input name="diffuse_albedo" type="color3" value="0, 0, 0" />
+      <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+      <input name="roughness" type="float" interfacename="clearcoat_roughness" />
+      <input name="medium" type="boolean" value="true" />
+      <input name="medium_transmittance" type="color3" value="1, 1, 1" />
+      <input name="medium_distance" type="float" value="0.001" unittype="distance" unit="meter" />
+      <input name="normal" type="vector3" interfacename="clearcoat_normal" />
+    </br_slab>
+    <br_weight name="C_top" type="brsurface">
+      <input name="in" type="brsurface" nodename="C_coat" />
+      <input name="weight" type="float" interfacename="clearcoat" />
+    </br_weight>
+    <br_layer name="C_layer" type="brsurface">
+      <input name="top" type="brsurface" nodename="C_top" />
+      <input name="base" type="brsurface" interfacename="base" />
+      <input name="thickness" type="float" value="0.001" unittype="distance" unit="meter" />
+    </br_layer>
+    <output name="out" type="brsurface" nodename="C_layer" />
+  </nodegraph>
+
+  <!-- KHR_materials_sheen over `base`: a fuzz of colour sheen_color (clamped to [0, 1]: the fibres reflect at most what
+       reaches them) and roughness sheen_roughness, covering the whole surface. -->
+  <nodedef name="ND_br_gltf_sheen" node="br_gltf_sheen" nodegroup="pbr" doc="glTF's sheen over a surface.">
+    <input name="base" type="brsurface" value="" doc="The surface beneath." />
+    <input name="sheen_color" type="color3" value="0, 0, 0" />
+    <input name="sheen_roughness" type="float" value="0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_gltf_sheen" nodedef="ND_br_gltf_sheen">
+    <clamp name="S_color" type="color3">
+      <input name="in" type="color3" interfacename="sheen_color" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <br_fuzz name="S_fuzz" type="brsurface">
+      <input name="color" type="color3" nodename="S_color" />
+      <input name="roughness" type="float" interfacename="sheen_roughness" />
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_fuzz>
+    <br_layer name="S_layer" type="brsurface">
+      <input name="top" type="brsurface" nodename="S_fuzz" />
+      <input name="base" type="brsurface" interfacename="base" />
+      <input name="thickness" type="float" value="0.0" unittype="distance" unit="meter" />
+    </br_layer>
+    <output name="out" type="brsurface" nodename="S_layer" />
+  </nodegraph>
+
+  <!-- OpenPBR 1.1's base (open_pbr_surface): B = base_color base_weight; diffuse = B (1 - m); dielectric F0 = specular_color
+       min(F0(specular_ior) specular_weight, 0.9999); a metal's F0 = specular_weight B (the F82 tint has no Schlick
+       equivalent); emission = emission_color emission_luminance. -->
+  <nodedef name="ND_br_open_pbr_base" node="br_open_pbr_base" nodegroup="pbr" doc="OpenPBR's base slab.">
+    <input name="base_weight" type="float" value="1.0" />
+    <input name="base_color" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="base_metalness" type="float" value="0.0" />
+    <input name="base_diffuse_roughness" type="float" value="0.0" />
+    <input name="specular_weight" type="float" value="1.0" />
+    <input name="specular_color" type="color3" value="1, 1, 1" />
+    <input name="specular_roughness" type="float" value="0.3" />
+    <input name="specular_ior" type="float" value="1.5" />
+    <input name="emission_luminance" type="float" value="0.0" />
+    <input name="emission_color" type="color3" value="1, 1, 1" />
+    <input name="geometry_normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_open_pbr_base" nodedef="ND_br_open_pbr_base">
+    <multiply name="O_base" type="color3">
+      <input name="in1" type="color3" interfacename="base_color" />
+      <input name="in2" type="float" interfacename="base_weight" />
+    </multiply>
+    <br_ior_f0 name="O_iorf0" type="float">
+      <input name="ior" type="float" interfacename="specular_ior" />
+    </br_ior_f0>
+    <multiply name="O_weighted" type="float">
+      <input name="in1" type="float" nodename="O_iorf0" />
+      <input name="in2" type="float" interfacename="specular_weight" />
+    </multiply>
+    <min name="O_capped" type="float">
+      <input name="in1" type="float" nodename="O_weighted" />
+      <input name="in2" type="float" value="0.9999" />
+    </min>
+    <multiply name="O_dielectric" type="color3">
+      <input name="in1" type="color3" interfacename="specular_color" />
+      <input name="in2" type="float" nodename="O_capped" />
+    </multiply>
+    <multiply name="O_metal" type="color3">
+      <input name="in1" type="color3" nodename="O_base" />
+      <input name="in2" type="float" interfacename="specular_weight" />
+    </multiply>
+    <mix name="O_f0" type="color3">
+      <input name="bg" type="color3" nodename="O_dielectric" />
+      <input name="fg" type="color3" nodename="O_metal" />
+      <input name="mix" type="float" interfacename="base_metalness" />
+    </mix>
+    <subtract name="O_dielectric_share" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" interfacename="base_metalness" />
+    </subtract>
+    <multiply name="O_diffuse" type="color3">
+      <input name="in1" type="color3" nodename="O_base" />
+      <input name="in2" type="float" nodename="O_dielectric_share" />
+    </multiply>
+    <multiply name="O_emission" type="color3">
+      <input name="in1" type="color3" interfacename="emission_color" />
+      <input name="in2" type="float" interfacename="emission_luminance" />
+    </multiply>
+    <br_slab name="O_slab" type="brsurface">
+      <input name="diffuse_albedo" type="color3" nodename="O_diffuse" />
+      <input name="f0" type="color3" nodename="O_f0" />
+      <input name="roughness" type="float" interfacename="specular_roughness" />
+      <input name="diffuse_roughness" type="float" interfacename="base_diffuse_roughness" />
+      <input name="emission" type="color3" nodename="O_emission" />
+      <input name="normal" type="vector3" interfacename="geometry_normal" />
+    </br_slab>
+    <output name="out" type="brsurface" nodename="O_slab" />
+  </nodegraph>
+
+  <!-- OpenPBR's coat over `base`: a dielectric of index coat_ior with an absorbing medium, weight coat_weight. coat_color is
+       the round trip's tint, so one crossing transmits sqrt(coat_color). coat_darkening is the layer's darkening. -->
+  <nodedef name="ND_br_open_pbr_coat" node="br_open_pbr_coat" nodegroup="pbr" doc="OpenPBR's coat over a surface.">
+    <input name="base" type="brsurface" value="" doc="The surface beneath." />
+    <input name="coat_weight" type="float" value="0.0" />
+    <input name="coat_color" type="color3" value="1, 1, 1" />
+    <input name="coat_roughness" type="float" value="0.0" />
+    <input name="coat_ior" type="float" value="1.6" />
+    <input name="coat_darkening" type="float" value="1.0" />
+    <input name="geometry_coat_normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_open_pbr_coat" nodedef="ND_br_open_pbr_coat">
+    <br_ior_f0 name="P_iorf0" type="float">
+      <input name="ior" type="float" interfacename="coat_ior" />
+    </br_ior_f0>
+    <convert name="P_f0" type="color3">
+      <input name="in" type="float" nodename="P_iorf0" />
+    </convert>
+    <power name="P_transmittance" type="color3">
+      <input name="in1" type="color3" interfacename="coat_color" />
+      <input name="in2" type="float" value="0.5" />
+    </power>
+    <br_slab name="P_coat" type="brsurface">
+      <input name="diffuse_albedo" type="color3" value="0, 0, 0" />
+      <input name="f0" type="color3" nodename="P_f0" />
+      <input name="roughness" type="float" interfacename="coat_roughness" />
+      <input name="medium" type="boolean" value="true" />
+      <input name="medium_transmittance" type="color3" nodename="P_transmittance" />
+      <input name="medium_distance" type="float" value="0.001" unittype="distance" unit="meter" />
+      <input name="normal" type="vector3" interfacename="geometry_coat_normal" />
+    </br_slab>
+    <br_weight name="P_top" type="brsurface">
+      <input name="in" type="brsurface" nodename="P_coat" />
+      <input name="weight" type="float" interfacename="coat_weight" />
+    </br_weight>
+    <br_layer name="P_layer" type="brsurface">
+      <input name="top" type="brsurface" nodename="P_top" />
+      <input name="base" type="brsurface" interfacename="base" />
+      <input name="thickness" type="float" value="0.001" unittype="distance" unit="meter" />
+      <input name="darkening" type="float" interfacename="coat_darkening" />
+    </br_layer>
+    <output name="out" type="brsurface" nodename="P_layer" />
+  </nodegraph>
+
+  <!-- OpenPBR's fuzz over `base`: weight fuzz_weight, colour fuzz_color clamped to [0, 1], roughness fuzz_roughness. -->
+  <nodedef name="ND_br_open_pbr_fuzz" node="br_open_pbr_fuzz" nodegroup="pbr" doc="OpenPBR's fuzz over a surface.">
+    <input name="base" type="brsurface" value="" doc="The surface beneath." />
+    <input name="fuzz_weight" type="float" value="0.0" />
+    <input name="fuzz_color" type="color3" value="1, 1, 1" />
+    <input name="fuzz_roughness" type="float" value="0.5" />
+    <input name="geometry_normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_open_pbr_fuzz" nodedef="ND_br_open_pbr_fuzz">
+    <clamp name="Z_color" type="color3">
+      <input name="in" type="color3" interfacename="fuzz_color" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <br_fuzz name="Z_fuzz" type="brsurface">
+      <input name="color" type="color3" nodename="Z_color" />
+      <input name="roughness" type="float" interfacename="fuzz_roughness" />
+      <input name="normal" type="vector3" interfacename="geometry_normal" />
+    </br_fuzz>
+    <br_weight name="Z_top" type="brsurface">
+      <input name="in" type="brsurface" nodename="Z_fuzz" />
+      <input name="weight" type="float" interfacename="fuzz_weight" />
+    </br_weight>
+    <br_layer name="Z_layer" type="brsurface">
+      <input name="top" type="brsurface" nodename="Z_top" />
+      <input name="base" type="brsurface" interfacename="base" />
+      <input name="thickness" type="float" value="0.0" unittype="distance" unit="meter" />
+    </br_layer>
+    <output name="out" type="brsurface" nodename="Z_layer" />
+  </nodegraph>
+
+  <!-- Autodesk Standard Surface's base (standard_surface): OpenPBR's base under Standard Surface's names (base, metalness,
+       specular, specular_IOR, emission). -->
+  <nodedef name="ND_br_standard_surface_base" node="br_standard_surface_base" nodegroup="pbr" doc="Standard Surface's base slab.">
+    <input name="base" type="float" value="0.8" />
+    <input name="base_color" type="color3" value="1, 1, 1" />
+    <input name="diffuse_roughness" type="float" value="0" />
+    <input name="metalness" type="float" value="0" />
+    <input name="specular" type="float" value="1" />
+    <input name="specular_color" type="color3" value="1, 1, 1" />
+    <input name="specular_roughness" type="float" value="0.2" />
+    <input name="specular_IOR" type="float" value="1.5" />
+    <input name="emission" type="float" value="0" />
+    <input name="emission_color" type="color3" value="1, 1, 1" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_standard_surface_base" nodedef="ND_br_standard_surface_base">
+    <br_open_pbr_base name="A_base" type="brsurface">
+      <input name="base_weight" type="float" interfacename="base" />
+      <input name="base_color" type="color3" interfacename="base_color" />
+      <input name="base_metalness" type="float" interfacename="metalness" />
+      <input name="base_diffuse_roughness" type="float" interfacename="diffuse_roughness" />
+      <input name="specular_weight" type="float" interfacename="specular" />
+      <input name="specular_color" type="color3" interfacename="specular_color" />
+      <input name="specular_roughness" type="float" interfacename="specular_roughness" />
+      <input name="specular_ior" type="float" interfacename="specular_IOR" />
+      <input name="emission_luminance" type="float" interfacename="emission" />
+      <input name="emission_color" type="color3" interfacename="emission_color" />
+      <input name="geometry_normal" type="vector3" interfacename="normal" />
+    </br_open_pbr_base>
+    <output name="out" type="brsurface" nodename="A_base" />
+  </nodegraph>
+
+  <!-- Standard Surface's coat over `base`: a dielectric of index coat_IOR, weight coat, coat_color the transmittance of one
+       crossing (Standard Surface tints what passes the coat once each way by coat_color, so one crossing transmits
+       sqrt(coat_color), as OpenPBR's). -->
+  <nodedef name="ND_br_standard_surface_coat" node="br_standard_surface_coat" nodegroup="pbr" doc="Standard Surface's coat over a surface.">
+    <input name="base" type="brsurface" value="" doc="The surface beneath." />
+    <input name="coat" type="float" value="0" />
+    <input name="coat_color" type="color3" value="1, 1, 1" />
+    <input name="coat_roughness" type="float" value="0.1" />
+    <input name="coat_IOR" type="float" value="1.5" />
+    <input name="coat_normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_standard_surface_coat" nodedef="ND_br_standard_surface_coat">
+    <br_open_pbr_coat name="K_coat" type="brsurface">
+      <input name="base" type="brsurface" interfacename="base" />
+      <input name="coat_weight" type="float" interfacename="coat" />
+      <input name="coat_color" type="color3" interfacename="coat_color" />
+      <input name="coat_roughness" type="float" interfacename="coat_roughness" />
+      <input name="coat_ior" type="float" interfacename="coat_IOR" />
+      <input name="coat_darkening" type="float" value="1.0" />
+      <input name="geometry_coat_normal" type="vector3" interfacename="coat_normal" />
+    </br_open_pbr_coat>
+    <output name="out" type="brsurface" nodename="K_coat" />
+  </nodegraph>
+
+  <!-- Standard Surface's sheen over `base`: OpenPBR's fuzz under Standard Surface's names (sheen, sheen_color, sheen_roughness). -->
+  <nodedef name="ND_br_standard_surface_sheen" node="br_standard_surface_sheen" nodegroup="pbr" doc="Standard Surface's sheen over a surface.">
+    <input name="base" type="brsurface" value="" doc="The surface beneath." />
+    <input name="sheen" type="float" value="0" />
+    <input name="sheen_color" type="color3" value="1, 1, 1" />
+    <input name="sheen_roughness" type="float" value="0.3" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_standard_surface_sheen" nodedef="ND_br_standard_surface_sheen">
+    <br_open_pbr_fuzz name="H_sheen" type="brsurface">
+      <input name="base" type="brsurface" interfacename="base" />
+      <input name="fuzz_weight" type="float" interfacename="sheen" />
+      <input name="fuzz_color" type="color3" interfacename="sheen_color" />
+      <input name="fuzz_roughness" type="float" interfacename="sheen_roughness" />
+      <input name="geometry_normal" type="vector3" interfacename="normal" />
+    </br_open_pbr_fuzz>
+    <output name="out" type="brsurface" nodename="H_sheen" />
+  </nodegraph>
 </materialx>

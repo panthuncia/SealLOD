@@ -18,6 +18,8 @@
 #include <vector>
 
 #include <DirectXMath.h>
+
+#include <SlabCore/MaterialLibrary.h>
 #include <nlohmann/json_fwd.hpp>
 
 #include "BasicRenderer/Assets/MaterialDescription.h"
@@ -62,32 +64,35 @@ namespace br::import
 		NormalMapConvention normalConvention = NormalMapConvention::DirectX;
 	};
 
-	// The texture slots of a material, in SceneCacheMaterial::textures order: the fixed slots, then the OpenPBR coat/fuzz
-	// textures (MaterialDescription::openPBRTextures).
-	enum class SceneCacheTextureSlot : std::uint8_t {
-		BaseColor, Metallic, Roughness, Emissive, Opacity, AO, Height, Normal,
-		CoatColor, CoatWeight, CoatRoughness, FuzzColor, FuzzWeight, FuzzRoughness, Count
-	};
-
-	// The version of the material descriptions a scene section holds. A section of another version loads from its source
-	// instead (SceneCacheFromJson marks it not cacheable), so an importer that reads more of a material never serves a
-	// cache made without it. 2: OpenPBR descriptions, the coat/fuzz slots and the glTF KHR_materials_* lowering
-	// (Slab_Implementation_Plan.md P5.2). 3: glints as slab glint parameters (MaterialGlint, P5b.2). 4: registered closure kinds
-	// (MaterialExtensionKind, P5b.5).
-	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 4;
+	// The version of the materials a scene section holds. A section of another version loads from its source instead
+	// (SceneCacheFromJson marks it not cacheable), so an importer that reads more of a material never serves a cache made
+	// without it. 2: OpenPBR descriptions, the coat/fuzz slots and the glTF KHR_materials_* lowering (Slab_Implementation_Plan.md
+	// P5.2). 3: glints as slab glint parameters (MaterialGlint, P5b.2). 4: registered closure kinds (MaterialExtensionKind,
+	// P5b.5). 5: the material's source, the library's glTF arguments (Materials_Overhaul_Plan.md OP9.5), not a description.
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 5;
 
 	struct SceneCacheMaterial
 	{
 		// The source's material index (the shared material cache's key).
 		std::uint32_t sourceMaterial = 0;
-		// The material without textures; each slot's texture is an index into SceneCacheDescription::textures, or -1.
-		MaterialDescription description;
-		std::array<std::int32_t, static_cast<size_t>(SceneCacheTextureSlot::Count)> textures = [] {
-			std::array<std::int32_t, static_cast<size_t>(SceneCacheTextureSlot::Count)> none{};
-			none.fill(-1);
-			return none;
-		}();
+		// The material as glTF states it (slab::mg::library::BuildGltfMaterial's arguments). Each present texture slot's file is
+		// "#<index>", an index into SceneCacheDescription::textures; the realizer binds the requested texture under that key
+		// (MaterialGraphSource).
+		slab::mg::library::GltfMaterialArguments source;
 	};
+
+	// A scene texture's key in a material's texture slot, and the index a key names (-1 for a key that names none).
+	inline std::string SceneCacheTextureKey(std::uint32_t index) { return "#" + std::to_string(index); }
+	inline std::int64_t SceneCacheTextureIndex(const std::string& key)
+	{
+		if (key.size() < 2 || key.size() > 11 || key[0] != '#') return -1;
+		std::int64_t index = 0;
+		for (size_t i = 1; i < key.size(); ++i) {
+			if (key[i] < '0' || key[i] > '9') return -1;
+			index = index * 10 + (key[i] - '0');
+		}
+		return index;
+	}
 
 	// One primitive's CLod cache entry and the vertex format its mesh is made with.
 	struct SceneCachePrimitive
@@ -131,8 +136,8 @@ namespace br::import
 		std::string notCacheableReason;
 	};
 
-	// The manifest's "scene" section. Materials keep every field of a legacy (glTF-style) MaterialDescription except its
-	// textures, which are the slot indices; an OpenPBR material is refused (std::runtime_error), as nothing makes one yet.
+	// The manifest's "scene" section. Materials are their glTF arguments, each texture slot naming a scene texture by key
+	// (SceneCacheTextureKey).
 	[[nodiscard]] nlohmann::json SceneCacheToJson(const SceneCacheDescription& scene);
 	// Throws std::runtime_error naming what is wrong.
 	[[nodiscard]] SceneCacheDescription SceneCacheFromJson(const nlohmann::json& section);

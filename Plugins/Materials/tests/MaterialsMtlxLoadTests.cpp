@@ -24,9 +24,11 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "Materials/MaterialsMtlx.h"
+#include "SlabCore/MaterialLibrary.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
 #include "SlabCore/MaterialValidate.h"
@@ -709,6 +711,132 @@ namespace {
 		}
 	}
 
+	// OP9.5's T1 for the surface functions: gltf_pbr and open_pbr_surface documents, through brlib's functions written in MaterialX,
+	// give the closures of the C++ library built from the same values: BuildGltfMaterial (which calls the same glTF functions,
+	// through the generated table) and br_openpbr_surface (its own C++ body, with OpenPBR's F0 rule stated in C++). Constants
+	// only, so both evaluate the same numbers.
+	void TestSurfaceFunctions() {
+		// Closures in a canonical order (the normal form's order follows node order, which the two builds need not share).
+		const auto sorted = [](ReferenceMaterial m) {
+			std::sort(m.form.closures.begin(), m.form.closures.end(), [](const auto& x, const auto& y) {
+				return std::tuple(static_cast<uint32_t>(x.parameters.kind), x.parameters.hasMedium, x.weight) <
+					std::tuple(static_cast<uint32_t>(y.parameters.kind), y.parameters.hasMedium, y.weight);
+			});
+			return m;
+		};
+		const auto compare = [&](const ReferenceMaterial& unsortedA, const ReferenceMaterial& unsortedB, const std::string& what) {
+			const ReferenceMaterial a = sorted(unsortedA);
+			const ReferenceMaterial b = sorted(unsortedB);
+			Require(a.form.closures.size() == b.form.closures.size(), what + ": closure count " + std::to_string(a.form.closures.size()) + " against " +
+				std::to_string(b.form.closures.size()));
+			const auto near = [](double x, double y) { return std::abs(x - y) <= 1e-9 * (1.0 + std::abs(y)); };
+			const auto near3 = [&](const slab::Vec3& x, const slab::Vec3& y) { return near(x.x, y.x) && near(x.y, y.y) && near(x.z, y.z); };
+			for (size_t i = 0; i < a.form.closures.size(); ++i) {
+				const slab::SlabParameters& p = a.form.closures[i].parameters;
+				const slab::SlabParameters& q = b.form.closures[i].parameters;
+				const std::string at = what + " closure " + std::to_string(i) + ": ";
+				Require(p.kind == q.kind && p.hasMedium == q.hasMedium, at + "kind or medium");
+				Require(near3(p.diffuseAlbedo, q.diffuseAlbedo) && near3(p.f0, q.f0) && near3(p.f90, q.f90), at + "albedo, F0 or F90");
+				Require(near(p.roughness, q.roughness) && near(p.diffuseRoughness, q.diffuseRoughness) && near3(p.emission, q.emission), at + "roughness or emission");
+				Require(near3(p.mediumTransmittance, q.mediumTransmittance), at + "medium");
+				Require(near(a.form.closures[i].weight, b.form.closures[i].weight), at + "weight");
+			}
+		};
+		{
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <gltf_pbr name="s" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.7, 0.5, 0.3" />
+    <input name="metallic" type="float" value="0.4" />
+    <input name="roughness" type="float" value="0.35" />
+    <input name="specular" type="float" value="0.8" />
+    <input name="specular_color" type="color3" value="1.5, 0.9, 0.5" />
+    <input name="ior" type="float" value="1.7" />
+    <input name="emissive" type="color3" value="0.1, 0.2, 0.3" />
+    <input name="emissive_strength" type="float" value="4.0" />
+    <input name="clearcoat" type="float" value="0.6" />
+    <input name="clearcoat_roughness" type="float" value="0.15" />
+    <input name="sheen_color" type="color3" value="0.5, 0.4, 0.3" />
+    <input name="sheen_roughness" type="float" value="0.45" />
+  </gltf_pbr>
+  <surfacematerial name="M" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="s" />
+  </surfacematerial>
+</materialx>
+)");
+			library::GltfMaterialArguments g;
+			g.name = "gltf";
+			g.baseColorFactor = { 0.7, 0.5, 0.3, 1.0 };
+			g.vertexColor = false;
+			g.metallicFactor = 0.4;
+			g.roughnessFactor = 0.35;
+			g.specularFactor = 0.8;
+			g.specularColorFactor = { 1.5, 0.9, 0.5 };
+			g.ior = 1.7;
+			g.emissiveFactor = { 0.1, 0.2, 0.3 };
+			g.emissiveStrength = 4.0;
+			g.clearcoat = true;
+			g.clearcoatFactor = 0.6;
+			g.clearcoatRoughnessFactor = 0.15;
+			g.sheen = true;
+			g.sheenColorFactor = { 0.5, 0.4, 0.3 };
+			g.sheenRoughnessFactor = 0.45;
+			const ReferenceInputs white = Inputs(nullptr, { 1.0, 1.0, 1.0, 1.0 }); // absent textures (the library's empty files) read white
+			compare(Evaluate(Material(r, "M").graph, white), Evaluate(library::BuildGltfMaterial(g), white), "gltf_pbr");
+		}
+		{
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <open_pbr_surface name="s" type="surfaceshader">
+    <input name="base_weight" type="float" value="0.9" />
+    <input name="base_color" type="color3" value="0.6, 0.5, 0.4" />
+    <input name="base_metalness" type="float" value="0.3" />
+    <input name="base_diffuse_roughness" type="float" value="0.2" />
+    <input name="specular_weight" type="float" value="0.8" />
+    <input name="specular_color" type="color3" value="0.9, 1.0, 0.8" />
+    <input name="specular_roughness" type="float" value="0.4" />
+    <input name="specular_ior" type="float" value="1.7" />
+    <input name="emission_luminance" type="float" value="2.0" />
+    <input name="emission_color" type="color3" value="0.3, 0.2, 0.1" />
+    <input name="coat_weight" type="float" value="0.5" />
+    <input name="coat_color" type="color3" value="0.81, 0.64, 0.49" />
+    <input name="coat_roughness" type="float" value="0.2" />
+    <input name="coat_ior" type="float" value="1.6" />
+    <input name="fuzz_weight" type="float" value="0.25" />
+    <input name="fuzz_color" type="color3" value="0.7, 0.6, 0.5" />
+    <input name="fuzz_roughness" type="float" value="0.55" />
+  </open_pbr_surface>
+  <surfacematerial name="M" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="s" />
+  </surfacematerial>
+</materialx>
+)");
+			library::OpenPBRSurfaceArguments a;
+			a.name = "openpbr";
+			a.vertexColor = false;
+			a.baseColor = { 0.6 * 0.9, 0.5 * 0.9, 0.4 * 0.9 };
+			a.metalness = 0.3;
+			a.diffuseRoughness = 0.2;
+			const double f = (1.7 - 1.0) / (1.7 + 1.0);
+			const double dielectric = std::min(f * f * 0.8, 0.9999);
+			a.dielectricF0 = { 0.9 * dielectric, 1.0 * dielectric, 0.8 * dielectric };
+			a.metalF0Scale = 0.8;
+			a.roughness = 0.4;
+			a.emission = { 0.6, 0.4, 0.2 };
+			a.coat = true;
+			a.coatWeight = 0.5;
+			a.coatColor = { 0.81, 0.64, 0.49 };
+			a.coatRoughness = 0.2;
+			a.coatIor = 1.6;
+			a.fuzz = true;
+			a.fuzzWeight = 0.25;
+			a.fuzzColor = { 0.7, 0.6, 0.5 };
+			a.fuzzRoughness = 0.55;
+			const ReferenceInputs white = Inputs(nullptr, { 1.0, 1.0, 1.0, 1.0 });
+			compare(Evaluate(Material(r, "M").graph, white), Evaluate(library::BuildOpenPBRSurface(a), white), "open_pbr_surface");
+		}
+	}
+
 	void TestStandardSurfaces() {
 		const auto closures = [](std::string_view fixture, std::string_view material) {
 			const mtlx::LoadResult r = Load(fixture);
@@ -916,6 +1044,7 @@ int main(int argc, char** argv) {
 		{ "Upgrade138", TestUpgrade138 },
 		{ "KindsAndCustomNodes", TestKindsAndCustomNodes },
 		{ "StandardSurfaces", TestStandardSurfaces },
+		{ "SurfaceFunctions", TestSurfaceFunctions },
 		{ "Invalid", TestInvalid },
 	};
 	int failures = 0;

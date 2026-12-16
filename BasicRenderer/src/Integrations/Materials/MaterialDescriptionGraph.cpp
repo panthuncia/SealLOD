@@ -414,6 +414,39 @@ namespace br::materials {
 		return Converter(description).Run();
 	}
 
+	MaterialDescriptionGraph BuildMaterialGraphSourceGraph(const MaterialGraphSource& source) {
+		namespace library = slab::mg::library;
+		MaterialDescriptionGraph result;
+		library::GltfMaterialArguments g = source.gltf;
+		const auto bind = [&](library::TextureSlot& slot) {
+			if (!slot.Present()) {
+				return;
+			}
+			const auto found = source.textures.find(slot.file);
+			const std::shared_ptr<TextureAsset> asset = found != source.textures.end() ? found->second : nullptr;
+			if (!asset) {
+				slot = {};
+				return;
+			}
+			if (!asset->Meta().filePath.empty()) {
+				slot.file = asset->Meta().filePath;
+			} else {
+				char name[32];
+				std::snprintf(name, sizeof(name), "asset:%p", static_cast<const void*>(asset.get()));
+				slot.file = name;
+			}
+			slot.colorSpace = asset->Meta().preferSRGB ? slab::mg::ColorSpace::SrgbRec709 : slab::mg::ColorSpace::Data;
+			result.textures.emplace(slot.file, asset);
+		};
+		for (library::TextureSlot* slot : { &g.baseColorTexture, &g.metallicTexture, &g.roughnessTexture, &g.emissiveTexture, &g.normal.texture,
+				 &g.occlusionTexture, &g.clearcoatTexture, &g.clearcoatRoughnessTexture, &g.sheenColorTexture, &g.sheenRoughnessTexture }) {
+			bind(*slot);
+		}
+		result.graph = library::BuildGltfMaterial(g);
+		result.arguments = library::GltfProxyArguments(g);
+		return result;
+	}
+
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps) {
 		return DescribeBits(gaps, kGapNames);
 	}

@@ -766,6 +766,7 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 	// terrain set and sample flags as its instance values.
 	if (!m_programTable) return;
 	ContentCompileJob offered{ row.materialID, row.materialSlot, row.sourceRevision, row.name, row.programSource };
+	offered.graphSource = row.graphSource;
 	offered.terrainSet = row.base.terrainSetIndex;
 	offered.terrainSampleFlags = (row.base.materialFlags & MaterialFlags::MATERIAL_GEOMETRIC_DISPLACEMENT) != 0u
 		? br::materials::kTerrainSampleGeometricDisplacement : 0u;
@@ -840,15 +841,16 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 			std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
 	};
 	const std::shared_ptr<const MaterialDescription>& source = result.job.source;
-	if (!source) {
+	if (!source && !result.job.graphSource) {
 		// The proxy with default arguments (stage 14b): the row still renders through a program.
 		result.proxy = br::render::MakeBrMaterialProxyInstance({});
 		finish();
 		return result;
 	}
-	result.converted = br::materials::BuildMaterialDescriptionGraph(*source,
-		br::materials::TerrainGraphArguments{ result.job.terrainSet, result.job.terrainSampleFlags, result.job.terrainDisplacementMin,
-			result.job.terrainDisplacementMax });
+	result.converted = !source ? br::materials::BuildMaterialGraphSourceGraph(*result.job.graphSource)
+		: br::materials::BuildMaterialDescriptionGraph(*source,
+			br::materials::TerrainGraphArguments{ result.job.terrainSet, result.job.terrainSampleFlags, result.job.terrainDisplacementMin,
+				result.job.terrainDisplacementMax });
 	if (result.converted.gaps != 0u) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
 		result.gaps = result.converted.gaps;
@@ -1357,6 +1359,7 @@ br::render::MaterialUsageCapture MaterialManager::CaptureMaterialUsage(
 	entry.techniqueRasterFlags = static_cast<uint32_t>(material.Technique().rasterFlags);
 	entry.techniqueBlend = material.Technique().alphaBlend;
 	entry.programSource = material.GetProgramSource();
+	entry.graphSource = material.GetGraphSource();
 	entry.name = material.GetName();
 	capture.textureServiceInputs = CollectMaterialTextureAssets(material);
 	entry.retainedTextureResources = CollectMaterialTextureResources(material);
@@ -1510,7 +1513,7 @@ MaterialManager::ReserveMaterialUsage(
 					const auto sourceRevision = ++m_materialRowSourceRevisions[entry.materialID];
 					if (!ApplyMaterialRowArtifactLocked({ entry.materialID, reservedEntry.slot, sourceRevision,
 						entry.base, entry.bindings, entry.programSource,
-						entry.name, entry.techniqueRasterFlags, entry.techniqueBlend })) return false;
+						entry.name, entry.techniqueRasterFlags, entry.techniqueBlend, entry.graphSource })) return false;
 				}
 			}
 			for (auto& material : reserved) {
@@ -1830,6 +1833,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 		row->base = input->base;
 		row->bindings = input->bindings;
 		row->programSource = material.GetProgramSource();
+		row->graphSource = material.GetGraphSource();
 		row->name = material.GetName();
 		row->techniqueRasterFlags = static_cast<uint32_t>(material.Technique().rasterFlags);
 		row->techniqueBlend = material.Technique().alphaBlend;

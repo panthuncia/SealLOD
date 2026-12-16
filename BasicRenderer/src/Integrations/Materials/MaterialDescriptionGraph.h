@@ -18,6 +18,7 @@
 #include "SlabCore/MaterialLibrary.h"
 
 struct MaterialDescription;
+struct MaterialGraphSource;
 class TextureAsset;
 namespace br::render { enum class TerrainMaterialForm : uint8_t; }
 
@@ -91,6 +92,12 @@ namespace br::materials {
 
 	// A SarpTerrain description converts to the terrain graph with `terrain`'s instance values; any other to br_openpbr_surface.
 	MaterialDescriptionGraph BuildMaterialDescriptionGraph(const MaterialDescription& description, const TerrainGraphArguments& terrain = {});
+
+	// A graph source (OP9.5: a glTF material, Material::CreateFromGraphSource) converts to the library's glTF graph
+	// (BuildGltfMaterial). Each texture slot's key resolves to its asset, which names the texture as a description's slot does
+	// (the asset's file, else its address) in the asset's colour space; a key with no asset is an absent texture. `arguments` is
+	// the material's proxy arguments (GltfProxyArguments).
+	MaterialDescriptionGraph BuildMaterialGraphSourceGraph(const MaterialGraphSource& source);
 
 	// "height object_triplanar ..." for the set bits, in bit order.
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps);

@@ -16,8 +16,20 @@
 #include "BasicRenderer/Assets/MaterialTextureStreaming.h"
 #include "../../../generated/BuiltinRenderPasses.h"
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
+#include <map>
+#include <memory>
+#include <SlabCore/MaterialLibrary.h>
 
 class TextureFactory;
+
+// A material made from a library call's argument block, not from a MaterialDescription (Materials_Overhaul_Plan.md §11.5
+// OP9.5, OD10; the source a content cache stores, Q2 (b)): the glTF importer's. Its program is the library's glTF graph
+// (slab::mg::library::BuildGltfMaterial). Each texture slot's file is a key of `textures` (the importer's own keys); the
+// program names the textures by the asset's file as a description's do (BuildMaterialGraphSourceGraph).
+struct MaterialGraphSource {
+    slab::mg::library::GltfMaterialArguments gltf;
+    std::map<std::string, std::shared_ptr<TextureAsset>> textures;
+};
 
 struct TransparencyPick { bool isTransparent = false; bool masked = false; };
 
@@ -278,9 +290,16 @@ public:
         material->RecordProgramSource(desc);
         return material;
     }
+    // A material whose program is built from `source` (OP9.5). Its row (flags, technique, the fixed texture slots the ray
+    // tracing alpha test and the opacity micromap bake read) is made from the source through an internal description
+    // (Materials_Cutover.md W121); its program source is the graph source, not that description. The source's twoSided is set
+    // to the row's rule (glTF doubleSided, or a base colour texture with alpha, PickDescriptionDoubleSided).
+    static std::shared_ptr<Material> CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family);
     ~Material();
     // Keeps the description for content programs and its content family (CreateShared from a description calls it).
     void RecordProgramSource(const MaterialDescription& desc);
+    // The graph source of a material made by CreateFromGraphSource (its content program is built from it); null otherwise.
+    std::shared_ptr<const MaterialGraphSource> GetGraphSource() const { return m_graphSource; }
 
     void SetHeightmap(std::shared_ptr<TextureAsset> heightmap);
     void SetTextureScale(float scale);
@@ -379,6 +398,7 @@ private:
     MaterialModel m_materialModel = MaterialModel::LegacyPreviewSurface;
     MaterialSourceFamily m_sourceFamily = MaterialSourceFamily::Unknown;
     std::shared_ptr<const MaterialDescription> m_programSource;
+    std::shared_ptr<const MaterialGraphSource> m_graphSource; // CreateFromGraphSource; m_programSource is then null
     OpenPBRMaterialParameters m_openPBRMaterial = {};
     OpenPBRTextureBindings m_openPBRTextures = {};
     std::vector<MaterialAdditionalTexture> m_additionalTextures;

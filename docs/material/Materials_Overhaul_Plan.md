@@ -1558,6 +1558,38 @@ metals.
   - hdr-noise: skipped.
   - If `MaterialDescription.h` or another fingerprinted converter source changes, the NIF payloads are rewritten, and
     SaveLab post is judged against the reference.
+- **Split (2026-12-15).** OP9.5 runs in three sub-steps, each gated and reported on its own: **(a)** the library's surface
+  functions and the glTF importer building graphs; **(b)** W77, the Fresnel and Frame dispatch in every lighting path with
+  CPU twins, then `KHR_materials_iridescence` and `KHR_materials_anisotropy`; **(c)** `KHR_texture_procedurals`, the
+  fixtures and the `gltf-extensions` and `gltf-extensions-pt` scenarios.
+- **As built, OP9.5a (2026-12-15).**
+  - *Surface functions* in `brlib_ng.mtlx`: `br_ior_f0`; `br_gltf_pbr_base`, `br_gltf_unlit`, `br_gltf_clearcoat`,
+    `br_gltf_sheen`; `br_open_pbr_base`, `_coat`, `_fuzz`; `br_standard_surface_base`, `_coat`, `_sheen` (thin wrappers
+    over the OpenPBR ones). `MaterialsLibraryFunctions` tables surface nodes too (closure, Mix, Weight, Layer).
+  - *Loader*: `open_pbr_surface`, `standard_surface` and `gltf_pbr` call those functions, one per layer the shader has (a
+    layer whose weight is a literal 0 is not called). A `brsurface` definition with a node graph expands as a function
+    instead of becoming a kind. UsdPreviewSurface keeps the loader's own graph until OP9.6 (W122).
+  - *SlabCore*: `br_gltf_material` (`BuildGltfMaterial(GltfMaterialArguments)`, `GltfMaterialFamily`, `GltfProxyArguments`,
+    `GltfKindSchemaNode`, `GltfUvTransform`), calling the brlib functions once with numeric arguments; T1 in
+    `MaterialLibraryTests` ("gltf": nine variants against `br_openpbr_surface` through the proxy, to 1e-9) and
+    `MaterialsMtlxLoadTests` ("SurfaceFunctions": `gltf_pbr` and `open_pbr_surface` documents against the C++ library).
+  - *Importer*: the glTF describer writes `GltfMaterialArguments`, not a `MaterialDescription`; the scene cache stores
+    them (`kSceneCacheMaterialVersion` 5, Q2 (b)), each texture slot naming its scene texture by key (`#<index>`). The
+    realizer calls `Material::CreateFromGraphSource`: the content program is built from the source
+    (`BuildMaterialGraphSourceGraph`); the row is still made from an internal description (W121). `dispersion` and
+    `diffuse_transmission` are refused with a warning, the base kept (Q3 (a)). One texture transform per material (W124);
+    the kind base is built in C++ (W123). Behaviour change: under `KHR_materials_unlit` the vertex colour now multiplies
+    the emission, as the extension specifies.
+  - *Gate* (runs 20261215_215653, the warm rerun 222837 and the pre-side check 223046): deploy, preprocess (39 programs, 0 gaps; NIF payloads rewritten,
+    `Material.cpp` is fingerprinted), full build, ctest 182/182 (259/259 in the full tree). Demo: every scenario passes
+    against the reference except `baselines` and `growth-pt`, whose path traced tiles (tile_max 0.0132 and 0.0153) are
+    identical on the pre side (OP9.4's); `displacement`, `terrain-rays`, `kind-mix-pt` and `program-kinds` failed in
+    their first launch, which compiled (W66), and passed warm; `kind-mix deferred_vsm vs pathtraced` is D77. Every
+    surface plane identical except identity. SaveLab census: post 0 compiled, 16873 objects and 3813 rows as the
+    reference (pre launch 14946 objects: the pre host against rewritten payloads); `EvaluateMaterialGroupsPass` 1.124 ms
+    post, 1.194 pre. Cost flat: coverage `EvaluateMaterialGroups` 0.569/0.571 (programmable), 0.695/0.698 (baked);
+    avboit `TransparentVBOITShade` 2.280/2.282, `EvaluateMaterialGroups` 0.371/0.368; the flagged passes are 1 us
+    rounding steps on 0.002-0.020 ms passes.
 
 #### OP9.6 USD through the library
 
@@ -1911,6 +1943,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP9.3b (reciprocal energy compensation) | Done 2026-12-15 | **Delivered (§11.5 OP9.3b "As built"):** Kulla and Conty's reciprocal lobe in place of Turquin's factor on the CPU model, the reference, the closure HLSL, the covers, the composer and the fit (`MatchSpecular`, `ToSlab`, the cover merges); the average table two columns; tables rebaked at grid 128 with a rim-warped quadrature. M1 fixed: every kind reciprocal to 1e-3 on the CPU (1.65e-15) and the GPU with metals (3.85e-7). Sampling stays VNDF (the cosine mixture measured worse). Rough coloured metals darken (-9.6% at roughness > 0.75), dielectrics within 0.1%. Demo and SaveLab references retaken. **Not met:** the stress cost case +4.4%/+3.5% on `EvaluateMaterialGroups` (SaveLab flat); W111 (two GPU bounds loosened). W67 left for the fit planner. |
 | OP9.4 (`land` and LS6) | Done 2026-12-15 | **Delivered (§11.5 OP9.4 "As built"):** the terrain's material as the terrain module's document (`terrain_material.mtlx`) in two forms, `M_terrain` (the custom node, default) and `M_terrain_land` (a `parameter` fold over the record list `terrain.layers`, the RVT's surface its default), chosen by `BR_TERRAIN_FORM`; the fold library `terrain_land.mtlx`; the layer, RVT and glint nodes; the RVT bake's host hook, under which the land form bakes from its own program; the module links no MaterialX (Q1), BasicRenderer loads the document through `ORGMaterialsMtlx`. W90 and W29 (graph form) closed. Examples of both forms (`terrain_examples.mtlx`: height blend, stochastic moss detail, slope and altitude snow, vertex colour) with `TerrainExamples.cs`, the `terrain-examples` scenario and cost cases. **LS6:** land +47% `EvaluateMaterialGroupsPass` at SaveLab's terrain pose, 2.1x on the demo's direct layers; custom stays the default, both kept (Q4). **Images:** custom form unchanged (demo and SaveLab within noise); land form within the RULES in the demo, beyond noise in SaveLab at layer transitions (normals merged by the fit; attributed). **Rows:** D73 fixed, D74 and D75 open; W112-W120 new (W119: `TerrainEvaluateSurface` keeps its own body, the split cost +19%). |
 | OP9.3c (average in the GGX texels) | Done 2026-12-15, not kept | **Tried:** the owner's 2026-12-15 follow-up to OP9.3b's stress cost: the average table's two columns (A, B) stored in the zw of every GGX texel of their roughness row (`Materials::Slab::GgxAlbedo` as `R32G32B32A32_Float`), so `SlabLookupTerms` took E_avg from the view lookup's own fetches (`SlabLookupGgxWithAverage`) and the albedo, cover, composer and fit call sites likewise; float32, the same nodes and the same lerp, so bit-identical. Gate (runs 20261215_203733 to 212053): full build, ctest 182/182 (reciprocity and furnace at their bounds), deploy, preprocess (39 programs, 0 gaps); demo `baselines`, `reflections`, `kind-mix` (and -stochastic, -pt), `program-kinds`, `coverage-program`, `coverage-program-avboit` pass against the reference (`baselines`' three path-traced tiles, tile_max 0.0132, are OP9.4's, identical on the pre side). **Cost:** `stress` `EvaluateMaterialGroups` over the warm launches of two interleaved pairs, deferred pre 2.640/2.666/2.646 against post 2.670/2.600/2.665 ms (-0.2%), stochastic pre 2.662/2.676/2.663 against post 2.677/2.608/2.655 (-0.8%): within the launch spread (about 2.5%), not measurable; coverage and avboit flat. The extra fetch was two loads of a 512-byte texture, cache-resident; OP9.3b's +4.4%/+3.5% is the lobe's arithmetic. **Not kept** (owner's rule: no measurable win, accept the cost): code reverted to HEAD, the deployed host and store back at HEAD (SaveLab census 0 compiled); D76. The patch is not kept in the tree. |
+| OP9.5a (surface functions; glTF builds graphs) | Done 2026-12-15 | First of OP9.5's three sub-steps (§11.5 OP9.5 "Split", "As built, OP9.5a"). **Library:** brlib surface functions for glTF (`br_gltf_pbr_base`, `_unlit`, `_clearcoat`, `_sheen`), OpenPBR and Standard Surface, tabled by `MaterialsLibraryFunctions`; SlabCore's `br_gltf_material` over them. **Loader:** `open_pbr_surface`, `standard_surface`, `gltf_pbr` call them. **Importer:** glTF materials are `GltfMaterialArguments`, the scene cache stores them (version 5, Q2 (b)), programs come from the source (`Material::CreateFromGraphSource`); dispersion and diffuse_transmission refused (Q3 (a)). **Gate:** green bar the pre-existing path traced tiles (`baselines`, `growth-pt`, identical pre) and D77; first-launch compile failures (W66) pass warm; SaveLab post as the reference, 0 compiled; cost flat. **Rows:** W121-W124, D77. **Left:** (b) W77 and iridescence/anisotropy, (c) `KHR_texture_procedurals`, fixtures and the `gltf-extensions` scenarios. |
 | OP10 (Skyrim content) | Not planned | Follows OP9's close-out, with its own §11.x and owner questions (§11's OP10 row). |
 
 Open issues (not blocking a gate):

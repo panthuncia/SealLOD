@@ -218,4 +218,122 @@ namespace slab::mg::library {
 	// y' = a[3] x + a[4] y + a[5]. Exposed for tests.
 	std::array<double, 6> MaterialXSpaceUvTransform(const UvTransform& transform);
 
+	// --- glTF 2.0 through the library (Materials_Overhaul_Plan.md §11.5 OP9.5) ---
+	//
+	// A glTF material is one call of br_gltf_material, a function this builds for the material's structure (as br_openpbr_surface
+	// is built), whose body reads the textures and calls brlib's glTF surface functions, written in MaterialX (brlib_ng.mtlx): the
+	// base br_gltf_pbr_base (the core metallic-roughness model with KHR_materials_ior, KHR_materials_specular and
+	// KHR_materials_emissive_strength), then one function per layer extension the material has: br_gltf_clearcoat
+	// (KHR_materials_clearcoat) and br_gltf_sheen (KHR_materials_sheen). KHR_materials_unlit is br_gltf_unlit instead of the base.
+	// The arguments are the material's source: the glTF scene cache stores them (Q2 (b)), and the importer fills them from the JSON.
+	//   base       base_color = baseColorFactor.rgb x texel.rgb x COLOR_0 (white when absent); metallic = factor x texel.b and
+	//              roughness = factor x texel.g of metallicRoughnessTexture (the channels a profile names otherwise); emissive =
+	//              emissiveFactor x texel.rgb, times emissiveStrength in the function; F0 from ior, specularFactor and
+	//              specularColorFactor in the function.
+	//   normal     normalTexture decoded as br_openpbr_surface's NormalSlot (scale on x and y; a glTF map is OpenGL, which MaterialX's
+	//              frame reads as stored, so invertGreen is false; two-channel maps rebuild z).
+	//   clearcoat  clearcoatFactor x texel.r, clearcoatRoughnessFactor x texel.g, the geometric normal (clearcoatNormalTexture is not read).
+	//   sheen      sheenColorFactor x texel.rgb, sheenRoughnessFactor x texel.a; the base's mapped normal unless there is a coat.
+	//   alpha      MASK and BLEND: coverage = baseColorFactor.a x texel.a; BLEND weighs the surface by it, MASK makes it the coverage
+	//              output; alphaCutoff as for br_openpbr_surface.
+	//   occlusion  mix(1, texel.r, occlusionStrength).
+	//   glint      BR_materials_glint: the base slab's Glint variant, its lattice on the base colour's UV set (as br_openpbr_surface).
+	//   kind       BR_materials_kind: the base is the registered kind's closure (its schema's Slab-role inputs take the base's values,
+	//              as br_openpbr_surface's KindBase), built here, not by br_gltf_pbr_base.
+	// KHR_texture_transform is one affine map per material, as br_openpbr_surface's. Transmission and volume are recorded, not
+	// rendered (no transmission closure yet). What is structure: which functions are called, which of the normal and occlusion
+	// textures are bound, every texture's UV set, channels and colour space, the alpha mode, glints, the kind. Every number is
+	// instance data; the optional texture slots of GltfMaterialFamily are family arguments.
+	inline constexpr const char* kGltfMaterialFunction = "ND_br_gltf_material";
+	inline constexpr const char* kGltfMaterialNode = "br_gltf_material";
+	// Bumped with any change to the body BuildGltfMaterial builds (FamilySpec::version, CompileResult::functions).
+	inline constexpr uint32_t kGltfMaterialVersion = 1;
+	// The brlib functions the body calls (brlib_ng.mtlx).
+	inline constexpr const char* kGltfPbrBaseFunction = "ND_br_gltf_pbr_base";
+	inline constexpr const char* kGltfUnlitFunction = "ND_br_gltf_unlit";
+	inline constexpr const char* kGltfClearcoatFunction = "ND_br_gltf_clearcoat";
+	inline constexpr const char* kGltfSheenFunction = "ND_br_gltf_sheen";
+
+	// KHR_texture_transform as glTF states it: u' = cos(r) sx u + sin(r) sy v + offset.u, v' = -sin(r) sx u + cos(r) sy v +
+	// offset.v in glTF's texture space (D3D's, v down).
+	struct GltfTextureTransform {
+		std::array<double, 2> offset{ 0.0, 0.0 };
+		std::array<double, 2> scale{ 1.0, 1.0 };
+		double rotation = 0.0; // radians
+	};
+
+	struct GltfMaterialArguments {
+		std::string name;
+
+		std::array<double, 4> baseColorFactor{ 1.0, 1.0, 1.0, 1.0 };
+		TextureSlot baseColorTexture; // sRGB; channels r, g, b, then alpha
+		bool vertexColor = true;      // multiply the base colour by stream color0 (default white)
+		double metallicFactor = 1.0;
+		TextureSlot metallicTexture;  // metallicRoughnessTexture, channels[0] (blue)
+		double roughnessFactor = 1.0;
+		TextureSlot roughnessTexture; // metallicRoughnessTexture, channels[0] (green)
+		NormalSlot normal;            // normalTexture; absent: the geometric normal
+		TextureSlot occlusionTexture; // channels[0] (red)
+		double occlusionStrength = 1.0;
+		std::array<double, 3> emissiveFactor{ 0.0, 0.0, 0.0 };
+		TextureSlot emissiveTexture;
+		AlphaMode alphaMode = AlphaMode::Opaque;
+		double alphaCutoff = 0.5;
+		bool twoSided = false; // doubleSided, or the host's rule (BasicRenderer: also a base colour texture with alpha)
+		GltfTextureTransform textureTransform; // KHR_texture_transform, one for every texture
+
+		double emissiveStrength = 1.0; // KHR_materials_emissive_strength
+		bool unlit = false;            // KHR_materials_unlit
+		double ior = 1.5;              // KHR_materials_ior
+		double specularFactor = 1.0;   // KHR_materials_specular
+		std::array<double, 3> specularColorFactor{ 1.0, 1.0, 1.0 };
+
+		bool clearcoat = false; // KHR_materials_clearcoat
+		double clearcoatFactor = 0.0;
+		TextureSlot clearcoatTexture;          // channels[0] (red)
+		double clearcoatRoughnessFactor = 0.0;
+		TextureSlot clearcoatRoughnessTexture; // channels[0] (green)
+
+		bool sheen = false; // KHR_materials_sheen
+		std::array<double, 3> sheenColorFactor{ 0.0, 0.0, 0.0 };
+		TextureSlot sheenColorTexture;     // sRGB
+		double sheenRoughnessFactor = 0.0;
+		TextureSlot sheenRoughnessTexture; // channels[0] (alpha)
+
+		// KHR_materials_transmission and KHR_materials_volume: recorded, not rendered (the surface stays opaque).
+		double transmissionFactor = 0.0;
+		std::array<double, 3> attenuationColor{ 1.0, 1.0, 1.0 };
+		double attenuationDistance = 0.0; // 0: none (infinite)
+		bool thinWalled = true;
+
+		bool glint = false; // BR_materials_glint
+		double glintDensity = 1.0e6;
+		double glintMicroRoughness = 0.02;
+		double glintFilterWidth = 1.0;
+
+		// BR_materials_kind: a registered closure kind's name (its SLAB_CLOSURE_KIND_ suffix, as slab::FindClosureKind takes it),
+		// empty for none, and its record parameters in EncodeRecord order. Resolved when the graph is built (GltfKindSchemaNode).
+		std::string kindName;
+		std::vector<double> kindParameters;
+	};
+
+	// The schema node of the kind a glTF material names, when the kind is registered and its schema states the base as the
+	// kind's own record does (every Slab-role input the base sets, glint inputs for a glint, and the record the schema's inputs
+	// make encoding as the parameters do); empty otherwise, and the base renders as its slab, as an unknown kind does.
+	std::string GltfKindSchemaNode(const GltfMaterialArguments& arguments);
+
+	// The material: br_gltf_material built for these arguments' structure and called once with their values.
+	MaterialGraph BuildGltfMaterial(const GltfMaterialArguments& arguments);
+
+	// The family of br_gltf_material: the optional texture slots whose absence is an exact identity (a white texel times a
+	// factor): base colour, metallic, roughness, emissive and the clearcoat and sheen textures.
+	FamilySpec GltfMaterialFamily();
+
+	// KHR_texture_transform as the affine map br_openpbr_surface and br_gltf_material apply.
+	UvTransform GltfUvTransform(const GltfTextureTransform& transform);
+
+	// br_openpbr_surface's arguments with the same base, normal, alpha, occlusion, glint and kind as a glTF material (a host's
+	// stand-in program while the material's own compiles; the coat and the sheen as OpenPBR's coat and fuzz).
+	OpenPBRSurfaceArguments GltfProxyArguments(const GltfMaterialArguments& arguments);
+
 } // namespace slab::mg::library

@@ -1,5 +1,6 @@
 #include <BasicRenderer/Assets/Import/SceneCache.h>
 
+#include <array>
 #include <cstdio>
 #include <stdexcept>
 
@@ -32,217 +33,93 @@ namespace br::import
 			return matrix;
 		}
 
-		json Slot(const TextureAndConstant& slot, std::int32_t texture)
+		namespace library = slab::mg::library;
+
+		// One texture slot: the scene texture key ("#<index>"), colour space, channels and UV set; absent when the slot is.
+		json TextureSlot(const library::TextureSlot& slot)
 		{
-			json out = json::object();
-			if (texture >= 0) out["texture"] = texture;
-			if (slot.factor.HasValue()) out["factor"] = slot.factor.Get();
-			out["channels"] = slot.channels;
-			if (slot.uvSetIndex != 0) out["uvSet"] = slot.uvSetIndex;
-			if (!slot.uvSetName.empty()) out["uvSetName"] = slot.uvSetName;
-			if (!slot.sourcePath.empty()) out["sourcePath"] = slot.sourcePath;
-			return out;
+			return { { "file", slot.file }, { "colorSpace", static_cast<std::uint32_t>(slot.colorSpace) }, { "channels", slot.channels },
+				{ "uvSet", slot.uvSet } };
 		}
 
-		void ReadSlot(const json& in, TextureAndConstant& slot, std::int32_t& texture)
+		library::TextureSlot ReadTextureSlot(const json& in)
 		{
-			texture = in.value("texture", -1);
-			if (in.contains("factor")) slot.factor = in["factor"].get<float>();
-			slot.channels = in.value("channels", std::vector<std::uint32_t>{});
-			slot.uvSetIndex = in.value("uvSet", 0u);
-			slot.uvSetName = in.value("uvSetName", std::string());
-			slot.sourcePath = in.value("sourcePath", std::string());
+			library::TextureSlot slot;
+			slot.file = in.at("file").get<std::string>();
+			slot.colorSpace = static_cast<slab::mg::ColorSpace>(in.at("colorSpace").get<std::uint32_t>());
+			slot.channels = in.at("channels").get<std::array<std::uint8_t, 4>>();
+			slot.uvSet = in.at("uvSet").get<std::uint32_t>();
+			return slot;
 		}
 
-		TextureAndConstant& SlotOf(MaterialDescription& desc, size_t slot)
+		// Every field of the glTF arguments but the texture slots and the normal, by name, for the writer and the reader alike.
+		template <typename Arguments, typename Visit>
+		void VisitGltf(Arguments& g, Visit&& v)
 		{
-			switch (static_cast<SceneCacheTextureSlot>(slot)) {
-			case SceneCacheTextureSlot::BaseColor: return desc.baseColor;
-			case SceneCacheTextureSlot::Metallic: return desc.metallic;
-			case SceneCacheTextureSlot::Roughness: return desc.roughness;
-			case SceneCacheTextureSlot::Emissive: return desc.emissive;
-			case SceneCacheTextureSlot::Opacity: return desc.opacity;
-			case SceneCacheTextureSlot::AO: return desc.aoMap;
-			case SceneCacheTextureSlot::Height: return desc.heightMap;
-			case SceneCacheTextureSlot::CoatColor: return desc.openPBRTextures.coatColor;
-			case SceneCacheTextureSlot::CoatWeight: return desc.openPBRTextures.coatWeight;
-			case SceneCacheTextureSlot::CoatRoughness: return desc.openPBRTextures.coatRoughness;
-			case SceneCacheTextureSlot::FuzzColor: return desc.openPBRTextures.fuzzColor;
-			case SceneCacheTextureSlot::FuzzWeight: return desc.openPBRTextures.fuzzWeight;
-			case SceneCacheTextureSlot::FuzzRoughness: return desc.openPBRTextures.fuzzRoughness;
-			default: return desc.normal;
-			}
+			v("baseColorFactor", g.baseColorFactor); v("vertexColor", g.vertexColor); v("metallicFactor", g.metallicFactor);
+			v("roughnessFactor", g.roughnessFactor); v("occlusionStrength", g.occlusionStrength); v("emissiveFactor", g.emissiveFactor);
+			v("alphaCutoff", g.alphaCutoff); v("twoSided", g.twoSided); v("emissiveStrength", g.emissiveStrength); v("unlit", g.unlit);
+			v("ior", g.ior); v("specularFactor", g.specularFactor); v("specularColorFactor", g.specularColorFactor);
+			v("clearcoat", g.clearcoat); v("clearcoatFactor", g.clearcoatFactor); v("clearcoatRoughnessFactor", g.clearcoatRoughnessFactor);
+			v("sheen", g.sheen); v("sheenColorFactor", g.sheenColorFactor); v("sheenRoughnessFactor", g.sheenRoughnessFactor);
+			v("transmissionFactor", g.transmissionFactor); v("attenuationColor", g.attenuationColor);
+			v("attenuationDistance", g.attenuationDistance); v("thinWalled", g.thinWalled);
+			v("glint", g.glint); v("glintDensity", g.glintDensity); v("glintMicroRoughness", g.glintMicroRoughness);
+			v("glintFilterWidth", g.glintFilterWidth); v("kindName", g.kindName); v("kindParameters", g.kindParameters);
 		}
 
-		const TextureAndConstant& SlotOf(const MaterialDescription& desc, size_t slot)
+		template <typename Arguments, typename Visit>
+		void VisitGltfTextures(Arguments& g, Visit&& v)
 		{
-			return SlotOf(const_cast<MaterialDescription&>(desc), slot);
-		}
-
-		constexpr const char* kSlotNames[] = { "baseColor", "metallic", "roughness", "emissive", "opacity", "ao", "height", "normal",
-			"coatColor", "coatWeight", "coatRoughness", "fuzzColor", "fuzzWeight", "fuzzRoughness" };
-		static_assert(std::size(kSlotNames) == static_cast<size_t>(SceneCacheTextureSlot::Count));
-
-		// Every OpenPBR parameter, by name: the importer's values, whatever lowering later reads of them.
-		template <typename Visit>
-		void VisitOpenPBR(OpenPBRMaterialParameters& p, Visit&& v)
-		{
-			v("baseWeight", &p.baseWeight, 1); v("baseColor", &p.baseColor.x, 3); v("baseDiffuseRoughness", &p.baseDiffuseRoughness, 1);
-			v("baseMetalness", &p.baseMetalness, 1);
-			v("subsurfaceWeight", &p.subsurfaceWeight, 1); v("subsurfaceColor", &p.subsurfaceColor.x, 3);
-			v("subsurfaceRadius", &p.subsurfaceRadius, 1); v("subsurfaceRadiusScale", &p.subsurfaceRadiusScale.x, 3);
-			v("subsurfaceScatterAnisotropy", &p.subsurfaceScatterAnisotropy, 1);
-			v("specularWeight", &p.specularWeight, 1); v("specularColor", &p.specularColor.x, 3); v("specularRoughness", &p.specularRoughness, 1);
-			v("specularRoughnessAnisotropy", &p.specularRoughnessAnisotropy, 1); v("specularIor", &p.specularIor, 1);
-			v("specularAnisotropyRotationCosSin", &p.specularAnisotropyRotationCosSin.x, 2);
-			v("coatWeight", &p.coatWeight, 1); v("coatColor", &p.coatColor.x, 3); v("coatRoughness", &p.coatRoughness, 1);
-			v("coatRoughnessAnisotropy", &p.coatRoughnessAnisotropy, 1); v("coatIor", &p.coatIor, 1); v("coatDarkening", &p.coatDarkening, 1);
-			v("coatAnisotropyRotationCosSin", &p.coatAnisotropyRotationCosSin.x, 2);
-			v("fuzzWeight", &p.fuzzWeight, 1); v("fuzzColor", &p.fuzzColor.x, 3); v("fuzzRoughness", &p.fuzzRoughness, 1);
-			v("transmissionWeight", &p.transmissionWeight, 1); v("transmissionColor", &p.transmissionColor.x, 3);
-			v("transmissionDepth", &p.transmissionDepth, 1); v("transmissionScatter", &p.transmissionScatter.x, 3);
-			v("transmissionScatterAnisotropy", &p.transmissionScatterAnisotropy, 1);
-			v("transmissionDispersionScale", &p.transmissionDispersionScale, 1);
-			v("transmissionDispersionAbbeNumber", &p.transmissionDispersionAbbeNumber, 1);
-			v("thinFilmWeight", &p.thinFilmWeight, 1); v("thinFilmThickness", &p.thinFilmThickness, 1); v("thinFilmIor", &p.thinFilmIor, 1);
-			v("emissionLuminance", &p.emissionLuminance, 1); v("emissionColor", &p.emissionColor.x, 3);
-			v("geometryOpacity", &p.geometryOpacity, 1);
+			v("baseColorTexture", g.baseColorTexture); v("metallicTexture", g.metallicTexture); v("roughnessTexture", g.roughnessTexture);
+			v("normalTexture", g.normal.texture); v("occlusionTexture", g.occlusionTexture); v("emissiveTexture", g.emissiveTexture);
+			v("clearcoatTexture", g.clearcoatTexture); v("clearcoatRoughnessTexture", g.clearcoatRoughnessTexture);
+			v("sheenColorTexture", g.sheenColorTexture); v("sheenRoughnessTexture", g.sheenRoughnessTexture);
 		}
 
 		json Material(const SceneCacheMaterial& material)
 		{
-			const MaterialDescription& d = material.description;
-			if (!d.additionalTextures.empty()) {
-				throw std::runtime_error("scene cache: material '" + d.name + "' binds slab program textures, which the scene cache cannot hold");
-			}
+			const library::GltfMaterialArguments& g = material.source;
 			json out = json::object();
-			if (d.materialModel == MaterialModel::OpenPBR) {
-				json openPBR = json::object();
-				OpenPBRMaterialParameters p = d.openPBR;
-				VisitOpenPBR(p, [&](const char* name, const float* values, size_t count) {
-					openPBR[name] = count == 1 ? json(values[0]) : Floats(values, count);
-				});
-				openPBR["geometryThinWalled"] = p.geometryThinWalled;
-				out["openPBR"] = std::move(openPBR);
-			}
 			out["source"] = material.sourceMaterial;
-			out["name"] = d.name;
-			out["sourceMaterialIdentity"] = d.sourceMaterialIdentity;
-			out["semanticFamily"] = d.semanticFamily;
-			out["surfaceFlags"] = d.surfaceFlags;
-			out["diagnosticReason"] = d.diagnosticReason;
-			out["resolvedSpecularF0"] = Floats(&d.resolvedSpecularF0.x, 3);
-			out["legacySpecularColor"] = Floats(&d.legacySpecularColor.x, 3);
-			out["legacySpecularStrength"] = d.legacySpecularStrength;
-			out["sourceGlossiness"] = d.sourceGlossiness;
-			out["glossToRoughnessConvention"] = d.glossToRoughnessConvention;
-			out["diffuseColor"] = Floats(&d.diffuseColor.x, 4);
-			out["emissiveColor"] = Floats(&d.emissiveColor.x, 4);
-			out["alphaCutoff"] = d.alphaCutoff;
-			out["heightMapScale"] = d.heightMapScale;
-			out["geometricDisplacement"] = { d.geometricDisplacementMin, d.geometricDisplacementMax };
-			out["flags"] = {
-				{ "negateNormals", d.negateNormals },
-				{ "invertNormalGreen", d.invertNormalGreen },
-				{ "forceDoubleSided", d.forceDoubleSided },
-				{ "enableGeometricDisplacement", d.enableGeometricDisplacement },
-				{ "geometricDisplacementOptIn", d.geometricDisplacementOptIn },
-				{ "brniflyVertexAlpha", d.brniflyVertexAlpha },
-				{ "brniflyZBufferWrite", d.brniflyZBufferWrite },
-				{ "brniflyDecal", d.brniflyDecal },
-				{ "brniflyDynamicDecal", d.brniflyDynamicDecal },
-				{ "brniflyModelSpaceNormals", d.brniflyModelSpaceNormals },
-				{ "heightMapFromBaseColorAlpha", d.heightMapFromBaseColorAlpha },
-				{ "objectSurfaceUseTriplanarProjection", d.objectSurfaceUseTriplanarProjection },
-				{ "objectSurfaceUseTripleTapStochastic", d.objectSurfaceUseTripleTapStochastic },
-				{ "forceVoxelMaterial", d.forceVoxelMaterial },
-				{ "glintEnabled", d.glintEnabled },
-			};
-			out["objectSurfaceSamplingMode"] = static_cast<std::uint32_t>(d.objectSurfaceSamplingMode);
-			out["objectSurfaceTexelDensity"] = d.objectSurfaceTexelDensity;
-			out["staticTextureOverrideSourceName"] = d.staticTextureOverrideSourceName;
-			out["blendState"] = static_cast<std::uint32_t>(d.blendState);
-			out["glint"] = { d.glint.density, d.glint.microRoughness, d.glint.filterWidth };
-			if (!d.extensionKind.name.empty()) {
-				out["extensionKind"] = { { "name", d.extensionKind.name }, { "parameters", d.extensionKind.parameters } };
-			}
-			out["uvTransform"] = { d.uvTransform.offset.x, d.uvTransform.offset.y, d.uvTransform.scale.x, d.uvTransform.scale.y, d.uvTransform.rotation };
-			json slots = json::object();
-			for (size_t slot = 0; slot < material.textures.size(); ++slot) {
-				// The coat/fuzz slots only when bound: they hold nothing else a reader uses.
-				if (slot >= static_cast<size_t>(SceneCacheTextureSlot::CoatColor) && material.textures[slot] < 0) continue;
-				slots[kSlotNames[slot]] = Slot(SlotOf(d, slot), material.textures[slot]);
-			}
-			out["slots"] = std::move(slots);
+			out["name"] = g.name;
+			VisitGltf(g, [&](const char* name, const auto& value) { out[name] = value; });
+			out["alphaMode"] = static_cast<std::uint32_t>(g.alphaMode);
+			out["textureTransform"] = { g.textureTransform.offset[0], g.textureTransform.offset[1], g.textureTransform.scale[0],
+				g.textureTransform.scale[1], g.textureTransform.rotation };
+			out["normal"] = { { "objectSpace", g.normal.objectSpace }, { "reconstructZ", g.normal.reconstructZ },
+				{ "invertGreen", g.normal.invertGreen }, { "negate", g.normal.negate }, { "scale", g.normal.scale } };
+			json textures = json::object();
+			VisitGltfTextures(g, [&](const char* name, const library::TextureSlot& slot) {
+				if (slot.Present()) textures[name] = TextureSlot(slot);
+			});
+			out["textures"] = std::move(textures);
 			return out;
 		}
 
 		SceneCacheMaterial ReadMaterial(const json& in)
 		{
 			SceneCacheMaterial material;
-			MaterialDescription& d = material.description;
+			library::GltfMaterialArguments& g = material.source;
 			material.sourceMaterial = in.at("source").get<std::uint32_t>();
-			d.name = in.value("name", std::string());
-			d.sourceMaterialIdentity = in.value("sourceMaterialIdentity", std::uint64_t{ 0 });
-			d.semanticFamily = in.value("semanticFamily", 0u);
-			d.surfaceFlags = in.value("surfaceFlags", 0u);
-			d.diagnosticReason = in.value("diagnosticReason", 0u);
-			ReadFloats(in.at("resolvedSpecularF0"), &d.resolvedSpecularF0.x, 3, "resolvedSpecularF0");
-			ReadFloats(in.at("legacySpecularColor"), &d.legacySpecularColor.x, 3, "legacySpecularColor");
-			d.legacySpecularStrength = in.at("legacySpecularStrength").get<float>();
-			d.sourceGlossiness = in.at("sourceGlossiness").get<float>();
-			d.glossToRoughnessConvention = in.value("glossToRoughnessConvention", 0u);
-			ReadFloats(in.at("diffuseColor"), &d.diffuseColor.x, 4, "diffuseColor");
-			ReadFloats(in.at("emissiveColor"), &d.emissiveColor.x, 4, "emissiveColor");
-			d.alphaCutoff = in.at("alphaCutoff").get<float>();
-			d.heightMapScale = in.at("heightMapScale").get<float>();
-			d.geometricDisplacementMin = in.at("geometricDisplacement").at(0).get<float>();
-			d.geometricDisplacementMax = in.at("geometricDisplacement").at(1).get<float>();
-			const json& flags = in.at("flags");
-			d.negateNormals = flags.value("negateNormals", d.negateNormals);
-			d.invertNormalGreen = flags.value("invertNormalGreen", d.invertNormalGreen);
-			d.forceDoubleSided = flags.value("forceDoubleSided", d.forceDoubleSided);
-			d.enableGeometricDisplacement = flags.value("enableGeometricDisplacement", d.enableGeometricDisplacement);
-			d.geometricDisplacementOptIn = flags.value("geometricDisplacementOptIn", d.geometricDisplacementOptIn);
-			d.brniflyVertexAlpha = flags.value("brniflyVertexAlpha", d.brniflyVertexAlpha);
-			d.brniflyZBufferWrite = flags.value("brniflyZBufferWrite", d.brniflyZBufferWrite);
-			d.brniflyDecal = flags.value("brniflyDecal", d.brniflyDecal);
-			d.brniflyDynamicDecal = flags.value("brniflyDynamicDecal", d.brniflyDynamicDecal);
-			d.brniflyModelSpaceNormals = flags.value("brniflyModelSpaceNormals", d.brniflyModelSpaceNormals);
-			d.heightMapFromBaseColorAlpha = flags.value("heightMapFromBaseColorAlpha", d.heightMapFromBaseColorAlpha);
-			d.objectSurfaceUseTriplanarProjection = flags.value("objectSurfaceUseTriplanarProjection", d.objectSurfaceUseTriplanarProjection);
-			d.objectSurfaceUseTripleTapStochastic = flags.value("objectSurfaceUseTripleTapStochastic", d.objectSurfaceUseTripleTapStochastic);
-			d.forceVoxelMaterial = flags.value("forceVoxelMaterial", d.forceVoxelMaterial);
-			d.glintEnabled = flags.value("glintEnabled", d.glintEnabled);
-			d.objectSurfaceSamplingMode = static_cast<ObjectSurfaceSamplingMode>(in.value("objectSurfaceSamplingMode", 0u));
-			d.objectSurfaceTexelDensity = in.value("objectSurfaceTexelDensity", d.objectSurfaceTexelDensity);
-			d.staticTextureOverrideSourceName = in.value("staticTextureOverrideSourceName", std::string());
-			d.blendState = static_cast<BlendState>(in.value("blendState", 0u));
-			ReadFloats(in.at("glint"), &d.glint.density, 3, "glint");
-			if (in.contains("extensionKind")) {
-				const json& kind = in["extensionKind"];
-				d.extensionKind.name = kind.value("name", std::string());
-				d.extensionKind.parameters = kind.value("parameters", std::vector<float>());
-			}
-			if (in.contains("openPBR")) {
-				const json& openPBR = in["openPBR"];
-				d.materialModel = MaterialModel::OpenPBR;
-				VisitOpenPBR(d.openPBR, [&](const char* name, float* values, size_t count) {
-					if (!openPBR.contains(name)) return;
-					if (count == 1) values[0] = openPBR[name].get<float>();
-					else ReadFloats(openPBR[name], values, count, name);
-				});
-				d.openPBR.geometryThinWalled = openPBR.value("geometryThinWalled", false);
-			}
-			float uv[5];
-			ReadFloats(in.at("uvTransform"), uv, 5, "uvTransform");
-			d.uvTransform.offset = { uv[0], uv[1] };
-			d.uvTransform.scale = { uv[2], uv[3] };
-			d.uvTransform.rotation = uv[4];
-			const json& slots = in.at("slots");
-			for (size_t slot = 0; slot < material.textures.size(); ++slot) {
-				if (slots.contains(kSlotNames[slot])) ReadSlot(slots[kSlotNames[slot]], SlotOf(d, slot), material.textures[slot]);
-			}
+			g.name = in.value("name", std::string());
+			VisitGltf(g, [&](const char* name, auto& value) { in.at(name).get_to(value); });
+			g.alphaMode = static_cast<slab::mg::AlphaMode>(in.at("alphaMode").get<std::uint32_t>());
+			const json& transform = in.at("textureTransform");
+			if (!transform.is_array() || transform.size() != 5) throw std::runtime_error("scene cache: 'textureTransform' has the wrong size");
+			g.textureTransform.offset = { transform[0].get<double>(), transform[1].get<double>() };
+			g.textureTransform.scale = { transform[2].get<double>(), transform[3].get<double>() };
+			g.textureTransform.rotation = transform[4].get<double>();
+			const json& normal = in.at("normal");
+			g.normal.objectSpace = normal.at("objectSpace").get<bool>();
+			g.normal.reconstructZ = normal.at("reconstructZ").get<bool>();
+			g.normal.invertGreen = normal.at("invertGreen").get<bool>();
+			g.normal.negate = normal.at("negate").get<bool>();
+			g.normal.scale = normal.at("scale").get<double>();
+			const json& textures = in.at("textures");
+			VisitGltfTextures(g, [&](const char* name, library::TextureSlot& slot) {
+				if (textures.contains(name)) slot = ReadTextureSlot(textures[name]);
+			});
 			return material;
 		}
 
@@ -369,9 +246,13 @@ namespace br::import
 			}
 			for (const auto& row : in.at("materials")) {
 				auto material = ReadMaterial(row);
-				for (const std::int32_t texture : material.textures) {
-					if (texture >= static_cast<std::int32_t>(scene.textures.size())) throw std::runtime_error("material texture index out of range");
-				}
+				VisitGltfTextures(material.source, [&](const char*, const library::TextureSlot& slot) {
+					if (!slot.Present()) return;
+					const std::int64_t texture = SceneCacheTextureIndex(slot.file);
+					if (texture < 0 || texture >= static_cast<std::int64_t>(scene.textures.size())) {
+						throw std::runtime_error("material texture '" + slot.file + "' is not a scene texture");
+					}
+				});
 				scene.materials.push_back(std::move(material));
 			}
 			for (const auto& row : in.at("primitives")) {

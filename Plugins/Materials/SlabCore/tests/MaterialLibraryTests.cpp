@@ -925,8 +925,145 @@ namespace {
 
 } // namespace
 
+namespace {
+
+	// --- glTF through the library (OP9.5) ---
+
+	GltfMaterialArguments GltfTextured() {
+		GltfMaterialArguments g;
+		g.name = "gltf textured";
+		g.baseColorFactor = { 0.9, 0.7, 0.5, 0.8 };
+		g.baseColorTexture = Slot("albedo.png", ColorSpace::SrgbRec709);
+		g.metallicFactor = 0.6;
+		g.metallicTexture = Slot("mr.png");
+		g.metallicTexture.channels[0] = 2;
+		g.roughnessFactor = 0.45;
+		g.roughnessTexture = Slot("mr.png");
+		g.roughnessTexture.channels[0] = 1;
+		g.emissiveFactor = { 0.2, 0.1, 0.05 };
+		g.emissiveTexture = Slot("glow.png", ColorSpace::SrgbRec709);
+		g.emissiveStrength = 3.0;
+		g.normal.texture = Slot("normal.png");
+		g.normal.scale = 0.7;
+		g.occlusionTexture = Slot("ao.png");
+		g.occlusionStrength = 0.6;
+		g.ior = 1.8;
+		g.specularFactor = 0.7;
+		g.specularColorFactor = { 1.4, 0.9, 0.6 };
+		g.textureTransform.scale = { 0.8, 1.2 };
+		g.textureTransform.rotation = 0.3;
+		g.textureTransform.offset = { 0.25, -0.1 };
+		return g;
+	}
+
+	std::vector<std::pair<std::string, GltfMaterialArguments>> GltfVariants() {
+		std::vector<std::pair<std::string, GltfMaterialArguments>> v;
+		GltfMaterialArguments plain;
+		plain.name = "gltf plain";
+		plain.baseColorFactor = { 0.5, 0.6, 0.7, 1.0 };
+		plain.metallicFactor = 0.0;
+		plain.roughnessFactor = 0.3;
+		v.emplace_back("plain", plain);
+		v.emplace_back("textured", GltfTextured());
+		GltfMaterialArguments coat = GltfTextured();
+		coat.clearcoat = true;
+		coat.clearcoatFactor = 0.8;
+		coat.clearcoatTexture = Slot("cc.png");
+		coat.clearcoatRoughnessFactor = 0.2;
+		coat.clearcoatRoughnessTexture = Slot("ccr.png");
+		coat.clearcoatRoughnessTexture.channels[0] = 1;
+		v.emplace_back("clearcoat", coat);
+		GltfMaterialArguments sheen = GltfTextured();
+		sheen.sheen = true;
+		sheen.sheenColorFactor = { 0.9, 0.3, 0.2 };
+		sheen.sheenColorTexture = Slot("sheen.png", ColorSpace::SrgbRec709);
+		sheen.sheenRoughnessFactor = 0.6;
+		sheen.sheenRoughnessTexture = Slot("sheenr.png");
+		sheen.sheenRoughnessTexture.channels[0] = 3;
+		v.emplace_back("sheen", sheen);
+		GltfMaterialArguments both = coat;
+		both.sheen = true;
+		both.sheenColorFactor = { 0.4, 0.5, 0.6 };
+		both.sheenRoughnessFactor = 0.3;
+		v.emplace_back("clearcoat and sheen", both);
+		GltfMaterialArguments mask = GltfTextured();
+		mask.alphaMode = AlphaMode::Mask;
+		mask.alphaCutoff = 0.4;
+		mask.twoSided = true;
+		v.emplace_back("mask", mask);
+		GltfMaterialArguments blend = sheen;
+		blend.alphaMode = AlphaMode::Blend;
+		v.emplace_back("blend", blend);
+		GltfMaterialArguments unlit = GltfTextured();
+		unlit.unlit = true;
+		unlit.vertexColor = false; // br_openpbr_surface's emission takes no vertex colour; glTF's unlit colour does
+		unlit.alphaMode = AlphaMode::Blend;
+		v.emplace_back("unlit", unlit);
+		GltfMaterialArguments glint = GltfTextured();
+		glint.glint = true;
+		glint.glintDensity = 2.0e5;
+		v.emplace_back("glint", glint);
+		return v;
+	}
+
+	// Each glTF variant builds, compiles, evaluates as its source and generates HLSL in br_gltf_material's family; and the brlib
+	// functions it calls (written in MaterialX) give the closures, coverage and occlusion of br_openpbr_surface built from the
+	// same material (GltfProxyArguments, whose F0 and emission are stated in C++ from the glTF formulas) at the fixture's values.
+	void TestGltf() {
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		for (const auto& [what, g] : GltfVariants()) {
+			const MaterialGraph graph = BuildGltfMaterial(g);
+			const CompileResult r = CompileMaterial(graph, Host(), options);
+			Require(r.Ok() && !HasErrors(r.diagnostics), what + ": does not compile:\n" + FormatDiagnostics(r.diagnostics) + DumpMaterialGraph(graph));
+			RequireEquivalent(graph, r, "gltf " + what);
+			Require(r.program->family.valid, what + ": not in br_gltf_material's family");
+			Require(GenerateProgramHlsl(*r.program, Host()).ok, what + ": no HLSL");
+			const MaterialGraph proxy = BuildOpenPBRSurface(GltfProxyArguments(g));
+			for (const auto& [u, v] : { std::pair{ 0.31, 0.72 }, std::pair{ 0.83, 0.17 } }) {
+				const ReferenceMaterial a = Evaluate(graph, Inputs(u, v));
+				const ReferenceMaterial b = Evaluate(proxy, Inputs(u, v));
+				Require(a.form.closures.size() == b.form.closures.size(),
+					what + ": " + std::to_string(a.form.closures.size()) + " closures, br_openpbr_surface has " + std::to_string(b.form.closures.size()));
+				const auto near = [](double x, double y) { return std::abs(x - y) <= 1e-9 * (1.0 + std::abs(y)); };
+				const auto near3 = [&](const Vec3& x, const Vec3& y) { return near(x.x, y.x) && near(x.y, y.y) && near(x.z, y.z); };
+				for (size_t i = 0; i < a.form.closures.size(); ++i) {
+					const SlabParameters& p = a.form.closures[i].parameters;
+					const SlabParameters& q = b.form.closures[i].parameters;
+					const std::string at = what + " closure " + std::to_string(i) + ": ";
+					Require(p.kind == q.kind && p.hasMedium == q.hasMedium, at + "kind or medium");
+					Require(near3(p.diffuseAlbedo, q.diffuseAlbedo) && near3(p.f0, q.f0) && near3(p.f90, q.f90), at + "albedo, F0 or F90");
+					Require(near(p.roughness, q.roughness) && near(p.diffuseRoughness, q.diffuseRoughness), at + "roughness");
+					Require(near3(p.emission, q.emission) && near3(p.mediumTransmittance, q.mediumTransmittance), at + "emission or medium");
+					Require(near(a.form.closures[i].weight, b.form.closures[i].weight), at + "weight");
+				}
+				Require(near(a.coverage, b.coverage) && near(a.occlusion, b.occlusion), what + ": coverage or occlusion");
+				Require(a.alphaMode == b.alphaMode && a.twoSided == b.twoSided, what + ": alpha mode or two-sidedness");
+			}
+			std::printf("  %-22s closures %u, slots %zu, roles %zu, coverage class %s\n", what.c_str(), r.program->surface.closures,
+				r.instance.values.size(), r.program->roles.size(), CoverageClassName(r.program->coverage.cls));
+		}
+		// Absent optional textures coalesce onto the textured member; a value edit shares its program.
+		// Distinct files: one file read through two slots shares a role, which is structure (as TestFamily says).
+		GltfMaterialArguments full = GltfTextured();
+		full.metallicTexture.file = "metal.png";
+		GltfMaterialArguments bare = full;
+		bare.baseColorTexture = bare.metallicTexture = bare.roughnessTexture = bare.emissiveTexture = {};
+		const CompileResult rf = CompileMaterial(BuildGltfMaterial(full), Host(), options);
+		const CompileResult rb = CompileMaterial(BuildGltfMaterial(bare), Host(), options);
+		Require(rb.program->family.id == rf.program->family.id && rb.program->family.maximal == rf.program->hash, "glTF members coalesce");
+		GltfMaterialArguments edited = full;
+		edited.baseColorFactor = { 0.1, 0.2, 0.3, 1.0 };
+		edited.ior = 1.33;
+		edited.emissiveStrength = 9.0;
+		Require(CompileMaterial(BuildGltfMaterial(edited), Host(), options).program->hash == rf.program->hash, "a glTF value edit changes the program");
+	}
+
+} // namespace
+
 int main() {
 	const TestCase tests[] = {
+		{ "gltf", TestGltf },
 		{ "variants", TestVariants },
 		{ "family", TestFamily },
 		{ "coverage class", TestCoverageClass },

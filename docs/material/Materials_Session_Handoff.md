@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-15, after OP9.4)
+# Materials overhaul: session handoff (2026-12-15, after OP9.5a)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
@@ -40,11 +40,18 @@ once, then work from the plan.
   each (`terrain_examples.mtlx`); W90 and W29 closed; LS6 measured (land +47% at SaveLab's terrain pose, 2.1x on the demo's
   direct layers; both kept, Q4). **OP9.3c is done, not kept** (2026-12-15, §17 row): the average table packed into the GGX
   texels' zw (bit-identical, no separate fetch) won nothing measurable on `stress` (-0.2%/-0.8%, inside the launch spread), so
-  it was reverted and OP9.3b's cost accepted (D76: the lobe's arithmetic, not the table read). Next is **OP9.5** (or OP9.6;
-  they are independent).
-- **Next free numbers:** **D77** and **W121** (OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+  it was reverted and OP9.3b's cost accepted (D76: the lobe's arithmetic, not the table read). **OP9.5a is done**
+  (2026-12-15, §17 row; §11.5 OP9.5 "Split" and "As built, OP9.5a"): brlib surface functions for glTF, OpenPBR and
+  Standard Surface; the loader's standard shaders call them; SlabCore's `br_gltf_material`; the glTF importer writes
+  `GltfMaterialArguments`, the scene cache stores them (version 5) and programs come from that source
+  (`Material::CreateFromGraphSource`; the row still from an internal description, W121). Next is **OP9.5b** (W77: Fresnel
+  and Frame dispatch in every lighting path with CPU twins, then iridescence and anisotropy), then **OP9.5c**
+  (`KHR_texture_procedurals`, fixtures, `gltf-extensions` scenarios); OP9.6 is independent.
+- **Next free numbers:** **D78** and **W125** (OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
   and W109-W110; OP9.3b used W111).
-- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.4 and preprocessed (generator 16; the
+- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.5a and preprocessed (NIF payloads
+  rewritten: `Material.cpp` is fingerprinted; a pre host reads fewer objects against them, so SaveLab post is judged
+  against the reference); before that, at OP9.4 (generator 16; the
   land form's RVT bake variant is in the store from OP9.4's runs, W116); the
   demo is not preprocessed (W66: its first launch after a shader change compiles on demand, and `baselines`, `dynamic` and
   `program-kinds` failed on it in OP9.3b's demo run and passed warm). `build/materials_gate/reference` (retaken at OP9.3b, with
@@ -60,7 +67,7 @@ once, then work from the plan.
      points as built).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP8.1 to OP8.5 and the OP8 close-out row.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D76 and workarounds W1-W120. Next free are **D77** and **W121**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D77 and workarounds W1-W124. Next free are **D78** and **W125**.
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md) (LS1-LS6: `fold` and the `land` function are OP9's) and
    [Materials_Language_Reference.md](Materials_Language_Reference.md).
 4. The module READMEs: `Plugins/Materials/README.md`, `Plugins/ExampleMaterialKinds`, `Plugins/ExampleMaterialProviders`,
@@ -236,7 +243,7 @@ into a coat if its content wants one (Q1), and the plan's §9 (Authoring and con
 
 OP9 is planned in the plan's §11.5 (re-scoped to the library side; the Skyrim library and SARP's lowering are OP10), with
 stages OP9.1 to OP9.8 and OP9.3b. The owner answered its questions Q1-Q4 on 2026-12-15 (§4 above). OP9.1 to OP9.4 and
-OP9.3b are done. Next is OP9.5 (glTF through the library) or OP9.6 (USD); they are independent.
+OP9.3b and OP9.5a are done. Next is OP9.5b (W77), then OP9.5c; OP9.6 (USD) is independent.
 
 ## 9. Traps worth knowing before touching code
 

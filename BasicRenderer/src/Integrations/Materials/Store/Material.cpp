@@ -272,6 +272,157 @@ void Material::RecordProgramSource(const MaterialDescription& desc) {
     m_sourceFamily = desc.sourceFamily;
 }
 
+namespace {
+    // The row description of a graph-sourced glTF material (W121): the fixed slots, factors and flags the row, the ray tracing
+    // alpha test and the opacity micromap bake read, mapped as the glTF importer mapped them before OP9.5.
+    MaterialDescription GltfRowDescription(const MaterialGraphSource& source) {
+        const slab::mg::library::GltfMaterialArguments& g = source.gltf;
+        const auto asset = [&](const slab::mg::library::TextureSlot& slot) -> std::shared_ptr<TextureAsset> {
+            if (!slot.Present()) return nullptr;
+            const auto found = source.textures.find(slot.file);
+            return found != source.textures.end() ? found->second : nullptr;
+        };
+        const auto bind = [&](TextureAndConstant& binding, const slab::mg::library::TextureSlot& slot, size_t channelCount) {
+            binding.texture = asset(slot);
+            binding.uvSetIndex = slot.uvSet;
+            binding.channels.assign(slot.channels.begin(), slot.channels.begin() + channelCount);
+        };
+        const auto f3 = [](const std::array<double, 3>& v) {
+            return DirectX::XMFLOAT3{ static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]) };
+        };
+
+        MaterialDescription desc;
+        desc.name = g.name;
+        desc.baseColor = { nullptr, 1.0f, { 0, 1, 2, 3 } };
+        desc.metallic = { nullptr, static_cast<float>(g.metallicFactor), { 2 } };
+        desc.roughness = { nullptr, static_cast<float>(g.roughnessFactor), { 1 } };
+        desc.emissive = { nullptr, 1.0f, { 0, 1, 2 } };
+        desc.opacity = { nullptr, 1.0f, { 3 } };
+        desc.aoMap = { nullptr, 1.0f, { 0 } };
+        desc.heightMap = { nullptr, 1.0f, { 0 } };
+        desc.normal = { nullptr, 1.0f, { 0, 1, 2 } };
+        desc.invertNormalGreen = false;
+        desc.diffuseColor = { static_cast<float>(g.baseColorFactor[0]), static_cast<float>(g.baseColorFactor[1]),
+            static_cast<float>(g.baseColorFactor[2]), static_cast<float>(g.baseColorFactor[3]) };
+        if (g.baseColorTexture.Present()) bind(desc.baseColor, g.baseColorTexture, 4);
+        if (g.metallicTexture.Present()) bind(desc.metallic, g.metallicTexture, 1);
+        if (g.roughnessTexture.Present()) bind(desc.roughness, g.roughnessTexture, 1);
+        if (g.normal.texture.Present()) {
+            bind(desc.normal, g.normal.texture, 3);
+            if (g.normal.reconstructZ) desc.normal.channels[2] = 4u;
+            desc.normal.factor = static_cast<float>(g.normal.scale);
+            // The graph's frame reads an OpenGL map as stored; the row's fixed decode flips green for one
+            // (MaterialDescriptionGraph's converter: invertGreen = !invertNormalGreen for a tangent-space map).
+            desc.invertNormalGreen = !g.normal.invertGreen;
+        }
+        if (g.occlusionTexture.Present()) {
+            bind(desc.aoMap, g.occlusionTexture, 1);
+            desc.aoMap.factor = static_cast<float>(g.occlusionStrength);
+        }
+        const float strength = static_cast<float>(g.emissiveStrength);
+        desc.emissiveColor = { static_cast<float>(g.emissiveFactor[0]) * strength, static_cast<float>(g.emissiveFactor[1]) * strength,
+            static_cast<float>(g.emissiveFactor[2]) * strength, 1.0f };
+        if (g.emissiveTexture.Present()) bind(desc.emissive, g.emissiveTexture, 3);
+
+        if (g.alphaMode == slab::mg::AlphaMode::Mask) {
+            desc.blendState = BlendState::BLEND_STATE_MASK;
+            desc.alphaCutoff = static_cast<float>(g.alphaCutoff);
+        } else if (g.alphaMode == slab::mg::AlphaMode::Blend) {
+            desc.blendState = BlendState::BLEND_STATE_BLEND;
+        } else {
+            desc.diffuseColor.w = 1.0f;
+            desc.opacity.factor = 1.0f;
+        }
+        desc.forceDoubleSided = g.twoSided;
+        desc.uvTransform.offset = { static_cast<float>(g.textureTransform.offset[0]), static_cast<float>(g.textureTransform.offset[1]) };
+        desc.uvTransform.scale = { static_cast<float>(g.textureTransform.scale[0]), static_cast<float>(g.textureTransform.scale[1]) };
+        desc.uvTransform.rotation = static_cast<float>(g.textureTransform.rotation);
+
+        const auto toOpenPBR = [&] {
+            if (desc.materialModel == MaterialModel::OpenPBR) return;
+            desc.openPBR = TranslateLegacyMaterialDescriptionToOpenPBR(desc);
+            desc.materialModel = MaterialModel::OpenPBR;
+        };
+        if (g.unlit) {
+            // The base colour is the emission, through the base colour's texture; no diffuse, no specular, no normal map, no occlusion.
+            desc.emissiveColor = { desc.diffuseColor.x, desc.diffuseColor.y, desc.diffuseColor.z, 1.0f };
+            desc.emissive = desc.baseColor;
+            desc.emissive.factor = 1.0f;
+            desc.emissive.channels.resize(3);
+            desc.diffuseColor = { 0.0f, 0.0f, 0.0f, desc.diffuseColor.w };
+            desc.metallic.factor = 0.0f;
+            desc.resolvedSpecularF0 = { 0.0f, 0.0f, 0.0f };
+            desc.normal.texture = nullptr;
+            desc.invertNormalGreen = false;
+            desc.aoMap.texture = nullptr;
+        } else {
+            // KHR_materials_ior and KHR_materials_specular: F0 = min(F0(ior) x specularColorFactor, 1) x specularFactor. The defaults
+            // keep the description's 0.04 as stored.
+            if (g.ior != 1.5 || g.specularFactor != 1.0 || g.specularColorFactor != std::array<double, 3>{ 1.0, 1.0, 1.0 }) {
+                const float ior = (std::max)(static_cast<float>(g.ior), 1.0f);
+                const float f = (ior - 1.0f) / (ior + 1.0f);
+                const float iorF0 = f * f;
+                const float specularFactor = std::clamp(static_cast<float>(g.specularFactor), 0.0f, 1.0f);
+                const DirectX::XMFLOAT3 color = f3(g.specularColorFactor);
+                desc.resolvedSpecularF0 = {
+                    (std::min)(iorF0 * (std::max)(color.x, 0.0f), 1.0f) * specularFactor,
+                    (std::min)(iorF0 * (std::max)(color.y, 0.0f), 1.0f) * specularFactor,
+                    (std::min)(iorF0 * (std::max)(color.z, 0.0f), 1.0f) * specularFactor };
+            }
+            if (g.clearcoat && g.clearcoatFactor > 0.0) {
+                toOpenPBR();
+                desc.openPBR.coatWeight = static_cast<float>(g.clearcoatFactor);
+                desc.openPBR.coatRoughness = static_cast<float>(g.clearcoatRoughnessFactor);
+                desc.openPBR.coatIor = 1.5f;
+                desc.openPBR.coatColor = { 1.0f, 1.0f, 1.0f };
+                if (g.clearcoatTexture.Present()) bind(desc.openPBRTextures.coatWeight, g.clearcoatTexture, 1);
+                if (g.clearcoatRoughnessTexture.Present()) bind(desc.openPBRTextures.coatRoughness, g.clearcoatRoughnessTexture, 1);
+            }
+            if (g.sheen) {
+                toOpenPBR();
+                desc.openPBR.fuzzWeight = 1.0f;
+                desc.openPBR.fuzzColor = f3(g.sheenColorFactor);
+                desc.openPBR.fuzzRoughness = static_cast<float>(g.sheenRoughnessFactor);
+                if (g.sheenColorTexture.Present()) bind(desc.openPBRTextures.fuzzColor, g.sheenColorTexture, 3);
+                if (g.sheenRoughnessTexture.Present()) bind(desc.openPBRTextures.fuzzRoughness, g.sheenRoughnessTexture, 1);
+            }
+            if (g.glint) {
+                desc.glintEnabled = true;
+                desc.glint.density = static_cast<float>(g.glintDensity);
+                desc.glint.microRoughness = static_cast<float>(g.glintMicroRoughness);
+                desc.glint.filterWidth = static_cast<float>(g.glintFilterWidth);
+            }
+            desc.extensionKind.name = g.kindName;
+            for (const double value : g.kindParameters) desc.extensionKind.parameters.push_back(static_cast<float>(value));
+            if (g.transmissionFactor > 0.0) {
+                toOpenPBR();
+                desc.openPBR.transmissionWeight = static_cast<float>(g.transmissionFactor);
+                desc.openPBR.transmissionColor = f3(g.attenuationColor);
+                desc.openPBR.transmissionDepth = static_cast<float>(g.attenuationDistance);
+                desc.openPBR.geometryThinWalled = g.thinWalled;
+            }
+        }
+        return desc;
+    }
+}
+
+std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family) {
+    MaterialDescription row = GltfRowDescription(source);
+    row.sourceFamily = family;
+    auto material = CreateShared(row);
+    auto graphSource = std::make_shared<MaterialGraphSource>(source);
+    // The row's rule decides the sides (a base colour texture with alpha draws both), and the program follows the row.
+    graphSource->gltf.twoSided = PickDescriptionDoubleSided(row);
+    // BR_TEST_GLINT_ALL forces a glint on the row (CreateShared); the program follows it.
+    if (material->m_programSource && material->m_programSource->glintEnabled && !graphSource->gltf.glint) {
+        graphSource->gltf.glint = true;
+        graphSource->gltf.glintDensity = material->m_programSource->glint.density;
+    }
+    material->m_programSource.reset();
+    material->m_graphSource = std::move(graphSource);
+    return material;
+}
+
 void Material::SetUvTransform(const MaterialUvTransform& transform)
 {
     m_uvTransform = transform;
@@ -294,6 +445,11 @@ void Material::SetBaseColor(DirectX::XMFLOAT3 color)
             edited->baseColor.factor = 1.0f;
         }
         m_programSource = std::move(edited);
+    }
+    if (m_graphSource) {
+        auto edited = std::make_shared<MaterialGraphSource>(*m_graphSource);
+        edited->gltf.baseColorFactor = { color.x, color.y, color.z, edited->gltf.baseColorFactor[3] };
+        m_graphSource = std::move(edited);
     }
 }
 
@@ -605,6 +761,12 @@ void Material::RefreshTextureBindings(
                 auto edited = std::make_shared<MaterialDescription>(*m_programSource);
                 edited->normal.channels = m_normalChannels;
                 m_programSource = std::move(edited);
+            }
+            if (m_graphSource && !m_graphSource->gltf.normal.reconstructZ) {
+                auto edited = std::make_shared<MaterialGraphSource>(*m_graphSource);
+                edited->gltf.normal.reconstructZ = true;
+                edited->gltf.normal.texture.channels = { 0, 1, 2, 3 };
+                m_graphSource = std::move(edited);
             }
         }
         else if (IsDxt5Format(normalFormat) && RequestsRgbNormalChannels(m_normalChannels)) {

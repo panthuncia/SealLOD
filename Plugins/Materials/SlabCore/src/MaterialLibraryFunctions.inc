@@ -5,8 +5,234 @@
 
 // clang-format off
 
-	// ND_br_normal_decode_vector3 (br_normal_decode)
+	// ND_br_gltf_clearcoat (br_gltf_clearcoat)
 	inline constexpr TableParameter kParameters0[] = {
+		{ "base", BaseType::Surface, Space::None, "", false, "" },
+		{ "clearcoat", BaseType::Float, Space::None, "0", false, "" },
+		{ "clearcoat_roughness", BaseType::Float, Space::None, "0", false, "" },
+		{ "clearcoat_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes0[] = {
+		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "clearcoat", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "clearcoat_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "clearcoat_normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_br_slab", "C_coat", static_cast<ColorSpace>(1), -1, 0, 15 },
+		{ -1, "ND_br_weight", "C_top", static_cast<ColorSpace>(1), -1, 15, 2 },
+		{ -1, "ND_br_layer", "C_layer", static_cast<ColorSpace>(1), -1, 17, 4 },
+	};
+	inline constexpr TableInput kInputs0[] = {
+		{ "diffuse_albedo", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "f0", -1, 0, BaseType::Color3, "0.04, 0.04, 0.04" },
+		{ "f90", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "roughness", 2, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", -1, 0, BaseType::Float, "0" },
+		{ "emission", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "medium", -1, 0, BaseType::Boolean, "true" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 3, 0, BaseType::Invalid, "" },
+		{ "in", 4, 0, BaseType::Invalid, "" },
+		{ "weight", 1, 0, BaseType::Invalid, "" },
+		{ "top", 5, 0, BaseType::Invalid, "" },
+		{ "base", 0, 0, BaseType::Invalid, "" },
+		{ "thickness", -1, 0, BaseType::Float, "0.001" },
+		{ "darkening", -1, 0, BaseType::Float, "1" },
+	};
+	inline constexpr TableOutput kOutputs0[] = {
+		{ "out", 6, 0 },
+	};
+
+	// ND_br_gltf_pbr_base (br_gltf_pbr_base)
+	inline constexpr TableParameter kParameters1[] = {
+		{ "base_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "metallic", BaseType::Float, Space::None, "1", false, "" },
+		{ "roughness", BaseType::Float, Space::None, "1", false, "" },
+		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+		{ "specular", BaseType::Float, Space::None, "1", false, "" },
+		{ "specular_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "ior", BaseType::Float, Space::None, "1.5", false, "" },
+		{ "emissive", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "emissive_strength", BaseType::Float, Space::None, "1", false, "" },
+		{ "glint", BaseType::Boolean, Space::None, "false", true, "" },
+		{ "glint_density", BaseType::Float, Space::None, "1e+06", false, "" },
+		{ "glint_micro_roughness", BaseType::Float, Space::None, "0.02", false, "" },
+		{ "glint_filter_width", BaseType::Float, Space::None, "1", false, "" },
+		{ "glint_texcoord", BaseType::Vector2, Space::None, "0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes1[] = {
+		{ 0, "", "base_color", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "metallic", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "normal", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "specular", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "specular_color", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "ior", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "emissive", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "emissive_strength", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "glint", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "glint_density", ColorSpace::Data, -1, 0, 0 },
+		{ 11, "", "glint_micro_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 12, "", "glint_filter_width", ColorSpace::Data, -1, 0, 0 },
+		{ 13, "", "glint_texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_subtract_float", "G_dielectric_share", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_color3FA", "G_diffuse", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_max_float", "G_iorf0/F_ior", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_float", "G_iorf0/F_num", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_add_float", "G_iorf0/F_den", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_divide_float", "G_iorf0/F_ratio", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_multiply_float", "G_iorf0/F_f0", static_cast<ColorSpace>(1), -1, 12, 2 },
+		{ -1, "ND_multiply_color3FA", "G_tinted", static_cast<ColorSpace>(1), -1, 14, 2 },
+		{ -1, "ND_min_color3FA", "G_clamped", static_cast<ColorSpace>(1), -1, 16, 2 },
+		{ -1, "ND_multiply_color3FA", "G_dielectric", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_mix_color3", "G_f0", static_cast<ColorSpace>(1), -1, 20, 3 },
+		{ -1, "ND_multiply_color3FA", "G_emission", static_cast<ColorSpace>(1), -1, 23, 2 },
+		{ -1, "ND_br_slab", "G_base", static_cast<ColorSpace>(1), -1, 25, 15 },
+	};
+	inline constexpr TableInput kInputs1[] = {
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 17, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "in1", 19, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 20, 0, BaseType::Invalid, "" },
+		{ "in1", 21, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 22, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "fg", 0, 0, BaseType::Invalid, "" },
+		{ "bg", 23, 0, BaseType::Invalid, "" },
+		{ "mix", 1, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 8, 0, BaseType::Invalid, "" },
+		{ "diffuse_albedo", 15, 0, BaseType::Invalid, "" },
+		{ "f0", 24, 0, BaseType::Invalid, "" },
+		{ "f90", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "roughness", 2, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", -1, 0, BaseType::Float, "0" },
+		{ "emission", 25, 0, BaseType::Invalid, "" },
+		{ "medium", -1, 0, BaseType::Boolean, "false" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", 9, 0, BaseType::Invalid, "" },
+		{ "glint_density", 10, 0, BaseType::Invalid, "" },
+		{ "glint_micro_roughness", 11, 0, BaseType::Invalid, "" },
+		{ "glint_filter_width", 12, 0, BaseType::Invalid, "" },
+		{ "glint_texcoord", 13, 0, BaseType::Invalid, "" },
+		{ "normal", 3, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs1[] = {
+		{ "out", 26, 0 },
+	};
+
+	// ND_br_gltf_sheen (br_gltf_sheen)
+	inline constexpr TableParameter kParameters2[] = {
+		{ "base", BaseType::Surface, Space::None, "", false, "" },
+		{ "sheen_color", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "sheen_roughness", BaseType::Float, Space::None, "0", false, "" },
+		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes2[] = {
+		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "sheen_color", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "sheen_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_clamp_color3FA", "S_color", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_br_fuzz", "S_fuzz", static_cast<ColorSpace>(1), -1, 3, 3 },
+		{ -1, "ND_br_layer", "S_layer", static_cast<ColorSpace>(1), -1, 6, 4 },
+	};
+	inline constexpr TableInput kInputs2[] = {
+		{ "in", 1, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "color", 4, 0, BaseType::Invalid, "" },
+		{ "roughness", 2, 0, BaseType::Invalid, "" },
+		{ "normal", 3, 0, BaseType::Invalid, "" },
+		{ "top", 5, 0, BaseType::Invalid, "" },
+		{ "base", 0, 0, BaseType::Invalid, "" },
+		{ "thickness", -1, 0, BaseType::Float, "0" },
+		{ "darkening", -1, 0, BaseType::Float, "1" },
+	};
+	inline constexpr TableOutput kOutputs2[] = {
+		{ "out", 6, 0 },
+	};
+
+	// ND_br_gltf_unlit (br_gltf_unlit)
+	inline constexpr TableParameter kParameters3[] = {
+		{ "color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+	};
+	inline constexpr TableNode kNodes3[] = {
+		{ 0, "", "color", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_normal_vector3", "geomprop_Nworld", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_br_slab", "U_slab", static_cast<ColorSpace>(1), -1, 1, 15 },
+	};
+	inline constexpr TableInput kInputs3[] = {
+		{ "space", -1, 0, BaseType::String, "world" },
+		{ "diffuse_albedo", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "f0", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "f90", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "roughness", -1, 0, BaseType::Float, "1" },
+		{ "diffuse_roughness", -1, 0, BaseType::Float, "0" },
+		{ "emission", 0, 0, BaseType::Invalid, "" },
+		{ "medium", -1, 0, BaseType::Boolean, "false" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 1, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs3[] = {
+		{ "out", 2, 0 },
+	};
+
+	// ND_br_ior_f0_float (br_ior_f0)
+	inline constexpr TableParameter kParameters4[] = {
+		{ "ior", BaseType::Float, Space::None, "1.5", false, "" },
+	};
+	inline constexpr TableNode kNodes4[] = {
+		{ 0, "", "ior", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_max_float", "F_ior", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_float", "F_num", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_float", "F_den", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_divide_float", "F_ratio", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_multiply_float", "F_f0", static_cast<ColorSpace>(1), -1, 8, 2 },
+	};
+	inline constexpr TableInput kInputs4[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 3, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs4[] = {
+		{ "out", 5, 0 },
+	};
+
+	// ND_br_normal_decode_vector3 (br_normal_decode)
+	inline constexpr TableParameter kParameters5[] = {
 		{ "in", BaseType::Color4, Space::None, "0.5, 0.5, 1, 1", false, "" },
 		{ "channel_x", BaseType::Integer, Space::None, "0", true, "" },
 		{ "channel_y", BaseType::Integer, Space::None, "1", true, "" },
@@ -14,7 +240,7 @@
 		{ "reconstruct_z", BaseType::Boolean, Space::None, "false", true, "" },
 		{ "sign", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes0[] = {
+	inline constexpr TableNode kNodes5[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "channel_x", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "channel_y", ColorSpace::Data, -1, 0, 0 },
@@ -39,7 +265,7 @@
 		{ -1, "ND_normalize_vector3", "N_unit", static_cast<ColorSpace>(1), -1, 34, 1 },
 		{ -1, "ND_multiply_vector3", "N_signed", static_cast<ColorSpace>(1), -1, 35, 2 },
 	};
-	inline constexpr TableInput kInputs0[] = {
+	inline constexpr TableInput kInputs5[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", 1, 0, BaseType::Invalid, "" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -78,19 +304,19 @@
 		{ "in1", 21, 0, BaseType::Invalid, "" },
 		{ "in2", 5, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs0[] = {
+	inline constexpr TableOutput kOutputs5[] = {
 		{ "out", 22, 0 },
 	};
 
 	// ND_br_object_triplanar_color4 (br_object_triplanar)
-	inline constexpr TableParameter kParameters1[] = {
+	inline constexpr TableParameter kParameters6[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
 		{ "density", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes1[] = {
+	inline constexpr TableNode kNodes6[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
@@ -295,7 +521,7 @@
 		{ -1, "ND_ifgreater_color4", "N_gatedz", static_cast<ColorSpace>(1), -1, 478, 4 },
 		{ -1, "ND_add_color4", "N_sum", static_cast<ColorSpace>(1), -1, 482, 2 },
 	};
-	inline constexpr TableInput kInputs1[] = {
+	inline constexpr TableInput kInputs6[] = {
 		{ "in", 3, 0, BaseType::Invalid, "" },
 		{ "in", 5, 0, BaseType::Invalid, "" },
 		{ "in1", 6, 0, BaseType::Invalid, "" },
@@ -781,12 +1007,12 @@
 		{ "in1", 141, 0, BaseType::Invalid, "" },
 		{ "in2", 201, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs1[] = {
+	inline constexpr TableOutput kOutputs6[] = {
 		{ "out", 202, 0 },
 	};
 
 	// ND_br_object_triplanar_normal_vector3 (br_object_triplanar_normal)
-	inline constexpr TableParameter kParameters2[] = {
+	inline constexpr TableParameter kParameters7[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
@@ -797,7 +1023,7 @@
 		{ "reconstruct_z", BaseType::Boolean, Space::None, "false", true, "" },
 		{ "sign", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes2[] = {
+	inline constexpr TableNode kNodes7[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "position", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "normal", ColorSpace::Data, -1, 0, 0 },
@@ -1083,7 +1309,7 @@
 		{ -1, "ND_normalize_vector3", "N_blended", static_cast<ColorSpace>(1), -1, 649, 1 },
 		{ -1, "ND_transformnormal_vector3", "N_world", static_cast<ColorSpace>(1), -1, 650, 3 },
 	};
-	inline constexpr TableInput kInputs2[] = {
+	inline constexpr TableInput kInputs7[] = {
 		{ "in", 2, 0, BaseType::Invalid, "" },
 		{ "in", 9, 0, BaseType::Invalid, "" },
 		{ "in1", 10, 0, BaseType::Invalid, "" },
@@ -1738,17 +1964,415 @@
 		{ "fromspace", -1, 0, BaseType::String, "object" },
 		{ "tospace", -1, 0, BaseType::String, "world" },
 	};
-	inline constexpr TableOutput kOutputs2[] = {
+	inline constexpr TableOutput kOutputs7[] = {
 		{ "out", 283, 0 },
 	};
 
+	// ND_br_open_pbr_base (br_open_pbr_base)
+	inline constexpr TableParameter kParameters8[] = {
+		{ "base_weight", BaseType::Float, Space::None, "1", false, "" },
+		{ "base_color", BaseType::Color3, Space::None, "0.8, 0.8, 0.8", false, "" },
+		{ "base_metalness", BaseType::Float, Space::None, "0", false, "" },
+		{ "base_diffuse_roughness", BaseType::Float, Space::None, "0", false, "" },
+		{ "specular_weight", BaseType::Float, Space::None, "1", false, "" },
+		{ "specular_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "specular_roughness", BaseType::Float, Space::None, "0.3", false, "" },
+		{ "specular_ior", BaseType::Float, Space::None, "1.5", false, "" },
+		{ "emission_luminance", BaseType::Float, Space::None, "0", false, "" },
+		{ "emission_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "geometry_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes8[] = {
+		{ 0, "", "base_weight", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "base_color", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "base_metalness", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "base_diffuse_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "specular_weight", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "specular_color", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "specular_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "specular_ior", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "emission_luminance", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "emission_color", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "geometry_normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_multiply_color3FA", "O_base", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_float", "O_dielectric_share", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_color3FA", "O_diffuse", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_max_float", "O_iorf0/F_ior", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_subtract_float", "O_iorf0/F_num", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_add_float", "O_iorf0/F_den", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_divide_float", "O_iorf0/F_ratio", static_cast<ColorSpace>(1), -1, 12, 2 },
+		{ -1, "ND_multiply_float", "O_iorf0/F_f0", static_cast<ColorSpace>(1), -1, 14, 2 },
+		{ -1, "ND_multiply_float", "O_weighted", static_cast<ColorSpace>(1), -1, 16, 2 },
+		{ -1, "ND_min_float", "O_capped", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_multiply_color3FA", "O_dielectric", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_multiply_color3FA", "O_metal", static_cast<ColorSpace>(1), -1, 22, 2 },
+		{ -1, "ND_mix_color3", "O_f0", static_cast<ColorSpace>(1), -1, 24, 3 },
+		{ -1, "ND_multiply_color3FA", "O_emission", static_cast<ColorSpace>(1), -1, 27, 2 },
+		{ -1, "ND_br_slab", "O_slab", static_cast<ColorSpace>(1), -1, 29, 15 },
+	};
+	inline constexpr TableInput kInputs8[] = {
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in1", 11, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 14, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 14, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 15, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "in1", 17, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "in1", 18, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", 19, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "0.9999" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 20, 0, BaseType::Invalid, "" },
+		{ "in1", 11, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "fg", 22, 0, BaseType::Invalid, "" },
+		{ "bg", 21, 0, BaseType::Invalid, "" },
+		{ "mix", 2, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", 8, 0, BaseType::Invalid, "" },
+		{ "diffuse_albedo", 13, 0, BaseType::Invalid, "" },
+		{ "f0", 23, 0, BaseType::Invalid, "" },
+		{ "f90", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "roughness", 6, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", 3, 0, BaseType::Invalid, "" },
+		{ "emission", 24, 0, BaseType::Invalid, "" },
+		{ "medium", -1, 0, BaseType::Boolean, "false" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 10, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs8[] = {
+		{ "out", 25, 0 },
+	};
+
+	// ND_br_open_pbr_coat (br_open_pbr_coat)
+	inline constexpr TableParameter kParameters9[] = {
+		{ "base", BaseType::Surface, Space::None, "", false, "" },
+		{ "coat_weight", BaseType::Float, Space::None, "0", false, "" },
+		{ "coat_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "coat_roughness", BaseType::Float, Space::None, "0", false, "" },
+		{ "coat_ior", BaseType::Float, Space::None, "1.6", false, "" },
+		{ "coat_darkening", BaseType::Float, Space::None, "1", false, "" },
+		{ "geometry_coat_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes9[] = {
+		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "coat_weight", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "coat_color", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "coat_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "coat_ior", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "coat_darkening", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "geometry_coat_normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_max_float", "P_iorf0/F_ior", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_float", "P_iorf0/F_num", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_float", "P_iorf0/F_den", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_divide_float", "P_iorf0/F_ratio", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_multiply_float", "P_iorf0/F_f0", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_combine3_color3", "P_f0/combine", static_cast<ColorSpace>(1), -1, 10, 3 },
+		{ -1, "ND_power_color3FA", "P_transmittance", static_cast<ColorSpace>(1), -1, 13, 2 },
+		{ -1, "ND_br_slab", "P_coat", static_cast<ColorSpace>(1), -1, 15, 15 },
+		{ -1, "ND_br_weight", "P_top", static_cast<ColorSpace>(1), -1, 30, 2 },
+		{ -1, "ND_br_layer", "P_layer", static_cast<ColorSpace>(1), -1, 32, 4 },
+	};
+	inline constexpr TableInput kInputs9[] = {
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 10, 0, BaseType::Invalid, "" },
+		{ "in2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 11, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "in3", 11, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "0.5" },
+		{ "diffuse_albedo", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "f0", 12, 0, BaseType::Invalid, "" },
+		{ "f90", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "roughness", 3, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", -1, 0, BaseType::Float, "0" },
+		{ "emission", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "medium", -1, 0, BaseType::Boolean, "true" },
+		{ "medium_transmittance", 13, 0, BaseType::Invalid, "" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 6, 0, BaseType::Invalid, "" },
+		{ "in", 14, 0, BaseType::Invalid, "" },
+		{ "weight", 1, 0, BaseType::Invalid, "" },
+		{ "top", 15, 0, BaseType::Invalid, "" },
+		{ "base", 0, 0, BaseType::Invalid, "" },
+		{ "thickness", -1, 0, BaseType::Float, "0.001" },
+		{ "darkening", 5, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs9[] = {
+		{ "out", 16, 0 },
+	};
+
+	// ND_br_open_pbr_fuzz (br_open_pbr_fuzz)
+	inline constexpr TableParameter kParameters10[] = {
+		{ "base", BaseType::Surface, Space::None, "", false, "" },
+		{ "fuzz_weight", BaseType::Float, Space::None, "0", false, "" },
+		{ "fuzz_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "fuzz_roughness", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "geometry_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes10[] = {
+		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "fuzz_weight", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "fuzz_color", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "fuzz_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "geometry_normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_clamp_color3FA", "Z_color", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_br_fuzz", "Z_fuzz", static_cast<ColorSpace>(1), -1, 3, 3 },
+		{ -1, "ND_br_weight", "Z_top", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_br_layer", "Z_layer", static_cast<ColorSpace>(1), -1, 8, 4 },
+	};
+	inline constexpr TableInput kInputs10[] = {
+		{ "in", 2, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "color", 5, 0, BaseType::Invalid, "" },
+		{ "roughness", 3, 0, BaseType::Invalid, "" },
+		{ "normal", 4, 0, BaseType::Invalid, "" },
+		{ "in", 6, 0, BaseType::Invalid, "" },
+		{ "weight", 1, 0, BaseType::Invalid, "" },
+		{ "top", 7, 0, BaseType::Invalid, "" },
+		{ "base", 0, 0, BaseType::Invalid, "" },
+		{ "thickness", -1, 0, BaseType::Float, "0" },
+		{ "darkening", -1, 0, BaseType::Float, "1" },
+	};
+	inline constexpr TableOutput kOutputs10[] = {
+		{ "out", 8, 0 },
+	};
+
+	// ND_br_standard_surface_base (br_standard_surface_base)
+	inline constexpr TableParameter kParameters11[] = {
+		{ "base", BaseType::Float, Space::None, "0.8", false, "" },
+		{ "base_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "diffuse_roughness", BaseType::Float, Space::None, "0", false, "" },
+		{ "metalness", BaseType::Float, Space::None, "0", false, "" },
+		{ "specular", BaseType::Float, Space::None, "1", false, "" },
+		{ "specular_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "specular_roughness", BaseType::Float, Space::None, "0.2", false, "" },
+		{ "specular_IOR", BaseType::Float, Space::None, "1.5", false, "" },
+		{ "emission", BaseType::Float, Space::None, "0", false, "" },
+		{ "emission_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes11[] = {
+		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "base_color", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "diffuse_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "metalness", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "specular", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "specular_color", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "specular_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "specular_IOR", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "emission", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "emission_color", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_multiply_color3FA", "A_base/O_base", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_float", "A_base/O_dielectric_share", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_color3FA", "A_base/O_diffuse", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_max_float", "A_base/O_iorf0/F_ior", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_subtract_float", "A_base/O_iorf0/F_num", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_add_float", "A_base/O_iorf0/F_den", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_divide_float", "A_base/O_iorf0/F_ratio", static_cast<ColorSpace>(1), -1, 12, 2 },
+		{ -1, "ND_multiply_float", "A_base/O_iorf0/F_f0", static_cast<ColorSpace>(1), -1, 14, 2 },
+		{ -1, "ND_multiply_float", "A_base/O_weighted", static_cast<ColorSpace>(1), -1, 16, 2 },
+		{ -1, "ND_min_float", "A_base/O_capped", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_multiply_color3FA", "A_base/O_dielectric", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_multiply_color3FA", "A_base/O_metal", static_cast<ColorSpace>(1), -1, 22, 2 },
+		{ -1, "ND_mix_color3", "A_base/O_f0", static_cast<ColorSpace>(1), -1, 24, 3 },
+		{ -1, "ND_multiply_color3FA", "A_base/O_emission", static_cast<ColorSpace>(1), -1, 27, 2 },
+		{ -1, "ND_br_slab", "A_base/O_slab", static_cast<ColorSpace>(1), -1, 29, 15 },
+	};
+	inline constexpr TableInput kInputs11[] = {
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 3, 0, BaseType::Invalid, "" },
+		{ "in1", 11, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 14, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 14, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 15, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "in1", 17, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "in1", 18, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", 19, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "0.9999" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 20, 0, BaseType::Invalid, "" },
+		{ "in1", 11, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "fg", 22, 0, BaseType::Invalid, "" },
+		{ "bg", 21, 0, BaseType::Invalid, "" },
+		{ "mix", 3, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", 8, 0, BaseType::Invalid, "" },
+		{ "diffuse_albedo", 13, 0, BaseType::Invalid, "" },
+		{ "f0", 23, 0, BaseType::Invalid, "" },
+		{ "f90", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "roughness", 6, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", 2, 0, BaseType::Invalid, "" },
+		{ "emission", 24, 0, BaseType::Invalid, "" },
+		{ "medium", -1, 0, BaseType::Boolean, "false" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 10, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs11[] = {
+		{ "out", 25, 0 },
+	};
+
+	// ND_br_standard_surface_coat (br_standard_surface_coat)
+	inline constexpr TableParameter kParameters12[] = {
+		{ "base", BaseType::Surface, Space::None, "", false, "" },
+		{ "coat", BaseType::Float, Space::None, "0", false, "" },
+		{ "coat_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "coat_roughness", BaseType::Float, Space::None, "0.1", false, "" },
+		{ "coat_IOR", BaseType::Float, Space::None, "1.5", false, "" },
+		{ "coat_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes12[] = {
+		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "coat", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "coat_color", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "coat_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "coat_IOR", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "coat_normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_max_float", "K_coat/P_iorf0/F_ior", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_float", "K_coat/P_iorf0/F_num", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_float", "K_coat/P_iorf0/F_den", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_divide_float", "K_coat/P_iorf0/F_ratio", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_multiply_float", "K_coat/P_iorf0/F_f0", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_combine3_color3", "K_coat/P_f0/combine", static_cast<ColorSpace>(1), -1, 10, 3 },
+		{ -1, "ND_power_color3FA", "K_coat/P_transmittance", static_cast<ColorSpace>(1), -1, 13, 2 },
+		{ -1, "ND_br_slab", "K_coat/P_coat", static_cast<ColorSpace>(1), -1, 15, 15 },
+		{ -1, "ND_br_weight", "K_coat/P_top", static_cast<ColorSpace>(1), -1, 30, 2 },
+		{ -1, "ND_br_layer", "K_coat/P_layer", static_cast<ColorSpace>(1), -1, 32, 4 },
+	};
+	inline constexpr TableInput kInputs12[] = {
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 10, 0, BaseType::Invalid, "" },
+		{ "in2", 10, 0, BaseType::Invalid, "" },
+		{ "in3", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "0.5" },
+		{ "diffuse_albedo", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "f0", 11, 0, BaseType::Invalid, "" },
+		{ "f90", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "roughness", 3, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", -1, 0, BaseType::Float, "0" },
+		{ "emission", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "medium", -1, 0, BaseType::Boolean, "true" },
+		{ "medium_transmittance", 12, 0, BaseType::Invalid, "" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 5, 0, BaseType::Invalid, "" },
+		{ "in", 13, 0, BaseType::Invalid, "" },
+		{ "weight", 1, 0, BaseType::Invalid, "" },
+		{ "top", 14, 0, BaseType::Invalid, "" },
+		{ "base", 0, 0, BaseType::Invalid, "" },
+		{ "thickness", -1, 0, BaseType::Float, "0.001" },
+		{ "darkening", -1, 0, BaseType::Float, "1" },
+	};
+	inline constexpr TableOutput kOutputs12[] = {
+		{ "out", 15, 0 },
+	};
+
+	// ND_br_standard_surface_sheen (br_standard_surface_sheen)
+	inline constexpr TableParameter kParameters13[] = {
+		{ "base", BaseType::Surface, Space::None, "", false, "" },
+		{ "sheen", BaseType::Float, Space::None, "0", false, "" },
+		{ "sheen_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "sheen_roughness", BaseType::Float, Space::None, "0.3", false, "" },
+		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes13[] = {
+		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "sheen", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "sheen_color", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "sheen_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_clamp_color3FA", "H_sheen/Z_color", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_br_fuzz", "H_sheen/Z_fuzz", static_cast<ColorSpace>(1), -1, 3, 3 },
+		{ -1, "ND_br_weight", "H_sheen/Z_top", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_br_layer", "H_sheen/Z_layer", static_cast<ColorSpace>(1), -1, 8, 4 },
+	};
+	inline constexpr TableInput kInputs13[] = {
+		{ "in", 2, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "color", 5, 0, BaseType::Invalid, "" },
+		{ "roughness", 3, 0, BaseType::Invalid, "" },
+		{ "normal", 4, 0, BaseType::Invalid, "" },
+		{ "in", 6, 0, BaseType::Invalid, "" },
+		{ "weight", 1, 0, BaseType::Invalid, "" },
+		{ "top", 7, 0, BaseType::Invalid, "" },
+		{ "base", 0, 0, BaseType::Invalid, "" },
+		{ "thickness", -1, 0, BaseType::Float, "0" },
+		{ "darkening", -1, 0, BaseType::Float, "1" },
+	};
+	inline constexpr TableOutput kOutputs13[] = {
+		{ "out", 8, 0 },
+	};
+
 	// ND_br_stochastic_image_color4 (br_stochastic_image)
-	inline constexpr TableParameter kParameters3[] = {
+	inline constexpr TableParameter kParameters14[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
-	inline constexpr TableNode kNodes3[] = {
+	inline constexpr TableNode kNodes14[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -1810,7 +2434,7 @@
 		{ -1, "ND_ifgreater_color4", "N_gated2", static_cast<ColorSpace>(1), -1, 136, 4 },
 		{ -1, "ND_add_color4", "N_sum", static_cast<ColorSpace>(1), -1, 140, 2 },
 	};
-	inline constexpr TableInput kInputs3[] = {
+	inline constexpr TableInput kInputs14[] = {
 		{ "in", 2, 0, BaseType::Invalid, "" },
 		{ "in", 3, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
@@ -1954,16 +2578,16 @@
 		{ "in1", 43, 0, BaseType::Invalid, "" },
 		{ "in2", 58, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs3[] = {
+	inline constexpr TableOutput kOutputs14[] = {
 		{ "out", 59, 0 },
 	};
 
 	// ND_br_triplanar_coordinates_vector2 (br_triplanar_coordinates)
-	inline constexpr TableParameter kParameters4[] = {
+	inline constexpr TableParameter kParameters15[] = {
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "density", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes4[] = {
+	inline constexpr TableNode kNodes15[] = {
 		{ 0, "", "position", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "density", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_multiply_vector3FA", "N_scaled", static_cast<ColorSpace>(1), -1, 0, 2 },
@@ -1977,7 +2601,7 @@
 		{ -1, "ND_subtract_float", "N_negy", static_cast<ColorSpace>(1), -1, 16, 2 },
 		{ -1, "ND_combine2_vector2", "N_xy", static_cast<ColorSpace>(1), -1, 18, 2 },
 	};
-	inline constexpr TableInput kInputs4[] = {
+	inline constexpr TableInput kInputs15[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in", 2, 0, BaseType::Invalid, "" },
@@ -1999,18 +2623,18 @@
 		{ "in1", 7, 0, BaseType::Invalid, "" },
 		{ "in2", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs4[] = {
+	inline constexpr TableOutput kOutputs15[] = {
 		{ "yz", 6, 0 },
 		{ "zx", 9, 0 },
 		{ "xy", 11, 0 },
 	};
 
 	// ND_br_triplanar_weights_vector3 (br_triplanar_weights)
-	inline constexpr TableParameter kParameters5[] = {
+	inline constexpr TableParameter kParameters16[] = {
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
 		{ "exponent", BaseType::Float, Space::None, "4", false, "" },
 	};
-	inline constexpr TableNode kNodes5[] = {
+	inline constexpr TableNode kNodes16[] = {
 		{ 0, "", "normal", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "exponent", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_normalize_vector3", "N_unit", static_cast<ColorSpace>(1), -1, 0, 1 },
@@ -2020,7 +2644,7 @@
 		{ -1, "ND_max_float", "N_safe", static_cast<ColorSpace>(1), -1, 6, 2 },
 		{ -1, "ND_divide_vector3FA", "N_weights", static_cast<ColorSpace>(1), -1, 8, 2 },
 	};
-	inline constexpr TableInput kInputs5[] = {
+	inline constexpr TableInput kInputs16[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in", 2, 0, BaseType::Invalid, "" },
 		{ "in1", 3, 0, BaseType::Invalid, "" },
@@ -2032,18 +2656,29 @@
 		{ "in1", 4, 0, BaseType::Invalid, "" },
 		{ "in2", 6, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs5[] = {
+	inline constexpr TableOutput kOutputs16[] = {
 		{ "out", 7, 0 },
 	};
 
-	inline constexpr uint32_t kLibraryFunctionCount = 6;
+	inline constexpr uint32_t kLibraryFunctionCount = 17;
 	inline constexpr TableFunction kLibraryFunctionTable[] = {
-		{ "ND_br_normal_decode_vector3", "br_normal_decode", kParameters0, 6, kNodes0, 23, kInputs0, kOutputs0, 1 },
-		{ "ND_br_object_triplanar_color4", "br_object_triplanar", kParameters1, 5, kNodes1, 203, kInputs1, kOutputs1, 1 },
-		{ "ND_br_object_triplanar_normal_vector3", "br_object_triplanar_normal", kParameters2, 9, kNodes2, 284, kInputs2, kOutputs2, 1 },
-		{ "ND_br_stochastic_image_color4", "br_stochastic_image", kParameters3, 3, kNodes3, 60, kInputs3, kOutputs3, 1 },
-		{ "ND_br_triplanar_coordinates_vector2", "br_triplanar_coordinates", kParameters4, 2, kNodes4, 12, kInputs4, kOutputs4, 3 },
-		{ "ND_br_triplanar_weights_vector3", "br_triplanar_weights", kParameters5, 2, kNodes5, 8, kInputs5, kOutputs5, 1 },
+		{ "ND_br_gltf_clearcoat", "br_gltf_clearcoat", kParameters0, 4, kNodes0, 7, kInputs0, kOutputs0, 1 },
+		{ "ND_br_gltf_pbr_base", "br_gltf_pbr_base", kParameters1, 14, kNodes1, 27, kInputs1, kOutputs1, 1 },
+		{ "ND_br_gltf_sheen", "br_gltf_sheen", kParameters2, 4, kNodes2, 7, kInputs2, kOutputs2, 1 },
+		{ "ND_br_gltf_unlit", "br_gltf_unlit", kParameters3, 1, kNodes3, 3, kInputs3, kOutputs3, 1 },
+		{ "ND_br_ior_f0_float", "br_ior_f0", kParameters4, 1, kNodes4, 6, kInputs4, kOutputs4, 1 },
+		{ "ND_br_normal_decode_vector3", "br_normal_decode", kParameters5, 6, kNodes5, 23, kInputs5, kOutputs5, 1 },
+		{ "ND_br_object_triplanar_color4", "br_object_triplanar", kParameters6, 5, kNodes6, 203, kInputs6, kOutputs6, 1 },
+		{ "ND_br_object_triplanar_normal_vector3", "br_object_triplanar_normal", kParameters7, 9, kNodes7, 284, kInputs7, kOutputs7, 1 },
+		{ "ND_br_open_pbr_base", "br_open_pbr_base", kParameters8, 11, kNodes8, 26, kInputs8, kOutputs8, 1 },
+		{ "ND_br_open_pbr_coat", "br_open_pbr_coat", kParameters9, 7, kNodes9, 17, kInputs9, kOutputs9, 1 },
+		{ "ND_br_open_pbr_fuzz", "br_open_pbr_fuzz", kParameters10, 5, kNodes10, 9, kInputs10, kOutputs10, 1 },
+		{ "ND_br_standard_surface_base", "br_standard_surface_base", kParameters11, 11, kNodes11, 26, kInputs11, kOutputs11, 1 },
+		{ "ND_br_standard_surface_coat", "br_standard_surface_coat", kParameters12, 6, kNodes12, 16, kInputs12, kOutputs12, 1 },
+		{ "ND_br_standard_surface_sheen", "br_standard_surface_sheen", kParameters13, 5, kNodes13, 9, kInputs13, kOutputs13, 1 },
+		{ "ND_br_stochastic_image_color4", "br_stochastic_image", kParameters14, 3, kNodes14, 60, kInputs14, kOutputs14, 1 },
+		{ "ND_br_triplanar_coordinates_vector2", "br_triplanar_coordinates", kParameters15, 2, kNodes15, 12, kInputs15, kOutputs15, 3 },
+		{ "ND_br_triplanar_weights_vector3", "br_triplanar_weights", kParameters16, 2, kNodes16, 8, kInputs16, kOutputs16, 1 },
 		{ nullptr, nullptr, nullptr, 0, nullptr, 0, nullptr, nullptr, 0 },
 	};
 // clang-format on

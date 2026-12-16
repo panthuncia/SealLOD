@@ -13,8 +13,8 @@
 //     output is brsurface is a registered closure kind: its schema goes to RegisterKindSchema. One with a brhlsl
 //     implementation is a custom node (CustomNodeDef, with brpure, brderivative, brrequires and brstages).
 //   - The standard surface shaders (open_pbr_surface, standard_surface, gltf_pbr, UsdPreviewSurface) are recognised at the
-//     shader node, by definition and version, and mapped to small brlib graphs built here. Those are stand-ins: the real
-//     library functions are OP9's.
+//     shader node, by definition and version, and call brlib's surface functions (brlib_ng.mtlx: br_open_pbr_*,
+//     br_standard_surface_*, br_gltf_*; OP9.5). UsdPreviewSurface is still a small graph built here until OP9.6.
 //   - Constants: colours convert to the working space (lin_rec709) from their active colour space; values with a unit convert
 //     to the unit the definition declares, else to the scene unit (meter; degree for angles). A texture or geometric property
 //     with a unit gets a multiply after its fetch. An unknown colour space is an error.
@@ -124,8 +124,8 @@ namespace materials::mtlx {
 	// The scene units the loader converts to (language reference §1.4).
 	inline constexpr std::string_view kSceneDistanceUnit = "meter";
 	inline constexpr std::string_view kSceneAngleUnit = "degree";
-	// The coat thickness and medium distance the standard-surface stand-ins use (meters): a coat's colour is its transmittance at
-	// one crossing.
+	// The coat thickness and medium distance UsdPreviewSurface's coat uses (meters): a coat's colour is its transmittance at one
+	// crossing.
 	inline constexpr double kStandInCoatThickness = 1.0e-4;
 
 } // namespace materials::mtlx

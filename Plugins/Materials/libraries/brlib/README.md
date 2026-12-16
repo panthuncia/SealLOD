@@ -43,9 +43,10 @@ geometric nodes (`position`, `normal`, `tangent`, `texcoord`, `geomcolor`, `time
 
 `brlib_ng.mtlx` holds functions written in MaterialX: node definitions implemented by node graphs of the standard library,
 as `stdlib_ng.mtlx` implements its own (OP5 stage 4d, Materials_Cutover.md §5). A document can use them; the loader expands
-them in place. The C++ library (`br_openpbr_surface`) calls them through SlabCore's `LibraryFunction()`, from a table the
-build tool `MaterialsLibraryFunctions` generates (`SlabCore/src/MaterialLibraryFunctions.inc`; Materials_Graph_IR.md §10).
-After editing `brlib_ng.mtlx`, regenerate the table; the ctest `MaterialsLibraryFunctionsCheck` fails until then.
+them in place. The C++ library (`br_openpbr_surface`, `br_gltf_material`) and the loader's standard surface shaders call them
+through SlabCore's `LibraryFunction()`, from a table the build tool `MaterialsLibraryFunctions` generates (`SlabCore/src/MaterialLibraryFunctions.inc`; Materials_Graph_IR.md §10).
+A surface function (a `brsurface` output) is expanded and tabled the same way. After editing `brlib_ng.mtlx`, regenerate the
+table; the ctest `MaterialsLibraryFunctionsCheck` fails until then.
 `mtlx_nodedef_table.py` reads only `brlib_defs.mtlx`, so these definitions do not become node-table rows.
 
 | Definition | Meaning |
@@ -56,6 +57,13 @@ After editing `brlib_ng.mtlx`, regenerate the table; the ctest `MaterialsLibrary
 | `ND_br_object_triplanar_color4` | Object triplanar: the three planes' stochastic reads of one image at `Pobject` (default), blended by the weights of `Nobject` (default). A plane with weight 0 is not read. |
 | `ND_br_normal_decode_vector3` | A tangent-space normal texel decoded as BasicRenderer's fixed path does: the chosen channels times 2 minus 1, z rebuilt from x and y when asked, normalised, times a sign per axis (negation, inverted green). |
 | `ND_br_object_triplanar_normal_vector3` | Object triplanar for a tangent-space normal map: each plane's texel decoded, turned into the plane's object-space normal (the axis sign follows the normal's), blended by the weights, normalised, then to world space. |
+| `ND_br_ior_f0_float` | A dielectric's normal-incidence reflectance from its IOR: `((max(ior, 1) - 1) / (ior + 1))^2`. |
+| `ND_br_gltf_pbr_base` | glTF's metallic-roughness base (OP9.5) as one `br_slab`: F0 `mix(min(F0(ior) specular_color, 1) specular, base_color, metallic)` (KHR_materials_ior and KHR_materials_specular), diffuse `base_color (1 - metallic)`, emission `emissive emissive_strength`, the normal; glint inputs give the slab's Glint variant. |
+| `ND_br_gltf_unlit` | KHR_materials_unlit: a `br_slab` with no diffuse, F0 0 (so F90 0) and roughness 1, whose emission is `color`. |
+| `ND_br_gltf_clearcoat` | KHR_materials_clearcoat over a base: a clear dielectric medium slab (F0 0.04, transmittance 1) weighted by `clearcoat` and layered over `base` (1 mm), roughness `clearcoat_roughness`, on `clearcoat_normal`. |
+| `ND_br_gltf_sheen` | KHR_materials_sheen over a base: a `br_fuzz` of `clamp(sheen_color, 0, 1)` and `sheen_roughness`, layered with thickness 0. |
+| `ND_br_open_pbr_base`, `ND_br_open_pbr_coat`, `ND_br_open_pbr_fuzz` | OpenPBR's base, coat and fuzz as the loader maps `open_pbr_surface`: the base's dielectric F0 `specular_color min(F0(ior) specular_weight, 0.9999)` and metal F0 `base_color base_weight`, emission `emission_color emission_luminance`; the coat a medium slab of F0(coat_ior) with transmittance `sqrt(coat_color)` and its darkening on the layer; the fuzz a weighted, clamped `br_fuzz`. |
+| `ND_br_standard_surface_base`, `_coat`, `_sheen` | Autodesk Standard Surface's base, coat (darkening 1) and sheen, through the OpenPBR functions. |
 
 These port `ObjectSurfaceSampleTriplanar4` and its normal (`materialInputs.hlsli`). One difference is on purpose: the cell
 hash is `cellnoise3d`, not the fixed path's arithmetic `frac` hash. That hash is chaotic between f32 and f64, so the

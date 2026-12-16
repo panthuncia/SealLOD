@@ -17,6 +17,7 @@ namespace org { class Resource; }
 class Material;
 class TextureAsset;
 struct MaterialDescription;
+struct MaterialGraphSource;
 
 namespace br::render {
 
@@ -42,6 +43,8 @@ struct MaterialUsageBatchEntry {
     // name. A null description keeps the row on its variant's bin.
     std::shared_ptr<const MaterialDescription> programSource;
     std::string name;
+    // Or the material's graph source (OP9.5: a glTF material, Material::CreateFromGraphSource), when it has no description.
+    std::shared_ptr<const MaterialGraphSource> graphSource;
 };
 
 struct MaterialUsageCapture {

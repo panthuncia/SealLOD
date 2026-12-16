@@ -213,6 +213,8 @@ private:
 		uint32_t terrainSampleFlags = 0;
 		float terrainDisplacementMin = 0.0f; // both 0: the row does not displace
 		float terrainDisplacementMax = 0.0f;
+		// A graph-sourced row's source (OP9.5: a glTF material), when `source` is null.
+		std::shared_ptr<const MaterialGraphSource> graphSource;
 	};
 	struct ContentCompileResult;
 	bool ContentRowCurrent(const ContentCompileJob& job);

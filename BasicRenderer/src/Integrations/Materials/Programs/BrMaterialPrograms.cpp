@@ -485,6 +485,7 @@ namespace br::render {
 		static const slab::mg::CompileOptions options = [] {
 			slab::mg::CompileOptions o;
 			o.families.push_back(slab::mg::library::OpenPBRSurfaceFamily());
+			o.families.push_back(slab::mg::library::GltfMaterialFamily());
 			// No overlay shapes: a program's compose plans are the runtime's, per registered source (ProgramRuntime; OP7.6).
 			return o;
 		}();

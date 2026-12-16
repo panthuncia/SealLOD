@@ -76,8 +76,10 @@ namespace br::render {
 		// What MaterialManager::CompileContentProgram and ApplyContentCoverage do for a content row: convert, compile, derive the
 		// coverage row and resolve its reads; any step that fails leaves the row the description's.
 		const std::shared_ptr<const MaterialDescription> source = material.GetProgramSource();
-		if (!source) return DescriptionMaterialCoverage(material);
-		const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialDescriptionGraph(*source);
+		const std::shared_ptr<const MaterialGraphSource> graphSource = material.GetGraphSource();
+		if (!source && !graphSource) return DescriptionMaterialCoverage(material);
+		const br::materials::MaterialDescriptionGraph converted = source ? br::materials::BuildMaterialDescriptionGraph(*source)
+			: br::materials::BuildMaterialGraphSourceGraph(*graphSource);
 		if (converted.gaps != 0u) return DescriptionMaterialCoverage(material);
 		const auto providers = ContentProgramProviders();
 		const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, *providers, ContentProgramOptions());

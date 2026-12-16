@@ -123,12 +123,18 @@ namespace {
 					nodes << "\t\t{ " << node.def << ", \"\", " << Quote(node.name) << ", ColorSpace::Data, -1, 0, 0 },\n";
 					continue;
 				}
-				if (node.cls != NodeClass::Value && node.cls != NodeClass::External) {
-					std::fprintf(stderr, "%s: node %s is a %s; the table holds value and geometric nodes only\n", lf.definition.c_str(), node.name.c_str(),
-						NodeClassName(node.cls));
+				// Value and geometric nodes, and since OP9.5 the surface nodes (brlib's closures, br_mix, br_weight, br_layer), which
+				// surface functions (the standard surface shaders' bases and layers) are made of. A closure's def is its kind schema:
+				// the table names the schema's node definition and inputs, which NodeByDef turns back into the closure.
+				const bool surfaceNode = node.cls == NodeClass::Closure || node.cls == NodeClass::Mix || node.cls == NodeClass::Weight || node.cls == NodeClass::Layer;
+				if (node.cls != NodeClass::Value && node.cls != NodeClass::External && !surfaceNode) {
+					std::fprintf(stderr, "%s: node %s is a %s; the table holds value, geometric and surface nodes only\n", lf.definition.c_str(),
+						node.name.c_str(), NodeClassName(node.cls));
 					return false;
 				}
-				const NodeDef& def = GetNodeDef(node.def);
+				const KindSchema* schema = node.cls == NodeClass::Closure ? &GetKindSchema(node.def) : nullptr;
+				const NodeDef& def = schema ? GetNodeDef(FindNodeDef(schema->nodedef)) : GetNodeDef(node.def);
+				const auto inputName = [&](uint32_t k) -> const std::string& { return schema ? schema->inputs[k].name : def.inputs[k].name; };
 				int32_t colorFrom = -1;
 				const auto in = g.InputsOf(b, n);
 				if (def.op == Op::Image || def.op == Op::Hextiledimage || def.op == Op::Hextilednormalmap) {
@@ -140,7 +146,7 @@ namespace {
 				nodes << "\t\t{ -1, " << Quote(def.name) << ", " << Quote(node.name) << ", " << ColorSpaceEnum(node.colorSpace) << ", " << colorFrom << ", "
 					  << firstInput << ", " << in.size() << " },\n";
 				for (uint32_t k = 0; k < in.size(); ++k) {
-					const std::string& name = def.inputs[k].name;
+					const std::string& name = inputName(k);
 					if (in[k].source == InputSource::Connection) {
 						inputs << "\t\t{ " << Quote(name) << ", " << in[k].port.node << ", " << in[k].port.output << ", BaseType::Invalid, \"\" },\n";
 					} else {

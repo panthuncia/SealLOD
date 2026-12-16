@@ -152,7 +152,9 @@ The fingerprint is a build-time hash of the import converter's sources (`cmake/S
 `BasicRendererImportConverterFingerprint` in `BasicRenderer/CMakeLists.txt`). Bump the version when a layout changes. A
 converter change needs no bump: the fingerprint changes, and the caches are rebuilt. A file added to the conversion belongs
 in that list. A field added to `MaterialDescription` must be written by both serializers (`WriteMaterialDescription` in
-`NifLoader.cpp`, `WriteMaterial` in `USDMaterialCache.cpp`) and by the glTF scene cache (`SceneCache.cpp`).
+`NifLoader.cpp`, `WriteMaterial` in `USDMaterialCache.cpp`). The glTF scene cache (`SceneCache.cpp`) stores the material's
+source, the library's `GltfMaterialArguments`, not a description: a field added to those is written there, with
+`kSceneCacheMaterialVersion` bumped.
 
 ## Test
 

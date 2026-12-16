@@ -12,6 +12,7 @@
 #include "SlabCore/MaterialLibraryFunctions.h"
 #include "SlabCore/MaterialNodeDefs.h"
 #include "SlabCore/MaterialProviders.h"
+#include "SlabCore/SlabKinds.h"
 
 namespace slab::mg::library {
 
@@ -46,10 +47,123 @@ namespace slab::mg::library {
 		// has one structure across the family; the normal and occlusion textures and the closures are structure.
 		class Body {
 		public:
-			explicit Body(const OpenPBRSurfaceArguments& a) : m_a(a) {}
+			explicit Body(const OpenPBRSurfaceArguments& a, const GltfMaterialArguments* gltf = nullptr) : m_a(a), m_g(gltf) {}
 
 			B fb;
 			std::vector<std::pair<std::string, Port>> outputs;
+
+			// br_gltf_material's body (OP9.5). m_a is the material's GltfProxyArguments, which carry its textures, normal, UV
+			// transform, alpha, glint and kind in br_openpbr_surface's form, so the texture reads, the normal decode and the glint
+			// lattice are br_openpbr_surface's; the closures are brlib's glTF functions.
+			void BuildGltf() {
+				const GltfMaterialArguments& g = *m_g;
+				const OpenPBRSurfaceArguments& a = m_a;
+				const TextureSlot tBaseColor = S(g.baseColorTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2, 3));
+				const TextureSlot tMetallic = S(g.metallicTexture, Canonical(ColorSpace::Data, 2));
+				const TextureSlot tRoughness = S(g.roughnessTexture, Canonical(ColorSpace::Data, 1));
+				const TextureSlot tEmissive = S(g.emissiveTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
+				const TextureSlot tClearcoat = S(g.clearcoatTexture, Canonical(ColorSpace::Data, 0));
+				const TextureSlot tClearcoatRoughness = S(g.clearcoatRoughnessTexture, Canonical(ColorSpace::Data, 1));
+				const TextureSlot tSheenColor = S(g.sheenColorTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
+				const TextureSlot tSheenRoughness = S(g.sheenRoughnessTexture, Canonical(ColorSpace::Data, 3));
+				m_affine = { P("uv_affine_u", BaseType::Float, Value::Float(1.0)), P("uv_affine_v", BaseType::Float, Value::Float(0.0)),
+					P("uv_affine_offset_u", BaseType::Float, Value::Float(0.0)), P("uv_affine_x", BaseType::Float, Value::Float(0.0)),
+					P("uv_affine_y", BaseType::Float, Value::Float(1.0)), P("uv_affine_offset_v", BaseType::Float, Value::Float(0.0)) };
+				const auto call = [&](const char* definition, std::vector<Arg> args, const char* name) {
+					return B::Out(fb.Call(LibraryFunction(fb, definition), args, name));
+				};
+
+				const Port baseTexel = Image("base_color_file", tBaseColor);
+				Port base = Mul(BaseType::Color3, P("base_color", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)), Rgb(baseTexel, tBaseColor));
+				if (g.vertexColor) {
+					base = Mul(BaseType::Color3, base, B::Out(fb.GeomProp("color0", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0))));
+				}
+
+				Port surface;
+				std::optional<Port> normal;
+				if (g.unlit) {
+					surface = call(kGltfUnlitFunction, { Arg("color", base) }, "unlit");
+				} else {
+					const Port metallic = Mul(BaseType::Float, P("metallic", BaseType::Float, Value::Float(1.0)),
+						Channel(Image("metallic_file", tMetallic), tMetallic.channels[0]));
+					const Port roughness = Mul(BaseType::Float, P("roughness", BaseType::Float, Value::Float(1.0)),
+						Channel(Image("roughness_file", tRoughness), tRoughness.channels[0]));
+					const Port emissive = Mul(BaseType::Color3, P("emissive", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0)),
+						Rgb(Image("emissive_file", tEmissive), tEmissive));
+					const Port emissiveStrength = P("emissive_strength", BaseType::Float, Value::Float(1.0));
+					const Port specular = P("specular", BaseType::Float, Value::Float(1.0));
+					const Port specularColor = P("specular_color", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0));
+					const Port ior = P("ior", BaseType::Float, Value::Float(1.5));
+					if (a.normal.texture.Present()) {
+						normal = Normal();
+					}
+					if (g.glint) {
+						m_glintCoordinate = GlintCoordinate(tBaseColor);
+					}
+					if (!a.kindNode.empty()) {
+						// The kind's Slab-role inputs take what br_gltf_pbr_base computes (brlib_ng.mtlx), stated here with the same nodes.
+						const Port iorClamped = Op2("max", BaseType::Float, ior, fb.Float(1.0));
+						const Port ratio = Op2("divide", BaseType::Float, Op2("subtract", BaseType::Float, iorClamped, fb.Float(1.0)),
+							Add(BaseType::Float, iorClamped, fb.Float(1.0)));
+						const Port iorF0 = Mul(BaseType::Float, ratio, ratio);
+						const Port dielectric = Mul(BaseType::Color3, Op2("min", BaseType::Color3, Mul(BaseType::Color3, specularColor, iorF0), fb.Float(1.0)), specular);
+						const Port f0 = B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", dielectric), Arg("fg", base), Arg("mix", metallic) }));
+						const Port diffuse = Mul(BaseType::Color3, base, Op2("subtract", BaseType::Float, fb.Float(1.0), metallic));
+						surface = KindBase(diffuse, f0, roughness, Mul(BaseType::Color3, emissive, emissiveStrength), normal);
+					} else {
+						std::vector<Arg> args{ Arg("base_color", base), Arg("metallic", metallic), Arg("roughness", roughness), Arg("specular", specular),
+							Arg("specular_color", specularColor), Arg("ior", ior), Arg("emissive", emissive), Arg("emissive_strength", emissiveStrength) };
+						if (normal) {
+							args.emplace_back("normal", *normal);
+						}
+						if (g.glint) {
+							args.emplace_back("glint", Value::Boolean(true));
+							args.emplace_back("glint_density", P("glint_density", BaseType::Float, Value::Float(1.0e6)));
+							args.emplace_back("glint_micro_roughness", P("glint_micro_roughness", BaseType::Float, Value::Float(0.02)));
+							args.emplace_back("glint_filter_width", P("glint_filter_width", BaseType::Float, Value::Float(1.0)));
+							args.emplace_back("glint_texcoord", *m_glintCoordinate);
+						}
+						surface = call(kGltfPbrBaseFunction, std::move(args), "base");
+					}
+					if (g.clearcoat) {
+						const Port weight = Mul(BaseType::Float, P("clearcoat", BaseType::Float, Value::Float(0.0)),
+							Channel(Image("clearcoat_file", tClearcoat), tClearcoat.channels[0]));
+						const Port rough = Mul(BaseType::Float, P("clearcoat_roughness", BaseType::Float, Value::Float(0.0)),
+							Channel(Image("clearcoat_roughness_file", tClearcoatRoughness), tClearcoatRoughness.channels[0]));
+						surface = call(kGltfClearcoatFunction, { Arg("base", surface), Arg("clearcoat", weight), Arg("clearcoat_roughness", rough) }, "clearcoat");
+					}
+					if (g.sheen) {
+						const Port color = Mul(BaseType::Color3, P("sheen_color", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0)),
+							Rgb(Image("sheen_color_file", tSheenColor), tSheenColor));
+						const Port rough = Mul(BaseType::Float, P("sheen_roughness", BaseType::Float, Value::Float(0.0)),
+							Channel(Image("sheen_roughness_file", tSheenRoughness), tSheenRoughness.channels[0]));
+						std::vector<Arg> args{ Arg("base", surface), Arg("sheen_color", color), Arg("sheen_roughness", rough) };
+						if (normal && !g.clearcoat) {
+							args.emplace_back("normal", *normal);
+						}
+						surface = call(kGltfSheenFunction, std::move(args), "sheen");
+					}
+				}
+
+				std::optional<Port> coverageOutput;
+				if (g.alphaMode != AlphaMode::Opaque) {
+					const Port coverage = Mul(BaseType::Float, P("alpha", BaseType::Float, Value::Float(1.0)), Channel(baseTexel, tBaseColor.channels[3]));
+					if (g.alphaMode == AlphaMode::Blend) {
+						surface = B::Out(fb.Weight(surface, coverage, "coverage"));
+					} else {
+						coverageOutput = coverage;
+					}
+				}
+				outputs.emplace_back("surface", surface);
+				if (coverageOutput) {
+					outputs.emplace_back("coverage", *coverageOutput);
+				}
+				if (!g.unlit && g.occlusionTexture.Present()) {
+					const Port texel = Channel(Image("occlusion_file", g.occlusionTexture), g.occlusionTexture.channels[0]);
+					outputs.emplace_back("occlusion", B::Out(fb.Node("mix", BaseType::Float,
+						{ Arg("bg", fb.Float(1.0)), Arg("fg", texel), Arg("mix", P("occlusion_strength", BaseType::Float, Value::Float(1.0))) })));
+				}
+			}
 
 			void Build() {
 				const OpenPBRSurfaceArguments& a = m_a;
@@ -475,6 +589,7 @@ namespace slab::mg::library {
 			}
 
 			const OpenPBRSurfaceArguments& m_a;
+			const GltfMaterialArguments* m_g = nullptr; // br_gltf_material (BuildGltf)
 			std::array<Port, 6> m_affine{};
 			std::map<uint32_t, Port> m_coordinates;
 			std::map<std::string, Port> m_files;
@@ -752,6 +867,232 @@ namespace slab::mg::library {
 		MaterialGraph graph = b.Build();
 		graph.functions[fn].version = kOpenPBRSurfaceVersion; // the family matches it (FamilySpec::version)
 		return graph;
+	}
+
+	UvTransform GltfUvTransform(const GltfTextureTransform& t) {
+		const double c = std::cos(t.rotation);
+		const double s = std::sin(t.rotation);
+		UvTransform u;
+		u.m = { c * t.scale[0], s * t.scale[1], -s * t.scale[0], c * t.scale[1] };
+		u.offset = t.offset;
+		return u;
+	}
+
+	std::string GltfKindSchemaNode(const GltfMaterialArguments& g) {
+		if (g.kindName.empty() || g.unlit) {
+			return {};
+		}
+		const ClosureKindModel* kind = FindClosureKind(g.kindName);
+		if (kind == nullptr || !IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
+			return {};
+		}
+		const KindSchemaId id = FindKindSchema(kind->Id());
+		if (id == kInvalid) {
+			return {};
+		}
+		const KindSchema& schema = GetKindSchema(id);
+		const auto has = [&](KindInputRole role) {
+			return std::any_of(schema.inputs.begin(), schema.inputs.end(), [&](const KindSchemaInput& in) { return in.role == role; });
+		};
+		for (const KindInputRole role : { KindInputRole::DiffuseAlbedo, KindInputRole::F0, KindInputRole::Roughness, KindInputRole::DiffuseRoughness,
+				 KindInputRole::Emission, KindInputRole::Normal }) {
+			if (!has(role)) {
+				return {};
+			}
+		}
+		if (g.glint && !has(KindInputRole::Glint)) {
+			return {};
+		}
+		if (KindRecordComponents(schema) > kind->RecordWords() || kind->EncodeRecord(KindRecordValues(schema, g.kindParameters)) != kind->EncodeRecord(g.kindParameters)) {
+			return {};
+		}
+		return schema.node;
+	}
+
+	OpenPBRSurfaceArguments GltfProxyArguments(const GltfMaterialArguments& g) {
+		OpenPBRSurfaceArguments a;
+		a.name = g.name;
+		a.baseColor = { g.baseColorFactor[0], g.baseColorFactor[1], g.baseColorFactor[2] };
+		a.baseColorTexture = g.baseColorTexture;
+		a.vertexColor = g.vertexColor;
+		a.metalness = g.metallicFactor;
+		a.metalnessTexture = g.metallicTexture;
+		a.roughness = g.roughnessFactor;
+		a.roughnessTexture = g.roughnessTexture;
+		const double f0 = IorToF0(g.ior);
+		for (size_t c = 0; c < 3; ++c) {
+			a.dielectricF0[c] = std::min(f0 * g.specularColorFactor[c], 1.0) * g.specularFactor;
+			a.emission[c] = g.emissiveFactor[c] * g.emissiveStrength;
+		}
+		a.metalF0Scale = 1.0;
+		a.emissionTexture = g.emissiveTexture;
+		a.normal = g.normal;
+		a.occlusionTexture = g.occlusionTexture;
+		a.occlusionStrength = g.occlusionStrength;
+		a.coat = g.clearcoat;
+		a.coatWeight = g.clearcoatFactor;
+		a.coatWeightTexture = g.clearcoatTexture;
+		a.coatRoughness = g.clearcoatRoughnessFactor;
+		a.coatRoughnessTexture = g.clearcoatRoughnessTexture;
+		a.coatIor = 1.5;
+		a.fuzz = g.sheen;
+		a.fuzzWeight = 1.0;
+		a.fuzzColor = g.sheenColorFactor;
+		a.fuzzColorTexture = g.sheenColorTexture;
+		a.fuzzRoughness = g.sheenRoughnessFactor;
+		a.fuzzRoughnessTexture = g.sheenRoughnessTexture;
+		a.glint = g.glint;
+		a.glintDensity = g.glintDensity;
+		a.glintMicroRoughness = g.glintMicroRoughness;
+		a.glintFilterWidth = g.glintFilterWidth;
+		a.kindNode = GltfKindSchemaNode(g);
+		a.kindParameters = g.kindParameters;
+		a.alphaMode = g.alphaMode;
+		a.opacity = g.baseColorFactor[3];
+		a.coverageFromBaseAlpha = g.alphaMode != AlphaMode::Opaque;
+		a.alphaCutoff = g.alphaCutoff;
+		a.twoSided = g.twoSided;
+		a.uvTransform = GltfUvTransform(g.textureTransform);
+		if (g.unlit) {
+			// The base colour is emission, lit by nothing: no diffuse, no specular, no normal map, no occlusion.
+			a.emission = a.baseColor;
+			a.emissionTexture = g.baseColorTexture;
+			a.baseColor = { 0.0, 0.0, 0.0 };
+			a.metalness = 0.0;
+			a.metalnessTexture = {};
+			a.roughness = 1.0;
+			a.roughnessTexture = {};
+			a.dielectricF0 = { 0.0, 0.0, 0.0 };
+			a.normal = {};
+			a.occlusionTexture = {};
+			a.coat = a.fuzz = a.glint = false;
+			a.kindNode.clear();
+		}
+		return a;
+	}
+
+	MaterialGraph BuildGltfMaterial(const GltfMaterialArguments& g) {
+		const OpenPBRSurfaceArguments shape = GltfProxyArguments(g);
+		Body body(shape, &g);
+		body.BuildGltf();
+		std::vector<std::pair<std::string, Port>> outputs = std::move(body.outputs);
+		const auto outputIndex = [&](const char* name) -> std::optional<uint32_t> {
+			for (uint32_t i = 0; i < outputs.size(); ++i) {
+				if (outputs[i].first == name) {
+					return i;
+				}
+			}
+			return std::nullopt;
+		};
+		const std::optional<uint32_t> occlusionOutput = outputIndex("occlusion");
+		const std::optional<uint32_t> coverageOutput = outputIndex("coverage");
+
+		B b(g.name.empty() ? std::string("material") : g.name);
+		const uint32_t fn = b.AddFunction(kGltfMaterialFunction, kGltfMaterialNode, std::move(body.fb), std::move(outputs));
+		const std::array<double, 6> uv = MaterialXSpaceUvTransform(GltfUvTransform(g.textureTransform));
+		std::vector<Arg> args{
+			Arg("uv_affine_u", uv[0]), Arg("uv_affine_v", uv[1]), Arg("uv_affine_offset_u", uv[2]),
+			Arg("uv_affine_x", uv[3]), Arg("uv_affine_y", uv[4]), Arg("uv_affine_offset_v", uv[5]),
+			Arg("base_color", Value::Color3(g.baseColorFactor[0], g.baseColorFactor[1], g.baseColorFactor[2])),
+			Arg("base_color_file", Value::Filename(g.baseColorTexture.file)),
+		};
+		if (!g.unlit) {
+			args.emplace_back("metallic", g.metallicFactor);
+			args.emplace_back("metallic_file", Value::Filename(g.metallicTexture.file));
+			args.emplace_back("roughness", g.roughnessFactor);
+			args.emplace_back("roughness_file", Value::Filename(g.roughnessTexture.file));
+			args.emplace_back("emissive", Color(g.emissiveFactor));
+			args.emplace_back("emissive_file", Value::Filename(g.emissiveTexture.file));
+			args.emplace_back("emissive_strength", g.emissiveStrength);
+			args.emplace_back("specular", g.specularFactor);
+			args.emplace_back("specular_color", Color(g.specularColorFactor));
+			args.emplace_back("ior", g.ior);
+			if (g.normal.texture.Present()) {
+				args.emplace_back("normal_file", Value::Filename(g.normal.texture.file));
+				if (!g.normal.objectSpace) {
+					args.emplace_back("normal_scale", g.normal.scale);
+				}
+			}
+			if (g.glint) {
+				args.emplace_back("glint_density", g.glintDensity);
+				args.emplace_back("glint_micro_roughness", g.glintMicroRoughness);
+				args.emplace_back("glint_filter_width", g.glintFilterWidth);
+			}
+			if (g.clearcoat) {
+				args.emplace_back("clearcoat", g.clearcoatFactor);
+				args.emplace_back("clearcoat_file", Value::Filename(g.clearcoatTexture.file));
+				args.emplace_back("clearcoat_roughness", g.clearcoatRoughnessFactor);
+				args.emplace_back("clearcoat_roughness_file", Value::Filename(g.clearcoatRoughnessTexture.file));
+			}
+			if (g.sheen) {
+				args.emplace_back("sheen_color", Color(g.sheenColorFactor));
+				args.emplace_back("sheen_color_file", Value::Filename(g.sheenColorTexture.file));
+				args.emplace_back("sheen_roughness", g.sheenRoughnessFactor);
+				args.emplace_back("sheen_roughness_file", Value::Filename(g.sheenRoughnessTexture.file));
+			}
+			if (g.occlusionTexture.Present()) {
+				args.emplace_back("occlusion_file", Value::Filename(g.occlusionTexture.file));
+				args.emplace_back("occlusion_strength", g.occlusionStrength);
+			}
+		}
+		if (g.alphaMode != AlphaMode::Opaque) {
+			args.emplace_back("alpha", g.baseColorFactor[3]);
+		}
+		std::deque<std::string> kindNames;
+		if (!shape.kindNode.empty()) {
+			const KindSchema& schema = GetKindSchema(FindKindSchema(shape.kindNode));
+			const std::vector<double> record = KindRecordValues(schema, g.kindParameters);
+			std::vector<const KindSchemaInput*> inputs;
+			for (const KindSchemaInput& in : schema.inputs) {
+				if (in.role == KindInputRole::Record) {
+					inputs.push_back(&in);
+				}
+			}
+			std::stable_sort(inputs.begin(), inputs.end(), [](const KindSchemaInput* x, const KindSchemaInput* y) { return x->recordIndex < y->recordIndex; });
+			size_t k = 0;
+			for (const KindSchemaInput* in : inputs) {
+				Value v = in->defaultValue;
+				const uint32_t count = std::max(FloatComponents(in->type.base), 1u);
+				for (uint32_t c = 0; c < count; ++c, ++k) {
+					if (FloatComponents(in->type.base) == 0) {
+						v.i = static_cast<int32_t>(record[k]);
+						v.b = record[k] != 0.0;
+					} else {
+						v.f[c] = record[k];
+					}
+				}
+				args.emplace_back(kindNames.emplace_back("kind_" + in->name), std::move(v));
+			}
+		}
+
+		const NodeId callNode = b.Call(fn, args, "surface");
+		MaterialOutputs& o = b.Outputs();
+		o.surface = B::Out(callNode, 0);
+		if (occlusionOutput) {
+			o.occlusion = B::Out(callNode, *occlusionOutput);
+		}
+		if (coverageOutput) {
+			o.coverage = B::Out(callNode, *coverageOutput);
+		}
+		o.alphaMode = g.alphaMode;
+		if (g.alphaMode != AlphaMode::Opaque) {
+			o.alphaCutoff = b.Float(g.alphaCutoff);
+		}
+		o.twoSided = g.twoSided;
+		MaterialGraph graph = b.Build();
+		graph.functions[fn].version = kGltfMaterialVersion;
+		return graph;
+	}
+
+	FamilySpec GltfMaterialFamily() {
+		FamilySpec spec;
+		spec.function = kGltfMaterialFunction;
+		spec.version = kGltfMaterialVersion;
+		for (const char* file : { "base_color_file", "metallic_file", "roughness_file", "emissive_file", "clearcoat_file", "clearcoat_roughness_file",
+				 "sheen_color_file", "sheen_roughness_file" }) {
+			spec.optional.push_back({ file, Value::Filename(""), { 1.0, 1.0, 1.0, 1.0 } });
+		}
+		return spec;
 	}
 
 	CustomNodeDef ParallaxUvDef() {
