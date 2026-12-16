@@ -53,6 +53,13 @@ The demo must run from the runtime root (`build/<preset>/BasicRenderer`); the bu
 `scenarios\` (with `assets\`) and `nethost.dll` there. `scripts\deploy_demo.ps1` copies them into a packaged demo.
 Running needs the .NET 10 runtime.
 
+**Preprocess.** `BasicRenderer.exe --preprocess --preprocess-documents scenarios` compiles, without a device, what the
+scenarios' launches will need: the compile manifest, every material program a launch of this build registered (known usage)
+and the materials of the `.mtlx` documents under the given folder, as `material.program` compiles them. It then exits
+(1 when a shader did not compile; the log says what it did). Run it after a build or a shader edit, so a launch compiles
+nothing: the materials gate's `demo-preprocess` step does, and `scripts\deploy_demo.ps1` runs it in the deployment. A
+scenario that registers a program no earlier launch did compiles that program once; the next preprocess takes it.
+
 ## Writing one
 
 ```csharp

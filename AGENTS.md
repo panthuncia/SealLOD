@@ -156,6 +156,13 @@ in that list. A field added to `MaterialDescription` must be written by both ser
 source, the library's `GltfMaterialArguments`, not a description: a field added to those is written there, with
 `kSceneCacheMaterialVersion` bumped.
 
+**Program-set archive.** `cache/shaders/MaterialsPrograms/program_set.bin` (Materials `ProgramSetArchive.h`) holds every
+material program's source graph and the sets a launch seeds from. It is keyed by the compiled side
+(`kHlslGeneratorVersion`, `kMaterialCompilerVersion`, the registered kinds): a bump of either rejects it, and the next
+preprocess recompiles its programs from their graphs while the content caches above stay warm. Bump
+`kProgramSetArchiveVersion` with a layout change, `kMaterialGraphSerialVersion` with a change to how graphs serialize.
+The demo is preprocessed (`BasicRenderer.exe --preprocess`, `docs/scripting.md`); run it after a build or a shader edit.
+
 ## Test
 
 Renderer tests and boundary audits are registered in `BasicRenderer/CMakeLists.txt`.

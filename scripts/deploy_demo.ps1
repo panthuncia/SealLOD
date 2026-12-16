@@ -9,7 +9,8 @@
       - every DLL beside it (D3D12 Agility SDK in D3D\, Streamline and DLSS in NVSL\, DirectStorage, FidelityFX, DXC,
         Slang, TBB, PIX, USD and its plugin info in usd\), the Nsight Perf host DLL, and the MSVC runtime, app-local;
       - the shader sources (compiled at run time), built-in textures, environment textures and lens prescriptions;
-      - a warm shader cache: cache\shaders\store, seeded from this build's and any scene cache's (see -ShaderCacheSeed).
+      - a warm shader cache: cache\shaders\store, seeded from this build's and any scene cache's (see -ShaderCacheSeed), with the build's
+        program set (cache\shaders\MaterialsPrograms), then completed by the demo's preprocess (BasicRenderer.exe --preprocess).
     The build's runtime directory links most of these to the source tree; the copy follows the links.
 
     The shader store (org::services::ShaderStore) keeps a shader while every file its build read still has the same
@@ -189,6 +190,25 @@ if (-not $NoShaderCache) {
     }
     $manifest = Join-Path $runtime 'cache\shaders\compiled_bundles.txt'
     if (Test-Path $manifest) { Copy-RuntimeFile $manifest (Join-Path $Destination 'cache\shaders\compiled_bundles.txt') }
+    # The program set (program_set.bin, every material program a launch of this build registered) and its program files.
+    $programs = Join-Path $runtime 'cache\shaders\MaterialsPrograms'
+    if (Test-Path $programs) {
+        & robocopy $programs (Join-Path $Destination 'cache\shaders\MaterialsPrograms') /E /XO /XD usage /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy of $programs failed with exit code $LASTEXITCODE" }
+        $global:LASTEXITCODE = 0
+    }
+    # The demo's preprocess (--preprocess, device-free): compiles what the manifest, the program set and the scenarios' MaterialX
+    # documents need, so that a launch compiles nothing. Its log is logs\preprocess.log.
+    Write-Host "Preprocessing the deployment's shaders"
+    $logs = Join-Path $Destination 'logs'
+    New-Item -ItemType Directory -Force $logs | Out-Null
+    $env:BASICRENDERER_LOG_PATH = Join-Path $logs 'preprocess.log'
+    try {
+        $arguments = @('--preprocess')
+        if (Test-Path (Join-Path $Destination 'scenarios')) { $arguments += @('--preprocess-documents', 'scenarios') }
+        $process = Start-Process -FilePath (Join-Path $Destination 'BasicRenderer.exe') -ArgumentList $arguments -WorkingDirectory $Destination -Wait -PassThru
+        if ($process.ExitCode -ne 0) { Write-Warning "The preprocess exited with $($process.ExitCode); see $($env:BASICRENDERER_LOG_PATH)" }
+    } finally { Remove-Item Env:BASICRENDERER_LOG_PATH -ErrorAction SilentlyContinue }
 }
 
 # A previous deploy's models would make the demo load Bistro at start.

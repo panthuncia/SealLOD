@@ -72,7 +72,7 @@ inline std::vector<ShaderVariantRequest> CollectDirectStaticShaderVariantRequest
 			auto& mesh = *meshTemplate.mesh;
 			const auto& material = *meshTemplate.material;
 			// A material's evaluation is its program's bin (terrain's too since OP7.2: the terrain program), which the preprocess
-			// compiles (PrecompileContentMaterialPrograms, with the terrain program's Reyes variant) and the program table requests
+			// compiles (PreprocessMaterialPrograms, with the terrain program's Reyes variant) and the program table requests
 			// at bind; nothing here.
 			if (!mesh.IsCLodMesh()) continue;
 			const auto rasterFlags = ComposeDirectStaticRasterFlags(mesh, material);
@@ -98,7 +98,7 @@ inline std::vector<ShaderVariantRequest> CollectDirectStaticShaderVariantRequest
 				}
 			}
 			// No transparent raster variants: a material's own bucket is skipped by AVBOIT and deep visibility (stage 14f); a
-			// blended program's forward bucket's pipelines are warmed with its program (PrecompileContentMaterialPrograms).
+			// blended program's forward bucket's pipelines are warmed with its program (PreprocessMaterialPrograms).
 		}
 	}
 	return requests;

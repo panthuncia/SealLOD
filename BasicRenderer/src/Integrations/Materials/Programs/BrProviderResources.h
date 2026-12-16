@@ -11,6 +11,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 
 namespace org { class RenderPassBuilder; using PassBuilder = RenderPassBuilder; }
+namespace slab::mg { class ProviderRegistry; }
 
 // Provider resource sets (Materials_Overhaul_Plan.md §11.4, OP8.2; closes Materials_Cutover.md W38). A provider names the
 // resource sets its HLSL reads (a provider library's brresources, slab::mg::ProviderRegistration::resources); a program records
@@ -61,5 +62,9 @@ namespace br::render {
 	// The slot file's define for a union of set names (empty for none): the path tracer's library includes it, and the
 	// preprocess compiles that library with the preprocess's union (ShaderArtifactCompilation.cpp).
 	std::vector<org::modules::PipelineShaderDefine> BrProviderResourceSlotDefines(std::span<const std::string> sets);
+	// Whether a registration of `registry` reads the resource set `set` (ProviderRegistration::resources). A launch seeds from
+	// the program-set archive only the sets its registered providers name (OP9.7); the preprocess compiles the path tracer's
+	// closest hits for each registry's sets alike.
+	bool ProviderRegistryNamesResourceSet(const slab::mg::ProviderRegistry& registry, std::string_view set);
 
 } // namespace br::render

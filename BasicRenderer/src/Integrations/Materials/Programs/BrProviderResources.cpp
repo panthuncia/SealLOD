@@ -9,6 +9,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include <SlabCore/MaterialProviders.h>
+
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
@@ -100,6 +102,14 @@ namespace br::render {
 		}
 
 	} // namespace
+
+	bool ProviderRegistryNamesResourceSet(const slab::mg::ProviderRegistry& registry, std::string_view set) {
+		for (const std::string& name : registry.Names()) {
+			const auto registration = registry.Find(name);
+			if (registration && std::ranges::find(registration->resources, set) != registration->resources.end()) return true;
+		}
+		return false;
+	}
 
 	void RegisterBrProviderResourceInterface(std::string name, std::vector<org::modules::ShaderInterfaceResource> resources) {
 		Registry& registry = Providers();

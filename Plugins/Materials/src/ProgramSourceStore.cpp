@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <iterator>
 #include <sstream>
 #include <system_error>
@@ -11,10 +12,8 @@
 namespace materials {
 
 	namespace {
-		// The sets the last offline compile wrote, beside the archived program files.
-		constexpr const char *kDisplacementSetFile = "displacement_set.txt";
-		constexpr const char *kCoverageSetFile = "coverage_set.txt";
-		constexpr const char *kResourceSetFile = "resource_set.txt";
+		// The set files of the builds before the program-set archive (OP9.7): deleted when the archive is written.
+		constexpr const char *kRetiredSetFiles[] = { "displacement_set.txt", "coverage_set.txt", "resource_set.txt" };
 
 		bool ReadFileBytes(const std::filesystem::path &file, std::string &bytes) {
 			std::ifstream in(file, std::ios::binary);
@@ -194,11 +193,11 @@ namespace materials {
 	void ProgramSourceStore::SeedResourcesLocked() {
 		if (m_resourcesSeeded) return;
 		m_resourcesSeeded = true;
-		std::ifstream in(m_archive.Directory() / kResourceSetFile, std::ios::binary);
 		std::vector<std::string> names;
-		for (std::string line; std::getline(in, line);) {
-			while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-			if (!line.empty()) names.push_back(std::move(line));
+		if (const ProgramSetArchive *archive = AcceptedArchiveLocked()) {
+			for (const std::string &name : archive->resources) {
+				if (!m_resourceFilter || m_resourceFilter(name)) names.push_back(name);
+			}
 		}
 		if (!names.empty()) {
 			AddResourcesLocked(names);
@@ -248,10 +247,8 @@ namespace materials {
 		for (const auto &source : sources) names.insert(names.end(), source.resources.begin(), source.resources.end());
 		std::sort(names.begin(), names.end());
 		names.erase(std::unique(names.begin(), names.end()), names.end());
-		std::string text;
-		for (const std::string &name : names) text += name + "\n";
 		std::scoped_lock lock(m_mutex);
-		return WriteFileAtomically(m_archive.Directory() / kResourceSetFile, text, error);
+		return UpdateArchiveLocked([&](ProgramSetArchive &archive) { archive.resources = names; }, error);
 	}
 
 	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::WriteResourceSlots(const std::string &body, size_t names, std::string &error) {
@@ -292,7 +289,8 @@ namespace materials {
 		Set &set = SetOf(kind);
 		if (set.seeded) return;
 		set.seeded = true;
-		std::ifstream in(m_archive.Directory() / (kind == Kind::Coverage ? kCoverageSetFile : kDisplacementSetFile), std::ios::binary);
+		const ProgramSetArchive *archive = AcceptedArchiveLocked();
+		std::istringstream in(archive ? (kind == Kind::Coverage ? archive->coverageSet : archive->displacementSet) : std::string());
 		size_t missing = 0;
 		for (std::string line; std::getline(in, line);) {
 			std::istringstream fields(line);
@@ -399,7 +397,7 @@ namespace materials {
 			dispatch = MakeDispatchLocked(kind, cases, error);
 			if (!dispatch) return nullptr;
 		}
-		if (!WriteFileAtomically(m_archive.Directory() / (coverage ? kCoverageSetFile : kDisplacementSetFile), set, error)) return nullptr;
+		if (!UpdateArchiveLocked([&](ProgramSetArchive &archive) { (coverage ? archive.coverageSet : archive.displacementSet) = set; }, error)) return nullptr;
 		return dispatch;
 	}
 
@@ -411,6 +409,99 @@ namespace materials {
 	std::shared_ptr<const ProgramDispatch> ProgramSourceStore::WriteCoverageSet(std::span<const slab::mg::GeneratedProgram> cases, std::string &error) {
 		std::scoped_lock lock(m_mutex);
 		return WriteSetLocked(Kind::Coverage, cases, error);
+	}
+
+	// --- The program-set archive (OP9.7) ----------------------------------------------------------------------------------------
+
+	const ProgramSetArchive *ProgramSourceStore::AcceptedArchiveLocked() {
+		if (!m_archiveLoaded) {
+			m_archiveLoaded = true;
+			ProgramSetRead read = ReadProgramSetArchive(ArchiveFile(), CurrentProgramSetIdentity());
+			if (read.Accepted()) {
+				m_accepted = std::move(read.archive);
+			} else if (!read.rejected.empty()) {
+				Log(LogLevel::Warn, std::format("Material programs: the program-set archive {} is not this build's ({}); its sets are not used, and the "
+												"next preprocess rebuilds it",
+												ArchiveFile().string(), read.rejected));
+			}
+		}
+		return m_accepted ? &*m_accepted : nullptr;
+	}
+
+	bool ProgramSourceStore::UpdateArchiveLocked(const std::function<void(ProgramSetArchive &)> &edit, std::string &error) {
+		const ProgramSetIdentity current = CurrentProgramSetIdentity();
+		ProgramSetRead read = ReadProgramSetArchive(ArchiveFile(), current);
+		ProgramSetArchive archive;
+		if (read.Accepted()) {
+			archive = std::move(*read.archive);
+		} else {
+			archive.identity = current;
+			// Another compiled side's sources stay until the offline compile replaces the entries (they are graphs, still readable).
+			if (read.archive) {
+				archive.generation = read.archive->generation;
+				archive.programs = std::move(read.archive->programs);
+			}
+		}
+		edit(archive);
+		if (!WriteProgramSetArchive(ArchiveFile(), archive, error)) return false;
+		std::error_code ec;
+		for (const char *retired : kRetiredSetFiles) std::filesystem::remove(m_archive.Directory() / retired, ec);
+		return true;
+	}
+
+	ProgramSetRead ProgramSourceStore::ReadArchive() const {
+		std::scoped_lock lock(m_mutex);
+		return ReadProgramSetArchive(ArchiveFile(), CurrentProgramSetIdentity());
+	}
+
+	bool ProgramSourceStore::WriteProgramEntries(std::vector<ProgramSetEntry> programs, uint32_t generation, std::vector<std::string> providers,
+												 std::string &error) {
+		std::scoped_lock lock(m_mutex);
+		return UpdateArchiveLocked(
+			[&](ProgramSetArchive &archive) {
+				archive.programs = std::move(programs);
+				archive.generation = generation;
+				archive.providers = std::move(providers);
+			},
+			error);
+	}
+
+	void ProgramSourceStore::RecordUsage(const ProgramSetEntry &entry) {
+		const std::filesystem::path file = m_archive.Directory() / kProgramUsageDirectory / std::format("u_{:016x}.bin", entry.identity);
+		std::scoped_lock lock(m_mutex);
+		std::error_code ec;
+		if (std::filesystem::exists(file, ec)) return;
+		std::string error;
+		if (!WriteFileAtomically(file, SerializeProgramUsage(entry, CurrentProgramSetIdentity()), error)) {
+			Log(LogLevel::Warn, std::format("Material programs: cannot record {} as known usage ({}); a preprocess will not compile it", entry.fileName, error));
+		}
+	}
+
+	std::vector<ProgramSetEntry> ProgramSourceStore::TakeUsage(size_t *unreadable) {
+		std::vector<ProgramSetEntry> entries;
+		size_t bad = 0;
+		const std::filesystem::path directory = m_archive.Directory() / kProgramUsageDirectory;
+		std::scoped_lock lock(m_mutex);
+		std::error_code ec;
+		std::vector<std::filesystem::path> files;
+		for (std::filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+			if (it->is_regular_file() && it->path().extension() == L".bin") files.push_back(it->path());
+		}
+		std::sort(files.begin(), files.end());
+		for (const std::filesystem::path &file : files) {
+			std::string bytes, error;
+			ProgramSetIdentity identity;
+			std::optional<ProgramSetEntry> entry;
+			if (ReadFileBytes(file, bytes)) entry = DeserializeProgramUsage(bytes, identity, error);
+			if (entry) {
+				entries.push_back(std::move(*entry));
+			} else {
+				++bad;
+			}
+			std::filesystem::remove(file, ec);
+		}
+		if (unreadable) *unreadable = bad;
+		return entries;
 	}
 
 } // namespace materials

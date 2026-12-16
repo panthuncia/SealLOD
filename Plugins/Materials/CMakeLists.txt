@@ -42,6 +42,7 @@ add_library(ORGMaterials STATIC
     include/Materials/OverlaySources.h
     include/Materials/ProgramFeedback.h
     include/Materials/ProgramRuntime.h
+    include/Materials/ProgramSetArchive.h
     include/Materials/ProgramSourceStore.h
     include/Materials/ProviderLibrary.h
     include/Materials/ProxyProgram.h
@@ -62,6 +63,7 @@ add_library(ORGMaterials STATIC
     src/OverlaySources.cpp
     src/ProgramFeedback.cpp
     src/ProgramRuntime.cpp
+    src/ProgramSetArchive.cpp
     src/ProgramSourceStore.cpp
     src/ProviderLibrary.cpp
     src/ProxyProgram.cpp
@@ -200,17 +202,18 @@ add_executable(MaterialBindingSpanTests tests/MaterialBindingSpanTests.cpp src/M
 # record pool's policy is in SurfaceContract.h, which names ORGModuleServices' shader interface header (header-only here).
 add_executable(ProgramRuntimeTests tests/ProgramRuntimeTests.cpp src/ProgramRuntime.cpp src/MaterialInstanceData.cpp
     src/MaterialDynamicRecord.cpp src/MaterialBindingSpans.cpp src/MaterialProgramSources.cpp src/ProgramSourceStore.cpp
-    src/ProxyProgram.cpp src/ProgramFeedback.cpp src/OverlaySources.cpp src/ComposePlans.cpp)
+    src/ProgramSetArchive.cpp src/ProxyProgram.cpp src/ProgramFeedback.cpp src/OverlaySources.cpp src/ComposePlans.cpp)
 target_link_libraries(ProgramRuntimeTests PRIVATE SlabCore)
 target_include_directories(ProgramRuntimeTests PRIVATE "$<TARGET_PROPERTY:ORGModuleServices::ORGModuleServices,INTERFACE_INCLUDE_DIRECTORIES>")
 # Provider libraries (OP8.2): reading one, a malformed one's diagnostics, a late registration recompiling exactly the programs
 # that left its names unbound, and the store's provider resource sets.
-add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
+add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp src/ProgramSetArchive.cpp
     src/MaterialProgramSources.cpp)
 target_link_libraries(ProviderLibraryTests PRIVATE SlabCore)
 # Folds (OP9.3): each combine against its unrolled expansion, the endpoints, program identity, the gradient through a fold and
 # the generated loop's shape; over a record list from a provider library.
-add_executable(MaterialFoldTests tests/MaterialFoldTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp src/MaterialProgramSources.cpp)
+add_executable(MaterialFoldTests tests/MaterialFoldTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp src/ProgramSetArchive.cpp
+    src/MaterialProgramSources.cpp)
 target_link_libraries(MaterialFoldTests PRIVATE SlabCore)
 foreach(_test MaterialBindingSpanTests ProgramRuntimeTests ProviderLibraryTests MaterialFoldTests)
     target_include_directories(${_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")

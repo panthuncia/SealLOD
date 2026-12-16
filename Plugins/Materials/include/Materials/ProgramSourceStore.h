@@ -12,9 +12,9 @@
 //     The dispatch is a generated file, MaterialsPrograms/d_<id>.hlsli (id a hash of its text), with one function over every
 //     case the store holds:
 //         bool MaterialsDisplacementDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out float4 displacement)
-//     The set only grows. It starts from the set the last offline compile wrote (WriteDisplacementSet, read on first use), so a
-//     warm launch starts with the dispatch that compile built. Which passes compile the dispatch, and when they switch to a new
-//     one, is the host's.
+//     The set only grows. It starts from the set the last offline compile wrote (WriteDisplacementSet, read on first use from the
+//     program-set archive), so a warm launch starts with the dispatch that compile built. Which passes compile the dispatch, and
+//     when they switch to a new one, is the host's.
 //   - Coverage cases (OP6.3c): a program whose coverage is programmable (class 3) in mask mode is a case, numbered the same way
 //     (CoverageCase). Its dispatch, MaterialsPrograms/c_<id>.hlsli, has the same rules and one function over every case:
 //         bool MaterialsCoverageDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out bool covered)
@@ -26,14 +26,20 @@
 //     (GeneratedProgram::resources), whose union a host declares on the passes that run programs (Resources). The set only grows
 //     and starts from the one the last offline compile wrote (WriteResourceSet). WriteResourceSlots writes a host's file naming
 //     a set's resources, MaterialsPrograms/r_<id>.hlsli, for a shader library whose slot list must hold them.
+//   - The program-set archive (OP9.7, Materials/ProgramSetArchive.h): the offline compile's programs and the three sets above,
+//     MaterialsPrograms/program_set.bin in the archive root. The sets are seeded only from an archive whose compiled side
+//     (generator, compiler, kinds) is this process's; another is rejected with a warning and rebuilt by the next offline compile.
+//     A runtime records the programs it registers as known usage (RecordUsage), which the offline compile takes (TakeUsage).
 //
 // Thread-safe. CPU-only and free of renderer types.
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -41,6 +47,7 @@
 
 #include "Materials/MaterialProgramSources.h"
 #include "Materials/ModuleLog.h"
+#include "Materials/ProgramSetArchive.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialProgram.h"
 
@@ -121,6 +128,26 @@ namespace materials {
 		// them): MaterialsPrograms/r_<id>.hlsli, written once, and its archive copy. Null with `error` set when it cannot be written.
 		std::shared_ptr<const ProgramDispatch> WriteResourceSlots(const std::string &body, size_t names, std::string &error);
 
+		// --- The program-set archive (OP9.7) ---
+		// The archive as written, whatever its compiled side (an offline compile reuses its sources; `rejected` says why a runtime
+		// would not seed from it).
+		ProgramSetRead ReadArchive() const;
+		// The offline compile: the archive's programs, its generation and the provider registrations, beside the sets the Write*Set
+		// calls wrote (an archive of another compiled side is replaced by one of this process's).
+		bool WriteProgramEntries(std::vector<ProgramSetEntry> programs, uint32_t generation, std::vector<std::string> providers, std::string &error);
+		// A runtime's known usage: writes the entry as MaterialsPrograms/usage/u_<identity>.bin unless that file exists. The offline
+		// compile deletes the files it takes, so each launch after one records what it registers again.
+		void RecordUsage(const ProgramSetEntry &entry);
+		// Which of the archive's resource sets this process seeds (the host's: the sets its registered providers read). Set
+		// before the first seed; none: every set.
+		void SetResourceFilter(std::function<bool(std::string_view)> filter) {
+			std::scoped_lock lock(m_mutex);
+			m_resourceFilter = std::move(filter);
+		}
+		// The offline compile: every usage file's entry, the files deleted. `unreadable`: files of another format, deleted too.
+		std::vector<ProgramSetEntry> TakeUsage(size_t *unreadable = nullptr);
+		std::filesystem::path ArchiveFile() const { return m_archive.Directory() / kProgramSetArchiveFile; }
+
 		const std::filesystem::path &GeneratedRoot() const { return m_generated.Root(); }
 		std::filesystem::path GeneratedDirectory() const { return m_generated.Directory(); }
 		std::filesystem::path ArchiveDirectory() const { return m_archive.Directory(); }
@@ -159,6 +186,14 @@ namespace materials {
 		Set m_displacement;
 		Set m_coverage;
 		void SeedResourcesLocked();
+		// The archive's sets as this process may seed from them (null: none, or rejected), read once.
+		const ProgramSetArchive *AcceptedArchiveLocked();
+		// Reads the archive (a fresh one of this process's compiled side when there is none or it is rejected), applies `edit`
+		// and writes it; the pre-archive set files of the last build go.
+		bool UpdateArchiveLocked(const std::function<void(ProgramSetArchive &)> &edit, std::string &error);
+		bool m_archiveLoaded = false;
+		std::optional<ProgramSetArchive> m_accepted;
+		std::function<bool(std::string_view)> m_resourceFilter;
 		uint64_t AddResourcesLocked(std::span<const std::string> names);
 		bool m_resourcesSeeded = false;
 		std::shared_ptr<const ResourceSet> m_resources = std::make_shared<const ResourceSet>();

@@ -996,6 +996,8 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		binding.displacementScale = br::render::MaterialDisplacementScale::Terrain;
 	}
 	binding.hostEvaluationDebug = result.converted.terrain;
+	// Known usage (OP9.7): read while the bind registers a new program, within this call, so not owned.
+	binding.sourceGraph = std::shared_ptr<const slab::mg::MaterialGraph>(std::shared_ptr<const void>(), &result.converted.graph);
 	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve, result.proxy ? &*result.proxy : nullptr);
 	stats.compileMicroseconds += result.microseconds;
 	if (!error.empty()) {

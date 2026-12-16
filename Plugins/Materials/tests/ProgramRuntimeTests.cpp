@@ -27,6 +27,7 @@
 #include "Materials/SurfaceContract.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialGraphSerial.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialLibrary.h"
 #include "SlabCore/MaterialProviders.h"
@@ -393,6 +394,102 @@ namespace {
 		Require(!fourth.CoverageTarget(), "a new store after an empty set has none");
 	}
 
+	// OP9.7: the program-set archive. A material graph serializes and reads back to the same program (family members included);
+	// the archive keeps the sets and the program entries, a stale one is rejected (its sets unused), and usage files are taken
+	// once.
+	void TestProgramSetArchive() {
+		{
+			library::OpenPBRSurfaceArguments arguments;
+			arguments.name = "archive_family";
+			arguments.baseColorTexture = Texture("parent_base.png");
+			arguments.roughnessTexture = Texture("parent_rough.png", ColorSpace::Data, 1);
+			arguments.heightTexture = Texture("height.png");
+			arguments.displacement = true;
+			arguments.displacementMax = 0.25;
+			const MaterialGraph family = library::BuildOpenPBRSurface(arguments);
+			MaterialGraphBuilder b("archive_valued");
+			const NodeId tint = b.External("instance.tint", { BaseType::Color3, Space::None }, Value::Color3(1, 1, 1));
+			const NodeId albedo = b.Node("multiply", BaseType::Color3, { Arg("in1", MaterialGraphBuilder::Out(tint)), Arg("in2", Value::Color3(0.5, 0.4, 0.3)) }, "albedo");
+			const NodeId s = b.Closure("br_slab", { Arg("diffuse_albedo", MaterialGraphBuilder::Out(albedo)), Arg("diffuse_roughness", 0.25) }, "s");
+			b.Outputs().surface = MaterialGraphBuilder::Out(s);
+			const MaterialGraph valued = b.Build();
+			static const CompileOptions plainOptions;
+			for (const auto &[graph, options] : { std::pair{ &family, &FamilyOptions() }, std::pair{ &valued, &FamilyOptions() }, std::pair{ &family, &plainOptions } }) {
+				const std::string bytes = SerializeMaterialGraph(*graph);
+				std::string error;
+				const auto read = DeserializeMaterialGraph(bytes, error);
+				Require(read && error.empty(), "a serialized graph reads back: " + error);
+				Require(SerializeMaterialGraph(*read) == bytes, "it serializes to the same bytes");
+				Require(Make(*read, "read", *options).source.program.value == Make(*graph, "original", *options).source.program.value,
+						"the read graph compiles to the same program");
+				std::string truncatedError;
+				Require(!DeserializeMaterialGraph(std::string_view(bytes).substr(0, bytes.size() / 2u), truncatedError) && !truncatedError.empty(),
+						"a truncated graph is rejected");
+			}
+		}
+
+		TempDir temp;
+		std::vector<std::string> logs;
+		materials::ProgramSourceStore store(temp.path / "generated", temp.path / "archive", [&](materials::LogLevel, const std::string &m) { logs.push_back(m); });
+		const auto displacing = Displacing();
+		materials::ProgramRuntime programs;
+		Require(programs.Register(displacing, store).error.empty(), "the displacing program registers (its archived file)");
+		std::string error;
+		const std::vector<GeneratedProgram> sources{ displacing.source };
+		const auto written = store.WriteDisplacementSet(sources, error);
+		Require(written && error.empty(), "the displacement set");
+		Require(std::filesystem::exists(store.ArchiveFile()) && !std::filesystem::exists(store.ArchiveDirectory() / "displacement_set.txt"),
+				"the set lives in the archive");
+		materials::ProgramSetEntry entry;
+		entry.identity = displacing.source.program.value;
+		entry.fileName = displacing.source.fileName;
+		entry.ns = displacing.source.ns;
+		entry.name = "displacing";
+		entry.options = "content";
+		entry.source = "graph";
+		entry.variants = materials::kProgramVariantReyes;
+		Require(store.WriteProgramEntries({ entry }, 3u, { "base@1" }, error), "the program entries: " + error);
+		const auto read = store.ReadArchive();
+		Require(read.Accepted() && read.archive->programs.size() == 1u && read.archive->generation == 3u && !read.archive->displacementSet.empty(),
+				"the archive keeps the entries and the set");
+		Require(materials::ProgramSourceStore(temp.path / "generated2", temp.path / "archive").DisplacementTarget()->id == written->id,
+				"a new store seeds from the archive");
+
+		// The archive's resource union seeds a store; a host's filter keeps the sets its registered providers read (OP9.7).
+		{
+			materials::ProgramSetArchive withSets = *store.ReadArchive().archive;
+			withSets.resources = { "a.set", "b.set" };
+			Require(materials::WriteProgramSetArchive(store.ArchiveFile(), withSets, error), "the archive with resource sets");
+			materials::ProgramSourceStore all(temp.path / "generated_all", temp.path / "archive");
+			Require(all.Resources()->names == std::vector<std::string>{ "a.set", "b.set" }, "every archived set seeds an unfiltered store");
+			materials::ProgramSourceStore filtered(temp.path / "generated_filtered", temp.path / "archive");
+			filtered.SetResourceFilter([](std::string_view set) { return set == "b.set"; });
+			Require(filtered.Resources()->names == std::vector<std::string>{ "b.set" }, "a filtered store seeds the sets its host reads");
+		}
+
+		// Usage: recorded once per program, taken once.
+		materials::ProgramSourceStore runtime(temp.path / "generated3", temp.path / "archive");
+		runtime.RecordUsage(entry);
+		runtime.RecordUsage(entry);
+		size_t unreadable = 0;
+		const auto usage = store.TakeUsage(&unreadable);
+		Require(usage.size() == 1u && unreadable == 0u && usage.front().identity == entry.identity && usage.front().source == "graph", "the usage file");
+		Require(store.TakeUsage().empty(), "usage is taken once");
+
+		// Another build's archive (another generator) is rejected: its sets are not used, and it is never misread.
+		materials::ProgramSetArchive stale = *read.archive;
+		stale.identity.generator += 1u;
+		Require(materials::WriteProgramSetArchive(store.ArchiveFile(), stale, error), "the stale archive is written");
+		std::vector<std::string> staleLogs;
+		materials::ProgramSourceStore rejected(temp.path / "generated4", temp.path / "archive", [&](materials::LogLevel, const std::string &m) { staleLogs.push_back(m); });
+		const auto unseeded = rejected.DisplacementTarget();
+		Require(!unseeded || unseeded->id != written->id, "a stale archive's set is not used");
+		Require(!rejected.ReadArchive().Accepted() && !rejected.ReadArchive().rejected.empty(), "a stale archive is rejected");
+		Require(std::ranges::any_of(staleLogs, [](const std::string &m) { return m.find("not this build's") != std::string::npos; }), "the rejection is logged");
+		std::ofstream(store.ArchiveFile(), std::ios::binary | std::ios::trunc) << "BRPS garbage";
+		Require(!materials::ProgramSourceStore(temp.path / "generated5", temp.path / "archive").ReadArchive().Accepted(), "a damaged archive is rejected");
+	}
+
 	void TestProxy() {
 		const materials::ProxyProgram proxy(Host(), FamilyOptions());
 		Require(proxy.Ok(), "the proxy compiles: " + proxy.Error());
@@ -706,6 +803,7 @@ int main() {
 		TestOverlaySources();
 		TestGraceAndRetirement();
 		TestSourcesAndDisplacement();
+		TestProgramSetArchive();
 		TestProxy();
 		TestCoalescing();
 		TestFeedbackAndPool();

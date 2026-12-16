@@ -1207,7 +1207,7 @@ and `Mix(Exact)` folds and over-budget imports go through the fit's cover moves.
   - LS3's incremental cost, measured on a cost case against the same material with constant handles: the handle loads per
     element and the samples per pixel.
   - Programs without handles generate the same text (a diff of the program archive).
-  - Demo compiles: first use only, none repeated (the demo has no preprocess until OP9.7).
+  - Demo compiles: none after the demo's preprocess (OP9.7; before it, first use only, none repeated).
 - **Gate scope.**
   - Touches: the compiler, code generation, the provider library reader and the coverage dispatch's declarations.
   - Runs: build, ctest, the new scenarios, and a smoke of the demo set (program compilation changed).
@@ -1849,6 +1849,46 @@ metals.
   - Runs: deploy, preprocess cold then warm, full-build, ctest, the whole demo set, and the SaveLab census and terrain
     poses, one pre,post pair, judged against the reference (converter fingerprints move).
   - Cost and hdr-noise: skipped (no per-pixel change).
+- **As built, OP9.7a (2026-12-16).** Part (a) of the split the scope allows: the archive, BasicRenderer's preprocess and SARP on
+  its API. Part (b) remains (below).
+  - *The program-set archive* (`Plugins/Materials/include/Materials/ProgramSetArchive.h`, `kProgramSetArchiveVersion` 1,
+    `MaterialsPrograms/program_set.bin`, magic `BRPS`): the compiled side's identity (`kHlslGeneratorVersion`,
+    `kMaterialCompilerVersion`, a hash of the registered closure and extension kinds), the generation (preprocesses that wrote
+    it), the provider registrations (`name@version`, recorded, W148), per program its identity, file, namespace, a material it
+    was made for, the compile options' name (`content`, `plain`), the host debug flag, its **source graph** and its variant
+    bits (Reyes, voxel, ray hit, debug views, forward, coverage buckets, coverage case, path trace), and when it was last seen;
+    the resource union and the displacement and coverage sets (`resource_set.txt`, `displacement_set.txt`, `coverage_set.txt`
+    retired: a write of the archive deletes them). Another format version is unreadable; another compiled side is rejected:
+    a runtime logs it and seeds nothing from it, the next preprocess recompiles its programs from their graphs and rewrites
+    it. `ProgramSourceStore` reads and writes it (`ReadArchive`, `WriteProgramEntries`, the set writers).
+  - *Graph serialization* (`SlabCore/MaterialGraphSerial.h`, `kMaterialGraphSerialVersion` 1, magic `BRMG`): a
+    `MaterialGraph` to bytes and back, definitions by name (node definitions, kind and extension schemas), so a read graph
+    compiles to the same program (T: `ProgramRuntimeTests` "program-set archive", families included).
+  - *Known usage.* A binding carries its source graph and options (`MaterialProgramBinding::sourceGraph`,
+    `compileOptions`); `EnsureProgram` records each newly registered program as `MaterialsPrograms/usage/u_<identity>.bin`
+    (`RecordUsage`, once per program) and logs `Material programs: program N is <file> (first bound for '<material>')`.
+  - *BasicRenderer's preprocess API* (`ShaderArtifactCompilation.h`): `LowerMaterialDescriptions` (descriptions to graphs, the
+    normal-decode twins) and `PreprocessMaterialPrograms` (replacing `PrecompileContentMaterialPrograms`): content graphs, the
+    terrain forms, the archive's programs and the usage files (taken and deleted), compiled against the given registries (a
+    known program against each until one reproduces its identity, W148); entries unseen for `kProgramSetKeepGenerations` (4)
+    preprocesses are dropped. The rest is the existing derived-variant pipeline. The path tracer's closest hits are compiled
+    once per provider resource union a launch can have (the base registry's sets with any subset of the opt-in libraries'),
+    each program only where its sets all are; a launch seeds only the archived sets its registered providers name
+    (`SetResourceFilter`, W149).
+  - *The demo's preprocess* (`BasicRenderer.exe --preprocess [--preprocess-documents <dir>]`, `RunDemoPreprocess`): device
+    free (no window, no renderer; DXC only), after WinMain's registrations. It replays the compile manifest, then compiles the
+    program set: the `.mtlx` documents under the directory (as `material.program` compiles them), known usage and the
+    terrain and proxy programs, against the base, with the splats, and with the splats and example providers. The example
+    providers' prefix and the example contributor's shaders are registered in every launch (W147). `deploy_demo.ps1` copies
+    the archive and runs it in the deployment; the gate's `demo-preprocess` step runs it in the runtime directory, and the
+    demo step now fails any post-side compile. Scene content comes through known usage (W146). W66, D35, D36 closed.
+  - *SARP* (`apps/Preprocessor/Main.cpp`) calls `LowerMaterialDescriptions` then `PreprocessMaterialPrograms`: the same output
+    for SaveLab (39 programs, 0 gaps), and the archive (generation 1: 56581 content graphs).
+  - *Gate:* see the §17 row.
+  - *Remaining (OP9.7b):* W88 (owner decision, see its row); W121 left for OP10 (rows are not the archive's); content caches
+    unchanged: the glTF scene cache (v7) and USD manifest (v13) already store the material's source (OP9.5, OP9.6), and the
+    NIF payload stores the `MaterialDescription`, which Q2 (b) names as today's source, so no version or fingerprint moved;
+    making it generic is SARP's lowering (OP10). The demo's preprocess does not import scenes (W146).
 
 #### OP9.8 Close-out
 
@@ -2147,6 +2187,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP9.6a (USD, library side; D84, D83) | Done 2026-12-16 | First of OP9.6's two sub-steps (§11.5 OP9.6 "Split", "As built, OP9.6a"). **Carry-overs:** D84 fixed (block compressors precompiled by the preprocess; one readback timeline per pass); D83's cause found (raster's delta sun against path tracing's disc on a roughness 0.1 coat), left open as a lighting change. **Library:** W122 closed (`br_usd_preview_surface_base`, `_specular_base`, `_clearcoat`); SlabCore `MaterialSurfaceShaders` (the standard surface shaders' mapping, shared by the loader and networks; input tables with MaterialX's defaults); `BuildSurfaceNetwork` walks a UsdShade network of MaterialX nodes (images, a surface shader root) through the node table; D87 fixed. **T1:** `MaterialsMtlxLoadTests` Networks (networks against `.mtlx` documents: equal identity, values, block, bindings). **Gate:** ctest 182/182; preprocess 39 programs, 0 gaps; D84's launch with the cache deleted 0 compiled, no stale handle; SaveLab census 0 compiled, counts as the reference; demo smoke (nine scenarios) passes, 0 compiled; cost, hdr-noise and the rest of the demo set skipped (no per-pixel, shader or binding change). **Rows:** W122 closed; W137; D84, D87 fixed. **Left:** OP9.6b (the importer side, W93's USD half, fixtures, scenarios, the exit gate). |
 | OP9.6b (USD, importer side; W93's USD half) | Done 2026-12-16 | Second of OP9.6's sub-steps (§11.5 "As built, OP9.6b"). **Importer:** `ReadMaterialNetwork` reads UsdShade networks (`mtlx` context, `ND_*` ids; UsdPreviewSurface's nodes as MaterialX implements them) and `sourceAsset` documents into `MaterialGraphSource` (kind Network or Document, the description as the row, W141); documents load through `ORGMaterialsMtlx`; existing UsdPreviewSurface content builds through brlib's functions (D88 fixed for it). Displacement and BRNifly content keep descriptions (W138, W139). **Streams:** W93's USD half (float primvars as one-component sets; `st` reads bound as texture sets). **Cache:** `kManifestVersion` 13 stores the source; the headless extractor too. **Fixtures/scenarios:** `usd_materials/`, `usd_materials.mtlx`, `usd-materials`, `usd-materials-pt`, `check_usd_materials`. **Gate:** demo default set passes (displacement warm, W66); SaveLab 0 compiled, objects exact; CLodCacheTool device-free. **Rows:** D88; W138-W145; W93 updated. |
 | OP9.6 (USD through the library) | Closed 2026-12-16 | OP9.6a and OP9.6b (§11.5 OP9.6's "As built" notes). Exit gate: the network's graph equals its `.mtlx` document's (T1 and both scenario modes); raster against path traced within the blend bound plus W140's measured allowances; existing USD content within the RULES; version 12 manifests rejected; `CLodCacheTool` loads no `d3d12.dll` or `dxgi.dll`. |
+| OP9.7a (offline program sets: the archive, BasicRenderer's preprocess, SARP on its API) | Done 2026-12-16 | First of OP9.7's two parts (§11.5 "As built, OP9.7a"). **Gate:** pre-snapshot `--git-head` (run 20261216_045644, HEAD SARP 77a6730). Targeted builds; ctest 182/182 (run 20261216_074342; `RendererBoundaryAudit` failed once on the demo including a private header, fixed by `br::assets::ContentProgramProviderSnapshot`; new files are untracked until the commit). Demo preprocess cold 1793 s (once: every demo shader re-keyed by W147, and 1208 stale manifest lines dropped), warm 0.6-5 s; whole demo set, post (run 20261216_074342): 99 of 100 checks, **0 compiled** in every launch (W66, D35, D36 closed), `program-kinds` steps once off and passing on rerun (D89). The first two runs after the preprocess found W149 (the resource union keys every closest hit) and a seed-before-providers fault (the Reyes pass read `Terrain::Frame` undeclared), both fixed. Deploy and SARP preprocess (run 20261216_070934): 39 programs, 0 gaps, 0 compiled; archive generation 1 (56581 content graphs). SaveLab census and terrain, pre,post,post (run 20261216_071950): 0 compiled in every launch, objects 16873, census programs pre 18, post 16 and 17 (D90: which materials bind inside the window, not the program set), terrain 17/17, `EvaluateMaterialGroupsPass` +0.7% census, within spread terrain; D60 known. The gate keeps `resource_set.txt` for a pre exe (its first SaveLab pre side ran without it). Load-time lowering at SaveLab scale: about 3814 binds, 3.7-4.3 s summed converting and compiling per launch (about 1 ms a bind), pre and post equal. Stale archive: rejected and rebuilt (T, and live). Generator bump (16 to 17, reverted): the archive rejected with its reason, 64 known programs compiled again from their graphs, 0 not reproduced, 366 shaders, content caches warm; one hair resolve variant compiled at the next launch (W150). Not run: the cold SARP preprocess and cache-tree comparison (no SARP cache format or converter file changed; the archive's generation numbers differ by design between runs), cost and hdr-noise. **Remaining (OP9.7b):** W88 (owner decision), W146. |
 | OP9.5 (glTF through the library) | Closed 2026-12-16 (D80 fixed in OP9.5d) | OP9.5a-c (§11.5 OP9.5's "As built" notes). Exit gate: T1 passes (surface functions, the Fresnel and Frame extensions, procedurals, the `.mtlx` twin); the scenarios' weight-0 rows equal the base and the procedurals row equals its `.mtlx` twin (identity equal, surface planes identical); the existing glTF content passes against the reference; raster against path traced holds for clearcoat, emissive strength, ior, procedurals, texture transform and unlit and not for anisotropy and iridescence (W127) or sheen and specular (D80). |
 | OP10 (Skyrim content) | Not planned | Follows OP9's close-out, with its own §11.x and owner questions (§11's OP10 row). |
 

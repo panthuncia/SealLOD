@@ -7,10 +7,15 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <unordered_set>
 
 #include <BasicRenderer/Assets/MaterialDescription.h>
+#include <Materials/ProgramSetArchive.h>
+#include <SlabCore/MaterialGraphSerial.h>
 #include <SlabCore/MaterialHlsl.h>
+#include <SlabCore/MaterialProviders.h>
+#include <SlabCore/SlabTables.h>
 
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
@@ -173,14 +178,11 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 	return result;
 }
 
-br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialPrograms(
+br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialDescriptions(
 	std::span<const std::shared_ptr<const MaterialDescription>> descriptions)
 {
-	ContentMaterialPrograms result;
-	// The descriptions to try: each once (content shares descriptions widely), and with a normal texture also its twins in
-	// both decodes, reconstructed Z (0, 1, 4) and RGB (0, 1, 2). The runtime's decode follows the normal texture's format when
-	// the material is made (Material.cpp: two-channel formats force reconstructed Z), and a launch can see the source DXT5
-	// where this process saw the processed two-channel texture, or the reverse (Materials_Cutover.md stage 5b).
+	LoweredMaterialDescriptions result;
+	// Each description once (content shares descriptions widely), and with a normal texture also its twins in both decodes.
 	std::vector<std::shared_ptr<const MaterialDescription>> tried;
 	{
 		std::unordered_set<const MaterialDescription*> seen;
@@ -200,8 +202,94 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		}
 	}
 	result.descriptions = tried.size();
+	std::vector<std::optional<MaterialProgramContent>> lowered(tried.size());
+	std::atomic<std::size_t> gaps{ 0 };
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::LowerMaterialDescriptions", tried.size(), [&](std::size_t index) {
+		br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialDescriptionGraph(*tried[index]);
+		if (!converted.Covered()) {
+			gaps.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		MaterialProgramContent content;
+		content.name = tried[index]->name;
+		content.hostDebug = converted.terrain;
+		content.graph = std::make_shared<const slab::mg::MaterialGraph>(std::move(converted.graph));
+		lowered[index] = std::move(content);
+	});
+	for (auto& content : lowered) {
+		if (content) result.content.push_back(std::move(*content));
+	}
+	result.gaps = gaps.load();
+	return result;
+}
 
-	// Convert and compile in parallel; keep one generated file per program.
+br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const MaterialProgramPreprocess& request)
+{
+	ContentMaterialPrograms result;
+	result.content = request.content.size();
+	auto& store = br::render::BrMaterialProgramSources();
+	const auto preprocessStart = std::chrono::steady_clock::now();
+
+	// The providers, the modules' provider libraries among them (OP8.2: registered before anything compiles), as snapshots.
+	std::vector<std::shared_ptr<const slab::mg::ProviderRegistry>> registries = request.providers;
+	if (registries.empty()) registries.push_back(br::render::ContentProgramProviders());
+	const auto optionsFor = [](const std::string& name) -> std::optional<slab::mg::CompileOptions> {
+		if (name == "content") return br::render::ContentProgramOptions();
+		if (name == "plain") {
+			slab::mg::CompileOptions plain;
+			plain.tables = &slab::BakedSlabTables();
+			return plain;
+		}
+		return std::nullopt;
+	};
+
+	// What to compile (OP9.7): the content given, the terrain program in both its forms (OP7.2; OP9.4: custom node and land,
+	// BR_TERRAIN_FORM), which every terrain row binds whatever its description (its terrain set and sample flags are instance
+	// values), and known usage: the archive's programs and the runtimes' usage files, each with the identity it must reproduce.
+	struct Item {
+		std::string name;
+		std::shared_ptr<const slab::mg::MaterialGraph> graph;
+		std::string options;
+		bool hostDebug = false;
+		uint64_t identity = 0;   // known: the identity to reproduce (0: content)
+		std::string source;      // known: the archived graph's bytes
+		uint32_t lastSeen = 0;
+		bool seen = true;        // content and usage: seen this generation
+	};
+	std::vector<Item> items;
+	for (const MaterialProgramContent& content : request.content) {
+		if (content.graph) items.push_back({ content.name, content.graph, content.options, content.hostDebug, 0u, {}, 0u, true });
+	}
+	for (const auto form : { br::materials::TerrainMaterialForm::CustomNode, br::materials::TerrainMaterialForm::Land }) {
+		try {
+			items.push_back({ form == br::materials::TerrainMaterialForm::Land ? "terrain (land)" : "terrain (custom node)",
+				std::make_shared<const slab::mg::MaterialGraph>(br::materials::BuildTerrainMaterialGraph({}, form)), "content", true, 0u, {}, 0u, true });
+		} catch (const std::exception&) {
+			result.failed += 1; // BrTerrain.cpp logged the document's diagnostics
+		}
+	}
+	uint32_t previousGeneration = 0;
+	if (request.knownUsage) {
+		const ::materials::ProgramSetRead archived = store.ReadArchive();
+		if (archived.archive) {
+			result.archiveRejected = archived.rejected;
+			previousGeneration = archived.archive->generation;
+			for (const ::materials::ProgramSetEntry& entry : archived.archive->programs) {
+				++result.archived;
+				items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, entry.source, entry.lastSeen, false });
+			}
+		} else if (!archived.rejected.empty()) {
+			result.archiveRejected = archived.rejected; // another format: its programs are lost, the runtimes' usage brings them back
+		}
+		for (::materials::ProgramSetEntry& entry : store.TakeUsage(&result.usageUnreadable)) {
+			++result.usage;
+			items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, std::move(entry.source), 0u, true });
+		}
+	}
+	const uint32_t generation = previousGeneration + 1u;
+	result.generation = generation;
+
+	// Convert (known items) and compile in parallel; keep one generated file per program.
 	std::mutex mutex;
 	std::map<uint64_t, slab::mg::GeneratedProgram> programs;
 	std::unordered_set<uint64_t> twoSided; // programs with two-sided coverage, by hash (their voxel variant, below)
@@ -211,55 +299,100 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	// Programs with the host's evaluation debug dimensions (MaterialProgramBinding::hostEvaluationDebug: the terrain program, and
 	// a program whose reads note their defaults, GeneratedProgram::notesDefaults, as BrMaterialPrograms.cpp EnsureProgram has it).
 	std::unordered_set<uint64_t> hostDebug;
-	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
-	// The providers, the modules' provider libraries among them (OP8.2: registered before anything compiles), as one snapshot.
-	const auto providers = br::render::ContentProgramProviders();
-	// Two more than the descriptions: the terrain program (OP7.2) in both its forms (OP9.4: custom node and land, BR_TERRAIN_FORM),
-	// which every terrain row binds whatever its description (its terrain set and sample flags are instance values), so the
-	// preprocess compiles them whether or not it saw a terrain.
-	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size() + 2u,
-		[&](std::size_t index) {
-			br::materials::MaterialDescriptionGraph converted;
-			if (index >= tried.size()) {
-				converted.terrain = true;
-				try {
-					converted.graph = br::materials::BuildTerrainMaterialGraph({}, index == tried.size() ? br::materials::TerrainMaterialForm::CustomNode
-						: br::materials::TerrainMaterialForm::Land);
-				} catch (const std::exception&) {
-					failed.fetch_add(1, std::memory_order_relaxed); // BrTerrain.cpp logged the document's diagnostics
-					return;
-				}
-			} else {
-				converted = br::materials::BuildMaterialDescriptionGraph(*tried[index]);
-			}
-			if (!converted.Covered()) {
-				gaps.fetch_add(1, std::memory_order_relaxed);
-				return;
-			}
-			const auto compiled = slab::mg::CompileMaterial(converted.graph, *providers,
-				br::render::ContentProgramOptions());
-			if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || !compiled.program || !compiled.program->fitted) {
-				failed.fetch_add(1, std::memory_order_relaxed);
-				return;
-			}
-			{
+	// The archive's entries, by program: the source that made it and when it was last seen (OP9.7).
+	std::map<uint64_t, ::materials::ProgramSetEntry> entries;
+	std::atomic<std::size_t> failed{ 0 }, knownCompiled{ 0 }, notReproduced{ 0 }, dropped{ 0 };
+	std::vector<std::string> notReproducedNames;
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Compile", items.size(), [&](std::size_t index) {
+		const Item& item = items[index];
+		const bool known = item.identity != 0u;
+		// An archived entry no runtime has used and no content has given for kProgramSetKeepGenerations preprocesses is dropped.
+		if (known && !item.seen && generation - item.lastSeen >= ::materials::kProgramSetKeepGenerations) {
+			dropped.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		std::shared_ptr<const slab::mg::MaterialGraph> graph = item.graph;
+		if (!graph) {
+			std::string error;
+			auto read = slab::mg::DeserializeMaterialGraph(item.source, error);
+			if (!read) {
+				notReproduced.fetch_add(1, std::memory_order_relaxed);
 				std::scoped_lock lock(mutex);
-				if (programs.contains(compiled.program->hash.value)) return;
-			}
-			auto source = slab::mg::GenerateProgramHlsl(*compiled.program, *providers);
-			if (!source.ok) {
-				failed.fetch_add(1, std::memory_order_relaxed);
+				notReproducedNames.push_back(std::format("{} ({})", item.name, error));
 				return;
 			}
+			graph = std::make_shared<const slab::mg::MaterialGraph>(std::move(*read));
+		}
+		const auto options = optionsFor(item.options);
+		if (!options) {
+			notReproduced.fetch_add(1, std::memory_order_relaxed);
 			std::scoped_lock lock(mutex);
-			if (converted.terrain || source.notesDefaults) hostDebug.insert(compiled.program->hash.value);
-			if (compiled.program->twoSided) twoSided.insert(compiled.program->hash.value);
-			if (compiled.program->alphaMode == slab::mg::AlphaMode::Blend) blended.insert(compiled.program->hash.value);
-			if (br::render::BrMaterialProgramHasCoverageBuckets(*compiled.program, 0u)) coverage.emplace(compiled.program->hash.value, compiled.program);
-			programs.emplace(compiled.program->hash.value, std::move(source));
-		});
-	result.gaps = gaps.load();
-	result.failed = failed.load();
+			notReproducedNames.push_back(std::format("{} (options '{}')", item.name, item.options));
+			return;
+		}
+		// Content against the first registry; a known program against the first that gives its identity, else the first.
+		slab::mg::CompileResult compiled = slab::mg::CompileMaterial(*graph, *registries.front(), *options);
+		std::shared_ptr<const slab::mg::ProviderRegistry> providers = registries.front();
+		for (std::size_t r = 1; known && r < registries.size() && !(compiled.program && compiled.program->hash.value == item.identity); ++r) {
+			slab::mg::CompileResult again = slab::mg::CompileMaterial(*graph, *registries[r], *options);
+			if (again.program && again.program->hash.value == item.identity) {
+				compiled = std::move(again);
+				providers = registries[r];
+			}
+		}
+		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || !compiled.program || !compiled.program->fitted) {
+			failed.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		const uint64_t hash = compiled.program->hash.value;
+		if (known) {
+			if (hash != item.identity) {
+				// The graph no longer gives the program the runtime made (another library or compiler, or a registry this process does
+				// not have): its new program is compiled anyway, and the runtime's own bind makes the rest.
+				notReproduced.fetch_add(1, std::memory_order_relaxed);
+				std::scoped_lock lock(mutex);
+				notReproducedNames.push_back(std::format("{} ({:016x} now {:016x})", item.name, item.identity, hash));
+			} else {
+				knownCompiled.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+		{
+			std::scoped_lock lock(mutex);
+			auto [it, inserted] = entries.try_emplace(hash);
+			::materials::ProgramSetEntry& entry = it->second;
+			if (inserted) {
+				entry.identity = hash;
+				entry.name = item.name;
+				entry.options = item.options;
+				entry.source = item.graph ? slab::mg::SerializeMaterialGraph(*graph) : item.source;
+			}
+			entry.hostDebug = entry.hostDebug || item.hostDebug;
+			entry.lastSeen = (std::max)(entry.lastSeen, item.seen ? generation : item.lastSeen);
+			if (item.hostDebug) hostDebug.insert(hash);
+			if (programs.contains(hash)) return;
+		}
+		auto source = slab::mg::GenerateProgramHlsl(*compiled.program, *providers);
+		if (!source.ok) {
+			failed.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		std::scoped_lock lock(mutex);
+		if (programs.contains(hash)) return;
+		if (source.notesDefaults) hostDebug.insert(hash);
+		if (compiled.program->twoSided) twoSided.insert(hash);
+		if (compiled.program->alphaMode == slab::mg::AlphaMode::Blend) blended.insert(hash);
+		if (br::render::BrMaterialProgramHasCoverageBuckets(*compiled.program, 0u)) coverage.emplace(hash, compiled.program);
+		entries[hash].fileName = source.fileName;
+		entries[hash].ns = source.ns;
+		programs.emplace(hash, std::move(source));
+	});
+	result.failed += failed.load();
+	result.knownCompiled = knownCompiled.load();
+	result.notReproduced = notReproduced.load();
+	result.dropped = dropped.load();
+	std::sort(notReproducedNames.begin(), notReproducedNames.end());
+	for (std::size_t i = 0; i < notReproducedNames.size() && i < 16u; ++i)
+		spdlog::warn("Material programs (preprocess): known program not reproduced: {}", notReproducedNames[i]);
 
 	// Each program's evaluation shader, as the program bin's pipeline compiles it (RequestBrMaterialEvaluationProgram): the
 	// program's defines only (BrMaterialEvaluationProgramDefines, OP5c.4).
@@ -271,6 +404,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::vector<std::pair<uint32_t, std::string>> coverageFlags; // programmable coverage's bucket flags (OP6.3b), and names
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> pathTraceDefines; // each program's bin defines (stage 9), and
 	std::vector<bool> pathTraceProxy;                                              // whether it is the proxy
+	std::vector<std::vector<std::string>> pathTraceResources;                      // the resource sets it reads (OP9.7)
 	for (const auto& [hash, source] : programs) {
 		std::string error;
 		auto programDefines = br::render::WriteContentProgramSource(source, error);
@@ -349,6 +483,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			coverageCases.push_back(source);
 		pathTraceDefines.push_back(programDefines);
 		pathTraceProxy.push_back(false);
+		pathTraceResources.push_back(source.resources);
 		defines.push_back(std::move(all));
 		names.push_back(source.fileName);
 		written.push_back(source);
@@ -363,6 +498,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			std::vector<org::modules::PipelineShaderDefine> all = programDefines;
 			pathTraceDefines.push_back(programDefines);
 			pathTraceProxy.push_back(true);
+			pathTraceResources.emplace_back();
 			all.push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" }); // as the table registers the proxy (BrMaterialPrograms.cpp)
 			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL", L"PSO_CLOD_RAY_HIT" }) {
 				auto defs = all;
@@ -376,7 +512,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	result.programs = defines.size() - result.reyesVariants - result.voxelVariants - result.proxyVariants - result.rayHitVariants -
 		result.debugVariants;
 	if (!defines.empty()) InitializeShaderArtifactCompiler();
-	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Shaders", defines.size(),
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Shaders", defines.size(),
 		[&](std::size_t index) {
 			const auto desc = ::materials::evaluation::ProgramPipelineDesc(br::render::kMaterialProgramBinFlag, defines[index]);
 			ShaderInfoBundle info;
@@ -434,7 +570,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 			for (const auto& kind : kinds) work.emplace_back(rasterFlags, kind);
 		}
 		std::atomic<std::size_t> forwardFailed{ 0 };
-		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Forward", work.size(),
+		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Forward", work.size(),
 			[&](std::size_t index) {
 				const auto& [rasterFlags, kind] = work[index];
 				const auto desc = clod::CLodHardwareRasterPipelineDesc(kind.first, rasterFlags, false, false, kind.second);
@@ -478,7 +614,7 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		InitializeShaderArtifactCompiler();
 		std::atomic<std::size_t> coverageFailed{ 0 };
 		constexpr std::size_t kPerBucket = 5u;
-		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Coverage", coverageFlags.size() * kPerBucket,
+		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Coverage", coverageFlags.size() * kPerBucket,
 			[&](std::size_t index) {
 				const uint32_t rasterFlags = coverageFlags[index / kPerBucket].first;
 				const std::size_t kind = index % kPerBucket;
@@ -528,7 +664,10 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	// The provider resource sets the written programs read (OP8.2, BrProviderResources.h): written as the set a runtime starts
 	// with, so a warm launch declares them from its first graph and holds no program. The path tracer's library names their
 	// resources (its slot file), after the coverage dispatch's defines, as the runtime compiles it (MakePathTraceState).
-	std::vector<std::pair<std::wstring, std::wstring>> pathTraceLeading = leading;
+	// A launch seeds the sets its registered providers name (BrMaterialProgramSources' resource filter, OP9.7), so a launch with
+	// fewer provider libraries declares fewer: the closest hits are compiled for each registry's sets (one library each).
+	std::vector<std::vector<std::pair<std::wstring, std::wstring>>> pathTraceLeadings;
+	std::vector<std::vector<std::string>> pathTraceUnions; // each library's sets: a program's hit only where its sets all are
 	{
 		std::string resourceError;
 		if (!br::render::BrMaterialProgramSources().WriteResourceSet(written, resourceError)) {
@@ -539,7 +678,44 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		for (const auto& source : written) sets.insert(sets.end(), source.resources.begin(), source.resources.end());
 		std::sort(sets.begin(), sets.end());
 		sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
-		for (auto& define : br::render::BrProviderResourceSlotDefines(sets)) pathTraceLeading.emplace_back(std::move(define.name), std::move(define.value));
+		// The registries are the base and the base with opt-in provider libraries, each a superset of a smaller one (the demo's:
+		// with the splats, with the splats and the example providers). A library's sets are those its registry names beyond the
+		// smaller ones; a launch registers any of the libraries, so its sets are the base's with any subset of theirs.
+		std::vector<std::vector<std::string>> named;
+		for (const auto& registry : registries) {
+			auto& list = named.emplace_back();
+			for (const std::string& set : sets) {
+				if (br::render::ProviderRegistryNamesResourceSet(*registry, set)) list.push_back(set);
+			}
+		}
+		std::ranges::sort(named, [](const auto& a, const auto& b) { return a.size() < b.size(); });
+		std::vector<std::string> baseSets = named.empty() ? std::vector<std::string>{} : named.front();
+		std::vector<std::vector<std::string>> libraries;
+		std::vector<std::string> seen = baseSets;
+		for (std::size_t i = 1; i < named.size(); ++i) {
+			std::vector<std::string> own;
+			for (const std::string& set : named[i]) {
+				if (std::ranges::find(seen, set) == seen.end()) own.push_back(set);
+			}
+			if (own.empty()) continue;
+			seen.insert(seen.end(), own.begin(), own.end());
+			libraries.push_back(std::move(own));
+		}
+		std::vector<std::vector<std::string>> unions;
+		const std::size_t combinations = libraries.size() < 8u ? (std::size_t{ 1 } << libraries.size()) : 1u;
+		for (std::size_t mask = 0; mask < combinations; ++mask) {
+			std::vector<std::string> names = baseSets;
+			for (std::size_t l = 0; l < libraries.size(); ++l) {
+				if (mask & (std::size_t{ 1 } << l)) names.insert(names.end(), libraries[l].begin(), libraries[l].end());
+			}
+			std::ranges::sort(names);
+			if (std::ranges::find(unions, names) == unions.end()) unions.push_back(std::move(names));
+		}
+		pathTraceUnions = unions;
+		for (const auto& names : unions) {
+			auto& pathTraceLeading = pathTraceLeadings.emplace_back(leading);
+			for (auto& define : br::render::BrProviderResourceSlotDefines(names)) pathTraceLeading.emplace_back(std::move(define.name), std::move(define.value));
+		}
 	}
 
 	// Each program's and the proxy's path tracer closest hit (stage 9: compiled at runtime when the program appears,
@@ -547,10 +723,22 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	// a setting turns on at runtime (stage 10), each with the coverage dispatch's defines first (OP6.3c2).
 	if (!pathTraceDefines.empty()) {
 		InitializeShaderArtifactCompiler();
-		auto pathTrace = br::render::PrecompilePathTraceProgramLibraries(pathTraceDefines, pathTraceProxy,
-			br::lens::LensManager::PolynomialShaderDefineSets(), pathTraceLeading);
-		result.pathTraceHits = pathTrace.compiled;
-		for (auto& failure : pathTrace.failed) result.derivedFailures.push_back("path tracer closest hit " + std::move(failure));
+		for (std::size_t u = 0; u < pathTraceLeadings.size(); ++u) {
+			std::vector<std::vector<org::modules::PipelineShaderDefine>> unionDefines;
+			std::vector<bool> unionProxy;
+			for (std::size_t i = 0; i < pathTraceDefines.size(); ++i) {
+				const bool covered = std::ranges::all_of(pathTraceResources[i], [&](const std::string& set) {
+					return std::ranges::find(pathTraceUnions[u], set) != pathTraceUnions[u].end(); });
+				if (!covered) continue;
+				unionDefines.push_back(pathTraceDefines[i]);
+				unionProxy.push_back(pathTraceProxy[i]);
+			}
+			if (unionDefines.empty()) continue;
+			auto pathTrace = br::render::PrecompilePathTraceProgramLibraries(unionDefines, unionProxy,
+				br::lens::LensManager::PolynomialShaderDefineSets(), pathTraceLeadings[u]);
+			result.pathTraceHits += pathTrace.compiled;
+			for (auto& failure : pathTrace.failed) result.derivedFailures.push_back("path tracer closest hit " + std::move(failure));
+		}
 	}
 
 	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every
@@ -566,6 +754,39 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 		spdlog::warn("Content material programs: no displacement dispatch: {}", error);
 	}
 
+	// The program-set archive (OP9.7): each written program with its source and the variants compiled for it, the generation and
+	// the provider registrations, beside the sets written above. A runtime of this build seeds from it.
+	{
+		std::vector<::materials::ProgramSetEntry> archived;
+		for (const auto& source : written) {
+			auto found = entries.find(source.program.value);
+			if (found == entries.end()) continue;
+			::materials::ProgramSetEntry entry = found->second;
+			const bool displaces = ::materials::DisplacementCase(source) != 0u;
+			entry.variants = ::materials::kProgramVariantRayHit | ::materials::kProgramVariantPathTrace;
+			if (displaces) entry.variants |= ::materials::kProgramVariantReyes;
+			if (twoSided.contains(source.program.value)) entry.variants |= ::materials::kProgramVariantVoxel;
+			if (hostDebug.contains(source.program.value)) entry.variants |= ::materials::kProgramVariantDebug;
+			if (blended.contains(source.program.value) && !displaces) entry.variants |= ::materials::kProgramVariantForward;
+			if (const auto c = coverage.find(source.program.value); c != coverage.end()) {
+				if (!displaces) entry.variants |= ::materials::kProgramVariantCoverageBuckets;
+				if (::materials::CoverageCase(*c->second, source) != 0u) entry.variants |= ::materials::kProgramVariantCoverageCase;
+			}
+			archived.push_back(std::move(entry));
+		}
+		std::vector<std::string> providerNames;
+		for (const std::string& name : registries.front()->Names()) {
+			const auto registration = registries.front()->Find(name);
+			providerNames.push_back(std::format("{}@{}", name, registration ? registration->version : 0u));
+		}
+		std::string archiveError;
+		result.archiveWritten = store.WriteProgramEntries(std::move(archived), generation, std::move(providerNames), archiveError);
+		if (!result.archiveWritten) {
+			spdlog::error("Content material programs: the program-set archive was not written: {}", archiveError);
+			result.derivedFailures.push_back("program-set archive: " + archiveError);
+		}
+	}
+	(void)preprocessStart;
 	return result;
 }
 
@@ -576,11 +797,13 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 		"displacing pass bundles compiled with it; {} blended programs, {} forward AVBOIT pipelines; {} programmable coverage programs, {} "
 		"coverage bucket pipelines; coverage dispatch {} over {} programs, {} ray tracing pipeline bundles compiled with it; {} path tracer "
 		"closest hits; {} derived "
-		"shaders did not compile",
+		"shaders did not compile; program-set archive{} generation {}: {} content graphs, {} archived programs, {} usage files ({} unreadable), "
+		"{} known programs compiled again, {} not reproduced, {} dropped unseen{}",
 		descriptions, programs, reyesVariants, voxelVariants, proxyVariants, rayHitVariants, debugVariants, gaps, failed, unwritten, slowestMs, slowest.empty() ? "none" : slowest,
 		displacementDispatch.empty() ? "none" : displacementDispatch, displacementCases, displacingBundles, forwardPrograms, forwardPipelines, coveragePrograms, coveragePipelines,
 		coverageDispatch.empty() ? "none" : coverageDispatch, coverageCases, coverageRayBundles, pathTraceHits,
-		derivedFailures.size());
+		derivedFailures.size(), archiveWritten ? "" : " (not written)", generation, content, archived, usage, usageUnreadable, knownCompiled,
+		notReproduced, dropped, archiveRejected.empty() ? std::string() : "; the previous archive was another build's: " + archiveRejected);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const
@@ -589,6 +812,11 @@ std::string br::assets::RecordedShaderArtifacts::Describe() const
 		"source was not archived (recorded by an older build); {} dropped because they no longer compile; {} switchable variants "
 		"(deferred shading, CLod deep visibility resolve, terrain material evaluation), {} did not compile",
 		resolved, restoredProgramSources, sourceNotArchived, failed, switchableVariants, switchableFailed);
+}
+
+std::shared_ptr<const slab::mg::ProviderRegistry> br::assets::ContentProgramProviderSnapshot()
+{
+	return br::render::ContentProgramProviders();
 }
 
 std::string br::assets::FinishShaderArtifactBatch(std::string_view batch)

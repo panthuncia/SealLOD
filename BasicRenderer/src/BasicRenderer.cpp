@@ -95,6 +95,10 @@
 #include <BasicRenderer/StaticImport/ImportedAssetLibrary.h>
 #include <BasicRenderer/Assets/Import/SceneManifest.h>
 #include <BasicRenderer/StaticImport/StaticImportRuntime.h>
+#include <BasicRenderer/Assets/ShaderArtifactCompilation.h>
+#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include <CLod/CachePaths.h>
+#include <SlabCore/SlabReference.h>
 #include <rhi_interop_dx12.h>
 #include <d3d12sdklayers.h>
 #include "Runtime/Device/RenderDeviceAccess.h"
@@ -2001,6 +2005,82 @@ DemoLaunchDefaults ApplyDemoLaunchDefaults(std::string_view commandLine)
 
 } // namespace
 
+// The demo's preprocess (--preprocess; Materials_Overhaul_Plan.md §11.5 OP9.7): BasicRenderer's preprocess, device-free (DXC
+// only), which the gate and scripts/deploy_demo.ps1 run after a build so that a launch compiles nothing (Materials_Cutover.md W66,
+// D35, D36). WinMain has registered what every launch registers (the overlay source, the kinds, every module's shader prefixes:
+// a shader's store key covers the whole prefix table). This replays the compile manifest (every pipeline a launch compiled, after
+// the shader edits since), then compiles the demo's program set (br::assets::PreprocessMaterialPrograms): every material of the
+// documents under --preprocess-documents (as material.program compiles them), known usage (every program a launch registered),
+// the terrain and proxy programs, against the registry with each opt-in provider library a launch may register. The log says what
+// it did; the exit code is 1 when a shader did not compile.
+#if BASICRENDERER_DEMO_HAS_MTLX
+std::shared_ptr<const ::materials::mtlx::Libraries> DemoMtlxLibraries();
+#endif
+
+int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path& exampleProvidersShaders)
+{
+    const auto start = std::chrono::steady_clock::now();
+    spdlog::info("Demo preprocess: started (cache root {})", clod::GetCacheRootPath().string());
+    br::TaskSchedulerManager::Config schedulerConfig{};
+    schedulerConfig.reserveRenderCpu = false; // no render thread: every core
+    br::TaskSchedulerManager::GetInstance().Initialize(schedulerConfig);
+    br::assets::RegisterHeadlessStaticImportSettings();
+    br::assets::InitializeShaderArtifactCompiler();
+    slab::SetReferenceTableCacheProvider([] { return clod::GetCacheRootPath() / L"slab_reference_tables"; });
+
+    const br::assets::RecordedShaderArtifacts recorded = br::assets::PrecompileRecordedShaderArtifacts();
+    spdlog::info("Demo preprocess: recorded shader bundles: {}", recorded.Describe());
+
+    br::assets::MaterialProgramPreprocess request;
+    std::size_t documents = 0, documentErrors = 0;
+#if BASICRENDERER_DEMO_HAS_MTLX
+    if (const auto directory = FindCommandLinePath(commandLine, "--preprocess-documents")) {
+        const auto libraries = DemoMtlxLibraries();
+        std::error_code error;
+        std::vector<std::filesystem::path> files;
+        for (std::filesystem::recursive_directory_iterator it(*directory, error), end; !error && it != end; it.increment(error)) {
+            if (it->is_regular_file() && it->path().extension() == ".mtlx") files.push_back(it->path());
+        }
+        std::ranges::sort(files);
+        for (const auto& file : files) {
+            if (!libraries) break;
+            const ::materials::mtlx::LoadResult loaded = ::materials::mtlx::LoadFile(*libraries, file.string());
+            ++documents;
+            if (loaded.materials.empty() || loaded.HasErrors()) ++documentErrors;
+            for (const auto& material : loaded.materials) {
+                if (material.proxy) continue;
+                br::assets::MaterialProgramContent content;
+                content.name = file.filename().string() + "#" + material.name;
+                content.graph = std::make_shared<const slab::mg::MaterialGraph>(material.graph);
+                content.options = "plain"; // as material.program compiles them
+                request.content.push_back(std::move(content));
+            }
+        }
+        if (!libraries) spdlog::error("Demo preprocess: the MaterialX libraries do not load; no documents compiled");
+    }
+#else
+    (void)commandLine;
+#endif
+    // The registries a launch may compile against: the base, with the demo splats (BR_DEMO_SPLATS), with the example providers
+    // too (BR_DEMO_EXAMPLE_PROVIDERS). Content compiles against the fullest; a known program against each until one gives its
+    // identity.
+    const auto base = br::assets::ContentProgramProviderSnapshot();
+    br::demo_splats::RegisterBrDemoSplats();
+    const auto splats = br::assets::ContentProgramProviderSnapshot();
+    br::example_providers::RegisterBrExampleProviders(exampleProvidersShaders);
+    request.providers = { br::assets::ContentProgramProviderSnapshot(), base, splats };
+    const br::assets::ContentMaterialPrograms programs = br::assets::PreprocessMaterialPrograms(request);
+    spdlog::info("Demo preprocess: {} documents ({} with no material); material programs: {}", documents, documentErrors, programs.Describe());
+    for (std::size_t i = 0; i < programs.derivedFailures.size() && i < 8u; ++i)
+        spdlog::error("Demo preprocess: derived shader did not compile: {}", programs.derivedFailures[i]);
+    spdlog::info("Demo preprocess: {}", br::assets::FinishShaderArtifactBatch("demo preprocess"));
+    br::TaskSchedulerManager::GetInstance().Cleanup();
+    const bool failed = !programs.derivedFailures.empty() || recorded.switchableFailed != 0u;
+    spdlog::info("Demo preprocess: {} in {:.1f} s", failed ? "FAILED" : "done",
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    return failed ? 1 : 0;
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nShowCmd) {
     //tracy::SetThreadName("Main");
 
@@ -2114,11 +2194,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     g_rendererInputDisabled = commandLine.find("--no-input") != std::string_view::npos;
     if (g_rendererInputDisabled) spdlog::info("--no-input: keyboard and mouse input are ignored");
-    HWND hwnd = InitWindow(hInstance, nShowCmd);
+    // --preprocess (OP9.7): no window and no renderer (RunDemoPreprocess).
+    const bool demoPreprocess = [&] {
+        const auto at = commandLine.find("--preprocess");
+        const auto after = at == std::string_view::npos ? at : at + std::string_view("--preprocess").size();
+        return at != std::string_view::npos && (after == commandLine.size() || commandLine[after] == ' ' || commandLine[after] == '\t');
+    }();
+    HWND hwnd = demoPreprocess ? nullptr : InitWindow(hInstance, nShowCmd);
 
-    spdlog::info("initializing renderer...");
-    RECT clientRect;
-    GetClientRect(hwnd, &clientRect);
+    spdlog::info(demoPreprocess ? "preprocessing..." : "initializing renderer...");
+    RECT clientRect{};
+    if (hwnd) GetClientRect(hwnd, &clientRect);
     UINT x_res = clientRect.right - clientRect.left;
     UINT y_res = clientRect.bottom - clientRect.top;
 
@@ -2163,18 +2249,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         const char* mode = std::getenv("BR_DEMO_EXAMPLE_PROVIDERS");
         return std::string(mode ? mode : "");
     }();
-    const bool exampleProviders = exampleProvidersMode == "startup" || exampleProvidersMode == "late";
+    const bool exampleProviders = !demoPreprocess && (exampleProvidersMode == "startup" || exampleProvidersMode == "late");
+    // Its prefix in every launch and the preprocess (OP9.7): a shader's store key covers the whole prefix table, so one table for
+    // every launch lets one preprocess serve them all.
+    br::example_providers::RegisterBrExampleProvidersShaderRoot(exampleProvidersShaders);
     if (exampleProviders) {
-        br::example_providers::RegisterBrExampleProvidersShaderRoot(exampleProvidersShaders);
         if (exampleProvidersMode == "startup") br::example_providers::RegisterBrExampleProviders(exampleProvidersShaders);
         spdlog::info("Demo: example material providers ({})", exampleProvidersMode);
     }
     // The demo's record list provider demo.splats (OP9.2: splat records holding texture handles over the ground near the origin),
     // opt-in: BR_DEMO_SPLATS=1 registers its provider library now (before anything compiles) and adds its upload pass;
     // demo.splats switches it and names its textures.
-    const bool demoSplats = [] {
+    const bool demoSplats = [&] {
         const char* value = std::getenv("BR_DEMO_SPLATS");
-        return value && value[0] == '1';
+        return !demoPreprocess && value && value[0] == '1';
     }();
     if (demoSplats) {
         br::demo_splats::RegisterBrDemoSplats();
@@ -2193,15 +2281,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // The example surface contributor (Plugins/ExampleContributor, OP8.4: analytic spheres written into the surface with a
     // material program, the coated variant storing records), opt-in: BR_DEMO_EXAMPLE_CONTRIBUTOR=1 adds its prefixes and view
     // interface (before anything compiles) and its pass; example.contributor switches it.
-    const bool exampleContributor = [] {
+    const bool exampleContributor = [&] {
         const char* value = std::getenv("BR_DEMO_EXAMPLE_CONTRIBUTOR");
-        return value && value[0] == '1';
+        return !demoPreprocess && value && value[0] == '1';
     }();
-    if (exampleContributor) {
-        br::example_contributor::RegisterBrExampleContributorShaders(moduleHost, std::filesystem::current_path() / "ExampleContributorShaders",
-            br::shaderstore::SourceRoot() / "shaders" / "host" / "example_contributor");
-        spdlog::info("Demo: example surface contributor");
-    }
+    // Its shaders (prefixes and view interface) in every launch and the preprocess (OP9.7: one prefix table), its pass only when
+    // switched on.
+    br::example_contributor::RegisterBrExampleContributorShaders(moduleHost, std::filesystem::current_path() / "ExampleContributorShaders",
+        br::shaderstore::SourceRoot() / "shaders" / "host" / "example_contributor");
+    if (exampleContributor) spdlog::info("Demo: example surface contributor");
+    if (demoPreprocess) return RunDemoPreprocess(commandLine, exampleProvidersShaders);
     const auto hairRuntime = std::make_shared<br::hair::HairRuntime>();
     // Opt-in: BR_DEMO_CLOD_ALPHA=1 adds CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode).
     br::pipeline::DemoPipelineOptions demoPipelineOptions;
@@ -2856,18 +2945,26 @@ ScriptProgramBindings& ScriptPrograms() {
     return bindings;
 }
 
+#if BASICRENDERER_DEMO_HAS_MTLX
+// The MaterialX libraries scripted documents load against: with the terrain module's libraries (its nodes and the land blend's
+// bodies, OP9.4), so documents may use them. Null when they do not load.
+std::shared_ptr<const ::materials::mtlx::Libraries> DemoMtlxLibraries() {
+    static const std::vector<std::filesystem::path> terrainLibraries{
+        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kProviderLibrary),
+        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kLandLibrary) };
+    static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
+        ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB, terrainLibraries);
+    return libraries;
+}
+#endif
+
 nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args) {
 #if BASICRENDERER_DEMO_HAS_MTLX
     const std::string material = args.value("material", std::string());
     const std::string file = args.value("file", std::string());
     const std::string name = args.value("name", std::string());
     if (material.empty() || file.empty()) throw std::runtime_error("material.program needs 'material' and 'file'");
-    // With the terrain module's libraries (its nodes and the land blend's bodies, OP9.4): documents may use them.
-    static const std::vector<std::filesystem::path> terrainLibraries{
-        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kProviderLibrary),
-        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kLandLibrary) };
-    static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
-        ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB, terrainLibraries);
+    const std::shared_ptr<const ::materials::mtlx::Libraries> libraries = DemoMtlxLibraries();
     if (!libraries) throw std::runtime_error("material.program: cannot load the MaterialX libraries");
     // The module registry as of now: the renderer's host values and the modules' libraries. Before the renderer has registered
     // its own (its first content program does), the host's built-ins with what is there.
@@ -2972,6 +3069,9 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     binding.instance = compiled.instance;
     binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
     if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
+    // Known usage (OP9.7): the document's graph, compiled with default options ("plain"), so the demo's preprocess compiles it.
+    binding.sourceGraph = std::make_shared<const slab::mg::MaterialGraph>(source->graph);
+    binding.compileOptions = "plain";
     // `displacement_bound`: the largest displacement of a displacing program, object units (MaterialProgramBinding).
     binding.displacementBound = args.value("displacement_bound", 0.0f);
     // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the

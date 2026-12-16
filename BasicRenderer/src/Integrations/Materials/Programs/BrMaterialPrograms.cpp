@@ -21,6 +21,7 @@
 #include <Materials/ProviderLibrary.h>
 #include <Materials/ProxyProgram.h>
 #include <Materials/SurfaceContract.h>
+#include <SlabCore/MaterialGraphSerial.h>
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
 
@@ -272,6 +273,18 @@ namespace br::render {
 
 	::materials::ProgramSourceStore& BrMaterialProgramSources() {
 		static ::materials::ProgramSourceStore store(br::shaderstore::SourceRoot() / L"generated", GetCacheRootPath() / L"shaders", ModuleLog);
+		// The archive's resource union names every set the preprocess's registries read; this launch declares those its own
+		// registered providers name (a launch without the demo splats does not declare theirs). OP9.7. ContentProgramProviders
+		// registers the renderer's own first (EnsureBrMaterialProviders, which does not use the store): a seed before them would
+		// drop the terrain's sets while the seeded displacement dispatch calls the terrain program.
+		static const bool filtered = [] {
+			store.SetResourceFilter([](std::string_view set) {
+				const auto registry = ContentProgramProviders();
+				return registry && ProviderRegistryNamesResourceSet(*registry, set);
+			});
+			return true;
+		}();
+		(void)filtered;
 		return store;
 	}
 
@@ -728,6 +741,19 @@ namespace br::render {
 		}
 		for (const auto& [level, message] : registration.notes) ModuleLog(level, message);
 		const uint32_t programIndex = registration.program;
+		spdlog::info("Material programs: program {} is {} (first bound for '{}')", programIndex, fileKey, binding.material);
+		// Known usage (OP9.7): the program's source, so the next preprocess compiles it again, whatever made it.
+		if (binding.sourceGraph) {
+			::materials::ProgramSetEntry usage;
+			usage.identity = binding.program->hash.value;
+			usage.fileName = binding.source.fileName;
+			usage.ns = binding.source.ns;
+			usage.name = binding.material;
+			usage.options = binding.compileOptions;
+			usage.hostDebug = binding.hostEvaluationDebug;
+			usage.source = slab::mg::SerializeMaterialGraph(*binding.sourceGraph);
+			BrMaterialProgramSources().RecordUsage(usage);
+		}
 		if (programIndex != m_programs.size()) throw std::logic_error("the program table and the runtime disagree on program indices");
 		auto program = std::make_unique<Program>();
 		program->rt = &m_runtime.Program(programIndex);

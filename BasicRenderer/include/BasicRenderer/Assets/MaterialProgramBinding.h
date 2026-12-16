@@ -35,6 +35,13 @@ namespace br::render {
 		// The program's evaluation has a host node with debug outputs (terrain's views and RVT telemetry): its bins take the
 		// evaluation's debug dimensions (MaterialBinKeys.h kMaterialProgramHostDebugViews, kMaterialProgramHostRvtTelemetry).
 		bool hostEvaluationDebug = false;
+		// The graph the program compiled from and the name of the options it compiled with (OP9.7: "content" for
+		// ContentProgramOptions, "plain" for default CompileOptions): a program the renderer registers is recorded with them as
+		// known usage in the program-set archive (Materials/ProgramSetArchive.h), so the next preprocess compiles it again with no
+		// content. Null: not recorded. Read when the bind registers the program (a caller binding synchronously may pass a
+		// non-owning pointer).
+		std::shared_ptr<const slab::mg::MaterialGraph> sourceGraph;
+		std::string compileOptions = "content";
 	};
 
 } // namespace br::render

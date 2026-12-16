@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-16, after OP9.6b; OP9.6 closed)
+# Materials overhaul: session handoff (2026-12-16, after OP9.7a)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
@@ -56,14 +56,15 @@ once, then work from the plan.
   `gltf_extensions/`; the `gltf-extensions` and `gltf-extensions-pt` scenarios and the gate's `check_gltf_extensions`
   (tile measures, W131). Raster against path traced fails as known on anisotropy and iridescence (W127) and on sheen and
   specular (D80). **OP9.5d is done** (2026-12-16, §17 row; §11.5 "As built, OP9.5d"): D80 fixed (the prefiltered environment cubemap was RGBA8 UNorm, clamping the specular IBL at 1; now RGBA16F, its BC6H cache renamed `_prefiltered_hdr_`, the prefilter's samples scaled per mip), W127 closed (IBL bakes Fresnel and Frame extensions), D81 (glTF sheen weighted by max colour) and D82 (IBL diffuse under a cover takes its mean transmission) fixed; every `gltf-extensions` row judged again (sheen with W133's allowance). The demo and SaveLab references were retaken (old set in `build/materials_gate/reference_backup_20261216_op95d`, deletable after OP9.6). **OP9.6a is done** (2026-12-16, §17 row; §11.5 OP9.6 "Split", "As built, OP9.6a"): D84 fixed (block compressors precompiled, one readback timeline), D83's cause recorded (raster's delta sun on a sharp coat; a lighting change, open), W122 closed (brlib `br_usd_preview_surface_*`), SlabCore's `MaterialSurfaceShaders` (the standard surface mapping shared by the loader and networks) and `BuildSurfaceNetwork` (UsdShade networks of MaterialX nodes through the node table), D87 fixed, W137. **OP9.6b is done and OP9.6 closed** (2026-12-16, §17 rows; §11.5 "As built, OP9.6b"): the USD importer reads UsdShade networks (`mtlx` context, `ND_*` ids, UsdPreviewSurface's own nodes) and `sourceAsset` `.mtlx` documents (through `ORGMaterialsMtlx`) into `MaterialGraphSource` (`USDMaterialNetwork.h`); existing UsdPreviewSurface content builds through brlib's functions; displacement and BRNifly content keep descriptions (W138, W139); W93's USD half (float primvars as streams, `st` reads bound as texture sets); manifest version 13 stores the source; `make_fixtures.py`'s `usd_materials/` and the `usd-materials`/`usd-materials-pt` scenarios (`check_usd_materials`, W140 allowances). D88 recorded (fixed for networks). Next is **OP9.7** (offline program sets and cache formats).
-- **Next free numbers:** **D89** and **W146** (OP9.6b used D88 and W138-W145; OP9.6a used D87 and W137; OP9.5d used D81-D86 and W133-W136; OP9.5c used D80 and W130-W132; OP9.5b used D78-D79 and W125-W129; OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+- **OP9.7a is done** (2026-12-16, §17 row; §11.5 "As built, OP9.7a"): the program-set archive (`program_set.bin`, Materials `ProgramSetArchive.h`; replaces `resource_set.txt`, `displacement_set.txt`, `coverage_set.txt`), graph serialization (SlabCore `MaterialGraphSerial.h`), known usage (`MaterialsPrograms/usage/`), BasicRenderer's preprocess API (`LowerMaterialDescriptions`, `PreprocessMaterialPrograms`), the demo's device-free `--preprocess` (gate step `demo-preprocess`; the demo step now fails any post-side compile; W66, D35, D36 closed) and SARP on the API. **OP9.7b remains:** W88 (an owner decision: MaterialX as a dependency of `ORGMaterials`), and the demo preprocess importing scenes (W146). W121 is OP10's.
+- **Next free numbers:** **D91** and **W151** (OP9.7a used D89-D90 and W146-W150; OP9.6b used D88 and W138-W145; OP9.6a used D87 and W137; OP9.5d used D81-D86 and W133-W136; OP9.5c used D80 and W130-W132; OP9.5b used D78-D79 and W125-W129; OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
   and W109-W110; OP9.3b used W111).
 - **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.5d and preprocessed (OP9.5d's
   preprocess, run 20261216_020700: 39 programs, 0 gaps). SARP's environment cache holds the new
   `sky_prefiltered_hdr_2048_bc6h.dds`, written by OP9.5d's first SaveLab launch (D84: that launch compiled the BC6H compressor
   on first use; later launches load the cache with 0 compiles); the old `sky_prefiltered_2048_bc6h.dds` is unused and
-  deletable once no pre bundle older than OP9.5d is needed. The demo is not preprocessed (W66: its first launch after a
-  shader change compiles on demand; `program-kinds` and `instance` can fail that launch and pass warm).
+  deletable once no pre bundle older than OP9.5d is needed. The demo is preprocessed since OP9.7a: run the gate's `demo-preprocess` step after every build or shader edit (a
+  launch that registers a program no earlier launch did still compiles it once; the next preprocess takes it, W146).
   `build/materials_gate/reference` was retaken at OP9.5d (demo default set, which includes the `baselines` and `growth-pt`
   path-traced references, and SaveLab `census,terrain,terrain-pt,terrain-rays,terrain-grass`; `reference/op84_grass` kept);
   its backup `build/materials_gate/reference_backup_20261216_op95d` (18 GB, the OP9.3b set) is deletable after OP9.6.
@@ -76,7 +77,7 @@ once, then work from the plan.
      points as built).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP8.1 to OP8.5 and the OP8 close-out row.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D88 and workarounds W1-W145. Next free are **D89** and **W146**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D90 and workarounds W1-W150. Next free are **D91** and **W151**.
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md) (LS1-LS6: `fold` and the `land` function are OP9's) and
    [Materials_Language_Reference.md](Materials_Language_Reference.md).
 4. The module READMEs: `Plugins/Materials/README.md`, `Plugins/ExampleMaterialKinds`, `Plugins/ExampleMaterialProviders`,
@@ -252,7 +253,7 @@ into a coat if its content wants one (Q1), and the plan's §9 (Authoring and con
 
 OP9 is planned in the plan's §11.5 (re-scoped to the library side; the Skyrim library and SARP's lowering are OP10), with
 stages OP9.1 to OP9.8 and OP9.3b. The owner answered its questions Q1-Q4 on 2026-12-15 (§4 above). OP9.1 to OP9.4 and
-OP9.3b and OP9.5a are done. Next is OP9.5b (W77), then OP9.5c; OP9.6 (USD) is independent.
+OP9.3b and OP9.5a are done. OP9.5, OP9.6 and OP9.7a are done; next is OP9.7b (W88 by the owner's decision, W146), then OP9.8.
 
 ## 9. Traps worth knowing before touching code
 
