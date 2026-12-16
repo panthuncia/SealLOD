@@ -600,8 +600,9 @@ namespace slab {
 					}
 				}
 				ExtensionWords(static_cast<uint32_t>(e.kind)); // rejects kinds storage has no payload for
-				if (IsFuzz(form.closures[i].parameters) && KindOf(e.kind).Interface() == ExtensionInterface::Distribution) {
-					throw std::invalid_argument("EncodeSurface: a Fuzz closure has no specular lobe for a Distribution extension");
+				if (IsFuzz(form.closures[i].parameters)) {
+					// Every interface modulates the specular lobe (OP9.5b), which a Fuzz closure has not.
+					throw std::invalid_argument("EncodeSurface: a Fuzz closure has no specular lobe for an extension");
 				}
 				table = table || e.kind != ExtensionKind::Glint;
 				entries.push_back({ static_cast<uint32_t>(i), &e });

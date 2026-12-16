@@ -45,7 +45,7 @@ namespace slab {
 	struct EvaluatedSurface {
 		std::vector<SurfaceClosure> closures;
 		std::vector<SurfaceCover> covers;
-		// At most kMaxExtensionsPerClosure per closure; Evaluate applies each Distribution extension to its closure's specular
+		// At most kMaxExtensionsPerClosure per closure; Evaluate applies each extension, by its interface, to its closure's specular
 		// (S' = 1 + strength (S - 1)).
 		std::vector<SurfaceExtension> extensions;
 		Vec3 emission;

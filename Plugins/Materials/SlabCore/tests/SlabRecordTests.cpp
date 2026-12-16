@@ -19,6 +19,8 @@
 #include "SlabCore/SlabNormalForm.h"
 #include "SlabCore/SlabRecord.h"
 #include "SlabCore/SlabStorage.h"
+#include "SlabCore/SlabSurface.h"
+#include "SlabCore/SlabTables.h"
 
 using namespace slab;
 
@@ -98,6 +100,9 @@ namespace {
 		RegisterClosureKind(kRecord8);
 		RegisterExtensionKind(kExtension1);
 		RegisterExtensionKind(kExtension2);
+		// The materials module's Fresnel and Frame extensions (OP9.5b, SlabKinds.h).
+		RegisterExtensionKind(ThinFilmExtension());
+		RegisterExtensionKind(AnisotropyExtension());
 	}
 
 	// The bounds the doc states (Materials_Storage_Layout.md §6). Each check records the worst value seen.
@@ -628,6 +633,141 @@ namespace {
 		return rows;
 	}
 
+	// The Fresnel and Frame extensions (OP9.5b): THIN_FILM and ANISOTROPY on one closure (the table, two extensions), alone and
+	// with a glint. Their words come back exactly (word 0's strength bits aside) and the decoded record, lit with its extensions by
+	// SlabSurfaceModel (each interface's factor), lights within the record's tolerance of the original. Each extension changes the
+	// lighting, and at strength 0 or at weight 0 (factor 0, anisotropy 0) it lights as the base alone.
+	void TestTypedExtensions() {
+		const SlabTables tables = BuildSlabTables();
+		const auto pairs = Pairs();
+		const auto words = [](const ExtensionKindModel& kind, std::vector<double> parameters, double strength) {
+			RecordExtension e;
+			e.kind = kind.Id();
+			e.words = kind.Encode(parameters);
+			e.strength = strength;
+			return e;
+		};
+		const auto surfaceOf = [&](const SlabParameters& p, Vec3 normal, const std::vector<RecordExtension>& extensions) {
+			EvaluatedSurface surface;
+			surface.closures.push_back(MakeSlabClosure(p, normal));
+			for (const RecordExtension& r : extensions) {
+				if (r.kind == ExtensionKind::Glint) {
+					surface.extensions.push_back(MakeGlintExtension(GlintContextOf(r), 0, r.strength));
+					continue;
+				}
+				SurfaceExtension e;
+				e.kind = r.kind;
+				e.payload = KindOf(r.kind).PayloadOf(r.words);
+				e.closure = 0;
+				e.strength = r.strength;
+				surface.extensions.push_back(e);
+			}
+			return SlabSurfaceModel(tables, surface);
+		};
+		const auto worst = [&](const SlabSurfaceModel& a, const SlabSurfaceModel& b) {
+			double w = 0.0;
+			for (const auto& [l, v] : pairs) {
+				const Vec3 x = a.Evaluate(l, v).Total(), y = b.Evaluate(l, v).Total();
+				for (int c = 0; c < 3; ++c) w = (std::max)(w, std::abs(x[c] - y[c]) / (std::max)(std::abs(y[c]), 1.0e-3));
+			}
+			return w;
+		};
+		SlabParameters metal;
+		metal.diffuseAlbedo = Splat(0.0);
+		metal.f0 = { 0.95, 0.64, 0.54 };
+		metal.roughness = 0.35;
+		SlabParameters dielectric;
+		dielectric.diffuseAlbedo = { 0.4, 0.3, 0.2 };
+		dielectric.f0 = Splat(0.04);
+		dielectric.roughness = 0.5;
+		const Vec3 normal = Normalize({ 0.2, -0.1, 1.0 });
+		const Vec3 tangent = Normalize({ 1.0, 0.3, -0.2 });
+		int cases = 0;
+		for (const SlabParameters& p : { metal, dielectric }) {
+			for (int variant = 0; variant < 3; ++variant) {
+				std::vector<RecordExtension> extensions;
+				if (variant != 1) extensions.push_back(words(ThinFilmExtension(), { 0.9, 380.0, 1.4 }, 1.0));
+				if (variant != 0) extensions.push_back(words(AnisotropyExtension(), { 0.8, tangent.x, tangent.y, tangent.z }, 1.0));
+				RecordSurface s;
+				NormalFormClosure c;
+				c.parameters = p;
+				c.weight = 1.0;
+				s.form.closures = { c };
+				s.extras.resize(1);
+				s.extras[0].normal = normal;
+				s.extras[0].extensions = extensions;
+				const EncodedSurface e = EncodeSurface(s);
+				Require(DecodeRecordHeader(e.header).extensionTable, "a Fresnel or Frame extension is stored in the table");
+				const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+				Require(d.extras.size() == 1 && d.extras[0].extensions.size() == extensions.size(), "typed extensions: count round trip");
+				for (size_t x = 0; x < extensions.size(); ++x) {
+					const RecordExtension& de = d.extras[0].extensions[x];
+					Require(de.kind == extensions[x].kind, "typed extensions: kind round trip (in order)");
+					KindWords expected = extensions[x].words;
+					expected[0] &= 0x03ffffffu;
+					Require(de.words == expected, "typed extensions: words round trip");
+					Within("extension: strength", std::abs(de.strength - extensions[x].strength), 0.5 / 63.0 + 1.0e-12, "unorm6: 1/126");
+				}
+				const SlabSurfaceModel original = surfaceOf(p, normal, extensions);
+				const SlabSurfaceModel decoded = surfaceOf(d.form.closures[0].parameters, d.extras[0].normal, d.extras[0].extensions);
+				Within("lighting: typed extensions decoded against the original", worst(decoded, original), 1.0e-2,
+					"max |a - b| / max(|b|, 1e-3) over 210 pairs");
+				// Each extension changes the lighting; at strength 0, or at weight 0, it is the base alone.
+				const SlabSurfaceModel base = surfaceOf(p, normal, {});
+				Require(worst(original, base) > 0.05, "typed extensions change the lighting");
+				std::vector<RecordExtension> off = extensions;
+				for (RecordExtension& x : off) x.strength = 0.0;
+				Require(worst(surfaceOf(p, normal, off), base) < 1.0e-12, "typed extensions at strength 0 light as the base");
+				std::vector<RecordExtension> zero;
+				if (variant != 1) zero.push_back(words(ThinFilmExtension(), { 0.0, 380.0, 1.4 }, 1.0));
+				if (variant != 0) zero.push_back(words(AnisotropyExtension(), { 0.0, tangent.x, tangent.y, tangent.z }, 1.0));
+				Require(worst(surfaceOf(p, normal, zero), base) < 1.0e-12, "typed extensions at weight 0 light as the base");
+				++cases;
+			}
+		}
+		// With a glint on the same closure: the glint, then the thin film (two extensions, the table), at strengths unorm6 holds.
+		{
+			GlintContext g;
+			g.cell = { 17, 5 };
+			g.fraction = { 0.3, 0.6 };
+			g.level = 7;
+			g.blend = 0.5;
+			g.sigma = { 0.8, 0.1, 0.7 };
+			g.microRoughness = 0.05;
+			RecordSurface s;
+			NormalFormClosure c;
+			c.parameters = metal;
+			s.form.closures = { c };
+			s.extras.resize(1);
+			s.extras[0].normal = normal;
+			s.extras[0].extensions = { MakeGlintRecordExtension(g, 42.0 / 63.0), words(ThinFilmExtension(), { 1.0, 520.0, 1.3 }, 21.0 / 63.0) };
+			const EncodedSurface e = EncodeSurface(s);
+			const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+			Require(d.extras[0].extensions.size() == 2 && d.extras[0].extensions[1].kind == ThinFilmExtension().Id(), "glint and thin film round trip");
+			Within("lighting: typed extensions decoded against the original",
+				worst(surfaceOf(d.form.closures[0].parameters, d.extras[0].normal, d.extras[0].extensions), surfaceOf(metal, normal, s.extras[0].extensions)),
+				1.0e-2, "max |a - b| / max(|b|, 1e-3) over 210 pairs");
+			++cases;
+		}
+		// A Fresnel or Frame extension on a Fuzz closure is refused, as a Distribution one is.
+		{
+			RecordSurface s;
+			NormalFormClosure c;
+			c.parameters.kind = ClosureKind::Fuzz;
+			s.form.closures = { c };
+			s.extras.resize(1);
+			s.extras[0].extensions = { words(AnisotropyExtension(), { 0.5 }, 1.0) };
+			bool refused = false;
+			try {
+				EncodeSurface(s);
+			} catch (const std::invalid_argument&) {
+				refused = true;
+			}
+			Require(refused, "a Frame extension on a Fuzz closure is refused");
+		}
+		std::printf("typed extensions: %d cases (thin film, anisotropy, both, with a glint)\n", cases);
+	}
+
 	// The guide projection keeps today's meanings on today's surfaces (layout 2, D6): a coat over a base shows the coat's normal
 	// and roughness and the base's colours; a fuzz lies on the interface beneath it.
 	void TestGuideMeanings() {
@@ -779,6 +919,7 @@ int main() {
 		TestSimplePixel();
 		TestRecordFields();
 		const std::vector<LightRow> rows = TestLighting();
+		TestTypedExtensions();
 		TestGuideMeanings();
 		TestRejections();
 		TestPoolAddressing();

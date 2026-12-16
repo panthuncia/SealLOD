@@ -73,6 +73,22 @@ void RegisterExtensionKind(const slab::ExtensionKindModel& kind, KindShaderRoot 
     AddRoot(std::move(root));
 }
 
+void RegisterGltfExtensionKinds()
+{
+    // Their HLSL is under the module's own prefix (MaterialsShaders/include/), which every host registers: no root of their own.
+    for (const slab::ExtensionKindModel* kind : { &slab::ThinFilmExtension(), &slab::AnisotropyExtension() }) {
+        if (slab::FindExtensionKind(kind->Name()) == nullptr) {
+            RegisterExtensionKind(*kind, {});
+        }
+    }
+}
+
+bool GltfExtensionKindsRegistered()
+{
+    return slab::FindExtensionKind(slab::ThinFilmExtension().Name()) == &slab::ThinFilmExtension()
+        && slab::FindExtensionKind(slab::AnisotropyExtension().Name()) == &slab::AnisotropyExtension();
+}
+
 std::vector<KindShaderRoot> RegisteredKindShaderRoots()
 {
     std::lock_guard lock(RootsMutex());

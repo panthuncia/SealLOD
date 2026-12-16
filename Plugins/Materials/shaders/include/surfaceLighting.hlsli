@@ -636,7 +636,7 @@ struct MaterialsLightingSurface
 {
     SlabSurfaceClosure closures[MATERIALS_LIGHTING_MAX_CLOSURES]; // weight 0: absent
     SlabSurfaceCover covers[MATERIALS_LIGHTING_MAX_CLOSURES];     // each closure's interface as a cover
-    // The Distribution extensions: bit c * MATERIALS_EXTENSION_SLOTS + k for closure c's k-th, its words as storage holds them
+    // The extensions: bit c * MATERIALS_EXTENSION_SLOTS + k for closure c's k-th, its words as storage holds them
     // (its payload is decoded per light, PayloadOf) and its strength.
     uint extensions;
     uint4 extensionWords[MATERIALS_LIGHTING_MAX_CLOSURES][MATERIALS_EXTENSION_UNITS];
@@ -756,19 +756,25 @@ SlabSurfaceResponse MaterialsLightingClosure(SlabSurfaceClosure closure, float3 
     return r;
 }
 
-// Extension `bit`'s factor on its closure's specular (bit: closure i = bit / MATERIALS_EXTENSION_SLOTS, slot k the rest):
-// 1 + strength (S(h) - 1), S its kind's Modulation (slabKinds.hlsli SlabExtensionKindModulation). One call site for every
-// extension: the glint is some 5000 DXIL instructions, so a per-closure unrolled call would multiply it by the closure count.
-// Its inputs are selected; without registered extension kinds the kind is the glint's, so the dispatch folds to it.
-float MaterialsLightingExtension(MaterialsLightingSurface s, uint bit, float3 l, float3 v)
+// Registered Fresnel or Frame extension kinds exist (OP9.5b): lighting dispatches on each extension's interface, the factor on a
+// closure's specular is per channel and a Frame extension turns its closure's frame. Without them the code below is the
+// Distribution path alone, as before.
+#if SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT > 0 || SLAB_REGISTERED_FRAME_EXTENSION_COUNT > 0
+#define MATERIALS_LIGHTING_TYPED_EXTENSIONS 1
+#define MATERIALS_LIGHTING_FACTOR float3
+#else
+#define MATERIALS_LIGHTING_TYPED_EXTENSIONS 0
+#define MATERIALS_LIGHTING_FACTOR float
+#endif
+
+// Closure i's extension in slot k: its stored words, strength and kind, selected (constant or run-time i and k). Without
+// registered extension kinds the kind is the glint's, so every dispatch on it folds.
+void MaterialsLightingExtensionSlot(MaterialsLightingSurface s, uint i, uint slot, out uint4 words0, out uint4 words1, out float strength, out uint kind)
 {
-    const uint i = bit / MATERIALS_EXTENSION_SLOTS;
-    const uint slot = bit - i * MATERIALS_EXTENSION_SLOTS;
-    const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s, i);
-    uint4 words0 = uint4(0u, 0u, 0u, 0u);
-    uint4 words1 = uint4(0u, 0u, 0u, 0u);
-    float strength = 0.0f;
-    uint kind = SLAB_EXTENSION_KIND_GLINT;
+    words0 = uint4(0u, 0u, 0u, 0u);
+    words1 = uint4(0u, 0u, 0u, 0u);
+    strength = 0.0f;
+    kind = SLAB_EXTENSION_KIND_GLINT;
     [unroll]
     for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
     {
@@ -786,19 +792,91 @@ float MaterialsLightingExtension(MaterialsLightingSurface s, uint bit, float3 l,
 #endif
         }
     }
-    const SlabFrame frame = SlabMakeFrame(closure.normal);
+}
+
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+// Closure i's frame: SlabMakeFrame of its normal, turned by its Frame extension when it has one (applied before the closure's local
+// frame, so every extension on it reads directions in the turned frame; closure kinds are isotropic, so its BSDF does not change).
+SlabFrame MaterialsLightingClosureFrame(MaterialsLightingSurface s, uint i, SlabFrame frame)
+{
+    uint list = s.extensionList[0];
+    [unroll]
+    for (uint c = 1; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+    {
+        list = i == c ? s.extensionList[c] : list;
+    }
+    [unroll]
+    for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+    {
+        const uint kind = MaterialsExtensionListKind(list, k);
+        [branch]
+        if (k < MaterialsExtensionListCount(list) && SlabExtensionKindInterface(kind) == SLAB_EXTENSION_INTERFACE_FRAME)
+        {
+            uint4 words0;
+            uint4 words1;
+            float strength;
+            uint slotKind;
+            MaterialsLightingExtensionSlot(s, i, k, words0, words1, strength, slotKind);
+            SlabSurfaceExtension e = SlabExtensionKindPayloadOf(kind, words0, words1);
+            e.kind = kind;
+            e.closure = i;
+            e.strength = strength;
+            frame = SlabExtensionKindTangentFrame(e, frame);
+        }
+    }
+    return frame;
+}
+#endif
+
+// Extension `bit`'s factor on its closure's specular (bit: closure i = bit / MATERIALS_EXTENSION_SLOTS, slot k the rest), by its
+// kind's interface (slabKinds.hlsli): Distribution 1 + strength (S(h) - 1), S the kind's Modulation; Fresnel (per channel)
+// 1 + strength (F - 1), F its FresnelFactor at l . h over the closure's F0 (Shape's specular colour) and F90 (the Slab payload's,
+// 1 for other kinds); Frame 1 + strength (M - 1), M its FrameModulation in the turned frame. One call site for every extension:
+// the glint is some 5000 DXIL instructions, so a per-closure unrolled call would multiply it by the closure count.
+MATERIALS_LIGHTING_FACTOR MaterialsLightingExtension(MaterialsLightingSurface s, uint bit, float3 l, float3 v)
+{
+    const uint i = bit / MATERIALS_EXTENSION_SLOTS;
+    const uint slot = bit - i * MATERIALS_EXTENSION_SLOTS;
+    const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s, i);
+    uint4 words0;
+    uint4 words1;
+    float strength;
+    uint kind;
+    MaterialsLightingExtensionSlot(s, i, slot, words0, words1, strength, kind);
+    SlabFrame frame = SlabMakeFrame(closure.normal);
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+    frame = MaterialsLightingClosureFrame(s, i, frame);
+#endif
     const float3 ll = SlabToLocal(frame, l);
     const float3 vl = SlabToLocal(frame, v);
     if (ll.z <= 0.0f || vl.z <= 0.0f)
     {
         return 1.0f;
     }
-    const float roughness = SlabClosureKindShape(closure).roughness;
+    const SlabClosureShape shape = SlabClosureKindShape(closure);
+    const float roughness = shape.roughness;
     SlabSurfaceExtension e = SlabExtensionKindPayloadOf(kind, words0, words1);
     e.kind = kind;
     e.closure = i;
     e.strength = strength;
-    const float modulation = SlabExtensionKindModulation(e, roughness * roughness, normalize(ll + vl), frame);
+    const float3 h = normalize(ll + vl);
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+    const uint face = SlabExtensionKindInterface(kind);
+    [branch]
+    if (face == SLAB_EXTENSION_INTERFACE_FRESNEL)
+    {
+        const float3 f90 = closure.kind == SLAB_CLOSURE_KIND_SLAB ? closure.p2.rgb : 1.0f.xxx;
+        const float3 f = SlabExtensionKindFresnelFactor(e, shape.specularColor, f90, saturate(dot(ll, h)));
+        return 1.0f + strength * (f - 1.0f);
+    }
+    [branch]
+    if (face == SLAB_EXTENSION_INTERFACE_FRAME)
+    {
+        const float m = SlabExtensionKindFrameModulation(e, roughness * roughness, ll, vl);
+        return 1.0f + strength * (m - 1.0f);
+    }
+#endif
+    const float modulation = SlabExtensionKindModulation(e, roughness * roughness, h, frame);
     return 1.0f + strength * (modulation - 1.0f);
 }
 
@@ -845,7 +923,7 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
 {
     float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
     MaterialsLightingCoverTransmission(s, l, tauL);
-    float modulation[MATERIALS_LIGHTING_MAX_CLOSURES];
+    MATERIALS_LIGHTING_FACTOR modulation[MATERIALS_LIGHTING_MAX_CLOSURES];
     [unroll]
     for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
     {
@@ -857,7 +935,7 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
     {
         const uint bit = firstbitlow(extensions);
         extensions &= extensions - 1u;
-        const float factor = MaterialsLightingExtension(s, bit, l, v);
+        const MATERIALS_LIGHTING_FACTOR factor = MaterialsLightingExtension(s, bit, l, v);
         const uint c = bit / MATERIALS_EXTENSION_SLOTS;
         [unroll]
         for (uint k = 0; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)

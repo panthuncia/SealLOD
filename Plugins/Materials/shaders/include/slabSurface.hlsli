@@ -74,9 +74,9 @@ struct SlabSurfaceCover
     float3 emissionScale;
 };
 
-// A Distribution extension (SlabCore SurfaceExtension): a factor on one closure's specular D with mean 1
-// (ISlabDistributionExtension), so the closure's F, G, albedos, sampler and layering stay its own. Evaluate applies
-// 1 + strength (S - 1). A surface holds at most SLAB_SURFACE_MAX_EXTENSIONS (extensionCount).
+// A closure extension (SlabCore SurfaceExtension): a factor on one closure's specular by its interface (Distribution: on D with
+// mean 1; Fresnel: per channel, its F over the closure's; Frame: in the frame it turns, applied before the closure's local frame),
+// so the closure's albedos, sampler and layering stay its own. Evaluate applies 1 + strength (S - 1). A surface holds at most SLAB_SURFACE_MAX_EXTENSIONS (extensionCount).
 struct SlabSurfaceExtension
 {
     uint kind;              // SLAB_EXTENSION_KIND_*
@@ -404,7 +404,17 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
             break;
         }
         const SlabSurfaceClosure closure = s.closures[i];
-        const SlabFrame frame = SlabMakeFrame(closure.normal);
+        // A Frame extension turns the closure's frame before anything reads directions in it (OP9.5b).
+        SlabFrame frame = SlabMakeFrame(closure.normal);
+        [unroll]
+        for (uint f = 0; f < SLAB_SURFACE_MAX_EXTENSIONS; ++f)
+        {
+            [branch]
+            if (f < s.extensionCount && s.extensions[f].closure == i && SlabExtensionKindInterface(s.extensions[f].kind) == SLAB_EXTENSION_INTERFACE_FRAME)
+            {
+                frame = SlabExtensionKindTangentFrame(s.extensions[f], frame);
+            }
+        }
         const float3 ll = SlabToLocal(frame, l);
         const float3 vl = SlabToLocal(frame, v);
         if (ll.z <= 0.0f || vl.z <= 0.0f)
@@ -418,8 +428,25 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
             [branch]
             if (e < s.extensionCount && s.extensions[e].closure == i)
             {
-                const float roughness = SlabClosureKindShape(closure).roughness;
-                const float m = SlabExtensionKindModulation(s.extensions[e], roughness * roughness, normalize(ll + vl), frame);
+                // Each interface's factor on the specular (surfaceLighting.hlsli MaterialsLightingExtension's rule).
+                const SlabClosureShape shape = SlabClosureKindShape(closure);
+                const float alpha = shape.roughness * shape.roughness;
+                const float3 h = normalize(ll + vl);
+                const uint face = SlabExtensionKindInterface(s.extensions[e].kind);
+                float3 m;
+                if (face == SLAB_EXTENSION_INTERFACE_FRESNEL)
+                {
+                    const float3 f90 = closure.kind == SLAB_CLOSURE_KIND_SLAB ? closure.p2.rgb : 1.0f.xxx;
+                    m = SlabExtensionKindFresnelFactor(s.extensions[e], shape.specularColor, f90, saturate(dot(ll, h)));
+                }
+                else if (face == SLAB_EXTENSION_INTERFACE_FRAME)
+                {
+                    m = SlabExtensionKindFrameModulation(s.extensions[e], alpha, ll, vl).xxx;
+                }
+                else
+                {
+                    m = SlabExtensionKindModulation(s.extensions[e], alpha, h, frame).xxx;
+                }
                 r.specular *= 1.0f + s.extensions[e].strength * (m - 1.0f);
             }
         }

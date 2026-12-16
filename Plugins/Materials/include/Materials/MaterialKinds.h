@@ -40,10 +40,18 @@ struct KindShaderRoot {
 // std::invalid_argument when a different schema is already registered for its id.
 void RegisterClosureKind(const slab::ClosureKindModel& kind, KindShaderRoot root);
 // An extension's node definition is registered with it (SlabCore MaterialGraph.h RegisteredExtensionSchema: br_ext_<name>, an
-// operator on a surface with the model's ParameterInputs). Throws as slab::RegisterExtensionKind does (a Fresnel or Frame
-// extension: no lighting dispatch yet, Materials_Cutover.md W77), and std::invalid_argument when a different schema is
-// already registered for its node.
+// operator on a surface with the model's ParameterInputs). Throws as slab::RegisterExtensionKind does, and
+// std::invalid_argument when a different schema is already registered for its node.
 void RegisterExtensionKind(const slab::ExtensionKindModel& kind, KindShaderRoot root);
+
+// The module's glTF extension kinds (OP9.5b; SlabCore SlabKinds.h): THIN_FILM (Fresnel, KHR_materials_iridescence) and
+// ANISOTROPY (Frame, KHR_materials_anisotropy), with their br_ext_thin_film and br_ext_anisotropy nodes. Opt-in, as any
+// registered kind: a host that registers them compiles the Fresnel and Frame lighting dispatch into every slab-lighting shader
+// (and a second extension slot), one that does not keeps its shaders as they were and the glTF importer keeps those
+// materials' base. Idempotent; before the host closes registration.
+void RegisterGltfExtensionKinds();
+// Whether both are registered.
+bool GltfExtensionKindsRegistered();
 
 // The shader roots registered with kinds, in registration order (one per distinct prefix).
 std::vector<KindShaderRoot> RegisteredKindShaderRoots();

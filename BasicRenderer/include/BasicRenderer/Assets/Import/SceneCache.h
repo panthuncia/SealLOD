@@ -69,7 +69,8 @@ namespace br::import
 	// without it. 2: OpenPBR descriptions, the coat/fuzz slots and the glTF KHR_materials_* lowering (Slab_Implementation_Plan.md
 	// P5.2). 3: glints as slab glint parameters (MaterialGlint, P5b.2). 4: registered closure kinds (MaterialExtensionKind,
 	// P5b.5). 5: the material's source, the library's glTF arguments (Materials_Overhaul_Plan.md OP9.5), not a description.
-	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 5;
+	// 6: KHR_materials_iridescence and KHR_materials_anisotropy in those arguments (OP9.5b).
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 6;
 
 	struct SceneCacheMaterial
 	{

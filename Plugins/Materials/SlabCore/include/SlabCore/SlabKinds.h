@@ -17,7 +17,10 @@
 //
 // An extension (ExtensionKindModel) is a typed modulation of one closure's lobe, at most kMaxExtensionsPerClosure per closure:
 // a kind id, a declared payload size in 16-byte units and an interface (Distribution: a mean-1 factor on the specular D, as
-// the built-in Glint; Fresnel; Frame). Its strength s scales it toward the smooth lobe: S' = 1 + s (S - 1).
+// the built-in Glint; Fresnel: a per-channel factor on the specular, its F over the closure's Schlick F; Frame: the closure's
+// tangent frame and a factor on the specular in it). Its strength s scales it toward the smooth lobe: S' = 1 + s (S - 1). The
+// fit's last resort for an extension (DropExtension) drops a Distribution one and bakes a Fresnel or Frame one into the
+// closure's F0, F90 and roughness (Bake).
 //
 // Registered kinds (P5b.5, OP8.1). Ids 0-15 are the built-in kinds below; a module registers more, ids 16-31 (SlabKindIds.h),
 // before the renderer compiles its first shader: RegisterClosureKind (which registers the kind's CoverModel() too, when it has
@@ -214,6 +217,31 @@ namespace slab {
 			return 1.0;
 		}
 
+		// Fresnel (OP9.5b): the per-channel factor on the closure's specular at cosTheta = l . h, the extension's F over the
+		// closure's own Schlick F(f0, f90, cosTheta) (f0 Shape's specular colour; f90 the Slab payload's, 1 for other kinds).
+		// The surface applies the strength (F' = 1 + s (F - 1)). Zero-weight parameters give 1.
+		virtual Vec3 FresnelFactor(const SurfaceExtension& e, Vec3 f0, Vec3 f90, double cosTheta) const {
+			(void)e, (void)f0, (void)f90, (void)cosTheta;
+			return Splat(1.0);
+		}
+		// Frame (OP9.5b): the closure's frame with this extension, from `frame` (MakeLocalFrame of the closure's normal): the same
+		// normal, its tangent turned. Applied before the closure's local frame: every extension on the closure, and the Frame
+		// extension's own factor, read directions in it. Built-in and registered closure kinds are isotropic, so their BSDF does
+		// not change with it.
+		virtual LocalFrame TangentFrame(const SurfaceExtension& e, const LocalFrame& frame) const;
+		// Frame: the factor on the closure's specular for l and v in that frame (local, normal +z), whose GGX alpha is alpha.
+		// The surface applies the strength.
+		virtual double FrameModulation(const SurfaceExtension& e, double alpha, Vec3 l, Vec3 v) const {
+			(void)e, (void)alpha, (void)l, (void)v;
+			return 1.0;
+		}
+		// Fresnel and Frame: the fit's last resort (DropExtension) bakes the extension at strength s into the closure's Slab
+		// parameters (F0, F90, roughness); the others pass through. A Distribution extension is dropped (the default).
+		virtual SlabParameters Bake(const SurfaceExtension& e, double strength, const SlabParameters& p) const {
+			(void)e, (void)strength;
+			return p;
+		}
+
 		// The extension's own parameters, as its node definition publishes them (MaterialGraph.h RegisteredExtensionSchema): at
 		// most 4 x Units() floats, consecutive Encode parameters in declaration order.
 		virtual std::vector<KindRecordInput> ParameterInputs() const { return {}; }
@@ -249,8 +277,7 @@ namespace slab {
 	// an id outside 16-31, an id or name already taken, a closure kind's RecordWords() other than 4 or 8 or RecordInputs() past
 	// it, an extension's Units() other than 1 or 2 or ParameterInputs() past 4 x Units(), and std::logic_error once
 	// registration is closed. RegisterClosureKind also registers kind.CoverModel() when it is not null (ids 16-31, the same
-	// checks). RegisterExtensionKind throws std::invalid_argument for a Fresnel or Frame extension: lighting has no dispatch for
-	// those interfaces yet (Materials_Cutover.md W77).
+	// checks).
 	void RegisterClosureKind(const ClosureKindModel& kind);
 	void RegisterExtensionKind(const ExtensionKindModel& kind);
 	// Ends registration: the renderer calls it before its first shader compile, since the generated dispatch is part of every
@@ -270,10 +297,12 @@ namespace slab {
 	// SLAB_REGISTERED_KIND_LIMITS_HLSLI; SLAB_REGISTERED_KIND_LIMITS_ONLY stops there): SLAB_REGISTERED_CLOSURE_KIND_COUNT,
 	// SLAB_REGISTERED_EXTENSION_KIND_COUNT, SLAB_REGISTERED_RECORD_WORDS (4, or 8 when a kind's record is 32 bytes),
 	// SLAB_EXTENSION_SLOTS (1 with no registered extension kind: the glint's slot alone, else 2), SLAB_EXTENSION_SLOT_UNITS (the
-	// widest extension's units), SlabRegisteredClosureKindRecordWords and SlabRegisteredExtensionKindUnits. Then the dispatch:
-	// the kinds' ids and includes, SlabRegisteredClosureKind* (the ISlabClosureKind methods, FromBase, EncodeRecord, MakeCover:
-	// false for a kind keeping the default cover role), SlabRegisteredCoverKind*, SlabRegisteredExtensionKindModulation,
-	// PayloadOf and Encode. With no registered kind it is the module's checked-in stub.
+	// widest extension's units), SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT and SLAB_REGISTERED_FRAME_EXTENSION_COUNT (lighting
+	// compiles those interfaces' dispatch only when some kind has them), SlabRegisteredClosureKindRecordWords and
+	// SlabRegisteredExtensionKindUnits. Then the dispatch: the kinds' ids and includes, SlabRegisteredClosureKind* (the
+	// ISlabClosureKind methods, FromBase, EncodeRecord, MakeCover: false for a kind keeping the default cover role),
+	// SlabRegisteredCoverKind*, SlabRegisteredExtensionKind* (Interface, one dispatch per interface's methods over the kinds of
+	// that interface, Bake, PayloadOf and Encode). With no registered kind it is the module's checked-in stub.
 	std::string GenerateRegisteredKindsHlsl();
 
 	// The Slab closure kind: the slab BSDF (GGX specular with Kulla and Conty's reciprocal multiple-scattering compensation over
@@ -318,6 +347,30 @@ namespace slab {
 	// blend, 0, 0), the context as deferred storage holds it. Its stored words are EncodeGlint's, strength in word 1 bits 26-31.
 	SurfaceExtension MakeGlintExtension(const GlintContext& c, uint32_t closure, double strength = 1.0);
 	GlintContext GlintExtensionContext(const SurfaceExtension& e);
+
+	// The materials module's glTF extension kinds (OP9.5b; SlabExtensionsGltf.cpp, HLSL slabExtensionThinFilm.hlsli and
+	// slabExtensionAnisotropy.hlsli in the module's shaders/include/). Registered kinds (ids kThinFilmExtensionId,
+	// kAnisotropyExtensionId): a host registers them (materials::RegisterGltfExtensionKinds) before it compiles, or the glTF
+	// importer keeps the base without them.
+	//
+	// THIN_FILM, a one-unit Fresnel extension: KHR_materials_iridescence's thin film (Belcour and Barla 2017, as the glTF
+	// sample renderer evaluates it), F = mix(Schlick(f0, f90), I(f0, cosTheta), factor) over the closure's F. Parameters
+	// (node br_ext_thin_film): factor, thickness (nm), ior (the film's). Stored words: 1 asfloat(factor in [0, 1]), 2 thickness
+	// (nm, clamped to [0, 2000]), 3 the film's IOR (clamped to [1, 3]). Payload p0 = (factor, thickness, ior, 0).
+	//
+	// ANISOTROPY, a one-unit Frame extension: KHR_materials_anisotropy. The frame's tangent is the stored direction projected into
+	// the closure's tangent plane; the factor is the anisotropic GGX's D G2 (alpha_t = mix(alpha, 1, strength^2) along it,
+	// alpha_b = alpha) over the isotropic one's. Parameters (node br_ext_anisotropy): strength, direction (world). Stored words:
+	// 1 asfloat(strength in [0, 1]), 2 the direction octahedral (two 16-bit snorms, x low). Payload p0 = (strength, direction).
+	const ExtensionKindModel& ThinFilmExtension();
+	const ExtensionKindModel& AnisotropyExtension();
+	SurfaceExtension MakeThinFilmExtension(double factor, double thicknessNm, double ior, uint32_t closure = 0, double strength = 1.0);
+	SurfaceExtension MakeAnisotropyExtension(double anisotropy, Vec3 direction, uint32_t closure = 0, double strength = 1.0);
+	// KHR_materials_iridescence's I(cosTheta) for a film of `ior` and `thicknessNm` over a base of normal-incidence Fresnel f0, in
+	// air (the sample renderer's evalIridescence, its sensitivity fit and XYZ to Rec.709 matrix).
+	Vec3 ThinFilmFresnel(double ior, double thicknessNm, Vec3 f0, double cosTheta);
+	// The anisotropic GGX's alphas for an isotropic alpha and a KHR anisotropy strength: (alpha_t, alpha_b).
+	std::array<double, 2> AnisotropicAlphas(double alpha, double anisotropy);
 
 	// A closure's kind closure (MakeSlabClosure, MakeFuzzClosure, or a registered kind's FromBase of its base and record).
 	SurfaceClosure MakeKindClosure(const SlabParameters& p, Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0, int cover = kSurfaceNoCover);

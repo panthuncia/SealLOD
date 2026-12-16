@@ -111,15 +111,31 @@ namespace slab {
 		SurfaceResponse sum;
 		for (size_t i = 0; i < m_surface.closures.size(); ++i) {
 			const SurfaceClosure& closure = m_surface.closures[i];
-			const LocalFrame frame = MakeLocalFrame(closure.normal);
+			// A Frame extension turns the closure's frame before anything reads directions in it (OP9.5b).
+			LocalFrame frame = MakeLocalFrame(closure.normal);
+			for (const SurfaceExtension& e : m_surface.extensions) {
+				if (e.closure == i && KindOf(e).Interface() == ExtensionInterface::Frame) frame = KindOf(e).TangentFrame(e, frame);
+			}
 			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
 			if (ll.z <= 0.0 || vl.z <= 0.0) continue;
 			SurfaceResponse r = KindOf(closure).EvaluateLocal(m_tables, closure, ll, vl);
 			for (const SurfaceExtension& e : m_surface.extensions) {
-				if (e.closure != i || KindOf(e).Interface() != ExtensionInterface::Distribution) continue;
-				const double roughness = KindOf(closure).Shape(m_tables, closure).roughness;
-				const double modulation = KindOf(e).Modulation(e, roughness * roughness, Normalize(ll + vl), frame);
-				r.specular = r.specular * (1.0 + e.strength * (modulation - 1.0));
+				if (e.closure != i) continue;
+				// Each interface's factor on the specular, 1 + strength (S - 1) (slabSurface.hlsli, surfaceLighting.hlsli).
+				const ClosureShape shape = KindOf(closure).Shape(m_tables, closure);
+				const double alpha = shape.roughness * shape.roughness;
+				const Vec3 h = Normalize(ll + vl);
+				Vec3 m;
+				switch (KindOf(e).Interface()) {
+				case ExtensionInterface::Fresnel: {
+					const Vec3 f90 = closure.kind == ClosureKind::Slab ? Vec3{ closure.payload[8], closure.payload[9], closure.payload[10] } : Splat(1.0);
+					m = KindOf(e).FresnelFactor(e, shape.specularColor, f90, std::clamp(Dot(ll, h), 0.0, 1.0));
+					break;
+				}
+				case ExtensionInterface::Frame: m = Splat(KindOf(e).FrameModulation(e, alpha, ll, vl)); break;
+				default: m = Splat(KindOf(e).Modulation(e, alpha, h, frame)); break;
+				}
+				r.specular = r.specular * (Splat(1.0) + (m - Splat(1.0)) * e.strength);
 			}
 			const SurfaceResponse transfer = ClosureTransfer(closure, l, v);
 			sum.diffuse += r.diffuse * transfer.diffuse * ll.z;

@@ -1,0 +1,303 @@
+#include "SlabCore/SlabKinds.h"
+
+// The materials module's glTF extension kinds (OP9.5b; SlabKinds.h): THIN_FILM (Fresnel) and ANISOTROPY (Frame). Their HLSL twins
+// are the module's shaders/include/slabExtensionThinFilm.hlsli and slabExtensionAnisotropy.hlsli; Encode is in float arithmetic
+// so both write the same bits.
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+#include "SlabCore/SlabSurface.h"
+#include "SlabKindMath.h"
+
+namespace slab {
+
+	using namespace detail;
+
+	namespace {
+
+		// ---- THIN_FILM ----
+
+		inline constexpr float kThinFilmMaxThickness = 2000.0f;
+		inline constexpr float kThinFilmMinIor = 1.0f;
+		inline constexpr float kThinFilmMaxIor = 3.0f;
+
+		double SchlickScalar(double f0, double cosTheta) {
+			const double m = 1.0 - std::clamp(cosTheta, 0.0, 1.0);
+			return f0 + (1.0 - f0) * m * m * m * m * m;
+		}
+
+		double IorToFresnel0(double transmitted, double incident) {
+			const double r = (transmitted - incident) / (transmitted + incident);
+			return r * r;
+		}
+
+		// The sample renderer's evalSensitivity: the film's phase response integrated against the CIE matching functions (a
+		// Gaussian fit), to Rec.709.
+		Vec3 EvalSensitivity(double opd, Vec3 shift) {
+			const double phase = 2.0 * kPi * opd * 1.0e-9;
+			const Vec3 val{ 5.4856e-13, 4.4201e-13, 5.2481e-13 };
+			const Vec3 pos{ 1.6810e+06, 1.7953e+06, 2.2084e+06 };
+			const Vec3 var{ 4.3278e+09, 9.3046e+09, 6.6121e+09 };
+			Vec3 xyz;
+			for (int i = 0; i < 3; ++i) {
+				xyz[i] = val[i] * std::sqrt(2.0 * kPi * var[i]) * std::cos(pos[i] * phase + shift[i]) * std::exp(-phase * phase * var[i]);
+			}
+			xyz.x += 9.7470e-14 * std::sqrt(2.0 * kPi * 4.5282e+09) * std::cos(2.2399e+06 * phase + shift.x) * std::exp(-4.5282e+09 * phase * phase);
+			xyz = xyz * (1.0 / 1.0685e-7);
+			return { 3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z, -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z,
+				0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z };
+		}
+
+		// F = mix(S, I, factor) for the payload's film, over S.
+		Vec3 ThinFilmFactor(const KindPayload& p, Vec3 f0, Vec3 f90, double cosTheta, double weight) {
+			const double factor = std::clamp(p[0], 0.0, 1.0) * weight;
+			if (factor <= 0.0) return Splat(1.0);
+			const Vec3 s = Schlick(Clamp01(f0), Clamp01(f90), cosTheta);
+			const Vec3 i = ThinFilmFresnel(p[2], p[1], f0, cosTheta);
+			Vec3 r;
+			for (int c = 0; c < 3; ++c) r[c] = 1.0 + factor * (i[c] / (std::max)(s[c], 1.0e-6) - 1.0);
+			return r;
+		}
+
+		class ThinFilmExtensionModel final : public ExtensionKindModel {
+		public:
+			ExtensionKind Id() const override { return static_cast<ExtensionKind>(kThinFilmExtensionId); }
+			std::string_view Name() const override { return "THIN_FILM"; }
+			std::string_view HlslType() const override { return "SlabExtensionThinFilm"; }
+			std::string_view HlslInclude() const override { return "MaterialsShaders/include/slabExtensionThinFilm.hlsli"; }
+			ExtensionInterface Interface() const override { return ExtensionInterface::Fresnel; }
+			uint32_t Units() const override { return 1; }
+
+			Vec3 FresnelFactor(const SurfaceExtension& e, Vec3 f0, Vec3 f90, double cosTheta) const override {
+				return ThinFilmFactor(e.payload, f0, f90, cosTheta, 1.0);
+			}
+
+			// The film at strength s baked into F0: the cosine-weighted average of F = mix(S, I, s factor) (Gauss-Legendre, eight
+			// points; exact for Schlick's polynomial), matched by Schlick's average F0 + (F90 - F0) / 21.
+			SlabParameters Bake(const SurfaceExtension& e, double strength, const SlabParameters& p) const override {
+				static constexpr double kNodes[8] = { -0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+					0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363 };
+				static constexpr double kWeights[8] = { 0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
+					0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763 };
+				const Vec3 f0 = Clamp01(p.f0), f90 = Clamp01(p.f90);
+				Vec3 average;
+				for (int k = 0; k < 8; ++k) {
+					const double mu = 0.5 * (kNodes[k] + 1.0);
+					const Vec3 s = Schlick(f0, f90, mu);
+					const Vec3 f = s * ThinFilmFactor(e.payload, f0, f90, mu, std::clamp(strength, 0.0, 1.0));
+					average += f * (0.5 * kWeights[k] * 2.0 * mu);
+				}
+				SlabParameters out = p;
+				out.f0 = Clamp01((average * 21.0 - f90) * (1.0 / 20.0));
+				return out;
+			}
+
+			std::vector<KindRecordInput> ParameterInputs() const override {
+				return { { "factor", 1, false, { 1.0, 0.0, 0.0, 0.0 } }, { "thickness", 1, false, { 400.0, 0.0, 0.0, 0.0 } },
+					{ "ior", 1, false, { 1.3, 0.0, 0.0, 0.0 } } };
+			}
+
+			// parameters: the factor (1 when absent) clamped to [0, 1], the thickness in nm (400) clamped to [0, 2000], the film's
+			// IOR (1.3) clamped to [1, 3].
+			KindWords Encode(std::span<const double> p) const override {
+				const auto at = [&](size_t i, float fallback) { return i < p.size() ? float(p[i]) : fallback; };
+				const auto clamp = [](float x, float lo, float hi) { return (std::min)((std::max)(x, lo), hi); };
+				const float factor = clamp(at(0, 1.0f), 0.0f, 1.0f);
+				const float thickness = clamp(at(1, 400.0f), 0.0f, kThinFilmMaxThickness);
+				const float ior = clamp(at(2, 1.3f), kThinFilmMinIor, kThinFilmMaxIor);
+				return { 0u, std::bit_cast<uint32_t>(factor), std::bit_cast<uint32_t>(thickness), std::bit_cast<uint32_t>(ior), 0u, 0u, 0u, 0u };
+			}
+
+			KindPayload PayloadOf(const KindWords& w) const override {
+				return { double(std::bit_cast<float>(w[1])), double(std::bit_cast<float>(w[2])), double(std::bit_cast<float>(w[3])), 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+			}
+
+			std::vector<SurfaceExtension> ExampleExtensions() const override {
+				return { MakeThinFilmExtension(1.0, 400.0, 1.3), MakeThinFilmExtension(0.6, 250.0, 1.8), MakeThinFilmExtension(1.0, 900.0, 1.1) };
+			}
+		};
+
+		// ---- ANISOTROPY ----
+
+		// The direction's octahedral code in float arithmetic (slabExtensionAnisotropy.hlsli SlabAnisotropyEncodeDirection): two
+		// 16-bit snorms (round half up of 32767 x), x in the low half. A zero direction is +z.
+		uint32_t EncodeDirection(float x, float y, float z) {
+			float l1 = std::abs(x) + std::abs(y) + std::abs(z);
+			if (!(l1 > 1.0e-20f)) {
+				x = 0.0f, y = 0.0f, z = 1.0f, l1 = 1.0f;
+			}
+			float px = x / l1, py = y / l1;
+			if (z < 0.0f) {
+				const float ox = (1.0f - std::abs(py)) * (px >= 0.0f ? 1.0f : -1.0f);
+				const float oy = (1.0f - std::abs(px)) * (py >= 0.0f ? 1.0f : -1.0f);
+				px = ox, py = oy;
+			}
+			const int32_t qx = int32_t(std::floor(std::clamp(px, -1.0f, 1.0f) * 32767.0f + 0.5f));
+			const int32_t qy = int32_t(std::floor(std::clamp(py, -1.0f, 1.0f) * 32767.0f + 0.5f));
+			return (uint32_t(qx) & 0xFFFFu) | ((uint32_t(qy) & 0xFFFFu) << 16);
+		}
+
+		Vec3 DecodeDirection(uint32_t word) {
+			double px = double(int16_t(uint16_t(word & 0xFFFFu))) / 32767.0, py = double(int16_t(uint16_t(word >> 16))) / 32767.0;
+			const double z = 1.0 - std::abs(px) - std::abs(py);
+			if (z < 0.0) {
+				const double ox = (1.0 - std::abs(py)) * (px >= 0.0 ? 1.0 : -1.0);
+				const double oy = (1.0 - std::abs(px)) * (py >= 0.0 ? 1.0 : -1.0);
+				px = ox, py = oy;
+			}
+			return Normalize(Vec3{ px, py, z });
+		}
+
+		double AnisotropicLambda(double at, double ab, Vec3 w) {
+			const double z2 = (std::max)(w.z * w.z, 1.0e-12);
+			return 0.5 * (-1.0 + std::sqrt(1.0 + (at * at * w.x * w.x + ab * ab * w.y * w.y) / z2));
+		}
+
+		double AnisotropicD(double at, double ab, Vec3 h) {
+			if (h.z <= 0.0) return 0.0;
+			const double x = h.x / at, y = h.y / ab;
+			const double d = x * x + y * y + h.z * h.z;
+			return 1.0 / (kPi * at * ab * d * d);
+		}
+
+		class AnisotropyExtensionModel final : public ExtensionKindModel {
+		public:
+			ExtensionKind Id() const override { return static_cast<ExtensionKind>(kAnisotropyExtensionId); }
+			std::string_view Name() const override { return "ANISOTROPY"; }
+			std::string_view HlslType() const override { return "SlabExtensionAnisotropy"; }
+			std::string_view HlslInclude() const override { return "MaterialsShaders/include/slabExtensionAnisotropy.hlsli"; }
+			ExtensionInterface Interface() const override { return ExtensionInterface::Frame; }
+			uint32_t Units() const override { return 1; }
+
+			LocalFrame TangentFrame(const SurfaceExtension& e, const LocalFrame& frame) const override {
+				const Vec3 direction{ e.payload[1], e.payload[2], e.payload[3] };
+				const Vec3 t = direction - frame.n * Dot(frame.n, direction);
+				const double l2 = Dot(t, t);
+				if (!(l2 > 1.0e-12)) return frame; // the direction along the normal: no tangent
+				LocalFrame out;
+				out.n = frame.n;
+				out.t = t * (1.0 / std::sqrt(l2));
+				out.b = Cross(out.n, out.t);
+				return out;
+			}
+
+			double FrameModulation(const SurfaceExtension& e, double alpha, Vec3 l, Vec3 v) const override {
+				const double anisotropy = std::clamp(e.payload[0], 0.0, 1.0);
+				if (anisotropy <= 0.0 || l.z <= 0.0 || v.z <= 0.0) return 1.0;
+				const std::array<double, 2> a = AnisotropicAlphas(alpha, anisotropy);
+				const Vec3 h = Normalize(l + v);
+				const double isotropic = GgxDLocal(alpha, h) / (1.0 + Lambda(alpha, l.z) + Lambda(alpha, v.z));
+				if (!(isotropic > 1.0e-30)) return 1.0;
+				const double anisotropic = AnisotropicD(a[0], a[1], h) / (1.0 + AnisotropicLambda(a[0], a[1], l) + AnisotropicLambda(a[0], a[1], v));
+				return anisotropic / isotropic;
+			}
+
+			// The anisotropic lobe at strength s baked into the roughness: alpha moves toward sqrt((alpha_t^2 + alpha_b^2) / 2).
+			SlabParameters Bake(const SurfaceExtension& e, double strength, const SlabParameters& p) const override {
+				const double roughness = std::clamp(p.roughness, 0.0, 1.0);
+				const double alpha = roughness * roughness;
+				const std::array<double, 2> a = AnisotropicAlphas(alpha, std::clamp(e.payload[0], 0.0, 1.0));
+				const double baked = std::sqrt(0.5 * (a[0] * a[0] + a[1] * a[1]));
+				SlabParameters out = p;
+				out.roughness = std::sqrt(alpha + std::clamp(strength, 0.0, 1.0) * (baked - alpha));
+				return out;
+			}
+
+			std::vector<KindRecordInput> ParameterInputs() const override {
+				return { { "strength", 1, false, { 0.0, 0.0, 0.0, 0.0 } }, { "direction", 3, false, { 1.0, 0.0, 0.0, 0.0 } } };
+			}
+
+			// parameters: the strength (0 when absent) clamped to [0, 1], then the direction's x, y, z ((1, 0, 0) where absent).
+			KindWords Encode(std::span<const double> p) const override {
+				const float a = (std::min)((std::max)(p.size() > 0 ? float(p[0]) : 0.0f, 0.0f), 1.0f);
+				const float x = p.size() > 1 ? float(p[1]) : 1.0f, y = p.size() > 2 ? float(p[2]) : 0.0f, z = p.size() > 3 ? float(p[3]) : 0.0f;
+				return { 0u, std::bit_cast<uint32_t>(a), EncodeDirection(x, y, z), 0u, 0u, 0u, 0u, 0u };
+			}
+
+			KindPayload PayloadOf(const KindWords& w) const override {
+				const Vec3 d = DecodeDirection(w[2]);
+				return { double(std::bit_cast<float>(w[1])), d.x, d.y, d.z, 0, 0, 0, 0, 0, 0, 0, 0 };
+			}
+
+			std::vector<SurfaceExtension> ExampleExtensions() const override {
+				return { MakeAnisotropyExtension(0.8, { 1.0, 0.5, 0.3 }), MakeAnisotropyExtension(0.4, { 0.2, -1.0, -0.4 }),
+					MakeAnisotropyExtension(1.0, { 0.0, 0.0, 1.0 }) };
+			}
+		};
+
+		const ThinFilmExtensionModel kThinFilm;
+		const AnisotropyExtensionModel kAnisotropy;
+
+	} // namespace
+
+	Vec3 ThinFilmFresnel(double eta2, double thicknessNm, Vec3 baseF0, double cosTheta1) {
+		const double outside = 1.0;
+		const double t = std::clamp(thicknessNm / 0.03, 0.0, 1.0);
+		const double iridescenceIor = outside + (eta2 - outside) * (t * t * (3.0 - 2.0 * t));
+		const double c1 = std::clamp(cosTheta1, 0.0, 1.0);
+		const double sinTheta2Sq = (outside / iridescenceIor) * (outside / iridescenceIor) * (1.0 - c1 * c1);
+		const double cosTheta2Sq = 1.0 - sinTheta2Sq;
+		if (cosTheta2Sq < 0.0) return Splat(1.0);
+		const double cosTheta2 = std::sqrt(cosTheta2Sq);
+		const double r0 = IorToFresnel0(iridescenceIor, outside);
+		const double r12 = SchlickScalar(r0, c1);
+		const double t121 = 1.0 - r12;
+		const double phi12 = iridescenceIor < outside ? kPi : 0.0;
+		const double phi21 = kPi - phi12;
+		Vec3 r23, phi23;
+		for (int c = 0; c < 3; ++c) {
+			const double f = std::clamp(baseF0[c], 0.0, 0.9999);
+			const double sqrtF0 = std::sqrt(f);
+			const double baseIor = (1.0 + sqrtF0) / (1.0 - sqrtF0);
+			r23[c] = SchlickScalar(IorToFresnel0(baseIor, iridescenceIor), cosTheta2);
+			phi23[c] = baseIor < iridescenceIor ? kPi : 0.0;
+		}
+		const double opd = 2.0 * iridescenceIor * thicknessNm * cosTheta2;
+		const Vec3 phi = Splat(phi21) + phi23;
+		Vec3 r123, rs, i, cm;
+		for (int c = 0; c < 3; ++c) {
+			r123[c] = std::clamp(r12 * r23[c], 1.0e-5, 0.9999);
+			rs[c] = t121 * t121 * r23[c] / (1.0 - r123[c]);
+			i[c] = r12 + rs[c];
+			cm[c] = rs[c] - t121;
+		}
+		for (int m = 1; m <= 2; ++m) {
+			const Vec3 sm = EvalSensitivity(double(m) * opd, phi * double(m)) * 2.0;
+			for (int c = 0; c < 3; ++c) {
+				cm[c] *= std::sqrt(r123[c]);
+				i[c] += cm[c] * sm[c];
+			}
+		}
+		return { (std::max)(i.x, 0.0), (std::max)(i.y, 0.0), (std::max)(i.z, 0.0) };
+	}
+
+	std::array<double, 2> AnisotropicAlphas(double alpha, double anisotropy) {
+		const double a = std::clamp(anisotropy, 0.0, 1.0);
+		const double ab = std::clamp(alpha, 1.0e-3, 1.0);
+		return { ab + (1.0 - ab) * a * a, ab };
+	}
+
+	const ExtensionKindModel& ThinFilmExtension() { return kThinFilm; }
+	const ExtensionKindModel& AnisotropyExtension() { return kAnisotropy; }
+
+	SurfaceExtension MakeThinFilmExtension(double factor, double thicknessNm, double ior, uint32_t closure, double strength) {
+		SurfaceExtension e;
+		e.kind = kThinFilm.Id();
+		e.payload = kThinFilm.PayloadOf(kThinFilm.Encode(std::vector<double>{ factor, thicknessNm, ior }));
+		e.closure = closure;
+		e.strength = strength;
+		return e;
+	}
+
+	SurfaceExtension MakeAnisotropyExtension(double anisotropy, Vec3 direction, uint32_t closure, double strength) {
+		SurfaceExtension e;
+		e.kind = kAnisotropy.Id();
+		e.payload = kAnisotropy.PayloadOf(kAnisotropy.Encode(std::vector<double>{ anisotropy, direction.x, direction.y, direction.z }));
+		e.closure = closure;
+		e.strength = strength;
+		return e;
+	}
+
+} // namespace slab

@@ -610,7 +610,7 @@ As built at OP8's close (2026-12-15). The column "How" names the entry point; "E
 | Custom node | §3.4: a `nodedef` with a `brhlsl` implementation, or a registered `Function` provider of its name. Optional CPU twin (LS2). | Custom surface nodes (OP7.2) output one Slab closure, with or without a glint. | terrain's `ND_terrain_surface` |
 | Closure kind | `materials::RegisterClosureKind(model, shaderRoot)` (OP8.1): a `ClosureKindModel` (evaluate, albedo, sampling, shape, `RecordInputs`, `EncodeRecord`, `FromBase`, cover role, CPU twin) and an HLSL struct implementing `ISlabClosureKind`; ids 16-31. | Stored as a Slab base plus a record of 16 or 32 B (layout 8). Per-pixel inputs from the graph; any number per pixel within the budget. The fit merges or folds it through the generic `ToSlab` (from its shape and albedos), not a per-kind `Merge`. | `EXTERNAL_DIFFUSE`, `EXTERNAL_TWO_TONE` |
 | Cover | A closure kind's role (`CoverModel`, `MakeCover`), registered with its closure kind (Q3 (c)). | No standalone cover kind (`RegisterCoverKind` removed in OP8.1): a cover is its closure's interface and stores nothing of its own. | `TEST_VEIL` (tests) |
-| Closure extension | `materials::RegisterExtensionKind(model, shaderRoot)` (OP8.1): an `ExtensionKindModel` (interface, units, parameters, `Encode`, `PayloadOf`, CPU twin) and its HLSL; ids 16-31. | Up to two per closure, in 16-byte units, listed in the record's extension table. Only the Distribution interface has a lighting dispatch (W77). Each has a drop-or-bake fit move. Glint is the first Distribution extension. | `EXAMPLE_BRUSH`; `TEST_RIPPLE` (tests) |
+| Closure extension | `materials::RegisterExtensionKind(model, shaderRoot)` (OP8.1): an `ExtensionKindModel` (interface, units, parameters, `Encode`, `PayloadOf`, CPU twin) and its HLSL; ids 16-31. | Up to two per closure, in 16-byte units, listed in the record's extension table. Each interface has its lighting dispatch (OP9.5b, W77 closed): Distribution modulates the specular lobe, Fresnel scales it by `FresnelFactor` over Schlick's, Frame turns the closure's local frame (`TangentFrame`) and scales the lobe (`FrameModulation`). Each has a drop-or-bake fit move (Distribution drops; Fresnel and Frame `Bake` into F0, F90 and roughness). Glint is the first Distribution extension. | `EXAMPLE_BRUSH`; `TEST_RIPPLE` (tests); the Materials module's `THIN_FILM` (Fresnel) and `ANISOTROPY` (Frame), registered by `materials::RegisterGltfExtensionKinds` |
 | Overlay source | §7.2 (b), `Materials/OverlaySources.h` (OP7.1, OP7.6a): a distance function and a surface function, a weight policy and a near limit. | Composed after evaluation in the compose pass, raster only (W59, W60). | the terrain source; `demo.ground` |
 | Contributor | `materials::RegisterContributorProgram(graph, providers, options)` (OP8.4): any surface graph, the host's providers injected; with `records`, a full surface through `MaterialsWriteSurfaceForm`. | The pass owns its geometry and fetch (its own program host). Raster only: no hit-side write (W99). Hair still uses BasicRenderer's OpenPBR overload (W97). | `Plugins/ExampleContributor` (coat); SARP grass (one slab) |
 
@@ -1590,6 +1590,50 @@ metals.
     post, 1.194 pre. Cost flat: coverage `EvaluateMaterialGroups` 0.569/0.571 (programmable), 0.695/0.698 (baked);
     avboit `TransparentVBOITShade` 2.280/2.282, `EvaluateMaterialGroups` 0.371/0.368; the flagged passes are 1 us
     rounding steps on 0.002-0.020 ms passes.
+- **As built, OP9.5b (2026-12-16).**
+  - *W77 closed.* `ExtensionKindModel` gains `FresnelFactor`, `TangentFrame`, `FrameModulation` and `Bake` (defaults: 1, the
+    frame, 1, the parameters); `RegisterExtensionKind` accepts Fresnel and Frame kinds. The generated kinds files dispatch
+    each interface over its own kinds (`SlabExtensionKindFresnelFactor`, `...TangentFrame`, `...FrameModulation`, `...Bake`,
+    `...Interface`; the registered file adds `SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT` and `..._FRAME_...`).
+  - *Lighting* (`surfaceLighting.hlsli`, so deferred, stochastic, forward/AVBOIT and the path tracer): with a registered
+    Fresnel or Frame kind, a closure's frame is turned by its Frame extension before anything reads directions in it, and
+    each extension's factor on the specular is per channel: Fresnel `F_ext / Schlick(F0, F90)` at l . h (F0 the closure
+    shape's specular colour, F90 the Slab payload's), Frame its anisotropic D G2 over the isotropic one. Without such a kind
+    the code is the Distribution path alone (compiled out). The factor scales the whole specular (W126); IBL applies none
+    (W127). CPU twin: `SlabSurfaceModel::Evaluate`, and `slabSurface.hlsli` `SlabSurfaceEvaluate` for the GPU tests.
+  - *Fit:* `MATERIALS_FIT_DROP_EXTENSION` bakes a Fresnel or Frame extension into F0, F90 and roughness (`Bake`) before it
+    drops it; Distribution extensions are dropped as before. A Fuzz closure takes no extension of any interface.
+  - *Kinds* (the Materials module's SlabCore, `SlabExtensionsGltf.cpp`, HLSL `slabExtensionThinFilm.hlsli`,
+    `slabExtensionAnisotropy.hlsli`): `THIN_FILM` (id 26, Fresnel; factor, thickness nm, film IOR; Belcour and Barla's
+    sensitivity form as the glTF sample renderer evaluates it; bake: the cosine-weighted average F matched by Schlick's)
+    and `ANISOTROPY` (id 27, Frame; strength and a world direction, W125; the KHR alphas `mix(a, 1, s^2)` and `a`; bake:
+    alpha toward the RMS of the two). A host opts in with `materials::RegisterGltfExtensionKinds()`; the demo does
+    (`BR_DEMO_GLTF_EXTENSION_KINDS=0` turns it off), SARP does not (W128).
+  - *glTF:* `GltfMaterialArguments` carries `KHR_materials_iridescence` and `KHR_materials_anisotropy` (`kGltfMaterialVersion`
+    2); `br_gltf_material` puts `br_ext_thin_film` and `br_ext_anisotropy` over the base, before the coat and sheen, when the
+    kinds are registered (else the base alone, a warning from the importer). The anisotropy direction is the tangent
+    frame's (`tangent`, `bitangent` of the normal map's UV set) rotated by the rotation and the texture's rg (W129). The
+    importer reads both; the scene cache stores them (`kSceneCacheMaterialVersion` 6); `GltfTextureSlots` lists the slots
+    once for the importer, the cache and the description graph.
+  - *T1:* `SlabRecordTests` "typed extensions" (encoding, lighting decoded against the original to 1e-2, strength 0 equal
+    to the base to 1e-12, Fuzz refused); `SlabKindGenericTests` (generic Fresnel and Frame checks; THIN_FILM against an
+    independent Python evaluation at four fixture points to 1e-9; factor 0 exactly 1); `SlabKindGenericGpuTests` category
+    6 (CPU against the GPU: Fresnel factor 2e-6, frame 6e-8, modulation 5e-7, bake 5e-7); `MaterialLibraryTests` "gltf
+    extensions" (both, textured or not, compile and evaluate as their source, payloads, structure against values, factor
+    and strength 0 leave the factors 1) and "gltf extensions unregistered" (the base's program).
+  - *Gate* (runs 20261215_224915 pre-snapshot, 225847 build and ctest, 230226 preprocess, 232604 demo, 235538 warm
+    `program-kinds`, 235557 and 235721 SaveLab, 235941 cost): deploy, full build, ctest 180/182 then 182/182
+    (`MaterialsSurfaceGpuTests.registered` ran a stale binary, D79; `OpenRenderGraphCopyQueueUploadTests` passed on rerun),
+    preprocess 39 programs, 0 gaps (1412 s, 899 static import shaders recompiled; no NIF rewrite). Demo: every scenario
+    passes against the reference except `baselines` and `growth-pt` (OP9.4's path traced tiles, 0.0132 and 0.0153, as
+    before) and `program-kinds`, which compiled in its first launch (W66) and passed warm; surface planes identical except
+    identity; D77's brush 84%/82%. SaveLab census pre,post twice: counts, picks and 0 compiled equal;
+    `EvaluateMaterialGroupsPass` +5.1% and +3.8%: launch spread (D78, closed: the evaluation shaders of eight census
+    programs compile to identical DXIL pre and post). Cost: coverage and AVBOIT flat
+    (`EvaluateMaterialGroups` 0.571/0.573 programmable, 0.700/0.700 baked; `TransparentVBOITShade` 2.287/2.281; the flags are
+    1 us steps on 0.002-0.07 ms passes); `stress` +2.1% deferred, +2.5% stochastic (2.629/2.684, 2.640/2.707), inside 3%.
+  - *Left for (c):* `KHR_texture_procedurals`, `make_fixtures.py`, the `gltf-extensions` and `gltf-extensions-pt`
+    scenarios (raster against path traced per row, an extension at weight 0 equal to the base in images).
 
 #### OP9.6 USD through the library
 
@@ -1666,6 +1710,9 @@ metals.
   - the handoff, with OP10's planning as its next step.
 - **The full gate:** `pre-snapshot --git-head` first, then deploy, preprocess, full-build, ctest, the demo set, SaveLab
   `--sides pre,post,pre,post` on every pose (`terrain-grass` included), cost and hdr-noise, with `--keep-runs 20` or more.
+- **Gate harness:** `check_kind_mix`'s brush row judged by pixel, not tile (D77): the share of raster's brushed pixels that
+  path tracing brushes too, replacing the tile bound `KIND_MIX_BRUSH_MIN_INSIDE` (0.75 since OP9.5b, below the 80-84%
+  tile spread).
 - **The OP9 close-out row** in §17, against §11's OP9 row and this section.
 
 #### Open rows folded in, and those left out
@@ -1944,6 +1991,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP9.4 (`land` and LS6) | Done 2026-12-15 | **Delivered (§11.5 OP9.4 "As built"):** the terrain's material as the terrain module's document (`terrain_material.mtlx`) in two forms, `M_terrain` (the custom node, default) and `M_terrain_land` (a `parameter` fold over the record list `terrain.layers`, the RVT's surface its default), chosen by `BR_TERRAIN_FORM`; the fold library `terrain_land.mtlx`; the layer, RVT and glint nodes; the RVT bake's host hook, under which the land form bakes from its own program; the module links no MaterialX (Q1), BasicRenderer loads the document through `ORGMaterialsMtlx`. W90 and W29 (graph form) closed. Examples of both forms (`terrain_examples.mtlx`: height blend, stochastic moss detail, slope and altitude snow, vertex colour) with `TerrainExamples.cs`, the `terrain-examples` scenario and cost cases. **LS6:** land +47% `EvaluateMaterialGroupsPass` at SaveLab's terrain pose, 2.1x on the demo's direct layers; custom stays the default, both kept (Q4). **Images:** custom form unchanged (demo and SaveLab within noise); land form within the RULES in the demo, beyond noise in SaveLab at layer transitions (normals merged by the fit; attributed). **Rows:** D73 fixed, D74 and D75 open; W112-W120 new (W119: `TerrainEvaluateSurface` keeps its own body, the split cost +19%). |
 | OP9.3c (average in the GGX texels) | Done 2026-12-15, not kept | **Tried:** the owner's 2026-12-15 follow-up to OP9.3b's stress cost: the average table's two columns (A, B) stored in the zw of every GGX texel of their roughness row (`Materials::Slab::GgxAlbedo` as `R32G32B32A32_Float`), so `SlabLookupTerms` took E_avg from the view lookup's own fetches (`SlabLookupGgxWithAverage`) and the albedo, cover, composer and fit call sites likewise; float32, the same nodes and the same lerp, so bit-identical. Gate (runs 20261215_203733 to 212053): full build, ctest 182/182 (reciprocity and furnace at their bounds), deploy, preprocess (39 programs, 0 gaps); demo `baselines`, `reflections`, `kind-mix` (and -stochastic, -pt), `program-kinds`, `coverage-program`, `coverage-program-avboit` pass against the reference (`baselines`' three path-traced tiles, tile_max 0.0132, are OP9.4's, identical on the pre side). **Cost:** `stress` `EvaluateMaterialGroups` over the warm launches of two interleaved pairs, deferred pre 2.640/2.666/2.646 against post 2.670/2.600/2.665 ms (-0.2%), stochastic pre 2.662/2.676/2.663 against post 2.677/2.608/2.655 (-0.8%): within the launch spread (about 2.5%), not measurable; coverage and avboit flat. The extra fetch was two loads of a 512-byte texture, cache-resident; OP9.3b's +4.4%/+3.5% is the lobe's arithmetic. **Not kept** (owner's rule: no measurable win, accept the cost): code reverted to HEAD, the deployed host and store back at HEAD (SaveLab census 0 compiled); D76. The patch is not kept in the tree. |
 | OP9.5a (surface functions; glTF builds graphs) | Done 2026-12-15 | First of OP9.5's three sub-steps (§11.5 OP9.5 "Split", "As built, OP9.5a"). **Library:** brlib surface functions for glTF (`br_gltf_pbr_base`, `_unlit`, `_clearcoat`, `_sheen`), OpenPBR and Standard Surface, tabled by `MaterialsLibraryFunctions`; SlabCore's `br_gltf_material` over them. **Loader:** `open_pbr_surface`, `standard_surface`, `gltf_pbr` call them. **Importer:** glTF materials are `GltfMaterialArguments`, the scene cache stores them (version 5, Q2 (b)), programs come from the source (`Material::CreateFromGraphSource`); dispersion and diffuse_transmission refused (Q3 (a)). **Gate:** green bar the pre-existing path traced tiles (`baselines`, `growth-pt`, identical pre) and D77; first-launch compile failures (W66) pass warm; SaveLab post as the reference, 0 compiled; cost flat. **Rows:** W121-W124, D77. **Left:** (b) W77 and iridescence/anisotropy, (c) `KHR_texture_procedurals`, fixtures and the `gltf-extensions` scenarios. |
+| OP9.5b (W77; iridescence and anisotropy) | Done 2026-12-16 | Second of OP9.5's sub-steps (§11.5 "As built, OP9.5b"). **W77 closed:** a dispatch per extension interface in the generated kinds files, applied by `surfaceLighting.hlsli` in every lighting path (compiled out without a registered Fresnel or Frame kind), the CPU twin in `SlabSurfaceModel::Evaluate`, a bake fit move. **Kinds:** `THIN_FILM` (Fresnel) and `ANISOTROPY` (Frame) in the Materials module, registered by the demo. **glTF:** `KHR_materials_iridescence` and `KHR_materials_anisotropy` through `br_gltf_material` and the importer (scene cache version 6). **Gate:** green bar the pre-existing path traced tiles (`baselines`, `growth-pt`) and W66's first launch; SaveLab counts equal, 0 compiled, `EvaluateMaterialGroupsPass` +3.8%/+5.1%, launch spread (D78 closed: identical DXIL for eight census programs pre and post); cost flat, `stress` +2.1%/+2.5%. **Gate harness:** the `build` step also builds every test executable ctest runs (D79 fixed); `check_kind_mix`'s brush row bound 0.75 (D77 fixed; per-pixel at OP9.8). **Rows:** W77 closed; W125-W129; D78 closed, D77 and D79 fixed. **Left:** (c). |
 | OP10 (Skyrim content) | Not planned | Follows OP9's close-out, with its own §11.x and owner questions (§11's OP10 row). |
 
 Open issues (not blocking a gate):

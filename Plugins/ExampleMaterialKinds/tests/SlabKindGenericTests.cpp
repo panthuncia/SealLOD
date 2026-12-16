@@ -494,6 +494,47 @@ namespace {
 			const SurfaceExtension& d = examples[e];
 			const std::string name = std::string(kind.Name()) + " example " + std::to_string(e);
 			Check(d.kind == kind.Id(), name + ": example of another kind");
+			// Fresnel and Frame (OP9.5b): factors finite and non-negative, the frame orthonormal about the normal, and Bake at
+			// strength 0 the closure's parameters unchanged and at strength 1 in range.
+			if (kind.Interface() == ExtensionInterface::Fresnel || kind.Interface() == ExtensionInterface::Frame) {
+				SlabParameters p;
+				p.diffuseAlbedo = { 0.5, 0.4, 0.3 };
+				p.f0 = { 0.9, 0.6, 0.5 };
+				p.f90 = Splat(1.0);
+				p.roughness = 0.4;
+				const SlabParameters same = kind.Bake(d, 0.0, p);
+				Check(Length(same.f0 - p.f0) < 1.0e-9 && Length(same.f90 - p.f90) < 1.0e-9 && std::abs(same.roughness - p.roughness) < 1.0e-9,
+					name + ": Bake at strength 0 changes the closure");
+				const SlabParameters baked = kind.Bake(d, 1.0, p);
+				for (int c = 0; c < 3; ++c) {
+					Check(std::isfinite(baked.f0[c]) && baked.f0[c] >= 0.0 && baked.f0[c] <= 1.0, name + ": baked F0 out of range");
+				}
+				Check(std::isfinite(baked.roughness) && baked.roughness >= 0.0 && baked.roughness <= 1.0, name + ": baked roughness out of range");
+			}
+			if (kind.Interface() == ExtensionInterface::Fresnel) {
+				for (const Vec3 f0 : { Splat(0.04), Vec3{ 0.95, 0.64, 0.54 } }) {
+					for (int i = 0; i <= 32; ++i) {
+						const Vec3 f = kind.FresnelFactor(d, f0, Splat(1.0), i / 32.0);
+						for (int c = 0; c < 3; ++c) Check(std::isfinite(f[c]) && f[c] >= 0.0, name + ": Fresnel factor not finite and non-negative");
+					}
+				}
+				continue;
+			}
+			if (kind.Interface() == ExtensionInterface::Frame) {
+				for (const Vec3 n : { Vec3{ 0.0, 0.0, 1.0 }, Normalize(Vec3{ 0.3, -0.4, 0.866 }), Normalize(Vec3{ -0.7, 0.1, -0.2 }) }) {
+					const LocalFrame f = kind.TangentFrame(d, MakeLocalFrame(n));
+					Check(Length(f.n - n) < 1.0e-12 && std::abs(Dot(f.t, n)) < 1.0e-9 && std::abs(Length(f.t) - 1.0) < 1.0e-9 && Length(f.b - Cross(n, f.t)) < 1.0e-9,
+						name + ": TangentFrame is not orthonormal about the normal");
+				}
+				for (double alpha : { 0.05, 0.3, 0.8 }) {
+					for (int i = 0; i < 64; ++i) {
+						const double m = kind.FrameModulation(d, alpha, Direction(std::cos(0.5 * kPi * (i + 0.5) / 64.0), 0.37 * i),
+							Direction(std::cos(0.5 * kPi * (63.5 - i) / 64.0), 1.1 + 0.53 * i));
+						Check(std::isfinite(m) && m >= 0.0, name + ": frame modulation not finite and non-negative");
+					}
+				}
+				continue;
+			}
 			if (kind.Interface() != ExtensionInterface::Distribution) continue;
 			for (double alpha : { 0.05, 0.3, 0.8 }) {
 				for (int i = 0; i < 64; ++i) {
@@ -529,6 +570,8 @@ int main() {
 		example_kinds::RegisterExampleKinds({});
 		RegisterClosureKind(kTestVeil);
 		RegisterExtensionKind(kTestRipple);
+		RegisterExtensionKind(ThinFilmExtension());
+		RegisterExtensionKind(AnisotropyExtension());
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
@@ -568,7 +611,47 @@ int main() {
 			++extensions;
 		}
 		Check(closures == 5, "the built-in closure kinds, the example kinds and TEST_VEIL");
-		Check(extensions == 3, "the glint, EXAMPLE_BRUSH and TEST_RIPPLE");
+		Check(extensions == 5, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM and ANISOTROPY");
+		{
+			// THIN_FILM against the glTF sample renderer's evalIridescence (an independent float64 transcription), at fixture values:
+			// (ior, thickness nm, f0, cos theta) -> I.
+			struct Point {
+				double ior, thickness;
+				Vec3 f0;
+				double cosTheta;
+				Vec3 expected;
+			};
+			const Point points[] = {
+				{ 1.3, 400.0, Splat(0.04), 1.0, { 0.00745647296099, 0.0383517166892, 0.0160382121006 } },
+				{ 1.3, 400.0, Splat(0.04), 0.5, { 0.0608343759304, 0.0228908180646, 0.0505085285677 } },
+				{ 1.8, 250.0, { 0.95, 0.64, 0.54 }, 0.8, { 0.859818910149, 0.286118266816, 0.517251428563 } },
+				{ 1.1, 900.0, Splat(0.04), 0.2, { 0.0226555934838, 0.293103210905, 0.529715969066 } },
+			};
+			double worst = 0.0;
+			for (const Point& q : points) worst = (std::max)(worst, Length(ThinFilmFresnel(q.ior, q.thickness, q.f0, q.cosTheta) - q.expected));
+			Check(worst < 1.0e-9, "THIN_FILM against the sample renderer: " + std::to_string(worst));
+			// At factor 0 (KHR's weight) the factor is 1: the base's Fresnel.
+			const ExtensionKindModel& film = ThinFilmExtension();
+			const SurfaceExtension off = MakeThinFilmExtension(0.0, 400.0, 1.3);
+			const Vec3 one = film.FresnelFactor(off, Splat(0.04), Splat(1.0), 0.6);
+			Check(one.x == 1.0 && one.y == 1.0 && one.z == 1.0, "THIN_FILM at factor 0 is the base's Fresnel");
+			// ANISOTROPY: strength 0 is the isotropic lobe; a half vector along the tangent sees the stretched (rougher) lobe's
+			// wider D, one along the bitangent the narrower one.
+			const ExtensionKindModel& aniso = AnisotropyExtension();
+			const Vec3 n = Normalize(Vec3{ 0.3, -0.4, 0.866 });
+			const SurfaceExtension flat = MakeAnisotropyExtension(0.0, { 1.0, 0.2, 0.0 });
+			const SurfaceExtension e = MakeAnisotropyExtension(0.8, { 1.0, 0.2, 0.0 });
+			const LocalFrame frame = aniso.TangentFrame(e, MakeLocalFrame(n));
+			const Vec3 v = Normalize(Vec3{ 0.0, 0.0, 1.0 });
+			const auto reflect = [&](Vec3 h) { return h * (2.0 * Dot(v, h)) - v; };
+			const Vec3 alongH = Normalize(Vec3{ 0.5, 0.0, 0.866 }), acrossH = Normalize(Vec3{ 0.0, 0.5, 0.866 });
+			const double along = aniso.FrameModulation(e, 0.09, reflect(alongH), v);
+			const double across = aniso.FrameModulation(e, 0.09, reflect(acrossH), v);
+			Check(aniso.FrameModulation(flat, 0.09, reflect(alongH), v) == 1.0, "ANISOTROPY at strength 0 is the isotropic lobe");
+			Check(along > 1.0 && across < 1.0, "ANISOTROPY: along the tangent " + std::to_string(along) + ", across " + std::to_string(across));
+			std::printf("  THIN_FILM against the sample renderer: worst %.3g; ANISOTROPY along %.4f across %.4f; tangent (%.3f %.3f %.3f)\n", worst, along,
+				across, frame.t.x, frame.t.y, frame.t.z);
+		}
 		{
 			// EXAMPLE_BRUSH measures phi_h from its world direction's projection into the closure's tangent plane: under a tilted
 			// normal, S is 1 + a along that projection, 1 - a across it, and 1 when the direction is the normal.

@@ -603,8 +603,8 @@ namespace slab::mg {
 			list.Add(ExtensionKind::Glint);
 		}
 		for (uint32_t k = 0; k < applied.size(); ++k) {
-			const bool distribution = KindOf(applied[k]).Interface() == ExtensionInterface::Distribution;
-			const bool eligible = !(distribution && kind == ClosureKind::Fuzz);
+			// Every interface modulates the specular lobe (OP9.5b), which a Fuzz closure has not.
+			const bool eligible = kind != ClosureKind::Fuzz;
 			if (!eligible || !list.Add(applied[k])) {
 				if (skipped) {
 					skipped->push_back(k);

@@ -438,8 +438,7 @@ namespace br::materials {
 			slot.colorSpace = asset->Meta().preferSRGB ? slab::mg::ColorSpace::SrgbRec709 : slab::mg::ColorSpace::Data;
 			result.textures.emplace(slot.file, asset);
 		};
-		for (library::TextureSlot* slot : { &g.baseColorTexture, &g.metallicTexture, &g.roughnessTexture, &g.emissiveTexture, &g.normal.texture,
-				 &g.occlusionTexture, &g.clearcoatTexture, &g.clearcoatRoughnessTexture, &g.sheenColorTexture, &g.sheenRoughnessTexture }) {
+		for (library::TextureSlot* slot : library::GltfTextureSlots(g)) {
 			bind(*slot);
 		}
 		result.graph = library::BuildGltfMaterial(g);

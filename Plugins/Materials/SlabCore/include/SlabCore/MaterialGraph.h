@@ -233,7 +233,7 @@ namespace slab::mg {
 	//
 	// A registered extension kind's node (SlabKinds.h ExtensionKindModel): br_ext_<name in lower case>, definition ND_<node>,
 	// input `in` (brsurface), the kind's ParameterInputs as Record inputs numbered in order, output brsurface. It applies the
-	// extension, with the parameters' values, to every closure of `in` that can take it: a Distribution extension to every
+	// extension, with the parameters' values, to every closure of `in` that can take it: an extension of any interface to every
 	// closure with a specular lobe (not Fuzz); a closure that already carries kMaxExtensionsPerClosure extensions, or one of
 	// this kind, keeps what it has and the compiler reports it (DiagnosticCode::Extension). The compiler pushes the node through
 	// Mix, Weight and Layer to the closures (an extension node's `in` in the canonical graph is a closure, or another extension

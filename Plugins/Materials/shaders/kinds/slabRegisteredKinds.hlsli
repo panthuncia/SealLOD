@@ -15,6 +15,9 @@
 // each slot's size in 16-byte units (the widest registered extension's Units).
 #define SLAB_EXTENSION_SLOTS 1
 #define SLAB_EXTENSION_SLOT_UNITS 1
+// Registered extensions of the Fresnel and Frame interfaces: lighting compiles their dispatch only when some exist.
+#define SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT 0u
+#define SLAB_REGISTERED_FRAME_EXTENSION_COUNT 0u
 
 // A registered closure kind's record in words (ClosureKindModel::RecordWords: 4 or 8); 4 for an unknown kind.
 uint SlabRegisteredClosureKindRecordWords(uint kind)
@@ -159,12 +162,58 @@ float SlabRegisteredExtensionKindModulation(SlabSurfaceExtension e, float alpha,
     }
 }
 
+float3 SlabRegisteredExtensionKindFresnelFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float cosTheta)
+{
+    switch (e.kind)
+    {
+    default:
+        return 1.0f.xxx;
+    }
+}
+
+SlabFrame SlabRegisteredExtensionKindTangentFrame(SlabSurfaceExtension e, SlabFrame frame)
+{
+    switch (e.kind)
+    {
+    default:
+        return frame;
+    }
+}
+
+float SlabRegisteredExtensionKindFrameModulation(SlabSurfaceExtension e, float alpha, float3 l, float3 v)
+{
+    switch (e.kind)
+    {
+    default:
+        return 1.0f;
+    }
+}
+
+SlabSurfaceClosure SlabRegisteredExtensionKindBake(SlabSurfaceExtension e, float strength, SlabSurfaceClosure c)
+{
+    switch (e.kind)
+    {
+    default:
+        return c;
+    }
+}
+
 SlabSurfaceExtension SlabRegisteredExtensionKindPayloadOf(uint kind, uint4 words0, uint4 words1)
 {
     switch (kind)
     {
     default:
         return (SlabSurfaceExtension)0;
+    }
+}
+
+// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL or _FRAME.
+uint SlabRegisteredExtensionKindInterface(uint kind)
+{
+    switch (kind)
+    {
+    default:
+        return SLAB_EXTENSION_INTERFACE_DISTRIBUTION;
     }
 }
 

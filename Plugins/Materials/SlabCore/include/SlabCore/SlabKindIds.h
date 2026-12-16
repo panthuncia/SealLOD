@@ -22,9 +22,16 @@ namespace slab {
 	// Per-closure extensions (Materials_Overhaul_Plan.md §11.4, Q3 (c)): a typed modulation of one closure's lobe. Glint is
 	// the built-in Distribution extension.
 	enum class ExtensionKind : uint32_t { Glint = 0 };
-	// What an extension modulates: the specular D (mean-1 factor), the Fresnel term, or the tangent frame. Only Distribution
-	// has a lighting dispatch yet (Materials_Cutover.md W77).
+	// What an extension modulates: the specular D (mean-1 factor), the Fresnel term, or the tangent frame (OP9.5b: each has a
+	// lighting dispatch, SlabKinds.h ExtensionKindModel).
 	enum class ExtensionInterface : uint8_t { Distribution = 0, Fresnel = 1, Frame = 2 };
+
+	// The materials module's own registered extension kinds (OP9.5b), registered by a host that wants them
+	// (RegisterGltfExtensionKinds, SlabKinds.h): THIN_FILM, a Fresnel extension (KHR_materials_iridescence), and ANISOTROPY,
+	// a Frame extension (KHR_materials_anisotropy). Their ids are reserved in the registered range: other modules' kinds take
+	// other ids.
+	inline constexpr uint32_t kThinFilmExtensionId = 26;
+	inline constexpr uint32_t kAnisotropyExtensionId = 27;
 
 	// A registered kind's or extension's stored words: a closure kind's record (RecordWords() of them, 4 or 8) or an
 	// extension's payload (Units() x 4 of them). Words past the declared size are zero.

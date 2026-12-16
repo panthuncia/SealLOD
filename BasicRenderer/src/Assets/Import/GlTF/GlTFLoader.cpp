@@ -1375,6 +1375,55 @@ struct GltfSceneDescriber {
             }
         }
 
+        // KHR_materials_iridescence (OP9.5b; br_ext_thin_film): a thin film on the base's specular, factor iridescenceFactor x
+        // iridescenceTexture.r, thickness mix(min, max, iridescenceThicknessTexture.g) in nm (the maximum without the texture),
+        // the film's IOR. A factor of 0 is none. Rendered when the host registered the thin-film kind.
+        if (const json* iridescence = unlit ? nullptr : extension("KHR_materials_iridescence")) {
+            const float factor = std::clamp(iridescence->value("iridescenceFactor", 0.0f), 0.0f, 1.0f);
+            if (factor > 0.0f) {
+                g.iridescence = true;
+                g.iridescenceFactor = factor;
+                g.iridescenceIor = (std::max)(iridescence->value("iridescenceIor", 1.3f), 1.0f);
+                g.iridescenceThicknessMinimum = (std::max)(iridescence->value("iridescenceThicknessMinimum", 100.0f), 0.0f);
+                g.iridescenceThicknessMaximum = (std::max)(iridescence->value("iridescenceThicknessMaximum", 400.0f), 0.0f);
+                if (iridescence->contains("iridescenceTexture")) {
+                    const json& info = (*iridescence)["iridescenceTexture"];
+                    bind(g.iridescenceTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
+                        slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                }
+                if (iridescence->contains("iridescenceThicknessTexture")) {
+                    const json& info = (*iridescence)["iridescenceThicknessTexture"];
+                    bind(g.iridescenceThicknessTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
+                        slab::mg::ColorSpace::Data, { 1, 1, 2, 3 });
+                }
+                if (!slab::mg::library::GltfIridescenceAvailable()) {
+                    spdlog::warn("glTF material '{}': KHR_materials_iridescence needs the thin-film extension kind, which this host did not "
+                        "register (materials::RegisterGltfExtensionKinds); the material renders as its base without it", g.name);
+                }
+            }
+        }
+
+        // KHR_materials_anisotropy (OP9.5b; br_ext_anisotropy): strength anisotropyStrength x anisotropyTexture.b, direction the
+        // texture's rg ([-1, 1]; (1, 0) without it) turned by anisotropyRotation, in the mesh's tangent frame. A strength of 0 is
+        // none. Rendered when the host registered the anisotropy kind.
+        if (const json* anisotropy = unlit ? nullptr : extension("KHR_materials_anisotropy")) {
+            const float strength = std::clamp(anisotropy->value("anisotropyStrength", 0.0f), 0.0f, 1.0f);
+            if (strength > 0.0f) {
+                g.anisotropy = true;
+                g.anisotropyStrength = strength;
+                g.anisotropyRotation = anisotropy->value("anisotropyRotation", 0.0f);
+                if (anisotropy->contains("anisotropyTexture")) {
+                    const json& info = (*anisotropy)["anisotropyTexture"];
+                    bind(g.anisotropyTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
+                        slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                }
+                if (!slab::mg::library::GltfAnisotropyAvailable()) {
+                    spdlog::warn("glTF material '{}': KHR_materials_anisotropy needs the anisotropy extension kind, which this host did not "
+                        "register (materials::RegisterGltfExtensionKinds); the material renders as its base without it", g.name);
+                }
+            }
+        }
+
         // BR_materials_glint (BasicRenderer's vendor extension): the base's specular as the slab Glint variant (P5b.2).
         // densityFactor: candidate facets per unit area of the base colour's UV set, after KHR_texture_transform;
         // microRoughnessFactor: one facet's lobe width alpha*; filterWidth: the pixel filter's width in pixels.
@@ -1433,7 +1482,8 @@ struct GltfSceneDescriber {
         if (extensions) {
             static constexpr const char* kRead[] = { "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior",
                 "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume",
-                "KHR_materials_dispersion", "KHR_materials_diffuse_transmission", "BR_materials_glint", "BR_materials_kind" };
+                "KHR_materials_dispersion", "KHR_materials_diffuse_transmission", "KHR_materials_iridescence", "KHR_materials_anisotropy",
+                "BR_materials_glint", "BR_materials_kind" };
             for (const auto& [name, value] : extensions->items()) {
                 if (std::find_if(std::begin(kRead), std::end(kRead), [&](const char* known) { return name == known; }) == std::end(kRead)) {
                     notRead.push_back(name);
@@ -1556,10 +1606,7 @@ struct GltfSceneRealizer {
         // The material's program is built from its source (OP9.5); each texture key binds the scene texture it names.
         MaterialGraphSource source;
         source.gltf = record.source;
-        for (const slab::mg::library::TextureSlot* slot : { &source.gltf.baseColorTexture, &source.gltf.metallicTexture,
-                 &source.gltf.roughnessTexture, &source.gltf.normal.texture, &source.gltf.occlusionTexture, &source.gltf.emissiveTexture,
-                 &source.gltf.clearcoatTexture, &source.gltf.clearcoatRoughnessTexture, &source.gltf.sheenColorTexture,
-                 &source.gltf.sheenRoughnessTexture }) {
+        for (const slab::mg::library::TextureSlot* slot : slab::mg::library::GltfTextureSlots(source.gltf)) {
             if (!slot->Present() || source.textures.count(slot->file) != 0) continue;
             const std::int64_t texture = br::import::SceneCacheTextureIndex(slot->file);
             if (texture >= 0) source.textures.emplace(slot->file, Texture(static_cast<uint32_t>(texture)));

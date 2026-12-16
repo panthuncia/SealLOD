@@ -7,6 +7,7 @@
 #include <mutex>
 #include <stdexcept>
 
+#include "SlabCore/SlabSurface.h"
 #include "SlabKindMath.h"
 
 namespace slab {
@@ -527,10 +528,44 @@ namespace slab {
 			  "    // words1, the strength bits clear (ExtensionKindModel::PayloadOf).",
 				"SlabSurfaceExtension", "PayloadOf", "uint kind, uint4 words0, uint4 words1", "words0, words1", "(SlabSurfaceExtension)0" },
 		};
-		constexpr KindMethod kExtensionInterface[] = {
-			kExtensionModulation[0],
-			{ kExtensionPayload[0].doc, kExtensionPayload[0].result, kExtensionPayload[0].name, "uint4 words0, uint4 words1", "", "" },
+		constexpr KindMethod kExtensionPayloadMethod = { kExtensionPayload[0].doc, kExtensionPayload[0].result, kExtensionPayload[0].name,
+			"uint4 words0, uint4 words1", "", "" };
+		constexpr KindMethod kExtensionInterface[] = { kExtensionModulation[0], kExtensionPayloadMethod };
+		// The Fresnel interface (ISlabFresnelExtension, OP9.5b) and the Frame interface (ISlabFrameExtension). Bake is both's: the
+		// fit's last resort folds the extension into a Slab closure's F0, F90 and roughness (ExtensionKindModel::Bake).
+		constexpr KindMethod kExtensionBake[] = {
+			{ "The fit's last resort (DropExtension): c, a Slab closure, with the extension at `strength` folded into its F0, F90 and\n"
+			  "    // roughness (ExtensionKindModel::Bake).",
+				"SlabSurfaceClosure", "Bake", "SlabSurfaceExtension e, float strength, SlabSurfaceClosure c", "e, strength, c", "c" },
 		};
+		constexpr KindMethod kExtensionFresnel[] = {
+			{ "The per-channel factor on the closure's specular at cosTheta = l . h: the extension's F over the closure's Schlick\n"
+			  "    // F(f0, f90, cosTheta). The caller applies the strength (F' = 1 + strength (F - 1)).",
+				"float3", "FresnelFactor", "SlabSurfaceExtension e, float3 f0, float3 f90, float cosTheta", "e, f0, f90, cosTheta", "1.0f.xxx" },
+		};
+		constexpr KindMethod kFresnelInterface[] = { kExtensionFresnel[0], kExtensionBake[0], kExtensionPayloadMethod };
+		constexpr KindMethod kExtensionFrame[] = {
+			{ "The closure's frame with this extension, from `frame` (SlabMakeFrame of its normal): the same normal, its tangent\n"
+			  "    // turned. Every extension on the closure reads directions in it.",
+				"SlabFrame", "TangentFrame", "SlabSurfaceExtension e, SlabFrame frame", "e, frame", "frame" },
+			{ "The factor on the closure's specular for l and v in that frame (local, normal +z), whose GGX alpha is alpha. The\n"
+			  "    // caller applies the strength.",
+				"float", "FrameModulation", "SlabSurfaceExtension e, float alpha, float3 l, float3 v", "e, alpha, l, v", "1.0f" },
+		};
+		constexpr KindMethod kFrameInterface[] = { kExtensionFrame[0], kExtensionFrame[1], kExtensionBake[0], kExtensionPayloadMethod };
+
+		// The kinds of one interface, or of two.
+		std::vector<const ExtensionKindModel*> OfInterface(std::span<const ExtensionKindModel* const> kinds, ExtensionInterface a,
+			ExtensionInterface b) {
+			std::vector<const ExtensionKindModel*> out;
+			for (const ExtensionKindModel* kind : kinds) {
+				if (kind->Interface() == a || kind->Interface() == b) out.push_back(kind);
+			}
+			return out;
+		}
+		std::vector<const ExtensionKindModel*> OfInterface(std::span<const ExtensionKindModel* const> kinds, ExtensionInterface a) {
+			return OfInterface(kinds, a, a);
+		}
 
 		void WriteInterface(std::string& out, std::string_view name, std::string_view doc, std::span<const KindMethod> methods) {
 			out += std::format("// {}\ninterface {}\n{{\n", doc, name);
@@ -571,6 +606,37 @@ namespace slab {
 			}
 			out += std::format("    default:\n{}    }}\n}}\n\n", fallback);
 		}
+
+		// Every extension interface's dispatch over `kinds` (SlabExtensionKind* in slabKinds.hlsli, SlabRegisteredExtensionKind* in
+		// the registered file), each over the kinds of its interface; `registered` sends an unknown id on to the registered dispatch.
+		void WriteExtensionDispatch(std::string& out, std::string_view prefix, std::span<const ExtensionKindModel* const> kinds, bool registered) {
+			const std::string_view next = registered ? "SlabRegisteredExtensionKind" : "";
+			const std::vector<const ExtensionKindModel*> distribution = OfInterface(kinds, ExtensionInterface::Distribution);
+			const std::vector<const ExtensionKindModel*> fresnel = OfInterface(kinds, ExtensionInterface::Fresnel);
+			const std::vector<const ExtensionKindModel*> frame = OfInterface(kinds, ExtensionInterface::Frame);
+			const std::vector<const ExtensionKindModel*> baked = OfInterface(kinds, ExtensionInterface::Fresnel, ExtensionInterface::Frame);
+			const auto span = [](const std::vector<const ExtensionKindModel*>& v) { return std::span<const ExtensionKindModel* const>(v); };
+			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(distribution), kExtensionModulation, next);
+			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(fresnel), kExtensionFresnel, next);
+			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(frame), kExtensionFrame, next);
+			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(baked), kExtensionBake, next);
+			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "kind", kinds, kExtensionPayload, next, registered ? "kind, words0, words1" : "");
+			WriteSwitch<ExtensionKindModel>(out, std::format("uint {}Interface(uint kind)", prefix),
+				"// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL or _FRAME.\n", "kind",
+				"SLAB_EXTENSION_KIND_", kinds,
+				[](const ExtensionKindModel& kind) {
+					const char* name = kind.Interface() == ExtensionInterface::Fresnel ? "FRESNEL"
+						: kind.Interface() == ExtensionInterface::Frame                 ? "FRAME"
+																						: "DISTRIBUTION";
+					return std::format("        return SLAB_EXTENSION_INTERFACE_{};\n", name);
+				},
+				registered ? "        return SlabRegisteredExtensionKindInterface(kind);\n" : "        return SLAB_EXTENSION_INTERFACE_DISTRIBUTION;\n");
+		}
+	}
+
+	LocalFrame ExtensionKindModel::TangentFrame(const SurfaceExtension& e, const LocalFrame& frame) const {
+		(void)e;
+		return frame;
 	}
 
 	const ClosureKindModel& KindOf(ClosureKind kind) {
@@ -624,9 +690,9 @@ namespace slab {
 		std::lock_guard lock(TheRegistry().mutex);
 		Registry& r = TheRegistry();
 		CheckRegistration(r.extensions, kind, "extension");
-		if (kind.Interface() != ExtensionInterface::Distribution) {
-			// Materials_Cutover.md W77: the dispatch comes with the first kind of that interface.
-			throw std::invalid_argument(std::format("slab extension kind '{}': no lighting dispatch for this interface yet (only Distribution)", kind.Name()));
+		if (kind.Interface() != ExtensionInterface::Distribution && kind.Interface() != ExtensionInterface::Fresnel
+			&& kind.Interface() != ExtensionInterface::Frame) {
+			throw std::invalid_argument(std::format("slab extension kind '{}': unknown interface {}", kind.Name(), uint32_t(kind.Interface())));
 		}
 		const uint32_t units = kind.Units();
 		if (units != 1 && units != 2) {
@@ -666,12 +732,15 @@ namespace slab {
 			   "// registry and run SlabSurfaceTests with SLAB_WRITE_KINDS_HLSL=1 to rewrite it; SlabSurfaceTests fails while the two differ.\n"
 			   "// slabSurface.hlsli includes it after the types and helpers kinds use. A kind is a struct implementing ISlabClosureKind or\n"
 			   "// ISlabCoverKind over its payload (SlabSurfaceClosure.p0..p2, SlabSurfaceCover.p0..p2), a closure extension one implementing\n"
-			   "// its interface's (ISlabDistributionExtension) over SlabSurfaceExtension.p0..p2; DXC rejects one that misses a method or\n"
+			   "// its interface's (ISlabDistributionExtension, ISlabFresnelExtension or ISlabFrameExtension) over SlabSurfaceExtension.p0..p2;\n"
+			   "// each interface's dispatch covers the kinds of that interface. DXC rejects a kind that misses a method or\n"
 			   "// changes a signature. Its CPU twin is a ClosureKindModel, CoverKindModel or ExtensionKindModel in SlabCore, which the same\n"
 			   "// tests compare it with.\n\n";
 		for (const ClosureKindModel* kind : kClosureKinds) out += std::format("#define SLAB_CLOSURE_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
 		for (const CoverKindModel* kind : kCoverKinds) out += std::format("#define SLAB_COVER_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
 		for (const ExtensionKindModel* kind : kExtensionKinds) out += std::format("#define SLAB_EXTENSION_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
+		out += "// An extension kind's interface (SlabKindIds.h ExtensionInterface).\n"
+			   "#define SLAB_EXTENSION_INTERFACE_DISTRIBUTION 0u\n#define SLAB_EXTENSION_INTERFACE_FRESNEL 1u\n#define SLAB_EXTENSION_INTERFACE_FRAME 2u\n";
 		out += "\n";
 		WriteInterface(out, "ISlabClosureKind",
 			"A closure kind: a BSDF with two lobes, SLAB_LOBE_SPECULAR answering in the specular channel and SLAB_LOBE_DIFFUSE in the diffuse.",
@@ -681,6 +750,12 @@ namespace slab {
 		WriteInterface(out, "ISlabDistributionExtension",
 			"A Distribution extension: a factor on one closure's specular D with mean 1, so the closure's F, G, albedos and sampler stay its own.",
 			kExtensionInterface);
+		WriteInterface(out, "ISlabFresnelExtension",
+			"A Fresnel extension: a per-channel factor on one closure's specular, its F over the closure's own; G, D and the sampler stay the closure's.",
+			kFresnelInterface);
+		WriteInterface(out, "ISlabFrameExtension",
+			"A Frame extension: the closure's tangent frame, applied before its local frame, and a factor on its specular in that frame.",
+			kFrameInterface);
 		// Through the module's shader prefix: the kinds live in the materials module's shaders/include/ (MaterialsShaders/include/).
 		for (const ClosureKindModel* kind : kClosureKinds) out += std::format("#include \"MaterialsShaders/include/{}\"\n", kind->HlslInclude());
 		for (const CoverKindModel* kind : kCoverKinds) out += std::format("#include \"MaterialsShaders/include/{}\"\n", kind->HlslInclude());
@@ -693,9 +768,7 @@ namespace slab {
 		WriteDispatch<CoverKindModel>(out, "SlabCoverKind", "SLAB_COVER_KIND_", "c.kind", std::span<const CoverKindModel* const>(kCoverKinds), kCoverMethods,
 			"SlabRegisteredCoverKind");
 		const std::span<const ExtensionKindModel* const> extensions(kExtensionKinds);
-		WriteDispatch<ExtensionKindModel>(out, "SlabExtensionKind", "SLAB_EXTENSION_KIND_", "e.kind", extensions, kExtensionModulation, "SlabRegisteredExtensionKind");
-		WriteDispatch<ExtensionKindModel>(out, "SlabExtensionKind", "SLAB_EXTENSION_KIND_", "kind", extensions, kExtensionPayload, "SlabRegisteredExtensionKind",
-			"kind, words0, words1");
+		WriteExtensionDispatch(out, "SlabExtensionKind", extensions, true);
 		WriteSwitch<ExtensionKindModel>(out, "uint SlabExtensionKindUnits(uint kind)",
 			"// The stored payload's size in 16-byte units (ExtensionKindModel::Units).\n", "kind", "SLAB_EXTENSION_KIND_", extensions,
 			[](const ExtensionKindModel& kind) { return std::format("        return {}u;\n", kind.Units()); },
@@ -708,7 +781,7 @@ namespace slab {
 		const Registry& r = TheRegistry();
 		const std::vector<const ClosureKindModel*> closures = r.closures.Registered();
 		const std::vector<const CoverKindModel*> covers = r.covers.Registered();
-		// Every registered extension is a Distribution one (RegisterExtensionKind, W77): one dispatch, ISlabDistributionExtension's.
+		// One dispatch per interface, each over the registered kinds of that interface (OP9.5b; W77 closed).
 		const std::vector<const ExtensionKindModel*> extensions = r.extensions.Registered();
 		uint32_t recordWords = 4, units = 1;
 		for (const ClosureKindModel* kind : closures) recordWords = (std::max)(recordWords, kind->RecordWords());
@@ -728,7 +801,10 @@ namespace slab {
 		out += "// Extensions a closure's storage holds (kMaxExtensionsPerClosure once any is registered; the glint alone otherwise), and\n"
 			   "// each slot's size in 16-byte units (the widest registered extension's Units).\n";
 		out += std::format("#define SLAB_EXTENSION_SLOTS {}\n", extensions.empty() ? 1u : kMaxExtensionsPerClosure);
-		out += std::format("#define SLAB_EXTENSION_SLOT_UNITS {}\n\n", units);
+		out += std::format("#define SLAB_EXTENSION_SLOT_UNITS {}\n", units);
+		out += "// Registered extensions of the Fresnel and Frame interfaces: lighting compiles their dispatch only when some exist.\n";
+		out += std::format("#define SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT {}u\n", OfInterface(extensions, ExtensionInterface::Fresnel).size());
+		out += std::format("#define SLAB_REGISTERED_FRAME_EXTENSION_COUNT {}u\n\n", OfInterface(extensions, ExtensionInterface::Frame).size());
 		// The per-kind sizes, by numeric id: the limits part names no kind (its ids and types are the dispatch part's).
 		const auto sizeSwitch = [&](std::string_view signature, std::string_view doc, const auto& kinds, auto size, uint32_t fallback) {
 			out += std::format("{}{}\n{{\n    switch (kind)\n    {{\n", doc, signature);
@@ -760,8 +836,7 @@ namespace slab {
 		const std::span<const ExtensionKindModel* const> extensionSpan(extensions);
 		WriteDispatch<ClosureKindModel>(out, "SlabRegisteredClosureKind", "SLAB_CLOSURE_KIND_", "c.kind", closureSpan, kClosureMethods, {});
 		WriteDispatch<CoverKindModel>(out, "SlabRegisteredCoverKind", "SLAB_COVER_KIND_", "c.kind", std::span<const CoverKindModel* const>(covers), kCoverMethods, {});
-		WriteDispatch<ExtensionKindModel>(out, "SlabRegisteredExtensionKind", "SLAB_EXTENSION_KIND_", "e.kind", extensionSpan, kExtensionModulation, {});
-		WriteDispatch<ExtensionKindModel>(out, "SlabRegisteredExtensionKind", "SLAB_EXTENSION_KIND_", "kind", extensionSpan, kExtensionPayload, {});
+		WriteExtensionDispatch(out, "SlabRegisteredExtensionKind", extensionSpan, false);
 		WriteSwitch<ExtensionKindModel>(out,
 			"void SlabRegisteredExtensionKindEncode(uint kind, float4 parameters0, float4 parameters1, uint count, out uint4 words0, out uint4 words1)",
 			"// A registered extension's stored words from its parameters, count floats in parameter order (the rest take the kind's\n"

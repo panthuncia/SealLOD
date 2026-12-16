@@ -150,6 +150,8 @@ int main() {
 	try {
 		example_kinds::RegisterExampleKinds({});
 		test_kinds::RegisterTestKinds();
+		RegisterExtensionKind(ThinFilmExtension());
+		RegisterExtensionKind(AnisotropyExtension());
 		CloseKindRegistration();
 		// The registered kinds' dispatch and the example kind's HLSL under the prefixes the generated file includes them by.
 		const std::filesystem::path generated = std::filesystem::temp_directory_path() / ("SlabKindGenericGpuTests-" + std::to_string(GetCurrentProcessId()));
@@ -177,6 +179,9 @@ int main() {
 			uint32_t lobe = 0;
 			KindWords record{};
 			bool registered = false;
+			LocalFrame frame{};
+			SlabParameters base{};
+			double strength = 0.0;
 		};
 		std::vector<Expected> expected;
 
@@ -327,6 +332,52 @@ int main() {
 			for (size_t e = 0; e < examples.size(); ++e) {
 				SurfaceExtension d = examples[e];
 				d.payload = AsFloat(d.payload);
+				if (kind->Interface() != ExtensionInterface::Distribution) {
+					// A Fresnel or Frame extension: its factor or turned frame and modulation over views, then Bake of a Slab base.
+					const bool fresnel = kind->Interface() == ExtensionInterface::Fresnel;
+					for (int i = 0; i < 24; ++i) {
+						Expected x;
+						x.category = 6;
+						x.extension = kind;
+						x.d = d;
+						KindCase k{};
+						k.header[0] = 6;
+						k.header[1] = uint32_t(kind->Id());
+						k.header[2] = fresnel ? 1u : 2u;
+						PutPayload(k, d.payload);
+						x.alpha = double(float(i % 3 == 0 ? 0.05 : i % 3 == 1 ? 0.2 : 0.6));
+						x.l = AsFloat(DirectionFromAngles(0.45 * kPi * (i + 0.5) / 24.0, 0.61 * i));
+						x.v = AsFloat(DirectionFromAngles(0.4 * kPi * (23.5 - i) / 24.0, 2.3 + 0.37 * i));
+						Put(k.l, x.l, x.alpha);
+						x.mu = double(float((i + 0.5) / 24.0));
+						Put(k.v, x.v, x.mu);
+						x.u = AsFloat(Vec3{ 0.02 + 0.04 * (i % 5), 0.04 + 0.2 * (i % 4), 0.9 - 0.03 * i }); // f0
+						x.belowDiffuse = AsFloat(Vec3{ 1.0, 1.0 - 0.02 * i, 0.8 + 0.01 * (i % 7) });     // f90
+						Put(k.u, x.u);
+						Put(k.u1, x.belowDiffuse);
+						const LocalFrame frame = MakeLocalFrame(Normalize(Vec3{ std::sin(0.3 * i), std::cos(0.7 * i), 1.2 }));
+						x.frame = { AsFloat(frame.t), AsFloat(frame.b), AsFloat(frame.n) };
+						Put(k.belowDiffuse, x.frame.t);
+						Put(k.belowSpecular, x.frame.b);
+						Put(k.normalWeight, x.frame.n);
+						// The Slab base: f0 p1.rgb, f90 p2.rgb, the perceptual roughness p0.w.
+						x.base.f0 = x.u;
+						x.base.f90 = x.belowDiffuse;
+						x.base.roughness = double(float(0.05 + 0.04 * i));
+						x.strength = double(float(i % 4 == 0 ? 0.0 : i % 4 == 1 ? 1.0 : 0.25 + 0.1 * i / 4.0));
+						const float b0[4] = { 0.5f, 0.5f, 0.5f, float(x.base.roughness) };
+						const float b1[4] = { float(x.base.f0.x), float(x.base.f0.y), float(x.base.f0.z), 0.0f };
+						const float b2[4] = { float(x.base.f90.x), float(x.base.f90.y), float(x.base.f90.z), 0.0f };
+						std::memcpy(k.base0, b0, sizeof(b0));
+						std::memcpy(k.base1, b1, sizeof(b1));
+						std::memcpy(k.base2, b2, sizeof(b2));
+						k.coverage[0] = float(x.strength);
+						cases.push_back(k);
+						expected.push_back(x);
+						labels.push_back(std::string(kind->Name()) + " example " + std::to_string(e) + " case " + std::to_string(i));
+					}
+					continue;
+				}
 				for (double alpha : { 0.1, 0.4 }) {
 					for (int i = 0; i < 24; ++i) {
 						Expected x;
@@ -372,7 +423,7 @@ int main() {
 			}
 		}
 		Require(registeredClosureKinds == 3, "the example kinds (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE) and TEST_VEIL are registered");
-		Require(registeredExtensionKinds == 2, "EXAMPLE_BRUSH and TEST_RIPPLE are registered");
+		Require(registeredExtensionKinds == 4, "EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM and ANISOTROPY are registered");
 
 		const std::vector<std::wstring> includes = { generated.wstring(), SLAB_GPU_TEST_INCLUDE_DIR };
 		const auto shader = CompileComputeShader(SLAB_KIND_GENERIC_TEST_SHADER, includes, {});
@@ -392,6 +443,8 @@ int main() {
 		Metric roundTrip{ "mean round trip", 2.0e-5 }, modulation{ "modulation", 2.0e-3 }, fromBase{ "from base", 1.0e-6 };
 		Metric encodeRecord{ "encode record", 0.0 }; // bit for bit
 		Metric payloadOf{ "payload of", 1.0e-6 }, encode{ "encode", 0.0 }, coverRole{ "cover role", 1.0e-6 };
+		Metric fresnelFactor{ "fresnel factor", 2.0e-5 }, tangentFrame{ "tangent frame", 1.0e-6 }, frameModulation{ "frame modulation", 2.0e-5 };
+		Metric bake{ "bake", 2.0e-5 }; // fresnel, frame, bake: measured 2026-12-15 (2e-6, 6e-8, 5e-7, 5e-7)
 		for (size_t i = 0; i < cases.size(); ++i) {
 			const Expected& x = expected[i];
 			const float* out = &gpu[i * kOutputs * 4];
@@ -428,6 +481,17 @@ int main() {
 			} else if (x.category == 2) {
 				// S has mean 1: an absolute floor of 1e-2 on that scale.
 				modulation.Add(ScalarError(out[0], x.extension->Modulation(x.d, x.alpha, x.l, MakeLocalFrame({ 0.0, 0.0, 1.0 })), 1.0e-2), at);
+			} else if (x.category == 6) {
+				const ExtensionKindModel& kind = *x.extension;
+				if (kind.Interface() == ExtensionInterface::Fresnel) {
+					fresnelFactor.Add(TripleError(out + 0, kind.FresnelFactor(x.d, x.u, x.belowDiffuse, x.mu), 1.0e-3), at);
+				} else {
+					const LocalFrame f = kind.TangentFrame(x.d, x.frame);
+					tangentFrame.Add((std::max)({ TripleError(out + 0, f.t, 1.0), TripleError(out + 4, f.b, 1.0), TripleError(out + 8, f.n, 1.0) }), at);
+					frameModulation.Add(ScalarError(out[3], kind.FrameModulation(x.d, x.alpha, x.l, x.v), 1.0e-2), at);
+				}
+				const SlabParameters b = kind.Bake(x.d, x.strength, x.base);
+				bake.Add((std::max)({ ScalarError(out[19], b.roughness, 1.0e-3), TripleError(out + 20, b.f0, 1.0e-3), TripleError(out + 24, b.f90, 1.0e-3) }), at);
 			} else if (x.category == 4) {
 				double error = PayloadError(out, x.extension->PayloadOf(x.record));
 				if (uint32_t(out[12]) != x.extension->Units()) error = 1.0e30;
@@ -460,7 +524,8 @@ int main() {
 			closureKinds, registeredClosureKinds, coverRoles, CoverKinds().size(), ExtensionKinds().size(), registeredExtensionKinds);
 		size_t failures = 0;
 		for (const Metric* m : { &evaluate, &eligible, &albedo, &guide, &shape, &average, &pdf, &sampleDirection, &samplePdf, &transmission, &interreflection,
-				 &roundTrip, &modulation, &fromBase, &encodeRecord, &payloadOf, &encode, &coverRole }) {
+				 &roundTrip, &modulation, &fromBase, &encodeRecord, &payloadOf, &encode, &coverRole, &fresnelFactor,
+				 &tangentFrame, &frameModulation, &bake }) {
 			std::printf("  %-18s worst %.3g (tolerance %.3g) at %s\n", m->name, m->worst, m->tolerance, m->where.c_str());
 			failures += m->failures;
 		}

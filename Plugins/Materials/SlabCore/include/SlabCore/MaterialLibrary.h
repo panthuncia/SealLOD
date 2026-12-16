@@ -240,14 +240,19 @@ namespace slab::mg::library {
 	//   glint      BR_materials_glint: the base slab's Glint variant, its lattice on the base colour's UV set (as br_openpbr_surface).
 	//   kind       BR_materials_kind: the base is the registered kind's closure (its schema's Slab-role inputs take the base's values,
 	//              as br_openpbr_surface's KindBase), built here, not by br_gltf_pbr_base.
+	//   iridescence  KHR_materials_iridescence (OP9.5b): br_ext_thin_film over the base (before the coat and sheen, so it modulates
+	//              the base's specular only, as the extension says).
+	//   anisotropy KHR_materials_anisotropy (OP9.5b): br_ext_anisotropy over the base, its direction in world space from the
+	//              tangent frame (tangent, bitangent) of the normal texture's UV set.
 	// KHR_texture_transform is one affine map per material, as br_openpbr_surface's. Transmission and volume are recorded, not
-	// rendered (no transmission closure yet). What is structure: which functions are called, which of the normal and occlusion
-	// textures are bound, every texture's UV set, channels and colour space, the alpha mode, glints, the kind. Every number is
+	// rendered (no transmission closure yet). What is structure: which functions are called, which of the normal, occlusion,
+	// iridescence and anisotropy textures are bound, every texture's UV set, channels and colour space, the alpha mode, glints,
+	// the kind, and whether the material has iridescence or anisotropy (when their kinds are registered). Every number is
 	// instance data; the optional texture slots of GltfMaterialFamily are family arguments.
 	inline constexpr const char* kGltfMaterialFunction = "ND_br_gltf_material";
 	inline constexpr const char* kGltfMaterialNode = "br_gltf_material";
 	// Bumped with any change to the body BuildGltfMaterial builds (FamilySpec::version, CompileResult::functions).
-	inline constexpr uint32_t kGltfMaterialVersion = 1;
+	inline constexpr uint32_t kGltfMaterialVersion = 2; // 2: iridescence and anisotropy (OP9.5b)
 	// The brlib functions the body calls (brlib_ng.mtlx).
 	inline constexpr const char* kGltfPbrBaseFunction = "ND_br_gltf_pbr_base";
 	inline constexpr const char* kGltfUnlitFunction = "ND_br_gltf_unlit";
@@ -300,6 +305,28 @@ namespace slab::mg::library {
 		double sheenRoughnessFactor = 0.0;
 		TextureSlot sheenRoughnessTexture; // channels[0] (alpha)
 
+		// KHR_materials_iridescence (OP9.5b): a thin film on the base's specular, br_ext_thin_film (the THIN_FILM Fresnel
+		// extension) with factor iridescenceFactor x iridescenceTexture.r, thickness mix(minimum, maximum,
+		// iridescenceThicknessTexture.g) (the maximum without the texture), in nm, and the film's IOR. Rendered when the kind is
+		// registered (GltfIridescenceAvailable); otherwise the base alone.
+		bool iridescence = false;
+		double iridescenceFactor = 0.0;
+		TextureSlot iridescenceTexture;          // channels[0] (red)
+		double iridescenceIor = 1.3;
+		double iridescenceThicknessMinimum = 100.0;
+		double iridescenceThicknessMaximum = 400.0;
+		TextureSlot iridescenceThicknessTexture; // channels[0] (green)
+
+		// KHR_materials_anisotropy (OP9.5b): the base's specular stretched along a tangent direction, br_ext_anisotropy (the
+		// ANISOTROPY Frame extension): strength anisotropyStrength x anisotropyTexture.b; direction (cos r, sin r) of the rotation r
+		// (radians, counter-clockwise from the tangent) turning the texture's direction (rg in [-1, 1]; (1, 0) without the texture),
+		// in the tangent frame of the normal texture's UV set (the anisotropy texture's without one). Rendered when the kind is
+		// registered (GltfAnisotropyAvailable); otherwise the base alone.
+		bool anisotropy = false;
+		double anisotropyStrength = 0.0;
+		double anisotropyRotation = 0.0;
+		TextureSlot anisotropyTexture; // channels r, g (direction) and b (strength), linear
+
 		// KHR_materials_transmission and KHR_materials_volume: recorded, not rendered (the surface stays opaque).
 		double transmissionFactor = 0.0;
 		std::array<double, 3> attenuationColor{ 1.0, 1.0, 1.0 };
@@ -316,6 +343,14 @@ namespace slab::mg::library {
 		std::string kindName;
 		std::vector<double> kindParameters;
 	};
+
+	// Every texture slot of the arguments, for code that rebinds them (the importer's realizer, the scene cache).
+	std::vector<TextureSlot*> GltfTextureSlots(GltfMaterialArguments& arguments);
+
+	// Whether br_gltf_material renders KHR_materials_iridescence and KHR_materials_anisotropy: their extension kinds' nodes are
+	// registered (materials::RegisterGltfExtensionKinds). Without them those arguments build no node and the base renders alone.
+	bool GltfIridescenceAvailable();
+	bool GltfAnisotropyAvailable();
 
 	// The schema node of the kind a glTF material names, when the kind is registered and its schema states the base as the
 	// kind's own record does (every Slab-role input the base sets, glint inputs for a glint, and the record the schema's inputs

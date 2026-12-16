@@ -44,13 +44,19 @@ once, then work from the plan.
   (2026-12-15, §17 row; §11.5 OP9.5 "Split" and "As built, OP9.5a"): brlib surface functions for glTF, OpenPBR and
   Standard Surface; the loader's standard shaders call them; SlabCore's `br_gltf_material`; the glTF importer writes
   `GltfMaterialArguments`, the scene cache stores them (version 5) and programs come from that source
-  (`Material::CreateFromGraphSource`; the row still from an internal description, W121). Next is **OP9.5b** (W77: Fresnel
-  and Frame dispatch in every lighting path with CPU twins, then iridescence and anisotropy), then **OP9.5c**
+  (`Material::CreateFromGraphSource`; the row still from an internal description, W121). **OP9.5b is done** (2026-12-16, §17 row; §11.5 "As built, OP9.5b"):
+  W77 closed (a dispatch per extension interface, applied in every lighting path when a Fresnel or Frame kind is
+  registered, CPU twin, bake fit move); `THIN_FILM` and `ANISOTROPY` kinds in the Materials module, registered by the demo
+  only (W128); `KHR_materials_iridescence` and `KHR_materials_anisotropy` through `br_gltf_material` and the importer
+  (scene cache version 6). SaveLab's `EvaluateMaterialGroupsPass` +3.8%/+5.1% was launch spread (D78 closed: identical DXIL). The gate's
+  `build` step now builds every test executable ctest runs (D79), and the kind-mix brush row's bound is 0.75 (D77; per-pixel at
+  OP9.8). Next is **OP9.5c**
   (`KHR_texture_procedurals`, fixtures, `gltf-extensions` scenarios); OP9.6 is independent.
-- **Next free numbers:** **D78** and **W125** (OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+- **Next free numbers:** **D80** and **W130** (OP9.5b used D78-D79 and W125-W129; OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
   and W109-W110; OP9.3b used W111).
-- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.5a and preprocessed (NIF payloads
-  rewritten: `Material.cpp` is fingerprinted; a pre host reads fewer objects against them, so SaveLab post is judged
+- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.5b and preprocessed (OP9.5b rewrote no
+  NIF payload; OP9.5a's preprocess rewrote them:
+  `Material.cpp` is fingerprinted; a pre host reads fewer objects against them, so SaveLab post is judged
   against the reference); before that, at OP9.4 (generator 16; the
   land form's RVT bake variant is in the store from OP9.4's runs, W116); the
   demo is not preprocessed (W66: its first launch after a shader change compiles on demand, and `baselines`, `dynamic` and
@@ -67,7 +73,7 @@ once, then work from the plan.
      points as built).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP8.1 to OP8.5 and the OP8 close-out row.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D77 and workarounds W1-W124. Next free are **D78** and **W125**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D79 and workarounds W1-W129. Next free are **D80** and **W130**.
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md) (LS1-LS6: `fold` and the `land` function are OP9's) and
    [Materials_Language_Reference.md](Materials_Language_Reference.md).
 4. The module READMEs: `Plugins/Materials/README.md`, `Plugins/ExampleMaterialKinds`, `Plugins/ExampleMaterialProviders`,

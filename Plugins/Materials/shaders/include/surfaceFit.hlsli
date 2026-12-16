@@ -844,10 +844,38 @@ void MaterialsFitApplyOp(inout MaterialsForm f, uint op)
     }
     else if (kind == MATERIALS_FIT_DROP_EXTENSION)
     {
-        // The closure's extension at index second goes; a later one moves down (SlabFit.cpp DropExtension, W78).
+        // The closure's extension at index second goes; a later one moves down (SlabFit.cpp DropExtension, W78). A Distribution
+        // extension is dropped (the smooth lobe); a Fresnel or Frame one is baked into the closure's F0, F90 and roughness first
+        // (its kind's Bake, OP9.5b).
         MaterialsClosure c = f.closures[first];
         const uint list = MaterialsClosureExtensionList(c);
         const uint count = MaterialsExtensionListCount(list);
+#if SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT > 0 || SLAB_REGISTERED_FRAME_EXTENSION_COUNT > 0
+        {
+            const uint dropped = MaterialsExtensionListKind(list, second);
+            [branch]
+            if (second < count && SlabExtensionKindInterface(dropped) != SLAB_EXTENSION_INTERFACE_DISTRIBUTION)
+            {
+                const uint unit = second * MATERIALS_EXTENSION_SLOT_UNITS;
+                const uint4 words0 = f.extensionWords[first][unit];
+#if MATERIALS_EXTENSION_SLOT_UNITS > 1
+                const uint4 words1 = f.extensionWords[first][unit + 1u];
+#else
+                const uint4 words1 = uint4(0u, 0u, 0u, 0u);
+#endif
+                SlabSurfaceExtension e = SlabExtensionKindPayloadOf(dropped, words0, words1);
+                e.kind = dropped;
+                e.closure = 0u;
+                e.strength = f.extensionStrength[first][second];
+                SlabSurfaceClosure slab = SlabMakeSlabClosure(c.diffuseAlbedo, c.roughness, c.f0, c.diffuseRoughness, c.f90, c.normal, 1.0f,
+                    SLAB_SURFACE_NO_COVER);
+                slab = SlabExtensionKindBake(e, e.strength, slab);
+                c.f0 = slab.p1.rgb;
+                c.f90 = slab.p2.rgb;
+                c.roughness = slab.p0.w;
+            }
+        }
+#endif
         const bool shift = second == 0 && count > 1u;
         const uint kept = shift ? MaterialsExtensionListKind(list, 1u) : MaterialsExtensionListKind(list, 0u);
         MaterialsClosureSetExtensionList(c, count > 1u ? (kept << 2u) | 1u : 0u);

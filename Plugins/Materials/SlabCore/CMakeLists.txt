@@ -68,6 +68,7 @@ add_library(SlabCore STATIC
     "src/MaterialValidate.cpp"
     "src/SlabCompiler.cpp"
     "src/SlabCompose.cpp"
+    "src/SlabExtensionsGltf.cpp"
     "src/SlabFit.cpp"
     "src/SlabGlint.cpp"
     "src/SlabGraph.cpp"

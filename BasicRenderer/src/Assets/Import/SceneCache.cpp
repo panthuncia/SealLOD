@@ -66,6 +66,9 @@ namespace br::import
 			v("attenuationDistance", g.attenuationDistance); v("thinWalled", g.thinWalled);
 			v("glint", g.glint); v("glintDensity", g.glintDensity); v("glintMicroRoughness", g.glintMicroRoughness);
 			v("glintFilterWidth", g.glintFilterWidth); v("kindName", g.kindName); v("kindParameters", g.kindParameters);
+			v("iridescence", g.iridescence); v("iridescenceFactor", g.iridescenceFactor); v("iridescenceIor", g.iridescenceIor);
+			v("iridescenceThicknessMinimum", g.iridescenceThicknessMinimum); v("iridescenceThicknessMaximum", g.iridescenceThicknessMaximum);
+			v("anisotropy", g.anisotropy); v("anisotropyStrength", g.anisotropyStrength); v("anisotropyRotation", g.anisotropyRotation);
 		}
 
 		template <typename Arguments, typename Visit>
@@ -75,6 +78,8 @@ namespace br::import
 			v("normalTexture", g.normal.texture); v("occlusionTexture", g.occlusionTexture); v("emissiveTexture", g.emissiveTexture);
 			v("clearcoatTexture", g.clearcoatTexture); v("clearcoatRoughnessTexture", g.clearcoatRoughnessTexture);
 			v("sheenColorTexture", g.sheenColorTexture); v("sheenRoughnessTexture", g.sheenRoughnessTexture);
+			v("iridescenceTexture", g.iridescenceTexture); v("iridescenceThicknessTexture", g.iridescenceThicknessTexture);
+			v("anisotropyTexture", g.anisotropyTexture);
 		}
 
 		json Material(const SceneCacheMaterial& material)

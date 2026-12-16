@@ -5,7 +5,8 @@
 // registry and run SlabSurfaceTests with SLAB_WRITE_KINDS_HLSL=1 to rewrite it; SlabSurfaceTests fails while the two differ.
 // slabSurface.hlsli includes it after the types and helpers kinds use. A kind is a struct implementing ISlabClosureKind or
 // ISlabCoverKind over its payload (SlabSurfaceClosure.p0..p2, SlabSurfaceCover.p0..p2), a closure extension one implementing
-// its interface's (ISlabDistributionExtension) over SlabSurfaceExtension.p0..p2; DXC rejects one that misses a method or
+// its interface's (ISlabDistributionExtension, ISlabFresnelExtension or ISlabFrameExtension) over SlabSurfaceExtension.p0..p2;
+// each interface's dispatch covers the kinds of that interface. DXC rejects a kind that misses a method or
 // changes a signature. Its CPU twin is a ClosureKindModel, CoverKindModel or ExtensionKindModel in SlabCore, which the same
 // tests compare it with.
 
@@ -14,6 +15,10 @@
 #define SLAB_COVER_KIND_DIELECTRIC 0u
 #define SLAB_COVER_KIND_FUZZ 1u
 #define SLAB_EXTENSION_KIND_GLINT 0u
+// An extension kind's interface (SlabKindIds.h ExtensionInterface).
+#define SLAB_EXTENSION_INTERFACE_DISTRIBUTION 0u
+#define SLAB_EXTENSION_INTERFACE_FRESNEL 1u
+#define SLAB_EXTENSION_INTERFACE_FRAME 2u
 
 // A closure kind: a BSDF with two lobes, SLAB_LOBE_SPECULAR answering in the specular channel and SLAB_LOBE_DIFFUSE in the diffuse.
 interface ISlabClosureKind
@@ -65,6 +70,42 @@ interface ISlabDistributionExtension
     // S(h): the factor on D at the half vector h (the closure's local frame, `frame`: SlabMakeFrame of its normal), whose GGX
     // alpha is alpha; zero below the horizon. The caller applies the strength (S' = 1 + strength (S - 1)).
     float Modulation(SlabSurfaceExtension e, float alpha, float3 h, SlabFrame frame);
+
+    // The payload (p0..p2; kind, closure and strength are the caller's) of its stored words, Units() x 4 of them in words0 then
+    // words1, the strength bits clear (ExtensionKindModel::PayloadOf).
+    SlabSurfaceExtension PayloadOf(uint4 words0, uint4 words1);
+};
+
+// A Fresnel extension: a per-channel factor on one closure's specular, its F over the closure's own; G, D and the sampler stay the closure's.
+interface ISlabFresnelExtension
+{
+    // The per-channel factor on the closure's specular at cosTheta = l . h: the extension's F over the closure's Schlick
+    // F(f0, f90, cosTheta). The caller applies the strength (F' = 1 + strength (F - 1)).
+    float3 FresnelFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float cosTheta);
+
+    // The fit's last resort (DropExtension): c, a Slab closure, with the extension at `strength` folded into its F0, F90 and
+    // roughness (ExtensionKindModel::Bake).
+    SlabSurfaceClosure Bake(SlabSurfaceExtension e, float strength, SlabSurfaceClosure c);
+
+    // The payload (p0..p2; kind, closure and strength are the caller's) of its stored words, Units() x 4 of them in words0 then
+    // words1, the strength bits clear (ExtensionKindModel::PayloadOf).
+    SlabSurfaceExtension PayloadOf(uint4 words0, uint4 words1);
+};
+
+// A Frame extension: the closure's tangent frame, applied before its local frame, and a factor on its specular in that frame.
+interface ISlabFrameExtension
+{
+    // The closure's frame with this extension, from `frame` (SlabMakeFrame of its normal): the same normal, its tangent
+    // turned. Every extension on the closure reads directions in it.
+    SlabFrame TangentFrame(SlabSurfaceExtension e, SlabFrame frame);
+
+    // The factor on the closure's specular for l and v in that frame (local, normal +z), whose GGX alpha is alpha. The
+    // caller applies the strength.
+    float FrameModulation(SlabSurfaceExtension e, float alpha, float3 l, float3 v);
+
+    // The fit's last resort (DropExtension): c, a Slab closure, with the extension at `strength` folded into its F0, F90 and
+    // roughness (ExtensionKindModel::Bake).
+    SlabSurfaceClosure Bake(SlabSurfaceExtension e, float strength, SlabSurfaceClosure c);
 
     // The payload (p0..p2; kind, closure and strength are the caller's) of its stored words, Units() x 4 of them in words0 then
     // words1, the strength bits clear (ExtensionKindModel::PayloadOf).
@@ -323,6 +364,42 @@ float SlabExtensionKindModulation(SlabSurfaceExtension e, float alpha, float3 h,
     }
 }
 
+float3 SlabExtensionKindFresnelFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float cosTheta)
+{
+    switch (e.kind)
+    {
+    default:
+        return SlabRegisteredExtensionKindFresnelFactor(e, f0, f90, cosTheta);
+    }
+}
+
+SlabFrame SlabExtensionKindTangentFrame(SlabSurfaceExtension e, SlabFrame frame)
+{
+    switch (e.kind)
+    {
+    default:
+        return SlabRegisteredExtensionKindTangentFrame(e, frame);
+    }
+}
+
+float SlabExtensionKindFrameModulation(SlabSurfaceExtension e, float alpha, float3 l, float3 v)
+{
+    switch (e.kind)
+    {
+    default:
+        return SlabRegisteredExtensionKindFrameModulation(e, alpha, l, v);
+    }
+}
+
+SlabSurfaceClosure SlabExtensionKindBake(SlabSurfaceExtension e, float strength, SlabSurfaceClosure c)
+{
+    switch (e.kind)
+    {
+    default:
+        return SlabRegisteredExtensionKindBake(e, strength, c);
+    }
+}
+
 SlabSurfaceExtension SlabExtensionKindPayloadOf(uint kind, uint4 words0, uint4 words1)
 {
     switch (kind)
@@ -334,6 +411,20 @@ SlabSurfaceExtension SlabExtensionKindPayloadOf(uint kind, uint4 words0, uint4 w
     }
     default:
         return SlabRegisteredExtensionKindPayloadOf(kind, words0, words1);
+    }
+}
+
+// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL or _FRAME.
+uint SlabExtensionKindInterface(uint kind)
+{
+    switch (kind)
+    {
+    case SLAB_EXTENSION_KIND_GLINT:
+    {
+        return SLAB_EXTENSION_INTERFACE_DISTRIBUTION;
+    }
+    default:
+        return SlabRegisteredExtensionKindInterface(kind);
     }
 }
 

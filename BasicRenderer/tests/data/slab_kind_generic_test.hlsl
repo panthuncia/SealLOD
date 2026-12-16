@@ -15,7 +15,7 @@ StructuredBuffer<float4> fuzzTable : register(t4);
 struct KindCase
 {
     uint4 header;        // category (0 closure, 1 cover, 2 extension modulation, 3 registered closure from a Slab base,
-                         // 4 extension words, 5 a closure's cover role), kind, lobe; 3, 4: parameter count; 4: registered (z)
+                         // 4 extension words, 5 a closure's cover role, 6 a Fresnel or Frame extension), kind, lobe; 3, 4: parameter count; 4: registered (z)
     float4 p0;
     float4 p1;
     float4 p2;
@@ -148,6 +148,41 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             results[base + 4] = asfloat(words0);
             results[base + 5] = asfloat(words1);
         }
+    }
+    else if (k.header.x == 6u)
+    {
+        // A Fresnel or Frame extension (header.z its interface): the factor at (f0 u, f90 u1, cos v.w), or the turned frame and
+        // the modulation at (alpha l.w, l, v); then Bake at strength coverage.x of the Slab closure base0-2.
+        SlabSurfaceExtension e = (SlabSurfaceExtension)0;
+        e.kind = k.header.y;
+        e.p0 = k.p0;
+        e.p1 = k.p1;
+        e.p2 = k.p2;
+        e.strength = 1.0f;
+        if (k.header.z == SLAB_EXTENSION_INTERFACE_FRESNEL)
+        {
+            results[base + 0] = float4(SlabExtensionKindFresnelFactor(e, k.u.xyz, k.u1.xyz, k.v.w), 0.0f);
+        }
+        else
+        {
+            SlabFrame frame;
+            frame.t = k.belowDiffuse.xyz;
+            frame.b = k.belowSpecular.xyz;
+            frame.n = k.normalWeight.xyz;
+            const SlabFrame turned = SlabExtensionKindTangentFrame(e, frame);
+            results[base + 0] = float4(turned.t, SlabExtensionKindFrameModulation(e, k.l.w, k.l.xyz, k.v.xyz));
+            results[base + 1] = float4(turned.b, 0.0f);
+            results[base + 2] = float4(turned.n, 0.0f);
+        }
+        SlabSurfaceClosure c = (SlabSurfaceClosure)0;
+        c.kind = SLAB_CLOSURE_KIND_SLAB;
+        c.p0 = k.base0;
+        c.p1 = k.base1;
+        c.p2 = k.base2;
+        const SlabSurfaceClosure baked = SlabExtensionKindBake(e, k.coverage.x, c);
+        results[base + 4] = baked.p0;
+        results[base + 5] = baked.p1;
+        results[base + 6] = baked.p2;
     }
     else
     {

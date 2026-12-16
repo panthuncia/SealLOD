@@ -31,6 +31,8 @@
 #include "SlabCore/MaterialProgram.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
+#include "SlabCore/SlabKindIds.h"
+#include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabTables.h"
 
 using namespace slab;
@@ -1059,11 +1061,99 @@ namespace {
 		Require(CompileMaterial(BuildGltfMaterial(edited), Host(), options).program->hash == rf.program->hash, "a glTF value edit changes the program");
 	}
 
+	// KHR_materials_iridescence and KHR_materials_anisotropy (OP9.5b) without the module's kinds: br_gltf_material leaves them
+	// out, so the program is the base material's.
+	void TestGltfExtensionsUnregistered() {
+		Require(!GltfIridescenceAvailable() && !GltfAnisotropyAvailable(), "the glTF extension kinds are registered too early");
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		GltfMaterialArguments with = GltfTextured();
+		with.iridescence = with.anisotropy = true;
+		with.iridescenceFactor = 0.7;
+		with.anisotropyStrength = 0.6;
+		const CompileResult a = CompileMaterial(BuildGltfMaterial(with), Host(), options);
+		const CompileResult b = CompileMaterial(BuildGltfMaterial(GltfTextured()), Host(), options);
+		Require(a.Ok() && b.Ok() && a.program->hash == b.program->hash, "unregistered glTF extensions change the program");
+	}
+
+	// With THIN_FILM and ANISOTROPY registered: the extensions build, compile, evaluate as their source and generate HLSL, textured
+	// or not; the base closure carries both (inner first) with the stated payloads, the direction the rotated tangent; the
+	// extensions are structure (a new program), their values are not; factor and strength 0 leave the lighting factors 1.
+	void TestGltfExtensions() {
+		Require(GltfIridescenceAvailable() && GltfAnisotropyAvailable(), "the glTF extension kinds are not registered");
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		GltfMaterialArguments g = GltfTextured();
+		g.name = "gltf extensions";
+		g.iridescence = g.anisotropy = true;
+		g.iridescenceFactor = 0.7;
+		g.iridescenceThicknessMaximum = 520.0;
+		g.iridescenceIor = 1.4;
+		g.anisotropyStrength = 0.6;
+		g.anisotropyRotation = 0.4;
+		GltfMaterialArguments textured = g;
+		textured.name = "gltf extensions textured";
+		textured.iridescenceTexture = Slot("film.png");
+		textured.iridescenceThicknessTexture = Slot("film.png");
+		textured.iridescenceThicknessTexture.channels[0] = 1;
+		textured.anisotropyTexture = Slot("aniso.png");
+		for (const GltfMaterialArguments* m : { &g, &textured }) {
+			const MaterialGraph graph = BuildGltfMaterial(*m);
+			const CompileResult r = CompileMaterial(graph, Host(), options);
+			Require(r.Ok() && !HasErrors(r.diagnostics), m->name + ": does not compile:\n" + FormatDiagnostics(r.diagnostics) + DumpMaterialGraph(graph));
+			RequireEquivalent(graph, r, m->name);
+			Require(r.program->family.valid, m->name + ": not in br_gltf_material's family");
+			Require(GenerateProgramHlsl(*r.program, Host()).ok, m->name + ": no HLSL");
+		}
+		const ReferenceMaterial e = Evaluate(BuildGltfMaterial(g), Inputs());
+		Require(!e.closures.empty() && e.closures[0].extensions.size() == 2, "the base closure does not carry both extensions");
+		const SurfaceExtension& film = e.closures[0].extensions[0];
+		const SurfaceExtension& aniso = e.closures[0].extensions[1];
+		const auto near = [](double x, double y, double t) { return std::abs(x - y) <= t; };
+		Require(uint32_t(film.kind) == kThinFilmExtensionId && uint32_t(aniso.kind) == kAnisotropyExtensionId, "extension kinds or order");
+		Require(near(film.payload[0], 0.7, 1e-6) && near(film.payload[1], 520.0, 1e-4) && near(film.payload[2], 1.4, 1e-6), "the thin film's payload");
+		// Tangent (1, 0, 0), bitangent (0, 1, 0) in Inputs: the direction is (cos, sin, 0) of the rotation, to the octahedral code.
+		Require(near(aniso.payload[0], 0.6, 1e-6) && near(aniso.payload[1], std::cos(0.4), 1e-4) && near(aniso.payload[2], std::sin(0.4), 1e-4) &&
+					near(aniso.payload[3], 0.0, 1e-4),
+			"the anisotropy's payload");
+		for (size_t i = 1; i < e.closures.size(); ++i) Require(e.closures[i].extensions.empty(), "an extension reached the coat or sheen");
+		// Structure and values.
+		const CompileResult rg = CompileMaterial(BuildGltfMaterial(g), Host(), options);
+		const CompileResult rb = CompileMaterial(BuildGltfMaterial(GltfTextured()), Host(), options);
+		Require(rg.program->hash != rb.program->hash, "the extensions do not change the program");
+		GltfMaterialArguments zero = g;
+		zero.iridescenceFactor = 0.0;
+		zero.anisotropyStrength = 0.0;
+		zero.anisotropyRotation = 1.1;
+		zero.iridescenceIor = 2.0;
+		Require(CompileMaterial(BuildGltfMaterial(zero), Host(), options).program->hash == rg.program->hash, "an extension value edit changes the program");
+		// Factor and strength 0: the factors are 1, so the lighting is the base's.
+		const ReferenceMaterial z = Evaluate(BuildGltfMaterial(zero), Inputs());
+		Require(z.closures[0].extensions.size() == 2, "the zero extensions are not carried");
+		const Vec3 f = ThinFilmExtension().FresnelFactor(z.closures[0].extensions[0], Splat(0.04), Splat(1.0), 0.6);
+		Require(f.x == 1.0 && f.y == 1.0 && f.z == 1.0, "a thin film at factor 0 changes the Fresnel");
+		const Vec3 l = Normalized({ 0.3, 0.2, 0.9 }), v = Normalized({ -0.4, 0.1, 0.8 });
+		Require(AnisotropyExtension().FrameModulation(z.closures[0].extensions[1], 0.2, l, v) == 1.0, "anisotropy at strength 0 changes the lobe");
+	}
+
 } // namespace
 
 int main() {
+	// Before the kinds register (registration lasts the process).
+	try {
+		TestGltfExtensionsUnregistered();
+		std::printf("[pass] gltf extensions unregistered\n");
+	} catch (const std::exception& e) {
+		std::printf("[FAIL] gltf extensions unregistered: %s\n", e.what());
+		return EXIT_FAILURE;
+	}
+	for (const ExtensionKindModel* kind : { &ThinFilmExtension(), &AnisotropyExtension() }) {
+		RegisterExtensionKind(*kind);
+		RegisterExtensionSchema(RegisteredExtensionSchema(*kind)); // as materials::RegisterExtensionKind
+	}
 	const TestCase tests[] = {
 		{ "gltf", TestGltf },
+		{ "gltf extensions", TestGltfExtensions },
 		{ "variants", TestVariants },
 		{ "family", TestFamily },
 		{ "coverage class", TestCoverageClass },

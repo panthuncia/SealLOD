@@ -140,7 +140,7 @@ namespace slab {
 	bool IsSimpleSurface(const RecordSurface& surface);
 
 	// Throws std::invalid_argument past kRecordMaxClosures closures, kRecordMaxExtraBases extra bases, kMaxExtensionsPerClosure
-	// extensions on a closure or kRecordMaxExtensions in all (the fit runs first), for a Distribution extension on a closure
+	// extensions on a closure or kRecordMaxExtensions in all (the fit runs first), for an extension on a closure
 	// with no specular lobe (Fuzz), and for two extensions of one kind on a closure.
 	EncodedSurface EncodeSurface(const RecordSurface& surface);
 	// The decoded form is in canonical order: closures and splits in preorder of the surface tree. The record may be longer

@@ -125,6 +125,49 @@ namespace slab::mg::library {
 						}
 						surface = call(kGltfPbrBaseFunction, std::move(args), "base");
 					}
+					// KHR_materials_iridescence and KHR_materials_anisotropy (OP9.5b): extension nodes over the base, before the coat and
+					// sheen, so they reach the base's closure only.
+					if (g.iridescence && GltfIridescenceAvailable()) {
+						Port factor = P("iridescence", BaseType::Float, Value::Float(0.0));
+						if (g.iridescenceTexture.Present()) {
+							factor = Mul(BaseType::Float, factor, Channel(Image("iridescence_file", g.iridescenceTexture), g.iridescenceTexture.channels[0]));
+						}
+						Port thickness = P("iridescence_thickness_max", BaseType::Float, Value::Float(400.0));
+						if (g.iridescenceThicknessTexture.Present()) {
+							const Port t = Channel(Image("iridescence_thickness_file", g.iridescenceThicknessTexture), g.iridescenceThicknessTexture.channels[0]);
+							thickness = B::Out(fb.Node("mix", BaseType::Float,
+								{ Arg("bg", P("iridescence_thickness_min", BaseType::Float, Value::Float(100.0))), Arg("fg", thickness), Arg("mix", t) }));
+						}
+						const Port ior = P("iridescence_ior", BaseType::Float, Value::Float(1.3));
+						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(ThinFilmExtension().Name()), surface,
+							{ Arg("factor", factor), Arg("thickness", thickness), Arg("ior", ior) }, "iridescence"));
+					}
+					if (g.anisotropy && GltfAnisotropyAvailable()) {
+						Port strength = P("anisotropy_strength", BaseType::Float, Value::Float(0.0));
+						const Port c = P("anisotropy_cos", BaseType::Float, Value::Float(1.0));
+						const Port s = P("anisotropy_sin", BaseType::Float, Value::Float(0.0));
+						Port dx = c;
+						Port dy = s;
+						if (g.anisotropyTexture.Present()) {
+							const TextureSlot& t = g.anisotropyTexture;
+							const Port texel = Image("anisotropy_file", t);
+							const auto signedChannel = [&](uint8_t channel) {
+								return Op2("subtract", BaseType::Float, Mul(BaseType::Float, Channel(texel, channel), fb.Float(2.0)), fb.Float(1.0));
+							};
+							const Port tx = signedChannel(t.channels[0]);
+							const Port ty = signedChannel(t.channels[1]);
+							strength = Mul(BaseType::Float, strength, Channel(texel, t.channels[2]));
+							dx = Op2("subtract", BaseType::Float, Mul(BaseType::Float, c, tx), Mul(BaseType::Float, s, ty));
+							dy = Add(BaseType::Float, Mul(BaseType::Float, s, tx), Mul(BaseType::Float, c, ty));
+						}
+						const int32_t frameSet = static_cast<int32_t>(a.normal.texture.Present() ? a.normal.texture.uvSet
+								: g.anisotropyTexture.Present()                                  ? g.anisotropyTexture.uvSet
+																								 : 0u);
+						const Port direction = Add(BaseType::Vector3, Mul(BaseType::Vector3, Geometric("tangent", frameSet), dx),
+							Mul(BaseType::Vector3, Geometric("bitangent", frameSet), dy));
+						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(AnisotropyExtension().Name()), surface,
+							{ Arg("strength", strength), Arg("direction", direction) }, "anisotropy"));
+					}
 					if (g.clearcoat) {
 						const Port weight = Mul(BaseType::Float, P("clearcoat", BaseType::Float, Value::Float(0.0)),
 							Channel(Image("clearcoat_file", tClearcoat), tClearcoat.channels[0]));
@@ -869,6 +912,15 @@ namespace slab::mg::library {
 		return graph;
 	}
 
+	std::vector<TextureSlot*> GltfTextureSlots(GltfMaterialArguments& g) {
+		return { &g.baseColorTexture, &g.metallicTexture, &g.roughnessTexture, &g.normal.texture, &g.occlusionTexture, &g.emissiveTexture,
+			&g.clearcoatTexture, &g.clearcoatRoughnessTexture, &g.sheenColorTexture, &g.sheenRoughnessTexture, &g.iridescenceTexture,
+			&g.iridescenceThicknessTexture, &g.anisotropyTexture };
+	}
+
+	bool GltfIridescenceAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(ThinFilmExtension().Name())) != kInvalid; }
+	bool GltfAnisotropyAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(AnisotropyExtension().Name())) != kInvalid; }
+
 	UvTransform GltfUvTransform(const GltfTextureTransform& t) {
 		const double c = std::cos(t.rotation);
 		const double s = std::sin(t.rotation);
@@ -1023,6 +1075,26 @@ namespace slab::mg::library {
 				args.emplace_back("clearcoat_file", Value::Filename(g.clearcoatTexture.file));
 				args.emplace_back("clearcoat_roughness", g.clearcoatRoughnessFactor);
 				args.emplace_back("clearcoat_roughness_file", Value::Filename(g.clearcoatRoughnessTexture.file));
+			}
+			if (g.iridescence && GltfIridescenceAvailable()) {
+				args.emplace_back("iridescence", g.iridescenceFactor);
+				if (g.iridescenceTexture.Present()) {
+					args.emplace_back("iridescence_file", Value::Filename(g.iridescenceTexture.file));
+				}
+				args.emplace_back("iridescence_thickness_max", g.iridescenceThicknessMaximum);
+				if (g.iridescenceThicknessTexture.Present()) {
+					args.emplace_back("iridescence_thickness_min", g.iridescenceThicknessMinimum);
+					args.emplace_back("iridescence_thickness_file", Value::Filename(g.iridescenceThicknessTexture.file));
+				}
+				args.emplace_back("iridescence_ior", g.iridescenceIor);
+			}
+			if (g.anisotropy && GltfAnisotropyAvailable()) {
+				args.emplace_back("anisotropy_strength", g.anisotropyStrength);
+				args.emplace_back("anisotropy_cos", std::cos(g.anisotropyRotation));
+				args.emplace_back("anisotropy_sin", std::sin(g.anisotropyRotation));
+				if (g.anisotropyTexture.Present()) {
+					args.emplace_back("anisotropy_file", Value::Filename(g.anisotropyTexture.file));
+				}
 			}
 			if (g.sheen) {
 				args.emplace_back("sheen_color", Color(g.sheenColorFactor));
