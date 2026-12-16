@@ -26,8 +26,17 @@
 //     brrecord        a record list (OP9.2): a view whose export holds records, "field:type, ..." (float, integer, boolean,
 //                     vector2-4, color3-4, and filename for a texture handle). Its `type` is integer and may be left out; graphs
 //                     read it with br_list_count and br_list_get (brlib), not br_external. No brfallback.
-// MaterialX itself is not linked (OD14): the library is read by a small XML reader that takes the elements and attributes
-// above and ignores others. MaterialsMtlxValidate runs MaterialX's validate() over a library in the host's tests.
+// Reading (W88, OP9.7b): the module does not link MaterialX and reads no XML. A library reaches it as its document's elements
+// (LibraryElement), which only MaterialX reads from the .mtlx:
+//   - offline, the tool MaterialsProviderLibraries (ORGMaterialsMtlx) reads the document through MaterialX and writes the
+//     elements beside it, <library>.mtlx.bin (SerializeLibraryDocument; checked in beside the document and staged with it; the
+//     test MaterialsProviderLibrariesCheck fails while one differs from the tool's output, and checks that both forms give the
+//     same library);
+//   - at run time, LoadProviderLibrary reads that serialized form, or, when ORGMaterialsMtlx is linked and its reader installed
+//     (materials::mtlx::InstallLibraryDocumentReader), the document itself through MaterialX.
+// The elements and attributes above are interpreted, others ignored. MaterialX's reading rules hold: XIncludes are read, an
+// element whose name repeats a sibling's is dropped, the document is not upgraded. MaterialsMtlxValidate runs MaterialX's
+// validate() over a library in the host's tests. A host may also build a library's elements in code (BuildProviderLibrary).
 //
 // Late registration (§11.4): a program's link records the names it could not bind (CompileResult::unboundNames). Registering a
 // library tells the registry's listeners which names it added; a host recompiles exactly the programs whose unbound names one
@@ -42,9 +51,11 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "SlabCore/MaterialGraph.h"
@@ -64,10 +75,45 @@ namespace materials {
 		const slab::mg::CustomNodeDef* FindNode(std::string_view name) const;
 	};
 
-	// Reads a library from text. `shaderRoot` is the include prefix its implementation files resolve under ("TerrainHost/"): a
-	// provider's hlslFile is shaderRoot + file. `origin` names it in diagnostics. A library with an error registers nothing.
-	ProviderLibrary ParseProviderLibrary(std::string_view text, std::string_view shaderRoot, std::string_view origin = {});
-	// Reads one from a file (LoadFailed when it does not read).
+	// A library document's element: its category ("materialx", "nodedef", "br_external", ...), its attributes in document order
+	// (its name among them, as "name") and its child elements. Text and comments are not kept.
+	struct LibraryElement {
+		std::string name;
+		std::vector<std::pair<std::string, std::string>> attributes;
+		std::vector<LibraryElement> children;
+		const std::string* Attr(std::string_view key) const;
+		std::string Get(std::string_view key) const;
+		bool operator==(const LibraryElement&) const = default;
+	};
+
+	// The serialized form (magic BRPL): the version, the hash of the document it was written from (LibrarySourceHash) and the
+	// elements. Another version does not read (rewrite it with MaterialsProviderLibraries).
+	// 1: OP9.7b.
+	inline constexpr uint32_t kSerializedLibraryVersion = 1;
+	// <library>.mtlx's serialized form is <library>.mtlx.bin.
+	inline constexpr std::string_view kSerializedLibrarySuffix = ".bin";
+	std::filesystem::path SerializedLibraryPath(const std::filesystem::path& library);
+	// FNV-1a over the document's text, carriage returns skipped.
+	uint64_t LibrarySourceHash(std::string_view text);
+	std::string SerializeLibraryDocument(const LibraryElement& root, uint64_t sourceHash);
+	struct SerializedLibraryDocument {
+		LibraryElement root;
+		uint64_t sourceHash = 0;
+	};
+	// nullopt with `error` set when the bytes are not a serialized library of this version.
+	std::optional<SerializedLibraryDocument> DeserializeLibraryDocument(std::string_view bytes, std::string& error);
+
+	// Reads a document's elements from a .mtlx (nullopt with `error` set when it does not read). ORGMaterialsMtlx's
+	// materials::mtlx::ReadLibraryDocument, installed by materials::mtlx::InstallLibraryDocumentReader. Process-wide.
+	using LibraryDocumentReader = std::function<std::optional<LibraryElement>(const std::filesystem::path& path, std::string& error)>;
+	void SetLibraryDocumentReader(LibraryDocumentReader reader);
+	bool HasLibraryDocumentReader();
+
+	// Interprets a library's elements. `shaderRoot` is the include prefix its implementation files resolve under ("TerrainHost/"):
+	// a provider's hlslFile is shaderRoot + file. `origin` names it in diagnostics. A library with an error registers nothing.
+	ProviderLibrary BuildProviderLibrary(const LibraryElement& root, std::string_view shaderRoot, std::string_view origin = {});
+	// Reads one from its document's path: through the installed reader when there is one and the document exists, else from its
+	// serialized form (a warning when the document beside it has changed since). LoadFailed when neither reads.
 	ProviderLibrary LoadProviderLibrary(const std::filesystem::path& path, std::string_view shaderRoot);
 
 	// A registry that grows: copy-on-write snapshots for compiles on any thread, and listeners told of each registration.

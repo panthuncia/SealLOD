@@ -36,15 +36,21 @@ namespace br::demo_splats {
 	namespace {
 
 		// The provider library: one record list. Its view resources are the extensions' exports; no HLSL of its own (the
-		// materials module generates the accessor), so no shader root.
-		constexpr const char* kLibrary = R"(<?xml version="1.0"?>
-<materialx version="1.39">
-  <br_external name="demo_splats" brshape="view" brexport="DemoSplats::Records" brstate="DemoSplats::State" braddressing="world-planar"
-               brresources="demo.splats" brrecord="tex:filename, tint:color3, scale:float" brversion="1">
-    <input name="name" type="string" value="demo.splats" />
-  </br_external>
-</materialx>
-)";
+		// materials module generates the accessor), so no shader root. Its document's elements, built here (the module reads no XML;
+		// Materials/ProviderLibrary.h, "Reading", W88): a <br_external> as a provider library document would declare it.
+		::materials::LibraryElement Library() {
+			::materials::LibraryElement external;
+			external.name = "br_external";
+			external.attributes = { { "name", "demo_splats" }, { "brshape", "view" }, { "brexport", "DemoSplats::Records" },
+				{ "brstate", "DemoSplats::State" }, { "braddressing", "world-planar" }, { "brresources", "demo.splats" },
+				{ "brrecord", "tex:filename, tint:color3, scale:float" }, { "brversion", "1" } };
+			external.children.push_back({ .name = "input", .attributes = { { "name", "name" }, { "type", "string" }, { "value", "demo.splats" } } });
+			::materials::LibraryElement root;
+			root.name = "materialx";
+			root.attributes = { { "version", "1.39" } };
+			root.children.push_back(std::move(external));
+			return root;
+		}
 
 		// Records per tile, cell index order (cell.y * kGridX + cell.x): four empty tiles, the others 1 to 3. The four tiles
 		// meeting at the origin (5, 6, 9, 10) hold records west of x = 0 and none east of it, in both rows: a masked card standing
@@ -259,7 +265,7 @@ namespace br::demo_splats {
 		for (const auto name : { kRecordsExport, kStateExport })
 			resources.push_back({ .name = std::string(name), .access = org::modules::ShaderInterfaceAccess::ShaderResource, .optional = true });
 		br::render::RegisterBrProviderResourceInterface(std::string(kResources), std::move(resources));
-		const ::materials::ProviderLibrary library = ::materials::ParseProviderLibrary(kLibrary, "", "demo.splats (BrDemoSplats.cpp)");
+		const ::materials::ProviderLibrary library = ::materials::BuildProviderLibrary(Library(), "", "demo.splats (BrDemoSplats.cpp)");
 		const auto registered = ::materials::Providers().Register(library);
 		if (!registered.Ok()) {
 			const std::string why = slab::mg::FormatDiagnostics(registered.diagnostics);

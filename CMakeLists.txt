@@ -448,6 +448,22 @@ add_subdirectory("Plugins/ExampleMaterialProviders")
 # A surface contributor outside the materials module (OP8.4): analytic spheres a compute pass writes into the canonical surface
 # with a material program, a coated one storing records; the demo adds it (src/Integrations/ExampleContributor).
 add_subdirectory("Plugins/ExampleContributor")
+# The modules' provider libraries (OP8.2, OP8.3), with MaterialX: the terrain's is a valid MaterialX document over brlib, and each
+# library's serialized form (<library>.mtlx.bin, checked in beside it; W88, OP9.7b) is what MaterialsProviderLibraries writes from
+# the document through MaterialX and gives the same library as the document does (rerun the tool without --check after editing
+# a library). Here, after the materials module defines the tools (BasicRenderer/ is added before it).
+if(TARGET MaterialsMtlxValidate)
+    get_property(_terrain_mtlx_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
+    add_test(NAME TerrainProviderLibraryValidate
+        COMMAND MaterialsMtlxValidate ${_terrain_mtlx_args} "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Terrain/shaders/terrain_providers.mtlx")
+endif()
+if(TARGET MaterialsProviderLibraries)
+    get_property(_example_provider_files GLOBAL PROPERTY EXAMPLE_PROVIDERS_SHADER_FILES)
+    list(FILTER _example_provider_files INCLUDE REGEX "\\.mtlx$")
+    add_test(NAME MaterialsProviderLibrariesCheck
+        COMMAND MaterialsProviderLibraries --check "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Terrain/shaders/terrain_providers.mtlx"
+            ${_example_provider_files})
+endif()
 # The renderer compiles the modules' shaders at run time from a folder per module in its runtime root (beside shaders/), each
 # registered as the module's include prefix (src/Integrations/BrModuleShaderRoots.cpp: br::RegisterRendererShaderIncludePrefixes,
 # and the module again from its options' shaderDirectory). The VSM's come from VsmShaders/ ("VsmShaders/" prefix), through

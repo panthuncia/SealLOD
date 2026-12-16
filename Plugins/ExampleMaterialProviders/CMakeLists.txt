@@ -22,7 +22,9 @@ endif()
 set(EXAMPLE_PROVIDERS_SHADER_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/exampleProviders.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/exampleWetness.hlsl"
-    "${CMAKE_CURRENT_LIST_DIR}/shaders/example_providers.mtlx")
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/example_providers.mtlx"
+    # Its serialized form, which a host without MaterialX reads (the materials module's MaterialsProviderLibraries writes it).
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/example_providers.mtlx.bin")
 target_sources(ORGExampleMaterialProviders PRIVATE ${EXAMPLE_PROVIDERS_SHADER_FILES})
 set_source_files_properties(${EXAMPLE_PROVIDERS_SHADER_FILES} PROPERTIES HEADER_FILE_ONLY ON)
 set_property(GLOBAL PROPERTY EXAMPLE_PROVIDERS_SHADER_FILES ${EXAMPLE_PROVIDERS_SHADER_FILES})

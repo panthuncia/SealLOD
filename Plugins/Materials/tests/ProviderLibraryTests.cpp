@@ -1,7 +1,8 @@
 // Provider libraries (Materials_Overhaul_Plan.md §11.4, OP8.2; Materials/ProviderLibrary.h): a library read into providers and
 // custom node definitions; a malformed one's diagnostics, and nothing registered from it; a late registration that recompiles
 // exactly the program whose link left the name unbound; the provider resource sets a program records and the store's union of
-// them. CPU only: no host, no device.
+// them; the serialized form against the document (W88, OP9.7b). Libraries are read through MaterialX (ORGMaterialsMtlx). CPU
+// only: no host, no device.
 
 #include <algorithm>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "Materials/ProgramSourceStore.h"
+#include "Materials/MaterialsMtlx.h"
 #include "Materials/ProviderLibrary.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialGraph.h"
@@ -64,7 +66,7 @@ namespace {
 )";
 
 	void TestParse() {
-		const materials::ProviderLibrary library = materials::ParseProviderLibrary(kLibrary, "TestHost/", "test.mtlx");
+		const materials::ProviderLibrary library = materials::mtlx::ParseProviderLibrary(kLibrary, "TestHost/", "test.mtlx");
 		Require(!library.HasErrors(), "the library has errors:\n" + FormatDiagnostics(library.diagnostics));
 		Require(library.providers.size() == 3u && library.nodes.size() == 2u, "the library's providers and nodes");
 		const ProviderRegistration& ripple = library.providers[0];
@@ -118,7 +120,7 @@ namespace {
 )";
 
 	void TestProviderShapes() {
-		const materials::ProviderLibrary library = materials::ParseProviderLibrary(kShapes, "ShapesHost/", "shapes.mtlx");
+		const materials::ProviderLibrary library = materials::mtlx::ParseProviderLibrary(kShapes, "ShapesHost/", "shapes.mtlx");
 		Require(!library.HasErrors() && library.providers.size() == 5u, "the shapes library:\n" + FormatDiagnostics(library.diagnostics));
 		Require(library.providers[1].stateResource == "Shapes::WetState" && (library.providers[2].requirements.bits & kRequireTexcoord) != 0u,
 			"a view's state, and a uv view's texcoord requirement");
@@ -174,7 +176,7 @@ namespace {
 
 	// A malformed library: the diagnostic it gives, and nothing registered.
 	void ExpectRejected(const std::string& text, DiagnosticCode code, const std::string& message) {
-		const materials::ProviderLibrary library = materials::ParseProviderLibrary(text, "TestHost/", "bad.mtlx");
+		const materials::ProviderLibrary library = materials::mtlx::ParseProviderLibrary(text, "TestHost/", "bad.mtlx");
 		Require(library.HasErrors() && Has(library.diagnostics, code, Severity::Error, message),
 			"a malformed library does not report '" + message + "':\n" + FormatDiagnostics(library.diagnostics));
 		Require(library.providers.empty() && library.nodes.empty(), "a library with an error keeps providers (" + message + ")");
@@ -188,12 +190,23 @@ namespace {
 	constexpr const char* kRippleDef = R"(<nodedef name="ND_r" node="r"><input name="p" type="vector3" defaultgeomprop="Pworld" /><output name="out" type="float" /></nodedef>)";
 
 	void TestMalformed() {
-		ExpectRejected("<materialx><nodedef name=\"a\">", DiagnosticCode::LoadFailed, "line 1: <nodedef> is not closed");
-		ExpectRejected("<materialx>\n<nodedef name=\"a\"></implementation>\n</materialx>", DiagnosticCode::LoadFailed, "line 2: </implementation> closes <nodedef>");
-		ExpectRejected("<document/>", DiagnosticCode::LoadFailed, "not <materialx>");
+		// What MaterialX does not read (W88: MaterialX reads the document; its message follows).
+		ExpectRejected("<materialx><nodedef name=\"a\">", DiagnosticCode::LoadFailed, "the provider library does not read");
+		ExpectRejected("<materialx>\n<nodedef name=\"a\"></implementation>\n</materialx>", DiagnosticCode::LoadFailed, "the provider library does not read");
+		ExpectRejected("<document/>", DiagnosticCode::LoadFailed, "the provider library does not read");
 		ExpectRejected(Wrap(std::string(kRippleDef) + R"(<implementation name="I" nodedef="ND_missing" target="brhlsl" file="f" function="F" />)"),
 			DiagnosticCode::ProviderInvalid, "names node definition 'ND_missing'");
-		ExpectRejected(Wrap(std::string(kRippleDef) + kRippleDef), DiagnosticCode::ProviderDuplicate, "node definition ND_r appears twice");
+		// Two definitions of one name: MaterialX keeps the first; elements a host builds in code are checked.
+		{
+			std::string error;
+			const auto twice = materials::mtlx::ReadLibraryDocumentString(Wrap(std::string(kRippleDef) + kRippleDef), error);
+			Require(twice && twice->children.size() == 1u, "MaterialX keeps one of two same-named elements: " + error);
+			materials::LibraryElement root = *twice;
+			root.children.push_back(root.children.front());
+			const materials::ProviderLibrary library = materials::BuildProviderLibrary(root, "", "twice");
+			Require(Has(library.diagnostics, DiagnosticCode::ProviderDuplicate, Severity::Error, "node definition ND_r appears twice"),
+				"two definitions of one name built in code:\n" + FormatDiagnostics(library.diagnostics));
+		}
 		ExpectRejected(Wrap(std::string(kRippleDef) + R"(<implementation name="I" nodedef="ND_r" target="brhlsl" file="f" />)"),
 			DiagnosticCode::ProviderInvalid, "needs a file and a function");
 		ExpectRejected(Wrap(std::string(kRippleDef) + R"(<implementation name="I" nodedef="ND_r" target="brhlsl" file="f" function="F" brrequires="position, wind" />)"),
@@ -216,10 +229,9 @@ namespace {
 			DiagnosticCode::ProviderInvalid, "unknown brslot 'always'");
 		ExpectRejected(Wrap(R"(<br_external name="e" type="float" brshape="view" brfallback="f" braddressing="planar"><input name="name" type="string" value="x.y" /></br_external>)"),
 			DiagnosticCode::ProviderInvalid, "unknown braddressing 'planar'");
-		ExpectRejected("<materialx attr=\"a &bogus; b\" />", DiagnosticCode::LoadFailed, "unknown entity &bogus;");
 
 		// A definition with no brhlsl implementation is a warning: it provides nothing, and the rest registers.
-		const auto warned = materials::ParseProviderLibrary(Wrap(kRippleDef), "", "warn.mtlx");
+		const auto warned = materials::mtlx::ParseProviderLibrary(Wrap(kRippleDef), "", "warn.mtlx");
 		Require(!warned.HasErrors() && Has(warned.diagnostics, DiagnosticCode::ProviderInvalid, Severity::Warning, "has no brhlsl implementation")
 				&& warned.providers.empty(),
 			"a definition without an implementation");
@@ -246,7 +258,7 @@ namespace {
 	}
 
 	void TestLateRegistration() {
-		const materials::ProviderLibrary library = materials::ParseProviderLibrary(kLibrary, "TestHost/", "test.mtlx");
+		const materials::ProviderLibrary library = materials::mtlx::ParseProviderLibrary(kLibrary, "TestHost/", "test.mtlx");
 		const CustomNodeDef ripple = *library.FindNode("ND_test_ripple");
 
 		materials::ProviderSet set;
@@ -326,7 +338,7 @@ namespace {
 	};
 
 	void TestResourceSets() {
-		const materials::ProviderLibrary library = materials::ParseProviderLibrary(kLibrary, "TestHost/", "test.mtlx");
+		const materials::ProviderLibrary library = materials::mtlx::ParseProviderLibrary(kLibrary, "TestHost/", "test.mtlx");
 		ProviderRegistry registry;
 		RegisterHostProviders(registry);
 		for (const ProviderRegistration& p : library.providers) Require(registry.Register(p).empty(), "registers");
@@ -396,7 +408,7 @@ namespace {
 		Require(!ParseRecordSchema("a:float, a:float") && !ParseRecordSchema("a:matrix44") && !ParseRecordSchema("a") && !ParseRecordSchema("a:surface"),
 			"repeated names, matrices, untyped and surface fields do not parse");
 
-		const materials::ProviderLibrary library = materials::ParseProviderLibrary(kRecordLibrary, "SplatsHost/", "splats.mtlx");
+		const materials::ProviderLibrary library = materials::mtlx::ParseProviderLibrary(kRecordLibrary, "SplatsHost/", "splats.mtlx");
 		Require(!library.HasErrors() && library.providers.size() == 2u, "the record library:\n" + FormatDiagnostics(library.diagnostics));
 		const ProviderRegistration& list = library.providers[0];
 		Require(list.IsRecordList() && list.type.base == BaseType::Integer && list.record.size() == 5u && list.FindField("tex")
@@ -511,6 +523,66 @@ namespace {
 		Require(g.samples.size() == 1u && g.samples[0].data, "the image's sample is from data");
 	}
 
+	// The serialized form (W88, OP9.7b): the elements MaterialX reads, written and read back, give the same library; the module's
+	// loader reads it without a reader and the document with one, alike; a changed document warns, another version fails.
+	void TestSerializedForm() {
+		const auto same = [](const materials::ProviderLibrary& a, const materials::ProviderLibrary& b) {
+			if (a.providers.size() != b.providers.size() || a.nodes.size() != b.nodes.size()) return false;
+			for (size_t i = 0; i < a.providers.size(); ++i) {
+				const auto &p = a.providers[i], &q = b.providers[i];
+				if (p.name != q.name || p.version != q.version || p.shape != q.shape || p.hlslFile != q.hlslFile || p.resources != q.resources
+					|| p.requirements != q.requirements || p.record != q.record || p.type.base != q.type.base)
+					return false;
+			}
+			for (size_t i = 0; i < a.nodes.size(); ++i) {
+				if (a.nodes[i].name != b.nodes[i].name || a.nodes[i].inputs.size() != b.nodes[i].inputs.size()) return false;
+			}
+			return true;
+		};
+		for (const char* text : { kLibrary, kShapes, kRecordLibrary }) {
+			std::string error;
+			const auto root = materials::mtlx::ReadLibraryDocumentString(text, error);
+			Require(root.has_value(), "a library reads: " + error);
+			const std::string bytes = materials::SerializeLibraryDocument(*root, materials::LibrarySourceHash(text));
+			const auto read = materials::DeserializeLibraryDocument(bytes, error);
+			Require(read && read->root == *root && read->sourceHash == materials::LibrarySourceHash(text), "the serialized elements read back: " + error);
+			const auto direct = materials::mtlx::ParseProviderLibrary(text, "TestHost/");
+			const auto serial = materials::BuildProviderLibrary(read->root, "TestHost/");
+			Require(!direct.HasErrors() && same(direct, serial), "the serialized form gives the document's library");
+			std::string corrupt = bytes;
+			corrupt[4] = 9; // the version
+			Require(!materials::DeserializeLibraryDocument(corrupt, error) && error.find("version") != std::string::npos, "another version does not read");
+		}
+		// Through the loader, from files.
+		const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("ProviderLibraryTests_serial_" + std::to_string(static_cast<size_t>(std::time(nullptr))));
+		std::filesystem::create_directories(dir);
+		const std::filesystem::path document = dir / "test.mtlx";
+		const auto write = [](const std::filesystem::path& path, const std::string& bytes) {
+			std::ofstream out(path, std::ios::binary);
+			out << bytes;
+		};
+		write(document, kLibrary);
+		materials::SetLibraryDocumentReader(nullptr);
+		Require(Has(materials::LoadProviderLibrary(document, "TestHost/").diagnostics, DiagnosticCode::LoadFailed, Severity::Error, "has no serialized form"),
+			"a document without its serialized form and no reader");
+		std::string error;
+		write(materials::SerializedLibraryPath(document),
+			materials::SerializeLibraryDocument(*materials::mtlx::ReadLibraryDocument(document, error), materials::LibrarySourceHash(kLibrary)));
+		const auto fromSerial = materials::LoadProviderLibrary(document, "TestHost/");
+		materials::mtlx::InstallLibraryDocumentReader();
+		Require(materials::HasLibraryDocumentReader(), "the reader is installed");
+		const auto fromDocument = materials::LoadProviderLibrary(document, "TestHost/");
+		materials::SetLibraryDocumentReader(nullptr);
+		Require(!fromSerial.HasErrors() && fromSerial.diagnostics.empty() && same(fromSerial, fromDocument), "both forms through the loader give one library:\n" +
+				FormatDiagnostics(fromSerial.diagnostics) + FormatDiagnostics(fromDocument.diagnostics));
+		write(document, std::string(kLibrary) + "<!-- edited -->\n");
+		const auto stale = materials::LoadProviderLibrary(document, "TestHost/");
+		Require(!stale.HasErrors() && Has(stale.diagnostics, DiagnosticCode::ProviderInvalid, Severity::Warning, "another version of the document"),
+			"a changed document warns:\n" + FormatDiagnostics(stale.diagnostics));
+		std::error_code ec;
+		std::filesystem::remove_all(dir, ec);
+	}
+
 } // namespace
 
 int main() {
@@ -521,6 +593,7 @@ int main() {
 		TestLateRegistration();
 		TestResourceSets();
 		TestRecordLists();
+		TestSerializedForm();
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "FAIL: %s\n", e.what());
 		return 1;

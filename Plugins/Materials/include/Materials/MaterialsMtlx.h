@@ -35,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+#include "Materials/ProviderLibrary.h"
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/SlabKindIds.h"
 
@@ -121,6 +122,17 @@ namespace materials::mtlx {
 	// Every definition in the libraries whose node graph implementation names a definition starting with `prefix` (brlib's
 	// "ND_br_"), sorted by definition name.
 	std::vector<LoadedFunction> LoadLibraryFunctions(const Libraries& libraries, std::string_view prefix = "ND_br_");
+
+	// Provider libraries (ProviderLibrary.h, "Reading"; W88, OP9.7b): a library document's elements as MaterialX reads them (not
+	// upgraded; XIncludes read), for the materials module to interpret or serialize. nullopt with `error` set when it does not read.
+	std::optional<LibraryElement> ReadLibraryDocument(const std::filesystem::path& path, std::string& error);
+	std::optional<LibraryElement> ReadLibraryDocumentString(std::string_view xml, std::string& error);
+	// A library from a document's text (tests, and libraries a host writes inline): ReadLibraryDocumentString, then
+	// BuildProviderLibrary; LoadFailed when it does not read. Needs ProviderLibrary.cpp (ORGMaterials) in the link.
+	ProviderLibrary ParseProviderLibrary(std::string_view xml, std::string_view shaderRoot, std::string_view origin = {});
+	// Makes materials::LoadProviderLibrary read documents through MaterialX (SetLibraryDocumentReader): a host that links this
+	// loader calls it before it registers libraries. Needs ProviderLibrary.cpp (ORGMaterials) in the link.
+	void InstallLibraryDocumentReader();
 
 	// The scene units the loader converts to (language reference §1.4).
 	inline constexpr std::string_view kSceneDistanceUnit = "meter";

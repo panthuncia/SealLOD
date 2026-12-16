@@ -205,17 +205,7 @@ add_executable(ProgramRuntimeTests tests/ProgramRuntimeTests.cpp src/ProgramRunt
     src/ProgramSetArchive.cpp src/ProxyProgram.cpp src/ProgramFeedback.cpp src/OverlaySources.cpp src/ComposePlans.cpp)
 target_link_libraries(ProgramRuntimeTests PRIVATE SlabCore)
 target_include_directories(ProgramRuntimeTests PRIVATE "$<TARGET_PROPERTY:ORGModuleServices::ORGModuleServices,INTERFACE_INCLUDE_DIRECTORIES>")
-# Provider libraries (OP8.2): reading one, a malformed one's diagnostics, a late registration recompiling exactly the programs
-# that left its names unbound, and the store's provider resource sets.
-add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp src/ProgramSetArchive.cpp
-    src/MaterialProgramSources.cpp)
-target_link_libraries(ProviderLibraryTests PRIVATE SlabCore)
-# Folds (OP9.3): each combine against its unrolled expansion, the endpoints, program identity, the gradient through a fold and
-# the generated loop's shape; over a record list from a provider library.
-add_executable(MaterialFoldTests tests/MaterialFoldTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp src/ProgramSetArchive.cpp
-    src/MaterialProgramSources.cpp)
-target_link_libraries(MaterialFoldTests PRIVATE SlabCore)
-foreach(_test MaterialBindingSpanTests ProgramRuntimeTests ProviderLibraryTests MaterialFoldTests)
+foreach(_test MaterialBindingSpanTests ProgramRuntimeTests)
     target_include_directories(${_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set_target_properties(${_test} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_test} PRIVATE NOMINMAX)
@@ -338,9 +328,11 @@ if(TARGET MaterialXFormat)
 
     # The loader (docs/material/Materials_Graph_IR.md §10): a MaterialX document to one MaterialGraph per material. Import side:
     # it links MaterialX; SlabCore and ORGMaterials do not.
+    # Also provider library documents' elements (src/mtlx/MaterialsMtlxLibraryDocument.cpp; ProviderLibrary.h, "Reading"; W88).
     add_library(ORGMaterialsMtlx STATIC
         include/Materials/MaterialsMtlx.h
-        src/mtlx/MaterialsMtlxLoader.cpp)
+        src/mtlx/MaterialsMtlxLoader.cpp
+        src/mtlx/MaterialsMtlxLibraryDocument.cpp)
     add_library(ORGMaterials::MaterialsMtlx ALIAS ORGMaterialsMtlx)
     target_include_directories(ORGMaterialsMtlx PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(ORGMaterialsMtlx PUBLIC SlabCore PRIVATE MaterialXFormat)
@@ -365,7 +357,28 @@ if(TARGET MaterialXFormat)
     add_executable(MaterialsLibraryFunctions tools/MaterialsLibraryFunctions.cpp)
     target_link_libraries(MaterialsLibraryFunctions PRIVATE ORGMaterialsMtlx)
     set_target_properties(MaterialsLibraryFunctions PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
-    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests MaterialCompilerFixtureTests MaterialsCompileReport MaterialsLibraryFunctions)
+    # Writes provider libraries' serialized forms (<library>.mtlx.bin; ProviderLibrary.h, "Reading"; W88, OP9.7b), which the
+    # module reads without MaterialX; --check is the test MaterialsProviderLibrariesCheck (registered by the host, which names the
+    # libraries). It compiles the module's library interpretation itself (no ORGMaterials).
+    add_executable(MaterialsProviderLibraries tools/MaterialsProviderLibraries.cpp src/ProviderLibrary.cpp)
+    target_link_libraries(MaterialsProviderLibraries PRIVATE ORGMaterialsMtlx)
+    set_target_properties(MaterialsProviderLibraries PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    # Provider libraries (OP8.2): reading one (through MaterialX, its serialized form against its elements), a malformed one's
+    # diagnostics, a late registration recompiling exactly the programs that left its names unbound, and the store's provider
+    # resource sets.
+    add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
+        src/ProgramSetArchive.cpp src/MaterialProgramSources.cpp)
+    # Folds (OP9.3): each combine against its unrolled expansion, the endpoints, program identity, the gradient through a fold
+    # and the generated loop's shape; over a record list from a provider library.
+    add_executable(MaterialFoldTests tests/MaterialFoldTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
+        src/ProgramSetArchive.cpp src/MaterialProgramSources.cpp)
+    foreach(_test ProviderLibraryTests MaterialFoldTests)
+        target_link_libraries(${_test} PRIVATE ORGMaterialsMtlx)
+        set_target_properties(${_test} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+        add_test(NAME ${_test} COMMAND ${_test})
+    endforeach()
+    foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests MaterialCompilerFixtureTests MaterialsCompileReport MaterialsLibraryFunctions
+            MaterialsProviderLibraries ProviderLibraryTests MaterialFoldTests)
         target_compile_definitions(${_target} PRIVATE NOMINMAX)
         if(MSVC)
             target_compile_options(${_target} PRIVATE /Zc:preprocessor /EHsc)

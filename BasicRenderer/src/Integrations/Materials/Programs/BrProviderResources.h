@@ -30,6 +30,11 @@ namespace slab::mg { class ProviderRegistry; }
 // attached passes declare. A warm launch starts from the preprocess's set, so it declares everything once and holds nothing.
 namespace br::render {
 
+	// Provider libraries (Materials/ProviderLibrary.h, "Reading"; W88, OP9.7b): in a build with MaterialX (BASICRENDERER_HAS_MTLX),
+	// installs the MaterialX loader's document reader, so libraries load from their documents; without it they load from their
+	// serialized forms. Idempotent; every BasicRenderer path that loads a library calls it first.
+	void EnsureBrProviderLibraryReader();
+
 	// Maps a resource set name to its resources. Process-wide; a host registers its sets before programs compile.
 	void RegisterBrProviderResourceInterface(std::string name, std::vector<org::modules::ShaderInterfaceResource> resources);
 

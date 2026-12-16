@@ -160,13 +160,19 @@ else {
 # (shaders\ and SARPShaders\, which the shader store's records name, the hair plugin's HairShaders\ and the virtual shadow
 # map library's VsmShaders\, the CLod runtime's CLodShaders\, the transparency module's OitShaders\, CORTAO's CortaoShaders\,
 # the depth pyramid's DepthPyramidShaders\, the stochastic lighting module's StochasticShaders\, the terrain module's
-# TerrainShaders\ and the wind module's WindShaders\), built-in and environment textures, and the path tracer's lens prescriptions (lenses\, which LensManager
+# TerrainShaders\, the wind module's WindShaders\, the materials module's MaterialsShaders\ and its generated kind dispatch
+# MaterialsKinds\, and the example kinds', providers' and contributor's shaders the demo registers), built-in and environment textures, and the path tracer's lens prescriptions (lenses\, which LensManager
 # reads beside the exe).
-foreach ($name in 'D3D', 'NVSL', 'usd', 'shaders', 'SARPShaders', 'HairShaders', 'VsmShaders', 'CLodShaders', 'OitShaders', 'CortaoShaders', 'DepthPyramidShaders', 'StochasticShaders', 'TerrainShaders', 'WindShaders', 'BuiltinTextures', 'textures', 'lenses') { Copy-RuntimeDirectory $name }
+foreach ($name in 'D3D', 'NVSL', 'usd', 'shaders', 'SARPShaders', 'HairShaders', 'VsmShaders', 'CLodShaders', 'OitShaders', 'CortaoShaders', 'DepthPyramidShaders', 'StochasticShaders', 'TerrainShaders', 'WindShaders', 'MaterialsShaders', 'MaterialsKinds', 'ExampleKindsShaders', 'ExampleProvidersShaders', 'ExampleContributorShaders', 'BuiltinTextures', 'textures', 'lenses') { Copy-RuntimeDirectory $name }
 
 # The C# scenario runtime (scripting\, which --script loads beside the exe; nethost.dll is among the DLLs above) and the
 # example scenarios, when the build has scripting (BASICRENDERER_ENABLE_SCRIPTING and a .NET 10 SDK).
-if (Test-Path (Join-Path $runtime 'scripting')) { foreach ($name in 'scripting', 'scenarios') { Copy-RuntimeDirectory $name } }
+# The scenarios come from this repository (Scripting\Scenarios): the build restages its runtime copy only when the scripting
+# runtime or a listed scenario file changes, so that copy can lag the material scenarios and their .mtlx documents.
+if (Test-Path (Join-Path $runtime 'scripting')) {
+    Copy-RuntimeDirectory 'scripting'
+    Copy-RuntimeDirectory 'Scenarios' (Join-Path $rendererRoot 'Scripting')
+}
 
 # CompiledShaders\ is a folder the demo writes, not the cache it reads; earlier deploys copied it.
 $stale = Join-Path $Destination 'CompiledShaders'

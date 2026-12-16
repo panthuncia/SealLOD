@@ -2162,13 +2162,8 @@ add_test(NAME PipelineRecipeTests COMMAND PipelineRecipeTests)
 add_test(NAME RendererShaderStoreTests COMMAND RendererShaderStoreTests)
 add_test(NAME MaterialBinTests COMMAND MaterialBinTests)
 add_test(NAME MaterialDescriptionGraphTests COMMAND MaterialDescriptionGraphTests)
-# The terrain module's provider library (OP8.2) is a valid MaterialX document over brlib.
-if(TARGET MaterialsMtlxValidate)
-    get_property(_terrain_mtlx_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
-    get_target_property(_terrain_source_dir ORGTerrain SOURCE_DIR)
-    add_test(NAME TerrainProviderLibraryValidate
-        COMMAND MaterialsMtlxValidate ${_terrain_mtlx_args} "${_terrain_source_dir}/shaders/terrain_providers.mtlx")
-endif()
+# The terrain module's provider library's tests (TerrainProviderLibraryValidate, MaterialsProviderLibrariesCheck) are registered
+# in the root CMakeLists.txt, after the materials module defines their tools.
 add_test(NAME MaterialOwnershipGuardTests COMMAND MaterialOwnershipGuardTests)
 add_test(NAME VirtualShadowBudgetTests COMMAND VirtualShadowBudgetTests)
 add_test(NAME BoundedSpscQueueTests COMMAND BoundedSpscQueueTests)

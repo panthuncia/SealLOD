@@ -104,13 +104,19 @@ Provider libraries (`include/Materials/ProviderLibrary.h`; plan §11.4, OP8.2) a
 declares its providers: a MaterialX document of `nodedef`s with `brhlsl` implementations and `br_external` declarations, the
 provider contract's terms as `br*` attributes (the header lists them). The host passes each library's path and shader root to
 `materials::RegisterProviderLibrary`, which loads it into the process-wide `Providers()` set (all or nothing per library, with
-line diagnostics). Programs compile against a snapshot; a program's link records the names it left unbound, and a later
+diagnostics). Programs compile against a snapshot; a program's link records the names it left unbound, and a later
 registration tells the set's listeners which names it added, so a host recompiles exactly those programs (`ProviderDependents`).
 A provider's `brresources` names the resource sets its HLSL reads; a generated program carries the union over its providers
 (`GeneratedProgram::resources`) and `ProgramSourceStore` keeps the union over the programs it has written (`Resources()`,
-archived in the preprocess as `resource_set.txt`), which the host declares on the passes that run programs. The library is read
-by a small XML reader, not MaterialX (OD14); `MaterialsMtlxValidate` checks it in the host's tests. `ProviderLibraryTests` covers
-parsing, the stated diagnostics and late registration. The terrain module's `terrain_providers.mtlx` is the first user.
+archived in the preprocess in `program_set.bin`), which the host declares on the passes that run programs. Only MaterialX reads
+a library's XML (W88, OP9.7b): the module itself reads no XML and does not link MaterialX. The tool `MaterialsProviderLibraries`
+(`ORGMaterialsMtlx`) reads the document through MaterialX and writes its elements beside it as `<library>.mtlx.bin`, checked in
+and staged with the document; at run time `LoadProviderLibrary` reads that form, or the document through MaterialX when the
+host links `ORGMaterialsMtlx` and installs its reader (`materials::mtlx::InstallLibraryDocumentReader`). Both forms give the
+same library (`MaterialsProviderLibrariesCheck`, which also fails while a serialized form is stale; rerun the tool without
+`--check` after editing a library). `MaterialsMtlxValidate` checks the document in the host's tests. `ProviderLibraryTests`
+covers parsing (through MaterialX), the serialized form, the stated diagnostics and late registration. The terrain module's
+`terrain_providers.mtlx` is the first user.
 
 The other two shapes (OP8.3; `Plugins/ExampleMaterialProviders` is the example of each): a **resource view** (`brshape="view"`,
 `braddressing`, `brexport`, `brfallback`, `brstate`) is read through the generated accessor `MaterialsViewRead`

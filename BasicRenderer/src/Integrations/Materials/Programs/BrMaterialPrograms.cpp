@@ -484,7 +484,9 @@ namespace br::render {
 			if (const auto registered = providers.Register(host); !registered.Ok())
 				spdlog::error("Material programs: the host's providers do not register:\n{}", slab::mg::FormatDiagnostics(registered.diagnostics));
 			// The modules' provider libraries (OP8.2): the paths their options name, loaded before anything compiles, here and in
-			// the preprocess. The terrain module's surface nodes (W26).
+			// the preprocess (from their documents with MaterialX, else their serialized forms; W88). The terrain module's surface
+			// nodes (W26).
+			EnsureBrProviderLibraryReader();
 			RegisterBrTerrainProviders();
 		});
 	}

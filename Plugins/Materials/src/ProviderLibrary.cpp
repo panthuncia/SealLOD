@@ -2,179 +2,163 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <fstream>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 
 namespace materials {
+
+	// --- A library's document as elements -----------------------------------------------------------------------------------
+
+	const std::string* LibraryElement::Attr(std::string_view key) const {
+		for (const auto& [k, v] : attributes) {
+			if (k == key) return &v;
+		}
+		return nullptr;
+	}
+
+	std::string LibraryElement::Get(std::string_view key) const {
+		const std::string* v = Attr(key);
+		return v ? *v : std::string();
+	}
+
+	uint64_t LibrarySourceHash(std::string_view text) {
+		uint64_t h = 1469598103934665603ull; // FNV-1a, carriage returns skipped (a checkout's line endings do not matter)
+		for (const char c : text) {
+			if (c == '\r') continue;
+			h = (h ^ static_cast<uint8_t>(c)) * 1099511628211ull;
+		}
+		return h;
+	}
+
+	std::filesystem::path SerializedLibraryPath(const std::filesystem::path& library) {
+		std::filesystem::path out = library;
+		out += std::string(kSerializedLibrarySuffix);
+		return out;
+	}
 
 	namespace {
 		using slab::mg::Diagnostic;
 		using slab::mg::DiagnosticCode;
 		using slab::mg::Severity;
 
-		// --- A small XML reader: elements, attributes, comments, the declaration, CDATA and character data skipped ----------
+		constexpr char kSerialMagic[4] = { 'B', 'R', 'P', 'L' };
 
-		struct XmlElement {
-			std::string name;
-			std::vector<std::pair<std::string, std::string>> attributes;
-			std::vector<XmlElement> children;
-			uint32_t line = 0;
-			const std::string* Attr(std::string_view key) const {
-				for (const auto& [k, v] : attributes) {
-					if (k == key) return &v;
-				}
-				return nullptr;
+		void PutU32(std::string& out, uint32_t v) {
+			for (int i = 0; i < 4; ++i) out += static_cast<char>((v >> (8 * i)) & 0xffu);
+		}
+		void PutU64(std::string& out, uint64_t v) {
+			for (int i = 0; i < 8; ++i) out += static_cast<char>((v >> (8 * i)) & 0xffu);
+		}
+		void PutString(std::string& out, std::string_view s) {
+			PutU32(out, static_cast<uint32_t>(s.size()));
+			out += s;
+		}
+		void PutElement(std::string& out, const LibraryElement& e) {
+			PutString(out, e.name);
+			PutU32(out, static_cast<uint32_t>(e.attributes.size()));
+			for (const auto& [k, v] : e.attributes) {
+				PutString(out, k);
+				PutString(out, v);
 			}
-			std::string Get(std::string_view key) const {
-				const std::string* v = Attr(key);
-				return v ? *v : std::string();
-			}
-		};
+			PutU32(out, static_cast<uint32_t>(e.children.size()));
+			for (const LibraryElement& child : e.children) PutElement(out, child);
+		}
 
-		class XmlReader {
+		class SerialReader {
 		  public:
-			explicit XmlReader(std::string_view text) : m_text(text) {}
-
-			// The root element, or nullopt with `error` set.
-			std::optional<XmlElement> Read(std::string& error) {
-				try {
-					SkipMisc();
-					if (AtEnd() || Peek() != '<') Fail("no root element");
-					XmlElement root = Element();
-					SkipMisc();
-					if (!AtEnd()) Fail("text after the root element");
-					return root;
-				} catch (const std::string& message) {
-					error = "line " + std::to_string(m_line) + ": " + message;
-					return std::nullopt;
-				}
+			explicit SerialReader(std::string_view bytes) : m_bytes(bytes) {}
+			uint64_t Raw(int size) {
+				if (m_bytes.size() - m_pos < static_cast<size_t>(size)) throw std::runtime_error("truncated");
+				uint64_t v = 0;
+				for (int i = 0; i < size; ++i) v |= static_cast<uint64_t>(static_cast<uint8_t>(m_bytes[m_pos + i])) << (8 * i);
+				m_pos += static_cast<size_t>(size);
+				return v;
 			}
+			uint32_t U32() { return static_cast<uint32_t>(Raw(4)); }
+			uint64_t U64() { return Raw(8); }
+			std::string String() {
+				const uint32_t n = U32();
+				if (m_bytes.size() - m_pos < n) throw std::runtime_error("truncated");
+				std::string s(m_bytes.substr(m_pos, n));
+				m_pos += n;
+				return s;
+			}
+			LibraryElement Element(int depth) {
+				if (depth > 64) throw std::runtime_error("nested too deep");
+				LibraryElement e;
+				e.name = String();
+				const uint32_t attributes = U32();
+				for (uint32_t i = 0; i < attributes; ++i) {
+					std::string k = String();
+					std::string v = String();
+					e.attributes.emplace_back(std::move(k), std::move(v));
+				}
+				const uint32_t children = U32();
+				for (uint32_t i = 0; i < children; ++i) e.children.push_back(Element(depth + 1));
+				return e;
+			}
+			bool AtEnd() const { return m_pos == m_bytes.size(); }
 
 		  private:
-			bool AtEnd() const { return m_pos >= m_text.size(); }
-			char Peek() const { return m_text[m_pos]; }
-			bool Starts(std::string_view s) const { return m_text.substr(m_pos, s.size()) == s; }
-			[[noreturn]] void Fail(const std::string& message) const { throw message; }
-			void Advance(size_t n = 1) {
-				for (size_t i = 0; i < n && m_pos < m_text.size(); ++i) {
-					if (m_text[m_pos] == '\n') ++m_line;
-					++m_pos;
-				}
-			}
-			void SkipSpace() {
-				while (!AtEnd() && (Peek() == ' ' || Peek() == '\t' || Peek() == '\r' || Peek() == '\n')) Advance();
-			}
-			void SkipUntil(std::string_view end, const char* what) {
-				const size_t at = m_text.find(end, m_pos);
-				if (at == std::string_view::npos) Fail(std::string("unterminated ") + what);
-				Advance(at + end.size() - m_pos);
-			}
-			// Whitespace, comments, processing instructions and a doctype between elements.
-			void SkipMisc() {
-				for (;;) {
-					SkipSpace();
-					if (Starts("<!--")) SkipUntil("-->", "comment");
-					else if (Starts("<?")) SkipUntil("?>", "processing instruction");
-					else if (Starts("<!DOCTYPE")) SkipUntil(">", "doctype");
-					else return;
-				}
-			}
-			static bool NameChar(char c) {
-				return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == ':';
-			}
-			std::string Name() {
-				const size_t start = m_pos;
-				while (!AtEnd() && NameChar(Peek())) Advance();
-				if (m_pos == start) Fail("a name was expected");
-				return std::string(m_text.substr(start, m_pos - start));
-			}
-			std::string Decode(std::string_view raw) const {
-				std::string out;
-				out.reserve(raw.size());
-				for (size_t i = 0; i < raw.size(); ++i) {
-					if (raw[i] != '&') {
-						out += raw[i];
-						continue;
-					}
-					const size_t semi = raw.find(';', i);
-					if (semi == std::string_view::npos) Fail("an unterminated entity");
-					const std::string_view entity = raw.substr(i + 1, semi - i - 1);
-					if (entity == "lt") out += '<';
-					else if (entity == "gt") out += '>';
-					else if (entity == "amp") out += '&';
-					else if (entity == "quot") out += '"';
-					else if (entity == "apos") out += '\'';
-					else if (!entity.empty() && entity[0] == '#') {
-						uint32_t code = 0;
-						const bool hex = entity.size() > 1 && (entity[1] == 'x' || entity[1] == 'X');
-						const std::string_view digits = entity.substr(hex ? 2 : 1);
-						const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), code, hex ? 16 : 10);
-						if (ec != std::errc() || end != digits.data() + digits.size() || code > 0x7f) Fail("an unsupported character reference");
-						out += static_cast<char>(code);
-					} else {
-						Fail("an unknown entity &" + std::string(entity) + ";");
-					}
-					i = semi;
-				}
-				return out;
-			}
-			XmlElement Element() {
-				XmlElement e;
-				e.line = m_line;
-				Advance(); // '<'
-				e.name = Name();
-				for (;;) {
-					SkipSpace();
-					if (AtEnd()) Fail("an unterminated tag <" + e.name + ">");
-					if (Starts("/>")) {
-						Advance(2);
-						return e;
-					}
-					if (Peek() == '>') {
-						Advance();
-						break;
-					}
-					std::string key = Name();
-					SkipSpace();
-					if (AtEnd() || Peek() != '=') Fail("attribute " + key + " has no value");
-					Advance();
-					SkipSpace();
-					if (AtEnd() || (Peek() != '"' && Peek() != '\'')) Fail("attribute " + key + " is not quoted");
-					const char quote = Peek();
-					Advance();
-					const size_t end = m_text.find(quote, m_pos);
-					if (end == std::string_view::npos) Fail("attribute " + key + " is unterminated");
-					std::string value = Decode(m_text.substr(m_pos, end - m_pos));
-					Advance(end + 1 - m_pos);
-					if (e.Attr(key)) Fail("attribute " + key + " appears twice on <" + e.name + ">");
-					e.attributes.emplace_back(std::move(key), std::move(value));
-				}
-				// Content: child elements; character data, comments and CDATA are skipped.
-				for (;;) {
-					if (AtEnd()) Fail("<" + e.name + "> is not closed");
-					if (Starts("</")) {
-						Advance(2);
-						const std::string closing = Name();
-						if (closing != e.name) Fail("</" + closing + "> closes <" + e.name + ">");
-						SkipSpace();
-						if (AtEnd() || Peek() != '>') Fail("an unterminated closing tag </" + closing + ">");
-						Advance();
-						return e;
-					}
-					if (Starts("<!--")) SkipUntil("-->", "comment");
-					else if (Starts("<![CDATA[")) SkipUntil("]]>", "CDATA section");
-					else if (Starts("<?")) SkipUntil("?>", "processing instruction");
-					else if (Peek() == '<') e.children.push_back(Element());
-					else Advance();
-				}
-			}
-
-			std::string_view m_text;
+			std::string_view m_bytes;
 			size_t m_pos = 0;
-			uint32_t m_line = 1;
 		};
 
+		LibraryDocumentReader& DocumentReader() {
+			static LibraryDocumentReader reader;
+			return reader;
+		}
+		std::mutex& DocumentReaderMutex() {
+			static std::mutex mutex;
+			return mutex;
+		}
+	} // namespace
+
+	std::string SerializeLibraryDocument(const LibraryElement& root, uint64_t sourceHash) {
+		std::string out(kSerialMagic, sizeof(kSerialMagic));
+		PutU32(out, kSerializedLibraryVersion);
+		PutU64(out, sourceHash);
+		PutElement(out, root);
+		return out;
+	}
+
+	std::optional<SerializedLibraryDocument> DeserializeLibraryDocument(std::string_view bytes, std::string& error) {
+		if (bytes.size() < 16 || std::memcmp(bytes.data(), kSerialMagic, sizeof(kSerialMagic)) != 0) {
+			error = "not a serialized provider library";
+			return std::nullopt;
+		}
+		try {
+			SerialReader r(bytes.substr(sizeof(kSerialMagic)));
+			const uint32_t version = r.U32();
+			if (version != kSerializedLibraryVersion) {
+				error = "serialized library version " + std::to_string(version) + ", this build reads " + std::to_string(kSerializedLibraryVersion);
+				return std::nullopt;
+			}
+			SerializedLibraryDocument out;
+			out.sourceHash = r.U64();
+			out.root = r.Element(0);
+			if (!r.AtEnd()) throw std::runtime_error("bytes after the document");
+			return out;
+		} catch (const std::exception& e) {
+			error = std::string("the serialized library does not read (") + e.what() + ")";
+			return std::nullopt;
+		}
+	}
+
+	void SetLibraryDocumentReader(LibraryDocumentReader reader) {
+		std::scoped_lock lock(DocumentReaderMutex());
+		DocumentReader() = std::move(reader);
+	}
+
+	bool HasLibraryDocumentReader() {
+		std::scoped_lock lock(DocumentReaderMutex());
+		return static_cast<bool>(DocumentReader());
+	}
+
+	namespace {
 		// --- The library ---------------------------------------------------------------------------------------------------
 
 		std::vector<std::string> SplitList(std::string_view text) {
@@ -196,64 +180,64 @@ namespace materials {
 		  public:
 			LibraryParser(ProviderLibrary& out, std::string_view shaderRoot) : m_out(out), m_root(shaderRoot) {}
 
-			void Run(const XmlElement& root) {
+			void Run(const LibraryElement& root) {
 				if (root.name != "materialx") {
-					Error(DiagnosticCode::LoadFailed, root.name, root.line, "the root element is <" + root.name + ">, not <materialx>");
+					Error(DiagnosticCode::LoadFailed, root.name, "the root element is <" + root.name + ">, not <materialx>");
 					return;
 				}
-				std::map<std::string, const XmlElement*, std::less<>> nodedefs;
-				for (const XmlElement& e : root.children) {
+				std::map<std::string, const LibraryElement*, std::less<>> nodedefs;
+				for (const LibraryElement& e : root.children) {
 					if (e.name == "nodedef") {
 						const std::string name = e.Get("name");
-						if (name.empty()) Error(DiagnosticCode::ProviderInvalid, "nodedef", e.line, "a node definition without a name");
-						else if (!nodedefs.emplace(name, &e).second) Error(DiagnosticCode::ProviderDuplicate, name, e.line, "node definition " + name + " appears twice");
+						if (name.empty()) Error(DiagnosticCode::ProviderInvalid, "nodedef", "a node definition without a name");
+						else if (!nodedefs.emplace(name, &e).second) Error(DiagnosticCode::ProviderDuplicate, name, "node definition " + name + " appears twice");
 					}
 				}
 				std::map<std::string, bool, std::less<>> implemented;
-				for (const XmlElement& e : root.children) {
+				for (const LibraryElement& e : root.children) {
 					if (e.name == "implementation") Implementation(e, nodedefs, implemented);
 					else if (e.name == "br_external") External(e);
 				}
 				for (const auto& [name, element] : nodedefs) {
 					if (!implemented.contains(name)) {
-						Warning(name, element->line, "node definition " + name + " has no brhlsl implementation: it provides nothing");
+						Warning(name, "node definition " + name + " has no brhlsl implementation: it provides nothing");
 					}
 				}
 			}
 
 		  private:
-			void Report(Severity severity, DiagnosticCode code, const std::string& name, uint32_t line, const std::string& message) {
+			void Report(Severity severity, DiagnosticCode code, const std::string& name, const std::string& message) {
 				Diagnostic d;
 				d.severity = severity;
 				d.code = code;
 				d.nodeName = name;
-				d.message = (m_out.origin.empty() ? std::string() : m_out.origin + ":") + std::to_string(line) + ": " + message;
+				d.message = (m_out.origin.empty() ? std::string() : m_out.origin + ": ") + message;
 				m_out.diagnostics.push_back(std::move(d));
 			}
-			void Error(DiagnosticCode code, const std::string& name, uint32_t line, const std::string& message) {
-				Report(Severity::Error, code, name, line, message);
+			void Error(DiagnosticCode code, const std::string& name, const std::string& message) {
+				Report(Severity::Error, code, name, message);
 			}
-			void Warning(const std::string& name, uint32_t line, const std::string& message) {
-				Report(Severity::Warning, DiagnosticCode::ProviderInvalid, name, line, message);
+			void Warning(const std::string& name, const std::string& message) {
+				Report(Severity::Warning, DiagnosticCode::ProviderInvalid, name, message);
 			}
 
-			std::optional<bool> Flag(const XmlElement& e, std::string_view key, bool fallback, const std::string& name) {
+			std::optional<bool> Flag(const LibraryElement& e, std::string_view key, bool fallback, const std::string& name) {
 				const std::string* v = e.Attr(key);
 				if (!v) return fallback;
 				if (*v == "true") return true;
 				if (*v == "false") return false;
-				Error(DiagnosticCode::ProviderInvalid, name, e.line, std::string(key) + " is '" + *v + "', not true or false");
+				Error(DiagnosticCode::ProviderInvalid, name, std::string(key) + " is '" + *v + "', not true or false");
 				return std::nullopt;
 			}
 
 			// The contract's terms shared by both forms. False when a term does not parse (each reported).
-			bool Terms(const XmlElement& e, const std::string& name, slab::mg::ProviderRegistration& p) {
+			bool Terms(const LibraryElement& e, const std::string& name, slab::mg::ProviderRegistration& p) {
 				bool ok = true;
 				for (const std::string& r : SplitList(e.Get("brrequires"))) {
 					if (const std::optional<uint32_t> bit = slab::mg::ParseRequirement(r)) {
 						p.requirements.bits |= *bit;
 					} else {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line, "unknown requirement '" + r + "'");
+						Error(DiagnosticCode::ProviderInvalid, name, "unknown requirement '" + r + "'");
 						ok = false;
 					}
 				}
@@ -261,7 +245,7 @@ namespace materials {
 					if (const std::optional<uint32_t> parsed = slab::mg::ParseStages(*stages)) {
 						p.stages = *parsed;
 					} else {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line, "unknown brstages '" + *stages + "'");
+						Error(DiagnosticCode::ProviderInvalid, name, "unknown brstages '" + *stages + "'");
 						ok = false;
 					}
 				}
@@ -270,7 +254,7 @@ namespace materials {
 					else if (*domain == "field") p.domain = slab::mg::ProviderDomain::Field;
 					else if (*domain == "screen") p.domain = slab::mg::ProviderDomain::Screen;
 					else {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line, "unknown brdomain '" + *domain + "' (surface, field or screen)");
+						Error(DiagnosticCode::ProviderInvalid, name, "unknown brdomain '" + *domain + "' (surface, field or screen)");
 						ok = false;
 					}
 				}
@@ -278,7 +262,7 @@ namespace materials {
 					uint32_t v = 0;
 					const auto [end, ec] = std::from_chars(version->data(), version->data() + version->size(), v);
 					if (ec != std::errc() || end != version->data() + version->size() || v == 0) {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line, "brversion '" + *version + "' is not a positive integer");
+						Error(DiagnosticCode::ProviderInvalid, name, "brversion '" + *version + "' is not a positive integer");
 						ok = false;
 					} else {
 						p.version = v;
@@ -297,7 +281,7 @@ namespace materials {
 					if (*slot == "perframe") p.slotClass = slab::mg::SlotClass::PerFrameDynamic;
 					else if (*slot == "perinstance") p.slotClass = slab::mg::SlotClass::PerInstance;
 					else if (*slot != "none") {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line, "unknown brslot '" + *slot + "' (perframe, perinstance or none)");
+						Error(DiagnosticCode::ProviderInvalid, name, "unknown brslot '" + *slot + "' (perframe, perinstance or none)");
 						ok = false;
 					}
 				}
@@ -312,32 +296,32 @@ namespace materials {
 				return m_root.empty() ? file : m_root + file;
 			}
 
-			std::optional<slab::mg::BaseType> Type(const XmlElement& e, const std::string& name, std::string_view what) {
+			std::optional<slab::mg::BaseType> Type(const LibraryElement& e, const std::string& name, std::string_view what) {
 				const std::string type = e.Get("type");
 				const slab::mg::BaseType base = slab::mg::ParseType(type);
 				if (base == slab::mg::BaseType::Invalid) {
-					Error(DiagnosticCode::ProviderInvalid, name, e.line, std::string(what) + " has unknown type '" + type + "'");
+					Error(DiagnosticCode::ProviderInvalid, name, std::string(what) + " has unknown type '" + type + "'");
 					return std::nullopt;
 				}
 				return base;
 			}
 
-			void Implementation(const XmlElement& impl, const std::map<std::string, const XmlElement*, std::less<>>& nodedefs,
+			void Implementation(const LibraryElement& impl, const std::map<std::string, const LibraryElement*, std::less<>>& nodedefs,
 				std::map<std::string, bool, std::less<>>& implemented) {
 				if (impl.Get("target") != "brhlsl") return; // another target's implementation: not ours
 				const std::string nodedefName = impl.Get("nodedef");
 				const auto found = nodedefs.find(nodedefName);
 				if (found == nodedefs.end()) {
-					Error(DiagnosticCode::ProviderInvalid, impl.Get("name"), impl.line,
+					Error(DiagnosticCode::ProviderInvalid, impl.Get("name"),
 						"implementation " + impl.Get("name") + " names node definition '" + nodedefName + "', which the library does not define");
 					return;
 				}
 				if (implemented.contains(nodedefName)) {
-					Error(DiagnosticCode::ProviderDuplicate, nodedefName, impl.line, "node definition " + nodedefName + " has two brhlsl implementations");
+					Error(DiagnosticCode::ProviderDuplicate, nodedefName, "node definition " + nodedefName + " has two brhlsl implementations");
 					return;
 				}
 				implemented[nodedefName] = true;
-				const XmlElement& def = *found->second;
+				const LibraryElement& def = *found->second;
 				slab::mg::ProviderRegistration p;
 				p.name = nodedefName;
 				p.shape = slab::mg::ProviderShape::Function;
@@ -345,7 +329,7 @@ namespace materials {
 				p.hlslFunction = impl.Get("function");
 				bool ok = true;
 				if (impl.Get("file").empty() || p.hlslFunction.empty()) {
-					Error(DiagnosticCode::ProviderInvalid, nodedefName, impl.line, "implementation of " + nodedefName + " needs a file and a function");
+					Error(DiagnosticCode::ProviderInvalid, nodedefName, "implementation of " + nodedefName + " needs a file and a function");
 					ok = false;
 				}
 				ok = Terms(impl, nodedefName, p) && ok;
@@ -370,10 +354,10 @@ namespace materials {
 				} else if (derivative == "finite") {
 					node.derivative = slab::mg::DerivativeRule::Finite;
 				} else if (!derivative.empty()) {
-					Error(DiagnosticCode::ProviderInvalid, nodedefName, impl.line, "unknown brderivative '" + derivative + "'");
+					Error(DiagnosticCode::ProviderInvalid, nodedefName, "unknown brderivative '" + derivative + "'");
 					ok = false;
 				}
-				for (const XmlElement& child : def.children) {
+				for (const LibraryElement& child : def.children) {
 					if (child.name == "input") {
 						slab::mg::FunctionParameter in;
 						in.name = child.Get("name");
@@ -390,7 +374,7 @@ namespace materials {
 							if (const std::optional<slab::mg::Value> parsed = slab::mg::ParseValue(*type, *value)) {
 								in.defaultValue = *parsed;
 							} else {
-								Error(DiagnosticCode::ProviderInvalid, nodedefName, child.line, "input " + in.name + " has value '" + *value + "', not a " + child.Get("type"));
+								Error(DiagnosticCode::ProviderInvalid, nodedefName, "input " + in.name + " has value '" + *value + "', not a " + child.Get("type"));
 								ok = false;
 							}
 						}
@@ -408,7 +392,7 @@ namespace materials {
 					}
 				}
 				if (node.outputs.empty()) {
-					Error(DiagnosticCode::ProviderInvalid, nodedefName, def.line, "node definition " + nodedefName + " has no output");
+					Error(DiagnosticCode::ProviderInvalid, nodedefName, "node definition " + nodedefName + " has no output");
 					ok = false;
 				} else {
 					p.type = node.outputs.front().type;
@@ -418,11 +402,11 @@ namespace materials {
 					if (const std::optional<slab::mg::CustomSurfaceShape> parsed = slab::mg::ParseSurfaceShape(shape)) {
 						node.surface = *parsed;
 					} else {
-						Error(DiagnosticCode::ProviderInvalid, nodedefName, def.line, "unknown brshape '" + shape + "'");
+						Error(DiagnosticCode::ProviderInvalid, nodedefName, "unknown brshape '" + shape + "'");
 						ok = false;
 					}
 				} else if (node.IsSurface()) {
-					Error(DiagnosticCode::ProviderInvalid, nodedefName, def.line, "surface node " + nodedefName + " declares no brshape");
+					Error(DiagnosticCode::ProviderInvalid, nodedefName, "surface node " + nodedefName + " declares no brshape");
 					ok = false;
 				}
 				if (!ok) return;
@@ -430,13 +414,13 @@ namespace materials {
 				m_out.nodes.push_back(std::move(node));
 			}
 
-			void External(const XmlElement& e) {
+			void External(const LibraryElement& e) {
 				std::string name;
-				for (const XmlElement& child : e.children) {
+				for (const LibraryElement& child : e.children) {
 					if (child.name == "input" && child.Get("name") == "name") name = child.Get("value");
 				}
 				if (name.empty()) {
-					Error(DiagnosticCode::ProviderInvalid, e.Get("name"), e.line, "br_external " + e.Get("name") + " has no name input");
+					Error(DiagnosticCode::ProviderInvalid, e.Get("name"), "br_external " + e.Get("name") + " has no name input");
 					return;
 				}
 				slab::mg::ProviderRegistration p;
@@ -454,14 +438,14 @@ namespace materials {
 				else if (shape == "view") p.shape = slab::mg::ProviderShape::ResourceView;
 				else if (shape == "stream") p.shape = slab::mg::ProviderShape::GeometryStream;
 				else {
-					Error(DiagnosticCode::ProviderInvalid, name, e.line, "unknown brshape '" + shape + "' (host, function, view or stream)");
+					Error(DiagnosticCode::ProviderInvalid, name, "unknown brshape '" + shape + "' (host, function, view or stream)");
 					ok = false;
 				}
 				if (const std::string* space = e.Attr("brspace")) {
 					if (const std::optional<slab::mg::Space> parsed = slab::mg::ParseSpace(*space)) {
 						p.type.space = *parsed;
 					} else {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line, "unknown brspace '" + *space + "'");
+						Error(DiagnosticCode::ProviderInvalid, name, "unknown brspace '" + *space + "'");
 						ok = false;
 					}
 				}
@@ -469,7 +453,7 @@ namespace materials {
 					if (const std::optional<slab::mg::ColorSpace> parsed = slab::mg::ParseColorSpace(*colorspace)) {
 						p.colorSpace = *parsed;
 					} else {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line, "unknown colorspace '" + *colorspace + "'");
+						Error(DiagnosticCode::ProviderInvalid, name, "unknown colorspace '" + *colorspace + "'");
 						ok = false;
 					}
 				}
@@ -484,7 +468,7 @@ namespace materials {
 					// UV set 0. Screen and instance addressings parse; generation reports them (no accessor yet).
 					const slab::mg::ViewAddressing addressing = slab::mg::ParseViewAddressing(p.addressing);
 					if (!p.addressing.empty() && addressing == slab::mg::ViewAddressing::Invalid) {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line,
+						Error(DiagnosticCode::ProviderInvalid, name,
 							"unknown braddressing '" + p.addressing + "' (world-planar, uv, screen or instance)");
 						ok = false;
 					}
@@ -497,12 +481,12 @@ namespace materials {
 					if (const std::optional<std::vector<slab::mg::RecordField>> fields = slab::mg::ParseRecordSchema(*record)) {
 						p.record = *fields;
 					} else {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line,
+						Error(DiagnosticCode::ProviderInvalid, name,
 							"brrecord '" + *record + "' does not parse (\"field:type, ...\" with distinct names and record types)");
 						ok = false;
 					}
 					if (p.shape != slab::mg::ProviderShape::ResourceView) {
-						Error(DiagnosticCode::ProviderInvalid, name, e.line, "a brrecord list is a view (brshape=\"view\")");
+						Error(DiagnosticCode::ProviderInvalid, name, "a brrecord list is a view (brshape=\"view\")");
 						ok = false;
 					}
 				}
@@ -526,21 +510,10 @@ namespace materials {
 		return nullptr;
 	}
 
-	ProviderLibrary ParseProviderLibrary(std::string_view text, std::string_view shaderRoot, std::string_view origin) {
+	ProviderLibrary BuildProviderLibrary(const LibraryElement& root, std::string_view shaderRoot, std::string_view origin) {
 		ProviderLibrary out;
 		out.origin = std::string(origin);
-		std::string error;
-		XmlReader reader(text);
-		const std::optional<XmlElement> root = reader.Read(error);
-		if (!root) {
-			Diagnostic d;
-			d.severity = Severity::Error;
-			d.code = DiagnosticCode::LoadFailed;
-			d.message = (out.origin.empty() ? std::string() : out.origin + ": ") + error;
-			out.diagnostics.push_back(std::move(d));
-			return out;
-		}
-		LibraryParser(out, shaderRoot).Run(*root);
+		LibraryParser(out, shaderRoot).Run(root);
 		if (out.HasErrors()) {
 			out.providers.clear();
 			out.nodes.clear();
@@ -548,21 +521,66 @@ namespace materials {
 		return out;
 	}
 
-	ProviderLibrary LoadProviderLibrary(const std::filesystem::path& path, std::string_view shaderRoot) {
-		std::ifstream file(path, std::ios::binary);
-		if (!file) {
+	namespace {
+		ProviderLibrary LoadFailed(const std::filesystem::path& path, const std::string& message) {
 			ProviderLibrary out;
 			out.origin = path.generic_string();
 			Diagnostic d;
 			d.severity = Severity::Error;
 			d.code = DiagnosticCode::LoadFailed;
-			d.message = out.origin + ": the provider library does not read";
+			d.message = out.origin + ": " + message;
 			out.diagnostics.push_back(std::move(d));
 			return out;
 		}
-		std::ostringstream bytes;
-		bytes << file.rdbuf();
-		return ParseProviderLibrary(bytes.str(), shaderRoot, path.generic_string());
+
+		std::optional<std::string> ReadBytes(const std::filesystem::path& path) {
+			std::ifstream file(path, std::ios::binary);
+			if (!file) return std::nullopt;
+			std::ostringstream bytes;
+			bytes << file.rdbuf();
+			return bytes.str();
+		}
+	} // namespace
+
+	ProviderLibrary LoadProviderLibrary(const std::filesystem::path& path, std::string_view shaderRoot) {
+		std::error_code ec;
+		const bool document = std::filesystem::is_regular_file(path, ec);
+		// With a reader (ORGMaterialsMtlx linked and installed): the document itself, through MaterialX.
+		LibraryDocumentReader reader;
+		{
+			std::scoped_lock lock(DocumentReaderMutex());
+			reader = DocumentReader();
+		}
+		if (reader && document) {
+			std::string error;
+			const std::optional<LibraryElement> root = reader(path, error);
+			if (!root) return LoadFailed(path, "the provider library does not read (" + error + ")");
+			return BuildProviderLibrary(*root, shaderRoot, path.generic_string());
+		}
+		// Without one: the serialized form beside it (MaterialsProviderLibraries writes it from the document through MaterialX).
+		const std::filesystem::path serialized = SerializedLibraryPath(path);
+		const std::optional<std::string> bytes = ReadBytes(serialized);
+		if (!bytes) {
+			return LoadFailed(path, document ? "the provider library has no serialized form (" + serialized.filename().generic_string() +
+					", written by MaterialsProviderLibraries) and this build reads no MaterialX"
+											 : "the provider library does not read");
+		}
+		std::string error;
+		const std::optional<SerializedLibraryDocument> read = DeserializeLibraryDocument(*bytes, error);
+		if (!read) return LoadFailed(path, serialized.filename().generic_string() + ": " + error);
+		ProviderLibrary out = BuildProviderLibrary(read->root, shaderRoot, path.generic_string());
+		if (document) {
+			if (const std::optional<std::string> text = ReadBytes(path); text && LibrarySourceHash(*text) != read->sourceHash) {
+				Diagnostic d;
+				d.severity = Severity::Warning;
+				d.code = DiagnosticCode::ProviderInvalid;
+				d.message = out.origin + ": " + serialized.filename().generic_string() +
+					" was written from another version of the document: rerun MaterialsProviderLibraries (the test "
+					"MaterialsProviderLibrariesCheck fails until then)";
+				out.diagnostics.push_back(std::move(d));
+			}
+		}
+		return out;
 	}
 
 	// --- ProviderSet -----------------------------------------------------------------------------------------------------

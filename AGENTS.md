@@ -163,6 +163,11 @@ preprocess recompiles its programs from their graphs while the content caches ab
 `kProgramSetArchiveVersion` with a layout change, `kMaterialGraphSerialVersion` with a change to how graphs serialize.
 The demo is preprocessed (`BasicRenderer.exe --preprocess`, `docs/scripting.md`); run it after a build or a shader edit.
 
+**Provider libraries.** A module's provider library (`terrain_providers.mtlx`, `example_providers.mtlx`) has a checked-in
+serialized form beside it, `<library>.mtlx.bin`, which `ORGMaterials` reads in builds without MaterialX (Materials
+`ProviderLibrary.h`, "Reading"). After editing a library, rerun `MaterialsProviderLibraries <library.mtlx>`;
+`MaterialsProviderLibrariesCheck` fails until then.
+
 ## Test
 
 Renderer tests and boundary audits are registered in `BasicRenderer/CMakeLists.txt`.

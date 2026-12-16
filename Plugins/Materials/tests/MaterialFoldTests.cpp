@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "Materials/MaterialsMtlx.h"
 #include "Materials/ProviderLibrary.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialDerivatives.h"
@@ -47,7 +48,7 @@ namespace {
 		static const ProviderRegistry registry = [] {
 			ProviderRegistry r;
 			RegisterHostProviders(r);
-			const materials::ProviderLibrary library = materials::ParseProviderLibrary(kLibrary, "FoldHost/", "fold.mtlx");
+			const materials::ProviderLibrary library = materials::mtlx::ParseProviderLibrary(kLibrary, "FoldHost/", "fold.mtlx");
 			Require(!library.HasErrors(), "the fold library:\n" + FormatDiagnostics(library.diagnostics));
 			for (const ProviderRegistration& p : library.providers) Require(r.Register(p).empty(), "registers " + p.name);
 			return r;

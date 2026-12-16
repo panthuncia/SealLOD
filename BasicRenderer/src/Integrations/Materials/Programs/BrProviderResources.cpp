@@ -10,12 +10,22 @@
 #include <spdlog/spdlog.h>
 
 #include <SlabCore/MaterialProviders.h>
+#if BASICRENDERER_HAS_MTLX
+#include <Materials/MaterialsMtlx.h>
+#endif
 
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 namespace br::render {
+
+	void EnsureBrProviderLibraryReader() {
+#if BASICRENDERER_HAS_MTLX
+		static std::once_flag once;
+		std::call_once(once, [] { ::materials::mtlx::InstallLibraryDocumentReader(); });
+#endif
+	}
 
 	namespace {
 

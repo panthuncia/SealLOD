@@ -34,6 +34,7 @@ namespace br::example_providers {
 		// The view's resources first: a program recompiled by the registration below declares them on its passes.
 		br::render::RegisterBrProviderResourceInterface(std::string(ep::kWetnessResources), ep::WetnessInterfaceResources());
 		const std::filesystem::path path = shaderDirectory / std::string(ep::kProviderLibrary);
+		br::render::EnsureBrProviderLibraryReader(); // the document with MaterialX, else its serialized form (W88)
 		::materials::ProviderLibrary library = ::materials::LoadProviderLibrary(path, ep::kShaderPrefix);
 		// The ripple's CPU twin, for the reference (the library is data and carries no code).
 		for (auto& provider : library.providers) {
