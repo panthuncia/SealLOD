@@ -45,6 +45,8 @@
 //   puff       - 3 m/s across the head for 0.1 s;
 //   nudge      - the head yaws 6 degrees in 0.1 s and back in 0.1 s (a twist at every root);
 //   bob        - the head rises 1 cm and comes back in 0.15 s.
+// Step S19c's resting contacts, run only when named (on combed and shoulder, whose hair lies on the scalp and the shoulders):
+//   rest       - nothing moves: the released groom settles on its colliders; checks that its guides sleep (rest_sleeping_share >= 99%).
 // Every case also reports release_drift (median, p95, largest distance of the guide points from the groomed shape in
 // the settled state before the motion: what releasing the groom from its groomed shape does) and drift_after.
 // Each case starts from a reset, settles, runs its motion, and settles again. It writes:
@@ -62,7 +64,8 @@
 //                          what the solver does.
 //   HAIR_STRESS_COST_DIR - cost mode for the statistical profiler: no cases; for each groom it holds three states
 //                          (rest, shake_loop, gust_loop) in turn, writes "<groom> <state>" to ready.txt in that folder and
-//                          goes on when a driver writes the same text to go.txt.
+//                          goes on when a driver writes the same text to go.txt. HAIR_STRESS_COST_STATES (comma-separated) picks
+//                          the states and their order; also run_loop (step S18e: running along -x at 3 m/s, rigid motion).
 //   HAIR_STRESS_TRACE    - a speed in m/s: after each case has settled, hair.trace {mode: auto} takes the first guide
 //                          still faster than that, follows it for HAIR_STRESS_TRACE_SECONDS (4) and writes the trace to
 //                          <HAIR_STRESS_OUT>_trace_<groom>_<case>.bin (hair.dump sim_trace; HAIR_SIM_TRACE_* in
@@ -78,7 +81,7 @@
 //                          for 30 steps). By default it follows a second settle, by the fastest point (under 50 mm/s for
 //                          120 steps, within the same 20 s), so a long groom still swinging down is not measured as
 //                          lingering; the frames after B1's settle are kept as after_mean_settle.
-//   HAIR_STRESS_SUBSTEPS - hair.sim substeps (4).
+//   HAIR_STRESS_SUBSTEPS - hair.sim substeps (2, the default since step S19e; was 4).
 //   HAIR_STRESS_TUNNELS  - 0 turns off hair.sim count_tunnels (on by default: points a collider passed through, by case).
 //   HAIR_STRESS_FAST_PULL - the fast solver's shape pull, hair.sim shape_compliance (0.01; a large value is none; step S17e).
 //   HAIR_STRESS_SAG_FREE - 0: hair.sim rod_sag_free and fast_sag_free false (the rod's plain rest state; with BR_HAIR_ROD_SHAPE_COMPLIANCE=0
@@ -119,7 +122,20 @@
 //   HAIR_STRESS_REPEAT   - step S6: n > 1 runs each case's motion n times without a reset: after the case has settled, the head
 //                          goes back to the motion's start in 0.5 s, settles, and the motion and its settle run again. Each case
 //                          then reports `repeats`: every settled state's distance from the first's and from the one before (guide
-//                          points' offsets from their rigid pose, as style_change), its end states and its volume.
+//                          points' offsets from their rigid pose, as style_change), its end states and its volume (step S19a: and
+//                          its release_drift, for accumulation over cycles; with HAIR_STRESS_CAPTURE an image of each, _2_after_rep<n>;
+//                          step S19f: speed_max_peak_mps, speed_mean_peak_mps and speed_max_series over its motion and settle).
+//   HAIR_STRESS_IDLE     - step S19a: seconds of idle after the release, before the motion, with a dump every HAIR_STRESS_IDLE_EVERY
+//                          seconds (5): `idle` reports each one's release_drift and how far the guide points moved since the rest
+//                          dump (creep); with HAIR_STRESS_CAPTURE an image each (_0_idle_<seconds>).
+//   HAIR_STRESS_CAPTURE_FRAMES - step S19a: comma-separated motion frames to capture as well (_1_motion_f<frame>; keep them 10 or
+//                          more frames apart: a capture takes a few frames and a pending one skips the next).
+//   HAIR_STRESS_KEEP_DUMPS - step S19a: 1 keeps the settled guide dumps (before, idle, after, repeats) as
+//                          <HAIR_STRESS_OUT>_dump_<groom>_<case>_<label>.bin (hair.dump guide_points: 8-byte header, 80-byte rows).
+//   HAIR_STRESS_DUMP_FRAMES - step S19d: comma-separated motion frames whose guide state is dumped (hair.dump guide_points, not
+//                          waited for: the motion goes on) as <HAIR_STRESS_OUT>_dump_<groom>_<case>_f<frame>.bin, for the groom's
+//                          volume and spread in motion (keep them a few frames apart).
+//   release_drift (step S19a) also reports mean_m, offset_mean_m (x, y, z) and down_mean_m (the mean downward offset: sag).
 //   Every case also reports `volume_before` and `volume_after` (step S6): in the settled guide dumps, the 1 cm cells the guides
 //   occupy, their radius of gyration about the head's centre and their mean height, against the same for the rigid pose
 //   (the groomed shape) in the same dump, and the share of guide points that changed 1 cm shell about the head's centre.
@@ -335,6 +351,9 @@ public sealed class HairStress : Scenario
             k => Home(6.0 * Math.Sin(Math.PI * Math.Min(k * FrameSeconds / 0.2, 1.0))), StillAir, Default: false),
         new("bob", "the head rises 1 cm and comes back in 0.15 s", 9,
             k => new Pose(HeadHome + new Vec3(0f, (float)(0.01 * Math.Sin(Math.PI * Math.Min(k * FrameSeconds / 0.15, 1.0))), 0f), 0.0), StillAir, Default: false),
+        // Step S19c: resting contacts (not in the default set; run it on combed, lying on the scalp, and shoulder, on the shoulders): nothing moves,
+        // and the released groom must come to rest on its colliders and sleep (rest_sleeping_share; a contact in a limit cycle keeps its guide awake).
+        new("rest", "nothing moves: the released groom left to settle on its colliders (resting contacts)", 1, k => Home(), StillAir, Default: false),
         // Stage 4 M0's benchmarks from the medium-aware writeup (not in the default set): a character moving away from the camera
         // that stops abruptly, and a short crosswind gust.
         Stop(1.2, 0.15, 0.3, 0.08),
@@ -371,7 +390,8 @@ public sealed class HairStress : Scenario
         double AirRelativeMax = double.NaN, double AirDivFinalRms = double.NaN, double AirTakenSteps = double.NaN,
         uint GuardSubsteps = 0u, uint GuardSplits = 0u, uint GuardRetries = 0u, uint GuardExtraPasses = 0u, uint GuardCapped = 0u,
         uint Contacts = 0u, uint ContactsLoaded = 0u, uint ContactsSliding = 0u, uint ContactsCreated = 0u, uint ContactsReleased = 0u,
-        uint ContactDropped = 0u, uint ContactCut = 0u, uint ContactFull = 0u, uint ContactCandidates = 0u, double ContactLift = 0.0);
+        uint ContactDropped = 0u, uint ContactCut = 0u, uint ContactFull = 0u, uint ContactCandidates = 0u, double ContactLift = 0.0,
+        uint SleepingGuides = 0u);
 
     static uint UInt(System.Text.Json.JsonElement row, string name) =>
         row.TryGetProperty(name, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.Number ? value.GetUInt32() : 0u;
@@ -382,6 +402,13 @@ public sealed class HairStress : Scenario
     static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
     readonly SortedDictionary<ulong, Row> _rows = new();
+    // Step S18a: each frame's substeps asked (summed over the guides, frames that take a step) and the waves' slowest guides' parts.
+    readonly Dictionary<ulong, (uint SubstepSum, uint WaveParts)> _work = new();
+    Dictionary<string, object?> Work(List<Row> rows) => new() {
+        ["frames"] = rows.Count,
+        ["substep_sum"] = rows.Sum(r => _work.TryGetValue(r.Frame, out var w) ? (long)w.SubstepSum : 0L),
+        ["wave_parts"] = rows.Sum(r => _work.TryGetValue(r.Frame, out var w) ? (long)w.WaveParts : 0L),
+    };
     ulong _gpuFrameSeen;
     long _staleGuidesDrawn, _unseenStrandsDrawn, _gpuFramesRead;
     int _collectCalls;
@@ -424,8 +451,9 @@ public sealed class HairStress : Scenario
                 UInt(row, "guard_extra_passes"), UInt(row, "guard_capped"),
                 UInt(row, "contacts"), UInt(row, "contacts_loaded"), UInt(row, "contacts_sliding"), UInt(row, "contacts_created"),
                 UInt(row, "contacts_released"), UInt(row, "contact_listings_dropped"), UInt(row, "contact_visits_cut"), UInt(row, "contact_slots_full"),
-                UInt(row, "contact_candidates"), Number(row, "contact_lift_share"));
+                UInt(row, "contact_candidates"), Number(row, "contact_lift_share"), UInt(row, "sleeping_guides"));
             _rows[sample.Frame] = sample;
+            _work[sample.Frame] = (UInt(row, "substep_sum"), UInt(row, "wave_parts")); // step S18a
         }
         // The GPU's own invariant counters, from the last 32 frames read back.
         if (++_collectCalls % 16 == 0) {
@@ -497,7 +525,7 @@ public sealed class HairStress : Scenario
 
     // The guide state of the instance as a frame leaves it (hair.dump guide_points), as (position, rigid) pairs. The
     // file is read and deleted at once.
-    async Task<(Vec3 Position, Vec3 Rigid)[]?> DumpGuides(ScenarioContext ctx, string path)
+    async Task<(Vec3 Position, Vec3 Rigid)[]?> DumpGuides(ScenarioContext ctx, string path, string? keep = null)
     {
         var instance = ctx.Commands.Invoke("hair.stats").GetProperty("instance_list")[0];
         long rowBase = instance.GetProperty("guide_row_base").GetInt64();
@@ -512,7 +540,9 @@ public sealed class HairStress : Scenario
         }
         if (!System.IO.File.Exists(path)) return null;
         byte[] bytes = System.IO.File.ReadAllBytes(path);
-        System.IO.File.Delete(path);
+        // Step S19a (HAIR_STRESS_KEEP_DUMPS=1): the dump is kept as <HAIR_STRESS_OUT>_dump_<keep>.bin for offline comparison.
+        if (keep != null && Environment.GetEnvironmentVariable("HAIR_STRESS_KEEP_DUMPS") == "1") System.IO.File.Move(path, $"{_outBase}_dump_{keep}.bin", true);
+        else System.IO.File.Delete(path);
         const int Stride = 80; // HairGuidePoint: position at 0, rigid at 48
         var result = new (Vec3, Vec3)[rowCount];
         for (long row = 0; row < rowCount; ++row) {
@@ -680,7 +710,12 @@ public sealed class HairStress : Scenario
         if (guides == null) return new() { ["points"] = 0 };
         var distances = guides.Where(g => (g.Position - g.Rigid).LengthSquared > 0).Select(g => (double)Vec3.Distance(g.Position, g.Rigid)).OrderBy(d => d).ToList();
         double At(double share) => distances.Count == 0 ? double.NaN : distances[Math.Min(distances.Count - 1, (int)Math.Floor(share * (distances.Count - 1) + 0.5))];
-        return new() { ["points"] = distances.Count, ["median_m"] = Json(At(0.5)), ["p95_m"] = Json(At(0.95)), ["max_m"] = Json(At(1.0)) };
+        // Step S19a: the mean offset from the groomed shape and how much of it points down (sag: down_mean_m over mean_m near 1).
+        var offsets = guides.Where(g => (g.Position - g.Rigid).LengthSquared > 0).Select(g => g.Position - g.Rigid).ToList();
+        double Component(Func<Vec3, double> c) => offsets.Count == 0 ? double.NaN : offsets.Average(c);
+        return new() { ["points"] = distances.Count, ["median_m"] = Json(At(0.5)), ["p95_m"] = Json(At(0.95)), ["max_m"] = Json(At(1.0)),
+            ["mean_m"] = Json(distances.Count == 0 ? double.NaN : distances.Average()), ["down_mean_m"] = Json(Component(o => -o.Y)),
+            ["offset_mean_m"] = new[] { Json(Component(o => o.X)), Json(Component(o => o.Y)), Json(Component(o => o.Z)) } };
     }
 
     // Step S6: the guides' volume in a settled dump against their rigid pose's (the groomed shape) in the same dump: 1 cm cells
@@ -1110,7 +1145,7 @@ public sealed class HairStress : Scenario
                 if (stabilityAsked.TrimStart().StartsWith("{")) {
                     foreach (var p in System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(stabilityAsked).EnumerateObject()) stability[p.Name] = p.Value;
                 }
-                uint substepsAsked = uint.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_SUBSTEPS"), out var sub) && sub > 0 ? sub : 4u;
+                uint substepsAsked = uint.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_SUBSTEPS"), out var sub) && sub > 0 ? sub : 2u;
                 if (!stability.ContainsKey("substep_seconds")) stability["substep_seconds"] = FrameSeconds / substepsAsked;
                 if (!stability.ContainsKey("stick")) stability["stick"] = Environment.GetEnvironmentVariable("BR_HAIR_ROD_STICK") == "1";
                 inverse["stability"] = stability;
@@ -1216,9 +1251,9 @@ public sealed class HairStress : Scenario
         var commands = ctx.Commands;
         _outBase = (Environment.GetEnvironmentVariable("HAIR_STRESS_OUT") ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hair_stress")).Replace('\\', '/');
         // The settle the rest window follows (HAIR_STRESS_SETTLE=mean: B1's, the guides' mean speed only), and the substeps a
-        // step (HAIR_STRESS_SUBSTEPS, 4 by default: the solvers' sweeps over substeps are measured with it).
+        // step (HAIR_STRESS_SUBSTEPS, 2 by default since step S19e: the solvers' sweeps over substeps are measured with it).
         bool settleFastest = Environment.GetEnvironmentVariable("HAIR_STRESS_SETTLE") != "mean";
-        uint substeps = uint.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_SUBSTEPS"), out var substepsAsked) && substepsAsked > 0 ? substepsAsked : 4u;
+        uint substeps = uint.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_SUBSTEPS"), out var substepsAsked) && substepsAsked > 0 ? substepsAsked : 2u;
         string? solver = Environment.GetEnvironmentVariable("HAIR_SOLVER");
         if (string.IsNullOrWhiteSpace(solver)) solver = null;
         bool follow = Environment.GetEnvironmentVariable("HAIR_STRESS_FOLLOW") != "0";
@@ -1242,6 +1277,10 @@ public sealed class HairStress : Scenario
         string? stickAsked = Environment.GetEnvironmentVariable("HAIR_STRESS_STICK");
         bool drapeChecks = Environment.GetEnvironmentVariable("HAIR_STRESS_DRAPE") == "1";
         int repeatCount = int.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_REPEAT"), out var repeatAsked) && repeatAsked > 1 ? repeatAsked : 1;
+        var captureFrames = (Environment.GetEnvironmentVariable("HAIR_STRESS_CAPTURE_FRAMES") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(v => int.TryParse(v, out var f) ? f : -1).Where(f => f > 0).ToHashSet();
+        var dumpFrames = (Environment.GetEnvironmentVariable("HAIR_STRESS_DUMP_FRAMES") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(v => int.TryParse(v, out var f) ? f : -1).Where(f => f > 0).ToHashSet();
         ctx.Require(grooms.Count > 0 && (cases.Count > 0 || costDir != null || Environment.GetEnvironmentVariable("HAIR_STRESS_START") == "1"), "the groom and case filters leave something to run");
 
         var scene = ctx.Scene;
@@ -1400,8 +1439,31 @@ public sealed class HairStress : Scenario
                 await Step(ctx, RestWindowFrames);
                 var preRows = Between(preStart);
                 if (captures) { Capture(ctx, $"stress_{groom.Name}_{stress.Name}_0_before"); await WaitForCapture(ctx); }
-                var before = await DumpGuides(ctx, _outBase + "_dump.bin");
+                var before = await DumpGuides(ctx, _outBase + "_dump.bin", $"{groom.Name}_{stress.Name}_before");
                 Vec3 headBefore = HeadHome;
+                // Step S19a (HAIR_STRESS_IDLE=<seconds>): a long idle after the release, before the motion: every HAIR_STRESS_IDLE_EVERY
+                // seconds (5) a dump (release drift, and how far the guide points moved since the first rest dump: creep) and, with
+                // captures, an image (<case>_0_idle_<seconds>; against _0_before: visible creep or flicker at rest).
+                var idleResults = new List<Dictionary<string, object?>>();
+                if (double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_IDLE"), System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out var idleSeconds) && idleSeconds > 0 && before != null) {
+                    double every = double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_IDLE_EVERY"), System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out var everyAsked) && everyAsked > 0 ? everyAsked : 5.0;
+                    ulong idleStart = StepsNow(ctx);
+                    for (double t = every; t <= idleSeconds + 1e-6; t += every) {
+                        while (StepsNow(ctx) < idleStart + (ulong)Math.Round(t / FrameSeconds)) await Step(ctx);
+                        if (captures) { Capture(ctx, $"stress_{groom.Name}_{stress.Name}_0_idle_{t:F0}"); await WaitForCapture(ctx); }
+                        var windowRows = Between(StepsNow(ctx) - 30);
+                        var idleState = await DumpGuides(ctx, _outBase + "_dump.bin", $"{groom.Name}_{stress.Name}_idle_{t:F0}");
+                        if (idleState == null || idleState.Length != before.Length) break;
+                        double creepMax = 0.0, creepSum = 0.0;
+                        for (int i = 0; i < before.Length; ++i) { double m = Vec3.Distance(before[i].Position, idleState[i].Position); creepSum += m; creepMax = Math.Max(creepMax, m); }
+                        idleResults.Add(new() { ["seconds"] = Json(t), ["release_drift"] = Drift(idleState),
+                            ["moved_mean_m"] = Json(creepSum / before.Length), ["moved_max_m"] = Json(creepMax),
+                            ["speed_max_mps"] = Json(Max(windowRows.Select(r => r.SpeedMax))), ["speed_mean_mps"] = Json(Mean(windowRows.Select(r => r.SpeedMean))) });
+                        ctx.Log($"stress: {groom.Name} {stress.Name} idle {t:F0} s: moved since the rest dump {creepSum / before.Length * 1e6:F2} um mean, {creepMax * 1e6:F1} um max");
+                    }
+                }
 
                 // The motion.
                 var sim0 = commands.Invoke("hair.sim");
@@ -1449,7 +1511,17 @@ public sealed class HairStress : Scenario
                     SetPose(stress.PoseAt(k));
                     await Step(ctx);
                     if (captures && k == stress.Frames / 2) Capture(ctx, $"stress_{groom.Name}_{stress.Name}_1_motion");
+                    // Step S19a (HAIR_STRESS_CAPTURE_FRAMES="15,30,..."): more motion captures at those frames, for side-by-side images.
+                    else if (captures && captureFrames.Contains(k)) Capture(ctx, $"stress_{groom.Name}_{stress.Name}_1_motion_f{k:D3}");
                     if (airDump && k == (3 * stress.Frames) / 4) DumpAir("motion");
+                    // Step S19d (HAIR_STRESS_DUMP_FRAMES): the guides at this motion frame, not waited for.
+                    if (dumpFrames.Contains(k)) {
+                        var listed = commands.Invoke("hair.stats").GetProperty("instance_list")[0];
+                        long dumpBase = listed.GetProperty("guide_row_base").GetInt64();
+                        uint dumpRows = listed.GetProperty("guide_rows").GetUInt32();
+                        if (dumpBase >= 0 && dumpRows > 0)
+                            commands.Invoke("hair.dump", new { buffer = "guide_points", path = $"{_outBase}_dump_{groom.Name}_{stress.Name}_f{k:D3}.bin", rows = (uint)dumpBase + dumpRows });
+                    }
                     // Step S10a: the guides as the load ends, for their straightness (the dump's wait keeps the load a few frames).
                     if (k == stress.Frames && (stress.Name == "gale" || stress.Name == "g1000")) loadedGuides = await DumpGuides(ctx, _outBase + "_dump.bin");
                     if (k == stress.Frames && liftDumps && await DumpGuides(ctx, _outBase + "_dump.bin") is { } atEnd) liftGuides.Add(atEnd);
@@ -1490,6 +1562,8 @@ public sealed class HairStress : Scenario
                 if (airDump) DumpAir("rest"); // stage 4 M3: what the field holds at the rest window's end
                 var postRows = Between(windowStart);
                 var meanWindowRows = Between(postStart, postStart + (ulong)RestWindowFrames);
+                // Step S19c: the share of the guides asleep at the rest window's end.
+                double sleepingShare = postRows.Count > 0 && postRows[^1].Guides > 0 ? (double)postRows[^1].SleepingGuides / postRows[^1].Guides : double.NaN;
                 string? tracePath = traceSpeed.HasValue ? await Trace(ctx, $"{_outBase}_trace_{groom.Name}_{stress.Name}.bin", traceSeconds) : null;
                 var sim1 = commands.Invoke("hair.sim");
                 if (captures) { await WaitForCapture(ctx); Capture(ctx, $"stress_{groom.Name}_{stress.Name}_2_after"); await WaitForCapture(ctx); }
@@ -1510,7 +1584,7 @@ public sealed class HairStress : Scenario
                         ctx.Camera.Fov(50).LookAt(eye: (eyeDistance, 1.45, 0.0), target: (0, 1.45, 0));
                     }
                 }
-                var after = await DumpGuides(ctx, _outBase + "_dump.bin");
+                var after = await DumpGuides(ctx, _outBase + "_dump.bin", $"{groom.Name}_{stress.Name}_after");
 
                 // Step S6 (HAIR_STRESS_REPEAT): the same motion again from the settled state, without a reset, and how far each
                 // settled state is from the first and from the one before. Runs after this case's rows are taken (they are
@@ -1542,7 +1616,8 @@ public sealed class HairStress : Scenario
                         if (traceSpeed.HasValue) commands.Invoke("hair.trace", new { mode = "auto", speed = traceSpeed.Value });
                         await Step(ctx, RestWindowFrames);
                         var repeatRows = Between(repeatStart, repeatEnd);
-                        var state = await DumpGuides(ctx, _outBase + "_dump.bin");
+                        if (captures) { Capture(ctx, $"stress_{groom.Name}_{stress.Name}_2_after_rep{repeat}"); await WaitForCapture(ctx); }
+                        var state = await DumpGuides(ctx, _outBase + "_dump.bin", $"{groom.Name}_{stress.Name}_rep{repeat}");
                         if (state == null || state.Length != after.Length) break;
                         var fromFirst = StyleChange(after, state, stress.Final.Position, stress.Final.Position, 0.0);
                         var fromLast = StyleChange(settledStates[^1], state, stress.Final.Position, stress.Final.Position, 0.0);
@@ -1557,7 +1632,12 @@ public sealed class HairStress : Scenario
                             ["from_last_mean_m"] = Json(fromLast.Mean), ["from_last_max_m"] = Json(fromLast.Max),
                             ["end_states"] = before != null && before.Length == state.Length ? EndStates(groom, before, state, stress.Final) : null,
                             ["volume"] = Volume(state, stress.Final.Position),
+                            ["release_drift"] = Drift(state), // step S19a: accumulation over repeated cycles
                             ["rest_speed_max_mps"] = Json(Max(Between(StepsNow(ctx) - (ulong)RestWindowFrames).Select(r => r.SpeedMax))),
+                            // Step S19f: the repeat's motion and settle as the first run's speed peaks read them (the fastest point's spread over repeats).
+                            ["speed_max_peak_mps"] = Json(Max(Between(repeatStart, repeatSettled ?? repeatEnd).Select(r => r.SpeedMax))),
+                            ["speed_mean_peak_mps"] = Json(Max(Between(repeatStart, repeatSettled ?? repeatEnd).Select(r => r.SpeedMean))),
+                            ["speed_max_series"] = Between(repeatStart, repeatSettled ?? repeatEnd).Select(r => Json(r.SpeedMax)).ToList(),
                         });
                         if (traceSpeed.HasValue) await Trace(ctx, $"{_outBase}_trace_{groom.Name}_{stress.Name}_rep{repeat}.bin", traceSeconds);
                         ctx.Log($"stress: {groom.Name} {stress.Name} repeat {repeat}: settled {(repeatSettled.HasValue ? "yes" : "never")}, " +
@@ -1594,6 +1674,7 @@ public sealed class HairStress : Scenario
                     ["guides"] = motionRows.Count > 0 ? motionRows[0].Guides : 0u,
                     ["settled_before"] = preSettled.HasValue, ["settled_after"] = postSettled.HasValue,
                     ["settle_seconds"] = Json(settleSeconds),
+                    ["rest_sleeping_share"] = Json(sleepingShare), // step S19c
                     ["settled_fastest"] = settleFastest ? (object?)fastSettled.HasValue : null,
                     ["settle_seconds_fastest"] = Json(fastSettled.HasValue ? (fastSettled.Value - motionEnd) * FrameSeconds : double.NaN),
                     ["stretch_max"] = Json(Max(stressRows.Select(r => r.StretchMax))),
@@ -1635,6 +1716,8 @@ public sealed class HairStress : Scenario
                     ["guard_extra_passes"] = Between(motionStart).Sum(r => (long)r.GuardExtraPasses),
                     ["guard_capped"] = Between(motionStart).Sum(r => (long)r.GuardCapped),
                     ["guard_substeps_motion_max"] = stressRows.Count == 0 ? 0u : stressRows.Max(r => r.SubstepsMax),
+                    // Step S18a: the work over the motion, and over the motion and its settle (substeps asked, the waves' slowest parts).
+                    ["work_motion"] = Work(motionRows), ["work_stress"] = Work(stressRows),
                     // Step S10b, guide contacts (hair.sim guide_contacts): at the end of the release before the motion and at the case's
                     // end, the contacts held and the share of the simulated guides' weight their vertical forces pass from guide to guide;
                     // over the case, the most held, those made, let go and sliding, and the bounds' cuts (listings dropped, cell lists cut,
@@ -1694,6 +1777,7 @@ public sealed class HairStress : Scenario
                     ["render_guided"] = RenderStrandMetrics(stressRows, preRows.Concat(postRows).ToList(), true),
                     ["volume_before"] = Volume(before, HeadHome), ["volume_after"] = Volume(after, stress.Final.Position),
                     ["repeats"] = repeatResults.Count > 0 ? repeatResults : null,
+                    ["idle"] = idleResults.Count > 0 ? idleResults : null,
                 };
                 result["style_loss_m"] = ((Dictionary<string, object?>)result["after"]!)["deviation_mean_m"];
                 _results.Add(result);
@@ -1708,6 +1792,8 @@ public sealed class HairStress : Scenario
                     $"root jumps {result["root_shift_frames"]}, publication repeats {result["publication_repeats"]} skips {result["publication_skips"]}");
                 ctx.Check(!nan, $"{groom.Name} {stress.Name}: every metric stays finite and no point is lost");
                 ctx.Check(postSettled.HasValue, $"{groom.Name} {stress.Name}: the hair settles within {SettleLimitSeconds} s after the motion");
+                if (stress.Name == "rest") // step S19c: resting contacts come to rest (S18c: one stretch pass left a drape's contacts cycling at 20-35 mm/s)
+                    ctx.Check(sleepingShare >= 0.99, $"{groom.Name} rest: the guides sleep on their colliders ({sleepingShare:P1} asleep at the rest window's end)");
                 if (solver == "fast" || solver == "current") {
                     // Step S17d: the fast solver's bounds (docs/hair.md, "S17d results"): its length clamp ends every substep with no segment
                     // more than 1% off its rest length (measured up to 1.00%). Step S17e: with its sag-free rest state the release drift p95 of
@@ -1796,8 +1882,10 @@ public sealed class HairStress : Scenario
         header = await Header() ?? header;
         // Since step S4c the header holds its own row count (header[7]: 2 header rows and the meta rows) and a point has 12 rows;
         // before, 2 and 8. Since step S10a header[7]'s high 16 bits hold a point's rows (14).
-        uint headerRows = header[7] != 0u ? (header[7] & 0xFFFFu) : 2u;
-        uint pointRows = header[7] == 0u ? 8u : ((header[7] >> 16) != 0u ? (header[7] >> 16) : 12u);
+        // Step S19f: the fast solver writes no meta rows (header[7] stays 0) but lays its rows out the same way (226 header rows, 14 a
+        // point); the old 2 and 8 read a fast trace short.
+        uint headerRows = header[7] != 0u ? (header[7] & 0xFFFFu) : 226u;
+        uint pointRows = header[7] == 0u ? 14u : ((header[7] >> 16) != 0u ? (header[7] >> 16) : 12u);
         uint rows = headerRows + header[4] * header[3] * pointRows;
         uint written = ctx.Commands.Invoke("hair.stats").GetProperty("dumps").GetProperty("written").GetUInt32();
         ctx.Commands.Invoke("hair.dump", new { buffer = "sim_trace", path, rows });
@@ -1818,22 +1906,43 @@ public sealed class HairStress : Scenario
         var gust = Cases.First(c => c.Name == "wind_gust");
         // shake_hard's sine without its stop: 3 Hz, 20 frames a cycle.
         double shakeAmplitude = 40.0, shakeFrequency = 3.0;
+        // Step S18e: run_loop, rigid motion: head and body run along -x at runSpeed (reached on a cosine ramp over 0.5 s) in still air,
+        // the camera following at its usual offset. The hair streams back steadily, so its travel relative to the pose path is small
+        // while its world travel (50 mm a frame) asks more than the 4 base substeps (8 mm each): what relative_substeps saves.
+        const double runSpeed = 3.0, runRamp = 0.5;
+        double eyeDistance = double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_EYE_DISTANCE"), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var eye) ? eye : 1.4;
+        void Follow(double x) => ctx.Camera.Fov(50).LookAt(eye: (eyeDistance + x, 1.45, 0.0), target: (x, 1.45, 0));
+        string[] states = (Environment.GetEnvironmentVariable("HAIR_STRESS_COST_STATES") ?? "rest,shake_loop,gust_loop")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var groom in grooms) {
             await LoadGroom(ctx, groom);
             SetPose(Home());
             ctx.Commands.Invoke("hair.sim", new { enabled = true, reset = true });
             await ctx.Frames(180);
-            foreach (string state in new[] { "rest", "shake_loop", "gust_loop" }) {
+            foreach (string state in states) {
                 SetAir(ctx, state == "gust_loop" ? gust.AirDuring : StillAir);
                 string token = $"{groom.Name} {state}";
                 System.IO.File.WriteAllText(ready, token);
                 ctx.Log($"stress-cost: ready {token}");
                 for (long frame = 1; ; ++frame) {
                     if (state == "shake_loop") SetPose(Home(shakeAmplitude * Math.Sin(2 * Math.PI * shakeFrequency * frame * FrameSeconds)));
+                    if (state == "run_loop") {
+                        double t = frame * FrameSeconds;
+                        double run = t <= runRamp ? runSpeed * (0.5 * t - runRamp / (2 * Math.PI) * Math.Sin(Math.PI * t / runRamp)) : runSpeed * (t - 0.5 * runRamp);
+                        SetPose(new Pose(HeadHome - new Vec3((float)run, 0f, 0f), 0.0));
+                        Follow(-run);
+                    }
                     await ctx.NextFrame();
                     try {
                         if (System.IO.File.Exists(go) && System.IO.File.ReadAllText(go).Trim() == token) break;
                     } catch (System.IO.IOException) { }
+                }
+                // (run_loop: back home in one frame is a teleport for the solver; the groom restarts there.)
+                if (state == "run_loop") {
+                    Follow(0.0);
+                    SetPose(Home());
+                    ctx.Commands.Invoke("hair.sim", new { reset = true });
                 }
                 SetPose(Home());
                 SetAir(ctx, StillAir);

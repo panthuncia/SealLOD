@@ -194,7 +194,7 @@ public sealed class HairDemo : Scenario
     // Simulation controls, read from the runtime at start.
     bool _simEnabled = true, _pull = true, _physicalAir, _guideContacts, _guarded = true, _grid = true, _stick;
     float _pullCompliance = 0.005f;
-    int _substeps = 4;
+    int _substeps = 2;
     float _windSpeed, _windDirection, _gust, _gustHz = 0.7f;
     double _windSecondsLeft;
     int _debugView;
@@ -449,7 +449,7 @@ public sealed class HairDemo : Scenario
         await Seconds(2.0);
         commands.Invoke("hair.debug", new { view = "off" });
         commands.Invoke("hair.medium", new { drag = "rate" });
-        commands.Invoke("hair.sim", new { rod_shape_compliance = (double)_pullCompliance, guide_contacts = false, substeps = 4u });
+        commands.Invoke("hair.sim", new { rod_shape_compliance = (double)_pullCompliance, guide_contacts = false, substeps = 2u }); // (step S19e: the default)
         ReadControls();
 
         // Step S11e: the helmet on head 1 (hair.cover), a shake under it, and off again.

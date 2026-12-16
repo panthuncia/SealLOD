@@ -104,7 +104,7 @@ public sealed class HairZorah : Scenario
         // hair_stress.cs's controls (every guide simulated unless HAIR_ZORAH_FORCE_LEVEL says otherwise).
         commands.Invoke("hair.sim", new {
             enabled = false, gravity = new[] { 0.0, -9.81, 0.0 }, damping = 3.0, stretch_compliance = 0.0, bend_compliance = 1e-5, shape_compliance = 0.01,
-            step_seconds = FrameSeconds, substeps = 4u, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 }, gust_amplitude = 0.5, gust_frequency = 0.7,
+            step_seconds = FrameSeconds, substeps = 2u, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 }, gust_amplitude = 0.5, gust_frequency = 0.7,
             friction = 0.3, collision_margin = 0.002, teleport_distance = 1.0, frame_seconds = FrameSeconds, follow_publication = true,
             lod_full_coverage = 1.0, lod_level0_coverage = 0.125, lod_off_coverage = 0.03, lod_rate = 2.0, lod_force_level = EnvDouble("HAIR_ZORAH_FORCE_LEVEL", 8.0),
             lod_point_budget = 0, promote_seconds = 0.25, demote_seconds = 0.25, count_tunnels = false,

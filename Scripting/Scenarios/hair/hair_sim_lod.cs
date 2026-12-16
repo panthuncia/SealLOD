@@ -310,7 +310,7 @@ public sealed class HairSimLod : Scenario
         // Every control, so an earlier session's values do not carry over. The level is forced to every guide to begin with.
         var controls = commands.Invoke("hair.sim", new {
             enabled = false, gravity = new[] { 0.0, -9.81, 0.0 }, damping = 3.0, stretch_compliance = 0.0, bend_compliance = 1e-5, shape_compliance = 0.01,
-            step_seconds = 1.0 / 60.0, substeps = 4, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 }, gust_amplitude = 0.5, gust_frequency = 0.7,
+            step_seconds = 1.0 / 60.0, substeps = 2, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 }, gust_amplitude = 0.5, gust_frequency = 0.7,
             // Step S9: one step a frame whatever the wall clock (a slow frame took two steps, a fast one none, so the head's
             // per-frame motion met the solver at different steps from run to run, and the fidelity check below compared timings).
             frame_seconds = 1.0 / 60.0,

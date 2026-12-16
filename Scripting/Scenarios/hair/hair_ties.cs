@@ -105,7 +105,7 @@ public sealed class HairTies : Scenario
         commands.Invoke("hair.lod", new { error_pixels = 1.0, max_width_scale = 8.0, min_detail = 0.02, force_detail = 0.0, segment_pixels = 4.0, freeze = false });
         if (Environment.GetEnvironmentVariable("HAIR_PATH") is string path) commands.Invoke("hair.render", new { path });
         commands.Invoke("hair.sim", new {
-            enabled = false, gravity = new[] { 0.0, -9.81, 0.0 }, step_seconds = FrameSeconds, substeps = 4u, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 },
+            enabled = false, gravity = new[] { 0.0, -9.81, 0.0 }, step_seconds = FrameSeconds, substeps = 2u, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 },
             collision_margin = 0.002, teleport_distance = 1.0, frame_seconds = FrameSeconds, follow_publication = true, lod_force_level = 8.0,
         });
         if (Environment.GetEnvironmentVariable("HAIR_TIES_COST_DIR") is string costDir && costDir != "") {
