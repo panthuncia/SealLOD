@@ -13,6 +13,7 @@
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Pipeline/PassSupport/PassRevision.h"
 #include <Materials/ClosureLighting.h>
+#include "Integrations/Materials/BrSurfaceNames.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 // One draw per lighting class (specularIBL.hlsl SPECULAR_IBL_CLASS): the simple pixels with the one-closure surface, the
@@ -46,7 +47,7 @@ public:
             Builtin::Environment::PrefilteredCubemapsGroup,
             Builtin::CameraBuffer);
         // The stored surface (header, record offset, pool) and the closure tables (FormSurfaceLoad).
-        ::materials::DeclareClosureLighting(builder, {});
+        ::materials::DeclareClosureLighting(builder, { .naming = br::render::BrSurfaceHostNaming() });
         builder.ConstantBuffer(Builtin::PerFrameBuffer);
 
         builder.UnorderedAccess(Builtin::DebugVisualization);

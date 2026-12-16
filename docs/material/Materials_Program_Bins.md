@@ -25,8 +25,8 @@ is a program like any other (its terrain bins and their fixed evaluation went), 
   (`BR_TERRAIN_FORM`: `M_terrain`, the custom node, or `M_terrain_land`, the layers folded over `terrain.layers`); the
   preprocessor compiles both. Since OP7.3 it is a program in every pass: ray hits (reflections and the path tracer) take its ray hit bin, and
   a displacing terrain row displaces through the program's displacement slice (`terrain.height` scaled into the row's
-  range), whose bound and scale kind come from the binding (`MaterialProgramBinding::displacementBound`,
-  `displacementScale`). One host behaviour is left on its binding (Materials_Cutover.md W31): the evaluation's debug
+  range), whose bound is the program's, derived from the slice per instance (`ProgramRuntime::DisplacementBound`, CS1),
+  and whose scale kind comes from the binding (`displacementScale`). One host behaviour is left on its binding (Materials_Cutover.md W31): the evaluation's debug
   dimensions (`hostEvaluationDebug`): under a debug output type its bins evaluate with
   `kMaterialProgramHostDebugViews` (bit 59, `BR_MATERIALS_HOST_DEBUG_VIEWS`: the terrain and RVT debug views), and under the
   RVT telemetry switch with `kMaterialProgramHostRvtTelemetry` (bit 58, `TERRAIN_RVT_TELEMETRY`). The preprocess compiles the

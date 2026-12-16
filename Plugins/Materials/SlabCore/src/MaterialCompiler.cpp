@@ -1797,6 +1797,7 @@ namespace slab::mg {
 				// The providers the program reads: the canonical graph's link, not the source's (a provider whose reads were folded away,
 				// such as a fold's body over an empty list, is not part of the program; D70).
 				p.providerVersions = link.boundVersions;
+				p.unboundProviders = link.unboundNames;
 				p.statistics = f.stats;
 				p.statistics.canonicalNodes = static_cast<uint32_t>(cg.body.nodes.size());
 				BuildSlices(p, slices, link, literalSlot, literalRole);

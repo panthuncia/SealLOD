@@ -64,16 +64,6 @@ rhi::Format ToRhi(Format format)
 
 constexpr std::string_view kUsageHint = "Materials canonical surface";
 
-struct HostNames {
-    std::mutex mutex;
-    HostNaming naming;
-};
-HostNames& HostNamesState()
-{
-    static HostNames state;
-    return state;
-}
-
 } // namespace
 
 std::span<const Target> Targets()
@@ -100,25 +90,16 @@ std::string ExportName(std::string_view exportPlane)
     return ExportName({}, true, TargetOf(exportPlane));
 }
 
-void SetHostNames(HostNaming naming)
+std::string HostName(const Target& target, const HostNaming& naming)
 {
-    HostNames& state = HostNamesState();
-    std::scoped_lock lock(state.mutex);
-    state.naming = std::move(naming);
+    return naming ? naming(target) : ExportName({}, true, target);
 }
 
-std::string HostName(const Target& target)
-{
-    HostNames& state = HostNamesState();
-    std::scoped_lock lock(state.mutex);
-    return state.naming ? state.naming(target) : ExportName({}, true, target);
-}
-
-std::vector<std::string> TargetNames(uint32_t uses)
+std::vector<std::string> TargetNames(uint32_t uses, const HostNaming& naming)
 {
     std::vector<std::string> names;
     for (const Target& target : kTargets) {
-        if ((target.uses & uses) == uses) names.push_back(HostName(target));
+        if ((target.uses & uses) == uses) names.push_back(HostName(target, naming));
     }
     return names;
 }
@@ -160,10 +141,10 @@ void CreateTargets(uint32_t width, uint32_t height, uint32_t recordStride, const
 
 namespace {
 
-std::vector<org::modules::ShaderInterfaceResource> UnorderedAccessTo(uint32_t uses)
+std::vector<org::modules::ShaderInterfaceResource> UnorderedAccessTo(uint32_t uses, const HostNaming& naming)
 {
     std::vector<org::modules::ShaderInterfaceResource> resources;
-    for (std::string& name : TargetNames(uses)) {
+    for (std::string& name : TargetNames(uses, naming)) {
         org::modules::ShaderInterfaceResource resource;
         resource.name = std::move(name);
         resource.access = org::modules::ShaderInterfaceAccess::UnorderedAccess;
@@ -174,28 +155,28 @@ std::vector<org::modules::ShaderInterfaceResource> UnorderedAccessTo(uint32_t us
 
 } // namespace
 
-std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources()
+std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources(const HostNaming& naming)
 {
-    return UnorderedAccessTo(kContributorWrite);
+    return UnorderedAccessTo(kContributorWrite, naming);
 }
 
-std::vector<org::modules::ShaderInterfaceResource> RecordWriteInterfaceResources()
+std::vector<org::modules::ShaderInterfaceResource> RecordWriteInterfaceResources(const HostNaming& naming)
 {
-    return UnorderedAccessTo(kContributorRecordWrite);
+    return UnorderedAccessTo(kContributorRecordWrite, naming);
 }
 
-void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service)
+void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service, const HostNaming& naming)
 {
     org::modules::ShaderInterface surfaceWrite;
     surfaceWrite.id = std::string(kWriteInterface);
     surfaceWrite.include = std::string(kWriteInclude);
-    surfaceWrite.resources = WriteInterfaceResources();
+    surfaceWrite.resources = WriteInterfaceResources(naming);
     service.RegisterInterface(std::move(surfaceWrite));
     // A contributor that stores records declares both (OP8.4).
     org::modules::ShaderInterface recordWrite;
     recordWrite.id = std::string(kRecordWriteInterface);
     recordWrite.include = std::string(kRecordWriteInclude);
-    recordWrite.resources = RecordWriteInterfaceResources();
+    recordWrite.resources = RecordWriteInterfaceResources(naming);
     service.RegisterInterface(std::move(recordWrite));
 }
 
@@ -217,7 +198,7 @@ void DeclareClosureLighting(org::RenderPassBuilder& builder, const ClosureLighti
 {
     for (const std::string_view table : kClosureTables) builder.ShaderResource(table);
     if (use.surface) {
-        for (const std::string& plane : surface::TargetNames(surface::kLightingRead)) builder.ShaderResource(std::string_view{ plane });
+        for (const std::string& plane : surface::TargetNames(surface::kLightingRead, use.naming)) builder.ShaderResource(std::string_view{ plane });
     }
 }
 

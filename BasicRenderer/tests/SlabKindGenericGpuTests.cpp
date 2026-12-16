@@ -273,19 +273,24 @@ int main() {
 				closure.payload = AsFloat(closure.payload);
 				closure.normal = normal;
 				closure.weight = 1.0;
-				const CoverSource source{ closure, baseClosure, AsFloat(Vec3{ 0.7, 0.5, 0.3 }) };
+				const Vec3 transmittance = AsFloat(Vec3{ 0.7, 0.5, 0.3 });
 				const double coverage = double(0.8f), weight = double(0.6f);
 				const int parent = 2;
 				Expected x;
 				x.category = 5;
 				x.closure = kind;
-				x.k = kind->MakeCover(source, coverage, weight, parent);
+				// A kind with its own role makes its cover from its closure; any other kind's is the Slab rule on its base Slab
+				// closure (MakeClosureCover).
+				const bool own = kind->Id() == ClosureKind::Fuzz || kind->CoverModel() != nullptr;
+				SurfaceClosure roleClosure = own ? closure : baseClosure;
+				roleClosure.transmittance = transmittance;
+				x.k = (own ? *kind : KindOf(ClosureKind::Slab)).MakeCover(roleClosure, coverage, weight, parent);
 				KindCase k{};
 				k.header[0] = 5;
 				k.header[1] = uint32_t(kind->Id());
 				PutPayload(k, closure.payload);
 				Put(k.normalWeight, normal, weight);
-				Put(k.belowDiffuse, source.transmittance);
+				Put(k.belowDiffuse, transmittance);
 				for (int j = 0; j < 4; ++j) {
 					k.base0[j] = float(baseClosure.payload[j]);
 					k.base1[j] = float(baseClosure.payload[4 + j]);

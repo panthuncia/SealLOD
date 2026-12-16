@@ -74,6 +74,11 @@
 #include "MaterialsShaders/include/slabBindingSpan.hlsli"
 #include "MaterialsShaders/include/slabTables.hlsli"
 #include "MaterialsShaders/include/materialClosure.hlsli"
+// A program's coverage statistics read each leaf's kind-aware transmittance (MaterialsKindLeafTransmittance; Materials_Cutover.md
+// W84): with a registered closure kind of its own cover role, through the kinds' dispatch.
+#if SLAB_REGISTERED_COVER_CLOSURE_KIND_COUNT > 0
+#include "MaterialsShaders/include/surfaceKinds.hlsli"
+#endif
 #include "MaterialsShaders/include/mxStdlib.hlsli"
 #include "MaterialsShaders/include/materialFootprint.hlsli"
 

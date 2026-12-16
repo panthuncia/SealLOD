@@ -60,6 +60,13 @@ namespace materials {
 		std::shared_ptr<const slab::mg::Program> program;
 		slab::mg::Instance instance;
 		slab::mg::GeneratedProgram source;
+		// Known usage (ProgramSetArchive.h; Materials_Cutover.md W150): the material graph the program compiles from, the host's
+		// name for the compile options it compiled with, and whether it has the host's evaluation debug dimensions. With a graph,
+		// Register records the program as known usage through the store, so the host's next offline compile builds it again,
+		// whichever host registered it.
+		std::shared_ptr<const slab::mg::MaterialGraph> graph;
+		std::string options;
+		bool hostDebug = false;
 	};
 
 	struct RuntimeProgram {
@@ -150,8 +157,8 @@ namespace materials {
 			slab::NormalForm shape;
 		};
 		void SetComposeSources(std::vector<ComposeSource> sources);
-		// The program's entry: found by its key, else its file written through `store` (with its archive copy) and a new entry
-		// with the store's displacement case. `notes` gets what a host should log (a displacement case another program holds,
+		// The program's entry: found by its key, else its file written through `store` (with its archive copy), its known usage
+		// recorded when the source names its graph (ProgramSource::graph), and a new entry with the store's displacement case. `notes` gets what a host should log (a displacement case another program holds,
 		// texture roles with no footprint base of their own).
 		struct Registration {
 			uint32_t program = kNoProgram; // kNoProgram: `error` says why
@@ -200,6 +207,12 @@ namespace materials {
 		// The textures a displacing instance's displacement slice reads, each at kFinestFootprint: a dicer reads the top mip of
 		// the height's resident window at once, before any footprint (Materials_Cutover.md D13). Empty for a non-displacing one.
 		std::vector<TextureFootprint> DisplacementTextures(InstanceHandle handle) const;
+		// The largest displacement a displacing instance's slice gives, in the slice's units (slab::mg::DisplacementBound of the
+		// program over the instance's values; Materials_Cutover.md W18): what sizes a dicer's bounds and decides its candidacy.
+		// nullopt for a non-displacing instance, a stale handle, or a slice with no bound (Register notes it).
+		std::optional<float> DisplacementBound(InstanceHandle handle) const {
+			return IsLive(handle) && handle.Row() < m_displacementBounds.size() ? m_displacementBounds[handle.Row()] : std::nullopt;
+		}
 		// By row, for what the GPU reports per row (footprint and pixel readbacks): the row's uses (0: free, or freed after its
 		// grace), its per-role footprint offsets (slab::mg::FeedbackOffsets, set when the instance is added or replaced) and
 		// whether a role of it reads a streamed texture (a streaming texture id in its span).
@@ -283,6 +296,7 @@ namespace materials {
 		std::map<uint64_t, Values> m_objectValues; // ordered: stable records
 		std::map<uint64_t, std::vector<std::array<uint32_t, 4>>> m_objectOverlays; // ordered: stable records
 		std::vector<std::vector<float>> m_feedbackOffsets; // per instance row, per role
+		std::vector<std::optional<float>> m_displacementBounds; // per instance row (W18)
 		std::unordered_map<uint32_t, FamilyData> m_family; // per instance row of a family program
 	};
 

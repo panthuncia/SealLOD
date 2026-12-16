@@ -2,8 +2,8 @@
 // BasicRenderer's names for the materials module's surface planes (Materials/SurfaceContract.h): the Builtin::Surface names its
 // graph registers them under, which keep the SARP canonical surface contract's strings ("sarp.surface.*", SARP
 // include/SARP/RenderModule/Surface.h). The module names a plane only by its export name (Materials::Surface::<plane>); these
-// are the host's, bound in MakeBrMaterialsBindings, mapped in the evaluation passes' resourceName and given to the module's
-// helpers that name host resources (materials::surface::SetHostNames, BrModuleHost).
+// are the host's, bound in MakeBrMaterialsBindings, mapped in the evaluation passes' resourceName and passed to the module's
+// helpers that name host resources (BrSurfaceHostNaming: materials::surface::HostNaming, per call; Materials_Cutover.md W13).
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -39,6 +39,12 @@ namespace br::render {
         for (const Entry& entry : kEntries)
             if (entry.plane == exportPlane) return entry.host;
         throw std::invalid_argument("BrSurfaceHostName: no surface plane '" + std::string(exportPlane) + "'");
+    }
+
+    // BasicRenderer's naming of its primary surface, for the module's helpers that name host resources (TargetNames,
+    // WriteInterfaceResources, RegisterShaderInterfaces, DeclareClosureLighting).
+    inline ::materials::surface::HostNaming BrSurfaceHostNaming() {
+        return [](const ::materials::surface::Target& target) { return std::string(BrSurfaceHostName(target.exportPlane)); };
     }
 
     // A module resource name with the primary surface's export names (Materials::Surface::<plane>) replaced by the host's.

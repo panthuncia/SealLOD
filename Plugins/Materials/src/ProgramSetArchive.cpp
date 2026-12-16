@@ -10,6 +10,7 @@
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialProgram.h"
+#include "SlabCore/MaterialProviders.h"
 
 namespace materials {
 
@@ -93,6 +94,13 @@ namespace materials {
 			w.Str(e.source);
 			w.U32(e.variants);
 			w.U32(e.lastSeen);
+			w.U32(static_cast<uint32_t>(e.bound.size()));
+			for (const auto &[name, version] : e.bound) {
+				w.Str(name);
+				w.U32(version);
+			}
+			w.U32(static_cast<uint32_t>(e.unbound.size()));
+			for (const std::string &name : e.unbound) w.Str(name);
 		}
 		ProgramSetEntry ReadEntry(Reader &r) {
 			ProgramSetEntry e;
@@ -105,6 +113,14 @@ namespace materials {
 			e.source = r.Str();
 			e.variants = r.U32();
 			e.lastSeen = r.U32();
+			const uint32_t bound = r.Count();
+			for (uint32_t i = 0; i < bound; ++i) {
+				std::string name = r.Str();
+				const uint32_t version = r.U32();
+				e.bound.emplace_back(std::move(name), version);
+			}
+			const uint32_t unbound = r.Count();
+			for (uint32_t i = 0; i < unbound; ++i) e.unbound.push_back(r.Str());
 			return e;
 		}
 
@@ -116,6 +132,22 @@ namespace materials {
 			return h;
 		}
 	} // namespace
+
+	void SetProgramSetLink(ProgramSetEntry &entry, const slab::mg::Program &program) {
+		entry.bound = program.providerVersions;
+		entry.unbound = program.unboundProviders;
+	}
+
+	bool ProgramSetLinkMatches(const ProgramSetEntry &entry, const slab::mg::ProviderRegistry &registry) {
+		for (const auto &[name, version] : entry.bound) {
+			const auto found = registry.Find(name);
+			if (!found || found->version != version) return false;
+		}
+		for (const std::string &name : entry.unbound) {
+			if (registry.Find(name)) return false;
+		}
+		return true;
+	}
 
 	ProgramSetIdentity CurrentProgramSetIdentity() {
 		ProgramSetIdentity id;

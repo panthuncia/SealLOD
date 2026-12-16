@@ -22,6 +22,7 @@
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include <Materials/ClosureLighting.h>
+#include "Integrations/Materials/BrSurfaceNames.h"
 
 namespace br::render {
 
@@ -63,7 +64,7 @@ namespace br::render {
 		void DeclareSurface(org::PassBuilder& builder) {
 			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer);
 			// The canonical surface and the closure tables: pixels are lit through the shared closure API (stochastic_surface.hlsli).
-			::materials::DeclareClosureLighting(builder, {});
+			::materials::DeclareClosureLighting(builder, { .naming = br::render::BrSurfaceHostNaming() });
 		}
 
 	} // namespace

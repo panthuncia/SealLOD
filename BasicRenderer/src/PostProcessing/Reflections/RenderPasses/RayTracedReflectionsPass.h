@@ -21,6 +21,7 @@
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 #include <Materials/ClosureLighting.h>
 #include <Materials/SurfaceContract.h>
+#include "Integrations/Materials/BrSurfaceNames.h"
 
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
@@ -110,7 +111,7 @@ public:
             return bindings;
         }
         // The program hits' shade: the hit surface under the surface's names.
-        for (const std::string_view plane : ::materials::surface::TargetNames(::materials::surface::kLightingRead)) {
+        for (const std::string_view plane : ::materials::surface::TargetNames(::materials::surface::kLightingRead, br::render::BrSurfaceHostNaming())) {
             const std::string host = br::render::BrRayHitResourceName(plane);
             if (host == plane) {
                 builder.ShaderResource(plane);

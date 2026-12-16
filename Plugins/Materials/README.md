@@ -21,9 +21,14 @@ A host:
 - implements the HLSL host interfaces under `MaterialsHost/` (BasicRenderer's: `BasicRenderer/shaders/host/materials/`).
 
 BasicRenderer still keeps an adapter in `BasicRenderer/shaders/Include/slab/` (`slabLighting.hlsli`: its FragmentInfo to the
-closures). The contributor write (`materials.surface.write`) is the module's `shaders/include/materialSurfaceWrite.hlsli`;
-`Include/slab/surfaceContributor.hlsli` only forwards to it until hair's surface write includes the module's file (a hair
-session change, with W97 below).
+closures). The contributor write (`materials.surface.write`) is the module's `shaders/include/materialSurfaceWrite.hlsli`,
+which every contributor (grass, hair, the example contributor) includes directly (CS1 deleted the forwarder, W2, W97).
+
+The helpers that name a host's surface resources rather than the module's exports (`surface::TargetNames`,
+`WriteInterfaceResources`, `RecordWriteInterfaceResources`, `RegisterShaderInterfaces`, `DeclareClosureLighting` through
+`ClosureLightingUse::naming`) take the host's naming (`surface::HostNaming`) on each call; nothing is process-wide, so two
+hosts linking the module (BasicRenderer and the Community Shaders fork) name their surfaces each their own (CS1, W13). An
+empty naming names a plane by its primary export name.
 
 Three in-tree modules show what a module outside this one can add, each linking no more of it than it needs:
 [`Plugins/ExampleMaterialKinds`](../ExampleMaterialKinds/README.md) (closure kinds and a closure extension, OP8.1),
@@ -54,12 +59,15 @@ geometry variants and pipelines beside it (BasicRenderer: `BrMaterialProgramTabl
 host and no device.
 
 The program-set archive (`include/Materials/ProgramSetArchive.h`; plan §11.5, OP9.7) is what an offline compile built for a
-host, `MaterialsPrograms/program_set.bin` beside its program files: per program its identity, file, namespace, variants and
-source graph (`SlabCore/MaterialGraphSerial.h`), and the sets a runtime starts with (the provider resource union, the
+host, `MaterialsPrograms/program_set.bin` beside its program files: per program its identity, file, namespace, variants,
+source graph (`SlabCore/MaterialGraphSerial.h`) and link (the providers it bound, with their versions, and the names it left
+unbound: an offline compile compiles the graph against the registry that binds exactly that link, `ProgramSetLinkMatches`;
+version 2, CS1, W148), and the sets a runtime starts with (the provider resource union, the
 displacement and coverage dispatches' cases). It is keyed by the compiled side (`kHlslGeneratorVersion`,
 `kMaterialCompilerVersion`, the registered kinds): a runtime seeds nothing from another's, and the next offline compile
-recompiles its programs from their graphs. A runtime records each program it registers as a usage file
-(`MaterialsPrograms/usage/u_<identity>.bin`), which the next offline compile folds in; an entry unseen for
+recompiles its programs from their graphs. `ProgramRuntime::Register` records each program it registers as a usage file
+(`MaterialsPrograms/usage/u_<identity>.bin`) when the host's `ProgramSource` names its source graph and options (any host,
+CS1, W150), which the next offline compile folds in; an entry unseen for
 `kProgramSetKeepGenerations` (4) offline compiles is dropped. An entry's name, options and graph are those of the smallest
 material giving the program (by name, then options, then graph bytes), so two archives of the same content differ only in
 `generation` and `lastSeen` (D94). `ProgramSourceStore` reads and writes it. Bump `kProgramSetArchiveVersion` with a layout
@@ -109,7 +117,11 @@ every slab consumer reaches the kinds without being edited. Storage is layout 8 
 [Materials_Storage_Layout.md](../../docs/material/Materials_Storage_Layout.md)): a registered closure is a base Slab payload
 plus its record of 16 or 32 bytes; a closure carries up to two extensions, each a kind id in the record's extension table and
 16-byte units (glint is the first Distribution extension). A cover is a closure kind's role (`CoverModel`, `MakeCover`):
-there is no standalone cover kind. Each extension has a drop-or-bake fit move (`DropExtension`): Distribution extensions are
+there is no standalone cover kind. `MakeCover(closure, coverage, weight, parent)` takes the closure alone, its medium's T(1) in
+`SurfaceClosure::transmittance` (CS1, W80; HLSL: `MakeCover(closure, transmittance, coverage, weight, parent)`); it is asked
+only of a kind with its own role, and a kind that keeps the default is covered by the Slab rule on its base. A program's
+coverage statistics read each leaf's kind-aware transmittance, its cover role's tau(1) (`MaterialsKindLeafTransmittance`,
+W84), as the CPU twin does. Each extension has a drop-or-bake fit move (`DropExtension`): Distribution extensions are
 dropped, Fresnel and Frame extensions baked into F0, F90 and roughness first (`Bake`).
 
 Extensions of every interface are dispatched (OP9.5b, W77 closed): the generated kinds files dispatch each interface over its
@@ -187,9 +199,12 @@ encodes the kernel's form and takes its record from the pool's tail (`RecordCurs
 A one-slab program keeps `MaterialsWriteSurface`, with no record. Materials knows nothing of the contributor's geometry: its
 host answers the program's host and `Stream` reads from its own data. The record path is a surface-target write for
 primary-visibility pixels; there is no hit-side form of it yet (W99). BasicRenderer hands its host's
-providers and options to contributors through `br::render::GetContributorProgramHost()`; SARP's grass and the example
-contributor call the module API with it, while hair still goes through BasicRenderer's OpenPBR-arguments overload
-`br::render::RegisterContributorProgram` (W97), which goes once hair moves.
+providers and options to contributors through `br::render::GetContributorProgramHost()`; SARP's grass, hair and the
+example contributor call the module API with it (CS1 moved hair and deleted BasicRenderer's OpenPBR-arguments overload, W97).
+
+A displacing program's bound is derived from its displacement slice per instance (`ProgramRuntime::DisplacementBound`,
+interval arithmetic in `slab::mg::DisplacementBound`; CS1, W18); hosts supply none. A slice with no finite bound is no
+Reyes candidate, and `Register` notes a warning for it.
 
 The program runtime's instances are named by `InstanceHandle` (row and generation; W8, closed in OP8.4): a handle whose row was
 freed is refused by every call, so a stale handle cannot reach the instance that took its row.

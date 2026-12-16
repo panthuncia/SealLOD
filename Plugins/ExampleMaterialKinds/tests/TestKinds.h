@@ -110,11 +110,11 @@ namespace test_kinds {
 			c.payload[11] = double(std::bit_cast<float>(record[4]));
 			return c;
 		}
-		SurfaceCover MakeCover(const CoverSource& source, double coverage, double weight, int parent) const override {
+		SurfaceCover MakeCover(const SurfaceClosure& closure, double coverage, double weight, int parent) const override {
 			SurfaceCover c;
 			c.kind = kTestVeilCover.Id();
-			c.payload[0] = source.closure.payload[11];
-			c.normal = source.closure.normal;
+			c.payload[0] = closure.payload[11];
+			c.normal = closure.normal;
 			c.coverage = coverage;
 			c.weight = weight;
 			c.parent = parent;

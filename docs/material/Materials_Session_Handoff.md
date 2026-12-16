@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-16, after OP9's close-out, OP9.8)
+# Materials overhaul: session handoff (2026-12-16, after cleanup stage CS1)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
@@ -26,7 +26,7 @@ once, then work from the plan.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
   decals will be revisited later").
 - **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: plan OP10 (Skyrim content)**, §8
-  below: a §11.6 with its stage table and owner questions, before any code.
+  below: a §11.7 with its stage table and owner questions, before any code.
 - **OP9.1, OP9.2 and OP9.3 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
   texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
   libraries), plus the demo's `demo.splats` and W91. OP9.3 is the bounded `fold` (sum, `Mix(Parameter)`, argmax,
@@ -65,7 +65,14 @@ once, then work from the plan.
   SaveLab (every pose, pre,post,pre,post) 0 compiles, timings within the rule; D96 (a path traced endpoint tile at 0.0102,
   once) and D97 (the cost rule on a 2-3 microsecond pass; owner decision) recorded. The deployed host, the SaveLab store and
   the demo runtime are at OP9.8, preprocessed; `pre` is HEAD 50c3fe4 (OP9.7b), taken at OP9.8's start (run 20261216_090750).
-- **Next free numbers:** **D98** and **W155** (OP9.8 used D96-D97 and W154; OP9.7b used D91-D95 and W151-W153; OP9.7a used D89-D90 and W146-W150; OP9.6b used D88 and W138-W145; OP9.6a used D87 and W137; OP9.5d used D81-D86 and W133-W136; OP9.5c used D80 and W130-W132; OP9.5b used D78-D79 and W125-W129; OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+- **CS1 is done** (2026-12-16, §17 row; plan §11.6 "As built, CS1"): cleanup stage 1, public API and formats. Closed W80
+  (`MakeCover` takes the closure, which carries its medium's `T(1)`), W84 (kind-aware coverage statistics, generator 18),
+  W18 (the displacement bound derived from the slice per instance; the demo's `displacement_bound` argument is gone), W13
+  (per-call `HostNaming`; `SetHostNames` gone), W97 and W2 (hair on the module API and the module's surface write), W148
+  (the archive entry's link picks the registry; archive version 2), W150 (`ProgramRuntime::Register` records usage), W110
+  (slice analysis through calls) and D97 (the cost step's 0.005 ms floor). Left: W37 and W149 (owner questions in the CS1
+  report), W11, and W155 (contributor programs record no usage) opened.
+- **Next free numbers:** **D100** and **W156** (CS1 used D98-D99 and W155; OP9.8 used D96-D97 and W154; OP9.7b used D91-D95 and W151-W153; OP9.7a used D89-D90 and W146-W150; OP9.6b used D88 and W138-W145; OP9.6a used D87 and W137; OP9.5d used D81-D86 and W133-W136; OP9.5c used D80 and W130-W132; OP9.5b used D78-D79 and W125-W129; OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
   and W109-W110; OP9.3b used W111).
 - **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.5d and preprocessed (OP9.5d's
   preprocess, run 20261216_020700: 39 programs, 0 gaps). SARP's environment cache holds the new
@@ -192,11 +199,11 @@ commits and talks to the owner.
 
 Materials_Cutover.md §7 has each row's reason and exit. Grouped:
 
-- **OP8's own:** W77 (Fresnel and Frame extensions refused: no lighting dispatch), W80, W84 (kind and extension
-  modelling limits; W78, W82, W85 and W86 closed in OP9.1), W88 (closed in OP9.7b: MaterialX reads libraries), W89 (provider resources are the union over
+- **OP8's own:** W77 (Fresnel and Frame extensions refused: no lighting dispatch); W80 and W84 closed in CS1 (W78, W82,
+  W85 and W86 closed in OP9.1), W88 (closed in OP9.7b: MaterialX reads libraries), W89 (provider resources are the union over
   the run's programs), W90 (the terrain graph is still C++), W92
   (CLod's attribute sets keep UV-set names), W93 (glTF `_name` attributes), W94 (screen and instance view addressing not
-  built), W95 (only the demo registers the example modules), W97 (hair, §7 below), W98 (the defaults view in program bins
+  built), W95 (only the demo registers the example modules), W97 (closed in CS1, §7 below), W98 (the defaults view in program bins
   only), W99 (the example contributor is raster only). D58 fixed in OP9.1 (the reciprocal sheen). W91 closed in OP9.2.
 - **OP9.1's:** W67 (Sink not energy-correct: residual recorded with the design; OP9.3's two attempts recorded there), W100 (fuzz lobe furnace allowance), W101
   (closed-form layered albedo bound), W102 (GPU per-kind fit checks live in `MaterialsSurfaceGpuTests.registered`).
@@ -204,7 +211,7 @@ Materials_Cutover.md §7 has each row's reason and exit. Grouped:
   hits declare the whole union), W106 (no streamed texture is read through a data handle yet), W107 and D69 (the
   `LoadTexture` callback never fires for a texture with no streaming id), W108 (the WARP codegen test serves lists
   from a bound buffer). W91 closed.
-- **OP9.3's:** W110 (call arguments are coverage-read conservatively; the loader drops a fold's unread `default`). D70 fixed
+- **OP9.3's:** W110 closed in CS1 (slice analysis reads through calls). D70 fixed
   (identity from the canonical link's providers), W109 closed (the codegen test binds the real fit tables), W104 closed.
   D71 (`ModulePublicationTests` failed once under -j16, passes alone), D72 fixed (the pre bundle mixed shader generations
   after a stage that skipped deploy; `pre-snapshot --git-head` now brings the deployed module trees to HEAD).
@@ -218,44 +225,21 @@ Materials_Cutover.md §7 has each row's reason and exit. Grouped:
   `upscaled-hdr` is reported, not judged (D48); `terrain-rays` stays bimodal (D50, D51).
 - **OP9.5-OP9.8's, by owner decision:** W146 (accepted open), W147 (deferred, ORG), D83 and W140 (a lighting stage), D88
   (open), W133 and W136 (accepted), W134 (deferred), D90 (counts as a range). For OP10: W121, W138, W139, the NIF payload's
-  source. Outside materials: D95. OP9.8's: D96, D97 (owner decision), W154. The plan's §11.5 open-rows table has the rest.
+  source. Outside materials: D95. OP9.8's: D96, W154 (D97 fixed in CS1). CS1's: W155; W37 and W149 wait on owner answers. The plan's §11.5 open-rows table has the rest.
 - **From OP7:** W59-W66 and W75 (the path tracer composes nothing; reflection hits not composed), W61, W68, W69, W76
   (compose cost), W70-W74 (the depth push), D42, D43, D46, D49.
 - **Earlier:** W28-W31, W34, W40, W42, W44, W46, W47; D33, D35, D36, D38; the M1 reciprocity item (OP9.1: sheen fixed; OP9.3b: the compensation fixed). W111 (OP9.3b's two loosened GPU bounds).
 
-## 7. Hair onto the module API (W97), for the hair session
+## 7. Hair onto the module API (W97): done in CS1
 
-OP8 did not edit hair's files. What the hair session changes, in one hair-session commit:
-
-1. `BasicRenderer/src/Integrations/Hair/BrHairShaderInterfaces.cpp`, `HairProgramDefines()` (line 102 at OP8.5): replace
-   ```cpp
-   const br::render::ContributorProgram program = br::render::RegisterContributorProgram(HairArguments());
-   ```
-   with the module API and BasicRenderer's host, as SARP's `src/RendererHost/Grass/GrassMaterialProgram.cpp` does:
-   ```cpp
-   const br::render::ContributorProgramHost host = br::render::GetContributorProgramHost();
-   const ::materials::ContributorProgram program =
-       ::materials::RegisterContributorProgram(slab::mg::library::BuildOpenPBRSurface(HairArguments()), *host.providers, host.options);
-   ```
-   (`<Materials/ContributorProgram.h>` and `<SlabCore/MaterialLibrary.h>` come in through
-   `<BasicRenderer/Assets/ContributorProgram.h>`.) Hair stays one slab: leave `host.options.records` false. The program's key,
-   defines and block are the same as through the overload, which forwards exactly this.
-2. `BasicRenderer/shaders/host/hair/hairSurfaceWrite.hlsli` line 14: include
-   `"MaterialsShaders/include/materialSurfaceWrite.hlsli"` (with `"include/structs.hlsli"` if hair does not already) in place
-   of `"include/slab/surfaceContributor.hlsli"`, and update its comment at line 5; `BrHairShaderInterfaces.cpp` line 200's
-   comment names `surfaceContributor.hlsli` too.
-
-Then, in a materials commit after it: delete the OpenPBR overload `br::render::RegisterContributorProgram` from
-`BasicRenderer/include/BasicRenderer/Assets/ContributorProgram.h` and its definition (`BrMaterialPrograms.cpp`, about line
-563; the header keeps
-`ContributorProgramHost` and `GetContributorProgramHost`), delete `BasicRenderer/shaders/Include/slab/surfaceContributor.hlsli`
-(OP5c.1's forwarder), and close W97. Check with `rg "RegisterContributorProgram\(|surfaceContributor"` that nothing else
-uses them. Validation: hair's own scenarios are the hair session's; on the materials side, a build and the grass pose
-(`terrain-grass`) are enough, since grass already takes the module path.
+CS1 moved hair's registration onto `materials::RegisterContributorProgram` with `GetContributorProgramHost()`, pointed
+`hairSurfaceWrite.hlsli` at `MaterialsShaders/include/materialSurfaceWrite.hlsli`, and deleted the OpenPBR overload and
+`shaders/Include/slab/surfaceContributor.hlsli` (W97, W2 closed). Hair also passes `BrSurfaceHostNaming()` to
+`WriteInterfaceResources` (W13).
 
 ## 8. The next stage: OP10 (Skyrim content), planning first
 
-OP9 is closed (OP9.8, §17's OP9 close-out row). **The first step of OP10 is to plan it**: a §11.6 in the plan, as §11.4 and
+OP9 is closed (OP9.8, §17's OP9 close-out row). **The first step of OP10 is to plan it**: a §11.7 in the plan, as §11.4 and
 §11.5 were, with its stage table, each stage's gate scope, and owner questions asked before any code. OP10 has no stage
 table yet.
 

@@ -449,12 +449,14 @@ namespace {
 	void CheckCoverRole(const SlabTables& t, const ClosureKindModel& kind) {
 		size_t made = 0;
 		for (const SurfaceClosure& c : kind.ExampleClosures()) {
-			CoverSource source;
-			source.closure = c;
-			source.base = kind.Id() == ClosureKind::Slab || kind.Id() == ClosureKind::Fuzz ? c : MakeSlabClosure(SlabParameters{}, c.normal);
+			// A kind with its own role makes its cover from its closure; any other kind's is the Slab rule on its base Slab closure
+			// (MakeClosureCover).
+			const bool own = kind.Id() == ClosureKind::Fuzz || kind.CoverModel() != nullptr;
+			SurfaceClosure closure = own || kind.Id() == ClosureKind::Slab ? c : MakeSlabClosure(SlabParameters{}, c.normal);
+			const ClosureKindModel& role = own ? kind : KindOf(ClosureKind::Slab);
 			for (double transmittance : { 0.8, 0.0 }) {
-				source.transmittance = Splat(kind.Id() == ClosureKind::Fuzz ? 1.0 : transmittance);
-				const SurfaceCover cover = kind.MakeCover(source, 1.0, 0.75, kSurfaceNoCover);
+				closure.transmittance = Splat(kind.Id() == ClosureKind::Fuzz ? 1.0 : transmittance);
+				const SurfaceCover cover = role.MakeCover(closure, 1.0, 0.75, kSurfaceNoCover);
 				Check(cover.coverage == 1.0 && cover.weight == 0.75 && cover.parent == kSurfaceNoCover,
 					std::string(kind.Name()) + ": MakeCover does not keep the coverage, weight and parent");
 				const CoverKindModel* coverKind = nullptr;

@@ -712,26 +712,6 @@ namespace materials::mtlx {
 			// combine: sum, argmax, parameter, exact), brlist (the record list) and brmax (the bound). The definition is the
 			// body: an integer input `index` (the element's, never given), the outputs its combine needs. Its input `default`,
 			// when it has one, is also the fold's default (else the type's zero, or the empty surface).
-			// Whether a function's body reads its parameter `name` (a node input or an output).
-			static bool BodyReads(const GraphFunction& f, std::string_view name) {
-				for (NodeId id = 0; id < f.body.nodes.size(); ++id) {
-					const slab::mg::Node& n = f.body.nodes[id];
-					if (n.cls != NodeClass::Parameter || n.name != name) {
-						continue;
-					}
-					for (const FunctionOutput& o : f.outputs) {
-						if (o.port.node == id) {
-							return true;
-						}
-					}
-					for (const slab::mg::Input& in : f.body.inputs) {
-						if (in.source == InputSource::Connection && in.port.node == id) {
-							return true;
-						}
-					}
-				}
-				return false;
-			}
 
 			NodeOut BuildFold(int scope, const mx::ConstNodePtr& node, const mx::ConstNodeDefPtr& nodedef, const mx::ConstNodeGraphPtr& graph) {
 				const std::string where = node->getNamePath();
@@ -780,11 +760,6 @@ namespace materials::mtlx {
 					fallback = given->value;
 				} else if (const mx::InputPtr declared = nodedef->getActiveInput("default"); declared && declared->hasValueString()) {
 					fallback = Literal(scope, declared, outType, {}).value;
-				}
-				// The default is an argument only where the body reads it: an unread surface argument would still be read by the
-				// coverage slice (a call's arguments are, conservatively), so the fold's program would differ from its canonical graph's.
-				if (!BodyReads(m_b.Graph().functions[function], "default")) {
-					std::erase_if(g.inputs, [](const auto& entry) { return entry.first == "default"; });
 				}
 				std::vector<std::string> names;
 				for (const auto& entry : g.inputs) {

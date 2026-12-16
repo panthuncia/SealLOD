@@ -449,9 +449,9 @@ included. Departures:
   32, `kBrSurfaceRecordStride`). Moving the planes to the host would change every pass that declares the surface and the hit
   classification's aliasing (W11) for no change in output. The hook writes them by the module's export names, which a ray hit
   pass gives its own planes.
-- **The host names its planes through a process-wide setter** for the helpers that declare host resources
-  (`TargetNames`, `WriteInterfaceResources`, `DeclareClosureLighting`): `materials::surface::SetHostNames`, called by
-  `BrModuleHost`'s constructor. Cutover §7 W13.
+- **The host passes its plane names to each helper** that declares host resources (`TargetNames`,
+  `WriteInterfaceResources`, `RegisterShaderInterfaces`, `DeclareClosureLighting` through `ClosureLightingUse::naming`):
+  `surface::HostNaming`, BasicRenderer's `BrSurfaceHostNaming`. The process-wide setter is gone (CS1, Cutover §7 W13 closed).
 - **Contributors keep their provenance fields.** `ContributorSurfaceInputs` still carries the object and material ids, the
   semantic family and the source flags (hair and grass set them); the module passes them to the host's hook unread.
 - **Renames.** `materialSurfaceIdentity.hlsli` is now `materialSurfaceGuides.hlsli` (the guide-target writes only). The

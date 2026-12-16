@@ -210,7 +210,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         {
             cover = SlabMakeFuzzCover(c.p0.xyz, c.p0.w, c.normal, coverage, weight, parent);
         }
-        else if (!SlabRegisteredClosureKindMakeCover(c.kind, c, b, transmittance, coverage, weight, parent, cover))
+        else if (!SlabRegisteredClosureKindMakeCover(c.kind, c, transmittance, coverage, weight, parent, cover))
         {
             cover = SlabMakeDielectricCover(transmittance, b.p0.w, b.p1.xyz, b.p2.xyz, b.normal, coverage, weight, 1.0f);
             cover.parent = parent;

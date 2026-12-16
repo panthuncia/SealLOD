@@ -300,9 +300,9 @@ Since OP6.4 the case id is the low 32 bits of `displacementKey`, an FNV-64 of th
 (0 without a displacement output). Programs whose displacement slices are equal share one case. For equal subgraphs to give
 equal text, the compiler visits the displacement output first in its canonical post-order, so the slice's nodes, constant
 slots and texture roles take the lowest indices, and the generator emits the displacement function first, so its sample ids
-come first too. Programs without a displacement output generate the same text as before. The program has no displacement
-bound: the host supplies it per binding (`MaterialProgramBinding::displacementBound`, from the library's
-`DisplacementBound`; Materials_Cutover.md W18).
+come first too. Programs without a displacement output generate the same text as before. The displacement
+bound is derived from the slice (`materials::DisplacementBound`, interval arithmetic over the instance's values; CS1 closed
+Materials_Cutover.md W18).
 
 The only implementation today is the T2 test host. BasicRenderer's (visibility buffer, hit shaders) is OP4. The slab
 table loaders come from the includer, as for every slab consumer.

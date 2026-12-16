@@ -28,10 +28,15 @@
 #include <string_view>
 #include <vector>
 
+namespace slab::mg {
+	class ProviderRegistry;
+	struct Program;
+} // namespace slab::mg
+
 namespace materials {
 
-	// 1: OP9.7.
-	inline constexpr uint32_t kProgramSetArchiveVersion = 1;
+	// 1: OP9.7. 2: CS1 (an entry carries its program's link, ProgramSetEntry::bound and unbound; W148).
+	inline constexpr uint32_t kProgramSetArchiveVersion = 2;
 	inline constexpr const char *kProgramSetArchiveFile = "program_set.bin";
 	inline constexpr const char *kProgramUsageDirectory = "usage";
 	// How many offline compiles an entry survives without being seen (in the content given or a runtime's usage).
@@ -72,7 +77,18 @@ namespace materials {
 		std::string source;      // the material graph (slab::mg::SerializeMaterialGraph)
 		uint32_t variants = 0;   // ProgramVariantBits
 		uint32_t lastSeen = 0;   // the archive generation that last saw it
+		// The program's link (slab::mg::Program::providerVersions and unboundProviders; W148): the providers it bound, with their
+		// versions, and the names it left unbound. An offline compile compiles the source against the registry that binds exactly
+		// these (ProgramSetLinkMatches), not against each registry until one reproduces the identity.
+		std::vector<std::pair<std::string, uint32_t>> bound;
+		std::vector<std::string> unbound;
 	};
+
+	// An entry's link from its compiled program (ProgramSetEntry::bound and unbound).
+	void SetProgramSetLink(ProgramSetEntry &entry, const slab::mg::Program &program);
+	// Whether `registry` binds exactly the entry's link: each bound provider registered at its version, and no unbound name
+	// registered. The registry an offline compile reproduces the entry's program with (W148).
+	bool ProgramSetLinkMatches(const ProgramSetEntry &entry, const slab::mg::ProviderRegistry &registry);
 
 	struct ProgramSetArchive {
 		ProgramSetIdentity identity;

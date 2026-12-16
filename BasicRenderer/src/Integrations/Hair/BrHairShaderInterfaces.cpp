@@ -5,6 +5,7 @@
 #include <Materials/SurfaceContract.h>
 
 #include <BasicRenderer/Assets/ContributorProgram.h>
+#include "Integrations/Materials/BrSurfaceNames.h"
 #include <BasicRenderer/Extensions/BuiltinResources.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
@@ -99,7 +100,11 @@ std::vector<std::pair<std::string, std::string>> HairProgramDefines()
         spdlog::info("hair: no material program (BR_HAIR_MATERIAL_PROGRAM=0); the resolve writes the sample's values");
         return {};
     }
-    const br::render::ContributorProgram program = br::render::RegisterContributorProgram(HairArguments());
+    // Through the module's API with BasicRenderer's host (as SARP's grass; Materials_Cutover.md W97). Hair stays one slab: no
+    // records (host.options.records false).
+    const br::render::ContributorProgramHost host = br::render::GetContributorProgramHost();
+    const ::materials::ContributorProgram program =
+        ::materials::RegisterContributorProgram(slab::mg::library::BuildOpenPBRSurface(HairArguments()), *host.providers, host.options);
     if (!program.ok) {
         spdlog::warn("hair: no material program ({}); the resolve writes the sample's values", program.error);
         return {};
@@ -197,8 +202,9 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         ShaderInterface surfaceWrite;
         surfaceWrite.id = std::string(kHairSurfaceWriteInterface);
         surfaceWrite.include = "HairHost/hairSurfaceWrite.hlsli";
-        // The surface through materials.surface.write (surfaceContributor.hlsli), and the depth hair writes itself.
-        surfaceWrite.resources = ::materials::surface::WriteInterfaceResources();
+        // The surface through materials.surface.write (MaterialsShaders/include/materialSurfaceWrite.hlsli) under BasicRenderer's
+        // surface names (W13), and the depth hair writes itself.
+        surfaceWrite.resources = ::materials::surface::WriteInterfaceResources(br::render::BrSurfaceHostNaming());
         surfaceWrite.resources.insert(surfaceWrite.resources.end(), {
             Resource(Builtin::PrimaryCamera::LinearDepthMap, ShaderInterfaceAccess::UnorderedAccess, false, kMip0),
             Uav(Builtin::PrimaryCamera::ProjectedDepthTexture),

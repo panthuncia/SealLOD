@@ -65,6 +65,10 @@ namespace slab {
 		Vec3 normal{ 0.0, 0.0, 1.0 };
 		double weight = 1.0;
 		int cover = kSurfaceNoCover; // index into the surface's covers
+		// T(1): its medium's one-way normal-incidence transmittance over its crossing, which the surface sets when the closure
+		// lies in a Layer's top (MakeClosureCover); 0 for an opaque closure. What its kind's cover role reads (MakeCover;
+		// Materials_Cutover.md W80). The GPU closure has no such slot: its cover role takes T(1) beside it.
+		Vec3 transmittance{};
 	};
 
 	struct SurfaceCover {
@@ -115,14 +119,6 @@ namespace slab {
 	class CoverKindModel;
 	struct LocalFrame; // SlabSurface.h
 
-	// What a closure that lies in a Layer's top hands its kind's cover role (ClosureKindModel::MakeCover). The Slab base and
-	// T(1) travel with the closure because a SurfaceClosure carries no medium (Materials_Cutover.md W80).
-	struct CoverSource {
-		SurfaceClosure closure;     // the closure as its kind builds it (a registered kind: FromBase's result)
-		SurfaceClosure base;        // its base Slab closure (MakeSlabClosure of its parameters); for a Fuzz closure, the closure
-		Vec3 transmittance;         // T(1): its medium's normal-incidence transmittance over its crossing; 0 for an opaque closure
-	};
-
 	class ClosureKindModel {
 	public:
 		virtual ~ClosureKindModel() = default;
@@ -162,12 +158,14 @@ namespace slab {
 		// RegisteredKindSchema), which the materials module registers with the kind.
 		virtual std::vector<KindRecordInput> RecordInputs() const { return {}; }
 
-		// The cover role (Q3 (c)): the cover this closure makes when it lies in a Layer's top, of coverage `coverage` (1: given
-		// the closure is present), in a Layer of area `weight`, under cover `parent`. The default is the Slab kind's rule on the
-		// base: a medium closure is a Dielectric cover of its interface (F0, F90, roughness) and T(1); an opaque one a
-		// Dielectric cover transmitting nothing. The Fuzz kind makes a Fuzz cover. A registered kind keeps the default or
-		// returns its own cover kind (CoverModel()), which registration registers with it.
-		virtual SurfaceCover MakeCover(const CoverSource& source, double coverage, double weight, int parent) const;
+		// The cover role (Q3 (c)): the cover `closure` (of this kind, its transmittance T(1) set) makes when it lies in a Layer's
+		// top, of coverage `coverage` (1: given the closure is present), in a Layer of area `weight`, under cover `parent`. The
+		// default is the Slab kind's rule, reading the closure as a Slab closure: a medium closure is a Dielectric cover of its
+		// interface (F0, F90, roughness) and T(1); an opaque one a Dielectric cover transmitting nothing. The Fuzz kind makes a
+		// Fuzz cover. A registered kind keeps the default role or has its own cover kind (CoverModel()), which registration
+		// registers with it, and then overrides this. A kind that keeps the default role is never asked: the surface makes the
+		// Slab rule's cover of the closure's base Slab closure (MakeClosureCover), since its own payload is the kind's.
+		virtual SurfaceCover MakeCover(const SurfaceClosure& closure, double coverage, double weight, int parent) const;
 		virtual const CoverKindModel* CoverModel() const { return nullptr; }
 
 		// Representative closures of this kind, local frame (normal +z), for the generic kind tests (SlabKindGenericTests,

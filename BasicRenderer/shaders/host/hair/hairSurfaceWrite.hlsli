@@ -2,7 +2,7 @@
 #define BR_HAIR_SURFACE_WRITE_HLSLI
 
 // BasicRenderer's hair.surface.write (Plugins/Hair/shaders/interfaces/hairSurfaceWrite.hlsli): the canonical surface
-// through the material system's contributor interface (materials.surface.write, include/slab/surfaceContributor.hlsli) on
+// through the material system's contributor interface (materials.surface.write, MaterialsShaders/include/materialSurfaceWrite.hlsli) on
 // its material path: the surface path's material is one slab, header Single, lit by the generic lighting like any slab
 // (P5b.3); semantic family SARP_SURFACE_HAIR, no material row. The slab's values come from a material program's kernel
 // (OP5 stage 12, below): the groom's surface colour and roughness over a dielectric F0, as hairResolve.hlsl's placeholder.
@@ -12,7 +12,7 @@
 // (BrHairShaderInterfaces.cpp).
 
 #include "HairHost/brHairHostCommon.hlsli"
-#include "include/slab/surfaceContributor.hlsli"
+#include "MaterialsShaders/include/materialSurfaceWrite.hlsli"
 
 // The material program (Materials_Cutover.md stage 12): BrHairShaderInterfaces.cpp registers it and adds its defines to the
 // resolve, so the surface comes from the program's kernel at the pixel, called with hair's fetch (hairProgramHost.hlsli). A

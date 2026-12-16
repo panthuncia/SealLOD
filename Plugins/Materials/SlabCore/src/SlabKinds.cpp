@@ -298,8 +298,8 @@ namespace slab {
 			}
 
 			// A fuzz in a top is a Fuzz cover of its own colour and roughness.
-			SurfaceCover MakeCover(const CoverSource& source, double coverage, double weight, int parent) const override {
-				return MakeFuzzCover(FuzzClosureParameters(source.closure), coverage, source.closure.normal, weight, parent);
+			SurfaceCover MakeCover(const SurfaceClosure& closure, double coverage, double weight, int parent) const override {
+				return MakeFuzzCover(FuzzClosureParameters(closure), coverage, closure.normal, weight, parent);
 			}
 		};
 
@@ -795,6 +795,11 @@ namespace slab {
 			   "// defined and sizes the closures' storage from them. With only the built-in glint, a closure holds one extension of one\n"
 			   "// 16-byte unit and a registered kind's record is 16 bytes; registered kinds widen them to what they declare.\n";
 		out += std::format("#define SLAB_REGISTERED_CLOSURE_KIND_COUNT {}u\n", closures.size());
+		// Registered closure kinds with their own cover role (ClosureKindModel::CoverModel): a program's coverage statistics need
+		// the kinds' dispatch only when some exist (materialProgram.hlsli, MaterialsKindLeafTransmittance; Materials_Cutover.md W84).
+		size_t ownCovers = 0;
+		for (const ClosureKindModel* kind : closures) ownCovers += kind->CoverModel() != nullptr ? 1u : 0u;
+		out += std::format("#define SLAB_REGISTERED_COVER_CLOSURE_KIND_COUNT {}u\n", ownCovers);
 		out += std::format("#define SLAB_REGISTERED_EXTENSION_KIND_COUNT {}u\n", extensions.size());
 		out += "// The widest registered closure record, in words (ClosureKindModel::RecordWords: 4 or 8).\n";
 		out += std::format("#define SLAB_REGISTERED_RECORD_WORDS {}\n", recordWords);
@@ -867,12 +872,13 @@ namespace slab {
 			if (kind->CoverModel() != nullptr) covered.push_back(kind);
 		}
 		out += "// The cover role of a registered closure kind with its own (ClosureKindModel::CoverModel): the cover the closure makes in a\n"
-			   "// Layer's top, from the closure, its base Slab closure and its medium's T(1) (0 for an opaque closure), with the cover's\n"
-			   "// coverage, weight and parent. False for every other kind: its cover is the Slab kind's rule on the base (surfaceKinds.hlsli).\n"
-			   "bool SlabRegisteredClosureKindMakeCover(uint kind, SlabSurfaceClosure closure, SlabSurfaceClosure base, float3 transmittance, float coverage,\n"
-			   "    float weight, int parent, out SlabSurfaceCover cover)\n{\n    cover = (SlabSurfaceCover)0;\n    switch (kind)\n    {\n";
+			   "// Layer's top, from the closure and its medium's T(1) (0 for an opaque closure; the GPU closure has no slot for it), with the\n"
+			   "// cover's coverage, weight and parent. False for every other kind: its cover is the Slab kind's rule on its base Slab closure\n"
+			   "// (surfaceKinds.hlsli).\n"
+			   "bool SlabRegisteredClosureKindMakeCover(uint kind, SlabSurfaceClosure closure, float3 transmittance, float coverage, float weight,\n"
+			   "    int parent, out SlabSurfaceCover cover)\n{\n    cover = (SlabSurfaceCover)0;\n    switch (kind)\n    {\n";
 		for (const ClosureKindModel* kind : covered) {
-			out += std::format("    case SLAB_CLOSURE_KIND_{}:\n    {{\n        {} k;\n        cover = k.MakeCover(closure, base, transmittance, coverage, weight, parent);\n"
+			out += std::format("    case SLAB_CLOSURE_KIND_{}:\n    {{\n        {} k;\n        cover = k.MakeCover(closure, transmittance, coverage, weight, parent);\n"
 							   "        return true;\n    }}\n",
 				kind->Name(), kind->HlslType());
 		}
@@ -972,14 +978,14 @@ namespace slab {
 		return c;
 	}
 
-	SurfaceCover ClosureKindModel::MakeCover(const CoverSource& source, double coverage, double weight, int parent) const {
-		const SlabParameters p = SlabClosureParameters(source.base);
+	SurfaceCover ClosureKindModel::MakeCover(const SurfaceClosure& closure, double coverage, double weight, int parent) const {
+		const SlabParameters p = SlabClosureParameters(closure);
 		DielectricCoverParameters d;
-		d.transmittance = source.transmittance;
+		d.transmittance = closure.transmittance;
 		d.f0 = p.f0;
 		d.f90 = p.f90;
 		d.roughness = p.roughness;
-		return MakeDielectricCover(d, coverage, source.base.normal, weight, parent);
+		return MakeDielectricCover(d, coverage, closure.normal, weight, parent);
 	}
 
 	Vec3 ClosureMediumTransmittance(const SlabParameters& p, double thickness) {
@@ -1001,11 +1007,13 @@ namespace slab {
 	}
 
 	SurfaceCover MakeClosureCover(const SlabParameters& p, double crossing, double coverage, Vec3 normal, double weight, int parent) {
-		CoverSource source;
-		source.closure = MakeKindClosure(p, normal);
-		source.base = p.kind == ClosureKind::Fuzz ? source.closure : MakeSlabClosure(p, normal);
-		source.transmittance = p.kind == ClosureKind::Fuzz ? Splat(1.0) : ClosureMediumTransmittance(p, (std::max)(crossing, 0.0));
-		return KindOf(p.kind).MakeCover(source, coverage, weight, parent);
+		// A kind with its own cover role (Fuzz, or a registered kind with a CoverModel) makes it from its closure; any other the
+		// Slab rule's cover of its base Slab closure (ClosureKindModel::MakeCover).
+		const ClosureKindModel& kind = KindOf(p.kind);
+		const bool own = p.kind == ClosureKind::Fuzz || kind.CoverModel() != nullptr;
+		SurfaceClosure closure = own ? MakeKindClosure(p, normal) : MakeSlabClosure(p, normal);
+		closure.transmittance = p.kind == ClosureKind::Fuzz ? Splat(1.0) : ClosureMediumTransmittance(p, (std::max)(crossing, 0.0));
+		return own ? kind.MakeCover(closure, coverage, weight, parent) : KindOf(ClosureKind::Slab).MakeCover(closure, coverage, weight, parent);
 	}
 
 	double GgxReflectionPdf(double alpha, Vec3 l, Vec3 v) {

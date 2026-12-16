@@ -2062,8 +2062,8 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     (void)commandLine;
 #endif
     // The registries a launch may compile against: the base, with the demo splats (BR_DEMO_SPLATS), with the example providers
-    // too (BR_DEMO_EXAMPLE_PROVIDERS). Content compiles against the fullest; a known program against each until one gives its
-    // identity.
+    // too (BR_DEMO_EXAMPLE_PROVIDERS). Content compiles against the fullest; a known program against the one that binds exactly
+    // its link (its archive entry's bound providers and unbound names, W148).
     const auto base = br::assets::ContentProgramProviderSnapshot();
     br::demo_splats::RegisterBrDemoSplats();
     const auto splats = br::assets::ContentProgramProviderSnapshot();
@@ -3072,8 +3072,8 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     // Known usage (OP9.7): the document's graph, compiled with default options ("plain"), so the demo's preprocess compiles it.
     binding.sourceGraph = std::make_shared<const slab::mg::MaterialGraph>(source->graph);
     binding.compileOptions = "plain";
-    // `displacement_bound`: the largest displacement of a displacing program, object units (MaterialProgramBinding).
-    binding.displacementBound = args.value("displacement_bound", 0.0f);
+    // The displacement's bound is the program's own, from its slice over the instance's values (ProgramRuntime::DisplacementBound,
+    // Materials_Cutover.md W18): no argument.
     // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the
     // reference reads through their CPU twin. `mask_size` (default 256) squared texels.
     if (compiled.program->alphaMode == slab::mg::AlphaMode::Mask && compiled.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {

@@ -2,9 +2,14 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
+#include <limits>
+#include <map>
 #include <sstream>
 #include <stdexcept>
+
+#include "SlabCore/MaterialNodeDefs.h"
 
 namespace slab::mg {
 
@@ -306,6 +311,253 @@ namespace slab::mg {
 				<< p.family.presentMask << std::dec << " of " << p.family.optionalInputs.size() << ", maximal " << p.family.maximal.Hex() << "\n";
 		}
 		return out.str();
+	}
+
+	// --- The displacement bound (W18) --------------------------------------------------------------------------------------
+
+	namespace {
+		struct Interval {
+			double lo = -std::numeric_limits<double>::infinity();
+			double hi = std::numeric_limits<double>::infinity();
+		};
+		using Range = std::array<Interval, 4>;
+		constexpr double kInf = std::numeric_limits<double>::infinity();
+
+		Interval Exact(double v) { return { v, v }; }
+		Interval Hull(Interval a, Interval b) { return { (std::min)(a.lo, b.lo), (std::max)(a.hi, b.hi) }; }
+		bool Finite(Interval a) { return std::isfinite(a.lo) && std::isfinite(a.hi); }
+		Interval AddI(Interval a, Interval b) { return { a.lo + b.lo, a.hi + b.hi }; }
+		Interval SubI(Interval a, Interval b) { return { a.lo - b.hi, a.hi - b.lo }; }
+		double SafeProduct(double a, double b) { return (a == 0.0 || b == 0.0) ? 0.0 : a * b; }
+		Interval MulI(Interval a, Interval b) {
+			const double p[] = { SafeProduct(a.lo, b.lo), SafeProduct(a.lo, b.hi), SafeProduct(a.hi, b.lo), SafeProduct(a.hi, b.hi) };
+			return { *std::min_element(std::begin(p), std::end(p)), *std::max_element(std::begin(p), std::end(p)) };
+		}
+		Interval DivI(Interval a, Interval b) {
+			if (b.lo <= 0.0 && b.hi >= 0.0) return {};
+			return MulI(a, { 1.0 / b.hi, 1.0 / b.lo });
+		}
+		Interval MinI(Interval a, Interval b) { return { (std::min)(a.lo, b.lo), (std::min)(a.hi, b.hi) }; }
+		Interval MaxI(Interval a, Interval b) { return { (std::max)(a.lo, b.lo), (std::max)(a.hi, b.hi) }; }
+		Interval AbsI(Interval a) {
+			if (a.lo >= 0.0) return a;
+			if (a.hi <= 0.0) return { -a.hi, -a.lo };
+			return { 0.0, (std::max)(-a.lo, a.hi) };
+		}
+
+		class BoundEvaluator {
+		  public:
+			explicit BoundEvaluator(const MaterialGraph &graph) : m_g(graph) {}
+
+			// The range of a node output, per component (unbounded components where it is not known).
+			Range Of(Port port) {
+				const auto key = std::make_pair(port.node, port.output);
+				if (const auto it = m_memo.find(key); it != m_memo.end()) return it->second;
+				m_memo[key] = Range{}; // a cycle cannot occur (the body is a DAG); unbounded meanwhile
+				const Range r = Compute(port);
+				m_memo[key] = r;
+				return r;
+			}
+
+			uint32_t Components(Port port) const {
+				const Node &n = m_g.body.nodes[port.node];
+				const uint32_t c = port.output < n.outputCount ? FloatComponents(m_g.body.outputTypes[n.firstOutput + port.output].base) : 0u;
+				return (std::min)(c, 4u);
+			}
+
+		  private:
+			// An input by name: its range (a literal's exact components, a connection's node range), its component count.
+			bool Input(NodeId id, std::string_view name, Range &out, uint32_t &components, const Value **literal = nullptr) {
+				const Node &n = m_g.body.nodes[id];
+				const std::vector<std::string> names = InputNamesOf(m_g, m_g.body, id);
+				for (uint32_t k = 0; k < n.inputCount && k < names.size(); ++k) {
+					if (names[k] != name) continue;
+					const slab::mg::Input &in = m_g.body.inputs[n.firstInput + k];
+					if (in.source == InputSource::Connection) {
+						out = Of(in.port);
+						components = Components(in.port);
+						return true;
+					}
+					if (in.literal >= m_g.literals.size()) return false;
+					return Literal(m_g.literals[in.literal], out, components, literal);
+				}
+				// An input the node does not carry takes its definition's value (a clamp's low 0 and high 1), unless it reads a
+				// geometric property.
+				if (n.cls == NodeClass::Value && n.def < NodeDefs().size()) {
+					for (const NodeDefInput &d : GetNodeDef(n.def).inputs) {
+						if (d.name == name && d.defaultGeomprop.empty() && (d.defaultValue.Components() != 0 || d.defaultValue.type == BaseType::Integer))
+							return Literal(d.defaultValue, out, components, literal);
+					}
+				}
+				return false;
+			}
+			static bool Literal(const Value &v, Range &out, uint32_t &components, const Value **literal) {
+				if (literal) *literal = &v;
+				components = (std::min)(v.Components(), 4u);
+				out = Range{};
+				for (uint32_t c = 0; c < components; ++c) out[c] = Exact(v.f[c]);
+				if (components == 0 && v.type == BaseType::Integer) {
+					out[0] = Exact(double(v.i));
+					components = 1;
+				}
+				return true;
+			}
+			// A float input broadcast to `components` (a scalar applies to every component).
+			Range Operand(NodeId id, std::string_view name, uint32_t components, bool &ok) {
+				Range r{};
+				uint32_t c = 0;
+				if (!Input(id, name, r, c)) {
+					ok = false;
+					return r;
+				}
+				if (c == 1) for (uint32_t i = 1; i < components; ++i) r[i] = r[0];
+				return r;
+			}
+
+			Range Compute(Port port) {
+				Range out{};
+				const Node &n = m_g.body.nodes[port.node];
+				if (n.cls != NodeClass::Value || n.def >= NodeDefs().size()) return out; // externals, custom nodes, folds: unbounded
+				const NodeDef &def = GetNodeDef(n.def);
+				const uint32_t components = (std::max)(Components(port), 1u);
+				bool ok = true;
+				const auto each = [&](auto f) {
+					for (uint32_t c = 0; c < components; ++c) out[c] = f(c);
+				};
+				switch (def.op) {
+				case Op::Constant: {
+					uint32_t c = 0;
+					if (!Input(port.node, "value", out, c)) return Range{};
+					return out;
+				}
+				case Op::Convert: {
+					Range in{};
+					uint32_t c = 0;
+					if (!Input(port.node, "in", in, c) || c == 0) return Range{};
+					each([&](uint32_t i) { return in[(std::min)(i, c - 1u)]; });
+					return out;
+				}
+				case Op::Extract: {
+					Range in{};
+					uint32_t c = 0;
+					const Value *index = nullptr;
+					Range indexRange{};
+					uint32_t ic = 0;
+					if (!Input(port.node, "in", in, c) || !Input(port.node, "index", indexRange, ic, &index) || !index) return Range{};
+					const int32_t i = index->i;
+					if (i < 0 || uint32_t(i) >= c) return Range{};
+					out[0] = in[uint32_t(i)];
+					return out;
+				}
+				case Op::Combine2:
+				case Op::Combine3:
+				case Op::Combine4: {
+					static constexpr std::string_view kNames[] = { "in1", "in2", "in3", "in4" };
+					uint32_t at = 0;
+					for (const std::string_view name : kNames) {
+						Range in{};
+						uint32_t c = 0;
+						if (!Input(port.node, name, in, c)) break;
+						for (uint32_t i = 0; i < c && at < 4; ++i) out[at++] = in[i];
+					}
+					return out;
+				}
+				case Op::Add:
+				case Op::Subtract:
+				case Op::Multiply:
+				case Op::Divide:
+				case Op::Min:
+				case Op::Max: {
+					const Range a = Operand(port.node, "in1", components, ok);
+					const Range b = Operand(port.node, "in2", components, ok);
+					if (!ok) return Range{};
+					each([&](uint32_t c) {
+						switch (def.op) {
+						case Op::Add: return AddI(a[c], b[c]);
+						case Op::Subtract: return SubI(a[c], b[c]);
+						case Op::Multiply: return MulI(a[c], b[c]);
+						case Op::Divide: return DivI(a[c], b[c]);
+						case Op::Min: return MinI(a[c], b[c]);
+						default: return MaxI(a[c], b[c]);
+						}
+					});
+					return out;
+				}
+				case Op::Absval: {
+					const Range a = Operand(port.node, "in", components, ok);
+					if (!ok) return Range{};
+					each([&](uint32_t c) { return AbsI(a[c]); });
+					return out;
+				}
+				case Op::Clamp: {
+					const Range x = Operand(port.node, "in", components, ok);
+					const Range low = Operand(port.node, "low", components, ok);
+					const Range high = Operand(port.node, "high", components, ok);
+					if (!ok) return Range{};
+					each([&](uint32_t c) { return MinI(MaxI(x[c], low[c]), high[c]); });
+					return out;
+				}
+				case Op::Mix: {
+					const Range fg = Operand(port.node, "fg", components, ok);
+					const Range bg = Operand(port.node, "bg", components, ok);
+					const Range mix = Operand(port.node, "mix", components, ok);
+					if (!ok) return Range{};
+					// fg * mix + bg * (1 - mix)
+					each([&](uint32_t c) { return AddI(MulI(fg[c], mix[c]), MulI(bg[c], SubI(Exact(1.0), mix[c]))); });
+					return out;
+				}
+				case Op::Remap: {
+					const Range x = Operand(port.node, "in", components, ok);
+					const Range inLow = Operand(port.node, "inlow", components, ok);
+					const Range inHigh = Operand(port.node, "inhigh", components, ok);
+					const Range outLow = Operand(port.node, "outlow", components, ok);
+					const Range outHigh = Operand(port.node, "outhigh", components, ok);
+					if (!ok) return Range{};
+					each([&](uint32_t c) {
+						return AddI(outLow[c], MulI(DivI(SubI(x[c], inLow[c]), SubI(inHigh[c], inLow[c])), SubI(outHigh[c], outLow[c])));
+					});
+					return out;
+				}
+				case Op::Smoothstep:
+					each([&](uint32_t) { return Interval{ 0.0, 1.0 }; });
+					return out;
+				case Op::Ifgreater:
+				case Op::Ifgreatereq:
+				case Op::Ifequal: {
+					const Range a = Operand(port.node, "in1", components, ok);
+					const Range b = Operand(port.node, "in2", components, ok);
+					if (!ok) return Range{};
+					each([&](uint32_t c) { return Hull(a[c], b[c]); });
+					return out;
+				}
+				default:
+					return Range{}; // texels, geometric and application values, everything else: unbounded
+				}
+			}
+
+			const MaterialGraph &m_g;
+			std::map<std::pair<NodeId, uint32_t>, Range> m_memo;
+		};
+	} // namespace
+
+	std::optional<double> DisplacementBound(const MaterialGraph &graph) {
+		const Port port = graph.outputs.displacement;
+		if (!port.Valid() || port.node >= graph.body.nodes.size()) return std::nullopt;
+		BoundEvaluator evaluator(graph);
+		const Range r = evaluator.Of(port);
+		const uint32_t components = (std::max)(evaluator.Components(port), 1u);
+		double squared = 0.0;
+		for (uint32_t c = 0; c < components; ++c) {
+			if (!Finite(r[c])) return std::nullopt;
+			const double m = (std::max)(std::abs(r[c].lo), std::abs(r[c].hi));
+			squared += m * m;
+		}
+		return std::sqrt(squared);
+	}
+
+	std::optional<double> DisplacementBound(const Program &program, const Instance &instance) {
+		if (!program.canonical.outputs.displacement.Valid()) return std::nullopt;
+		return DisplacementBound(InstantiateProgram(program, instance, InstanceValues::Block));
 	}
 
 } // namespace slab::mg

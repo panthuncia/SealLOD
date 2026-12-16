@@ -351,6 +351,29 @@ namespace {
 		runtime.Retain(row);
 		const auto heights = runtime.DisplacementTextures(row);
 		Require(!heights.empty() && heights.front().second == materials::kFinestFootprint && heights.front().first >= 100u, "the height's textures at the finest footprint");
+		// Its displacement bound is the program's own (W18): mix(0, 0.25, clamp(h, 0, 1)) over the instance's values, no host's.
+		{
+			const std::optional<float> bound = runtime.DisplacementBound(row);
+			Require(bound && std::abs(*bound - 0.25f) < 1e-6f, "the displacing instance's bound is its slice's range");
+			Require(!runtime.DisplacementBound(runtime.AddInstance(0u, plain.instance, kResolve)), "a program without displacement has no bound");
+			library::OpenPBRSurfaceArguments wider;
+			wider.name = "runtime_displacing";
+			wider.heightTexture = Texture("height.png");
+			wider.displacement = true;
+			wider.displacementMin = -0.5;
+			wider.displacementMax = 0.25;
+			const materials::ProgramSource other = Make(library::BuildOpenPBRSurface(wider), "wider");
+			Require(other.source.key == displacing.source.key, "other range values are the same program");
+			const std::optional<double> otherBound = DisplacementBound(*other.program, other.instance);
+			Require(otherBound && std::abs(*otherBound - 0.5) < 1e-6, "another instance's bound follows its values");
+			// An unclamped texel has no bound.
+			MaterialGraphBuilder b("runtime_unbounded");
+			const NodeId image = b.Node("image", BaseType::Float, { Arg("file", Value::Filename("height.png")) }, "h");
+			const NodeId s = b.Closure("br_slab", { Arg("diffuse_albedo", Value::Color3(0.5, 0.5, 0.5)) }, "s");
+			b.Outputs().surface = MaterialGraphBuilder::Out(s);
+			b.Outputs().displacement = MaterialGraphBuilder::Out(image);
+			Require(!DisplacementBound(b.Build()), "an unclamped texel's displacement has no bound");
+		}
 
 		// A copy of the row (OP7.4: a compose variant's instance) is a new row of the given program with the row's data and no use.
 		const materials::InstanceHandle copy = runtime.CopyInstance(row, 1u);
@@ -475,6 +498,52 @@ namespace {
 		const auto usage = store.TakeUsage(&unreadable);
 		Require(usage.size() == 1u && unreadable == 0u && usage.front().identity == entry.identity && usage.front().source == "graph", "the usage file");
 		Require(store.TakeUsage().empty(), "usage is taken once");
+
+		// An entry carries its program's link (W148): written and read back, and it picks the registry that binds exactly it.
+		{
+			materials::ProgramSetEntry linked = entry;
+			linked.bound = { { "time", 1u } };
+			linked.unbound = { "demo.absent" };
+			Require(store.WriteProgramEntries({ linked }, 4u, { "base@1" }, error), "the linked entry: " + error);
+			const auto again = store.ReadArchive();
+			Require(again.Accepted() && again.archive->programs.size() == 1u && again.archive->programs.front().bound == linked.bound &&
+						again.archive->programs.front().unbound == linked.unbound,
+					"the archive keeps an entry's link");
+			Require(Host().Find("time") && materials::ProgramSetLinkMatches(linked, Host()), "the host registry binds the link");
+			materials::ProgramSetEntry otherVersion = linked;
+			otherVersion.bound = { { "time", Host().Find("time")->version + 1u } };
+			Require(!materials::ProgramSetLinkMatches(otherVersion, Host()), "another provider version does not bind the link");
+			materials::ProgramSetEntry boundHere = linked;
+			boundHere.unbound = { "time" };
+			Require(!materials::ProgramSetLinkMatches(boundHere, Host()), "a registry that binds an unbound name does not bind the link");
+			const materials::ProgramSource made = Displacing();
+			materials::ProgramSetEntry fromProgram;
+			materials::SetProgramSetLink(fromProgram, *made.program);
+			Require(fromProgram.bound == made.program->providerVersions && fromProgram.unbound == made.program->unboundProviders,
+					"an entry's link is its program's");
+			Require(materials::ProgramSetLinkMatches(fromProgram, Host()), "a program's own registry binds its link");
+		}
+
+		// Register records known usage when the source names its graph (W150), for any host.
+		{
+			TempDir usageTemp;
+			materials::ProgramSourceStore usageStore(usageTemp.path / "generated", usageTemp.path / "archive");
+			library::OpenPBRSurfaceArguments arguments;
+			arguments.name = "runtime_usage";
+			arguments.baseColor = { 0.3, 0.6, 0.2 };
+			const MaterialGraph graph = library::BuildOpenPBRSurface(arguments);
+			materials::ProgramSource withGraph = Make(graph, "usage");
+			withGraph.graph = std::make_shared<const MaterialGraph>(graph);
+			withGraph.options = "content";
+			materials::ProgramRuntime other;
+			Require(other.Register(Displacing(), usageStore).added && usageStore.TakeUsage().empty(), "a source without its graph records no usage");
+			materials::ProgramRuntime host;
+			Require(host.Register(withGraph, usageStore).added, "the program with its graph registers");
+			const auto recorded = usageStore.TakeUsage();
+			Require(recorded.size() == 1u && recorded.front().identity == withGraph.program->hash.value && recorded.front().options == "content" &&
+						recorded.front().source == SerializeMaterialGraph(graph) && recorded.front().bound == withGraph.program->providerVersions,
+					"Register records the program's usage with its link");
+		}
 
 		// Another build's archive (another generator) is rejected: its sets are not used, and it is never misread.
 		materials::ProgramSetArchive stale = *read.archive;

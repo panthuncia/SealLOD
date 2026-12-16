@@ -254,17 +254,18 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		bool hostDebug = false;
 		uint64_t identity = 0;   // known: the identity to reproduce (0: content)
 		std::string source;      // known: the archived graph's bytes
+		::materials::ProgramSetEntry link; // known: the program's link (bound and unbound), which picks its registry (W148)
 		uint32_t lastSeen = 0;
 		bool seen = true;        // content and usage: seen this generation
 	};
 	std::vector<Item> items;
 	for (const MaterialProgramContent& content : request.content) {
-		if (content.graph) items.push_back({ content.name, content.graph, content.options, content.hostDebug, 0u, {}, 0u, true });
+		if (content.graph) items.push_back({ content.name, content.graph, content.options, content.hostDebug, 0u, {}, {}, 0u, true });
 	}
 	for (const auto form : { br::materials::TerrainMaterialForm::CustomNode, br::materials::TerrainMaterialForm::Land }) {
 		try {
 			items.push_back({ form == br::materials::TerrainMaterialForm::Land ? "terrain (land)" : "terrain (custom node)",
-				std::make_shared<const slab::mg::MaterialGraph>(br::materials::BuildTerrainMaterialGraph({}, form)), "content", true, 0u, {}, 0u, true });
+				std::make_shared<const slab::mg::MaterialGraph>(br::materials::BuildTerrainMaterialGraph({}, form)), "content", true, 0u, {}, {}, 0u, true });
 		} catch (const std::exception&) {
 			result.failed += 1; // BrTerrain.cpp logged the document's diagnostics
 		}
@@ -277,14 +278,15 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			previousGeneration = archived.archive->generation;
 			for (const ::materials::ProgramSetEntry& entry : archived.archive->programs) {
 				++result.archived;
-				items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, entry.source, entry.lastSeen, false });
+				items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, entry.source, entry, entry.lastSeen, false });
 			}
 		} else if (!archived.rejected.empty()) {
 			result.archiveRejected = archived.rejected; // another format: its programs are lost, the runtimes' usage brings them back
 		}
 		for (::materials::ProgramSetEntry& entry : store.TakeUsage(&result.usageUnreadable)) {
 			++result.usage;
-			items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, std::move(entry.source), 0u, true });
+			std::string source = std::move(entry.source);
+			items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, std::move(source), std::move(entry), 0u, true });
 		}
 	}
 	const uint32_t generation = previousGeneration + 1u;
@@ -334,16 +336,18 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			notReproducedNames.push_back(std::format("{} (options '{}')", item.name, item.options));
 			return;
 		}
-		// Content against the first registry; a known program against the first that gives its identity, else the first.
-		slab::mg::CompileResult compiled = slab::mg::CompileMaterial(*graph, *registries.front(), *options);
+		// Content against the first registry; a known program against the registry that binds exactly its link (the providers it
+		// bound at their versions, none of the names it left unbound; W148), else the first.
 		std::shared_ptr<const slab::mg::ProviderRegistry> providers = registries.front();
-		for (std::size_t r = 1; known && r < registries.size() && !(compiled.program && compiled.program->hash.value == item.identity); ++r) {
-			slab::mg::CompileResult again = slab::mg::CompileMaterial(*graph, *registries[r], *options);
-			if (again.program && again.program->hash.value == item.identity) {
-				compiled = std::move(again);
-				providers = registries[r];
+		if (known) {
+			for (const auto& registry : registries) {
+				if (::materials::ProgramSetLinkMatches(item.link, *registry)) {
+					providers = registry;
+					break;
+				}
 			}
 		}
+		slab::mg::CompileResult compiled = slab::mg::CompileMaterial(*graph, *providers, *options);
 		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || !compiled.program || !compiled.program->fitted) {
 			failed.fetch_add(1, std::memory_order_relaxed);
 			return;
@@ -381,6 +385,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		if (compiled.program->twoSided) twoSided.insert(hash);
 		if (compiled.program->alphaMode == slab::mg::AlphaMode::Blend) blended.insert(hash);
 		if (br::render::BrMaterialProgramHasCoverageBuckets(*compiled.program, 0u)) coverage.emplace(hash, compiled.program);
+		::materials::SetProgramSetLink(entries[hash], *compiled.program);
 		entries[hash].fileName = source.fileName;
 		entries[hash].ns = source.ns;
 		programs.emplace(hash, std::move(source));

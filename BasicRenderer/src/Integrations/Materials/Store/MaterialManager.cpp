@@ -987,14 +987,9 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	binding.program = compiled.program;
 	binding.instance = compiled.instance;
 	binding.source = sourceIt->second;
-	// The displacement's bound comes from the library's arguments (OP6.4): the program has none of its own (W18).
-	binding.displacementBound = static_cast<float>(slab::mg::library::DisplacementBound(result.converted.arguments));
-	// The terrain program (OP7.3): its displacement is the terrain's height over the row's range, so its bound is the range's
-	// larger end, and the renderer's scale for it the terrain one.
-	if (result.converted.terrain) {
-		binding.displacementBound = (std::max)(std::abs(result.job.terrainDisplacementMin), std::abs(result.job.terrainDisplacementMax));
-		binding.displacementScale = br::render::MaterialDisplacementScale::Terrain;
-	}
+	// The displacement's bound is the program's, over the instance's values (ProgramRuntime::DisplacementBound, W18). The terrain
+	// program (OP7.3): the renderer's scale for it is the terrain one (W37).
+	if (result.converted.terrain) binding.displacementScale = br::render::MaterialDisplacementScale::Terrain;
 	binding.hostEvaluationDebug = result.converted.terrain;
 	// Known usage (OP9.7): read while the bind registers a new program, within this call, so not owned.
 	binding.sourceGraph = std::shared_ptr<const slab::mg::MaterialGraph>(std::shared_ptr<const void>(), &result.converted.graph);

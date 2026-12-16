@@ -24,8 +24,4 @@ namespace br::render {
 	};
 	ContributorProgramHost GetContributorProgramHost();
 
-	// br_openpbr_surface for the arguments through materials::RegisterContributorProgram with the renderer's host: the form callers
-	// from before OP8.4 use (hair; W97). Deterministic: the same arguments give the same key, defines and block. Thread-safe.
-	ContributorProgram RegisterContributorProgram(const slab::mg::library::OpenPBRSurfaceArguments& arguments);
-
 } // namespace br::render

@@ -8,6 +8,7 @@
 // defined and sizes the closures' storage from them. With only the built-in glint, a closure holds one extension of one
 // 16-byte unit and a registered kind's record is 16 bytes; registered kinds widen them to what they declare.
 #define SLAB_REGISTERED_CLOSURE_KIND_COUNT 0u
+#define SLAB_REGISTERED_COVER_CLOSURE_KIND_COUNT 0u
 #define SLAB_REGISTERED_EXTENSION_KIND_COUNT 0u
 // The widest registered closure record, in words (ClosureKindModel::RecordWords: 4 or 8).
 #define SLAB_REGISTERED_RECORD_WORDS 4
@@ -256,10 +257,11 @@ void SlabRegisteredClosureKindEncodeRecord(uint kind, float4 parameters0, float4
 }
 
 // The cover role of a registered closure kind with its own (ClosureKindModel::CoverModel): the cover the closure makes in a
-// Layer's top, from the closure, its base Slab closure and its medium's T(1) (0 for an opaque closure), with the cover's
-// coverage, weight and parent. False for every other kind: its cover is the Slab kind's rule on the base (surfaceKinds.hlsli).
-bool SlabRegisteredClosureKindMakeCover(uint kind, SlabSurfaceClosure closure, SlabSurfaceClosure base, float3 transmittance, float coverage,
-    float weight, int parent, out SlabSurfaceCover cover)
+// Layer's top, from the closure and its medium's T(1) (0 for an opaque closure; the GPU closure has no slot for it), with the
+// cover's coverage, weight and parent. False for every other kind: its cover is the Slab kind's rule on its base Slab closure
+// (surfaceKinds.hlsli).
+bool SlabRegisteredClosureKindMakeCover(uint kind, SlabSurfaceClosure closure, float3 transmittance, float coverage, float weight,
+    int parent, out SlabSurfaceCover cover)
 {
     cover = (SlabSurfaceCover)0;
     switch (kind)

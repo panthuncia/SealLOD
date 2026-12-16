@@ -2996,7 +2996,7 @@ namespace slab::mg {
 			}
 			const auto [c, u] = fn.Statistics(
 				surfaceForm, true, [&](uint32_t i) { return std::format("o.closures[{}].weight", i); },
-				[&](uint32_t i) { return std::format("MaterialsLeafTransmittance(o.closures[{}])", i); });
+				[&](uint32_t i) { return std::format("MaterialsKindLeafTransmittance(o.closures[{}])", i); });
 			fn.Line("o.coverage = " + c + ";");
 			fn.Line("o.occupied = " + u + ";");
 			if (o.occlusion.Valid()) {

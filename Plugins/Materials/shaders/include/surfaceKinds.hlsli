@@ -50,10 +50,8 @@ SlabSurfaceCover MaterialsLeafCover(MaterialsClosure c, float weight)
 #if SLAB_REGISTERED_CLOSURE_KIND_COUNT > 0
     if (MaterialsKindIsRegisteredClosure(c.kind))
     {
-        const SlabSurfaceClosure base = SlabMakeSlabClosure(c.diffuseAlbedo, c.roughness, c.f0, c.diffuseRoughness, c.f90, c.normal, 1.0f,
-            SLAB_SURFACE_NO_COVER);
         SlabSurfaceCover own;
-        if (SlabRegisteredClosureKindMakeCover(c.kind, MaterialsKindClosure(c, 1.0f), base, MaterialsCoverTransmittance(c), 1.0f, weight,
+        if (SlabRegisteredClosureKindMakeCover(c.kind, MaterialsKindClosure(c, 1.0f), MaterialsCoverTransmittance(c), 1.0f, weight,
                 SLAB_SURFACE_NO_COVER, own))
         {
             return own;
@@ -64,11 +62,11 @@ SlabSurfaceCover MaterialsLeafCover(MaterialsClosure c, float weight)
 }
 
 // One-way normal-incidence transmittance of a leaf given it is present (SlabFit.cpp LeafTransmittanceOf): its cover role's, a
-// Dielectric cover's media and any other cover kind's tau(1). Without a registered kind's own cover it is
-// MaterialsLeafTransmittance.
+// Dielectric cover's media and any other cover kind's tau(1). Without a registered kind of its own cover role it is
+// MaterialsLeafTransmittance, which materialClosure.hlsli defines it as.
+#if SLAB_REGISTERED_COVER_CLOSURE_KIND_COUNT > 0
 float3 MaterialsKindLeafTransmittance(MaterialsClosure c)
 {
-#if SLAB_REGISTERED_CLOSURE_KIND_COUNT > 0
     if (MaterialsKindIsRegisteredClosure(c.kind))
     {
         const SlabSurfaceCover cover = MaterialsLeafCover(c, 1.0f);
@@ -77,8 +75,8 @@ float3 MaterialsKindLeafTransmittance(MaterialsClosure c)
             return SlabCoverKindTransmission(cover, 1.0f);
         }
     }
-#endif
     return MaterialsLeafTransmittance(c);
 }
+#endif
 
 #endif // MATERIALS_SURFACE_KINDS_HLSLI

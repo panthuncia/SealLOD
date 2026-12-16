@@ -244,4 +244,14 @@ float3 MaterialsLeafTransmittance(MaterialsClosure c)
     return pow(c.mediumTransmittance, c.crossing / max(c.mediumDistance, 1.0e-12f));
 }
 
+#if SLAB_REGISTERED_COVER_CLOSURE_KIND_COUNT == 0
+// The kind-aware leaf transmittance (surfaceKinds.hlsli, SlabNormalForm.cpp LeafTransmittance): with no registered kind of its
+// own cover role, every leaf's cover is a Dielectric of its medium or a Fuzz, so it is MaterialsLeafTransmittance. With such
+// kinds surfaceKinds.hlsli defines it over their dispatch (materialProgram.hlsli includes it for programs).
+float3 MaterialsKindLeafTransmittance(MaterialsClosure c)
+{
+    return MaterialsLeafTransmittance(c);
+}
+#endif
+
 #endif // MATERIALS_MATERIAL_CLOSURE_HLSLI

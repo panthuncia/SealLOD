@@ -16,6 +16,7 @@
 // row). Blocks are a whole number of rows. Floats are IEEE binary32, integers int32, booleans uint32 0 or 1.
 
 #include <array>
+#include <optional>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -249,6 +250,10 @@ namespace slab::mg {
 		AlphaMode alphaMode = AlphaMode::Opaque;
 		bool twoSided = false;
 		std::vector<std::pair<std::string, uint32_t>> providerVersions; // bound providers: part of the identity
+		// The names the canonical graph's link left unbound (sorted): their reads take their defaults, which the canonical graph
+		// holds, so the identity implies them. With providerVersions, the program's link: a registry that binds exactly these
+		// reproduces the program from its source graph (ProgramSetArchive.h entries; Materials_Cutover.md W148).
+		std::vector<std::string> unboundProviders;
 		// Of the compile that made this object, not identity: another source graph compiling to the same program has its own.
 		CompileStatistics statistics;
 
@@ -277,5 +282,15 @@ namespace slab::mg {
 
 	// A stable, human-readable description (layouts, roles, slices, coverage, shape, family) for tests, tools and reports.
 	std::string DescribeProgram(const Program &program);
+
+	// The displacement bound (Materials_Cutover.md W18): the largest magnitude the graph's displacement output takes at any
+	// sample (a vector's length), from its slice by interval arithmetic over its nodes: literals exact; clamp, mix, add,
+	// subtract, multiply, divide, min, max, absval, remap, smoothstep, extract, convert, combine and the conditionals by their
+	// ranges; anything else (a texture's texel, a geometric or provider value, a custom node, a fold) unbounded. nullopt when
+	// the graph has no displacement output or its range is unbounded (an unclamped texel). OpenPBR's and the terrain's
+	// displacement, mix(displacement_min, displacement_max, clamp(h, 0, 1)), bound at max(abs(min), abs(max)).
+	std::optional<double> DisplacementBound(const MaterialGraph &graph);
+	// A program instance's: its canonical graph with the instance's values as the GPU reads them (InstanceValues::Block).
+	std::optional<double> DisplacementBound(const Program &program, const Instance &instance);
 
 } // namespace slab::mg

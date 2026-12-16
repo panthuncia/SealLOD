@@ -1695,20 +1695,46 @@ namespace slab::mg {
 			std::set<std::pair<NodeId, uint32_t>> coverageSurface;
 		};
 
+		// What a function's body reads of each of its parameters, under the seeds its calls gave it: the slices, and whether the
+		// coverage slice reads the parameter's root coverage (a surface parameter under a coverage-surface read). A call's argument
+		// is read only as its parameter is (Materials_Cutover.md W110): an argument the body never reads is in no slice.
+		struct ParameterReads {
+			std::vector<std::vector<uint32_t>> masks;          // per function, per parameter
+			std::vector<std::vector<bool>> coverageSurface;    // per function, per parameter
+			bool operator==(const ParameterReads&) const = default;
+		};
+
+		// The parameter a call's or fold's input k passes (its index in the function's parameters), or kInvalid for another input
+		// (a fold's count, combine, max and default).
+		uint32_t ArgumentParameter(const MaterialGraph& graph, const slab::mg::Node& n, uint32_t k) {
+			if (n.def >= graph.functions.size()) {
+				return kInvalid;
+			}
+			if (n.cls == NodeClass::Call) {
+				return k < graph.functions[n.def].parameters.size() ? k : kInvalid;
+			}
+			if (n.cls == NodeClass::Fold && k >= kFoldInputArguments) {
+				const uint32_t p = k - kFoldInputArguments;
+				return p < graph.functions[n.def].parameters.size() ? p : kInvalid;
+			}
+			return kInvalid;
+		}
+
 		// Backward propagation over one body. masks: slices per node (seeded); coverageSurface: surface nodes whose root
 		// coverage the coverage slice reads; coordinate: coordinate-subgraph flags (seeded inside); ports: the body's seeds per
-		// port. Calls collect seeds for their functions, per output.
+		// port. Calls collect seeds for their functions, per output, and read their arguments as the functions' bodies read their
+		// parameters (`parameters`, from the last pass over the bodies).
 		void Propagate(const MaterialGraph& graph, const GraphBody& body, std::vector<uint32_t>& masks, std::vector<bool>& coverageSurface,
-			std::vector<bool>& coordinate, PortReads& ports, std::vector<FunctionSeeds>& functionSeeds) {
+			std::vector<bool>& coordinate, PortReads& ports, std::vector<FunctionSeeds>& functionSeeds, const ParameterReads& parameters) {
 			for (size_t i = body.nodes.size(); i-- > 0;) {
 				const NodeId id = static_cast<NodeId>(i);
 				const slab::mg::Node& n = body.nodes[id];
 				// A custom surface node has no coverage slice (OP7.2, LS2 open): its root coverage is 1, so the coverage slice reads
 				// none of it.
 				const bool customSurface = n.cls == NodeClass::Custom && n.def < graph.customDefs.size() && graph.customDefs[n.def].IsSurface();
-				if (coverageSurface[id] && !customSurface && (n.cls == NodeClass::External || n.cls == NodeClass::Call || n.cls == NodeClass::Custom)) {
-					// A field surface or a function's surface: its whole cone, conservatively. A function's body is seeded per output
-					// below, so this covers only the call's arguments.
+				if (coverageSurface[id] && !customSurface && (n.cls == NodeClass::External || n.cls == NodeClass::Custom)) {
+					// A field surface or a custom node's surface: its whole cone, conservatively. A function's surface is not: its body is
+					// seeded per output below, and its arguments are read as its parameters are (W110).
 					masks[id] |= kSliceCoverage;
 				}
 				if (n.cls == NodeClass::Call && n.def < graph.functions.size()) {
@@ -1766,9 +1792,23 @@ namespace slab::mg {
 						continue;
 					}
 					const NodeId src = in.port.node;
+					const std::string& name = k < names.size() ? names[k] : std::string();
+					// A call's or fold's argument: what the function's body reads of its parameter (W110).
+					if (const uint32_t parameter = ArgumentParameter(graph, n, k); parameter != kInvalid) {
+						const uint32_t mask = parameter < parameters.masks[n.def].size() ? parameters.masks[n.def][parameter] : 0u;
+						masks[src] |= mask;
+						ports.masks[{ src, in.port.output }] |= mask;
+						if (parameter < parameters.coverageSurface[n.def].size() && parameters.coverageSurface[n.def][parameter]) {
+							coverageSurface[src] = true;
+							ports.coverageSurface.insert({ src, in.port.output });
+						}
+						if (coordinate[id]) {
+							coordinate[src] = true;
+						}
+						continue;
+					}
 					masks[src] |= masks[id];
 					ports.masks[{ src, in.port.output }] |= masks[id];
-					const std::string& name = k < names.size() ? names[k] : std::string();
 					if (coverageSurface[id]) {
 						const bool foldOperand = (foldSurfaceCoverage || foldMix) && name == "default";
 						const bool foldWeight = (foldSurfaceCoverage && name != "default") || (foldMix && (name == "index" || name == "weight"));
@@ -1786,105 +1826,137 @@ namespace slab::mg {
 				}
 			}
 		}
+
+		SliceAnalysis AnalyzeSlicesWith(const MaterialGraph& graph, const ParameterReads& parameters, ParameterReads& read) {
+			SliceAnalysis a;
+			const size_t count = graph.body.nodes.size();
+			a.nodeSlices.assign(count, 0u);
+			a.coordinate.assign(count, false);
+			std::vector<bool> coverageSurface(count, false);
+			PortReads ports;
+			const auto seed = [&](Port p, uint32_t mask) {
+				if (p.Valid() && p.node < count) {
+					a.nodeSlices[p.node] |= mask;
+					ports.masks[{ p.node, p.output }] |= mask;
+				}
+			};
+			const MaterialOutputs& o = graph.outputs;
+			seed(o.surface, kSliceSurface);
+			seed(o.occlusion, kSliceSurface);
+			for (const BlendExport& e : o.blend) {
+				seed(e.port, kSliceSurface);
+			}
+			seed(o.displacement, kSliceDisplacement);
+			seed(o.alphaCutoff, kSliceCoverage);
+			if (o.coverage.Valid()) {
+				seed(o.coverage, kSliceCoverage);
+			} else if (o.surface.Valid() && o.surface.node < count) {
+				coverageSurface[o.surface.node] = true;
+				ports.coverageSurface.insert({ o.surface.node, o.surface.output });
+			}
+
+			const size_t functions = graph.functions.size();
+			std::vector<FunctionSeeds> functionSeeds(functions);
+			Propagate(graph, graph.body, a.nodeSlices, coverageSurface, a.coordinate, ports, functionSeeds, parameters);
+
+			a.functionSlices.resize(functions);
+			a.functionCoordinate.resize(functions);
+			// Functions only call earlier-defined functions or each other acyclically; iterate to a fixed point.
+			bool changed = true;
+			std::vector<std::optional<FunctionSeeds>> applied(functions);
+			while (changed) {
+				changed = false;
+				for (size_t f = 0; f < functions; ++f) {
+					if (applied[f] && *applied[f] == functionSeeds[f]) {
+						continue;
+					}
+					applied[f] = functionSeeds[f];
+					changed = true;
+					const GraphBody& body = graph.functions[f].body;
+					const FunctionSeeds& seeds = functionSeeds[f];
+					std::vector<uint32_t> masks(body.nodes.size(), 0u);
+					std::vector<bool> cover(body.nodes.size(), false);
+					std::vector<bool> coord(body.nodes.size(), false);
+					PortReads bodyPorts;
+					const std::vector<FunctionOutput>& outputs = graph.functions[f].outputs;
+					for (uint32_t k = 0; k < outputs.size(); ++k) {
+						const Port port = outputs[k].port;
+						if (!port.Valid() || port.node >= body.nodes.size()) {
+							continue;
+						}
+						const uint32_t mask = k < seeds.outputs.size() ? seeds.outputs[k] : 0u;
+						masks[port.node] |= mask;
+						bodyPorts.masks[{ port.node, port.output }] |= mask;
+						if (k < seeds.coverageSurface.size() && seeds.coverageSurface[k]) {
+							cover[port.node] = true;
+							bodyPorts.coverageSurface.insert({ port.node, port.output });
+						}
+						if (seeds.coordinate) {
+							coord[port.node] = true;
+						}
+					}
+					std::vector<FunctionSeeds> nestedSeeds(functions);
+					Propagate(graph, body, masks, cover, coord, bodyPorts, nestedSeeds, parameters);
+					// What the body reads of its parameters (a Parameter node's def is its parameter's index).
+					for (NodeId id = 0; id < body.nodes.size(); ++id) {
+						const slab::mg::Node& node = body.nodes[id];
+						if (node.cls != NodeClass::Parameter || node.def >= read.masks[f].size()) {
+							continue;
+						}
+						read.masks[f][node.def] |= masks[id];
+						if (cover[id]) {
+							read.coverageSurface[f][node.def] = true;
+						}
+					}
+					a.functionSlices[f] = std::move(masks);
+					a.functionCoordinate[f] = std::move(coord);
+					for (size_t g = 0; g < functions; ++g) {
+						FunctionSeeds& into = functionSeeds[g];
+						const FunctionSeeds& from = nestedSeeds[g];
+						into.outputs.resize(std::max(into.outputs.size(), from.outputs.size()), 0u);
+						into.coverageSurface.resize(std::max(into.coverageSurface.size(), from.coverageSurface.size()), false);
+						for (size_t o = 0; o < from.outputs.size(); ++o) {
+							into.outputs[o] |= from.outputs[o];
+						}
+						for (size_t o = 0; o < from.coverageSurface.size(); ++o) {
+							if (from.coverageSurface[o]) {
+								into.coverageSurface[o] = true;
+							}
+						}
+						into.coordinate = into.coordinate || from.coordinate;
+					}
+				}
+			}
+			for (size_t f = 0; f < functions; ++f) {
+				if (a.functionSlices[f].empty()) {
+					a.functionSlices[f].assign(graph.functions[f].body.nodes.size(), 0u);
+					a.functionCoordinate[f].assign(graph.functions[f].body.nodes.size(), false);
+				}
+			}
+			return a;
+		}
 	} // namespace
 
 	SliceAnalysis AnalyzeSlices(const MaterialGraph& graph) {
-		SliceAnalysis a;
-		const size_t count = graph.body.nodes.size();
-		a.nodeSlices.assign(count, 0u);
-		a.coordinate.assign(count, false);
-		std::vector<bool> coverageSurface(count, false);
-		PortReads ports;
-		const auto seed = [&](Port p, uint32_t mask) {
-			if (p.Valid() && p.node < count) {
-				a.nodeSlices[p.node] |= mask;
-				ports.masks[{ p.node, p.output }] |= mask;
+		// Calls read their arguments as the functions' bodies read their parameters (W110), which the bodies' analysis gives: the
+		// whole analysis runs again until those reads are stable (they only grow, so it ends).
+		ParameterReads parameters;
+		parameters.masks.resize(graph.functions.size());
+		parameters.coverageSurface.resize(graph.functions.size());
+		for (size_t f = 0; f < graph.functions.size(); ++f) {
+			parameters.masks[f].assign(graph.functions[f].parameters.size(), 0u);
+			parameters.coverageSurface[f].assign(graph.functions[f].parameters.size(), false);
+		}
+		for (;;) {
+			ParameterReads read = parameters;
+			SliceAnalysis a = AnalyzeSlicesWith(graph, parameters, read);
+			if (read == parameters) {
+				return a;
 			}
-		};
-		const MaterialOutputs& o = graph.outputs;
-		seed(o.surface, kSliceSurface);
-		seed(o.occlusion, kSliceSurface);
-		for (const BlendExport& e : o.blend) {
-			seed(e.port, kSliceSurface);
+			parameters = std::move(read);
 		}
-		seed(o.displacement, kSliceDisplacement);
-		seed(o.alphaCutoff, kSliceCoverage);
-		if (o.coverage.Valid()) {
-			seed(o.coverage, kSliceCoverage);
-		} else if (o.surface.Valid() && o.surface.node < count) {
-			coverageSurface[o.surface.node] = true;
-			ports.coverageSurface.insert({ o.surface.node, o.surface.output });
-		}
-
-		const size_t functions = graph.functions.size();
-		std::vector<FunctionSeeds> functionSeeds(functions);
-		Propagate(graph, graph.body, a.nodeSlices, coverageSurface, a.coordinate, ports, functionSeeds);
-
-		a.functionSlices.resize(functions);
-		a.functionCoordinate.resize(functions);
-		// Functions only call earlier-defined functions or each other acyclically; iterate to a fixed point.
-		bool changed = true;
-		std::vector<std::optional<FunctionSeeds>> applied(functions);
-		while (changed) {
-			changed = false;
-			for (size_t f = 0; f < functions; ++f) {
-				if (applied[f] && *applied[f] == functionSeeds[f]) {
-					continue;
-				}
-				applied[f] = functionSeeds[f];
-				changed = true;
-				const GraphBody& body = graph.functions[f].body;
-				const FunctionSeeds& seeds = functionSeeds[f];
-				std::vector<uint32_t> masks(body.nodes.size(), 0u);
-				std::vector<bool> cover(body.nodes.size(), false);
-				std::vector<bool> coord(body.nodes.size(), false);
-				PortReads bodyPorts;
-				const std::vector<FunctionOutput>& outputs = graph.functions[f].outputs;
-				for (uint32_t k = 0; k < outputs.size(); ++k) {
-					const Port port = outputs[k].port;
-					if (!port.Valid() || port.node >= body.nodes.size()) {
-						continue;
-					}
-					const uint32_t mask = k < seeds.outputs.size() ? seeds.outputs[k] : 0u;
-					masks[port.node] |= mask;
-					bodyPorts.masks[{ port.node, port.output }] |= mask;
-					if (k < seeds.coverageSurface.size() && seeds.coverageSurface[k]) {
-						cover[port.node] = true;
-						bodyPorts.coverageSurface.insert({ port.node, port.output });
-					}
-					if (seeds.coordinate) {
-						coord[port.node] = true;
-					}
-				}
-				std::vector<FunctionSeeds> nestedSeeds(functions);
-				Propagate(graph, body, masks, cover, coord, bodyPorts, nestedSeeds);
-				a.functionSlices[f] = std::move(masks);
-				a.functionCoordinate[f] = std::move(coord);
-				for (size_t g = 0; g < functions; ++g) {
-					FunctionSeeds& into = functionSeeds[g];
-					const FunctionSeeds& from = nestedSeeds[g];
-					into.outputs.resize(std::max(into.outputs.size(), from.outputs.size()), 0u);
-					into.coverageSurface.resize(std::max(into.coverageSurface.size(), from.coverageSurface.size()), false);
-					for (size_t o = 0; o < from.outputs.size(); ++o) {
-						into.outputs[o] |= from.outputs[o];
-					}
-					for (size_t o = 0; o < from.coverageSurface.size(); ++o) {
-						if (from.coverageSurface[o]) {
-							into.coverageSurface[o] = true;
-						}
-					}
-					into.coordinate = into.coordinate || from.coordinate;
-				}
-			}
-		}
-		for (size_t f = 0; f < functions; ++f) {
-			if (a.functionSlices[f].empty()) {
-				a.functionSlices[f].assign(graph.functions[f].body.nodes.size(), 0u);
-				a.functionCoordinate[f].assign(graph.functions[f].body.nodes.size(), false);
-			}
-		}
-		return a;
 	}
+
 
 	// --- Dump -----------------------------------------------------------------------------------------------------------
 

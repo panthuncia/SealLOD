@@ -27,8 +27,8 @@
 //     rayHitBin      the bin its reflection ray hits list under while the row is live on a program whose ray hit variant is
 //                    built (stage 7, below); ~0: the fixed hit shade
 //     displacement   uint4: (displacement case, instance row, UV set, bound) while the row's Reyes patches displace through its
-//                    program (stage 4c2, below): the UV set its displacement slice reads and the binding's bound in object
-//                    units (asfloat; MaterialProgramBinding::displacementBound), so the dicing reads no material row (OP6.4);
+//                    program (stage 4c2, below): the UV set its displacement slice reads and the program's bound over the
+//                    instance's values (asfloat; ProgramRuntime::DisplacementBound, W18), so the dicing reads no material row (OP6.4);
 //                    (0, 0, 0, 0): the fixed row displaces (terrain) or nothing does
 //     forwardBuckets uint2: its program's raster buckets + 1 for unskinned and skinned geometry, while the row is live on a
 //                    blended program with that forward bucket live (stages 6 and 6c, below) or on a programmable coverage's
@@ -519,7 +519,7 @@ namespace br::render {
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
-		std::vector<float> m_displacementBounds; // per instance row: its binding's displacement bound (OP6.4)
+		std::vector<float> m_displacementBounds; // per instance row: its program's displacement bound over its values (OP6.4, W18)
 		std::vector<bool> m_displacementTerrainScale; // per instance row: its binding's scale is the terrain one (OP7.3)
 		std::vector<uint32_t> m_binRecordWords; // per bin (the bin buffers' capacity), from the runtime's BinRecordWords
 		bool m_dirty = false;

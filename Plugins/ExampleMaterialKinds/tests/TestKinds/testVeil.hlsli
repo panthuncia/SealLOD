@@ -79,7 +79,7 @@ struct SlabClosureTestVeil : ISlabClosureKind
     }
 
     // Its cover role: a veil of T = the closure's p2.w at the closure's normal.
-    SlabSurfaceCover MakeCover(SlabSurfaceClosure closure, SlabSurfaceClosure base, float3 transmittance, float coverage, float weight, int parent)
+    SlabSurfaceCover MakeCover(SlabSurfaceClosure closure, float3 transmittance, float coverage, float weight, int parent)
     {
         SlabSurfaceCover c = (SlabSurfaceCover)0;
         c.kind = SLAB_COVER_KIND_TEST_VEIL;

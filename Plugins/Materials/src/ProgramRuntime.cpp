@@ -8,7 +8,9 @@
 
 #include "Materials/MaterialDynamicRecord.h"
 #include "Materials/OverlaySources.h"
+#include "Materials/ProgramSetArchive.h"
 #include "Materials/ProgramSourceStore.h"
+#include "SlabCore/MaterialGraphSerial.h"
 
 namespace materials {
 
@@ -86,6 +88,19 @@ namespace materials {
 			return r;
 		}
 		r.archiveError = written.archiveError;
+		// Known usage (OP9.7, W150): the program's source, so the next offline compile builds it again, whatever host made it.
+		if (source.graph) {
+			ProgramSetEntry usage;
+			usage.identity = source.program->hash.value;
+			usage.fileName = source.source.fileName;
+			usage.ns = source.source.ns;
+			usage.name = source.material;
+			usage.options = source.options;
+			usage.hostDebug = source.hostDebug;
+			usage.source = slab::mg::SerializeMaterialGraph(*source.graph);
+			SetProgramSetLink(usage, *source.program);
+			store.RecordUsage(usage);
+		}
 		const std::string ns = source.source.ns;
 		r.program = Add(std::move(source));
 		r.added = true;
@@ -97,6 +112,19 @@ namespace materials {
 				r.notes.emplace_back(LogLevel::Warn, std::format("Material programs: displacement case {:08x} of {} is also {}'s; {} displaces by its material row",
 																 entry.displacementCase, entry.key, holder, entry.name));
 				entry.displacementCase = 0u;
+			}
+		}
+		// A displacing program whose slice has no bound (an unclamped texel, a provider's value) displaces no row (W18).
+		if (entry.displacementCase != 0u) {
+			std::optional<double> bound;
+			try {
+				bound = slab::mg::DisplacementBound(*entry.source.program, entry.source.instance);
+			} catch (const std::exception &) {
+			}
+			if (!bound) {
+				r.notes.emplace_back(LogLevel::Warn, std::format("Material programs: {}'s displacement slice has no bound (an unclamped or unknown value); its rows "
+																 "are no Reyes candidates",
+																 entry.name));
 			}
 		}
 		if (entry.coverageCase != 0u) {
@@ -209,6 +237,16 @@ namespace materials {
 		const RuntimeProgram &entry = m_programs[program];
 		if (row >= m_feedbackOffsets.size()) m_feedbackOffsets.resize(row + 1u);
 		m_feedbackOffsets[row] = slab::mg::FeedbackOffsets(*entry.source.program, instance, entry.feedback);
+		// The displacement bound (W18): the program's displacement slice over the instance's values.
+		if (row >= m_displacementBounds.size()) m_displacementBounds.resize(row + 1u);
+		m_displacementBounds[row].reset();
+		if (entry.displacementCase != 0u) {
+			try {
+				if (const auto bound = slab::mg::DisplacementBound(*entry.source.program, instance)) m_displacementBounds[row] = static_cast<float>(*bound);
+			} catch (const std::exception &) {
+				// An instance of another layout (a family member's data): no bound; the host's row does not displace.
+			}
+		}
 		// Family data: kept from the instance's family block when it is added; a replacement with a family block refreshes it.
 		if (instance.familyBlock.empty()) {
 			if (!replace) m_family.erase(row);
@@ -263,6 +301,8 @@ namespace materials {
 		entry.idleCommits = 0;
 		if (copy >= m_feedbackOffsets.size()) m_feedbackOffsets.resize(copy + 1u);
 		m_feedbackOffsets[copy] = row < m_feedbackOffsets.size() ? m_feedbackOffsets[row] : std::vector<float>{};
+		if (copy >= m_displacementBounds.size()) m_displacementBounds.resize(copy + 1u);
+		m_displacementBounds[copy] = row < m_displacementBounds.size() && m_programs[program].displacementCase != 0u ? m_displacementBounds[row] : std::nullopt;
 		m_family.erase(copy);
 		return made;
 	}

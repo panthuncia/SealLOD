@@ -52,8 +52,10 @@ namespace slab::mg {
 	// their own HLSL, resource views the generated accessor, materialProviderView.hlsli). 15: OP8.4 (a provider read that takes its
 	// default notes it, MATERIALS_PROGRAM_NOTE_DEFAULT, for the provider defaults debug view; a marker declaration always). 16:
 	// OP9.3 (folds: a fold is a [loop] over its list, materialFold.hlsli; a record list is opened once per function and
-	// coordinate and before a fold's loop, W104).
-	inline constexpr uint32_t kHlslGeneratorVersion = 16;
+	// coordinate and before a fold's loop, W104). 18: CS1 (coverage statistics read the kind-aware leaf transmittance,
+	// MaterialsKindLeafTransmittance, W84); 17 is skipped: an uncommitted build of 2026-12-16 wrote generator 17 files
+	// with other bytes, and a generated file is never rewritten (D98).
+	inline constexpr uint32_t kHlslGeneratorVersion = 18;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {

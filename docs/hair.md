@@ -623,7 +623,7 @@ cluster/strand/segment, projects as the rasterizer did, takes the pixel centre's
 | `Builtin::Surface::SpecularAo` | F0 0.04, AO 1 |
 | `Builtin::Surface::Emissive` | 0 |
 | `Builtin::Surface::Motion` | current minus previous NDC position, both unjittered |
-| `Builtin::Surface::Identity`, `Records`, `SlabHeader` | through the material system's `materials.surface.write` (`MaterialsWriteSurface`, `shaders/Include/slab/surfaceContributor.hlsli`), material path (the placeholder is one slab; slab plan P5b.3): record at the pixel's index, family `SARP_SURFACE_HAIR`, payload profile 0, the slab flag, no material row (`SARP_SURFACE_NO_MATERIAL_TABLE`), slab header Single (one closure, tier 0) |
+| `Builtin::Surface::Identity`, `Records`, `SlabHeader` | through the material system's `materials.surface.write` (`MaterialsWriteSurface`, `MaterialsShaders/include/materialSurfaceWrite.hlsli`, which `hairSurfaceWrite.hlsli` includes), material path (the placeholder is one slab; slab plan P5b.3): record at the pixel's index, family `SARP_SURFACE_HAIR`, payload profile 0, the slab flag, no material row (`SARP_SURFACE_NO_MATERIAL_TABLE`), slab header Single (one closure, tier 0) |
 | `Builtin::PrimaryCamera::LinearDepthMap` mip 0 | linear view depth (other mips built after) |
 | `Builtin::PrimaryCamera::ProjectedDepthTexture`, `Builtin::Surface::DeviceDepth` | `-M22 + M32/depth` of the unjittered projection |
 

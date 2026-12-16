@@ -168,6 +168,14 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
 - A `geompropdef` with a unit: the same, after the stream fetch.
 - MaterialX's validator requires the `unittype` on the input that carries a `unit`, even where the node definition
   declares it (found writing the fixture). Importers that write documents must emit both.
+- **Displacement bound (CS1, W18).** A displacing program's bound (the largest displacement its slice can return, which
+  sizes Reyes bounds and decides Reyes candidacy) is derived from the graph, per instance: `materials::DisplacementBound`
+  evaluates the displacement slice by interval arithmetic over the instance's slot values. A texture sample, geomprop or
+  any op outside constants, `convert`, `extract`, `combine*`, arithmetic, `min`/`max`, `absval`, `clamp`, `mix`, `remap`,
+  `smoothstep` and the `if*` ops (a hull of both branches) is unbounded until a `clamp` or `smoothstep` bounds it; a
+  missing input takes its node definition's default; a vector's bound is its length. A slice with no finite bound: `ProgramRuntime::Register` notes a
+  warning and the row is no Reyes candidate. The host's scale kind (object or terrain, W37) still applies on top. Neither
+  content nor a script supplies a bound (`material.program`'s `displacement_bound` argument is gone).
 
 Fixture (new): `mapping_units.mtlx`: millimeters on a Layer thickness and a medium distance, feet on a constant, a
 centimeter texture, radians into `place2d`, a centimeter geomprop.
@@ -374,18 +382,20 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
 - **The program-set archive** (`Materials/ProgramSetArchive.h`, `MaterialsPrograms/program_set.bin`,
   `kProgramSetArchiveVersion`) is keyed by the compiled side: `kHlslGeneratorVersion`, `kMaterialCompilerVersion` and a
   hash of the registered closure and extension kinds. Per program it holds the identity, file, namespace, compile options,
-  source graph and variant bits; for the run, the provider resource union and the displacement and coverage sets (which
+  source graph, variant bits and link (the providers it bound with their versions, the names it left unbound; version 2, CS1,
+  W148); for the run, the provider resource union and the displacement and coverage sets (which
   replace `resource_set.txt`, `displacement_set.txt` and `coverage_set.txt`). Another format version is unreadable;
   another compiled side is rejected: a launch seeds nothing from it, and the next preprocess recompiles its programs from
   their graphs. An entry's material, options and source graph are those of the smallest material (by name, then options,
   then graph bytes) that gives the program, so preprocesses of the same content write byte-comparable archives (D94).
   Entries unseen for `kProgramSetKeepGenerations` preprocesses are dropped.
-- **Known usage.** A launch records each program it newly binds, with its source graph, as
-  `MaterialsPrograms/usage/u_<identity>.bin`; the next preprocess compiles and deletes them. A program registered outside
-  BasicRenderer's content bind records none (W150).
+- **Known usage.** `ProgramRuntime::Register` records each program it newly registers whose `ProgramSource` names its source
+  graph (`graph`, `options`, `hostDebug`) as `MaterialsPrograms/usage/u_<identity>.bin`, with its link, for any host (CS1,
+  W150); the next preprocess compiles and deletes them. A contributor program (`RegisterContributorProgram`) records none
+  (W155).
 - **Preprocess.** `PreprocessMaterialPrograms` (`BasicRenderer/Assets/ShaderArtifactCompilation.h`) compiles content
   graphs, the terrain forms, the archive's programs and the usage files against the registries it is given, a known
-  program against each until one reproduces its identity (W148). The demo runs it as
+  program against the one that binds exactly its link (`ProgramSetLinkMatches`, W148), else the first. The demo runs it as
   `BasicRenderer.exe --preprocess [--preprocess-documents <dir>]`, device free (DXC only), and takes scene content through
   known usage, not by importing scenes (W146). SARP's preprocessor calls `LowerMaterialDescriptions`, then
   `PreprocessMaterialPrograms`.
@@ -784,8 +794,7 @@ Fixture: `fold.mtlx` (a sum, an argmax, a parameter fold with and without a defa
 - UDIM support (§1.6).
 - Half precision for colour-only subgraphs (§2.1); `isfinite` cost on float textures (§2.4); numeric tolerances (§2.5).
 - Analytic noise gradients (§3.3).
-- Handle types beyond 2D (§3.8, W103); a slice analysis that reads through calls, which would retire the loader's dropping
-  of an unread fold `default` (W110).
+- Handle types beyond 2D (§3.8, W103).
 - From OP9.5-OP9.7: `standard_surface` in USD networks (W137); USD displacement and Skyrim content through networks
   (W138, W139); stream reads in `sourceAsset` documents (W143); procedurals on USD texture coordinates mirrored in v
-  (W144); provider-library identity in program identity (W148).
+  (W144).

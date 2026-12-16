@@ -13,7 +13,8 @@
 //
 // The module names every plane by its export name (ExportName, "Materials::Surface::<plane>"). The host's resource names are the
 // host's: it binds the exports to them (org::ModuleBindings), maps them in the evaluation passes it builds
-// (evaluation::Options::resourceName) and gives them to the helpers below that name host resources (SetHostNames).
+// (evaluation::Options::resourceName) and passes its naming (HostNaming) to the helpers below that name host resources. No
+// naming is process-wide: two hosts (BasicRenderer and another renderer linking the module) name their surfaces each their own.
 //
 // Writers, in frame order: material evaluation (materialEvaluate.hlsl's compiled programs), then surface contributors
 // (MaterialsWriteSurface through the materials.surface.write interface). The lighting passes read the surface after the last of
@@ -121,15 +122,15 @@ std::string ExportName(std::string_view exportPlane);
 // its cursor, which are content-sized.
 inline bool IsFrameTarget(const Target& target) { return target.format != Format::PoolWords && target.format != Format::Counter; }
 
-// The host's resource name for each plane of its primary surface, for the helpers that name host resources rather than the
-// module's exports (TargetNames, WriteInterfaceResources, DeclareClosureLighting). Without it, a plane's name is its primary
-// export name. Set once, before the first of them runs (BasicRenderer: BrModuleHost's constructor).
+// A host's resource name for each plane of its primary surface, for the helpers that name host resources rather than the
+// module's exports (TargetNames, WriteInterfaceResources, RegisterShaderInterfaces, DeclareClosureLighting). Each call takes the
+// naming of the host (or pass) it serves; an empty naming names a plane by its primary export name (a host that binds the
+// exports under the module's own names). Materials_Cutover.md W13.
 using HostNaming = std::function<std::string(const Target&)>;
-void SetHostNames(HostNaming naming);
-std::string HostName(const Target& target);
+std::string HostName(const Target& target, const HostNaming& naming);
 
 // The host names (HostName) of the planes whose uses include every flag in `uses`, in Targets() order.
-std::vector<std::string> TargetNames(uint32_t uses);
+std::vector<std::string> TargetNames(uint32_t uses, const HostNaming& naming);
 
 // Creates every plane at width x height (render resolution) and the records buffer (`recordStride` bytes a pixel),
 // unmaterialized and aliasable, and hands each to `sink`. The module provides them as its surface exports (frame resources:
@@ -141,10 +142,10 @@ void CreateTargets(uint32_t width, uint32_t height, uint32_t recordStride, const
 // The surface contributor interface: what a pass outside material evaluation declares to write the surface through
 // MaterialsWriteSurface (the V1 targets, the identity planes and the slab header: a simple or domain pixel, no record).
 // kWriteInclude defines MaterialsWriteSurface; the host implements its MaterialsHostSurfaceWriteTargets (surfaceTargets.hlsli).
-// The resources carry the host names (HostName).
+// The resources carry the host names (HostName under `naming`).
 inline constexpr std::string_view kWriteInterface = "materials.surface.write";
 inline constexpr std::string_view kWriteInclude = "MaterialsShaders/include/materialSurfaceWrite.hlsli";
-std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources();
+std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources(const HostNaming& naming);
 
 // A contributor's full surface (OP8.4; Materials/ContributorProgram.h): a pass whose program may give a complex pixel declares
 // this beside kWriteInterface and stores the kernel's fitted form with a record from the pool's tail (MaterialsWriteSurfaceForm,
@@ -153,9 +154,10 @@ std::vector<org::modules::ShaderInterfaceResource> WriteInterfaceResources();
 // frame's classification (which resets the cursor) and before the closure lighting reads the surface.
 inline constexpr std::string_view kRecordWriteInterface = "materials.surface.write.records";
 inline constexpr std::string_view kRecordWriteInclude = "MaterialsShaders/include/materialSurfaceWriteForm.hlsli";
-std::vector<org::modules::ShaderInterfaceResource> RecordWriteInterfaceResources();
+std::vector<org::modules::ShaderInterfaceResource> RecordWriteInterfaceResources(const HostNaming& naming);
 
-// Registers materials.surface.write (kWriteInclude) and materials.surface.write.records (kRecordWriteInclude).
-void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service);
+// Registers materials.surface.write (kWriteInclude) and materials.surface.write.records (kRecordWriteInclude) with the host's
+// service, their resources under the host's naming.
+void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service, const HostNaming& naming);
 
 } // namespace materials::surface

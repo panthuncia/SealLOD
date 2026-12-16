@@ -21,7 +21,6 @@
 #include <Materials/ProviderLibrary.h>
 #include <Materials/ProxyProgram.h>
 #include <Materials/SurfaceContract.h>
-#include <SlabCore/MaterialGraphSerial.h>
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
 
@@ -576,11 +575,6 @@ namespace br::render {
 		return host;
 	}
 
-	ContributorProgram RegisterContributorProgram(const slab::mg::library::OpenPBRSurfaceArguments& arguments) {
-		const ContributorProgramHost host = GetContributorProgramHost();
-		return ::materials::RegisterContributorProgram(slab::mg::library::BuildOpenPBRSurface(arguments), *host.providers, host.options);
-	}
-
 	namespace {
 		// The module's proxy program (Materials/ProxyProgram.h), compiled with the content programs' providers and options, and
 		// its binding.
@@ -728,7 +722,10 @@ namespace br::render {
 		// displacement case to the dispatch (stage 4c2); the host's side by the same index.
 		const std::string fileKey = binding.source.fileName;
 		if (const uint32_t found = m_runtime.Find(fileKey); found != ::materials::kNoProgram) return found;
-		const auto registration = m_runtime.Register({ binding.material, binding.program, binding.instance, binding.source }, BrMaterialProgramSources());
+		// Known usage (OP9.7, W150): the runtime records the program's source, so the next preprocess compiles it again.
+		const auto registration = m_runtime.Register({ binding.material, binding.program, binding.instance, binding.source, binding.sourceGraph,
+														 binding.compileOptions, binding.hostEvaluationDebug },
+			BrMaterialProgramSources());
 		if (registration.program == ::materials::kNoProgram) {
 			error = registration.error;
 			return UINT32_MAX;
@@ -744,18 +741,6 @@ namespace br::render {
 		for (const auto& [level, message] : registration.notes) ModuleLog(level, message);
 		const uint32_t programIndex = registration.program;
 		spdlog::info("Material programs: program {} is {} (first bound for '{}')", programIndex, fileKey, binding.material);
-		// Known usage (OP9.7): the program's source, so the next preprocess compiles it again, whatever made it.
-		if (binding.sourceGraph) {
-			::materials::ProgramSetEntry usage;
-			usage.identity = binding.program->hash.value;
-			usage.fileName = binding.source.fileName;
-			usage.ns = binding.source.ns;
-			usage.name = binding.material;
-			usage.options = binding.compileOptions;
-			usage.hostDebug = binding.hostEvaluationDebug;
-			usage.source = slab::mg::SerializeMaterialGraph(*binding.sourceGraph);
-			BrMaterialProgramSources().RecordUsage(usage);
-		}
 		if (programIndex != m_programs.size()) throw std::logic_error("the program table and the runtime disagree on program indices");
 		auto program = std::make_unique<Program>();
 		program->rt = &m_runtime.Program(programIndex);
@@ -888,7 +873,9 @@ namespace br::render {
 			m_displacementBounds.resize(instanceRow + 1u, 0.0f);
 			m_displacementTerrainScale.resize(instanceRow + 1u, false);
 		}
-		const float bound = binding.displacementBound;
+		// The program's own bound over the instance's values (W18); 0 (no Reyes candidate) for a slice with no bound, which the
+		// runtime's registration notes.
+		const float bound = m_runtime.DisplacementBound(instance).value_or(0.0f);
 		m_displacementBounds[instanceRow] = std::isfinite(bound) ? std::abs(bound) : 0.0f;
 		m_displacementTerrainScale[instanceRow] = binding.displacementScale == MaterialDisplacementScale::Terrain;
 	}
