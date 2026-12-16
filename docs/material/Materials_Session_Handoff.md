@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-16, after OP9.5c)
+# Materials overhaul: session handoff (2026-12-16, after OP9.5d)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
@@ -55,20 +55,20 @@ once, then work from the plan.
   graph values are structure, W132; `kGltfMaterialVersion` 3, scene cache version 7); `make_fixtures.py`'s
   `gltf_extensions/`; the `gltf-extensions` and `gltf-extensions-pt` scenarios and the gate's `check_gltf_extensions`
   (tile measures, W131). Raster against path traced fails as known on anisotropy and iridescence (W127) and on sheen and
-  specular (D80, open: raster's specular and sheen responses differ in shape). Next is **OP9.6** (USD), or D80 first.
-- **Next free numbers:** **D81** and **W133** (OP9.5c used D80 and W130-W132; OP9.5b used D78-D79 and W125-W129; OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+  specular (D80). **OP9.5d is done** (2026-12-16, §17 row; §11.5 "As built, OP9.5d"): D80 fixed (the prefiltered environment cubemap was RGBA8 UNorm, clamping the specular IBL at 1; now RGBA16F, its BC6H cache renamed `_prefiltered_hdr_`, the prefilter's samples scaled per mip), W127 closed (IBL bakes Fresnel and Frame extensions), D81 (glTF sheen weighted by max colour) and D82 (IBL diffuse under a cover takes its mean transmission) fixed; every `gltf-extensions` row judged again (sheen with W133's allowance). The demo and SaveLab references were retaken (old set in `build/materials_gate/reference_backup_20261216_op95d`, deletable after OP9.6). Next is **OP9.6** (USD).
+- **Next free numbers:** **D87** and **W137** (OP9.5d used D81-D86 and W133-W136; OP9.5c used D80 and W130-W132; OP9.5b used D78-D79 and W125-W129; OP9.5a used D77 and W121-W124; OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
   and W109-W110; OP9.3b used W111).
-- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.5c and preprocessed (OP9.5b and OP9.5c rewrote no
-  NIF payload; OP9.5a's preprocess rewrote them:
-  `Material.cpp` is fingerprinted; a pre host reads fewer objects against them, so SaveLab post is judged
-  against the reference); before that, at OP9.4 (generator 16; the
-  land form's RVT bake variant is in the store from OP9.4's runs, W116); the
-  demo is not preprocessed (W66: its first launch after a shader change compiles on demand, and `baselines`, `dynamic` and
-  `program-kinds` failed on it in OP9.3b's demo run and passed warm). `build/materials_gate/reference` (retaken at OP9.3b, with
-  `reference/op84_grass`; OP9.4 judged against it unchanged), its backup `build/materials_gate/reference_backup_20261215_op93`
-  (OP9.3's set; no longer needed after OP9.4, deletable) and `build/materials_gate/pre` (retaken at OP9.3c's start with
-  `--git-head`, so it is HEAD after OP9.4; OP9.3c left the code at HEAD) are kept. The deployed host is HEAD's again after
-  OP9.3c (SaveLab census 0 compiled). Before the next stage edits shaders, the pre bundle is current.
+- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.5d and preprocessed (OP9.5d's
+  preprocess, run 20261216_020700: 39 programs, 0 gaps). SARP's environment cache holds the new
+  `sky_prefiltered_hdr_2048_bc6h.dds`, written by OP9.5d's first SaveLab launch (D84: that launch compiled the BC6H compressor
+  on first use; later launches load the cache with 0 compiles); the old `sky_prefiltered_2048_bc6h.dds` is unused and
+  deletable once no pre bundle older than OP9.5d is needed. The demo is not preprocessed (W66: its first launch after a
+  shader change compiles on demand; `program-kinds` and `instance` can fail that launch and pass warm).
+  `build/materials_gate/reference` was retaken at OP9.5d (demo default set, which includes the `baselines` and `growth-pt`
+  path-traced references, and SaveLab `census,terrain,terrain-pt,terrain-rays,terrain-grass`; `reference/op84_grass` kept);
+  its backup `build/materials_gate/reference_backup_20261216_op95d` (18 GB, the OP9.3b set) is deletable after OP9.6.
+  `build/materials_gate/pre` is HEAD
+  26e53eb (OP9.5c), taken at OP9.5d's start with `--git-head`; retake it at the next stage's start.
 
 ## 2. Read these, in this order
 
@@ -77,7 +77,7 @@ once, then work from the plan.
      points as built).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP8.1 to OP8.5 and the OP8 close-out row.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D80 and workarounds W1-W132. Next free are **D81** and **W133**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D86 and workarounds W1-W136. Next free are **D87** and **W137**.
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md) (LS1-LS6: `fold` and the `land` function are OP9's) and
    [Materials_Language_Reference.md](Materials_Language_Reference.md).
 4. The module READMEs: `Plugins/Materials/README.md`, `Plugins/ExampleMaterialKinds`, `Plugins/ExampleMaterialProviders`,

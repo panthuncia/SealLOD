@@ -90,11 +90,13 @@ public:
             const auto mipCount = job.mipCount;
             for (uint32_t mip = 0; mip < mipCount; ++mip) {
                 const auto size = std::max(1u, job.baseResolution >> mip);
-                const auto roughness = as_uint(mipCount > 1 ? float(mip) / float(mipCount - 1) : 0.0f);
+                const float roughnessValue = mipCount > 1 ? float(mip) / float(mipCount - 1) : 0.0f;
+                const auto roughness = as_uint(roughnessValue);
+                const uint32_t samples = PrefilterSampleCount(size, roughnessValue);
                 for (uint32_t face = 0; face < 6; ++face) {
                     if (!bound) { context.BindComputePipeline(bindings.pipeline); bound = true; }
-                    const std::array<uint32_t, 5> constants{src, context.Index(job.destinationFaces[mip * 6 + face]),
-                        face, size, roughness};
+                    const std::array<uint32_t, 6> constants{src, context.Index(job.destinationFaces[mip * 6 + face]),
+                        face, size, roughness, samples};
                     context.PushConstants(0, constants);
                     context.Commands().Dispatch((size + 7) / 8, (size + 7) / 8, 1);
                 }
@@ -109,6 +111,15 @@ public:
         return m_declaredResourcesChanged;
     }
     bool PreparesOnlyDeclaredWork() const noexcept override { return true; }
+
+    // GGX samples per texel of a size x size face at a roughness (OP9.5d): a budget of 2^24 samples a face, from 64 to 65536 a
+    // texel. A mirror mip needs one. A rough mip has few texels and a wide lobe, so its texels take many samples: a bright small
+    // sun stays smooth instead of a few texels' blotches (16 samples a texel did that once the output kept HDR, D80).
+    static uint32_t PrefilterSampleCount(uint32_t size, float roughness) {
+        if (roughness <= 0.0f) return 1u;
+        const uint64_t texels = uint64_t{ size } * size;
+        return static_cast<uint32_t>(std::clamp<uint64_t>((uint64_t{ 1 } << 24) / std::max<uint64_t>(texels, 1u), 64u, 65536u));
+    }
 
 
 
@@ -131,10 +142,10 @@ private:
         s.sampler.addressV = rhi::AddressMode::Clamp;
         s.sampler.addressW = rhi::AddressMode::Clamp;
 
-        // Push constants: 5x uint32 (last is roughness bits)
+        // Push constants: 6x uint32 (roughness bits, then the sample count)
         rhi::PushConstantRangeDesc pc{};
         pc.visibility = rhi::ShaderStage::Compute;
-        pc.num32BitValues = 5;   // SrcSrv, DstUav, Face, Size, RoughnessBits
+        pc.num32BitValues = 6;   // SrcSrv, DstUav, Face, Size, RoughnessBits, SampleCount
         pc.set = 0;   // space0
         pc.binding = 0;   // b0
 

@@ -5,6 +5,7 @@ cbuffer PrefilterPC : register(b0, space0)
     uint Face;
     uint Size;
     uint RoughnessBits; // asuint(roughness)
+    uint SampleCount;   // GGX samples per texel (EnvironmentFilterPass::PrefilterSampleCount)
 };
 
 SamplerState gLinearClamp : register(s0);
@@ -90,7 +91,10 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
     TextureCube<float4> srcCube = ResourceDescriptorHeap[SrcCubeSrvIndex];
     RWTexture2D<float4> dstCube = ResourceDescriptorHeap[DstCubeUavIndex];
 
-    const uint SAMPLE_COUNT = 16u;
+    // The output is HDR (RGBA16F, OP9.5d): an environment's sun is a small, very bright region (sky.hdr: half its energy in
+    // 0.07% of its texels), and too few samples per texel leave it as blotches in the rough mips. The pass scales the count
+    // with the lobe (a fixed budget per face: few texels in a rough mip, many samples each).
+    const uint SAMPLE_COUNT = max(SampleCount, 1u);
     float3 prefiltered = 0.0;
     float totalWeight = 0.0;
 

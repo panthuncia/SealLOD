@@ -13,7 +13,9 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/GltfExtensions.cs --script-exit
 //
 // Environment: GLTF_EXTENSIONS_DIR (default captures/gltf_extensions), GLTF_EXTENSIONS_MODES (comma list of deferred_vsm,
-// stochastic, pathtraced; default deferred_vsm), GLTF_EXTENSIONS_PT_SPP (default 64). Per mode and step: <dir>/<mode>/<step>/:
+// stochastic, pathtraced; default deferred_vsm), GLTF_EXTENSIONS_PT_SPP (default 64), GLTF_EXTENSIONS_LIGHTING (sky_sun, the
+// default: the sun and the default environment; sun_only: the sun under MaterialBaselines' black environment; sky: the
+// environment alone, no sun: the image-based terms alone in raster, OP9.5d's D80 triage). Per mode and step: <dir>/<mode>/<step>/:
 // raster surface and hdr at a deterministic frame (renderer.deterministic, aligned to 64); path traced accumulation.dds.
 // <dir>/gltf_extensions.json lists the rows in step order.
 using System.IO;
@@ -40,9 +42,11 @@ public sealed class GltfExtensions : Scenario
             if (m is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown GLTF_EXTENSIONS_MODES entry '{m}'");
         }
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("GLTF_EXTENSIONS_PT_SPP"), out var n) && n > 0 ? n : 64u;
+        string lighting = Environment.GetEnvironmentVariable("GLTF_EXTENSIONS_LIGHTING") is { Length: > 0 } l ? l : "sky_sun";
+        if (lighting is not ("sky_sun" or "sun_only" or "sky")) throw new ArgumentException($"unknown GLTF_EXTENSIONS_LIGHTING '{lighting}'");
 
         var scene = ctx.Scene;
-        scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
+        if (lighting != "sky") scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
         var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"));
         var rows = new Dictionary<string, Model>();
         for (int i = 0; i < Rows.Length; i++) rows[Rows[i]] = scene.Instantiate(Path.Combine(here, Rows[i] + ".glb"), position: Parked(i), name: Rows[i]);
@@ -53,6 +57,15 @@ public sealed class GltfExtensions : Scenario
             "{\"spheres\": " + Spheres + ", \"rows\": [" + string.Join(", ", Rows.Select(r => $"\"{r}\"")) + "]}");
         // Every row's content programs go live before the first capture.
         await WaitForPrograms(ctx, "content programs");
+        if (lighting == "sun_only") {
+            // After the start-up builds have settled, as MaterialBaselines switches it.
+            await ctx.WaitUntilStable();
+            string target = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath)!, "textures", "environment", "black.hdr");
+            File.Copy(Path.Combine(ctx.ScenarioDirectory, "black.hdr"), target, overwrite: true);
+            scene.Environment("black");
+            await ctx.Frames(30);
+            await ctx.WaitUntilStable();
+        }
 
         string? shown = null;
         Task Show(string? row)

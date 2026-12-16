@@ -828,6 +828,48 @@ SlabFrame MaterialsLightingClosureFrame(MaterialsLightingSurface s, uint i, Slab
 }
 #endif
 
+// Closure i as image-based light reads it (OP9.5d, W127 closed): a Slab closure with each of its Fresnel and Frame extensions
+// baked into its F0, F90 and roughness by the kind's Bake, in list order, as MATERIALS_FIT_DROP_EXTENSION bakes one it drops. The
+// split sum then takes the extension's directional average (the film's average F, the anisotropic lobe's RMS roughness) for its
+// albedo and its prefiltered radiance. Distribution extensions keep the smooth lobe, as before; a Fuzz closure takes none.
+// Without registered Fresnel or Frame kinds this is MaterialsLightingClosureAt.
+SlabSurfaceClosure MaterialsLightingImageClosure(MaterialsLightingSurface s, uint i)
+{
+    SlabSurfaceClosure closure = MaterialsLightingClosureAt(s, i);
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+    [branch]
+    if (closure.kind == SLAB_CLOSURE_KIND_SLAB)
+    {
+        uint list = s.extensionList[0];
+        [unroll]
+        for (uint c = 1; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+        {
+            list = i == c ? s.extensionList[c] : list;
+        }
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            const uint kind = MaterialsExtensionListKind(list, k);
+            [branch]
+            if (k < MaterialsExtensionListCount(list) && SlabExtensionKindInterface(kind) != SLAB_EXTENSION_INTERFACE_DISTRIBUTION)
+            {
+                uint4 words0;
+                uint4 words1;
+                float strength;
+                uint slotKind;
+                MaterialsLightingExtensionSlot(s, i, k, words0, words1, strength, slotKind);
+                SlabSurfaceExtension e = SlabExtensionKindPayloadOf(kind, words0, words1);
+                e.kind = kind;
+                e.closure = i;
+                e.strength = strength;
+                closure = SlabExtensionKindBake(e, strength, closure);
+            }
+        }
+    }
+#endif
+    return closure;
+}
+
 // Extension `bit`'s factor on its closure's specular (bit: closure i = bit / MATERIALS_EXTENSION_SLOTS, slot k the rest), by its
 // kind's interface (slabKinds.hlsli): Distribution 1 + strength (S(h) - 1), S the kind's Modulation; Fresnel (per channel)
 // 1 + strength (F - 1), F its FresnelFactor at l . h over the closure's F0 (Shape's specular colour) and F90 (the Slab payload's,
@@ -887,6 +929,32 @@ void MaterialsLightingCoverTransmission(MaterialsLightingSurface s, float3 l, ou
     for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
     {
         tauL[c] = (s.coverMask & (1u << c)) != 0u ? SlabCoverKindTransmission(s.covers[c], dot(s.covers[c].normal, l)) : 1.0f.xxx;
+    }
+}
+
+// Every cover's transmission averaged over the cosine-weighted hemisphere, the integral of tau(mu) 2 mu over [0, 1] by its kind's
+// Transmission at four Gauss-Legendre points, for light that arrives from everywhere: the diffuse lobe's image-based light (OP9.5d,
+// D82). Its transmission at the normal kept nearly all of a fuzz's (A(1) is small where the mean, E_avg, is not), so a sheen
+// brightened the base it covers in the environment. SlabSurfaceModel::AlbedoThroughput averages tau(L) over the lobe (the CPU
+// twin). Not sqrt(MeanRoundTrip): a dielectric's crossing there takes T(1)^2, twice a refracted diffuse crossing's path.
+void MaterialsLightingCoverMeanTransmission(MaterialsLightingSurface s, out float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES])
+{
+    const float nodes[4] = { 0.0694318442f, 0.3300094782f, 0.6699905218f, 0.9305681558f };
+    const float weights[4] = { 0.1739274226f, 0.3260725774f, 0.3260725774f, 0.1739274226f };
+    [unroll]
+    for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+    {
+        float3 mean = 0.0f.xxx;
+        [branch]
+        if ((s.coverMask & (1u << c)) != 0u)
+        {
+            [unroll]
+            for (uint k = 0; k < 4u; ++k)
+            {
+                mean += SlabCoverKindTransmission(s.covers[c], nodes[k]) * (2.0f * nodes[k] * weights[k]);
+            }
+        }
+        tauL[c] = (s.coverMask & (1u << c)) != 0u ? mean : 1.0f.xxx;
     }
 }
 

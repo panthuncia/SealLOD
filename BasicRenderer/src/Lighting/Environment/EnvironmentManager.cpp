@@ -66,17 +66,18 @@ std::unique_ptr<Environment> EnvironmentManager::CreateEnvironment(std::wstring 
 	org::ImageDimensions dims;
 	dims.height = m_reflectionCubemapResolution;
 	dims.width = m_reflectionCubemapResolution;
-	dims.rowPitch = m_reflectionCubemapResolution * 4;
-	dims.slicePitch = m_reflectionCubemapResolution * m_reflectionCubemapResolution * 4;
+	dims.rowPitch = m_reflectionCubemapResolution * 8;
+	dims.slicePitch = m_reflectionCubemapResolution * m_reflectionCubemapResolution * 8;
 
 	org::TextureDescription prefilteredDesc;
 	for (int i = 0; i < 6; i++) {
 		prefilteredDesc.imageDimensions.push_back(dims);
 	}
-	prefilteredDesc.channels = 3;
+	prefilteredDesc.channels = 4;
 	prefilteredDesc.isCubemap = true;
 	//prefilteredDesc.hasRTV = true;
-	prefilteredDesc.format = rhi::Format::R8G8B8A8_UNorm;
+	// HDR (OP9.5d, D80): RGBA8 UNorm clamped the specular radiance at 1 while the SH irradiance kept the sun.
+	prefilteredDesc.format = rhi::Format::R16G16B16A16_Float;
 	prefilteredDesc.generateMipMaps = true;
 	prefilteredDesc.hasUAV = true;
 
@@ -162,9 +163,11 @@ void SubmitSkyboxCompression(const EnvironmentManager::Bc6hCompressorFn& compres
 	if (!submitted) spdlog::info("EnvironmentManager: GPU BC6H compression unavailable; the skybox stays RGBA16F");
 }
 
-// The BC6H encoder reads float RGB. The prefilter writes RGBA8 UNorm, so the values are already in [0, 1] and convert
-// exactly.
+// The BC6H encoder reads float RGB. The prefilter writes RGBA16F (OP9.5d, D80), which goes through as it is (BC6H_UF16 keeps
+// its range; it was RGBA8 UNorm, clamped at 1); an RGBA8 one converts exactly.
 std::shared_ptr<TextureSourceData> ToHalfFloat(const std::shared_ptr<TextureSourceData>& data) {
+	if (data && !data->isBlockCompressed && data->desc.format == rhi::Format::R16G16B16A16_Float &&
+		data->desc.imageDimensions.size() == data->subresources.size()) return data;
 	if (!data || data->isBlockCompressed || data->desc.format != rhi::Format::R8G8B8A8_UNorm ||
 		data->desc.imageDimensions.size() != data->subresources.size()) return nullptr;
 	auto converted = std::make_shared<TextureSourceData>(*data);
@@ -194,13 +197,13 @@ std::shared_ptr<TextureSourceData> ToHalfFloat(const std::shared_ptr<TextureSour
 	return converted;
 }
 
-// Reads back the freshly prefiltered cubemap (RGBA8, every mip), encodes it as BC6H and writes destination. then runs
-// once the cache is written; nothing runs on failure, and the RGBA8 cubemap stays in use for the session.
+// Reads back the freshly prefiltered cubemap (RGBA16F, every mip), encodes it as BC6H and writes destination. then runs
+// once the cache is written; nothing runs on failure, and the RGBA16F cubemap stays in use for the session.
 void CachePrefilteredCubemap(const EnvironmentManager::RequestReadbackFn& readback, const EnvironmentManager::Bc6hCompressorFn& compressor,
 	std::shared_ptr<org::PixelBuffer> cubemap, std::filesystem::path destination, std::function<void()> then) {
 	if (!readback || !compressor) return;
 	auto intermediate = destination;
-	intermediate.replace_extension(L".rgba8.dds");
+	intermediate.replace_extension(L".rgba16f.dds");
 	readback(std::move(cubemap), intermediate.wstring(), [compressor, intermediate, destination, then = std::move(then)]() mutable {
 		const auto started = std::chrono::steady_clock::now();
 		auto data = ToHalfFloat(LoadTextureSourceDataFromDDSFilePath(intermediate.string(), false, "prefiltered cubemap BC6H compression"));
@@ -217,13 +220,14 @@ void CachePrefilteredCubemap(const EnvironmentManager::RequestReadbackFn& readba
 					std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
 				if (then) then();
 			});
-		if (!submitted) spdlog::info("EnvironmentManager: GPU BC6H compression unavailable; the prefiltered cubemap stays RGBA8");
+		if (!submitted) spdlog::info("EnvironmentManager: GPU BC6H compression unavailable; the prefiltered cubemap stays RGBA16F");
 	}, true);
 }
 
-// Per environment and resolution; the skybox cache it was filtered from is per environment too.
+// Per environment and resolution; the skybox cache it was filtered from is per environment too. "hdr": written from the
+// RGBA16F prefilter (OP9.5d); the older "_prefiltered_<res>_bc6h" files hold the RGBA8 one, clamped at 1, and are ignored.
 std::filesystem::path PrefilteredCubemapCachePath(const std::wstring& name, unsigned int resolution) {
-	return GetCacheFilePath(name + L"_prefiltered_" + std::to_wstring(resolution) + L"_bc6h.dds", L"environments");
+	return GetCacheFilePath(name + L"_prefiltered_hdr_" + std::to_wstring(resolution) + L"_bc6h.dds", L"environments");
 }
 
 } // namespace
@@ -231,7 +235,7 @@ std::filesystem::path PrefilteredCubemapCachePath(const std::wstring& name, unsi
 // Under *m_environmentUpdateMutex: the BC6H cache just written for a cubemap prefiltered this session. The load is started
 // from ReleaseUploadedWork, outside the lock; once it is resident, the next ReleaseUploadedWork puts it in place of the
 // environment's prefiltered cubemap. (A later launch loads the cache with the cubemap instead, SetFromHDRI.) The frame
-// graph registered the RGBA8 cubemap it replaces when it was built: m_prefilteredCubemapReplaced has the renderer rebuild
+// graph registered the RGBA16F cubemap it replaces when it was built: m_prefilteredCubemapReplaced has the renderer rebuild
 // it, once, so it lets go.
 void EnvironmentManager::LoadCompressedPrefilteredCubemap(Environment* e, const std::filesystem::path& path) {
 	const auto found = m_environmentAlive.find(e);
@@ -409,7 +413,7 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::share
 		};
 	}
 
-	// The prefiltered cubemap is cached as BC6H (128 MiB of RGBA8 at 2048 a face; 32 MiB as BC6H). A converted HDRI is a
+	// The prefiltered cubemap is cached as BC6H (256 MiB of RGBA16F at 2048 a face; 32 MiB as BC6H). A converted HDRI is a
 	// new skybox, so what was filtered from the old one is stale.
 	const auto prefilteredCachePath = PrefilteredCubemapCachePath(name, res);
 	std::error_code cacheError;
@@ -431,16 +435,16 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::share
 		org::ImageDimensions dims;
 		dims.height = res;
 		dims.width = res;
-		dims.rowPitch = res * 4;
-		dims.slicePitch = res * res * 4;
+		dims.rowPitch = res * 8;
+		dims.slicePitch = res * res * 8;
 
 		org::TextureDescription prefilteredDesc;
 		for (int i = 0; i < 6; i++) {
 			prefilteredDesc.imageDimensions.push_back(dims);
 		}
-		prefilteredDesc.channels = 3;
+		prefilteredDesc.channels = 4;
 		prefilteredDesc.isCubemap = true;
-		prefilteredDesc.format = rhi::Format::R8G8B8A8_UNorm;
+		prefilteredDesc.format = rhi::Format::R16G16B16A16_Float; // HDR, as above (D80)
 		prefilteredDesc.generateMipMaps = true;
 		prefilteredDesc.hasUAV = true;
 

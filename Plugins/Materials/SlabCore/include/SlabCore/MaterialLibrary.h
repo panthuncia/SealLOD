@@ -238,7 +238,8 @@ namespace slab::mg::library {
 	//   normal     normalTexture decoded as br_openpbr_surface's NormalSlot (scale on x and y; a glTF map is OpenGL, which MaterialX's
 	//              frame reads as stored, so invertGreen is false; two-channel maps rebuild z).
 	//   clearcoat  clearcoatFactor x texel.r, clearcoatRoughnessFactor x texel.g, the geometric normal (clearcoatNormalTexture is not read).
-	//   sheen      sheenColorFactor x texel.rgb, sheenRoughnessFactor x texel.a; the base's mapped normal unless there is a coat.
+	//   sheen      sheenColorFactor x texel.rgb, sheenRoughnessFactor x texel.a; the base's mapped normal unless there is a coat. The
+	//              fuzz is weighted by max(colour) with its colour over that, so the base keeps 1 - max(colour) E (br_gltf_sheen, D81).
 	//   alpha      MASK and BLEND: coverage = baseColorFactor.a x texel.a; BLEND weighs the surface by it, MASK makes it the coverage
 	//              output; alphaCutoff as for br_openpbr_surface.
 	//   occlusion  mix(1, texel.r, occlusionStrength).

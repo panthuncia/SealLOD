@@ -941,8 +941,10 @@
     <output name="out" type="brsurface" nodename="C_layer" />
   </nodegraph>
 
-  <!-- KHR_materials_sheen over `base`: a fuzz of colour sheen_color (clamped to [0, 1]: the fibres reflect at most what
-       reaches them) and roughness sheen_roughness, covering the whole surface. -->
+  <!-- KHR_materials_sheen over `base`: a fuzz of roughness sheen_roughness and colour sheen_color (clamped to [0, 1]: the
+       fibres reflect at most what reaches them), weighted by max(sheen_color) with its colour divided by that (OP9.5d, D81):
+       the spec's albedo scaling is 1 - max(sheen_color) E, and the fuzz cover passes 1 - E of what crosses it whatever its
+       colour, so a whole-surface fuzz dimmed the base as much at sheen colour 1/3 as at 1. -->
   <nodedef name="ND_br_gltf_sheen" node="br_gltf_sheen" nodegroup="pbr" doc="glTF's sheen over a surface.">
     <input name="base" type="brsurface" value="" doc="The surface beneath." />
     <input name="sheen_color" type="color3" value="0, 0, 0" />
@@ -956,13 +958,45 @@
       <input name="low" type="float" value="0.0" />
       <input name="high" type="float" value="1.0" />
     </clamp>
+    <extract name="S_r" type="float">
+      <input name="in" type="color3" nodename="S_color" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="S_g" type="float">
+      <input name="in" type="color3" nodename="S_color" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="S_b" type="float">
+      <input name="in" type="color3" nodename="S_color" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <max name="S_rg" type="float">
+      <input name="in1" type="float" nodename="S_r" />
+      <input name="in2" type="float" nodename="S_g" />
+    </max>
+    <max name="S_weight" type="float">
+      <input name="in1" type="float" nodename="S_rg" />
+      <input name="in2" type="float" nodename="S_b" />
+    </max>
+    <max name="S_safe" type="float">
+      <input name="in1" type="float" nodename="S_weight" />
+      <input name="in2" type="float" value="0.00001" />
+    </max>
+    <divide name="S_tint" type="color3">
+      <input name="in1" type="color3" nodename="S_color" />
+      <input name="in2" type="float" nodename="S_safe" />
+    </divide>
     <br_fuzz name="S_fuzz" type="brsurface">
-      <input name="color" type="color3" nodename="S_color" />
+      <input name="color" type="color3" nodename="S_tint" />
       <input name="roughness" type="float" interfacename="sheen_roughness" />
       <input name="normal" type="vector3" interfacename="normal" />
     </br_fuzz>
+    <br_weight name="S_top" type="brsurface">
+      <input name="in" type="brsurface" nodename="S_fuzz" />
+      <input name="weight" type="float" nodename="S_weight" />
+    </br_weight>
     <br_layer name="S_layer" type="brsurface">
-      <input name="top" type="brsurface" nodename="S_fuzz" />
+      <input name="top" type="brsurface" nodename="S_top" />
       <input name="base" type="brsurface" interfacename="base" />
       <input name="thickness" type="float" value="0.0" unittype="distance" unit="meter" />
     </br_layer>

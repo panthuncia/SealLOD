@@ -1034,10 +1034,15 @@ namespace {
 					const SlabParameters& q = b.form.closures[i].parameters;
 					const std::string at = what + " closure " + std::to_string(i) + ": ";
 					Require(p.kind == q.kind && p.hasMedium == q.hasMedium, at + "kind or medium");
-					Require(near3(p.diffuseAlbedo, q.diffuseAlbedo) && near3(p.f0, q.f0) && near3(p.f90, q.f90), at + "albedo, F0 or F90");
+					// A sheen's fuzz is weighted by max(colour) with its colour over that (D81): per texel in the graph, by the factor in
+					// the proxy (W135), so with a sheen colour texture only their product, the sheen's colour, agrees.
+					const bool texelWeight = p.kind == ClosureKind::Fuzz && !g.sheenColorTexture.file.empty();
+					const double wa = a.form.closures[i].weight, wb = b.form.closures[i].weight;
+					Require(texelWeight ? near3(p.diffuseAlbedo * wa, q.diffuseAlbedo * wb) : near3(p.diffuseAlbedo, q.diffuseAlbedo), at + "albedo");
+					Require(near3(p.f0, q.f0) && near3(p.f90, q.f90), at + "F0 or F90");
 					Require(near(p.roughness, q.roughness) && near(p.diffuseRoughness, q.diffuseRoughness), at + "roughness");
 					Require(near3(p.emission, q.emission) && near3(p.mediumTransmittance, q.mediumTransmittance), at + "emission or medium");
-					Require(near(a.form.closures[i].weight, b.form.closures[i].weight), at + "weight");
+					Require(texelWeight || near(wa, wb), at + "weight");
 				}
 				Require(near(a.coverage, b.coverage) && near(a.occlusion, b.occlusion), what + ": coverage or occlusion");
 				Require(a.alphaMode == b.alphaMode && a.twoSided == b.twoSided, what + ": alpha mode or two-sidedness");

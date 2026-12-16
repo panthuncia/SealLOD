@@ -17,7 +17,8 @@
 // The light loop's interface (lighting.hlsli): LightingSurfaceFacesLight, LightingSurfaceEvaluate, LightingSurfaceIBL,
 // LightingSurfaceEmission. Image-based light is the split sum per closure (FormSurfaceClosureIBL): each closure's directional
 // albedo times its transfer, the generic lighting's terms with every present cover's transmission taken at the lobe's
-// dominant direction (the reflection for the specular lobe, the closure's normal for the diffuse one).
+// dominant direction (the reflection for the specular lobe, the closure's normal for the diffuse one). A closure's Fresnel and
+// Frame extensions are baked into it first (MaterialsLightingImageClosure, OP9.5d); the prefiltered environment is HDR (D80).
 //
 // Needs slabLighting.hlsli (the tables, SlabLightingFaceView, SlabSheenPrefilteredRadiance) and IBL.hlsli before it. The pass
 // declares the surface (materials::DeclareClosureLighting: the header, the record offset and the pool).
@@ -160,8 +161,8 @@ FormSurface FormSurfaceWithNormal(FormSurface s, float3 normal)
 }
 
 #if FORM_SURFACE_COMPLEX
-// Closure i's transfer for the split sum (MaterialsLightingTransfer): the specular lobe's at its reflection direction, the
-// diffuse lobe's at its normal. A run-time i selects.
+// Closure i's transfer at its lobes' dominant directions (MaterialsLightingTransfer): the specular lobe's at its reflection
+// direction, the diffuse lobe's at its normal. The stochastic guide's proxy. A run-time i selects.
 SlabSurfaceResponse FormSurfaceAlbedoTransfer(MaterialsLightingSurface s, uint i, float3 v)
 {
     const float3 n = MaterialsLightingClosureAt(s, i).normal;
@@ -171,6 +172,20 @@ SlabSurfaceResponse FormSurfaceAlbedoTransfer(MaterialsLightingSurface s, uint i
     r.specular = MaterialsLightingTransfer(s, i, tauL).specular;
     MaterialsLightingCoverTransmission(s, n, tauL);
     r.diffuse = MaterialsLightingTransfer(s, i, tauL).diffuse;
+    return r;
+}
+
+// Closure i's transfer for the split sum: the specular lobe's at its reflection direction, the diffuse lobe's with each cover's
+// cosine-weighted mean transmission, tauMean (MaterialsLightingCoverMeanTransmission, once per surface; D82: the transmission
+// at the normal kept nearly all of a fuzz's, which brightened what a sheen covers). A run-time i selects.
+SlabSurfaceResponse FormSurfaceImageTransfer(MaterialsLightingSurface s, uint i, float3 v, float3 tauMean[MATERIALS_LIGHTING_MAX_CLOSURES])
+{
+    const float3 n = MaterialsLightingClosureAt(s, i).normal;
+    float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
+    SlabSurfaceResponse r;
+    MaterialsLightingCoverTransmission(s, reflect(-v, n), tauL);
+    r.specular = MaterialsLightingTransfer(s, i, tauL).specular;
+    r.diffuse = MaterialsLightingTransfer(s, i, tauMean).diffuse;
     return r;
 }
 #endif
@@ -270,16 +285,20 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     [branch]
     if (FormSurfaceIsComplex(s))
     {
+        // Each cover's mean transmission for the diffuse lobes, once (D82).
+        float3 tauMean[MATERIALS_LIGHTING_MAX_CLOSURES];
+        MaterialsLightingCoverMeanTransmission(s.lit, tauMean);
         // One call site in a loop (the closure body is large); the closure's inputs are selected.
         [loop]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s.lit, i);
+            // Its Fresnel and Frame extensions baked in (MaterialsLightingImageClosure, W127).
+            const SlabSurfaceClosure closure = MaterialsLightingImageClosure(s.lit, i);
             if (!(closure.weight > 0.0f))
             {
                 continue;
             }
-            FormSurfaceClosureIBL(closure, FormSurfaceAlbedoTransfer(s.lit, i, v), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
+            FormSurfaceClosureIBL(closure, FormSurfaceImageTransfer(s.lit, i, v, tauMean), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
                 bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, result);
         }
         return result;

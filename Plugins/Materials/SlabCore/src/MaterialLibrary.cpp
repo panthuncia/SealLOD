@@ -1044,8 +1044,15 @@ namespace slab::mg::library {
 		a.coatRoughnessTexture = g.clearcoatRoughnessTexture;
 		a.coatIor = 1.5;
 		a.fuzz = g.sheen;
-		a.fuzzWeight = 1.0;
-		a.fuzzColor = g.sheenColorFactor;
+		// br_gltf_sheen's weight (OP9.5d, D81): max(sheen colour), the colour over it (by the factor; a colour texture still tints).
+		{
+			const double c[3] = { std::clamp(g.sheenColorFactor[0], 0.0, 1.0), std::clamp(g.sheenColorFactor[1], 0.0, 1.0),
+				std::clamp(g.sheenColorFactor[2], 0.0, 1.0) };
+			const double weight = (std::max)({ c[0], c[1], c[2] });
+			const double safe = (std::max)(weight, 0.00001);
+			a.fuzzWeight = weight;
+			a.fuzzColor = { c[0] / safe, c[1] / safe, c[2] / safe };
+		}
 		a.fuzzColorTexture = g.sheenColorTexture;
 		a.fuzzRoughness = g.sheenRoughnessFactor;
 		a.fuzzRoughnessTexture = g.sheenRoughnessTexture;
