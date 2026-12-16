@@ -1,5 +1,6 @@
 #include <BasicRenderer/Assets/Import/USDGeometryExtractor.h>
 #include <BasicRenderer/Assets/Import/USDMaterialCache.h>
+#include "Assets/Import/USD/USDMaterialNetwork.h"
 #include <BasicRenderer/Assets/Material.h>
 
 #include <cstring>
@@ -736,6 +737,7 @@ static void TessellateExtractedTriangles(
 	tessellatedUvSets.resize(uvSets.size());
 	for (size_t uvSetIndex = 0; uvSetIndex < uvSets.size(); ++uvSetIndex) {
 		tessellatedUvSets[uvSetIndex].name = uvSets[uvSetIndex].name;
+		tessellatedUvSets[uvSetIndex].components = uvSets[uvSetIndex].components;
 		tessellatedUvSets[uvSetIndex].values.reserve(static_cast<size_t>(outputVertexCount));
 	}
 
@@ -1149,6 +1151,23 @@ static void LoadGeom(
 
         UsdAttribute tcAttr = mesh.GetPrim().GetAttribute(TfToken("primvars:" + uvSetName));
         UsdGeomPrimvar uvPrim(tcAttr);
+        // A float primvar a material network reads (W93's USD half): a named stream of one component, its values as they are
+        // (a texture coordinate set's t is flipped below; a stream is data).
+        if (uvPrim && uvPrim.GetTypeName() == SdfValueTypeNames->FloatArray) {
+            VtArray<float> values;
+            uvData.available = uvPrim.ComputeFlattened(&values, geomTimeCode);
+            uvData.interpolation = uvData.available ? GetInterpolationType(uvPrim.GetInterpolation()) : InterpolationType::Vertex;
+            uvData.uvSet.components = 1;
+            if (uvData.available) {
+                uvData.rawData.reserve(values.size() * 2);
+                for (const float value : values) {
+                    uvData.rawData.push_back(value);
+                    uvData.rawData.push_back(0.0f);
+                }
+            }
+            uvSetBuildData.push_back(std::move(uvData));
+            continue;
+        }
         VtArray<GfVec2f> usdTC;
         uvData.available = (uvPrim && uvPrim.ComputeFlattened(&usdTC, geomTimeCode));
         uvData.interpolation = uvData.available ? GetInterpolationType(uvPrim.GetInterpolation()) : InterpolationType::Vertex;
@@ -1165,7 +1184,7 @@ static void LoadGeom(
 
     size_t primaryUvSetIndex = uvSetBuildData.size();
     for (size_t uvSetIndex = 0; uvSetIndex < uvSetBuildData.size(); ++uvSetIndex) {
-        if (uvSetBuildData[uvSetIndex].available) {
+        if (uvSetBuildData[uvSetIndex].available && uvSetBuildData[uvSetIndex].uvSet.components == 2u) {
             primaryUvSetIndex = uvSetIndex;
             vertexFlags |= VertexFlags::VERTEX_TEXCOORDS;
             break;
@@ -1487,6 +1506,7 @@ static void LoadGeom(
                         if (uvSets.size() <= uvSetIndex) {
                             uvSets.resize(uvSetIndex + 1u);
                             uvSets[uvSetIndex].name = uvSetBuildData[uvSetIndex].uvSet.name;
+                            uvSets[uvSetIndex].components = uvSetBuildData[uvSetIndex].uvSet.components;
                         }
                         uvSets[uvSetIndex].values.push_back(uvValue);
                     }
@@ -2579,9 +2599,15 @@ void AppendWholeAssetAssemblyCaches(
 			spdlog::warn("USD material assembly cache build failed for material '{}'.", materialPath);
 			continue;
 		}
+		// A network or document material's source (OP9.6, manifest version 13), read again from the stage.
+		std::optional<MaterialGraphSource> source;
+		if (!materialPath.empty()) {
+			source = USDMaterialCache::ExtractMaterialGraphSource(UsdShadeMaterial(stage->GetPrimAtPath(SdfPath(materialPath))));
+		}
 		manifest.push_back(USDMaterialCache::AssemblyMaterialEntry{
 			.identity = assembly->cacheIdentity,
 			.material = materials.at(materialPath),
+			.source = std::move(source),
 		});
 		completedAssemblies.push_back(std::move(*assembly));
 	}
@@ -2694,7 +2720,17 @@ StageExtractionResult ExtractAllFromStage(
 	spdlog::info("  Stage has {} total prims.", totalPrims);
 	result.meshesProcessed = meshWorkItems.size();
 
-	const std::vector<std::string> requiredUvSetNames = { "st" };
+	// "st", then the streams a material network reads (W93's USD half: its float primvars as named streams).
+	const auto requiredUvSetNamesFor = [](const UsdShadeMaterial& material) {
+		std::vector<std::string> names = { "st" };
+		if (const std::optional<MaterialGraphSource> source = USDMaterialCache::ExtractMaterialGraphSource(material);
+			source && source->kind == MaterialGraphSourceKind::Network) {
+			for (const std::string& stream : USDLoader::MaterialNetworkStreams(source->network)) {
+				if (std::find(names.begin(), names.end(), stream) == names.end()) names.push_back(stream);
+			}
+		}
+		return names;
+	};
 	std::mutex resultMutex;
 
 	TaskSchedulerManager::GetInstance().ParallelFor("USDGeometryExtractor::PreprocessMeshes", meshWorkItems.size(), [&](size_t meshIndex) {
@@ -2705,7 +2741,7 @@ StageExtractionResult ExtractAllFromStage(
 			UsdShadeMaterialBindingAPI bindAPI(workItem.mesh);
 			const UsdShadeMaterial material = bindAPI.ComputeBoundMaterial();
 			MeshPreprocessResult submesh = ExtractSubMesh(workItem.mesh, std::nullopt, stage, geomTimeCode, metersPerUnit,
-				requiredUvSetNames, workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
+				requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
 				workItem.doubleSided || ShouldForceDoubleSidedByName(material, std::nullopt, options),
 				sourceIdentifier, tessellationFactor, options);
 			submesh.materialPath = material ? material.GetPrim().GetPath().GetString() : std::string{};
@@ -2719,7 +2755,7 @@ StageExtractionResult ExtractAllFromStage(
 				const UsdGeomSubset& subset = workItem.subsets[subsetIndex];
 				const UsdShadeMaterial material = UsdShadeMaterialBindingAPI(subset).ComputeBoundMaterial();
 				MeshPreprocessResult submesh = ExtractSubMesh(workItem.mesh, std::make_optional(workItem.subsets[subsetIndex]), stage, geomTimeCode, metersPerUnit,
-					requiredUvSetNames, workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
+					requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
 					workItem.doubleSided || ShouldForceDoubleSidedByName(material, subset, options),
 					sourceIdentifier, tessellationFactor, options);
 				submesh.materialPath = material ? material.GetPrim().GetPath().GetString() : std::string{};

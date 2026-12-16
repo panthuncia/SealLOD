@@ -18,6 +18,8 @@
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Generated/ImportConverterFingerprint.h>
 
+#include "Assets/Import/USD/USDMaterialNetwork.h"
+
 namespace USDMaterialCache {
 namespace {
 
@@ -122,6 +124,66 @@ bool ReadMaterial(Reader& in, MaterialDescription& value) {
 		in.Vector(value.extensionKind.parameters) && value.extensionKind.parameters.size() <= 64u;
 }
 
+// The source (version 13): its kind, then the network (name, type, interface inputs, outputs, nodes) and its shader node, or
+// the document and material.
+void WriteInput(Writer& out, const slab::mg::ProceduralInput& in) {
+	out.String(in.name); out.String(in.type); out.Pod(in.hasValue); out.Vector(in.value); out.String(in.text); out.Pod(in.node);
+	out.String(in.output); out.String(in.interfaceName); out.String(in.colorspace);
+}
+
+bool ReadInput(Reader& in, slab::mg::ProceduralInput& value) {
+	return in.String(value.name) && in.String(value.type) && in.Pod(value.hasValue) && in.Vector(value.value) && value.value.size() <= 16u &&
+		in.String(value.text) && in.Pod(value.node) && in.String(value.output) && in.String(value.interfaceName) && in.String(value.colorspace);
+}
+
+void WriteSource(Writer& out, const MaterialGraphSource& source) {
+	out.Pod(source.kind);
+	const slab::mg::ProceduralGraph& g = source.network;
+	out.String(g.name); out.String(g.type);
+	out.Pod(static_cast<std::uint32_t>(g.inputs.size()));
+	for (const auto& input : g.inputs) WriteInput(out, input);
+	out.Pod(static_cast<std::uint32_t>(g.outputs.size()));
+	for (const auto& output : g.outputs) {
+		out.String(output.name); out.String(output.type); out.Pod(output.node); out.String(output.output); out.String(output.interfaceName);
+	}
+	out.Pod(static_cast<std::uint32_t>(g.nodes.size()));
+	for (const auto& node : g.nodes) {
+		out.String(node.name); out.String(node.nodetype); out.String(node.type); out.String(node.nodedef);
+		out.Pod(static_cast<std::uint32_t>(node.inputs.size()));
+		for (const auto& input : node.inputs) WriteInput(out, input);
+		out.Pod(static_cast<std::uint32_t>(node.outputs.size()));
+		for (const auto& [name, type] : node.outputs) { out.String(name); out.String(type); }
+	}
+	out.Pod(source.shaderNode); out.String(source.document); out.String(source.documentMaterial);
+}
+
+bool ReadSource(Reader& in, MaterialGraphSource& source) {
+	constexpr std::uint32_t kMaxItems = 1u << 16;
+	if (!in.Pod(source.kind) || (source.kind != MaterialGraphSourceKind::Network && source.kind != MaterialGraphSourceKind::Document)) return false;
+	slab::mg::ProceduralGraph& g = source.network;
+	std::uint32_t count = 0;
+	if (!in.String(g.name) || !in.String(g.type) || !in.Pod(count) || count > kMaxItems) return false;
+	g.inputs.resize(count);
+	for (auto& input : g.inputs) if (!ReadInput(in, input)) return false;
+	if (!in.Pod(count) || count > kMaxItems) return false;
+	g.outputs.resize(count);
+	for (auto& output : g.outputs) {
+		if (!in.String(output.name) || !in.String(output.type) || !in.Pod(output.node) || !in.String(output.output) || !in.String(output.interfaceName)) return false;
+	}
+	if (!in.Pod(count) || count > kMaxItems) return false;
+	g.nodes.resize(count);
+	for (auto& node : g.nodes) {
+		std::uint32_t n = 0;
+		if (!in.String(node.name) || !in.String(node.nodetype) || !in.String(node.type) || !in.String(node.nodedef) || !in.Pod(n) || n > kMaxItems) return false;
+		node.inputs.resize(n);
+		for (auto& input : node.inputs) if (!ReadInput(in, input)) return false;
+		if (!in.Pod(n) || n > kMaxItems) return false;
+		node.outputs.resize(n);
+		for (auto& [name, type] : node.outputs) if (!in.String(name) || !in.String(type)) return false;
+	}
+	return in.Pod(source.shaderNode) && in.String(source.document) && in.String(source.documentMaterial);
+}
+
 std::filesystem::path ManifestPath(const std::string& sourceIdentifier) {
 	std::string canonicalSourceIdentifier = sourceIdentifier;
 	std::replace(canonicalSourceIdentifier.begin(), canonicalSourceIdentifier.end(), '/', '\\');
@@ -213,6 +275,13 @@ MaterialDescription ExtractMaterialDescription(const pxr::UsdShadeMaterial& mate
 	return result;
 }
 
+std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShadeMaterial& material) {
+	std::optional<MaterialGraphSource> source = USDLoader::ReadMaterialNetwork(material);
+	// The headless extractor's meshes carry "st" as their one texture set (USDGeometryExtractor's requiredUvSetNamesFor).
+	if (source && source->kind == MaterialGraphSourceKind::Network) USDLoader::BindNetworkUvSets(source->network, { "st" });
+	return source;
+}
+
 bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std::vector<AssemblyMaterialEntry>& entries) {
 	const auto path = ManifestPath(sourceIdentifier);
 	const std::string canonicalSourceIdentifier = CanonicalSourceIdentifier(sourceIdentifier);
@@ -230,6 +299,9 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 			entry.material.baseColor.sourcePath);
 		out.String(entry.identity.sourceIdentifier); out.String(entry.identity.primPath); out.String(entry.identity.subsetName);
 		out.Pod(entry.identity.doubleSidedVoxelSourceNormals); WriteMaterial(out, entry.material);
+		// Version 13: the source after the row's description.
+		out.Pod(static_cast<std::uint8_t>(entry.source ? 1u : 0u));
+		if (entry.source) WriteSource(out, *entry.source);
 	}
 	if (!out.Good()) return false;
 	out.Close();
@@ -253,6 +325,13 @@ std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(c
 	for (auto& entry : entries) {
 		if (!in.String(entry.identity.sourceIdentifier) || !in.String(entry.identity.primPath) || !in.String(entry.identity.subsetName) ||
 			!in.Pod(entry.identity.doubleSidedVoxelSourceNormals) || !ReadMaterial(in, entry.material)) return std::nullopt;
+		std::uint8_t hasSource = 0;
+		if (!in.Pod(hasSource) || hasSource > 1u) return std::nullopt;
+		if (hasSource) {
+			MaterialGraphSource source;
+			if (!ReadSource(in, source)) return std::nullopt;
+			entry.source = std::move(source);
+		}
 	}
 	return entries;
 }

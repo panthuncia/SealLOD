@@ -14,6 +14,8 @@ namespace USDLoader {
     std::string BuildMaterialTextureSignature(const MaterialDescription& desc);
     void ApplyBrniflyMaterialMetadata(MaterialDescription& result, const pxr::UsdPrim& prim);
     void LoadSourcePathTextures(MaterialDescription& result, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
+    // Loads the textures a network or document source reads (OP9.6) into its `textures`, keyed by the source's file names.
+    void LoadMaterialGraphSourceTextures(MaterialGraphSource& source, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
     void ProcessMaterial(const pxr::UsdShadeMaterial& material, const pxr::UsdStageRefPtr& stage,
         const InMemoryStageOptions& stageOptions, bool isUSDZ, const std::string& directory,
         bool loadMaterialTextures);

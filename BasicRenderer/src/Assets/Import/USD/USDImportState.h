@@ -5,6 +5,7 @@
 #include <BasicRenderer/Assets/Import/MeshPreprocessData.h>
 #include <BasicRenderer/Scene/Animation/DynamicWindMetadata.h>
 #include <BasicRenderer/Assets/Texture.h>
+#include <BasicRenderer/Assets/Material.h>
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdSkel/skinningQuery.h>
@@ -16,6 +17,12 @@ namespace USDLoader {
     struct MaterialTemplateRecord {
         MaterialDescription desc;
         std::vector<std::string> referencedUvSetNames;
+        // A network or document source (OP9.6, USDMaterialNetwork.h; its textures loaded, its row set per mesh): the material's
+        // program is built from it (Material::CreateFromGraphSource). Null for a description-path material.
+        std::shared_ptr<const MaterialGraphSource> graphSource;
+        // The geometric properties the network reads that are not texture coordinate sets (W93's USD half): the mesh's primvars
+        // of those names are read as named streams, after the UV sets.
+        std::vector<std::string> referencedStreamNames;
     };
 
 	struct PreprocessedMeshSubset {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <mutex>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -12,6 +13,10 @@
 #include "BasicRenderer/Assets/Texture.h"
 #include "SlabCore/SlabKinds.h"
 #include "Integrations/Terrain/BrTerrain.h"
+#include "SlabCore/MaterialProcedurals.h"
+#if BASICRENDERER_HAS_MTLX
+#include "Materials/MaterialsMtlx.h"
+#endif
 
 namespace br::materials {
 
@@ -414,8 +419,156 @@ namespace br::materials {
 		return Converter(description).Run();
 	}
 
+	namespace {
+
+		// The proxy arguments and two-sidedness of a network or document source: its row's description's.
+		void ApplySourceRow(const MaterialGraphSource& source, MaterialDescriptionGraph& result) {
+			if (!source.row) return;
+			const MaterialDescriptionGraph described = BuildMaterialDescriptionGraph(*source.row);
+			result.arguments = described.arguments;
+			result.graph.outputs.twoSided = PickDescriptionDoubleSided(*source.row);
+		}
+
+		// A texture's name in the program, as a description's slot names it (MaterialDescriptionGraph.h): the asset's file, else
+		// its address.
+		std::string AssetFileName(const std::shared_ptr<TextureAsset>& asset) {
+			if (!asset->Meta().filePath.empty()) return asset->Meta().filePath;
+			char name[32];
+			std::snprintf(name, sizeof(name), "asset:%p", static_cast<const void*>(asset.get()));
+			return name;
+		}
+
+		MaterialDescriptionGraph BuildNetworkSourceGraph(const MaterialGraphSource& source) {
+			MaterialDescriptionGraph result;
+			slab::mg::ProceduralGraph network = source.network;
+			for (slab::mg::ProceduralNode& node : network.nodes) {
+				for (slab::mg::ProceduralInput& in : node.inputs) {
+					if (in.name != "file" || !in.hasValue || node.nodedef.rfind("ND_image_", 0) != 0) continue;
+					const auto found = source.textures.find(in.text);
+					if (found == source.textures.end() || !found->second) continue; // not loaded: the binding resolves to nothing
+					in.text = AssetFileName(found->second);
+					in.colorspace = found->second->Meta().preferSRGB ? "srgb_texture" : "";
+					result.textures.emplace(in.text, found->second);
+				}
+			}
+			try {
+				slab::mg::MaterialGraphBuilder builder(network.name);
+				slab::mg::BuildSurfaceNetwork(builder, network, source.shaderNode);
+				result.graph = builder.Build();
+			} catch (const std::exception& e) {
+				result.graph = {};
+				result.error = e.what();
+			}
+			return result;
+		}
+
+#if BASICRENDERER_HAS_MTLX
+		struct DocumentCache {
+			std::mutex mutex;
+			std::shared_ptr<const ::materials::mtlx::Libraries> libraries;
+			std::string librariesError;
+			std::map<std::string, std::shared_ptr<const ::materials::mtlx::LoadResult>> documents;
+		};
+		DocumentCache& Documents() {
+			static DocumentCache cache;
+			return cache;
+		}
+#endif
+
+	} // namespace
+
+	MaterialDocumentGraph LoadMaterialDocument(const std::string& document, const std::string& material) {
+		MaterialDocumentGraph result;
+#if BASICRENDERER_HAS_MTLX
+		DocumentCache& cache = Documents();
+		std::shared_ptr<const ::materials::mtlx::LoadResult> loaded;
+		{
+			std::scoped_lock lock(cache.mutex);
+			if (!cache.libraries && cache.librariesError.empty()) {
+				try {
+					const br::render::BrTerrainMaterialSources sources = br::render::BrTerrainMaterialSourcesInUse();
+					cache.libraries = ::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.brlib, br::render::BrTerrainMaterialLibraries());
+				} catch (const std::exception& e) {
+					cache.librariesError = std::string("the MaterialX libraries do not load: ") + e.what();
+				}
+			}
+			if (!cache.libraries) {
+				result.error = cache.librariesError;
+				return result;
+			}
+			auto& slot = cache.documents[document];
+			if (!slot) {
+				slot = std::make_shared<const ::materials::mtlx::LoadResult>(::materials::mtlx::LoadFile(*cache.libraries, document));
+			}
+			loaded = slot;
+		}
+		const ::materials::mtlx::LoadedMaterial* found = nullptr;
+		if (material.empty()) {
+			found = loaded->materials.empty() ? nullptr : &loaded->materials.front();
+		} else {
+			found = loaded->Find(material);
+		}
+		if (!found || found->proxy) {
+			result.error = document + (material.empty() ? std::string(": no material") : ": material '" + material + "' does not load") + "\n" +
+				slab::mg::FormatDiagnostics(loaded->diagnostics) + (found ? slab::mg::FormatDiagnostics(found->diagnostics) : std::string());
+			return result;
+		}
+		result.graph = std::make_shared<const slab::mg::MaterialGraph>(found->graph);
+#else
+		(void)document;
+		(void)material;
+		result.error = "this build has no MaterialX (BASICRENDERER_WITH_MATERIALX): MaterialX documents do not load";
+#endif
+		return result;
+	}
+
+	std::vector<MaterialGraphImage> MaterialGraphImages(const slab::mg::MaterialGraph& graph) {
+		std::vector<MaterialGraphImage> images;
+		const auto scan = [&](const slab::mg::GraphBody& body) {
+			for (const slab::mg::Node& node : body.nodes) {
+				for (uint32_t i = 0; i < node.inputCount; ++i) {
+					const slab::mg::Input& in = body.inputs[node.firstInput + i];
+					if (in.source != slab::mg::InputSource::Literal || in.literal >= graph.literals.size()) continue;
+					const slab::mg::Value& value = graph.literals[in.literal];
+					if (value.type != slab::mg::BaseType::Filename || value.s.empty()) continue;
+					const bool srgb = node.colorSpace == slab::mg::ColorSpace::SrgbRec709;
+					if (std::none_of(images.begin(), images.end(), [&](const MaterialGraphImage& m) { return m.file == value.s && m.srgb == srgb; })) {
+						images.push_back({ value.s, srgb });
+					}
+				}
+			}
+		};
+		scan(graph.body);
+		for (const slab::mg::GraphFunction& function : graph.functions) scan(function.body);
+		return images;
+	}
+
 	MaterialDescriptionGraph BuildMaterialGraphSourceGraph(const MaterialGraphSource& source) {
 		namespace library = slab::mg::library;
+		if (source.kind == MaterialGraphSourceKind::Network) {
+			MaterialDescriptionGraph result = BuildNetworkSourceGraph(source);
+			ApplySourceRow(source, result);
+			return result;
+		}
+		if (source.kind == MaterialGraphSourceKind::Document) {
+			MaterialDescriptionGraph result;
+			MaterialDocumentGraph loaded = LoadMaterialDocument(source.document, source.documentMaterial);
+			if (!loaded.graph) {
+				result.error = std::move(loaded.error);
+				return result;
+			}
+			result.graph = *loaded.graph;
+			// The loader names the images by their resolved files, the keys the importer loaded them under.
+			for (const MaterialGraphImage& image : MaterialGraphImages(result.graph)) {
+				if (const auto found = source.textures.find(image.file); found != source.textures.end() && found->second) {
+					result.textures.emplace(image.file, found->second);
+				}
+			}
+			const bool twoSided = result.graph.outputs.twoSided;
+			ApplySourceRow(source, result);
+			result.graph.outputs.twoSided = twoSided || result.graph.outputs.twoSided;
+			return result;
+		}
 		MaterialDescriptionGraph result;
 		library::GltfMaterialArguments g = source.gltf;
 		const auto bind = [&](library::TextureSlot& slot) {

@@ -420,9 +420,17 @@ namespace USDLoader {
 						if (auto identity = BuildAssetAssemblyIdentity(
 							stage, options.sourceIdentifier, assemblyTimeCode, assemblyBuckets[i])) {
 							const auto material = mesh->material ? mesh->material : Material::GetDefaultMaterial();
+							// The source a network or document material's program is built from (version 13).
+							std::optional<MaterialGraphSource> source;
+							if (const auto graphSource = material->GetGraphSource(); graphSource && graphSource->kind != MaterialGraphSourceKind::Gltf) {
+								source = *graphSource;
+								source->row.reset();
+								source->textures.clear();
+							}
 							manifest.push_back(USDMaterialCache::AssemblyMaterialEntry{
 								.identity = std::move(*identity),
 								.material = material->ToCacheDescription(),
+								.source = std::move(source),
 							});
 						}
 					}
@@ -571,6 +579,13 @@ namespace USDLoader {
 				const auto& texture = additional.binding.texture;
 				if (texture && seen.insert(texture->PipelineCacheKey()).second) textures.push_back(texture);
 			}
+			if (entry.source) {
+				MaterialGraphSource source = *entry.source;
+				LoadMaterialGraphSourceTextures(source, {}, true);
+				for (const auto& [file, texture] : source.textures) {
+					if (texture && seen.insert(texture->PipelineCacheKey()).second) textures.push_back(texture);
+				}
+			}
 		}
 		loadingCache.Clear();
 
@@ -628,7 +643,16 @@ namespace USDLoader {
 					return std::nullopt;
 				}
 				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures);
-				auto material = Material::CreateShared(entry.material, MaterialSourceFamily::Usd);
+				std::shared_ptr<Material> material;
+				if (entry.source) {
+					// A network or document (OP9.6): the stored source, its row the stored description.
+					MaterialGraphSource source = *entry.source;
+					LoadMaterialGraphSourceTextures(source, {}, importSettings.loadMaterialTextures);
+					source.row = std::make_shared<const MaterialDescription>(entry.material);
+					material = Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd);
+				} else {
+					material = Material::CreateShared(entry.material, MaterialSourceFamily::Usd);
+				}
 				const auto cachedJointCount = prebuilt->assemblySkeletonArtifact.jointCount;
 				auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), material);
 				if (!mesh) {

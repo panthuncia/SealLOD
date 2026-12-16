@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialLibrary.h"
@@ -97,7 +98,30 @@ namespace br::materials {
 	// (BuildGltfMaterial). Each texture slot's key resolves to its asset, which names the texture as a description's slot does
 	// (the asset's file, else its address) in the asset's colour space; a key with no asset is an absent texture. `arguments` is
 	// the material's proxy arguments (GltfProxyArguments).
+	// A network source (OP9.6, a UsdShade network read by the USD importer) builds slab::mg::BuildSurfaceNetwork's graph, each
+	// image's file renamed to its asset's (as a glTF slot is), its colour space the asset's; a document source builds the material
+	// LoadMaterialDocument loads. Either takes its two-sidedness and its proxy arguments from the row's description
+	// (MaterialGraphSource::row); a network the walker refuses, or a document that does not load, leaves `error` set and the graph
+	// empty (the row binds its proxy).
 	MaterialDescriptionGraph BuildMaterialGraphSourceGraph(const MaterialGraphSource& source);
+
+	// A MaterialX document's material (OP9.6, a USD shader's sourceAsset), loaded through the materials module's loader
+	// (ORGMaterialsMtlx, owner Q1) over the staged MaterialX libraries and brlib and the terrain module's libraries, as the terrain
+	// material is (BrTerrain.h). Each document is loaded once a run; `material` empty takes its first material. `error` holds the
+	// loader's diagnostics when the material does not load (or the build has no MaterialX).
+	struct MaterialDocumentGraph {
+		std::shared_ptr<const slab::mg::MaterialGraph> graph;
+		std::string error;
+	};
+	MaterialDocumentGraph LoadMaterialDocument(const std::string& document, const std::string& material);
+
+	// The images a graph reads (every body's filename literals, as the loader resolved them), once each, and whether the node that
+	// reads one decodes sRGB (the importer loads it as an sRGB texture, as a description's colour slots are).
+	struct MaterialGraphImage {
+		std::string file;
+		bool srgb = false;
+	};
+	std::vector<MaterialGraphImage> MaterialGraphImages(const slab::mg::MaterialGraph& graph);
 
 	// "height object_triplanar ..." for the set bits, in bit order.
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps);

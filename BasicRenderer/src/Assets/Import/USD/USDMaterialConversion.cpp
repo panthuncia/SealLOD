@@ -23,6 +23,8 @@
 #include <limits>
 
 #include <nlohmann/json.hpp>
+#include "Assets/Import/USD/USDMaterialNetwork.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include <tracy/Tracy.hpp>
 
 #include <boost/functional/hash.hpp>
@@ -1867,6 +1869,37 @@ namespace USDLoader {
 		return result;
 	}
 
+	void LoadMaterialGraphSourceTextures(MaterialGraphSource& source, const UsdStageRefPtr& stage, bool loadMaterialTextures)
+	{
+		if (!loadMaterialTextures) {
+			return;
+		}
+		const auto load = [&](const std::string& file, bool srgb) {
+			if (source.textures.contains(file)) {
+				return;
+			}
+			if (auto texture = LoadUsdTextureAsset(file, stage, srgb ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, srgb,
+					NormalMapConvention::DirectX)) {
+				source.textures.emplace(file, std::move(texture));
+			}
+		};
+		if (source.kind == MaterialGraphSourceKind::Network) {
+			for (const MaterialNetworkImage& image : MaterialNetworkImages(source.network)) {
+				load(image.file, image.srgb);
+			}
+		}
+		else if (source.kind == MaterialGraphSourceKind::Document) {
+			const br::materials::MaterialDocumentGraph document = br::materials::LoadMaterialDocument(source.document, source.documentMaterial);
+			if (!document.graph) {
+				spdlog::warn("USD material document '{}' ({}): {}", source.document, source.documentMaterial, document.error);
+				return;
+			}
+			for (const br::materials::MaterialGraphImage& image : br::materials::MaterialGraphImages(*document.graph)) {
+				load(image.file, image.srgb);
+			}
+		}
+	}
+
 	void ProcessMaterial(
 		const pxr::UsdShadeMaterial& material,
 		const pxr::UsdStageRefPtr& stage,
@@ -1903,6 +1936,32 @@ namespace USDLoader {
 		{
 			ZoneScopedN("USDLoader::ProcessMaterial::CollectReferencedUvSetNames");
 			record.referencedUvSetNames = CollectReferencedUvSetNames(record.desc);
+		}
+		// A network or document (OP9.6, USDMaterialNetwork.h): the program is built from it; the description stays the row's.
+		{
+			ZoneScopedN("USDLoader::ProcessMaterial::ReadMaterialNetwork");
+			std::string why;
+			if (std::optional<MaterialGraphSource> network = ReadMaterialNetwork(material, &why)) {
+				auto source = std::make_shared<MaterialGraphSource>(std::move(*network));
+				LoadMaterialGraphSourceTextures(*source, stage, loadMaterialTextures);
+				if (source->kind == MaterialGraphSourceKind::Network) {
+					// The mesh's texture sets, in BuildMaterialUvSetDescriptors' order.
+					std::vector<std::string> uvSets = record.referencedUvSetNames;
+					if (std::find(uvSets.begin(), uvSets.end(), "st") == uvSets.end()) uvSets.push_back("st");
+					BindNetworkUvSets(source->network, uvSets);
+					for (std::string& stream : MaterialNetworkStreams(source->network)) {
+						if (stream != "st" && std::find(record.referencedUvSetNames.begin(), record.referencedUvSetNames.end(), stream) ==
+							record.referencedUvSetNames.end()) {
+							record.referencedStreamNames.push_back(std::move(stream));
+						}
+					}
+				}
+				if (record.desc.name.empty()) record.desc.name = material.GetPrim().GetName().GetString();
+				spdlog::debug("USD material {}: {} source", materialPath, source->kind == MaterialGraphSourceKind::Network ? "network" : "document");
+				record.graphSource = std::move(source);
+			} else if (!why.empty()) {
+				spdlog::warn("USD material {}: keeps its description: {}", materialPath, why);
+			}
 		}
 		loadingCache.materialTemplateCache[material.GetPrim().GetPath().GetString()] = std::move(record);
 	}
@@ -1953,6 +2012,10 @@ namespace USDLoader {
 			appendUnique(uvSetName);
 		}
 		appendUnique("st");
+		// The network's streams after the UV sets (W93's USD half): set 0 stays the texture set.
+		for (const std::string& streamName : templateIt->second.referencedStreamNames) {
+			appendUnique(streamName);
+		}
 		return uvSets;
 	}
 

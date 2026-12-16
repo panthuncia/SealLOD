@@ -314,6 +314,7 @@ set(SOURCES
     "src/Assets/Import/USD/USDGeometryConversion.cpp"
     "src/Assets/Import/USD/USDAssetAssembly.cpp"
     "src/Assets/Import/USD/USDMaterialCache.cpp"
+    "src/Assets/Import/USD/USDMaterialNetwork.cpp"
     # src/Lighting
     "src/Lighting/Environment/EnvironmentManager.cpp"
     "src/Lighting/Lights/LightManager.cpp"
@@ -569,6 +570,8 @@ basicrenderer_add_source_fingerprint(BasicRendererImportConverterFingerprint
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialCache.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialConversion.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialConversion.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialNetwork.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialNetwork.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDSkeletonConversion.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDSkeletonConversion.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDStageEntryPoints.cpp"

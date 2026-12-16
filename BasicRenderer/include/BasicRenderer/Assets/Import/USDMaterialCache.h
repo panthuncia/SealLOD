@@ -8,6 +8,7 @@
 
 #include <BasicRenderer/Assets/Import/CLodCacheLoader.h>
 #include "BasicRenderer/Assets/MaterialDescription.h"
+#include "BasicRenderer/Assets/Material.h"
 
 namespace USDMaterialCache {
 
@@ -23,16 +24,23 @@ namespace USDMaterialCache {
 // Version 12: the import converter's fingerprint (br::generated::kImportConverterFingerprint, cmake/SourceFingerprint.cmake)
 // after the version, so a manifest written by other conversion code is rebuilt; MaterialDescription::sourceFamily and
 // extensionKind (a registered closure kind, P5b.5).
-inline constexpr std::uint32_t kManifestVersion = 12;
+// Version 13: the material's source (Materials_Overhaul_Plan.md §11.5 OP9.6, Q2 (b)): an entry whose program is built from a
+// UsdShade network or a MaterialX document stores that source (its kind, the network's nodes, the shader node, the document and
+// material) after its row's description, so a replay binds the same program as a fresh import.
+inline constexpr std::uint32_t kManifestVersion = 13;
 
 struct AssemblyMaterialEntry {
 	CLodCacheLoader::MeshCacheIdentity identity;
-	MaterialDescription material;
+	MaterialDescription material; // the row's description (and the program's, for an entry without a source)
+	// A network or document source (OP9.6): kind, network, shaderNode, document and documentMaterial; no row, no textures.
+	std::optional<MaterialGraphSource> source;
 };
 
 // Extracts the renderer-facing, texture-path-only description. No texture data is
 // decoded, making this safe for the headless CLodCacheTool.
 MaterialDescription ExtractMaterialDescription(const pxr::UsdShadeMaterial& material);
+// The material's network or document source without loading anything (OP9.6; nullopt for a description-path material).
+std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShadeMaterial& material);
 
 bool SaveAssemblyMaterialManifest(
 	const std::string& sourceIdentifier,

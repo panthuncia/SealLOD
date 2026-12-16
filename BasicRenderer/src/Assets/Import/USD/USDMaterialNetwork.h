@@ -1,0 +1,55 @@
+#pragma once
+
+// USD materials through the library (docs/material/Materials_Overhaul_Plan.md §11.5 OP9.6): the importer's reader of a UsdShade
+// network into the material graph source (MaterialGraphSource, Material.h) its program is built from.
+//
+// What a material's surface becomes, in order:
+//   - The surface output is the `mtlx` render context's (outputs:mtlx:surface, the UsdMtlx form) when it has one, else the
+//     universal one.
+//   - A surface shader whose implementation is a MaterialX document (info:implementationSource = sourceAsset,
+//     info:mtlx:sourceAsset, and the material's name as info:mtlx:sourceAsset:subIdentifier) is a Document source: the materials
+//     module's loader reads that document when the program is built (ORGMaterialsMtlx, owner Q1).
+//   - A surface shader whose id is a standard surface shader's MaterialX definition (ND_open_pbr_surface_surfaceshader,
+//     ND_gltf_pbr_surfaceshader, ND_UsdPreviewSurface_surfaceshader) or UsdPreviewSurface is a Network source: the shader and
+//     every node upstream of it, as slab::mg::ProceduralGraph nodes, which slab::mg::BuildSurfaceNetwork walks through the node
+//     table. A node whose id is a MaterialX definition (ND_*) is that node, its inputs the network's (a connection, an interface
+//     input's value, or a value; a file input's colour space is its attribute's colorSpace). UsdPreviewSurface's own nodes are
+//     written as MaterialX's definitions implement them (bxdf/usd_preview_surface.mtlx): UsdUVTexture is an image (its wrap
+//     modes, fallback, scale and bias) whose outputs are extracted per channel; UsdPrimvarReader_* is a geompropvalue;
+//     UsdTransform2d is scale, rotate2d and offset (MaterialX's IMP_UsdTransform2d), conjugated by the importer's flip of v.
+//   - Anything else keeps the description path (ParseMaterialGraph): another shader id, a node the reader does not map, a
+//     network the walker refuses (CheckSurfaceNetwork), a displacement (UsdPreviewSurface's displacement input or the material's
+//     displacement output; Materials_Cutover.md W138), and every material that carries BRNifly's metadata (SARP's content: its
+//     descriptions carry Skyrim's shader flags, decals, parallax and object Reyes, which no library function states; W139).
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <pxr/usd/usdShade/material.h>
+
+#include <BasicRenderer/Assets/Material.h>
+
+namespace USDLoader {
+
+	// The material's network or document source (kind Network or Document; `row` and `textures` are left for the importer), or
+	// nullopt when it keeps the description path, with the reason in `why` (empty for a material that never had a network to read,
+	// such as an unknown shader id).
+	std::optional<MaterialGraphSource> ReadMaterialNetwork(const pxr::UsdShadeMaterial& material, std::string* why = nullptr);
+
+	// The images a network reads: each image node's `file` value, in node order, once each, and whether its colour space is sRGB
+	// (srgb_texture: the importer loads it as an sRGB texture, as the program reads it).
+	struct MaterialNetworkImage {
+		std::string file;
+		bool srgb = false;
+	};
+	std::vector<MaterialNetworkImage> MaterialNetworkImages(const slab::mg::ProceduralGraph& network);
+
+	// The geometric property names a network reads (geompropvalue's geomprop): the mesh's sets of those names are its streams.
+	std::vector<std::string> MaterialNetworkStreams(const slab::mg::ProceduralGraph& network);
+
+	// A two-component primvar read of one of the mesh's texture coordinate sets (`uvSetNames`, in set order: "st" and those the
+	// description names) becomes that set's texcoord: texture sets are not named streams. The rest stay geompropvalue streams.
+	void BindNetworkUvSets(slab::mg::ProceduralGraph& network, const std::vector<std::string>& uvSetNames);
+
+} // namespace USDLoader

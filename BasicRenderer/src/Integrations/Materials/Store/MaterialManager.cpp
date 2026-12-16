@@ -851,6 +851,9 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 		: br::materials::BuildMaterialDescriptionGraph(*source,
 			br::materials::TerrainGraphArguments{ result.job.terrainSet, result.job.terrainSampleFlags, result.job.terrainDisplacementMin,
 				result.job.terrainDisplacementMax });
+	// A network that does not build or a document that does not load (OP9.6): an empty graph, which binds the row's proxy.
+	if (!result.converted.error.empty() && !result.converted.terrain)
+		spdlog::warn("Material programs: '{}' renders as its proxy: {}", result.job.name, result.converted.error);
 	if (result.converted.gaps != 0u) {
 		result.outcome = ContentCompileResult::Outcome::Gap;
 		result.gaps = result.converted.gaps;

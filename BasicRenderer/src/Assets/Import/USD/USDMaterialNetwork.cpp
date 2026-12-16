@@ -1,0 +1,499 @@
+#include "Assets/Import/USD/USDMaterialNetwork.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string_view>
+
+#include <pxr/base/gf/half.h>
+#include <pxr/base/gf/vec2d.h>
+#include <pxr/base/gf/vec2f.h>
+#include <pxr/base/gf/vec3d.h>
+#include <pxr/base/gf/vec3f.h>
+#include <pxr/base/gf/vec4d.h>
+#include <pxr/base/gf/vec4f.h>
+#include <pxr/base/tf/token.h>
+#include <pxr/base/vt/dictionary.h>
+#include <pxr/usd/sdf/assetPath.h>
+#include <pxr/usd/usd/prim.h>
+#include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdShade/connectableAPI.h>
+#include <pxr/usd/usdShade/input.h>
+#include <pxr/usd/usdShade/output.h>
+#include <pxr/usd/usdShade/shader.h>
+#include <pxr/usd/usdShade/tokens.h>
+
+#include "SlabCore/MaterialNodeDefs.h"
+#include "SlabCore/MaterialSurfaceShaders.h"
+
+namespace USDLoader {
+
+	namespace {
+
+		using slab::mg::BaseType;
+		using slab::mg::ProceduralGraph;
+		using slab::mg::ProceduralInput;
+		using slab::mg::ProceduralNode;
+
+		// A network the reader cannot state: the material keeps the description path, with this message.
+		struct Unmapped : std::runtime_error {
+			using std::runtime_error::runtime_error;
+		};
+
+		const pxr::TfToken kMtlxContext("mtlx");
+		constexpr std::string_view kPreviewSurfaceDef = "ND_UsdPreviewSurface_surfaceshader";
+
+		std::string Lower(std::string text) {
+			std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return text;
+		}
+
+		// Whether the prim or an ancestor carries BRNifly's metadata (customData keys "brnifly:..."; the converted NIF's root has
+		// brnifly:sourcePath): SARP's content, which keeps its descriptions (W139).
+		bool CarriesBrniflyMetadata(pxr::UsdPrim prim) {
+			for (; prim && !prim.IsPseudoRoot(); prim = prim.GetParent()) {
+				for (const auto& [key, value] : prim.GetCustomData()) {
+					if (key.rfind("brnifly:", 0) == 0) return true;
+				}
+			}
+			return false;
+		}
+
+		// A value's components (numbers), or nullopt for a value that is not numeric.
+		std::optional<std::vector<double>> Numbers(const pxr::VtValue& v) {
+			if (v.IsHolding<float>()) return std::vector<double>{ v.UncheckedGet<float>() };
+			if (v.IsHolding<double>()) return std::vector<double>{ v.UncheckedGet<double>() };
+			if (v.IsHolding<pxr::GfHalf>()) return std::vector<double>{ static_cast<float>(v.UncheckedGet<pxr::GfHalf>()) };
+			if (v.IsHolding<int>()) return std::vector<double>{ static_cast<double>(v.UncheckedGet<int>()) };
+			if (v.IsHolding<bool>()) return std::vector<double>{ v.UncheckedGet<bool>() ? 1.0 : 0.0 };
+			const auto vec = [](const auto& g, int n) {
+				std::vector<double> r;
+				for (int i = 0; i < n; ++i) r.push_back(static_cast<double>(g[i]));
+				return r;
+			};
+			if (v.IsHolding<pxr::GfVec2f>()) return vec(v.UncheckedGet<pxr::GfVec2f>(), 2);
+			if (v.IsHolding<pxr::GfVec2d>()) return vec(v.UncheckedGet<pxr::GfVec2d>(), 2);
+			if (v.IsHolding<pxr::GfVec3f>()) return vec(v.UncheckedGet<pxr::GfVec3f>(), 3);
+			if (v.IsHolding<pxr::GfVec3d>()) return vec(v.UncheckedGet<pxr::GfVec3d>(), 3);
+			if (v.IsHolding<pxr::GfVec4f>()) return vec(v.UncheckedGet<pxr::GfVec4f>(), 4);
+			if (v.IsHolding<pxr::GfVec4d>()) return vec(v.UncheckedGet<pxr::GfVec4d>(), 4);
+			return std::nullopt;
+		}
+
+		std::optional<std::string> Text(const pxr::VtValue& v) {
+			if (v.IsHolding<std::string>()) return v.UncheckedGet<std::string>();
+			if (v.IsHolding<pxr::TfToken>()) return v.UncheckedGet<pxr::TfToken>().GetString();
+			if (v.IsHolding<pxr::SdfAssetPath>()) {
+				const pxr::SdfAssetPath& a = v.UncheckedGet<pxr::SdfAssetPath>();
+				return a.GetAssetPath().empty() ? a.GetResolvedPath() : a.GetAssetPath(); // the logical path, as descriptions name it
+			}
+			return std::nullopt;
+		}
+
+		ProceduralInput ValueInput(std::string name, std::vector<double> value) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.hasValue = true;
+			in.value = std::move(value);
+			return in;
+		}
+
+		ProceduralInput TextInput(std::string name, std::string text, std::string colorspace = {}) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.hasValue = true;
+			in.text = std::move(text);
+			in.colorspace = std::move(colorspace);
+			return in;
+		}
+
+		ProceduralInput LinkInput(std::string name, int32_t node, std::string output = {}) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.node = node;
+			in.output = std::move(output);
+			return in;
+		}
+
+		std::string UsdWrapToAddressMode(const std::string& wrap) {
+			if (wrap == "black") return "constant";
+			if (wrap == "clamp") return "clamp";
+			if (wrap == "mirror") return "mirror";
+			return "periodic"; // repeat, useMetadata
+		}
+
+		class NetworkReader {
+		public:
+			explicit NetworkReader(std::string name) { m_g.name = std::move(name); }
+
+			ProceduralGraph Take() { return std::move(m_g); }
+
+			// The surface shader, as node 0.
+			void Surface(const pxr::UsdShadeShader& shader, const std::string& nodedef) {
+				const slab::mg::SurfaceShader kind = slab::mg::RecogniseSurfaceShader(nodedef);
+				m_g.nodes.emplace_back();
+				ProceduralNode node;
+				node.name = shader.GetPrim().GetName().GetString();
+				node.nodedef = nodedef;
+				for (const pxr::UsdShadeInput& input : shader.GetInputs()) {
+					const std::string name = input.GetBaseName().GetString();
+					const slab::mg::SurfaceShaderInputDef* def = slab::mg::FindSurfaceShaderInput(kind, name);
+					if (std::optional<ProceduralInput> in = Input(input, name, def ? def->type : BaseType::Invalid, node.name)) {
+						node.inputs.push_back(std::move(*in));
+					}
+				}
+				m_g.nodes[0] = std::move(node);
+			}
+
+		private:
+			int32_t Add(ProceduralNode node) {
+				m_g.nodes.push_back(std::move(node));
+				return static_cast<int32_t>(m_g.nodes.size() - 1);
+			}
+
+			static ProceduralNode Node(std::string name, std::string nodedef, std::vector<ProceduralInput> inputs) {
+				ProceduralNode n;
+				n.name = std::move(name);
+				n.nodedef = std::move(nodedef);
+				n.inputs = std::move(inputs);
+				return n;
+			}
+
+			// An input's source for a consumer taking `wanted` (Invalid: unknown, the walker checks): a link to the node that
+			// produces it, the value of the interface input or the input itself, or nullopt when nothing is authored.
+			std::optional<ProceduralInput> Input(const pxr::UsdShadeInput& input, const std::string& name, BaseType wanted, const std::string& where) {
+				const pxr::UsdShadeAttributeVector sources = input.GetValueProducingAttributes(false);
+				if (sources.empty()) return std::nullopt;
+				const pxr::UsdAttribute& attr = sources.front();
+				if (pxr::UsdShadeOutput::IsOutput(attr)) {
+					const pxr::UsdShadeShader producer(attr.GetPrim());
+					if (!producer) throw Unmapped(where + " input '" + name + "' connects to " + attr.GetPath().GetString() + ", not a shader's output");
+					return Linked(producer, pxr::UsdShadeOutput(attr).GetBaseName().GetString(), wanted, name);
+				}
+				pxr::VtValue value;
+				if (!attr.Get(&value) || value.IsEmpty()) return std::nullopt;
+				if (wanted == BaseType::Filename || wanted == BaseType::String || value.IsHolding<pxr::SdfAssetPath>() ||
+					value.IsHolding<std::string>() || value.IsHolding<pxr::TfToken>()) {
+					const std::optional<std::string> text = Text(value);
+					if (!text) throw Unmapped(where + " input '" + name + "' holds a " + value.GetTypeName() + ", not text");
+					std::string colorspace;
+					if (wanted == BaseType::Filename || value.IsHolding<pxr::SdfAssetPath>()) colorspace = attr.GetColorSpace().GetString();
+					return TextInput(name, *text, colorspace);
+				}
+				std::optional<std::vector<double>> numbers = Numbers(value);
+				if (!numbers) throw Unmapped(where + " input '" + name + "' holds a " + value.GetTypeName());
+				// A colour3 input authored as a colour4 or a scalar broadcast: the walker checks the count against the definition.
+				return ValueInput(name, std::move(*numbers));
+			}
+
+			// A link to output `output` of `producer` for a consumer taking `wanted`.
+			ProceduralInput Linked(const pxr::UsdShadeShader& producer, const std::string& output, BaseType wanted, const std::string& name) {
+				pxr::TfToken id;
+				producer.GetShaderId(&id);
+				const std::string sid = id.GetString();
+				const std::string where = "node '" + producer.GetPrim().GetName().GetString() + "' (" + sid + ")";
+				if (sid.rfind("ND_", 0) == 0) return LinkInput(name, MtlxNode(producer, sid), output == "out" ? std::string() : output);
+				if (sid == "UsdUVTexture" || sid == "UsdUVTexture_23") return LinkInput(name, TextureOutput(producer, output, wanted, where));
+				if (sid.rfind("UsdPrimvarReader_", 0) == 0) return LinkInput(name, PrimvarReader(producer, sid, where));
+				if (sid == "UsdTransform2d") return LinkInput(name, Transform2d(producer, where));
+				throw Unmapped(where + ": the shader id is not mapped in material networks");
+			}
+
+			// Guards the recursion: a node met again while its inputs are read is a cycle.
+			struct Visit {
+				NetworkReader& r;
+				std::string key;
+				Visit(NetworkReader& reader, std::string k, const std::string& where) : r(reader), key(std::move(k)) {
+					if (!r.m_building.insert(key).second) throw Unmapped(where + ": a cycle through this node");
+				}
+				~Visit() { r.m_building.erase(key); }
+			};
+
+			// A node whose id is a MaterialX definition: that node, each input as the network has it.
+			int32_t MtlxNode(const pxr::UsdShadeShader& shader, const std::string& nodedef) {
+				const std::string key = shader.GetPath().GetString();
+				if (const auto found = m_built.find(key); found != m_built.end()) return found->second;
+				const std::string where = "node '" + shader.GetPrim().GetName().GetString() + "' (" + nodedef + ")";
+				Visit visit(*this, key, where);
+				const slab::mg::NodeDefId defId = slab::mg::FindNodeDef(nodedef);
+				if (defId == slab::mg::kInvalid) throw Unmapped(where + ": the node table has no " + nodedef);
+				const slab::mg::NodeDef& def = slab::mg::GetNodeDef(defId);
+				ProceduralNode node = Node(shader.GetPrim().GetName().GetString(), nodedef, {});
+				for (const pxr::UsdShadeInput& input : shader.GetInputs()) {
+					const std::string name = input.GetBaseName().GetString();
+					const uint32_t k = def.InputIndex(name);
+					if (std::optional<ProceduralInput> in = Input(input, name, k == slab::mg::kInvalid ? BaseType::Invalid : def.inputs[k].type, where)) {
+						node.inputs.push_back(std::move(*in));
+					}
+				}
+				const int32_t index = Add(std::move(node));
+				m_built.emplace(key, index);
+				return index;
+			}
+
+			// UsdUVTexture as MaterialX's IMP_UsdUVTexture_23: image (colour4: file, fallback, st, wrap modes), times scale, plus bias,
+			// then the output: r, g, b, a extracted; rgb combined from r, g and b as the consumer's colour3 or vector3 (a normal
+			// takes a vector3), rgba the colour4. sourceColorSpace sRGB reads the file as srgb_texture, raw as data; auto reads it
+			// as sRGB when the texture declares an rgb output (its colour), as data otherwise.
+			int32_t TextureOutput(const pxr::UsdShadeShader& shader, const std::string& output, BaseType wanted, const std::string& where) {
+				const std::string path = shader.GetPath().GetString();
+				const std::string base = shader.GetPrim().GetName().GetString();
+				const int32_t tail = TextureTail(shader, path, base, where);
+				const auto channel = [&](int c) {
+					const std::string key = path + "|extract" + std::to_string(c);
+					if (const auto found = m_built.find(key); found != m_built.end()) return found->second;
+					const int32_t index = Add(Node(base + "_" + "rgba"[c], "ND_extract_color4", { LinkInput("in", tail), ValueInput("index", { double(c) }) }));
+					m_built.emplace(key, index);
+					return index;
+				};
+				if (output == "r" || output == "g" || output == "b" || output == "a") {
+					return channel(output == "r" ? 0 : output == "g" ? 1 : output == "b" ? 2 : 3);
+				}
+				if (output == "rgba") return tail;
+				if (output != "rgb") throw Unmapped(where + ": no output '" + output + "'");
+				const bool vector = wanted == BaseType::Vector3;
+				const std::string key = path + (vector ? "|rgb_vector3" : "|rgb_color3");
+				if (const auto found = m_built.find(key); found != m_built.end()) return found->second;
+				const int32_t r = channel(0), g = channel(1), b = channel(2);
+				const int32_t index = Add(Node(base + (vector ? "_xyz" : "_rgb"), vector ? "ND_combine3_vector3" : "ND_combine3_color3",
+					{ LinkInput("in1", r), LinkInput("in2", g), LinkInput("in3", b) }));
+				m_built.emplace(key, index);
+				return index;
+			}
+
+			int32_t TextureTail(const pxr::UsdShadeShader& shader, const std::string& path, const std::string& base, const std::string& where) {
+				const std::string key = path + "|tail";
+				if (const auto found = m_built.find(key); found != m_built.end()) return found->second;
+				Visit visit(*this, key, where);
+				std::string file;
+				if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken("file"))) {
+					if (std::optional<ProceduralInput> f = Input(in, "file", BaseType::Filename, where); f && f->hasValue) file = f->text;
+					else if (f) throw Unmapped(where + ": a connected file is not mapped");
+				}
+				std::string space = "auto";
+				if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken("sourceColorSpace"))) {
+					pxr::VtValue v;
+					if (in.Get(&v)) space = Lower(Text(v).value_or("auto"));
+				}
+				const bool srgb = space == "srgb" || (space == "auto" && shader.GetPrim().HasAttribute(pxr::TfToken("outputs:rgb")));
+				std::vector<ProceduralInput> inputs{ TextInput("file", file, srgb ? "srgb_texture" : "") };
+				std::vector<double> fallback{ 0.0, 0.0, 0.0, 1.0 };
+				if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken("fallback"))) {
+					pxr::VtValue v;
+					if (in.Get(&v)) {
+						if (auto n = Numbers(v); n && n->size() == 4) fallback = *n;
+					}
+				}
+				inputs.push_back(ValueInput("default", fallback));
+				if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken("st"))) {
+					if (std::optional<ProceduralInput> st = Input(in, "texcoord", BaseType::Vector2, where)) inputs.push_back(std::move(*st));
+				}
+				for (const auto& [usd, mtlx] : { std::pair{ "wrapS", "uaddressmode" }, std::pair{ "wrapT", "vaddressmode" } }) {
+					if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken(usd))) {
+						pxr::VtValue v;
+						if (in.Get(&v)) {
+							const std::string mode = UsdWrapToAddressMode(Text(v).value_or("repeat"));
+							if (mode != "periodic") inputs.push_back(TextInput(mtlx, mode));
+						}
+					}
+				}
+				int32_t tail = Add(Node(base, "ND_image_color4", std::move(inputs)));
+				for (const auto& [usd, nodedef, identity] : { std::tuple{ "scale", "ND_multiply_color4", 1.0 }, std::tuple{ "bias", "ND_add_color4", 0.0 } }) {
+					const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken(usd));
+					if (!in) continue;
+					pxr::VtValue v;
+					if (!in.GetValueProducingAttributes(false).empty() && pxr::UsdShadeOutput::IsOutput(in.GetValueProducingAttributes(false).front())) {
+						throw Unmapped(where + ": a connected " + usd + " is not mapped");
+					}
+					if (!in.Get(&v)) continue;
+					const std::optional<std::vector<double>> n = Numbers(v);
+					if (!n || n->size() != 4) throw Unmapped(where + ": " + usd + " is not a float4");
+					if (std::all_of(n->begin(), n->end(), [&](double x) { return x == identity; })) continue;
+					tail = Add(Node(base + "_" + usd, nodedef, { LinkInput("in1", tail), ValueInput("in2", *n) }));
+				}
+				m_built.emplace(key, tail);
+				return tail;
+			}
+
+			// UsdPrimvarReader_<type> as MaterialX's IMP_UsdPrimvarReader_<type>: geompropvalue of the primvar.
+			int32_t PrimvarReader(const pxr::UsdShadeShader& shader, const std::string& id, const std::string& where) {
+				const std::string key = shader.GetPath().GetString();
+				if (const auto found = m_built.find(key); found != m_built.end()) return found->second;
+				Visit visit(*this, key, where);
+				static const std::map<std::string, std::pair<std::string, BaseType>, std::less<>> kReaders{
+					{ "UsdPrimvarReader_float", { "ND_geompropvalue_float", BaseType::Float } },
+					{ "UsdPrimvarReader_float2", { "ND_geompropvalue_vector2", BaseType::Vector2 } },
+					{ "UsdPrimvarReader_float3", { "ND_geompropvalue_vector3", BaseType::Vector3 } },
+					{ "UsdPrimvarReader_normal", { "ND_geompropvalue_vector3", BaseType::Vector3 } },
+					{ "UsdPrimvarReader_point", { "ND_geompropvalue_vector3", BaseType::Vector3 } },
+					{ "UsdPrimvarReader_vector", { "ND_geompropvalue_vector3", BaseType::Vector3 } },
+					{ "UsdPrimvarReader_float4", { "ND_geompropvalue_vector4", BaseType::Vector4 } },
+					{ "UsdPrimvarReader_int", { "ND_geompropvalue_integer", BaseType::Integer } },
+				};
+				const auto reader = kReaders.find(id);
+				if (reader == kReaders.end()) throw Unmapped(where + ": the primvar reader is not mapped");
+				std::vector<ProceduralInput> inputs;
+				if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken("varname"))) {
+					std::optional<ProceduralInput> name = Input(in, "geomprop", BaseType::String, where);
+					if (!name || !name->hasValue) throw Unmapped(where + ": varname is not a value");
+					inputs.push_back(std::move(*name));
+				}
+				if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken("fallback"))) {
+					if (std::optional<ProceduralInput> fallback = Input(in, "default", reader->second.second, where)) inputs.push_back(std::move(*fallback));
+				}
+				const int32_t index = Add(Node(shader.GetPrim().GetName().GetString(), reader->second.first, std::move(inputs)));
+				m_built.emplace(key, index);
+				return index;
+			}
+
+			// UsdTransform2d as MaterialX's IMP_UsdTransform2d (in * scale, rotate2d by -rotation, + translation), between two flips
+			// of v: the importer stores a USD primvar's texture coordinate as (s, 1 - t) (USDGeometryExtractor), and the transform
+			// acts on (s, t).
+			int32_t Transform2d(const pxr::UsdShadeShader& shader, const std::string& where) {
+				const std::string key = shader.GetPath().GetString();
+				if (const auto found = m_built.find(key); found != m_built.end()) return found->second;
+				Visit visit(*this, key, where);
+				const std::string base = shader.GetPrim().GetName().GetString();
+				const auto input = [&](const char* usd, const char* name, BaseType type, std::vector<double> fallback) {
+					if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken(usd))) {
+						if (std::optional<ProceduralInput> r = Input(in, name, type, where)) return std::move(*r);
+					}
+					return ValueInput(name, std::move(fallback));
+				};
+				const auto flip = [&](ProceduralInput in, const std::string& name) {
+					const int32_t m = Add(Node(name + "_flip", "ND_multiply_vector2", { std::move(in), ValueInput("in2", { 1.0, -1.0 }) }));
+					return Add(Node(name + "_unflip", "ND_add_vector2", { LinkInput("in1", m), ValueInput("in2", { 0.0, 1.0 }) }));
+				};
+				const int32_t st = flip(input("in", "in1", BaseType::Vector2, { 0.0, 0.0 }), base + "_in");
+				const int32_t scaled = Add(Node(base + "_applyscale", "ND_multiply_vector2", { LinkInput("in1", st), input("scale", "in2", BaseType::Vector2, { 1.0, 1.0 }) }));
+				const int32_t amount = Add(Node(base + "_invrot", "ND_multiply_float", { ValueInput("in1", { -1.0 }), input("rotation", "in2", BaseType::Float, { 0.0 }) }));
+				const int32_t rotated = Add(Node(base + "_applyrot", "ND_rotate2d_vector2", { LinkInput("in", scaled), LinkInput("amount", amount) }));
+				const int32_t offset = Add(Node(base + "_applyoffset", "ND_add_vector2", { LinkInput("in1", rotated), input("translation", "in2", BaseType::Vector2, { 0.0, 0.0 }) }));
+				const int32_t index = flip(LinkInput("in1", offset), base + "_out");
+				m_built.emplace(key, index);
+				return index;
+			}
+
+			ProceduralGraph m_g;
+			std::map<std::string, int32_t> m_built;
+			std::set<std::string> m_building;
+		};
+
+		// The shader that produces the material's surface: the mtlx render context's output, else the universal one.
+		pxr::UsdShadeShader SurfaceShader(const pxr::UsdShadeMaterial& material) {
+			for (const pxr::TfToken& context : { kMtlxContext, pxr::UsdShadeTokens->universalRenderContext }) {
+				const pxr::UsdShadeOutput output = material.GetSurfaceOutput(context);
+				if (!output) continue;
+				const pxr::UsdShadeAttributeVector sources = output.GetValueProducingAttributes(true);
+				if (sources.empty()) continue;
+				if (pxr::UsdShadeShader shader(sources.front().GetPrim()); shader) return shader;
+			}
+			return pxr::UsdShadeShader();
+		}
+
+	} // namespace
+
+	std::optional<MaterialGraphSource> ReadMaterialNetwork(const pxr::UsdShadeMaterial& material, std::string* why) {
+		const auto refuse = [&](std::string reason) -> std::optional<MaterialGraphSource> {
+			if (why) *why = std::move(reason);
+			return std::nullopt;
+		};
+		if (why) why->clear();
+		if (!material) return std::nullopt;
+		if (CarriesBrniflyMetadata(material.GetPrim())) return std::nullopt; // SARP's content keeps its descriptions (W139)
+		const pxr::UsdShadeShader shader = SurfaceShader(material);
+		if (!shader) return std::nullopt;
+
+		// A MaterialX document named by the shader's source asset.
+		pxr::TfToken implementation = shader.GetImplementationSource();
+		if (implementation == pxr::UsdShadeTokens->sourceAsset) {
+			pxr::SdfAssetPath asset;
+			if (!shader.GetSourceAsset(&asset, kMtlxContext)) return std::nullopt;
+			MaterialGraphSource source;
+			source.kind = MaterialGraphSourceKind::Document;
+			source.document = asset.GetResolvedPath();
+			if (source.document.empty() && !asset.GetAssetPath().empty()) {
+				source.document = material.GetPrim().GetStage()->ResolveIdentifierToEditTarget(asset.GetAssetPath());
+			}
+			if (source.document.empty()) return refuse("its MaterialX document '" + asset.GetAssetPath() + "' does not resolve");
+			pxr::TfToken sub;
+			shader.GetSourceAssetSubIdentifier(&sub, kMtlxContext);
+			source.documentMaterial = sub.GetString();
+			return source;
+		}
+
+		pxr::TfToken id;
+		if (!shader.GetShaderId(&id)) return std::nullopt;
+		std::string nodedef = id.GetString();
+		if (nodedef == "UsdPreviewSurface") nodedef = std::string(kPreviewSurfaceDef);
+		const slab::mg::SurfaceShader kind = slab::mg::RecogniseSurfaceShader(nodedef);
+		if (kind == slab::mg::SurfaceShader::None) return std::nullopt; // not a standard surface shader: the description path's
+		// A displacement keeps the description path (W138): the network form does not drive Reyes yet.
+		for (const pxr::UsdShadeOutput& output : material.GetDisplacementOutputs()) {
+			if (output.HasConnectedSource()) return refuse("its displacement output is connected (W138)");
+		}
+		if (kind == slab::mg::SurfaceShader::UsdPreviewSurface) {
+			if (const pxr::UsdShadeInput displacement = shader.GetInput(pxr::TfToken("displacement"))) {
+				float value = 0.0f;
+				if (displacement.HasConnectedSource() || (displacement.Get(&value) && value != 0.0f)) return refuse("it has a displacement (W138)");
+			}
+		}
+
+		MaterialGraphSource source;
+		source.kind = MaterialGraphSourceKind::Network;
+		try {
+			NetworkReader reader(material.GetPrim().GetPath().GetString());
+			reader.Surface(shader, nodedef);
+			source.network = reader.Take();
+		} catch (const Unmapped& e) {
+			return refuse(e.what());
+		}
+		source.shaderNode = 0;
+		if (std::string check = slab::mg::CheckSurfaceNetwork(source.network, 0); !check.empty()) return refuse(std::move(check));
+		return source;
+	}
+
+	std::vector<MaterialNetworkImage> MaterialNetworkImages(const slab::mg::ProceduralGraph& network) {
+		std::vector<MaterialNetworkImage> images;
+		for (const ProceduralNode& node : network.nodes) {
+			if (node.nodedef.rfind("ND_image_", 0) != 0 && node.nodedef.rfind("ND_tiledimage_", 0) != 0) continue;
+			for (const ProceduralInput& in : node.inputs) {
+				if (in.name != "file" || !in.hasValue || in.text.empty()) continue;
+				const bool srgb = Lower(in.colorspace).find("srgb") != std::string::npos;
+				const auto same = [&](const MaterialNetworkImage& i) { return i.file == in.text && i.srgb == srgb; };
+				if (std::none_of(images.begin(), images.end(), same)) images.push_back({ in.text, srgb });
+			}
+		}
+		return images;
+	}
+
+	void BindNetworkUvSets(slab::mg::ProceduralGraph& network, const std::vector<std::string>& uvSetNames) {
+		for (ProceduralNode& node : network.nodes) {
+			if (node.nodedef != "ND_geompropvalue_vector2") continue;
+			const auto geomprop = std::find_if(node.inputs.begin(), node.inputs.end(), [](const ProceduralInput& in) { return in.name == "geomprop"; });
+			if (geomprop == node.inputs.end() || !geomprop->hasValue) continue;
+			const auto set = std::find(uvSetNames.begin(), uvSetNames.end(), geomprop->text);
+			if (set == uvSetNames.end()) continue;
+			node.nodedef = "ND_texcoord_vector2";
+			node.inputs = { ValueInput("index", { static_cast<double>(set - uvSetNames.begin()) }) };
+		}
+	}
+
+	std::vector<std::string> MaterialNetworkStreams(const slab::mg::ProceduralGraph& network) {
+		std::vector<std::string> streams;
+		for (const ProceduralNode& node : network.nodes) {
+			if (node.nodedef.rfind("ND_geompropvalue_", 0) != 0) continue;
+			for (const ProceduralInput& in : node.inputs) {
+				if (in.name == "geomprop" && in.hasValue && !in.text.empty() &&
+					std::find(streams.begin(), streams.end(), in.text) == streams.end()) {
+					streams.push_back(in.text);
+				}
+			}
+		}
+		return streams;
+	}
+
+} // namespace USDLoader

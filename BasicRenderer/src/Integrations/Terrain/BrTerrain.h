@@ -77,6 +77,9 @@ namespace br::render {
 		std::filesystem::path mtlxLibraries, brlib, terrainShaders;
 	};
 	void SetBrTerrainMaterialSources(BrTerrainMaterialSources sources);
+	// The folders in use (the staged ones unless a test set its own): every document the renderer loads reads its libraries from
+	// them (MaterialDescriptionGraph.h LoadMaterialDocument, OP9.6).
+	BrTerrainMaterialSources BrTerrainMaterialSourcesInUse();
 	// The module's libraries a document using the terrain's nodes loads over (terrain_providers.mtlx, terrain_land.mtlx).
 	std::vector<std::filesystem::path> BrTerrainMaterialLibraries();
 	// A form's graph as the document has it (its constants at their defaults), loaded once. Throws with the loader's diagnostics

@@ -500,7 +500,15 @@ namespace USDLoader {
             return resolvedIt->second;
         }
 
-        auto runtimeMaterial = Material::CreateShared(resolvedDesc, MaterialSourceFamily::Usd);
+        // A network or document (OP9.6): the program is built from it; this mesh's description is the row's.
+        std::shared_ptr<Material> runtimeMaterial;
+        if (templateIt->second.graphSource) {
+            MaterialGraphSource source = *templateIt->second.graphSource;
+            source.row = std::make_shared<const MaterialDescription>(resolvedDesc);
+            runtimeMaterial = Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd);
+        } else {
+            runtimeMaterial = Material::CreateShared(resolvedDesc, MaterialSourceFamily::Usd);
+        }
 		if (resolvedDesc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
 			const auto materialData = runtimeMaterial->GetData();
 			spdlog::info(
@@ -1607,9 +1615,18 @@ namespace USDLoader {
 						return std::vector<std::string>{};
 					}
 					const auto templateIt = loadingCache.materialTemplateCache.find(material.GetPrim().GetPath().GetString());
-					return templateIt != loadingCache.materialTemplateCache.end()
-						? templateIt->second.referencedUvSetNames
-						: std::vector<std::string>{};
+					if (templateIt == loadingCache.materialTemplateCache.end()) {
+						return std::vector<std::string>{};
+					}
+					// A network's streams follow the UV sets and "st" (W93's USD half): set 0 stays a texture set.
+					std::vector<std::string> names = templateIt->second.referencedUvSetNames;
+					if (!templateIt->second.referencedStreamNames.empty()) {
+						if (std::find(names.begin(), names.end(), "st") == names.end()) names.push_back("st");
+						for (const std::string& stream : templateIt->second.referencedStreamNames) {
+							if (std::find(names.begin(), names.end(), stream) == names.end()) names.push_back(stream);
+						}
+					}
+					return names;
 				};
 
 				if (subsets.empty()) {

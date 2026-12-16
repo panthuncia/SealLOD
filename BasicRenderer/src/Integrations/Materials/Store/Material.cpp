@@ -407,6 +407,15 @@ namespace {
 }
 
 std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family) {
+    if (source.kind != MaterialGraphSourceKind::Gltf) {
+        // A USD network or document (OP9.6): the row is the importer's description of the same material (W121).
+        MaterialDescription row = source.row ? *source.row : MaterialDescription{};
+        row.sourceFamily = family;
+        auto material = CreateShared(row);
+        material->m_programSource.reset();
+        material->m_graphSource = std::make_shared<MaterialGraphSource>(source);
+        return material;
+    }
     MaterialDescription row = GltfRowDescription(source);
     row.sourceFamily = family;
     auto material = CreateShared(row);
@@ -446,7 +455,7 @@ void Material::SetBaseColor(DirectX::XMFLOAT3 color)
         }
         m_programSource = std::move(edited);
     }
-    if (m_graphSource) {
+    if (m_graphSource && m_graphSource->kind == MaterialGraphSourceKind::Gltf) {
         auto edited = std::make_shared<MaterialGraphSource>(*m_graphSource);
         edited->gltf.baseColorFactor = { color.x, color.y, color.z, edited->gltf.baseColorFactor[3] };
         m_graphSource = std::move(edited);
@@ -488,6 +497,11 @@ void Material::ForEachReferencedTexture(const std::function<void(const std::shar
     visitTexture(m_openPBRTextures.fuzzWeight.texture);
     visitTexture(m_openPBRTextures.fuzzRoughness.texture);
     for (const auto& additional : m_additionalTextures) visitTexture(additional.binding.texture);
+    // A USD network's or document's images (OP9.6b): the program binds them, and the importer loads them apart from the row's
+    // (a glTF source's are the row's own).
+    if (m_graphSource && m_graphSource->kind != MaterialGraphSourceKind::Gltf) {
+        for (const auto& [file, texture] : m_graphSource->textures) visitTexture(texture);
+    }
 }
 
 MaterialDescription Material::ToCacheDescription() const
@@ -762,7 +776,7 @@ void Material::RefreshTextureBindings(
                 edited->normal.channels = m_normalChannels;
                 m_programSource = std::move(edited);
             }
-            if (m_graphSource && !m_graphSource->gltf.normal.reconstructZ) {
+            if (m_graphSource && m_graphSource->kind == MaterialGraphSourceKind::Gltf && !m_graphSource->gltf.normal.reconstructZ) {
                 auto edited = std::make_shared<MaterialGraphSource>(*m_graphSource);
                 edited->gltf.normal.reconstructZ = true;
                 edited->gltf.normal.texture.channels = { 0, 1, 2, 3 };

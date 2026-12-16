@@ -19,15 +19,35 @@
 #include <map>
 #include <memory>
 #include <SlabCore/MaterialLibrary.h>
+#include <SlabCore/MaterialProcedurals.h>
 
 class TextureFactory;
 
-// A material made from a library call's argument block, not from a MaterialDescription (Materials_Overhaul_Plan.md §11.5
-// OP9.5, OD10; the source a content cache stores, Q2 (b)): the glTF importer's. Its program is the library's glTF graph
-// (slab::mg::library::BuildGltfMaterial). Each texture slot's file is a key of `textures` (the importer's own keys); the
-// program names the textures by the asset's file as a description's do (BuildMaterialGraphSourceGraph).
+// What a graph-sourced material's program is made from (MaterialGraphSource::kind).
+enum class MaterialGraphSourceKind : uint8_t {
+    Gltf,     // the glTF importer's argument block: the library's glTF graph (slab::mg::library::BuildGltfMaterial)
+    Network,  // a UsdShade network of MaterialX nodes (OP9.6): slab::mg::BuildSurfaceNetwork of `network` at `shaderNode`
+    Document, // a MaterialX document a USD shader names by its sourceAsset (OP9.6): material `documentMaterial` of `document`,
+              // loaded through the materials module's loader (ORGMaterialsMtlx, owner Q1)
+};
+
+// A material made from a source, not from a MaterialDescription (Materials_Overhaul_Plan.md §11.5 OP9.5, OP9.6, OD10; the
+// source a content cache stores, Q2 (b)): the glTF importer's arguments, or the USD importer's network or document reference.
+// Each texture the source names (a glTF slot's file, a network image's `file` value) is a key of `textures` (the importer's own
+// keys); the program names the textures by the asset's file as a description's do (BuildMaterialGraphSourceGraph). A document's
+// images are named by the loader's resolved paths, the keys of `textures` for that kind.
+//
+// The row (flags, technique, the fixed texture slots the ray tracing alpha test and the opacity micromap bake read) is made
+// from a description (W121): the glTF arguments' mapping (Material.cpp GltfRowDescription), or `row`, the USD importer's
+// description of the same material.
 struct MaterialGraphSource {
+    MaterialGraphSourceKind kind = MaterialGraphSourceKind::Gltf;
     slab::mg::library::GltfMaterialArguments gltf;
+    slab::mg::ProceduralGraph network;
+    uint32_t shaderNode = 0;
+    std::string document;
+    std::string documentMaterial;
+    std::shared_ptr<const MaterialDescription> row; // Network and Document: the row's description (required)
     std::map<std::string, std::shared_ptr<TextureAsset>> textures;
 };
 
@@ -293,7 +313,8 @@ public:
     // A material whose program is built from `source` (OP9.5). Its row (flags, technique, the fixed texture slots the ray
     // tracing alpha test and the opacity micromap bake read) is made from the source through an internal description
     // (Materials_Cutover.md W121); its program source is the graph source, not that description. The source's twoSided is set
-    // to the row's rule (glTF doubleSided, or a base colour texture with alpha, PickDescriptionDoubleSided).
+    // to the row's rule (glTF doubleSided, or a base colour texture with alpha, PickDescriptionDoubleSided). A network or
+    // document source (OP9.6) brings its row's description (MaterialGraphSource::row).
     static std::shared_ptr<Material> CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family);
     ~Material();
     // Keeps the description for content programs and its content family (CreateShared from a description calls it).

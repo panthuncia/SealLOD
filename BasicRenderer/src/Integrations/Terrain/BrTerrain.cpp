@@ -284,6 +284,10 @@ namespace br::render {
 		g_sources = std::move(sources);
 	}
 
+	BrTerrainMaterialSources BrTerrainMaterialSourcesInUse() {
+		return TerrainMaterialSources();
+	}
+
 	std::vector<std::filesystem::path> BrTerrainMaterialLibraries() {
 		const BrTerrainMaterialSources sources = TerrainMaterialSources();
 		return { sources.terrainShaders / std::string(terrain::kProviderLibrary), sources.terrainShaders / std::string(terrain::kLandLibrary) };

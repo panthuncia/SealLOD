@@ -80,6 +80,12 @@ parameter over the base material (BASE_ROW: (0.6, 0.45, 0.3), roughness 0.35). T
                              (M_procedurals_0 to _3, gltf_pbr), bound to the spheres by name for the twin check
     dispersion.glb           KHR_materials_dispersion 0, 1/3, 2/3, 1 (refused, Q3 (a): the base at every value)
     diffuse_transmission.glb KHR_materials_diffuse_transmission 0, 1/3, 2/3, 1 (refused: the base at every value)
+
+USD materials through the library (OP9.6b; UsdMaterials.cs): usd_materials/<row>.usda, each a row of four spheres at the same
+places, materials /<row>/Looks/M0 to M3: base and same (grey UsdPreviewSurface), preview (UsdPreviewSurface with UsdUVTexture and
+UsdPrimvarReader), openpbr (ND_open_pbr_surface constants), network (MaterialX nodes in the mtlx context: a texcoord checker and a
+coat weighted by the float primvar "mask"), network-mtlx (the same through sourceAsset into usd_materials.mtlx). See
+usd_material_rows.
 """
 
 import json
@@ -623,6 +629,274 @@ def bumps_height_png(size=128, cells=4):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
+# OP9.6 (UsdMaterials.cs): USD materials through the library. Each row is one USD file of four spheres in a row (the glTF rows'
+# spacing), each sphere bound to its own material:
+#   base, same    four grey UsdPreviewSurface spheres (same is a second file of the same: the modes' noise)
+#   preview       UsdPreviewSurface with USD's own nodes: red; coat_checker.png (UsdUVTexture, sRGB, through UsdPrimvarReader);
+#                 red under clearcoat 1; the specular workflow (specularColor (1, 0.7, 0.3) over a dark diffuse)
+#   openpbr       ND_open_pbr_surface_surfaceshader with constants: red; gold metal; red under a coat; red with fuzz
+#   network       MaterialX nodes in the mtlx render context: a texcoord checker at tilings 2, 4 and 8, and a coat whose weight is
+#                 the float primvar "mask" (geompropvalue; every sphere carries it: 0 below the equator, 1 above, a ramp between)
+#   network-mtlx  the same four materials, each shader's sourceAsset naming its material in usd_materials.mtlx (the equivalent
+#                 document, written from the same node lists)
+USD_ROW_SPACING = 1.2
+USD_GREY = (0.5, 0.5, 0.5)
+USD_RED = (0.7, 0.08, 0.05)
+USD_CHECKER_COLORS = ((0.75, 0.1, 0.08), (0.9, 0.85, 0.7))
+USD_SDF_TYPES = {"float": "float", "vector2": "float2", "vector3": "float3", "color3": "color3f", "color4": "color4f",
+                 "integer": "int", "string": "string", "filename": "asset", "boolean": "bool"}
+
+
+def usd_network_nodes(k):
+    """Network material k as MaterialX nodes: (name, category, type, [(input, type, value or ("node", name))]); node 0 the shader."""
+    if k < 3:
+        t = float(2 ** (k + 1))
+        return [
+            ("S", "open_pbr_surface", "surfaceshader", [("base_color", "color3", ("node", "N_mix")), ("base_metalness", "float", 0.0),
+                                                        ("specular_roughness", "float", 0.45)]),
+            ("N_uv", "texcoord", "vector2", [("index", "integer", 0)]),
+            ("N_scaled", "multiply", "vector2", [("in1", "vector2", ("node", "N_uv")), ("in2", "vector2", (t, t))]),
+            ("N_cell", "floor", "vector2", [("in", "vector2", ("node", "N_scaled"))]),
+            ("N_cx", "extract", "float", [("in", "vector2", ("node", "N_cell")), ("index", "integer", 0)]),
+            ("N_cy", "extract", "float", [("in", "vector2", ("node", "N_cell")), ("index", "integer", 1)]),
+            ("N_sum", "add", "float", [("in1", "float", ("node", "N_cx")), ("in2", "float", ("node", "N_cy"))]),
+            ("N_parity", "modulo", "float", [("in1", "float", ("node", "N_sum")), ("in2", "float", 2.0)]),
+            ("N_mix", "mix", "color3", [("bg", "color3", USD_CHECKER_COLORS[0]), ("fg", "color3", USD_CHECKER_COLORS[1]),
+                                        ("mix", "float", ("node", "N_parity"))]),
+        ]
+    return [
+        ("S", "open_pbr_surface", "surfaceshader", [("base_color", "color3", USD_RED), ("specular_roughness", "float", 0.5),
+                                                    ("coat_weight", "float", ("node", "N_mask")), ("coat_roughness", "float", 0.05)]),
+        ("N_mask", "geompropvalue", "float", [("geomprop", "string", "mask"), ("default", "float", 0.0)]),
+    ]
+
+
+def usd_nodedef(category, kind, inputs):
+    if category == "open_pbr_surface":
+        return "ND_open_pbr_surface_surfaceshader"
+    if category == "extract":
+        return f"ND_extract_{inputs[0][1]}"  # named by its input's type
+    return f"ND_{category}_{kind}"
+
+
+def usd_literal(kind, value):
+    if kind == "string":
+        return f'"{value}"'
+    if kind == "integer":
+        return str(int(value))
+    return usd_value(value)
+
+
+def usd_material_text(row, k, body):
+    """A Material prim /<row>/Looks/M<k> with `body` (its shader prims and surface output lines)."""
+    return f'''
+        def Material "M{k}"
+        {{
+{body}
+        }}'''
+
+
+def usd_network_material(row, k):
+    path = f"/{row}/Looks/M{k}"
+    prims = [f'            token outputs:mtlx:surface.connect = <{path}/S.outputs:surface>']
+    for name, category, kind, inputs in usd_network_nodes(k):
+        lines = [f'                uniform token info:id = "{usd_nodedef(category, kind, inputs)}"']
+        for input_name, input_kind, value in inputs:
+            sdf = USD_SDF_TYPES[input_kind]
+            if isinstance(value, tuple) and value and value[0] == "node":
+                lines.append(f'                {sdf} inputs:{input_name}.connect = <{path}/{value[1]}.outputs:out>')
+            else:
+                lines.append(f'                {sdf} inputs:{input_name} = {usd_literal(input_kind, value)}')
+        lines.append("                token outputs:surface" if kind == "surfaceshader" else f"                {USD_SDF_TYPES[kind]} outputs:out")
+        prims.append(f'''            def Shader "{name}"
+            {{
+{chr(10).join(lines)}
+            }}''')
+    return usd_material_text(row, k, "\n".join(prims))
+
+
+def usd_document_material(row, k, document):
+    path = f"/{row}/Looks/M{k}"
+    return usd_material_text(row, k, f'''            token outputs:mtlx:surface.connect = <{path}/S.outputs:surface>
+            def Shader "S"
+            {{
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:mtlx:sourceAsset = @{document}@
+                uniform token info:mtlx:sourceAsset:subIdentifier = "M_network_{k}"
+                token outputs:surface
+            }}''')
+
+
+def usd_preview_material(row, k, inputs, texture=None):
+    """UsdPreviewSurface with constant `inputs`; `texture` (input, file) reads the file's rgb through UsdUVTexture (sRGB) on st."""
+    path = f"/{row}/Looks/M{k}"
+    kinds = {"diffuseColor": "color3f", "specularColor": "color3f", "emissiveColor": "color3f", "useSpecularWorkflow": "int"}
+    lines = [f'                {kinds.get(n, "float")} inputs:{n} = {usd_literal("integer" if kinds.get(n) == "int" else "float", v)}'
+             for n, v in inputs.items()]
+    extra = ""
+    if texture:
+        input_name, file = texture
+        lines.append(f'                color3f inputs:{input_name}.connect = <{path}/T.outputs:rgb>')
+        extra = f'''
+            def Shader "T"
+            {{
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @../{file}@
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = <{path}/P.outputs:result>
+                float3 outputs:rgb
+            }}
+            def Shader "P"
+            {{
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }}'''
+    return usd_material_text(row, k, f'''            token outputs:surface.connect = <{path}/S.outputs:surface>
+            def Shader "S"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+{chr(10).join(lines)}
+                token outputs:surface
+            }}{extra}''')
+
+
+def usd_openpbr_material(row, k, inputs):
+    path = f"/{row}/Looks/M{k}"
+    kinds = {"base_color": "color3f", "coat_color": "color3f", "fuzz_color": "color3f"}
+    lines = [f'                {kinds.get(n, "float")} inputs:{n} = {usd_value(v)}' for n, v in inputs.items()]
+    return usd_material_text(row, k, f'''            token outputs:surface.connect = <{path}/S.outputs:surface>
+            def Shader "S"
+            {{
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+{chr(10).join(lines)}
+                token outputs:surface
+            }}''')
+
+
+def write_usd_row(path, row, materials):
+    """Four spheres at x = -1.8, -0.6, 0.6, 1.8 (metres, +Y up), sphere k bound to materials[k]; every sphere carries st and the
+    float primvar mask."""
+    positions, normals, uvs, indices = sphere()
+
+    def vec_list(values):
+        return "[" + ", ".join("(" + ", ".join(f"{c:.6g}" for c in v) + ")" for v in values) + "]"
+
+    mask = [min(1.0, max(0.0, 0.5 + 2.0 * n[1])) for n in normals]
+    meshes = []
+    for k in range(len(materials)):
+        x = (k - (len(materials) - 1) / 2.0) * USD_ROW_SPACING
+        meshes.append(f'''
+    def Mesh "Sphere{k}" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [{", ".join("3" for _ in range(len(indices) // 3))}]
+        int[] faceVertexIndices = [{", ".join(str(i) for i in indices)}]
+        point3f[] points = {vec_list([(p[0] + x, p[1], p[2]) for p in positions])}
+        normal3f[] normals = {vec_list(normals)} (
+            interpolation = "vertex"
+        )
+        texCoord2f[] primvars:st = {vec_list([(u, 1.0 - v) for u, v in uvs])} (
+            interpolation = "vertex"
+        )
+        float[] primvars:mask = [{", ".join(f"{m:.6g}" for m in mask)}] (
+            interpolation = "vertex"
+        )
+        uniform token orientation = "rightHanded"
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </{row}/Looks/M{k}>
+    }}''')
+    text = f'''#usda 1.0
+(
+    defaultPrim = "{row}"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "Generated by BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py (OP9.6)"
+)
+
+def Xform "{row}"
+{{{"".join(meshes)}
+
+    def Scope "Looks"
+    {{{"".join(materials)}
+    }}
+}}
+'''
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def usd_materials_mtlx():
+    """usd_materials.mtlx: the network row's materials as a MaterialX document (M_network_<k>), from the same node lists."""
+    out = ['<?xml version="1.0"?>', '<materialx version="1.39">',
+           "  <!-- Generated by make_fixtures.py (OP9.6): network.usda's materials as MaterialX, which network-mtlx.usda's shaders",
+           "       name by their sourceAsset (the same graphs through the MaterialX loader). -->"]
+
+    def literal(kind, value):
+        if kind in ("string", "integer"):
+            return str(int(value)) if kind == "integer" else value
+        return ", ".join(f"{v:g}" for v in value) if isinstance(value, tuple) else f"{value:g}"
+
+    for k in range(4):
+        nodes = usd_network_nodes(k)
+        out.append(f'  <nodegraph name="NG_network_{k}">')
+        for name, category, kind, inputs in nodes[1:]:
+            out.append(f'    <{category} name="{name}" type="{kind}">')
+            for input_name, input_kind, value in inputs:
+                if isinstance(value, tuple) and value and value[0] == "node":
+                    out.append(f'      <input name="{input_name}" type="{input_kind}" nodename="{value[1]}" />')
+                else:
+                    out.append(f'      <input name="{input_name}" type="{input_kind}" value="{literal(input_kind, value)}" />')
+            out.append(f'    </{category}>')
+        for name, category, kind, inputs in nodes[1:]:
+            if any(isinstance(v, tuple) and v and v[0] == "node" and v[1] == name for _, _, v in nodes[0][3]):
+                out.append(f'    <output name="{name}_out" type="{kind}" nodename="{name}" />')
+        out.append('  </nodegraph>')
+        name, category, kind, inputs = nodes[0]
+        out.append(f'  <{category} name="S_network_{k}" type="{kind}">')
+        for input_name, input_kind, value in inputs:
+            if isinstance(value, tuple) and value and value[0] == "node":
+                out.append(f'    <input name="{input_name}" type="{input_kind}" nodegraph="NG_network_{k}" output="{value[1]}_out" />')
+            else:
+                out.append(f'    <input name="{input_name}" type="{input_kind}" value="{literal(input_kind, value)}" />')
+        out.append(f'  </{category}>')
+        out.append(f'  <surfacematerial name="M_network_{k}" type="material">'
+                   f'<input name="surfaceshader" type="surfaceshader" nodename="S_network_{k}" /></surfacematerial>')
+    out.append("</materialx>")
+    return "\n".join(out) + "\n"
+
+
+def usd_material_rows(here):
+    rows = {
+        "base": [usd_preview_material("base", k, {"diffuseColor": USD_GREY, "roughness": 0.5}) for k in range(4)],
+        "same": [usd_preview_material("same", k, {"diffuseColor": USD_GREY, "roughness": 0.5}) for k in range(4)],
+        "preview": [
+            usd_preview_material("preview", 0, {"diffuseColor": USD_RED, "roughness": 0.5}),
+            usd_preview_material("preview", 1, {"roughness": 0.5}, ("diffuseColor", "coat_checker.png")),
+            usd_preview_material("preview", 2, {"diffuseColor": USD_RED, "roughness": 0.5, "clearcoat": 1.0, "clearcoatRoughness": 0.05}),
+            usd_preview_material("preview", 3, {"useSpecularWorkflow": 1, "diffuseColor": (0.05, 0.05, 0.05), "specularColor": (1.0, 0.7, 0.3),
+                                                "roughness": 0.3}),
+        ],
+        "openpbr": [
+            usd_openpbr_material("openpbr", 0, {"base_color": USD_RED, "specular_roughness": 0.5}),
+            usd_openpbr_material("openpbr", 1, {"base_color": (1.0, 0.78, 0.34), "base_metalness": 1.0, "specular_roughness": 0.3}),
+            usd_openpbr_material("openpbr", 2, {"base_color": USD_RED, "specular_roughness": 0.5, "coat_weight": 1.0, "coat_roughness": 0.05}),
+            usd_openpbr_material("openpbr", 3, {"base_color": USD_RED, "specular_roughness": 0.5, "fuzz_weight": 1.0,
+                                                "fuzz_color": (0.9, 0.9, 0.9), "fuzz_roughness": 0.5}),
+        ],
+        "network": [usd_network_material("network", k) for k in range(4)],
+        "network-mtlx": [usd_document_material("network-mtlx", k, "usd_materials.mtlx") for k in range(4)],
+    }
+    written = []
+    (here / "usd_materials").mkdir(exist_ok=True)
+    for row, materials in rows.items():
+        write_usd_row(here / "usd_materials" / f"{row}.usda", row.replace("-", "_"), [m.replace(f"/{row}/", f"/{row.replace('-', '_')}/") for m in materials])
+        written.append(f"usd_materials/{row}.usda")
+    (here / "usd_materials" / "usd_materials.mtlx").write_text(usd_materials_mtlx(), encoding="utf-8", newline="\n")
+    written.append("usd_materials/usd_materials.mtlx")
+    return written
+
+
 def main():
     here = Path(__file__).resolve().parent
     written = []
@@ -772,6 +1046,7 @@ def main():
         written.append(name)
     write_disc_hdr(here / "disc.hdr")
     written.append("disc.hdr")
+    written += usd_material_rows(here)
     for file in written:
         print(here / file, (here / file).stat().st_size, "bytes")
 

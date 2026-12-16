@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <random>
@@ -21,6 +23,12 @@
 
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/MaterialDescription.h"
+#include "BasicRenderer/Assets/Import/CLodCache.h"
+#include "BasicRenderer/Assets/Import/USDMaterialCache.h"
+#include "Assets/Import/USD/USDMaterialNetwork.h"
+#include <pxr/usd/sdf/layer.h>
+#include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdShade/material.h>
 #include "ExampleMaterialKinds/ExampleKinds.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Terrain/BrTerrain.h"
@@ -745,6 +753,255 @@ namespace {
 		std::printf("\n");
 	}
 
+	// --- USD materials through the library (Materials_Overhaul_Plan.md §11.5 OP9.6) ---------------------------------------
+
+	// A UsdShade network of MaterialX nodes (the mtlx render context), the same material as a MaterialX document named by a
+	// shader's sourceAsset, a UsdPreviewSurface network of USD's own nodes, and the materials that keep their descriptions.
+	constexpr const char* kNetworkNodes = R"(
+            def Shader "S"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color.connect = </W/Net/N_mix.outputs:out>
+                float inputs:base_metalness = 0
+                float inputs:specular_roughness = 0.35
+                float inputs:coat_weight.connect = </W/Net/N_mask.outputs:out>
+                float inputs:coat_roughness = 0.05
+                token outputs:surface
+            }
+            def Shader "N_mix"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg = (0.8, 0.1, 0.1)
+                color3f inputs:fg = (0.9, 0.9, 0.9)
+                float inputs:mix.connect = </W/Net/N_mod.outputs:out>
+                color3f outputs:out
+            }
+            def Shader "N_mod"
+            {
+                uniform token info:id = "ND_modulo_float"
+                float inputs:in1.connect = </W/Net/N_floor.outputs:out>
+                float inputs:in2 = 2
+                float outputs:out
+            }
+            def Shader "N_floor"
+            {
+                uniform token info:id = "ND_floor_float"
+                float inputs:in.connect = </W/Net/N_u.outputs:out>
+                float outputs:out
+            }
+            def Shader "N_u"
+            {
+                uniform token info:id = "ND_extract_vector2"
+                float2 inputs:in.connect = </W/Net/N_uv.outputs:out>
+                int inputs:index = 0
+                float outputs:out
+            }
+            def Shader "N_uv"
+            {
+                uniform token info:id = "ND_texcoord_vector2"
+                int inputs:index = 0
+                float2 outputs:out
+            }
+            def Shader "N_mask"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                string inputs:geomprop = "mask"
+                float inputs:default = 0
+                float outputs:out
+            }
+)";
+
+	constexpr const char* kNetworkDocument = R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <texcoord name="N_uv" type="vector2"><input name="index" type="integer" value="0" /></texcoord>
+  <extract name="N_u" type="float"><input name="in" type="vector2" nodename="N_uv" /><input name="index" type="integer" value="0" /></extract>
+  <floor name="N_floor" type="float"><input name="in" type="float" nodename="N_u" /></floor>
+  <modulo name="N_mod" type="float"><input name="in1" type="float" nodename="N_floor" /><input name="in2" type="float" value="2" /></modulo>
+  <mix name="N_mix" type="color3"><input name="bg" type="color3" value="0.8, 0.1, 0.1" /><input name="fg" type="color3" value="0.9, 0.9, 0.9" /><input name="mix" type="float" nodename="N_mod" /></mix>
+  <geompropvalue name="N_mask" type="float"><input name="geomprop" type="string" value="mask" /><input name="default" type="float" value="0" /></geompropvalue>
+  <open_pbr_surface name="S" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="N_mix" />
+    <input name="base_metalness" type="float" value="0" />
+    <input name="specular_roughness" type="float" value="0.35" />
+    <input name="coat_weight" type="float" nodename="N_mask" />
+    <input name="coat_roughness" type="float" value="0.05" />
+  </open_pbr_surface>
+  <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S" /></surfacematerial>
+</materialx>
+)";
+
+	void RequireSameProgram(const slab::mg::MaterialGraph& a, const slab::mg::MaterialGraph& b, const std::string& what) {
+		const slab::mg::CompileResult ca = slab::mg::CompileMaterial(a, Host(), Options());
+		const slab::mg::CompileResult cb = slab::mg::CompileMaterial(b, Host(), Options());
+		Require(ca.Ok() && cb.Ok() && ca.program && cb.program, what + ": both compile:\n" + slab::mg::FormatDiagnostics(ca.diagnostics) +
+			slab::mg::FormatDiagnostics(cb.diagnostics));
+		Require(ca.program->hash.value == cb.program->hash.value, what + ": program identity");
+		Require(ca.instance.block == cb.instance.block && ca.instance.bindings.size() == cb.instance.bindings.size(), what + ": instance block and bindings");
+	}
+
+	void TestUsdNetworks() {
+#if defined(TERRAIN_EXAMPLES_DOCUMENT)
+		const std::filesystem::path dir = std::filesystem::temp_directory_path() / "br_usd_network_tests";
+		std::filesystem::create_directories(dir);
+		const std::filesystem::path document = dir / "network.mtlx";
+		{
+			std::ofstream out(document, std::ios::trunc);
+			out << kNetworkDocument;
+		}
+		std::string documentPath = document.generic_string();
+		const std::string usda = std::string(R"(#usda 1.0
+def Xform "W"
+{
+    def Material "Net"
+    {
+        token outputs:mtlx:surface.connect = </W/Net/S.outputs:surface>
+)") + kNetworkNodes + R"(    }
+    def Material "Doc"
+    {
+        token outputs:mtlx:surface.connect = </W/Doc/S.outputs:surface>
+        def Shader "S"
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mtlx:sourceAsset = @)" + documentPath + R"(@
+            uniform token info:mtlx:sourceAsset:subIdentifier = "M"
+            token outputs:surface
+        }
+    }
+    def Material "Preview"
+    {
+        token outputs:surface.connect = </W/Preview/S.outputs:surface>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </W/Preview/T.outputs:rgb>
+            float inputs:opacity.connect = </W/Preview/T.outputs:a>
+            float inputs:opacityThreshold = 0.5
+            float inputs:roughness = 0.4
+            token outputs:surface
+        }
+        def Shader "T"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @albedo.png@
+            token inputs:sourceColorSpace = "sRGB"
+            token inputs:wrapS = "clamp"
+            float4 inputs:scale = (0.5, 0.5, 0.5, 1)
+            float2 inputs:st.connect = </W/Preview/X.outputs:result>
+            float3 outputs:rgb
+            float outputs:a
+        }
+        def Shader "X"
+        {
+            uniform token info:id = "UsdTransform2d"
+            float2 inputs:in.connect = </W/Preview/P.outputs:result>
+            float inputs:rotation = 30
+            float2 inputs:scale = (2, 2)
+            float2 outputs:result
+        }
+        def Shader "P"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+    def Material "Displaced"
+    {
+        token outputs:surface.connect = </W/Displaced/S.outputs:surface>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:displacement = 0.1
+            token outputs:surface
+        }
+    }
+    def Material "Nifly" (
+        customData = { string "brnifly:material" = "{}" }
+    )
+    {
+        token outputs:surface.connect = </W/Nifly/S.outputs:surface>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            token outputs:surface
+        }
+    }
+}
+)";
+		pxr::UsdStageRefPtr stage = pxr::UsdStage::CreateInMemory();
+		Require(stage->GetRootLayer()->ImportFromString(usda), "the test stage parses");
+		const auto material = [&](const char* path) { return pxr::UsdShadeMaterial(stage->GetPrimAtPath(pxr::SdfPath(path))); };
+
+		// The network: its graph equals the equivalent document's (program identity, instance block, bindings).
+		std::string why;
+		const std::optional<MaterialGraphSource> net = USDLoader::ReadMaterialNetwork(material("/W/Net"), &why);
+		Require(net && net->kind == MaterialGraphSourceKind::Network && net->shaderNode == 0u, "the mtlx network reads: " + why);
+		Require(USDLoader::MaterialNetworkStreams(net->network) == std::vector<std::string>{ "mask" }, "the network reads the stream 'mask'");
+		MaterialGraphSource netSource = *net;
+		netSource.row = std::make_shared<const MaterialDescription>();
+		const MaterialDescriptionGraph netGraph = br::materials::BuildMaterialGraphSourceGraph(netSource);
+		Require(netGraph.error.empty(), "the network builds: " + netGraph.error);
+
+		// The document named by the sourceAsset: loaded through the materials module's loader, equal to the network.
+		const std::optional<MaterialGraphSource> doc = USDLoader::ReadMaterialNetwork(material("/W/Doc"), &why);
+		Require(doc && doc->kind == MaterialGraphSourceKind::Document && doc->documentMaterial == "M", "the sourceAsset reads as a document: " + why);
+		MaterialGraphSource docSource = *doc;
+		docSource.row = netSource.row;
+		const MaterialDescriptionGraph docGraph = br::materials::BuildMaterialGraphSourceGraph(docSource);
+		Require(docGraph.error.empty(), "the document loads: " + docGraph.error);
+		RequireSameProgram(netGraph.graph, docGraph.graph, "network against its document");
+
+		// UsdPreviewSurface with USD's own nodes: an sRGB image through a UsdTransform2d, its alpha as a cutout.
+		const std::optional<MaterialGraphSource> preview = USDLoader::ReadMaterialNetwork(material("/W/Preview"), &why);
+		Require(preview && preview->kind == MaterialGraphSourceKind::Network, "the UsdPreviewSurface network reads: " + why);
+		const std::vector<USDLoader::MaterialNetworkImage> images = USDLoader::MaterialNetworkImages(preview->network);
+		Require(images.size() == 1u && images[0].file == "albedo.png" && images[0].srgb, "the preview reads albedo.png as sRGB");
+		MaterialGraphSource previewSource = *preview;
+		// Its primvar reader of "st" is the mesh's texture set, not a named stream.
+		USDLoader::BindNetworkUvSets(previewSource.network, { "st" });
+		Require(USDLoader::MaterialNetworkStreams(previewSource.network).empty() &&
+					std::any_of(previewSource.network.nodes.begin(), previewSource.network.nodes.end(),
+						[](const slab::mg::ProceduralNode& n) { return n.nodedef == "ND_texcoord_vector2"; }),
+			"the preview reads st as texture set 0");
+		previewSource.row = netSource.row;
+		const MaterialDescriptionGraph previewGraph = br::materials::BuildMaterialGraphSourceGraph(previewSource);
+		Require(previewGraph.error.empty() && previewGraph.graph.outputs.alphaMode == slab::mg::AlphaMode::Mask, "the preview builds a cutout: " + previewGraph.error);
+		const slab::mg::CompileResult pc = slab::mg::CompileMaterial(previewGraph.graph, Host(), Options());
+		Require(pc.Ok() && pc.program, "the preview compiles:\n" + slab::mg::FormatDiagnostics(pc.diagnostics));
+
+		// Displacement (W138) and BRNifly's content (W139) keep their descriptions.
+		Require(!USDLoader::ReadMaterialNetwork(material("/W/Displaced"), &why) && why.find("W138") != std::string::npos, "a displacement keeps the description");
+		Require(!USDLoader::ReadMaterialNetwork(material("/W/Nifly"), &why), "BRNifly's content keeps the description");
+
+		// The manifest stores the source (version 13) and rejects a manifest of another version.
+		_putenv_s("SARP_CACHE_ROOT", (dir / "cache").string().c_str());
+		const std::string id = (dir / "manifest_test.usda").string();
+		USDMaterialCache::AssemblyMaterialEntry entry;
+		entry.identity.sourceIdentifier = id;
+		entry.material.name = "Net";
+		entry.source = *net;
+		Require(USDMaterialCache::SaveAssemblyMaterialManifest(id, { entry }), "the manifest saves");
+		const auto loaded = USDMaterialCache::LoadAssemblyMaterialManifest(id);
+		Require(loaded && loaded->size() == 1u && (*loaded)[0].source && (*loaded)[0].source->kind == MaterialGraphSourceKind::Network &&
+					(*loaded)[0].source->network == net->network && (*loaded)[0].material.name == "Net",
+			"the manifest round-trips the network");
+		std::string canonical = id;
+		std::replace(canonical.begin(), canonical.end(), '/', '\\');
+		const std::filesystem::path file = CLodCache::GetCacheFilePathForSource(L"usd_assembly_materials_v1.bin", canonical);
+		{
+			std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+			Require(f.good(), "the manifest file is where the cache puts it");
+			const std::uint32_t stale = USDMaterialCache::kManifestVersion - 1u;
+			f.seekp(4);
+			f.write(reinterpret_cast<const char*>(&stale), sizeof(stale));
+		}
+		Require(!USDMaterialCache::LoadAssemblyMaterialManifest(id), "a manifest of version 12 is rejected");
+		std::printf("[pass] usd networks: network = document (program %016llx), preview %zu nodes, manifest version %u round-trips, version %u rejected\n",
+			static_cast<unsigned long long>(slab::mg::CompileMaterial(netGraph.graph, Host(), Options()).program->hash.value), preview->network.nodes.size(),
+			USDMaterialCache::kManifestVersion, USDMaterialCache::kManifestVersion - 1u);
+#endif
+	}
+
 } // namespace
 
 int main() {
@@ -754,7 +1011,7 @@ int main() {
 	br::render::SetBrTerrainMaterialSources({ TERRAIN_MTLX_LIBRARIES, TERRAIN_BRLIB_DIR, TERRAIN_SHADERS_DIR });
 #endif
 	int failed = 0;
-	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "corpus and sweep", &TestCorpusAndSweep } }) {
+	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {
