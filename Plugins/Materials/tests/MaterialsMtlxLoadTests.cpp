@@ -835,6 +835,90 @@ namespace {
 			const ReferenceInputs white = Inputs(nullptr, { 1.0, 1.0, 1.0, 1.0 });
 			compare(Evaluate(Material(r, "M").graph, white), Evaluate(library::BuildOpenPBRSurface(a), white), "open_pbr_surface");
 		}
+		{
+			// KHR_texture_procedurals (OP9.5c): the extension's checkerboard as a glTF procedural on the base colour equals the same
+			// graph as a MaterialX node graph on gltf_pbr's base_color, at cells of both parities.
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodegraph name="NG_checker">
+    <input name="uvtiling" type="vector2" value="8, 8" />
+    <input name="color1" type="color3" value="1, 0.094118, 0.031373" />
+    <input name="color2" type="color3" value="0.035294, 0.090196, 0.878431" />
+    <texcoord name="N_uv" type="vector2"><input name="index" type="integer" value="0" /></texcoord>
+    <multiply name="N_mult" type="vector2"><input name="in1" type="vector2" nodename="N_uv" /><input name="in2" type="vector2" interfacename="uvtiling" /></multiply>
+    <subtract name="N_sub" type="vector2"><input name="in1" type="vector2" nodename="N_mult" /><input name="in2" type="vector2" value="0, 0" /></subtract>
+    <floor name="N_floor" type="vector2"><input name="in" type="vector2" nodename="N_sub" /></floor>
+    <dotproduct name="N_dot" type="float"><input name="in1" type="vector2" nodename="N_floor" /><input name="in2" type="vector2" value="1, 1" /></dotproduct>
+    <modulo name="N_mod" type="float"><input name="in1" type="float" nodename="N_dot" /><input name="in2" type="float" value="2" /></modulo>
+    <mix name="N_mix" type="color3"><input name="fg" type="color3" interfacename="color1" /><input name="bg" type="color3" interfacename="color2" /><input name="mix" type="float" nodename="N_mod" /></mix>
+    <output name="out" type="color3" nodename="N_mix" />
+  </nodegraph>
+  <gltf_pbr name="s" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_checker" output="out" />
+    <input name="metallic" type="float" value="0" />
+    <input name="roughness" type="float" value="0.5" />
+  </gltf_pbr>
+  <surfacematerial name="M" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="s" />
+  </surfacematerial>
+</materialx>
+)");
+			const auto value = [](std::string name, std::string type, std::vector<double> v) {
+				slab::mg::ProceduralInput in;
+				in.name = std::move(name);
+				in.type = std::move(type);
+				in.hasValue = true;
+				in.value = std::move(v);
+				return in;
+			};
+			const auto link = [](std::string name, std::string type, int32_t node, std::string interfaceName = {}) {
+				slab::mg::ProceduralInput in;
+				in.name = std::move(name);
+				in.type = std::move(type);
+				in.node = node;
+				in.interfaceName = std::move(interfaceName);
+				return in;
+			};
+			const auto node = [](std::string name, std::string nodetype, std::string type, std::vector<slab::mg::ProceduralInput> inputs) {
+				slab::mg::ProceduralNode n;
+				n.name = std::move(name);
+				n.nodetype = std::move(nodetype);
+				n.type = std::move(type);
+				n.inputs = std::move(inputs);
+				return n;
+			};
+			slab::mg::ProceduralGraph checker;
+			checker.name = "NG_checker";
+			checker.type = "color3";
+			checker.inputs = { value("uvtiling", "vector2", { 8.0, 8.0 }), value("color1", "color3", { 1.0, 0.094118, 0.031373 }),
+				value("color2", "color3", { 0.035294, 0.090196, 0.878431 }) };
+			checker.nodes = {
+				node("N_mix", "mix", "color3", { link("fg", "color3", -1, "color1"), link("bg", "color3", -1, "color2"), link("mix", "float", 5) }),
+				node("N_dot", "dotproduct", "float", { link("in1", "vector2", 4), value("in2", "vector2", { 1.0, 1.0 }) }),
+				node("N_mult", "multiply", "vector2", { link("in1", "vector2", 6), link("in2", "vector2", -1, "uvtiling") }),
+				node("N_sub", "subtract", "vector2", { link("in1", "vector2", 2), value("in2", "vector2", { 0.0, 0.0 }) }),
+				node("N_floor", "floor", "vector2", { link("in", "vector2", 3) }),
+				node("N_mod", "modulo", "float", { link("in1", "float", 1), value("in2", "float", { 2.0 }) }),
+				node("N_uv", "texcoord", "vector2", { value("index", "integer", { 0.0 }) }),
+			};
+			slab::mg::ProceduralOutput out;
+			out.name = "out";
+			out.type = "color3";
+			out.node = 0;
+			checker.outputs = { out };
+			library::GltfMaterialArguments g;
+			g.name = "gltf procedural";
+			g.vertexColor = false;
+			g.metallicFactor = 0.0;
+			g.roughnessFactor = 0.5;
+			g.procedurals = { checker };
+			g.baseColorTexture.procedural = 0;
+			for (const auto& [u, v] : { std::pair{ 0.25, 0.8 }, std::pair{ 0.31, 0.72 }, std::pair{ 0.19, 0.19 } }) {
+				ReferenceInputs in = Inputs(nullptr, { 1.0, 1.0, 1.0, 1.0 });
+				in.sample.values["uv0"] = Value::Vector2(u, v);
+				compare(Evaluate(Material(r, "M").graph, in), Evaluate(library::BuildGltfMaterial(g), in), "KHR_texture_procedurals at " + std::to_string(u) + ", " + std::to_string(v));
+			}
+		}
 	}
 
 	void TestStandardSurfaces() {

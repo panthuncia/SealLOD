@@ -57,6 +57,29 @@ fixture's material identity is its file name. Standard library only; the outputs
     displaced_panel.usda   upright 1 m UsdPreviewSurface quad displaced by bumps_height.png (scale 0.25), grey (OP6.4)
     displaced_checker_panel.usda  the same displacement under a coat_checker.png diffuse: an equal displacement slice
     bumps_height.png       greyscale egg-crate height field in [0.1, 0.9]
+
+glTF extensions through the library (Materials_Overhaul_Plan.md OP9.5c; GltfExtensions.cs): gltf_extensions/<row>.glb, one
+file per extension, each a row of four spheres (x = -1.8, -0.6, 0.6, 1.8; materials <row>_0 to <row>_3) sweeping one
+parameter over the base material (BASE_ROW: (0.6, 0.45, 0.3), roughness 0.35). The first sphere is the extension at weight 0
+(the base's own value for the neutral rows) where the extension has a weight:
+    base.glb                 the base material, four times
+    clearcoat.glb            KHR_materials_clearcoat factor 0, 1/3, 2/3, 1 (roughness 0.1)
+    sheen.glb                KHR_materials_sheen colour 0, 1/3, 2/3, 1 (grey), roughness 0.5
+    specular.glb             KHR_materials_specular factor 1, 2/3, 1/3, 0
+    ior.glb                  KHR_materials_ior 1.5, 1.8, 2.1, 2.4
+    emissive_strength.glb    emissive (1, 0.5, 0.2) x KHR_materials_emissive_strength 0, 0.5, 1, 2
+    unlit.glb                KHR_materials_unlit, the base colour x 0.25, 0.5, 0.75, 1 (no weight)
+    transmission.glb         KHR_materials_transmission 0, 1/3, 2/3, 1: recorded, rendered opaque, so the base at every value
+    volume.glb               transmission 1 with KHR_materials_volume attenuation distance 4, 1, 0.5, 0.25 (also the base)
+    texture_transform.glb    a grey checker base colour texture through KHR_texture_transform: identity, scale 2, rotation 0.5,
+                             offset (0.25, 0) (no weight)
+    iridescence.glb          KHR_materials_iridescence factor 0, 1/3, 2/3, 1 (400 nm, IOR 1.3)
+    anisotropy.glb           KHR_materials_anisotropy strength 0, 1/3, 2/3, 1, rotation 0
+    procedurals.glb          KHR_texture_procedurals: the extension's checkerboard on the base colour at tiling 2, 4, 8, 16
+                             (a 2 x 2 grey fallback texture); procedurals.mtlx is the same four graphs as MaterialX documents
+                             (M_procedurals_0 to _3, gltf_pbr), bound to the spheres by name for the twin check
+    dispersion.glb           KHR_materials_dispersion 0, 1/3, 2/3, 1 (refused, Q3 (a): the base at every value)
+    diffuse_transmission.glb KHR_materials_diffuse_transmission 0, 1/3, 2/3, 1 (refused: the base at every value)
 """
 
 import json
@@ -202,6 +225,222 @@ def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=N
         file.write(struct.pack("<III", GLB_MAGIC, 2, 12 + 8 + len(text) + 8 + len(blob)))
         file.write(struct.pack("<II", len(text), CHUNK_JSON) + text)
         file.write(struct.pack("<II", len(blob), CHUNK_BIN) + bytes(blob))
+
+
+def write_row_glb(path, mesh, materials, spacing=1.2, image=None, extensions_used=(), extensions=None):
+    """One mesh's geometry under len(materials) nodes in a row along x (centred, `spacing` apart), node and material k named by
+    the material's own name: a parameter sweep in one file (OP9.5c)."""
+    positions, normals, uvs, indices = mesh
+    blob = bytearray()
+    views, accessors = [], []
+
+    def add_view(data, target=None):
+        while len(blob) % 4:
+            blob.append(0)
+        view = {"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)}
+        if target is not None:
+            view["target"] = target
+        views.append(view)
+        blob.extend(data)
+        return len(views) - 1
+
+    def add(values, fmt, kind, target, count):
+        view = add_view(struct.pack("<" + fmt * len(values), *values), target)
+        accessors.append({"bufferView": view, "componentType": {"f": FLOAT, "I": UINT32}[fmt], "count": count, "type": kind})
+        return accessors[-1]
+
+    position = add([c for p in positions for c in p], "f", "VEC3", ARRAY_BUFFER, len(positions))
+    position["min"] = [min(p[i] for p in positions) for i in range(3)]
+    position["max"] = [max(p[i] for p in positions) for i in range(3)]
+    add([c for n in normals for c in n], "f", "VEC3", ARRAY_BUFFER, len(normals))
+    add([c for t in uvs for c in t], "f", "VEC2", ARRAY_BUFFER, len(uvs))
+    add(indices, "I", "SCALAR", ELEMENT_ARRAY_BUFFER, len(indices))
+    attributes = {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}
+    count = len(materials)
+    gltf = {
+        "asset": {"version": "2.0", "generator": "BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py"},
+        "scene": 0,
+        "scenes": [{"nodes": list(range(count))}],
+        "nodes": [{"name": m["name"], "mesh": k, "translation": [(k - (count - 1) / 2.0) * spacing, 0.0, 0.0]}
+                  for k, m in enumerate(materials)],
+        "meshes": [{"name": m["name"], "primitives": [{"attributes": attributes, "indices": 3, "material": k, "mode": 4}]}
+                   for k, m in enumerate(materials)],
+        "materials": materials,
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [],
+    }
+    if image is not None:
+        gltf["images"] = [{"bufferView": add_view(image), "mimeType": "image/png"}]
+        gltf["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
+        gltf["textures"] = [{"sampler": 0, "source": 0}]
+    if extensions_used:
+        gltf["extensionsUsed"] = list(extensions_used)
+    if extensions:
+        gltf["extensions"] = extensions
+    while len(blob) % 4:
+        blob.append(0)
+    gltf["buffers"] = [{"byteLength": len(blob)}]
+    text = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    text += b" " * (-len(text) % 4)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as file:
+        file.write(struct.pack("<III", GLB_MAGIC, 2, 12 + 8 + len(text) + 8 + len(blob)))
+        file.write(struct.pack("<II", len(text), CHUNK_JSON) + text)
+        file.write(struct.pack("<II", len(blob), CHUNK_BIN) + bytes(blob))
+
+
+# The base of every glTF extension row (OP9.5c), and the checkerboard of KHR_texture_procedurals' specification at a tiling.
+BASE_ROW = ((0.6, 0.45, 0.3), 0.35)
+CHECKER_COLORS = ((1.0, 0.094118, 0.031373), (0.035294, 0.090196, 0.878431))
+
+
+def checker_procedural(tiling):
+    """The extension's example graph (its README's "Checkerboard Example"): nodes by node and type, inputs as objects keyed by
+    name, connections by node index, values as arrays."""
+    def value(kind, v):
+        return {"nodetype": "input", "type": kind, "value": list(v)}
+
+    def link(kind, node):
+        return {"nodetype": "input", "type": kind, "node": node}
+
+    def bound(kind, name):
+        return {"nodetype": "input", "type": kind, "input": name}
+
+    def node(name, nodetype, kind, inputs):
+        return {"name": name, "nodetype": nodetype, "type": kind, "inputs": inputs,
+                "outputs": {"out": {"nodetype": "output", "type": kind}}}
+
+    return {
+        "name": f"NG_checker_{tiling}",
+        "nodetype": "nodegraph",
+        "type": "color3",
+        "inputs": {"uvtiling": value("vector2", (tiling, tiling)), "color1": value("color3", CHECKER_COLORS[0]),
+                   "color2": value("color3", CHECKER_COLORS[1])},
+        "outputs": {"out": {"nodetype": "output", "type": "color3", "node": 0}},
+        "nodes": [
+            node("N_mix", "mix", "color3", {"fg": bound("color3", "color1"), "bg": bound("color3", "color2"), "mix": link("float", 5)}),
+            node("N_dot", "dotproduct", "float", {"in1": link("vector2", 4), "in2": value("vector2", (1.0, 1.0))}),
+            node("N_mult", "multiply", "vector2", {"in1": link("vector2", 6), "in2": bound("vector2", "uvtiling")}),
+            node("N_sub", "subtract", "vector2", {"in1": link("vector2", 2), "in2": value("vector2", (0.0, 0.0))}),
+            node("N_floor", "floor", "vector2", {"in": link("vector2", 3)}),
+            node("N_mod", "modulo", "float", {"in1": link("float", 1), "in2": value("float", (2.0,))}),
+            node("Texcoord", "texcoord", "vector2", {"index": value("integer", (0,))}),
+        ],
+    }
+
+
+def checker_mtlx(names_tilings):
+    """procedurals.mtlx: each checker graph as a MaterialX node graph on gltf_pbr's base_color, the base row's roughness."""
+    c1, c2 = (", ".join(f"{x:g}" for x in c) for c in CHECKER_COLORS)
+    out = ['<?xml version="1.0"?>', '<materialx version="1.39">',
+           "  <!-- Generated by make_fixtures.py (OP9.5c): procedurals.glb's KHR_texture_procedurals graphs as MaterialX, so",
+           "       GltfExtensions.cs can bind each sphere's material to its twin (the same graph through the MaterialX loader). -->"]
+    for name, tiling in names_tilings:
+        out += [f'  <nodegraph name="NG_{name}">',
+                f'    <input name="uvtiling" type="vector2" value="{tiling:g}, {tiling:g}" />',
+                f'    <input name="color1" type="color3" value="{c1}" />',
+                f'    <input name="color2" type="color3" value="{c2}" />',
+                '    <texcoord name="Texcoord" type="vector2"><input name="index" type="integer" value="0" /></texcoord>',
+                '    <multiply name="N_mult" type="vector2"><input name="in1" type="vector2" nodename="Texcoord" />'
+                '<input name="in2" type="vector2" interfacename="uvtiling" /></multiply>',
+                '    <subtract name="N_sub" type="vector2"><input name="in1" type="vector2" nodename="N_mult" />'
+                '<input name="in2" type="vector2" value="0, 0" /></subtract>',
+                '    <floor name="N_floor" type="vector2"><input name="in" type="vector2" nodename="N_sub" /></floor>',
+                '    <dotproduct name="N_dot" type="float"><input name="in1" type="vector2" nodename="N_floor" />'
+                '<input name="in2" type="vector2" value="1, 1" /></dotproduct>',
+                '    <modulo name="N_mod" type="float"><input name="in1" type="float" nodename="N_dot" />'
+                '<input name="in2" type="float" value="2" /></modulo>',
+                '    <mix name="N_mix" type="color3"><input name="fg" type="color3" interfacename="color1" />'
+                '<input name="bg" type="color3" interfacename="color2" /><input name="mix" type="float" nodename="N_mod" /></mix>',
+                '    <output name="out" type="color3" nodename="N_mix" />',
+                '  </nodegraph>',
+                f'  <gltf_pbr name="S_{name}" type="surfaceshader">',
+                f'    <input name="base_color" type="color3" nodegraph="NG_{name}" output="out" />',
+                '    <input name="metallic" type="float" value="0" />',
+                f'    <input name="roughness" type="float" value="{BASE_ROW[1]:g}" />',
+                '  </gltf_pbr>',
+                f'  <surfacematerial name="M_{name}" type="material">',
+                f'    <input name="surfaceshader" type="surfaceshader" nodename="S_{name}" />',
+                '  </surfacematerial>']
+    out.append("</materialx>")
+    return "\n".join(out) + "\n"
+
+
+def extension_rows():
+    """The OP9.5c rows: name -> (materials, extensions used, image, root extensions)."""
+    def base(name):
+        m = pbr(*BASE_ROW[:1], BASE_ROW[1], 0.0)
+        m["name"] = name
+        return m
+
+    def sweep(row, values, extension, make):
+        materials = []
+        for k, v in enumerate(values):
+            m = base(f"{row}_{k}")
+            make(m, v)
+            materials.append(m)
+        return materials, (extension,) if extension else (), None, None
+
+    def ext(name, body):
+        return lambda m, v: m.setdefault("extensions", {}).update({name: body(v)})
+
+    thirds = (0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0)
+    rows = {
+        "base": sweep("base", thirds, None, lambda m, v: None),
+        "clearcoat": sweep("clearcoat", thirds, "KHR_materials_clearcoat",
+                           ext("KHR_materials_clearcoat", lambda v: {"clearcoatFactor": v, "clearcoatRoughnessFactor": 0.1})),
+        "sheen": sweep("sheen", thirds, "KHR_materials_sheen",
+                       ext("KHR_materials_sheen", lambda v: {"sheenColorFactor": [v, v, v], "sheenRoughnessFactor": 0.5})),
+        "specular": sweep("specular", (1.0, 2.0 / 3.0, 1.0 / 3.0, 0.0), "KHR_materials_specular",
+                          ext("KHR_materials_specular", lambda v: {"specularFactor": v})),
+        "ior": sweep("ior", (1.5, 1.8, 2.1, 2.4), "KHR_materials_ior", ext("KHR_materials_ior", lambda v: {"ior": v})),
+        "transmission": sweep("transmission", thirds, "KHR_materials_transmission",
+                              ext("KHR_materials_transmission", lambda v: {"transmissionFactor": v})),
+        "iridescence": sweep("iridescence", thirds, "KHR_materials_iridescence",
+                             ext("KHR_materials_iridescence", lambda v: {"iridescenceFactor": v, "iridescenceIor": 1.3,
+                                                                         "iridescenceThicknessMaximum": 400.0})),
+        "anisotropy": sweep("anisotropy", thirds, "KHR_materials_anisotropy",
+                            ext("KHR_materials_anisotropy", lambda v: {"anisotropyStrength": v, "anisotropyRotation": 0.0})),
+        "dispersion": sweep("dispersion", thirds, "KHR_materials_dispersion",
+                            ext("KHR_materials_dispersion", lambda v: {"dispersion": v})),
+        "diffuse_transmission": sweep("diffuse_transmission", thirds, "KHR_materials_diffuse_transmission",
+                                      ext("KHR_materials_diffuse_transmission", lambda v: {"diffuseTransmissionFactor": v})),
+    }
+
+    def emissive(m, v):
+        m["emissiveFactor"] = [1.0, 0.5, 0.2]
+        m["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": v}}
+    rows["emissive_strength"] = sweep("emissive_strength", (0.0, 0.5, 1.0, 2.0), "KHR_materials_emissive_strength", emissive)
+
+    def unlit(m, v):
+        m["pbrMetallicRoughness"]["baseColorFactor"] = [c * v for c in BASE_ROW[0]] + [1.0]
+        m["extensions"] = {"KHR_materials_unlit": {}}
+    rows["unlit"] = sweep("unlit", (0.25, 0.5, 0.75, 1.0), "KHR_materials_unlit", unlit)
+
+    def volume(m, v):
+        m["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1.0},
+                           "KHR_materials_volume": {"thicknessFactor": 1.0, "attenuationDistance": v, "attenuationColor": [0.6, 0.9, 0.7]}}
+    materials, _, _, _ = sweep("volume", (4.0, 1.0, 0.5, 0.25), None, volume)
+    rows["volume"] = (materials, ("KHR_materials_transmission", "KHR_materials_volume"), None, None)
+
+    transforms = ({}, {"scale": [2.0, 2.0]}, {"rotation": 0.5}, {"offset": [0.25, 0.0]})
+
+    def transformed(m, t):
+        m["pbrMetallicRoughness"]["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
+        m["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0, "extensions": {"KHR_texture_transform": t}}
+    materials, _, _, _ = sweep("texture_transform", transforms, None, transformed)
+    rows["texture_transform"] = (materials, ("KHR_texture_transform",), grey_checker_png(), None)
+
+    tilings = (2.0, 4.0, 8.0, 16.0)
+
+    def procedural(m, k):
+        m["pbrMetallicRoughness"]["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
+        m["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0, "extensions": {"KHR_texture_procedurals": {"index": k, "output": "out"}}}
+    materials, _, _, _ = sweep("procedurals", range(len(tilings)), None, procedural)
+    rows["procedurals"] = (materials, ("KHR_texture_procedurals",), grey_checker_png(size=2, cells=2),
+                           {"KHR_texture_procedurals": {"procedurals": [checker_procedural(t) for t in tilings]}})
+    return rows, [(f"procedurals_{k}", t) for k, t in enumerate(tilings)]
 
 
 def write_uniform_hdr(path, radiance, width=1024, height=512):
@@ -480,6 +719,15 @@ def main():
     keys_twin = json.loads(json.dumps(keys))
     keys_twin.update({"alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
     emit("keys_card_twin.glb", back, keys_twin, image=checker_png())
+
+    # glTF extensions through the library (OP9.5c): one row file per extension.
+    rows, procedural_twins = extension_rows()
+    for row, (materials, used, image, extensions) in rows.items():
+        file = f"gltf_extensions/{row}.glb"
+        write_row_glb(here / file, ball, materials, image=image, extensions_used=used, extensions=extensions)
+        written.append(file)
+    (here / "gltf_extensions" / "procedurals.mtlx").write_text(checker_mtlx(procedural_twins), encoding="utf-8")
+    written.append("gltf_extensions/procedurals.mtlx")
 
     # USD OpenPBR: the layered inputs glTF cannot carry here (the importer reads clearcoat factors, no sheen or coat tint).
     (here / "coat_checker.png").write_bytes(grey_checker_png())

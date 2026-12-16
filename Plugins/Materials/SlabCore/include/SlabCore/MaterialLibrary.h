@@ -64,6 +64,7 @@
 
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialProcedurals.h"
 #include "SlabCore/MaterialReference.h"
 
 namespace slab::mg::library {
@@ -95,14 +96,18 @@ namespace slab::mg::library {
 	// Registers the CPU twins of the library's custom nodes (br_parallax_uv) in a reference's inputs.
 	void AddLibraryCustomTwins(ReferenceInputs& inputs);
 
-	// One texture read. An empty file is an absent texture.
+	// One texture read. An empty file is an absent texture, unless the slot reads a procedural.
 	struct TextureSlot {
 		std::string file;
 		ColorSpace colorSpace = ColorSpace::Data;
 		// Which texel channel feeds each component the slot reads (colour slots read 3, scalar slots read channels[0]).
 		std::array<uint8_t, 4> channels{ 0, 1, 2, 3 };
 		uint32_t uvSet = 0;
-		bool Present() const { return !file.empty(); }
+		// KHR_texture_procedurals (OP9.5c; br_gltf_material only): the slot reads output `proceduralOutput` (empty: the first) of
+		// GltfMaterialArguments::procedurals[procedural] instead of a file; -1 for none. The file is then empty.
+		int32_t procedural = -1;
+		std::string proceduralOutput;
+		bool Present() const { return !file.empty() || procedural >= 0; }
 	};
 
 	struct NormalSlot {
@@ -244,6 +249,9 @@ namespace slab::mg::library {
 	//              the base's specular only, as the extension says).
 	//   anisotropy KHR_materials_anisotropy (OP9.5b): br_ext_anisotropy over the base, its direction in world space from the
 	//              tangent frame (tangent, bitangent) of the normal texture's UV set.
+	//   procedurals  KHR_texture_procedurals (OP9.5c): a texture slot bound to a procedural graph's output (TextureSlot::procedural)
+	//              reads that output, built into the body through the node table (MaterialProcedurals.h), as its texel; see
+	//              Body::ProceduralTexel for the channel rule. The graph is structure: its nodes and values are part of the program.
 	// KHR_texture_transform is one affine map per material, as br_openpbr_surface's. Transmission and volume are recorded, not
 	// rendered (no transmission closure yet). What is structure: which functions are called, which of the normal, occlusion,
 	// iridescence and anisotropy textures are bound, every texture's UV set, channels and colour space, the alpha mode, glints,
@@ -252,7 +260,8 @@ namespace slab::mg::library {
 	inline constexpr const char* kGltfMaterialFunction = "ND_br_gltf_material";
 	inline constexpr const char* kGltfMaterialNode = "br_gltf_material";
 	// Bumped with any change to the body BuildGltfMaterial builds (FamilySpec::version, CompileResult::functions).
-	inline constexpr uint32_t kGltfMaterialVersion = 2; // 2: iridescence and anisotropy (OP9.5b)
+	// 2: iridescence and anisotropy (OP9.5b). 3: KHR_texture_procedurals (OP9.5c).
+	inline constexpr uint32_t kGltfMaterialVersion = 3;
 	// The brlib functions the body calls (brlib_ng.mtlx).
 	inline constexpr const char* kGltfPbrBaseFunction = "ND_br_gltf_pbr_base";
 	inline constexpr const char* kGltfUnlitFunction = "ND_br_gltf_unlit";
@@ -342,6 +351,10 @@ namespace slab::mg::library {
 		// empty for none, and its record parameters in EncodeRecord order. Resolved when the graph is built (GltfKindSchemaNode).
 		std::string kindName;
 		std::vector<double> kindParameters;
+
+		// KHR_texture_procedurals: the graphs this material's slots read (TextureSlot::procedural indexes them). The importer copies
+		// the ones the material uses from the file's procedurals array.
+		std::vector<ProceduralGraph> procedurals;
 	};
 
 	// Every texture slot of the arguments, for code that rebinds them (the importer's realizer, the scene cache).

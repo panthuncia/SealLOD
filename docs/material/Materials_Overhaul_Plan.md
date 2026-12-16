@@ -1634,6 +1634,47 @@ metals.
     1 us steps on 0.002-0.07 ms passes); `stress` +2.1% deferred, +2.5% stochastic (2.629/2.684, 2.640/2.707), inside 3%.
   - *Left for (c):* `KHR_texture_procedurals`, `make_fixtures.py`, the `gltf-extensions` and `gltf-extensions-pt`
     scenarios (raster against path traced per row, an extension at weight 0 equal to the base in images).
+- **As built, OP9.5c (2026-12-16).**
+  - *`KHR_texture_procedurals`* (SlabCore `MaterialProcedurals.h/.cpp`): `ProceduralGraph` holds a graph as the extension's
+    JSON does (inputs, outputs, nodes; a node input is a value, a node and output, or a graph input).
+    `BuildProceduralOutput` walks an output into a `MaterialGraphBuilder` through the node table: a node by its `nodedef`, or
+    resolved from its category and types (`ResolveNodeDef`); graph inputs become their values; links are type-checked;
+    cycles, unknown nodes, out-of-range links and wrong value sizes are refused with the graph's name. Only primitive and
+    provider nodes (W130). No MaterialX at run time.
+  - *glTF:* a texture slot (`TextureSlot`) may name a procedural graph and output instead of a file; `br_gltf_material`
+    samples it as a texel (float splatted, vector2 as (x, y, 0, 1), three channels with alpha 1), so every slot that takes a
+    texture takes a procedural. `GltfMaterialArguments` carries the graphs (`kGltfMaterialVersion` 3); the importer reads
+    the root `procedurals`, checks each slot's graph and output, and on any failure warns and keeps the fallback texture;
+    the scene cache stores the graphs (`kSceneCacheMaterialVersion` 7). Graph values are program structure (W132). The
+    proxy row drops a procedural slot to its factor (W132).
+  - *T1:* `MaterialLibraryTests` "gltf procedurals" (the spec's checker graph: compile, equivalence, the checker at five
+    UVs, a packed metallic-roughness output, a nodedef-named node equal to a resolved one, a graph value a new program and
+    a factor not, the proxy, six refusals); `MaterialsMtlxLoadTests` SurfaceFunctions (the same graph as a `.mtlx` nodegraph
+    on `gltf_pbr`'s base colour equals `br_gltf_material` with the procedural at three UVs to 1e-9).
+  - *Fixtures:* `make_fixtures.py` writes `gltf_extensions/<row>.glb` (a row of four spheres per extension, a sweep each:
+    the eight, `texture_transform`, `iridescence`, `anisotropy`, `procedurals` (the checker at tilings 2-16), the refused
+    `dispersion` and `diffuse_transmission`) and `procedurals.mtlx` (the same graphs as materials).
+  - *Scenarios* `gltf-extensions` (deferred_vsm) and `gltf-extensions-pt` (`GltfExtensions.cs`): every row loaded once and
+    parked, then placed one at a time on the stage; `procedurals-mtlx` binds the procedural row's spheres to
+    `procedurals.mtlx`. The gate's `check_gltf_extensions` judges them (W131): rows that render as the base (transmission
+    and volume recorded, dispersion and diffuse transmission refused) by the reference rules; each sweep's weight-0 sphere
+    against the base; `procedurals-mtlx` against `procedurals` (identity equal, surface planes identical); raster against
+    path traced per row within the blend tolerance plus each mode's noise.
+  - *Gate* (runs 20261216_000940 pre-snapshot, 002359 build, 002506 and 002822 first scenario runs, 003554 deploy, full
+    build, ctest, preprocess and demo, 010000 warm `instance` and `program-kinds`): deploy, full build, ctest 182/182,
+    preprocess 39 programs, 0 gaps, 0 static import shaders compiled (no NIF rewrite: no fingerprinted source changed). Demo:
+    every scenario passes except `baselines` and `growth-pt` (OP9.4's path traced tiles, 0.0132 and 0.0153, as before),
+    `instance` (mean 1.69% in a launch with 3148 C1 errors) and `program-kinds` (A/A 1.01-1.07%, D65; it compiled 3, W66),
+    both passing warm. `gltf-extensions` and `gltf-extensions-pt` (0 compiled, 40 s and 39 s): steps pass in both modes
+    (weight-0 spheres within 0.24% mean and 0.36% per tile raster, 0.06% path traced; base rows equal; `procedurals-mtlx`
+    equal to `procedurals`, identity and surface planes identical). Raster against path traced: clearcoat, emissive
+    strength, ior, procedurals, texture transform and unlit within the bound; **anisotropy and iridescence out (W127),
+    sheen and specular out (D80)**, so that check fails as known. SaveLab skipped: SARP calls none of the changed code
+    (`BuildGltfMaterial`, `TextureSlot`, the glTF scene cache and importer are glTF-only), no shader and no fingerprinted
+    converter source changed, and preprocess compiled nothing. Cost skipped: no lighting or evaluation shader changed.
+  - *OP9.5 exit gate:* T1 (OP9.5a-c's tests) passes; the scenarios' weight-0 and procedurals checks pass; the existing glTF
+    content passes against the reference; raster against path traced holds for six of the ten changing rows, and the four
+    out are W127 (image-based light applies no extension) and D80 (open). OP9.5 is closed with D80 open (§17).
 
 #### OP9.6 USD through the library
 
@@ -1992,6 +2033,8 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP9.3c (average in the GGX texels) | Done 2026-12-15, not kept | **Tried:** the owner's 2026-12-15 follow-up to OP9.3b's stress cost: the average table's two columns (A, B) stored in the zw of every GGX texel of their roughness row (`Materials::Slab::GgxAlbedo` as `R32G32B32A32_Float`), so `SlabLookupTerms` took E_avg from the view lookup's own fetches (`SlabLookupGgxWithAverage`) and the albedo, cover, composer and fit call sites likewise; float32, the same nodes and the same lerp, so bit-identical. Gate (runs 20261215_203733 to 212053): full build, ctest 182/182 (reciprocity and furnace at their bounds), deploy, preprocess (39 programs, 0 gaps); demo `baselines`, `reflections`, `kind-mix` (and -stochastic, -pt), `program-kinds`, `coverage-program`, `coverage-program-avboit` pass against the reference (`baselines`' three path-traced tiles, tile_max 0.0132, are OP9.4's, identical on the pre side). **Cost:** `stress` `EvaluateMaterialGroups` over the warm launches of two interleaved pairs, deferred pre 2.640/2.666/2.646 against post 2.670/2.600/2.665 ms (-0.2%), stochastic pre 2.662/2.676/2.663 against post 2.677/2.608/2.655 (-0.8%): within the launch spread (about 2.5%), not measurable; coverage and avboit flat. The extra fetch was two loads of a 512-byte texture, cache-resident; OP9.3b's +4.4%/+3.5% is the lobe's arithmetic. **Not kept** (owner's rule: no measurable win, accept the cost): code reverted to HEAD, the deployed host and store back at HEAD (SaveLab census 0 compiled); D76. The patch is not kept in the tree. |
 | OP9.5a (surface functions; glTF builds graphs) | Done 2026-12-15 | First of OP9.5's three sub-steps (§11.5 OP9.5 "Split", "As built, OP9.5a"). **Library:** brlib surface functions for glTF (`br_gltf_pbr_base`, `_unlit`, `_clearcoat`, `_sheen`), OpenPBR and Standard Surface, tabled by `MaterialsLibraryFunctions`; SlabCore's `br_gltf_material` over them. **Loader:** `open_pbr_surface`, `standard_surface`, `gltf_pbr` call them. **Importer:** glTF materials are `GltfMaterialArguments`, the scene cache stores them (version 5, Q2 (b)), programs come from the source (`Material::CreateFromGraphSource`); dispersion and diffuse_transmission refused (Q3 (a)). **Gate:** green bar the pre-existing path traced tiles (`baselines`, `growth-pt`, identical pre) and D77; first-launch compile failures (W66) pass warm; SaveLab post as the reference, 0 compiled; cost flat. **Rows:** W121-W124, D77. **Left:** (b) W77 and iridescence/anisotropy, (c) `KHR_texture_procedurals`, fixtures and the `gltf-extensions` scenarios. |
 | OP9.5b (W77; iridescence and anisotropy) | Done 2026-12-16 | Second of OP9.5's sub-steps (§11.5 "As built, OP9.5b"). **W77 closed:** a dispatch per extension interface in the generated kinds files, applied by `surfaceLighting.hlsli` in every lighting path (compiled out without a registered Fresnel or Frame kind), the CPU twin in `SlabSurfaceModel::Evaluate`, a bake fit move. **Kinds:** `THIN_FILM` (Fresnel) and `ANISOTROPY` (Frame) in the Materials module, registered by the demo. **glTF:** `KHR_materials_iridescence` and `KHR_materials_anisotropy` through `br_gltf_material` and the importer (scene cache version 6). **Gate:** green bar the pre-existing path traced tiles (`baselines`, `growth-pt`) and W66's first launch; SaveLab counts equal, 0 compiled, `EvaluateMaterialGroupsPass` +3.8%/+5.1%, launch spread (D78 closed: identical DXIL for eight census programs pre and post); cost flat, `stress` +2.1%/+2.5%. **Gate harness:** the `build` step also builds every test executable ctest runs (D79 fixed); `check_kind_mix`'s brush row bound 0.75 (D77 fixed; per-pixel at OP9.8). **Rows:** W77 closed; W125-W129; D78 closed, D77 and D79 fixed. **Left:** (c). |
+| OP9.5c (`KHR_texture_procedurals`; fixtures; scenarios) | Done 2026-12-16 | Last of OP9.5's sub-steps (§11.5 "As built, OP9.5c"). **Library:** SlabCore `MaterialProcedurals` walks a `KHR_texture_procedurals` graph into a `MaterialGraph` through the node table (nodes by `nodedef` or resolved; primitive and provider nodes only, W130; no MaterialX at run time); a glTF texture slot may be a procedural output (`kGltfMaterialVersion` 3, scene cache version 7); graph values are program structure and the proxy drops a procedural slot (W132). **Fixtures:** `make_fixtures.py` writes `gltf_extensions/` (16 rows, a sweep each) and `procedurals.mtlx`. **Scenarios:** `gltf-extensions` and `gltf-extensions-pt` (`GltfExtensions.cs`), judged by the gate's `check_gltf_extensions` (tile measures, W131). **Gate:** ctest 182/182; demo as before plus the new scenarios; raster against path traced fails as known on anisotropy and iridescence (W127) and sheen and specular (D80, open). SaveLab and cost skipped (no SARP-reached code, shader or fingerprinted source changed). |
+| OP9.5 (glTF through the library) | Closed 2026-12-16, D80 open | OP9.5a-c (§11.5 OP9.5's "As built" notes). Exit gate: T1 passes (surface functions, the Fresnel and Frame extensions, procedurals, the `.mtlx` twin); the scenarios' weight-0 rows equal the base and the procedurals row equals its `.mtlx` twin (identity equal, surface planes identical); the existing glTF content passes against the reference; raster against path traced holds for clearcoat, emissive strength, ior, procedurals, texture transform and unlit and not for anisotropy and iridescence (W127) or sheen and specular (D80). |
 | OP10 (Skyrim content) | Not planned | Follows OP9's close-out, with its own §11.x and owner questions (§11's OP10 row). |
 
 Open issues (not blocking a gate):

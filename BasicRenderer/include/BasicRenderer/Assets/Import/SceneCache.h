@@ -69,8 +69,9 @@ namespace br::import
 	// without it. 2: OpenPBR descriptions, the coat/fuzz slots and the glTF KHR_materials_* lowering (Slab_Implementation_Plan.md
 	// P5.2). 3: glints as slab glint parameters (MaterialGlint, P5b.2). 4: registered closure kinds (MaterialExtensionKind,
 	// P5b.5). 5: the material's source, the library's glTF arguments (Materials_Overhaul_Plan.md OP9.5), not a description.
-	// 6: KHR_materials_iridescence and KHR_materials_anisotropy in those arguments (OP9.5b).
-	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 6;
+	// 6: KHR_materials_iridescence and KHR_materials_anisotropy in those arguments (OP9.5b). 7: KHR_texture_procedurals (OP9.5c):
+	// the material's procedural graphs, and the slots that read them.
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 7;
 
 	struct SceneCacheMaterial
 	{
@@ -142,4 +143,11 @@ namespace br::import
 	[[nodiscard]] nlohmann::json SceneCacheToJson(const SceneCacheDescription& scene);
 	// Throws std::runtime_error naming what is wrong.
 	[[nodiscard]] SceneCacheDescription SceneCacheFromJson(const nlohmann::json& section);
+
+	// One graph of KHR_texture_procedurals' "procedurals" array (Materials_Overhaul_Plan.md OP9.5c), as glTF's JSON states it
+	// (inputs and outputs as objects keyed by name, nodes an array, connections by node index, values as arrays, a scalar's also
+	// bare), and back: the importer reads a file's graphs with it, the scene cache stores a material's in the same form.
+	// Throws std::runtime_error naming what is wrong.
+	[[nodiscard]] slab::mg::ProceduralGraph ReadGltfProcedural(const nlohmann::json& graph);
+	[[nodiscard]] nlohmann::json WriteGltfProcedural(const slab::mg::ProceduralGraph& graph);
 }

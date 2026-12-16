@@ -1136,6 +1136,180 @@ namespace {
 		Require(AnisotropyExtension().FrameModulation(z.closures[0].extensions[1], 0.2, l, v) == 1.0, "anisotropy at strength 0 changes the lobe");
 	}
 
+	// KHR_texture_procedurals' checkerboard (the extension's example graph): mix(color1, color2, mod(dot(floor(uv tiling - 0), 1), 2))
+	// with color1, color2 and the tiling as the graph's interface inputs. `nodedef` names the mix node's definition instead of its
+	// node and type when set.
+	ProceduralGraph CheckerProcedural(std::string mixNodedef = {}) {
+		const auto value = [](std::string name, std::string type, std::vector<double> v) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.type = std::move(type);
+			in.hasValue = true;
+			in.value = std::move(v);
+			return in;
+		};
+		const auto link = [](std::string name, std::string type, int32_t node) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.type = std::move(type);
+			in.node = node;
+			return in;
+		};
+		const auto bound = [](std::string name, std::string type, std::string interfaceName) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.type = std::move(type);
+			in.interfaceName = std::move(interfaceName);
+			return in;
+		};
+		ProceduralGraph g;
+		g.name = "NG_checker";
+		g.type = "color3";
+		g.inputs = { value("uvtiling", "vector2", { 8.0, 8.0 }), value("color1", "color3", { 1.0, 0.094118, 0.031373 }),
+			value("color2", "color3", { 0.035294, 0.090196, 0.878431 }) };
+		ProceduralOutput out;
+		out.name = "out";
+		out.type = "color3";
+		out.node = 0;
+		g.outputs = { out };
+		const auto node = [](std::string name, std::string nodetype, std::string type, std::vector<ProceduralInput> inputs) {
+			ProceduralNode n;
+			n.name = std::move(name);
+			n.nodetype = std::move(nodetype);
+			n.type = std::move(type);
+			n.inputs = std::move(inputs);
+			return n;
+		};
+		g.nodes = {
+			node("N_mix", "mix", "color3", { bound("fg", "color3", "color1"), bound("bg", "color3", "color2"), link("mix", "float", 5) }),
+			node("N_dot", "dotproduct", "float", { link("in1", "vector2", 4), value("in2", "vector2", { 1.0, 1.0 }) }),
+			node("N_mult", "multiply", "vector2", { link("in1", "vector2", 6), bound("in2", "vector2", "uvtiling") }),
+			node("N_sub", "subtract", "vector2", { link("in1", "vector2", 2), value("in2", "vector2", { 0.0, 0.0 }) }),
+			node("N_floor", "floor", "vector2", { link("in", "vector2", 3) }),
+			node("N_mod", "modulo", "float", { link("in1", "float", 1), value("in2", "float", { 2.0 }) }),
+			node("N_uv", "texcoord", "vector2", { value("index", "integer", { 0.0 }) }),
+		};
+		g.nodes[0].nodedef = std::move(mixNodedef);
+		return g;
+	}
+
+	// The checkerboard's colour at (u, v), written out.
+	Vec3 Checker(double u, double v) {
+		const double parity = std::fmod(std::floor(u * 8.0) + std::floor(v * 8.0), 2.0);
+		return parity > 0.5 ? Vec3{ 1.0, 0.094118, 0.031373 } : Vec3{ 0.035294, 0.090196, 0.878431 };
+	}
+
+	// KHR_texture_procedurals (OP9.5c): a slot bound to a procedural graph's output reads it through the node table. The base colour
+	// is the checkerboard as written out, at cells of both parities; a packed metallic-roughness procedural (a vector3 constant) feeds
+	// metallic from blue and roughness from green; a node given by its nodedef builds the same program; the graph is structure (a
+	// value edit is a new program); the proxy drops the procedural (its factor alone); refused graphs report why.
+	void TestGltfProcedurals() {
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		GltfMaterialArguments g;
+		g.name = "gltf procedurals";
+		g.vertexColor = false;
+		g.metallicFactor = 0.0;
+		g.roughnessFactor = 0.5;
+		g.procedurals = { CheckerProcedural() };
+		g.baseColorTexture.procedural = 0;
+		g.baseColorTexture.colorSpace = ColorSpace::SrgbRec709; // not applied: a procedural's values are linear
+		Require(g.baseColorTexture.Present() && g.baseColorTexture.file.empty(), "a procedural slot is present without a file");
+		const MaterialGraph graph = BuildGltfMaterial(g);
+		const CompileResult r = CompileMaterial(graph, Host(), options);
+		Require(r.Ok() && !HasErrors(r.diagnostics), "does not compile:\n" + FormatDiagnostics(r.diagnostics) + DumpMaterialGraph(graph));
+		RequireEquivalent(graph, r, g.name);
+		Require(r.program->family.valid, "not in br_gltf_material's family");
+		Require(GenerateProgramHlsl(*r.program, Host()).ok, "no HLSL");
+		const auto near = [](double x, double y) { return std::abs(x - y) <= 1e-9 * (1.0 + std::abs(y)); };
+		int parities[2] = { 0, 0 };
+		for (const auto& [u, v] : { std::pair{ 0.31, 0.72 }, std::pair{ 0.05, 0.4 }, std::pair{ 0.83, 0.97 }, std::pair{ 0.19, 0.19 }, std::pair{ 0.58, 0.07 } }) {
+			const ReferenceMaterial m = Evaluate(graph, Inputs(u, v));
+			const Vec3 want = Checker(u, v);
+			const Vec3 got = m.form.closures.at(0).parameters.diffuseAlbedo;
+			Require(near(got.x, want.x) && near(got.y, want.y) && near(got.z, want.z),
+				"base colour at (" + std::to_string(u) + ", " + std::to_string(v) + "): " + std::to_string(got.x) + ", " + std::to_string(got.y) + ", " +
+					std::to_string(got.z));
+			++parities[want.x > 0.5 ? 1 : 0];
+		}
+		Require(parities[0] > 0 && parities[1] > 0, "the sample points do not cover both cells");
+
+		// A packed metallic-roughness graph: (0, 0.3, 0.8) as vector3, metallic from blue and roughness from green.
+		GltfMaterialArguments packed = g;
+		ProceduralGraph orm;
+		orm.name = "orm";
+		orm.type = "vector3";
+		ProceduralNode constant;
+		constant.name = "c";
+		constant.nodetype = "constant";
+		constant.type = "vector3";
+		ProceduralInput c;
+		c.name = "value";
+		c.type = "vector3";
+		c.hasValue = true;
+		c.value = { 0.0, 0.3, 0.8 };
+		constant.inputs = { c };
+		orm.nodes = { constant };
+		ProceduralOutput o;
+		o.name = "out";
+		o.type = "vector3";
+		o.node = 0;
+		orm.outputs = { o };
+		packed.procedurals.push_back(orm);
+		packed.metallicFactor = 1.0;
+		packed.roughnessFactor = 1.0;
+		packed.metallicTexture.procedural = packed.roughnessTexture.procedural = 1;
+		packed.metallicTexture.channels[0] = 2;
+		packed.roughnessTexture.channels[0] = 1;
+		const ReferenceMaterial pm = Evaluate(BuildGltfMaterial(packed), Inputs(0.31, 0.72));
+		const SlabParameters& p = pm.form.closures.at(0).parameters;
+		Require(near(p.roughness, 0.3), "packed roughness " + std::to_string(p.roughness));
+		const Vec3 base = Checker(0.31, 0.72);
+		Require(near(p.diffuseAlbedo.x, base.x * 0.2) && near(p.f0.x, 0.04 * 0.2 + base.x * 0.8), "packed metallic: albedo " +
+			std::to_string(p.diffuseAlbedo.x) + ", F0 " + std::to_string(p.f0.x));
+		Require(CompileMaterial(BuildGltfMaterial(packed), Host(), options).Ok(), "the packed procedural does not compile");
+
+		// By nodedef: the same program.
+		GltfMaterialArguments byDef = g;
+		byDef.procedurals = { CheckerProcedural("ND_mix_color3") };
+		Require(CompileMaterial(BuildGltfMaterial(byDef), Host(), options).program->hash == r.program->hash, "a nodedef-named node builds another program");
+		// The graph is structure: a value edit is another program, a factor edit is not.
+		GltfMaterialArguments edited = g;
+		edited.procedurals[0].inputs[0].value = { 4.0, 4.0 };
+		Require(CompileMaterial(BuildGltfMaterial(edited), Host(), options).program->hash != r.program->hash, "a procedural value edit keeps the program");
+		GltfMaterialArguments factor = g;
+		factor.baseColorFactor = { 0.5, 0.6, 0.7, 1.0 };
+		Require(CompileMaterial(BuildGltfMaterial(factor), Host(), options).program->hash == r.program->hash, "a factor edit changes the program");
+		// The proxy reads files only.
+		Require(!GltfProxyArguments(g).baseColorTexture.Present(), "the proxy keeps the procedural slot");
+
+		// Refused graphs, each with its reason.
+		const auto refused = [&](ProceduralGraph bad, const char* what, const char* expect) {
+			const std::string message = CheckProceduralOutput(bad, "");
+			Require(message.find(expect) != std::string::npos, std::string(what) + ": '" + message + "' does not say '" + expect + "'");
+		};
+		ProceduralGraph image = CheckerProcedural();
+		image.nodes[6].nodetype = "image";
+		image.nodes[6].type = "vector2";
+		image.nodes[6].inputs.clear();
+		refused(image, "an image node", "W130");
+		ProceduralGraph unknown = CheckerProcedural();
+		unknown.nodes[4].nodetype = "no_such_node";
+		refused(unknown, "an unknown node", "no definition");
+		ProceduralGraph cycle = CheckerProcedural();
+		cycle.nodes[6] = cycle.nodes[4];
+		cycle.nodes[6].inputs[0].node = 2;
+		refused(cycle, "a cycle", "cycle");
+		ProceduralGraph range = CheckerProcedural();
+		range.nodes[0].inputs[2].node = 9;
+		refused(range, "a node out of range", "out of range");
+		ProceduralGraph mismatch = CheckerProcedural();
+		mismatch.nodes[5].inputs[1].value = { 2.0, 2.0 };
+		refused(mismatch, "a value of the wrong size", "takes 1 values");
+		Require(CheckProceduralOutput(CheckerProcedural(), "missing").find("no such output") != std::string::npos, "an unknown output");
+		Require(CheckProceduralOutput(CheckerProcedural(), "out").empty() && CheckProceduralOutput(CheckerProcedural(), "").empty(), "the checker is refused");
+	}
+
 } // namespace
 
 int main() {
@@ -1154,6 +1328,7 @@ int main() {
 	const TestCase tests[] = {
 		{ "gltf", TestGltf },
 		{ "gltf extensions", TestGltfExtensions },
+		{ "gltf procedurals", TestGltfProcedurals },
 		{ "variants", TestVariants },
 		{ "family", TestFamily },
 		{ "coverage class", TestCoverageClass },

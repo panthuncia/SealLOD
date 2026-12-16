@@ -440,6 +440,9 @@ namespace slab::mg::library {
 			// A colour-4 sample of the slot's file parameter (an absent slot arrives as its canonical slot). A parameter is declared
 			// once and shared by every read of it.
 			Port Image(const std::string& fileParameter, const TextureSlot& slot, bool marched = true) {
+				if (m_g && slot.procedural >= 0) {
+					return ProceduralTexel(slot);
+				}
 				if (m_a.objectTriplanar) {
 					return Triplanar(fileParameter, slot);
 				}
@@ -448,6 +451,39 @@ namespace slab::mg::library {
 					name += " unmarched";
 				}
 				return ImageAt(fileParameter, slot, Coordinate(slot.uvSet, marched), std::move(name));
+			}
+
+			// KHR_texture_procedurals (OP9.5c): a glTF slot bound to a procedural graph's output reads that output as its texel, a
+			// colour 4 as the slot's channels select from: a float splatted to every channel, colour 3 and vector 3 with alpha 1,
+			// vector 2 with blue 0 and alpha 1. The graph's nodes are structure (built in the body once per graph and output; its
+			// values are literals), its texture coordinates its own (texcoord nodes): KHR_texture_transform and the slot's UV set
+			// do not apply, as the extension says.
+			Port ProceduralTexel(const TextureSlot& slot) {
+				const std::string key = std::to_string(slot.procedural) + "/" + slot.proceduralOutput;
+				if (const auto it = m_procedurals.find(key); it != m_procedurals.end()) {
+					return it->second;
+				}
+				if (static_cast<size_t>(slot.procedural) >= m_g->procedurals.size()) {
+					throw std::invalid_argument("br_gltf_material: procedural " + std::to_string(slot.procedural) + " is out of range");
+				}
+				const ProceduralGraph& graph = m_g->procedurals[slot.procedural];
+				const ProceduralPort out = BuildProceduralOutput(fb, graph, slot.proceduralOutput, "procedural " + std::to_string(slot.procedural) + "/");
+				const auto at = [&](uint32_t i) { return B::Out(fb.Node("extract", BaseType::Float, { Arg("in", out.port), Arg("index", Value::Integer(static_cast<int32_t>(i))) })); };
+				Port r, g, b, a;
+				switch (out.type) {
+				case BaseType::Float: r = g = b = a = out.port; break;
+				case BaseType::Vector2: r = at(0); g = at(1); b = fb.Float(0.0); a = fb.Float(1.0); break;
+				case BaseType::Color3:
+				case BaseType::Vector3: r = at(0); g = at(1); b = at(2); a = fb.Float(1.0); break;
+				case BaseType::Color4:
+				case BaseType::Vector4: r = at(0); g = at(1); b = at(2); a = at(3); break;
+				default:
+					throw std::invalid_argument("br_gltf_material: procedural '" + graph.name + "' output '" + slot.proceduralOutput + "' is a " +
+						TypeName(out.type) + ", not a float, colour or vector");
+				}
+				const Port texel = B::Out(fb.Node("combine4", BaseType::Color4, { Arg("in1", r), Arg("in2", g), Arg("in3", b), Arg("in4", a) }));
+				m_procedurals.emplace(key, texel);
+				return texel;
 			}
 
 			Port ImageAt(const std::string& fileParameter, const TextureSlot& slot, Port coordinate, std::string name) {
@@ -636,6 +672,7 @@ namespace slab::mg::library {
 			std::array<Port, 6> m_affine{};
 			std::map<uint32_t, Port> m_coordinates;
 			std::map<std::string, Port> m_files;
+			std::map<std::string, Port> m_procedurals; // procedural texels by "<procedural>/<output>"
 			std::map<std::string, Port> m_triplanar; // object triplanar texels by file parameter
 			std::optional<Port> m_density; // object_texel_density, shared by the triplanar calls
 			std::optional<Port> m_glintCoordinate; // the glint lattice's coordinate (GlintCoordinate), when the base has a glint
@@ -961,7 +998,26 @@ namespace slab::mg::library {
 		return schema.node;
 	}
 
+	namespace {
+		// br_gltf_material's shape in br_openpbr_surface's form, procedural slots kept (the body reads them; GltfProxyArguments drops them).
+		OpenPBRSurfaceArguments GltfShapeArguments(const GltfMaterialArguments& g);
+	} // namespace
+
 	OpenPBRSurfaceArguments GltfProxyArguments(const GltfMaterialArguments& g) {
+		OpenPBRSurfaceArguments a = GltfShapeArguments(g);
+		// br_openpbr_surface reads files only: a slot bound to a KHR_texture_procedurals output is absent in the proxy (its
+		// factor alone), and a procedural normal map leaves the geometric normal.
+		for (TextureSlot* slot : { &a.baseColorTexture, &a.metalnessTexture, &a.roughnessTexture, &a.emissionTexture, &a.occlusionTexture,
+				 &a.coatWeightTexture, &a.coatRoughnessTexture, &a.fuzzColorTexture, &a.fuzzRoughnessTexture, &a.normal.texture }) {
+			if (slot->procedural >= 0) {
+				*slot = {};
+			}
+		}
+		return a;
+	}
+
+	namespace {
+	OpenPBRSurfaceArguments GltfShapeArguments(const GltfMaterialArguments& g) {
 		OpenPBRSurfaceArguments a;
 		a.name = g.name;
 		a.baseColor = { g.baseColorFactor[0], g.baseColorFactor[1], g.baseColorFactor[2] };
@@ -1022,9 +1078,10 @@ namespace slab::mg::library {
 		}
 		return a;
 	}
+	} // namespace
 
 	MaterialGraph BuildGltfMaterial(const GltfMaterialArguments& g) {
-		const OpenPBRSurfaceArguments shape = GltfProxyArguments(g);
+		const OpenPBRSurfaceArguments shape = GltfShapeArguments(g);
 		Body body(shape, &g);
 		body.BuildGltf();
 		std::vector<std::pair<std::string, Port>> outputs = std::move(body.outputs);
@@ -1046,21 +1103,27 @@ namespace slab::mg::library {
 			Arg("uv_affine_u", uv[0]), Arg("uv_affine_v", uv[1]), Arg("uv_affine_offset_u", uv[2]),
 			Arg("uv_affine_x", uv[3]), Arg("uv_affine_y", uv[4]), Arg("uv_affine_offset_v", uv[5]),
 			Arg("base_color", Value::Color3(g.baseColorFactor[0], g.baseColorFactor[1], g.baseColorFactor[2])),
-			Arg("base_color_file", Value::Filename(g.baseColorTexture.file)),
 		};
+		// A slot bound to a procedural reads no file: the body declares no file parameter for it (ProceduralTexel).
+		const auto file = [&](const char* parameter, const TextureSlot& slot) {
+			if (slot.procedural < 0) {
+				args.emplace_back(parameter, Value::Filename(slot.file));
+			}
+		};
+		file("base_color_file", g.baseColorTexture);
 		if (!g.unlit) {
 			args.emplace_back("metallic", g.metallicFactor);
-			args.emplace_back("metallic_file", Value::Filename(g.metallicTexture.file));
+			file("metallic_file", g.metallicTexture);
 			args.emplace_back("roughness", g.roughnessFactor);
-			args.emplace_back("roughness_file", Value::Filename(g.roughnessTexture.file));
+			file("roughness_file", g.roughnessTexture);
 			args.emplace_back("emissive", Color(g.emissiveFactor));
-			args.emplace_back("emissive_file", Value::Filename(g.emissiveTexture.file));
+			file("emissive_file", g.emissiveTexture);
 			args.emplace_back("emissive_strength", g.emissiveStrength);
 			args.emplace_back("specular", g.specularFactor);
 			args.emplace_back("specular_color", Color(g.specularColorFactor));
 			args.emplace_back("ior", g.ior);
 			if (g.normal.texture.Present()) {
-				args.emplace_back("normal_file", Value::Filename(g.normal.texture.file));
+				file("normal_file", g.normal.texture);
 				if (!g.normal.objectSpace) {
 					args.emplace_back("normal_scale", g.normal.scale);
 				}
@@ -1072,19 +1135,19 @@ namespace slab::mg::library {
 			}
 			if (g.clearcoat) {
 				args.emplace_back("clearcoat", g.clearcoatFactor);
-				args.emplace_back("clearcoat_file", Value::Filename(g.clearcoatTexture.file));
+				file("clearcoat_file", g.clearcoatTexture);
 				args.emplace_back("clearcoat_roughness", g.clearcoatRoughnessFactor);
-				args.emplace_back("clearcoat_roughness_file", Value::Filename(g.clearcoatRoughnessTexture.file));
+				file("clearcoat_roughness_file", g.clearcoatRoughnessTexture);
 			}
 			if (g.iridescence && GltfIridescenceAvailable()) {
 				args.emplace_back("iridescence", g.iridescenceFactor);
 				if (g.iridescenceTexture.Present()) {
-					args.emplace_back("iridescence_file", Value::Filename(g.iridescenceTexture.file));
+					file("iridescence_file", g.iridescenceTexture);
 				}
 				args.emplace_back("iridescence_thickness_max", g.iridescenceThicknessMaximum);
 				if (g.iridescenceThicknessTexture.Present()) {
 					args.emplace_back("iridescence_thickness_min", g.iridescenceThicknessMinimum);
-					args.emplace_back("iridescence_thickness_file", Value::Filename(g.iridescenceThicknessTexture.file));
+					file("iridescence_thickness_file", g.iridescenceThicknessTexture);
 				}
 				args.emplace_back("iridescence_ior", g.iridescenceIor);
 			}
@@ -1093,17 +1156,17 @@ namespace slab::mg::library {
 				args.emplace_back("anisotropy_cos", std::cos(g.anisotropyRotation));
 				args.emplace_back("anisotropy_sin", std::sin(g.anisotropyRotation));
 				if (g.anisotropyTexture.Present()) {
-					args.emplace_back("anisotropy_file", Value::Filename(g.anisotropyTexture.file));
+					file("anisotropy_file", g.anisotropyTexture);
 				}
 			}
 			if (g.sheen) {
 				args.emplace_back("sheen_color", Color(g.sheenColorFactor));
-				args.emplace_back("sheen_color_file", Value::Filename(g.sheenColorTexture.file));
+				file("sheen_color_file", g.sheenColorTexture);
 				args.emplace_back("sheen_roughness", g.sheenRoughnessFactor);
-				args.emplace_back("sheen_roughness_file", Value::Filename(g.sheenRoughnessTexture.file));
+				file("sheen_roughness_file", g.sheenRoughnessTexture);
 			}
 			if (g.occlusionTexture.Present()) {
-				args.emplace_back("occlusion_file", Value::Filename(g.occlusionTexture.file));
+				file("occlusion_file", g.occlusionTexture);
 				args.emplace_back("occlusion_strength", g.occlusionStrength);
 			}
 		}

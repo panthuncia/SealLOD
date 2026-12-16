@@ -38,8 +38,13 @@ namespace br::import
 		// One texture slot: the scene texture key ("#<index>"), colour space, channels and UV set; absent when the slot is.
 		json TextureSlot(const library::TextureSlot& slot)
 		{
-			return { { "file", slot.file }, { "colorSpace", static_cast<std::uint32_t>(slot.colorSpace) }, { "channels", slot.channels },
+			json out = { { "file", slot.file }, { "colorSpace", static_cast<std::uint32_t>(slot.colorSpace) }, { "channels", slot.channels },
 				{ "uvSet", slot.uvSet } };
+			if (slot.procedural >= 0) {
+				out["procedural"] = slot.procedural;
+				out["proceduralOutput"] = slot.proceduralOutput;
+			}
+			return out;
 		}
 
 		library::TextureSlot ReadTextureSlot(const json& in)
@@ -49,6 +54,8 @@ namespace br::import
 			slot.colorSpace = static_cast<slab::mg::ColorSpace>(in.at("colorSpace").get<std::uint32_t>());
 			slot.channels = in.at("channels").get<std::array<std::uint8_t, 4>>();
 			slot.uvSet = in.at("uvSet").get<std::uint32_t>();
+			slot.procedural = in.value("procedural", -1);
+			slot.proceduralOutput = in.value("proceduralOutput", std::string());
 			return slot;
 		}
 
@@ -99,6 +106,9 @@ namespace br::import
 				if (slot.Present()) textures[name] = TextureSlot(slot);
 			});
 			out["textures"] = std::move(textures);
+			json procedurals = json::array();
+			for (const auto& graph : g.procedurals) procedurals.push_back(WriteGltfProcedural(graph));
+			out["procedurals"] = std::move(procedurals);
 			return out;
 		}
 
@@ -125,10 +135,149 @@ namespace br::import
 			VisitGltfTextures(g, [&](const char* name, library::TextureSlot& slot) {
 				if (textures.contains(name)) slot = ReadTextureSlot(textures[name]);
 			});
+			for (const json& graph : in.at("procedurals")) g.procedurals.push_back(ReadGltfProcedural(graph));
 			return material;
 		}
 
 		constexpr const char* kImageKinds[] = { "file", "fileRange", "embedded" };
+
+		// KHR_texture_procedurals' ports: an object keyed by name (the extension's form), or an array of objects with a "name".
+		template <typename Visit>
+		void ForEachPort(const json& ports, const char* what, Visit&& visit)
+		{
+			if (ports.is_object()) {
+				for (const auto& [name, port] : ports.items()) visit(name, port);
+			}
+			else if (ports.is_array()) {
+				for (const json& port : ports) visit(port.at("name").get<std::string>(), port);
+			}
+			else {
+				throw std::runtime_error(std::string("KHR_texture_procedurals: '") + what + "' is not an object");
+			}
+		}
+
+		slab::mg::ProceduralInput ReadProceduralInput(const std::string& name, const json& in)
+		{
+			slab::mg::ProceduralInput r;
+			r.name = name;
+			r.type = in.value("type", std::string());
+			if (in.contains("value")) {
+				const json& value = in["value"];
+				r.hasValue = true;
+				const auto number = [&](const json& v) {
+					if (v.is_boolean()) return v.get<bool>() ? 1.0 : 0.0;
+					if (!v.is_number()) throw std::runtime_error("KHR_texture_procedurals: input '" + name + "' has a value that is not a number");
+					return v.get<double>();
+				};
+				if (value.is_string()) r.text = value.get<std::string>();
+				else if (value.is_array()) {
+					if (value.size() == 1 && value[0].is_string()) r.text = value[0].get<std::string>();
+					else for (const json& v : value) r.value.push_back(number(v));
+				}
+				else r.value.push_back(number(value));
+			}
+			if (in.contains("node")) r.node = in["node"].get<std::int32_t>();
+			if (in.contains("output") && in["output"].is_string()) r.output = in["output"].get<std::string>();
+			if (in.contains("input") && in["input"].is_string()) r.interfaceName = in["input"].get<std::string>();
+			return r;
+		}
+
+		json WriteProceduralInput(const slab::mg::ProceduralInput& in)
+		{
+			json out = { { "nodetype", "input" }, { "type", in.type } };
+			if (in.hasValue) {
+				if (in.type == "string" || in.type == "filename") out["value"] = in.text;
+				else out["value"] = in.value;
+			}
+			if (in.node >= 0) out["node"] = in.node;
+			if (!in.output.empty()) out["output"] = in.output;
+			if (!in.interfaceName.empty()) out["input"] = in.interfaceName;
+			return out;
+		}
+	}
+
+	slab::mg::ProceduralGraph ReadGltfProcedural(const json& graph)
+	{
+		if (!graph.is_object()) throw std::runtime_error("KHR_texture_procedurals: a procedural is not an object");
+		slab::mg::ProceduralGraph g;
+		g.name = graph.value("name", std::string());
+		const std::string nodetype = graph.value("nodetype", std::string("nodegraph"));
+		if (nodetype != "nodegraph") throw std::runtime_error("KHR_texture_procedurals: procedural '" + g.name + "' is a " + nodetype + ", not a nodegraph");
+		g.type = graph.value("type", std::string());
+		if (graph.contains("inputs")) {
+			ForEachPort(graph["inputs"], "inputs", [&](const std::string& name, const json& in) { g.inputs.push_back(ReadProceduralInput(name, in)); });
+		}
+		if (graph.contains("outputs")) {
+			ForEachPort(graph["outputs"], "outputs", [&](const std::string& name, const json& out) {
+				slab::mg::ProceduralOutput o;
+				o.name = name;
+				o.type = out.value("type", std::string());
+				if (out.contains("node")) o.node = out["node"].get<std::int32_t>();
+				if (out.contains("output") && out["output"].is_string()) o.output = out["output"].get<std::string>();
+				if (out.contains("input") && out["input"].is_string()) o.interfaceName = out["input"].get<std::string>();
+				g.outputs.push_back(std::move(o));
+			});
+		}
+		if (graph.contains("nodes")) {
+			if (!graph["nodes"].is_array()) throw std::runtime_error("KHR_texture_procedurals: 'nodes' is not an array");
+			for (const json& node : graph["nodes"]) {
+				slab::mg::ProceduralNode n;
+				n.name = node.value("name", std::string());
+				n.nodetype = node.at("nodetype").get<std::string>();
+				n.type = node.value("type", std::string());
+				n.nodedef = node.value("nodedef", std::string());
+				if (node.contains("inputs")) {
+					ForEachPort(node["inputs"], "inputs", [&](const std::string& name, const json& in) { n.inputs.push_back(ReadProceduralInput(name, in)); });
+				}
+				if (node.contains("outputs")) {
+					ForEachPort(node["outputs"], "outputs", [&](const std::string& name, const json& out) {
+						n.outputs.emplace_back(name, out.value("type", std::string()));
+					});
+				}
+				g.nodes.push_back(std::move(n));
+			}
+		}
+		return g;
+	}
+
+	json WriteGltfProcedural(const slab::mg::ProceduralGraph& g)
+	{
+		// Arrays of named ports rather than objects: nlohmann's objects sort their keys, and a port's position is kept.
+		json out = { { "name", g.name }, { "nodetype", "nodegraph" }, { "type", g.type } };
+		json inputs = json::array();
+		for (const auto& in : g.inputs) {
+			json port = WriteProceduralInput(in);
+			port["name"] = in.name;
+			inputs.push_back(std::move(port));
+		}
+		out["inputs"] = std::move(inputs);
+		json outputs = json::array();
+		for (const auto& o : g.outputs) {
+			json port = { { "name", o.name }, { "nodetype", "output" }, { "type", o.type } };
+			if (o.node >= 0) port["node"] = o.node;
+			if (!o.output.empty()) port["output"] = o.output;
+			if (!o.interfaceName.empty()) port["input"] = o.interfaceName;
+			outputs.push_back(std::move(port));
+		}
+		out["outputs"] = std::move(outputs);
+		json nodes = json::array();
+		for (const auto& n : g.nodes) {
+			json node = { { "name", n.name }, { "nodetype", n.nodetype }, { "type", n.type } };
+			if (!n.nodedef.empty()) node["nodedef"] = n.nodedef;
+			json nodeInputs = json::array();
+			for (const auto& in : n.inputs) {
+				json port = WriteProceduralInput(in);
+				port["name"] = in.name;
+				nodeInputs.push_back(std::move(port));
+			}
+			node["inputs"] = std::move(nodeInputs);
+			json nodeOutputs = json::array();
+			for (const auto& [name, type] : n.outputs) nodeOutputs.push_back({ { "name", name }, { "nodetype", "output" }, { "type", type } });
+			node["outputs"] = std::move(nodeOutputs);
+			nodes.push_back(std::move(node));
+		}
+		out["nodes"] = std::move(nodes);
+		return out;
 	}
 
 	nlohmann::json SceneCacheToJson(const SceneCacheDescription& scene)
@@ -253,6 +402,12 @@ namespace br::import
 				auto material = ReadMaterial(row);
 				VisitGltfTextures(material.source, [&](const char*, const library::TextureSlot& slot) {
 					if (!slot.Present()) return;
+					if (slot.procedural >= 0) {
+						if (static_cast<size_t>(slot.procedural) >= material.source.procedurals.size()) {
+							throw std::runtime_error("material procedural " + std::to_string(slot.procedural) + " is not one of the material's");
+						}
+						return;
+					}
 					const std::int64_t texture = SceneCacheTextureIndex(slot.file);
 					if (texture < 0 || texture >= static_cast<std::int64_t>(scene.textures.size())) {
 						throw std::runtime_error("material texture '" + slot.file + "' is not a scene texture");

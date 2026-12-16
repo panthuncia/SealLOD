@@ -1204,12 +1204,57 @@ struct GltfSceneDescriber {
         // OP9.5). Each texture slot names its scene texture record by key; the realizer binds the requested texture under it.
         library::GltfMaterialArguments& g = record.source;
         g.name = materialNode.value("name", "glTF_Material_" + std::to_string(materialIndex));
+        // KHR_texture_procedurals (OP9.5c): a texture info whose extension names a graph of the file's procedurals array reads
+        // that graph's output instead of its texture (the texture is the extension's fallback, not read). The material copies
+        // the graphs it uses. A graph the node table cannot build is reported, and the slot reads its fallback texture.
+        std::unordered_map<size_t, int32_t> procedurals;
+        const auto procedural = [&](library::TextureSlot& slot, const json& info) -> bool {
+            if (!info.contains("extensions") || !info["extensions"].is_object() || !info["extensions"].contains("KHR_texture_procedurals")) {
+                return false;
+            }
+            const json& ext = info["extensions"]["KHR_texture_procedurals"];
+            const json* graphs = gltf.contains("extensions") && gltf["extensions"].contains("KHR_texture_procedurals")
+                ? &gltf["extensions"]["KHR_texture_procedurals"]
+                : nullptr;
+            const size_t index = ext.value("index", static_cast<size_t>(0));
+            const std::string output = ext.contains("output") && ext["output"].is_string() ? ext["output"].get<std::string>() : std::string();
+            if (!graphs || !graphs->contains("procedurals") || !(*graphs)["procedurals"].is_array() || index >= (*graphs)["procedurals"].size()) {
+                spdlog::warn("glTF material '{}': KHR_texture_procedurals names procedural {}, which the file does not have; the slot reads its "
+                    "fallback texture", g.name, index);
+                return false;
+            }
+            int32_t local = -1;
+            if (const auto it = procedurals.find(index); it != procedurals.end()) {
+                local = it->second;
+            } else {
+                slab::mg::ProceduralGraph graph;
+                try {
+                    graph = br::import::ReadGltfProcedural((*graphs)["procedurals"][index]);
+                } catch (const std::exception& e) {
+                    spdlog::warn("glTF material '{}': KHR_texture_procedurals graph {} does not read ({}); the slot reads its fallback texture",
+                        g.name, index, e.what());
+                    return false;
+                }
+                local = static_cast<int32_t>(g.procedurals.size());
+                g.procedurals.push_back(std::move(graph));
+                procedurals.emplace(index, local);
+            }
+            if (const std::string error = slab::mg::CheckProceduralOutput(g.procedurals[local], output); !error.empty()) {
+                spdlog::warn("glTF material '{}': {}; the slot reads its fallback texture", g.name, error);
+                return false;
+            }
+            slot.file.clear();
+            slot.procedural = local;
+            slot.proceduralOutput = output;
+            return true;
+        };
         const auto bind = [&](library::TextureSlot& slot, const json& info, uint32_t texture, slab::mg::ColorSpace space,
             std::array<uint8_t, 4> channels) {
             slot.file = br::import::SceneCacheTextureKey(texture);
             slot.colorSpace = space;
             slot.channels = channels;
             slot.uvSet = ReadTextureUvSetIndex(info);
+            procedural(slot, info);
         };
         const auto f3 = [](const DirectX::XMFLOAT3& v) { return std::array<double, 3>{ v.x, v.y, v.z }; };
 

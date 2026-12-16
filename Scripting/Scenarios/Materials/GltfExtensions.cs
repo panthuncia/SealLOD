@@ -1,0 +1,148 @@
+// glTF extensions through the library (docs/material/Materials_Overhaul_Plan.md §11.5 OP9.5c): the rows of
+// gltf_extensions/ (make_fixtures.py), one file per extension, each four spheres sweeping one parameter over the base material.
+// Every row is loaded at the start, parked under the floor, and moved into place for its step:
+//   empty              no row: the floor alone (the gate finds the spheres as what the base row adds to it)
+//   base               the base material, four times
+//   <row>              each extension's row (clearcoat, sheen, ..., procedurals, dispersion, diffuse_transmission)
+//   procedurals-mtlx   the procedurals row with each sphere's material bound by material.program to its twin in
+//                      gltf_extensions/procedurals.mtlx: the same graph through the MaterialX loader
+// SARP scripts/materials_gate.py (check_gltf_extensions) judges the steps: raster against path traced per row, an extension
+// at weight 0 equal to the base, the refused and recorded-only rows equal to the base, and procedurals-mtlx equal to procedurals.
+//
+//   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
+//   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/GltfExtensions.cs --script-exit
+//
+// Environment: GLTF_EXTENSIONS_DIR (default captures/gltf_extensions), GLTF_EXTENSIONS_MODES (comma list of deferred_vsm,
+// stochastic, pathtraced; default deferred_vsm), GLTF_EXTENSIONS_PT_SPP (default 64). Per mode and step: <dir>/<mode>/<step>/:
+// raster surface and hdr at a deterministic frame (renderer.deterministic, aligned to 64); path traced accumulation.dds.
+// <dir>/gltf_extensions.json lists the rows in step order.
+using System.IO;
+using System.Linq;
+
+[Scenario("gltf-extensions", TimeoutSeconds = 60, Description = "Materials OP9.5c: glTF extensions through the library, one row per extension.")]
+public sealed class GltfExtensions : Scenario
+{
+    // Step order; "empty" and "procedurals-mtlx" are not files.
+    static readonly string[] Rows =
+    {
+        "base", "clearcoat", "sheen", "specular", "ior", "emissive_strength", "unlit", "transmission", "volume", "texture_transform",
+        "iridescence", "anisotropy", "procedurals", "dispersion", "diffuse_transmission",
+    };
+    const int Spheres = 4;
+    static readonly Vec3 Stage = (0.0, 0.5, 0.0);
+
+    public override async Task Run(ScenarioContext ctx)
+    {
+        string here = Path.Combine(ctx.ScenarioDirectory, "gltf_extensions");
+        string root = Path.GetFullPath(Environment.GetEnvironmentVariable("GLTF_EXTENSIONS_DIR") ?? "captures/gltf_extensions");
+        string[] modes = (Environment.GetEnvironmentVariable("GLTF_EXTENSIONS_MODES") ?? "deferred_vsm").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var m in modes) {
+            if (m is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown GLTF_EXTENSIONS_MODES entry '{m}'");
+        }
+        uint spp = uint.TryParse(Environment.GetEnvironmentVariable("GLTF_EXTENSIONS_PT_SPP"), out var n) && n > 0 ? n : 64u;
+
+        var scene = ctx.Scene;
+        scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
+        var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"));
+        var rows = new Dictionary<string, Model>();
+        for (int i = 0; i < Rows.Length; i++) rows[Rows[i]] = scene.Instantiate(Path.Combine(here, Rows[i] + ".glb"), position: Parked(i), name: Rows[i]);
+        await Task.WhenAll(rows.Values.Append(floor).Select(m => m.WhenReady()));
+        ctx.Camera.Fov(40).LookAt(eye: (0, 1.5, 5.4), target: (0, 0.45, 0.0));
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "gltf_extensions.json"),
+            "{\"spheres\": " + Spheres + ", \"rows\": [" + string.Join(", ", Rows.Select(r => $"\"{r}\"")) + "]}");
+        // Every row's content programs go live before the first capture.
+        await WaitForPrograms(ctx, "content programs");
+
+        string? shown = null;
+        Task Show(string? row)
+        {
+            if (shown != null) rows[shown].Position = Parked(Array.IndexOf(Rows, shown));
+            shown = row;
+            if (shown != null) rows[shown].Position = Stage;
+            return Task.CompletedTask;
+        }
+
+        foreach (string mode in modes) {
+            SetMode(ctx, mode, spp);
+            string dir = Path.Combine(root, mode);
+            await Show(null);
+            await Capture(ctx, Path.Combine(dir, "empty"), $"{mode}: empty");
+            foreach (string row in Rows) {
+                await Show(row);
+                await Capture(ctx, Path.Combine(dir, row), $"{mode}: {row}");
+            }
+        }
+        // The twins: each procedural sphere's material bound to the same graph loaded from the .mtlx.
+        for (int k = 0; k < Spheres; k++) {
+            ctx.Commands.Invoke("material.program", new { material = $"procedurals_{k}", file = Path.Combine(here, "procedurals.mtlx"), name = $"M_procedurals_{k}" });
+        }
+        await ctx.Frames(10);
+        await WaitForPrograms(ctx, "procedurals.mtlx twins");
+        await Show("procedurals");
+        foreach (string mode in modes) {
+            SetMode(ctx, mode, spp);
+            await Capture(ctx, Path.Combine(root, mode, "procedurals-mtlx"), $"{mode}: procedurals bound to procedurals.mtlx");
+        }
+        ctx.Log($"gltf-extensions: captured ({string.Join(",", modes)}); programs {ctx.Commands.Invoke("material.programs")}");
+    }
+
+    // Under the floor (it hides them from the camera and the sun), apart from each other.
+    static Vec3 Parked(int index) => (0.0, -30.0 - 3.0 * index, 0.0);
+
+    static uint s_pathTracedSpp;
+
+    static void SetMode(ScenarioContext ctx, string mode, uint spp)
+    {
+        ctx.Settings.Set("enablePathTracing", mode == "pathtraced");
+        ctx.Settings.Set("pathTracingAccumulate", mode == "pathtraced");
+        ctx.Settings.Set("pathTracingSampleLimit", mode == "pathtraced" ? spp : 0u);
+        ctx.Settings.Set("enableStochasticLighting", mode == "stochastic");
+        s_pathTracedSpp = mode == "pathtraced" ? spp : 0u;
+    }
+
+    static async Task WaitForPrograms(ScenarioContext ctx, string what)
+    {
+        for (int frame = 0; ; frame++) {
+            var stats = ctx.Commands.Invoke("material.programs");
+            int pending = stats.GetProperty("pending_rows").GetInt32();
+            if (pending == 0 && frame > 2) { ctx.Log($"gltf-extensions: {what} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); return; }
+            if (frame > 1500) throw new TimeoutException($"gltf-extensions: {what} did not go live: {pending} pending");
+            await ctx.NextFrame();
+        }
+    }
+
+    static async Task Capture(ScenarioContext ctx, string directory, string what)
+    {
+        await ctx.Frames(10);
+        await ctx.WaitUntilStable();
+        await ctx.Frames(20);
+        if (s_pathTracedSpp != 0u) {
+            // A fresh accumulation of the step's scene (see KindMix.cs).
+            ctx.Settings.Set("pathTracingAccumulate", false);
+            await WaitForAccumulating(ctx, false);
+            ctx.Settings.Set("pathTracingAccumulate", true);
+            await WaitForAccumulating(ctx, true);
+            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "accumulation.dds"), target = "accumulation",
+                spp = s_pathTracedSpp }, TimeSpan.FromSeconds(30));
+        } else {
+            var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
+            ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
+            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },
+                at_frame = atFrame, timeout_seconds = 20.0 });
+            ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
+        }
+        ctx.Log($"gltf-extensions: {what} captured to {directory}");
+    }
+
+    static async Task WaitForAccumulating(ScenarioContext ctx, bool accumulating)
+    {
+        for (int frame = 0; frame < 600; frame++) {
+            await ctx.NextFrame();
+            var state = ctx.Commands.Invoke("pathtracing.get");
+            if (state.GetProperty("accumulating").GetBoolean() == accumulating
+                && (!accumulating || state.GetProperty("accumulated_frames").GetUInt64() < 16)) return;
+        }
+        throw new TimeoutException($"path tracing accumulation did not become {(accumulating ? "active" : "inactive")}");
+    }
+}

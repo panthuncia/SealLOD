@@ -419,8 +419,8 @@ namespace br::materials {
 		MaterialDescriptionGraph result;
 		library::GltfMaterialArguments g = source.gltf;
 		const auto bind = [&](library::TextureSlot& slot) {
-			if (!slot.Present()) {
-				return;
+			if (!slot.Present() || slot.procedural >= 0) {
+				return; // absent, or a KHR_texture_procedurals output: no texture to bind (OP9.5c)
 			}
 			const auto found = source.textures.find(slot.file);
 			const std::shared_ptr<TextureAsset> asset = found != source.textures.end() ? found->second : nullptr;
