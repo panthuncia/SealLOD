@@ -30,6 +30,14 @@ inline br::ComputePipelineDesc ComputePipeline(std::wstring path, std::wstring e
 	return desc;
 }
 
+// TextureFactory's GPU block compressors (BC7CompressionPass): BC7 mode 6, or BC6H for HDR textures (the prefiltered
+// environment cache). The preprocess compiles both (PrecompileRecordedShaderArtifacts), so the job that first needs one
+// compiles nothing (D84).
+inline br::ComputePipelineDesc TextureBlockCompressionPipeline(bool bc6h) {
+	return bc6h ? ComputePipeline(L"shaders/Utilities/bc6h_compress.hlsl", L"BC6HCompressCS", "BC6HCompression")
+	            : ComputePipeline(L"shaders/Utilities/bc7_compress_mode6.hlsl", L"BC7CompressMode6CS", "BC7Compression[Mode6]");
+}
+
 // The host's ray hit defines every pipeline that traces CLod's BVH compiles with (clod::CLodHostRayHitDefines: the material
 // program table's coverage dispatch, OP6.3c). Read at each declaration; BrCLodHost.cpp.
 std::vector<br::PipelineShaderDefine> CLodRtHitDefines();

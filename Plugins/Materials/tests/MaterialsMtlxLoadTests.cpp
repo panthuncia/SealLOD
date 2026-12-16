@@ -28,7 +28,10 @@
 #include <vector>
 
 #include "Materials/MaterialsMtlx.h"
+#include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialLibrary.h"
+#include "SlabCore/MaterialProcedurals.h"
+#include "SlabCore/MaterialSurfaceShaders.h"
 #include "SlabCore/MaterialProviders.h"
 #include "SlabCore/MaterialReference.h"
 #include "SlabCore/MaterialValidate.h"
@@ -952,6 +955,172 @@ namespace {
 		}
 	}
 
+	// --- Material networks (OP9.6): a UsdShade network of MaterialX nodes, walked through the node table ---
+
+	// A network's graph against the equivalent document's: the same program (identity), the same instance values and bindings,
+	// and the same evaluation at a sample.
+	void RequireSameMaterial(const MaterialGraph& a, const MaterialGraph& b, const std::string& what) {
+		const mg::CompileResult ca = mg::CompileMaterial(a, Providers());
+		const mg::CompileResult cb = mg::CompileMaterial(b, Providers());
+		Require(ca.program && cb.program, what + ": both compile");
+		Require(ca.program->hash == cb.program->hash, what + ": program identity");
+		Require(ca.instance.values.size() == cb.instance.values.size(), what + ": instance values");
+		for (size_t i = 0; i < ca.instance.values.size(); ++i) {
+			for (uint32_t c = 0; c < 16; ++c) {
+				RequireNear(ca.instance.values[i].f[c], cb.instance.values[i].f[c], 0.0, what + ": instance value " + std::to_string(i));
+			}
+		}
+		Require(ca.instance.block == cb.instance.block, what + ": constant block");
+		Require(ca.instance.bindings.size() == cb.instance.bindings.size(), what + ": bindings");
+		const ReferenceMaterial ea = Evaluate(a), eb = Evaluate(b);
+		Require(ea.form.closures.size() == eb.form.closures.size(), what + ": closures");
+		RequireNear(ea.coverage, eb.coverage, 1e-12, what + ": coverage");
+	}
+
+	void TestNetworks() {
+		using mg::ProceduralGraph;
+		using mg::ProceduralInput;
+		using mg::ProceduralNode;
+		const auto value = [](std::string name, std::string type, std::vector<double> v) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.type = std::move(type);
+			in.hasValue = true;
+			in.value = std::move(v);
+			return in;
+		};
+		const auto text = [](std::string name, std::string type, std::string t, std::string colorspace = {}) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.type = std::move(type);
+			in.hasValue = true;
+			in.text = std::move(t);
+			in.colorspace = std::move(colorspace);
+			return in;
+		};
+		const auto link = [](std::string name, std::string type, int32_t node, std::string output = {}) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.type = std::move(type);
+			in.node = node;
+			in.output = std::move(output);
+			return in;
+		};
+		const auto node = [](std::string name, std::string nodedef, std::vector<ProceduralInput> inputs) {
+			ProceduralNode n;
+			n.name = std::move(name);
+			n.nodedef = std::move(nodedef);
+			n.inputs = std::move(inputs);
+			return n;
+		};
+		const auto document = [](const std::string& body) {
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n" + body +
+				"  <surfacematerial name=\"M\" type=\"material\">\n    <input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"S\" />\n"
+				"  </surfacematerial>\n</materialx>\n");
+			Require(!r.HasErrors(), "network document loads");
+			return Material(r, "M").graph;
+		};
+		const auto walk = [](const ProceduralGraph& network, uint32_t shader) {
+			const std::string check = mg::CheckSurfaceNetwork(network, shader);
+			Require(check.empty(), "network checks: " + check);
+			mg::MaterialGraphBuilder b("network");
+			mg::BuildSurfaceNetwork(b, network, shader);
+			return b.Build();
+		};
+
+		// Each shader with no inputs set: every default the table holds against MaterialX's definition.
+		for (const auto& [nodedef, category] : { std::pair{ "ND_open_pbr_surface_surfaceshader", "open_pbr_surface" },
+				 std::pair{ "ND_gltf_pbr_surfaceshader", "gltf_pbr" }, std::pair{ "ND_UsdPreviewSurface_surfaceshader", "UsdPreviewSurface" } }) {
+			ProceduralGraph network;
+			network.name = category;
+			network.nodes = { node("S", nodedef, {}) };
+			RequireSameMaterial(walk(network, 0), document(std::string("  <") + category + " name=\"S\" type=\"surfaceshader\" />\n"),
+				std::string(category) + " defaults");
+		}
+		// UsdPreviewSurface (brlib's br_usd_preview_surface_*, W122): a textured diffuse colour through a primvar's UV, a
+		// connected normal, the specular workflow, the clearcoat, an opacity threshold.
+		{
+			ProceduralGraph network;
+			network.name = "preview";
+			network.nodes = {
+				node("S", "ND_UsdPreviewSurface_surfaceshader",
+					{ link("diffuseColor", "color3", 1), value("useSpecularWorkflow", "integer", { 1.0 }), value("specularColor", "color3", { 1.0, 0.7, 0.3 }),
+						value("roughness", "float", { 0.25 }), link("normal", "vector3", 3), value("clearcoat", "float", { 0.5 }),
+						value("clearcoatRoughness", "float", { 0.1 }), value("opacityThreshold", "float", { 0.5 }), link("opacity", "float", 4) }),
+				node("I_color", "ND_image_color3", { text("file", "filename", "textures/albedo.png", "srgb_texture"), link("texcoord", "vector2", 2) }),
+				node("I_uv", "ND_geompropvalue_vector2", { text("geomprop", "string", "st") }),
+				node("I_normal", "ND_image_vector3", { text("file", "filename", "textures/normal.png"), link("texcoord", "vector2", 2) }),
+				node("I_opacity", "ND_image_float", { text("file", "filename", "textures/mask.png"), link("texcoord", "vector2", 2) }),
+			};
+			const MaterialGraph a = walk(network, 0);
+			const MaterialGraph b = document(R"(  <geompropvalue name="I_uv" type="vector2"><input name="geomprop" type="string" value="st" /></geompropvalue>
+  <image name="I_color" type="color3"><input name="file" type="filename" value="textures/albedo.png" colorspace="srgb_texture" /><input name="texcoord" type="vector2" nodename="I_uv" /></image>
+  <image name="I_normal" type="vector3"><input name="file" type="filename" value="textures/normal.png" /><input name="texcoord" type="vector2" nodename="I_uv" /></image>
+  <image name="I_opacity" type="float"><input name="file" type="filename" value="textures/mask.png" /><input name="texcoord" type="vector2" nodename="I_uv" /></image>
+  <UsdPreviewSurface name="S" type="surfaceshader">
+    <input name="diffuseColor" type="color3" nodename="I_color" />
+    <input name="useSpecularWorkflow" type="integer" value="1" />
+    <input name="specularColor" type="color3" value="1, 0.7, 0.3" />
+    <input name="roughness" type="float" value="0.25" />
+    <input name="normal" type="vector3" nodename="I_normal" />
+    <input name="clearcoat" type="float" value="0.5" />
+    <input name="clearcoatRoughness" type="float" value="0.1" />
+    <input name="opacityThreshold" type="float" value="0.5" />
+    <input name="opacity" type="float" nodename="I_opacity" />
+  </UsdPreviewSurface>
+)");
+			RequireSameMaterial(a, b, "UsdPreviewSurface network");
+			Require(a.outputs.alphaMode == mg::AlphaMode::Mask, "UsdPreviewSurface network: a mask");
+			Require(Evaluate(a).form.closures.size() == 2, "UsdPreviewSurface network: base, clearcoat");
+		}
+		// OpenPBR with a procedural (a checker from texcoord) and a primvar read (a float stream) driving the coat.
+		{
+			ProceduralGraph network;
+			network.name = "openpbr";
+			network.nodes = {
+				node("S", "ND_open_pbr_surface_surfaceshader",
+					{ link("base_color", "color3", 1), value("base_metalness", "float", { 0.0 }), value("specular_roughness", "float", { 0.35 }),
+						link("coat_weight", "float", 4), value("coat_roughness", "float", { 0.05 }) }),
+				node("N_mix", "ND_mix_color3", { value("bg", "color3", { 0.8, 0.1, 0.1 }), value("fg", "color3", { 0.9, 0.9, 0.9 }), link("mix", "float", 2) }),
+				node("N_mod", "ND_modulo_float", { link("in1", "float", 3), value("in2", "float", { 2.0 }) }),
+				node("N_floor", "ND_floor_float", { link("in", "float", 5) }),
+				node("N_mask", "ND_geompropvalue_float", { text("geomprop", "string", "example.mask"), value("default", "float", { 0.0 }) }),
+				node("N_u", "ND_extract_vector2", { link("in", "vector2", 6), value("index", "integer", { 0.0 }) }),
+				node("N_uv", "ND_texcoord_vector2", { value("index", "integer", { 0.0 }) }),
+			};
+			const MaterialGraph a = walk(network, 0);
+			const MaterialGraph b = document(R"(  <texcoord name="N_uv" type="vector2"><input name="index" type="integer" value="0" /></texcoord>
+  <extract name="N_u" type="float"><input name="in" type="vector2" nodename="N_uv" /><input name="index" type="integer" value="0" /></extract>
+  <floor name="N_floor" type="float"><input name="in" type="float" nodename="N_u" /></floor>
+  <modulo name="N_mod" type="float"><input name="in1" type="float" nodename="N_floor" /><input name="in2" type="float" value="2" /></modulo>
+  <mix name="N_mix" type="color3"><input name="bg" type="color3" value="0.8, 0.1, 0.1" /><input name="fg" type="color3" value="0.9, 0.9, 0.9" /><input name="mix" type="float" nodename="N_mod" /></mix>
+  <geompropvalue name="N_mask" type="float"><input name="geomprop" type="string" value="example.mask" /><input name="default" type="float" value="0" /></geompropvalue>
+  <open_pbr_surface name="S" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="N_mix" />
+    <input name="base_metalness" type="float" value="0" />
+    <input name="specular_roughness" type="float" value="0.35" />
+    <input name="coat_weight" type="float" nodename="N_mask" />
+    <input name="coat_roughness" type="float" value="0.05" />
+  </open_pbr_surface>
+)");
+			RequireSameMaterial(a, b, "OpenPBR network");
+			Require(a.functions.size() == b.functions.size() && a.functions.size() >= 2, "OpenPBR network: the base and coat functions");
+		}
+		// Refusals: standard_surface (W137), an unknown shader input, a brlib node, a shader that is not one.
+		{
+			ProceduralGraph network;
+			network.name = "refused";
+			network.nodes = { node("S", "ND_standard_surface_surfaceshader", {}) };
+			Require(mg::CheckSurfaceNetwork(network, 0).find("W137") != std::string::npos, "standard_surface refused");
+			network.nodes = { node("S", "ND_open_pbr_surface_surfaceshader", { value("no_such_input", "float", { 1.0 }) }) };
+			Require(mg::CheckSurfaceNetwork(network, 0).find("no_such_input") != std::string::npos, "unknown input refused");
+			network.nodes = { node("S", "ND_mix_color3", {}) };
+			Require(!mg::CheckSurfaceNetwork(network, 0).empty(), "a non-shader refused");
+			network.nodes = { node("S", "ND_open_pbr_surface_surfaceshader", { link("base_color", "color3", 1) }), node("B", "ND_br_ior_f0_float", {}) };
+			Require(!mg::CheckSurfaceNetwork(network, 0).empty(), "a brlib node refused");
+		}
+	}
+
 	// --- Invalid documents ---
 
 	void TestInvalid() {
@@ -1129,6 +1298,7 @@ int main(int argc, char** argv) {
 		{ "KindsAndCustomNodes", TestKindsAndCustomNodes },
 		{ "StandardSurfaces", TestStandardSurfaces },
 		{ "SurfaceFunctions", TestSurfaceFunctions },
+		{ "Networks", TestNetworks },
 		{ "Invalid", TestInvalid },
 	};
 	int failures = 0;

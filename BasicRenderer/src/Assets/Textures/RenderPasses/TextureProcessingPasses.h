@@ -295,5 +295,9 @@ class TextureFactory::BC7CompressionReadbackPass
         std::vector<std::shared_ptr<BC7CompressionJob>> m_pending;
         mutable std::mutex m_pendingMutex;
         std::shared_ptr<br::FrameReadbackCaptures> m_readbackService;
+        // One timeline for every readback batch, a new value each (D84): a timeline made per batch died with its job's
+        // readback while its handle was still in the runtime's records, which then read a stale handle every frame.
+        std::shared_ptr<rhi::TimelinePtr> m_readbackTimeline;
+        uint64_t m_readbackTimelineValue = 0;
         std::atomic_bool m_declaredResourcesChanged = true;
     };

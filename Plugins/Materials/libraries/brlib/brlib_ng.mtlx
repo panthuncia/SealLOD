@@ -894,6 +894,97 @@
     <output name="out" type="brsurface" nodename="G_base" />
   </nodegraph>
 
+  <!-- UsdPreviewSurface (OP9.6, W122), as MaterialX's ND_UsdPreviewSurface_surfaceshader reads: the metallic workflow's base
+       (diffuse = diffuseColor (1 - metallic), F0 = mix(F0(ior), diffuseColor, metallic)), the specular workflow's base
+       (diffuse = diffuseColor, F0 = specularColor; useSpecularWorkflow is structure, so the caller picks the function) and the
+       clearcoat, an untinted coat of index 1.5 whose thickness and medium distance are 0.1 mm (MaterialsMtlx.h
+       kStandInCoatThickness). `normal` is a world normal: the caller decodes UsdPreviewSurface's tangent-space normal. -->
+  <nodedef name="ND_br_usd_preview_surface_base" node="br_usd_preview_surface_base" nodegroup="pbr" doc="UsdPreviewSurface's metallic workflow base slab.">
+    <input name="diffuseColor" type="color3" value="0.18, 0.18, 0.18" />
+    <input name="metallic" type="float" value="0" />
+    <input name="ior" type="float" value="1.5" />
+    <input name="roughness" type="float" value="0.5" />
+    <input name="emissiveColor" type="color3" value="0, 0, 0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_usd_preview_surface_base" nodedef="ND_br_usd_preview_surface_base">
+    <br_ior_f0 name="P_iorf0" type="float">
+      <input name="ior" type="float" interfacename="ior" />
+    </br_ior_f0>
+    <multiply name="P_f0_dielectric" type="color3">
+      <input name="in1" type="color3" value="1, 1, 1" />
+      <input name="in2" type="float" nodename="P_iorf0" />
+    </multiply>
+    <mix name="P_f0" type="color3">
+      <input name="bg" type="color3" nodename="P_f0_dielectric" />
+      <input name="fg" type="color3" interfacename="diffuseColor" />
+      <input name="mix" type="float" interfacename="metallic" />
+    </mix>
+    <subtract name="P_dielectric_share" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" interfacename="metallic" />
+    </subtract>
+    <multiply name="P_diffuse" type="color3">
+      <input name="in1" type="color3" interfacename="diffuseColor" />
+      <input name="in2" type="float" nodename="P_dielectric_share" />
+    </multiply>
+    <br_slab name="P_base" type="brsurface">
+      <input name="diffuse_albedo" type="color3" nodename="P_diffuse" />
+      <input name="f0" type="color3" nodename="P_f0" />
+      <input name="roughness" type="float" interfacename="roughness" />
+      <input name="emission" type="color3" interfacename="emissiveColor" />
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_slab>
+    <output name="out" type="brsurface" nodename="P_base" />
+  </nodegraph>
+
+  <nodedef name="ND_br_usd_preview_surface_specular_base" node="br_usd_preview_surface_specular_base" nodegroup="pbr" doc="UsdPreviewSurface's specular workflow base slab.">
+    <input name="diffuseColor" type="color3" value="0.18, 0.18, 0.18" />
+    <input name="specularColor" type="color3" value="0, 0, 0" />
+    <input name="roughness" type="float" value="0.5" />
+    <input name="emissiveColor" type="color3" value="0, 0, 0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_usd_preview_surface_specular_base" nodedef="ND_br_usd_preview_surface_specular_base">
+    <br_slab name="S_base" type="brsurface">
+      <input name="diffuse_albedo" type="color3" interfacename="diffuseColor" />
+      <input name="f0" type="color3" interfacename="specularColor" />
+      <input name="roughness" type="float" interfacename="roughness" />
+      <input name="emission" type="color3" interfacename="emissiveColor" />
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_slab>
+    <output name="out" type="brsurface" nodename="S_base" />
+  </nodegraph>
+
+  <nodedef name="ND_br_usd_preview_surface_clearcoat" node="br_usd_preview_surface_clearcoat" nodegroup="pbr" doc="UsdPreviewSurface's clearcoat over a surface.">
+    <input name="base" type="brsurface" value="" doc="The surface beneath." />
+    <input name="clearcoat" type="float" value="0" />
+    <input name="clearcoatRoughness" type="float" value="0.01" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_usd_preview_surface_clearcoat" nodedef="ND_br_usd_preview_surface_clearcoat">
+    <br_slab name="Q_coat" type="brsurface">
+      <input name="diffuse_albedo" type="color3" value="0, 0, 0" />
+      <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+      <input name="roughness" type="float" interfacename="clearcoatRoughness" />
+      <input name="medium" type="boolean" value="true" />
+      <input name="medium_transmittance" type="color3" value="1, 1, 1" />
+      <input name="medium_distance" type="float" value="0.0001" unittype="distance" unit="meter" />
+    </br_slab>
+    <br_weight name="Q_top" type="brsurface">
+      <input name="in" type="brsurface" nodename="Q_coat" />
+      <input name="weight" type="float" interfacename="clearcoat" />
+    </br_weight>
+    <br_layer name="Q_layer" type="brsurface">
+      <input name="top" type="brsurface" nodename="Q_top" />
+      <input name="base" type="brsurface" interfacename="base" />
+      <input name="thickness" type="float" value="0.0001" unittype="distance" unit="meter" />
+    </br_layer>
+    <output name="out" type="brsurface" nodename="Q_layer" />
+  </nodegraph>
+
   <!-- KHR_materials_unlit: the colour is the radiance the surface leaves with, lit by nothing: emission, no diffuse, no
        specular (F0 0, so the derived F90 is 0). -->
   <nodedef name="ND_br_gltf_unlit" node="br_gltf_unlit" nodegroup="pbr" doc="glTF's unlit surface.">

@@ -21,6 +21,7 @@
 #include <stdexcept>
 
 #include "SlabCore/MaterialLibraryFunctions.h"
+#include "SlabCore/MaterialSurfaceShaders.h"
 #include "SlabCore/MaterialValidate.h"
 #include "SlabCore/SlabKinds.h"
 
@@ -73,31 +74,6 @@ namespace materials::mtlx {
 					}
 				}
 			}
-		}
-
-		// --- Standard surface shaders (plan §3.0) ---------------------------------------------------------------------------
-
-		enum class StandardShader { None, OpenPbr, StandardSurface, GltfPbr, UsdPreviewSurface };
-
-		bool IsStandardShaderNode(std::string_view category) {
-			return category == "open_pbr_surface" || category == "standard_surface" || category == "gltf_pbr" || category == "UsdPreviewSurface";
-		}
-
-		// Recognised by (node, version) through the definition MaterialX resolved (language reference §1.7).
-		StandardShader RecogniseShader(const std::string& nodedef) {
-			if (nodedef == "ND_open_pbr_surface_surfaceshader") {
-				return StandardShader::OpenPbr;
-			}
-			if (nodedef == "ND_standard_surface_surfaceshader" || nodedef == "ND_standard_surface_surfaceshader_100") {
-				return StandardShader::StandardSurface;
-			}
-			if (nodedef == "ND_gltf_pbr_surfaceshader") {
-				return StandardShader::GltfPbr;
-			}
-			if (nodedef == "ND_UsdPreviewSurface_surfaceshader") {
-				return StandardShader::UsdPreviewSurface;
-			}
-			return StandardShader::None;
 		}
 
 		std::string KindNameOf(std::string_view node) {
@@ -515,7 +491,7 @@ namespace materials::mtlx {
 					}
 					Throw(DiagnosticCode::UnknownNode, where, "no node definition for " + category + " of type " + node->getType());
 				}
-				if (IsStandardShaderNode(category) || nodedef->getType() == "surfaceshader") {
+				if (IsSurfaceShaderNode(category) || nodedef->getType() == "surfaceshader") {
 					Throw(DiagnosticCode::LoadFailed, where, "a shader node outside a surfacematerial's surfaceshader");
 				}
 				const NodeDefId row = FindNodeDef(nodedef->getName());
@@ -1159,9 +1135,9 @@ namespace materials::mtlx {
 					Throw(shader->hasVersionString() ? DiagnosticCode::UnknownVersion : DiagnosticCode::UnknownNode, shader->getNamePath(),
 						"no definition of " + category + (shader->hasVersionString() ? " version " + shader->getVersionString() : std::string()));
 				}
-				const StandardShader kind = RecogniseShader(nodedef->getName());
-				if (kind == StandardShader::None) {
-					if (IsStandardShaderNode(category)) {
+				const SurfaceShader kind = RecogniseSurfaceShader(nodedef->getName());
+				if (kind == SurfaceShader::None) {
+					if (IsSurfaceShaderNode(category)) {
 						Throw(DiagnosticCode::UnknownVersion, shader->getNamePath(),
 							category + " version " + nodedef->getVersionString() + " (" + nodedef->getName() + ") is not a recognised version");
 					}
@@ -1169,18 +1145,13 @@ namespace materials::mtlx {
 						"shader " + category + " is not mapped: only the standard surface shaders are (BSDF graph translation is OP9's)");
 				}
 				CheckInputs(shader, nodedef);
-				StandIn s{ *this, scope, shader, nodedef };
-				switch (kind) {
-				case StandardShader::OpenPbr: s.OpenPbr(); break;
-				case StandardShader::StandardSurface: s.StandardSurface(); break;
-				case StandardShader::GltfPbr: s.GltfPbr(); break;
-				case StandardShader::UsdPreviewSurface: s.UsdPreviewSurface(); break;
-				case StandardShader::None: break;
-				}
+				ShaderInputs inputs{ *this, scope, shader, nodedef };
+				std::set<std::string> read;
+				BuildSurfaceShader(m_b, kind, shader->getName(), inputs, &read);
 				// Inputs the mapping does not read are reported, so a document is not silently simplified.
 				std::string unread;
 				for (const mx::InputPtr& i : shader->getInputs()) {
-					if (!s.read.count(i->getName())) {
+					if (!read.count(i->getName())) {
 						unread += (unread.empty() ? "" : ", ") + i->getName();
 					}
 				}
@@ -1190,226 +1161,30 @@ namespace materials::mtlx {
 				}
 			}
 
-			// The standard surface shaders (plan §3.0) through brlib's surface functions (brlib_ng.mtlx, OP9.5): a base function and
-			// one function per layer the shader has (a coat, a sheen or fuzz), each called only when its weight is connected or a
-			// literal other than 0, so which closures exist is structure. Opacity becomes coverage. UsdPreviewSurface is still a
-			// stand-in built here (Base, Coat) until OP9.6.
-			struct StandIn {
+			// A shader node's inputs for the standard surface shaders' mapping (SlabCore MaterialSurfaceShaders.h, OP9.6): resolved from
+			// the document as any material input is.
+			struct ShaderInputs final : SurfaceShaderInputs {
 				Loader& l;
 				int scope;
 				mx::ConstNodePtr node;
 				mx::ConstNodeDefPtr nodedef;
-				std::set<std::string> read;
-
-				MaterialGraphBuilder& B() { return l.m_b; }
-
-				Bound Get(const std::string& name, BaseType type) {
-					read.insert(name);
-					return l.MaterialInput(scope, node, nodedef, name, type);
+				ShaderInputs(Loader& loader, int s, mx::ConstNodePtr n, mx::ConstNodeDefPtr d) : l(loader), scope(s), node(std::move(n)), nodedef(std::move(d)) {}
+				SurfaceShaderInput Get(const std::string& name, BaseType type) override {
+					const Bound b = l.MaterialInput(scope, node, nodedef, name, type);
+					SurfaceShaderInput r;
+					r.kind = b.kind == Bound::Kind::Connected ? SurfaceShaderInput::Kind::Connected
+						: b.kind == Bound::Kind::Literal ? SurfaceShaderInput::Kind::Literal : SurfaceShaderInput::Kind::Unset;
+					r.port = b.port;
+					r.value = b.value;
+					return r;
 				}
-				Port P(const std::string& name, BaseType type) { return l.Materialize(Get(name, type), type, node->getNamePath() + "/" + name); }
-				// Whether an input selects structure: connected, or a literal other than `neutral`.
-				bool Present(const std::string& name, BaseType type, double neutral) {
-					const Bound b = Get(name, type);
-					if (b.kind == Bound::Kind::Connected) {
-						return true;
-					}
-					if (b.kind == Bound::Kind::Unset) {
-						return false;
-					}
-					for (uint32_t c = 0; c < b.value.Components(); ++c) {
-						if (b.value.f[c] != neutral) {
-							return true;
-						}
-					}
-					return false;
-				}
-				bool Connected(const std::string& name, BaseType type) { return Get(name, type).kind == Bound::Kind::Connected; }
-
-				Port Op2(const char* op, BaseType type, Port a, Port b) { return { B().Node(op, type, { Arg("in1", a), Arg("in2", b) }), 0 }; }
-				Port Mul(BaseType type, Port a, Port b) { return Op2("multiply", type, a, b); }
-				Port OneMinus(Port x) { return Op2("subtract", BaseType::Float, B().Float(1.0), x); }
-				Port Lerp(BaseType type, Port bg, Port fg, Port mix) { return { B().Node("mix", type, { Arg("bg", bg), Arg("fg", fg), Arg("mix", mix) }), 0 }; }
-				Port Grey(Port x) { return Mul(BaseType::Color3, B().Color(1.0, 1.0, 1.0), x); }
-				// Normal-incidence reflectance of a dielectric of index `ior` in air: ((ior - 1) / (ior + 1))^2.
-				Port F0(Port ior) {
-					const Port a = Op2("subtract", BaseType::Float, ior, B().Float(1.0));
-					const Port b = Op2("add", BaseType::Float, ior, B().Float(1.0));
-					const Port r = Op2("divide", BaseType::Float, a, b);
-					return Mul(BaseType::Float, r, r);
-				}
-
-				// The shader's inputs (with their types) as the function's arguments of the same names; an input marked
-				// ifConnected is passed only when connected (a normal: unconnected, the function's own geometric normal).
-				struct In {
-					const char* name;
-					BaseType type;
-					bool ifConnected = false;
-				};
-				std::vector<Arg> Args(std::initializer_list<In> inputs) {
-					std::vector<Arg> args;
-					for (const In& in : inputs) {
-						if (in.ifConnected && !Connected(in.name, in.type)) {
-							continue;
-						}
-						args.emplace_back(in.name, P(in.name, in.type));
-					}
-					return args;
-				}
-				// A call of the brlib surface function `definition`; a layer function gets the surface beneath as `base`.
-				Port Call(const char* definition, std::vector<Arg> args, const char* suffix, std::optional<Port> base = std::nullopt) {
-					if (base) {
-						args.emplace_back("base", *base);
-					}
-					const uint32_t fn = slab::mg::library::LibraryFunction(B(), definition);
-					return { B().Call(fn, args, node->getName() + "/" + suffix), 0 };
-				}
-
-				// UsdPreviewSurface's stand-in pieces (OP9.6 moves it onto a brlib function).
-				Port Base(Port baseColor, Port metal, Port f0Dielectric, Port roughness, Port emission, std::optional<Port> normal) {
-					std::vector<Arg> args;
-					args.emplace_back("diffuse_albedo", Mul(BaseType::Color3, baseColor, OneMinus(metal)));
-					args.emplace_back("f0", Lerp(BaseType::Color3, f0Dielectric, baseColor, metal));
-					args.emplace_back("roughness", roughness);
-					args.emplace_back("emission", emission);
-					if (normal) {
-						args.emplace_back("normal", *normal);
-					}
-					return { B().Closure("br_slab", args, node->getName() + "/base"), 0 };
-				}
-				Port Coat(Port surface, Port weight, Port roughness, Port ior) {
-					std::vector<Arg> args;
-					args.emplace_back("diffuse_albedo", Value::Color3(0, 0, 0));
-					args.emplace_back("f0", Grey(F0(ior)));
-					args.emplace_back("roughness", roughness);
-					args.emplace_back("medium", Value::Boolean(true));
-					args.emplace_back("medium_transmittance", B().Color(1.0, 1.0, 1.0));
-					args.emplace_back("medium_distance", kStandInCoatThickness);
-					const Port coat{ B().Closure("br_slab", args, node->getName() + "/coat"), 0 };
-					const Port top{ B().Weight(coat, weight, node->getName() + "/coat_weight"), 0 };
-					return { B().Layer(top, surface, kStandInCoatThickness, 1.0, node->getName() + "/coat_layer"), 0 };
-				}
-
-				void OpenPbr() {
-					Port surface = Call("ND_br_open_pbr_base",
-						Args({ { "base_weight", BaseType::Float }, { "base_color", BaseType::Color3 }, { "base_metalness", BaseType::Float },
-							{ "base_diffuse_roughness", BaseType::Float }, { "specular_weight", BaseType::Float }, { "specular_color", BaseType::Color3 },
-							{ "specular_roughness", BaseType::Float }, { "specular_ior", BaseType::Float }, { "emission_luminance", BaseType::Float },
-							{ "emission_color", BaseType::Color3 }, { "geometry_normal", BaseType::Vector3, true } }),
-						"base");
-					const bool coat = Present("coat_weight", BaseType::Float, 0.0);
-					if (coat) {
-						surface = Call("ND_br_open_pbr_coat",
-							Args({ { "coat_weight", BaseType::Float }, { "coat_color", BaseType::Color3 }, { "coat_roughness", BaseType::Float },
-								{ "coat_ior", BaseType::Float }, { "coat_darkening", BaseType::Float }, { "geometry_coat_normal", BaseType::Vector3, true } }),
-							"coat", surface);
-					}
-					if (Present("fuzz_weight", BaseType::Float, 0.0)) {
-						// The fuzz follows the base's normal when there is no coat, else the geometric one (br_openpbr_surface's rule).
-						surface = Call("ND_br_open_pbr_fuzz",
-							Args({ { "fuzz_weight", BaseType::Float }, { "fuzz_color", BaseType::Color3 }, { "fuzz_roughness", BaseType::Float },
-								{ "geometry_normal", BaseType::Vector3, !coat } }),
-							"fuzz", surface);
-					}
-					B().Outputs().surface = surface;
-					if (Present("geometry_opacity", BaseType::Float, 1.0)) {
-						B().Outputs().coverage = P("geometry_opacity", BaseType::Float);
-						B().Outputs().alphaMode = AlphaMode::Blend;
-					}
-				}
-
-				void StandardSurface() {
-					Port surface = Call("ND_br_standard_surface_base",
-						Args({ { "base", BaseType::Float }, { "base_color", BaseType::Color3 }, { "diffuse_roughness", BaseType::Float },
-							{ "metalness", BaseType::Float }, { "specular", BaseType::Float }, { "specular_color", BaseType::Color3 },
-							{ "specular_roughness", BaseType::Float }, { "specular_IOR", BaseType::Float }, { "emission", BaseType::Float },
-							{ "emission_color", BaseType::Color3 }, { "normal", BaseType::Vector3, true } }),
-						"base");
-					const bool coat = Present("coat", BaseType::Float, 0.0);
-					if (coat) {
-						surface = Call("ND_br_standard_surface_coat",
-							Args({ { "coat", BaseType::Float }, { "coat_color", BaseType::Color3 }, { "coat_roughness", BaseType::Float },
-								{ "coat_IOR", BaseType::Float }, { "coat_normal", BaseType::Vector3, true } }),
-							"coat", surface);
-					}
-					if (Present("sheen", BaseType::Float, 0.0)) {
-						surface = Call("ND_br_standard_surface_sheen",
-							Args({ { "sheen", BaseType::Float }, { "sheen_color", BaseType::Color3 }, { "sheen_roughness", BaseType::Float },
-								{ "normal", BaseType::Vector3, !coat } }),
-							"sheen", surface);
-					}
-					B().Outputs().surface = surface;
-					if (Present("opacity", BaseType::Color3, 1.0)) {
-						B().Outputs().coverage = { B().Node("extract", BaseType::Float, { Arg("in", P("opacity", BaseType::Color3)), Arg("index", Value::Integer(0)) }), 0 };
-						B().Outputs().alphaMode = AlphaMode::Blend;
-					}
-				}
-
-				void GltfPbr() {
-					Port surface = Call("ND_br_gltf_pbr_base",
-						Args({ { "base_color", BaseType::Color3 }, { "metallic", BaseType::Float }, { "roughness", BaseType::Float },
-							{ "normal", BaseType::Vector3, true }, { "specular", BaseType::Float }, { "specular_color", BaseType::Color3 },
-							{ "ior", BaseType::Float }, { "emissive", BaseType::Color3 }, { "emissive_strength", BaseType::Float } }),
-						"base");
-					const bool coat = Present("clearcoat", BaseType::Float, 0.0);
-					if (coat) {
-						surface = Call("ND_br_gltf_clearcoat",
-							Args({ { "clearcoat", BaseType::Float }, { "clearcoat_roughness", BaseType::Float }, { "clearcoat_normal", BaseType::Vector3, true } }),
-							"clearcoat", surface);
-					}
-					if (Present("sheen_color", BaseType::Color3, 0.0)) {
-						std::vector<Arg> args = Args({ { "sheen_color", BaseType::Color3 }, { "sheen_roughness", BaseType::Float } });
-						if (!coat && Connected("normal", BaseType::Vector3)) {
-							args.emplace_back("normal", P("normal", BaseType::Vector3));
-						}
-						surface = Call("ND_br_gltf_sheen", std::move(args), "sheen", surface);
-					}
-					MaterialOutputs& o = B().Outputs();
-					o.surface = surface;
-					if (Present("occlusion", BaseType::Float, 1.0)) {
-						o.occlusion = P("occlusion", BaseType::Float);
-					}
-					const Bound mode = Get("alpha_mode", BaseType::Integer);
-					const int32_t alphaMode = mode.kind == Bound::Kind::Literal ? mode.value.i : 0;
-					if (alphaMode == 1 || alphaMode == 2) {
-						o.alphaMode = alphaMode == 1 ? AlphaMode::Mask : AlphaMode::Blend;
-						o.coverage = P("alpha", BaseType::Float);
-						o.alphaCutoff = P("alpha_cutoff", BaseType::Float);
-					}
-				}
-
-				void UsdPreviewSurface() {
-					const Port diffuse = P("diffuseColor", BaseType::Color3);
-					const Bound workflow = Get("useSpecularWorkflow", BaseType::Integer);
-					const bool specularWorkflow = workflow.kind == Bound::Kind::Literal && workflow.value.i != 0;
-					Port metal = specularWorkflow ? B().Float(0.0) : P("metallic", BaseType::Float);
-					const Port f0d = specularWorkflow ? P("specularColor", BaseType::Color3) : Grey(F0(P("ior", BaseType::Float)));
-					std::optional<Port> normal;
-					if (Connected("normal", BaseType::Vector3)) {
-						// UsdPreviewSurface's normal is a tangent-space direction; normalmap decodes 2 in - 1.
-						const Port encoded = Op2("add", BaseType::Vector3, Mul(BaseType::Vector3, P("normal", BaseType::Vector3), B().Float(0.5)), B().Float(0.5));
-						normal = Port{ B().Node("normalmap", BaseType::Vector3, { Arg("in", encoded) }), 0 };
-					}
-					Port surface = Base(diffuse, metal, f0d, P("roughness", BaseType::Float), P("emissiveColor", BaseType::Color3), normal);
-					if (Present("clearcoat", BaseType::Float, 0.0)) {
-						surface = Coat(surface, P("clearcoat", BaseType::Float), P("clearcoatRoughness", BaseType::Float), B().Float(1.5));
-					}
-					MaterialOutputs& o = B().Outputs();
-					o.surface = surface;
-					if (Present("opacityThreshold", BaseType::Float, 0.0)) {
-						o.alphaMode = AlphaMode::Mask;
-						o.coverage = P("opacity", BaseType::Float);
-						o.alphaCutoff = P("opacityThreshold", BaseType::Float);
-					} else if (Present("opacity", BaseType::Float, 1.0)) {
-						o.alphaMode = AlphaMode::Blend;
-						o.coverage = P("opacity", BaseType::Float);
-					}
-					if (Present("occlusion", BaseType::Float, 1.0)) {
-						o.occlusion = P("occlusion", BaseType::Float);
-					}
-					if (Present("displacement", BaseType::Float, 0.0)) {
-						o.displacement = P("displacement", BaseType::Float);
-					}
+				Port Materialize(const SurfaceShaderInput& in, BaseType type, const std::string& where) override {
+					Bound b;
+					b.kind = in.kind == SurfaceShaderInput::Kind::Connected ? Bound::Kind::Connected
+						: in.kind == SurfaceShaderInput::Kind::Literal ? Bound::Kind::Literal : Bound::Kind::Unset;
+					b.port = in.port;
+					b.value = in.value;
+					return l.Materialize(b, type, where);
 				}
 			};
 

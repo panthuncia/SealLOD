@@ -145,6 +145,14 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 		for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
 		list.push_back(std::move(entry));
 	}
+	// The texture jobs' block compressors: a launch that builds a missing cache (the prefiltered environment's BC6H) must
+	// not compile its compressor on first use (D84), and a store without a recorded run never saw them.
+	for (const bool bc6h : { false, true }) {
+		const auto desc = br::render::TextureBlockCompressionPipeline(bc6h);
+		Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
+		for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
+		list.push_back(std::move(entry));
+	}
 	std::atomic<std::size_t> failed{ 0 };
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileRecordedShaderArtifacts::Switchable", list.size(),
 		[&](std::size_t index) {

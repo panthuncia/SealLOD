@@ -210,9 +210,11 @@ material. It links MaterialXCore and MaterialXFormat and exists only with `BASIC
   `LoadOptions::hostAttributes`. UDIMs, image sequences, a layer and unknown attributes leave the image unresolvable: the
   node becomes its `default` input, with `ImageUnresolved` (MaterialX's rule).
 - Standard surfaces (`open_pbr_surface`, `standard_surface`, `gltf_pbr`, `UsdPreviewSurface`) are mapped at the shader node
-  to small brlib graphs. These are **stand-ins**: base, specular and coat (coat thickness `kStandInCoatThickness`),
-  emission, opacity as coverage, glTF occlusion and USD's mask cutoff. A note lists the inputs they do not read. The real
-  library functions are OP9's. Any other shader node is `LoadFailed`.
+  to calls of brlib's surface functions (`br_open_pbr_*`, `br_standard_surface_*`, `br_gltf_*`, `br_usd_preview_surface_*`;
+  OP9.5, OP9.6), one per layer the shader has, with opacity as coverage, glTF occlusion and USD's mask cutoff. The mapping
+  is SlabCore's `MaterialSurfaceShaders.h`, shared with the network walker that reads USD's MaterialX networks
+  (`MaterialProcedurals.h` `BuildSurfaceNetwork`). A note lists the inputs they do not read. Any other shader node is
+  `LoadFailed`.
 - The result is validated (`ValidateGraph`). A material with an error renders as its proxy (`LoadedMaterial::proxy`).
 
 Tests (`MaterialsMtlxLoadTests`): all 27 fixtures load, link and evaluate, plus input classes, UV orientation, colour

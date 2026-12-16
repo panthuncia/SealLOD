@@ -16,6 +16,7 @@
 // (or its defaultgeomprop), as the MaterialX loader leaves them.
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,6 +37,7 @@ namespace slab::mg {
 		int32_t node = -1;
 		std::string output;
 		std::string interfaceName;
+		std::string colorspace; // a file input's colour space (a network's image, OP9.6): empty is the working space
 		bool operator==(const ProceduralInput&) const = default;
 	};
 
@@ -86,5 +88,17 @@ namespace slab::mg {
 
 	// The same check without a graph to build into: empty when BuildProceduralOutput would succeed, else its message.
 	std::string CheckProceduralOutput(const ProceduralGraph& graph, std::string_view output);
+
+	// A material network (OP9.6, USD): the same structure, read from a UsdShade network of MaterialX nodes (info:id ND_*, the
+	// UsdMtlx form) by BasicRenderer's USD importer, with two differences. Image nodes are mapped: a `file` input is a filename
+	// value (the texture's path as the importer resolved it) with its colour space (`colorspace`; a colour output without one
+	// reads in the working space, a non-colour output as data), as the MaterialX loader maps an image. And one node is the
+	// material's surface shader (a standard surface shader's definition: MaterialSurfaceShaders.h), built by the same mapping
+	// as the loader's, its inputs from the network: a link, an interface input, a value, or else the definition's default.
+	// standard_surface is not mapped in networks (W137). Throws std::invalid_argument as BuildProceduralOutput does.
+	// `read` gets the names of the shader inputs the mapping read.
+	void BuildSurfaceNetwork(MaterialGraphBuilder& b, const ProceduralGraph& network, uint32_t shaderNode, std::set<std::string>* read = nullptr);
+	// The same check without a graph to build into: empty when BuildSurfaceNetwork would succeed, else its message.
+	std::string CheckSurfaceNetwork(const ProceduralGraph& network, uint32_t shaderNode);
 
 } // namespace slab::mg

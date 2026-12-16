@@ -196,12 +196,10 @@ TextureBC7CompressionBindings TextureFactory::BC7CompressionPass::Declare(org::P
     const bool anyBc7 = std::any_of(bindings.jobs.begin(), bindings.jobs.end(), [](const auto& job) { return !job.bc6h; });
     const bool anyBc6h = std::any_of(bindings.jobs.begin(), bindings.jobs.end(), [](const auto& job) { return job.bc6h; });
     if (anyBc7) {
-        bindings.pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(
-            L"shaders/Utilities/bc7_compress_mode6.hlsl", L"BC7CompressMode6CS", "BC7Compression[Mode6]"));
+        bindings.pipeline = br::render::DeclarePipeline(br::render::TextureBlockCompressionPipeline(false));
     }
     if (anyBc6h) {
-        bindings.bc6hPipeline = br::render::DeclarePipeline(br::render::ComputePipeline(
-            L"shaders/Utilities/bc6h_compress.hlsl", L"BC6HCompressCS", "BC6HCompression"));
+        bindings.bc6hPipeline = br::render::DeclarePipeline(br::render::TextureBlockCompressionPipeline(true));
     }
     return bindings;
 }
@@ -459,17 +457,17 @@ TextureFactory::BC7CompressionReadbackPass::Prepare(const BC7CompressionReadback
             std::shared_ptr<rhi::TimelinePtr> timeline,
             std::vector<PendingReadback> requests,
             std::vector<std::shared_ptr<BC7CompressionJob>> jobs,
-            uint32_t frameIndex)
+            uint32_t frameIndex, uint64_t value)
             : m_service(service), m_timeline(std::move(timeline)),
               m_requests(std::move(requests)), m_jobs(std::move(jobs)),
-              m_frameIndex(frameIndex), m_signal{m_timeline->Get(), 1u} {}
+              m_frameIndex(frameIndex), m_value(value), m_signal{m_timeline->Get(), value} {}
         std::span<const org::ExternalTimelinePoint> SignalsAfterCompletion() const override {
             return {&m_signal, 1u};
         }
         void Submitted(org::SubmissionContext) const override {
             if (m_resolved.exchange(true)) return;
             for (auto& request : m_requests) {
-                m_service->AwaitCopy(m_timeline, 1u, std::move(request.readbackBuffer), request.totalSize,
+                m_service->AwaitCopy(m_timeline, m_value, std::move(request.readbackBuffer), request.totalSize,
                     std::move(request.result), std::move(request.callback));
             }
             for (const auto& job : m_jobs) {
@@ -493,12 +491,11 @@ TextureFactory::BC7CompressionReadbackPass::Prepare(const BC7CompressionReadback
         mutable std::vector<PendingReadback> m_requests;
         std::vector<std::shared_ptr<BC7CompressionJob>> m_jobs;
         uint32_t m_frameIndex;
+        uint64_t m_value;
         org::ExternalTimelinePoint m_signal{};
         mutable std::atomic<bool> m_resolved{false};
     };
 
-    auto timeline = std::make_shared<rhi::TimelinePtr>();
-    DeviceManager::GetInstance().GetDevice().CreateTimeline(*timeline);
     std::vector<PendingReadback> requests;
     std::vector<std::shared_ptr<BC7CompressionJob>> admitted;
     std::vector<std::shared_ptr<BC7CompressionJob>> waiting;
@@ -574,9 +571,16 @@ TextureFactory::BC7CompressionReadbackPass::Prepare(const BC7CompressionReadback
         waiting.push_back(job);
     }
     m_pending = std::move(waiting);
-    if (!admitted.empty()) preparation.Reserve(std::make_shared<Reservation>(
-        m_readbackService, std::move(timeline), std::move(requests),
-        std::move(admitted), preparation.frameIndex));
+    if (admitted.empty()) return frame;
+    if (!m_readbackTimeline) {
+        auto timeline = std::make_shared<rhi::TimelinePtr>();
+        if (rhi::Failed(DeviceManager::GetInstance().GetDevice().CreateTimeline(*timeline, 0, "BC7CompressionReadback")))
+            throw std::runtime_error("TextureFactory: cannot create the block compression readback timeline");
+        m_readbackTimeline = std::move(timeline);
+    }
+    preparation.Reserve(std::make_shared<Reservation>(
+        m_readbackService, m_readbackTimeline, std::move(requests),
+        std::move(admitted), preparation.frameIndex, ++m_readbackTimelineValue));
     return frame;
 }
 
