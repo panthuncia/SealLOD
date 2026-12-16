@@ -38,16 +38,20 @@ once, then work from the plan.
   OP9.4 "As built"): the terrain's material is the terrain module's document (`terrain_material.mtlx`) in two forms, the
   custom node (`M_terrain`, the default) and the `land` fold (`M_terrain_land`, `BR_TERRAIN_FORM=land`), with an example of
   each (`terrain_examples.mtlx`); W90 and W29 closed; LS6 measured (land +47% at SaveLab's terrain pose, 2.1x on the demo's
-  direct layers; both kept, Q4). Next is **OP9.5** (or OP9.6; they are independent).
-- **Next free numbers:** **D76** and **W121** (OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+  direct layers; both kept, Q4). **OP9.3c is done, not kept** (2026-12-15, §17 row): the average table packed into the GGX
+  texels' zw (bit-identical, no separate fetch) won nothing measurable on `stress` (-0.2%/-0.8%, inside the launch spread), so
+  it was reverted and OP9.3b's cost accepted (D76: the lobe's arithmetic, not the table read). Next is **OP9.5** (or OP9.6;
+  they are independent).
+- **Next free numbers:** **D77** and **W121** (OP9.3c used D76; OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
   and W109-W110; OP9.3b used W111).
 - **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.4 and preprocessed (generator 16; the
   land form's RVT bake variant is in the store from OP9.4's runs, W116); the
   demo is not preprocessed (W66: its first launch after a shader change compiles on demand, and `baselines`, `dynamic` and
   `program-kinds` failed on it in OP9.3b's demo run and passed warm). `build/materials_gate/reference` (retaken at OP9.3b, with
   `reference/op84_grass`; OP9.4 judged against it unchanged), its backup `build/materials_gate/reference_backup_20261215_op93`
-  (OP9.3's set; no longer needed after OP9.4, deletable) and `build/materials_gate/pre` (taken at OP9.4's start with
-  `--git-head`) are kept. After OP9.4 is committed and before editing: `pre-snapshot --git-head`.
+  (OP9.3's set; no longer needed after OP9.4, deletable) and `build/materials_gate/pre` (retaken at OP9.3c's start with
+  `--git-head`, so it is HEAD after OP9.4; OP9.3c left the code at HEAD) are kept. The deployed host is HEAD's again after
+  OP9.3c (SaveLab census 0 compiled). Before the next stage edits shaders, the pre bundle is current.
 
 ## 2. Read these, in this order
 
@@ -56,7 +60,7 @@ once, then work from the plan.
      points as built).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP8.1 to OP8.5 and the OP8 close-out row.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D75 and workarounds W1-W120. Next free are **D76** and **W121**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D76 and workarounds W1-W120. Next free are **D77** and **W121**.
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md) (LS1-LS6: `fold` and the `land` function are OP9's) and
    [Materials_Language_Reference.md](Materials_Language_Reference.md).
 4. The module READMEs: `Plugins/Materials/README.md`, `Plugins/ExampleMaterialKinds`, `Plugins/ExampleMaterialProviders`,
