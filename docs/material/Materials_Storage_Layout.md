@@ -22,6 +22,10 @@ read the table, the extension payloads and 32-byte records bit for bit as the CP
 `SLAB_REGISTERED_RECORD_WORDS` and `SLAB_EXTENSION_SLOTS` x `SLAB_EXTENSION_SLOT_UNITS`. With no registered extension kind
 the table and the general extension path compile out, and a closure holds the glint's 16-byte slot alone.
 
+OP9 (to OP9.8, 2026-12-16) changed no storage layout: `kRecordLayoutVersion` is still 8. The typed Fresnel and Frame
+extensions of OP9.5b (`THIN_FILM`, `ANISOTROPY`) are registered extension kinds stored as section 5.6 says, and the
+anisotropy direction is in its payload, not the basis table (Materials_Cutover.md W125).
+
 ## 1. What a covered pixel stores
 
 | Part | Where | Who has it |
@@ -78,7 +82,8 @@ A pixel is **simple** when its form, after the fit and the root normalization, i
 - exactly one closure, of kind `Slab`;
 - with `F90 = saturate(50 F0)` per channel (`SlabF90FromF0`, within 1e-6);
 - with no extension (no glint, no registered extension);
-- isotropic (layout 8 has no tangent; a future anisotropic feature makes a closure non-simple).
+- isotropic (layout 8 has no tangent; anisotropy is an extension, `ANISOTROPY` since OP9.5b, so the rule above already
+  excludes it).
 
 Anything else is allowed: coloured F0 (a specular tint folds into F0), any diffuse roughness (it is in `Emissive.a`), any
 emission, any normal. A medium flag does not matter: a lone medium slab has no diffuse lobe, and its transmittance only
@@ -210,7 +215,8 @@ two. Without it, the record is layout 7's.
 
 Entries are in closure order, and within a closure in its extension order: the glint first, then the extension nodes over
 it, inner first (MaterialGraph.h `ClosureExtensions`). A closure carries at most `kMaxExtensionsPerClosure` = 2, of
-distinct kinds; a record at most 4. A Distribution extension never sits on a Fuzz closure (no specular lobe). The encoder
+distinct kinds; a record at most 4. No extension sits on a Fuzz closure: it has no specular lobe, and every interface
+(Distribution, Fresnel, Frame) modulates that lobe (OP9.5b). The encoder
 rejects anything else; the fit reduces it first.
 
 ## 5. Payloads
@@ -242,7 +248,7 @@ returns a medium of transmittance `T(1)` over distance 1, crossed over 1 when th
 |---|---|---|---|
 | 0 | 0-29 | colour rgb | 10-bit unorm of `sqrt(c)` |
 | 0 | 30 | reserved, 0 (a fuzz is never a medium) | |
-| 0 | 31 | extended: the closure carries an extension (one whose interface it has; never a Distribution one) | |
+| 0 | 31 | extended: the closure carries an extension; 0 for a fuzz, which carries none (section 4.4) | |
 | 1 | 0-15 | fuzz roughness | unorm16 |
 | 1 | 16-17 | basis index | |
 | 1 | 18-31 | reserved, 0 | |
@@ -435,9 +441,11 @@ The coordinator folds these in.
 - Coat darkening: the field exists (section 5.1), but the normal form has no darkening, so it is always 1.
 - Registered cover kinds are their closure kind's role (`ClosureKindModel::CoverModel`), so they store nothing; a
   registered closure kind in a top sets bit 20 (medium) or 22 (opaque), the built-in hint, not its own cover kind.
-- Fresnel and Frame extensions: registration refuses them until lighting dispatches them (Materials_Cutover.md W77).
+- Fresnel and Frame extensions are registered and dispatched since OP9.5b (Materials_Cutover.md W77 closed); they store
+  as section 5.6, with no layout change.
 - A tile's lighting permutation reads which registered extension kinds a tile holds only from its records' tables; a
   per-tile kind mask is not stored.
-- Tangents for anisotropic kinds: a basis is a normal only.
+- Tangents in the basis table: a basis is a normal only. `ANISOTROPY` keeps its world-space direction in its extension
+  payload (a 32-bit octahedral code, Materials_Cutover.md W125); a tangent in the basis table needs a layout change.
 - More than 4 closures (a second shape word).
 - Per-closure occlusion (normal form N7) would need a field; there is none.

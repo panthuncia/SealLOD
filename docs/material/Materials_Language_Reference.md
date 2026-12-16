@@ -3,6 +3,8 @@
 Written 2026-12-08 in OP0 for [Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md) §16 items 12, 13 and 8. It is the
 part of the language reference that says what a MaterialX document means here: which values are program and which are
 data, which conventions are converted at import, what each operator returns at its edges, and how gradients are formed.
+Brought up to date with OP9 at its close-out (OP9.8, 2026-12-16): handles, record lists and folds (§3.8), surface shaders
+and importers through the library (§1.9), typed extensions (§1.10), provider libraries and the program-set archive (§1.11).
 
 Conventions:
 
@@ -84,7 +86,7 @@ Our content stores UVs the D3D way (top-left origin, v down): glTF UVs are used 
 - **Inside a graph, coordinates follow MaterialX.** Procedural nodes depend on orientation (`ramptb`, `splittb`, every
   noise, `place2d` rotation sense), so they would differ from MaterialX's reference otherwise.
 - **The `texcoord` provider returns `(u, 1 − v)`** for a stream stored top-left. Every mesh stream declares its origin; all
-  of today's are top-left. USD meshes: see Open.
+  of today's are top-left, USD's included (below).
 - **Every 2D sample reads at `(u, 1 − v)`**, with its v gradients negated.
 - **The compiler cancels an adjacent pair**: `texcoord` feeding a sample directly, or through nodes that do not read v
   (swizzles keeping v as is, a `multiply` by 1 on v is not one). The common program is then unchanged from today.
@@ -111,9 +113,13 @@ pair, `ramptb`, `place2d` with a pivot and rotation, `gltf_image` with a transfo
 UV set 1's tangent frame. The existing `std_gltf_pbr.mtlx` and `std_usd_preview_surface.mtlx` exercise it through the
 standard shaders.
 
+USD meshes (resolved, OP9.6b): `st` is lower-left by USD convention, and the importer stores it as (s, 1 − t)
+(`USDGeometryExtractor`), top-left like every other stream, so the provider's flip applies. A UsdShade network's
+`texcoord` and its primvar read of `st` see those coordinates, so a procedural on texture coordinates is mirrored in v
+against a USD renderer's; images read as the description path reads them, and `UsdTransform2d` is conjugated by the flip
+(Materials_Cutover.md W144).
+
 Open:
-- USD meshes: `st` is lower-left by USD convention. Whether BasicRenderer's USD importer flips it at load was not traced.
-  If it does not, its streams declare a lower-left origin and the provider skips the flip.
 - The sign derivation of the stored bitangent for glTF tangents (`tangent.w`) must be checked against today's renderer
   output in OP1 (today's path is known correct, so it is the oracle).
 
@@ -197,6 +203,13 @@ a canonical name. Canonical names:
   plan §3.3; a geometry stream's type is only known there.
 - **Requirements.** Each resolved name adds its fetch to the program's requirement mask (plan §3.3), so an unread UV set
   or colour set is not fetched.
+- **Named streams by importer.** glTF: an attribute whose name starts with `_` (the custom-attribute rule) of 1 or 2 float
+  components is the stream of that name without the `_`, read only on a primitive that also has `TEXCOORD_0`. USD
+  (OP9.6b): in a network, a two-component read of a texture set (`st`, or a set the description names) is that set's
+  `texcoord`; every other primvar the network reads is a named stream, the mesh's float primvar of that name as a
+  one-component set, not flipped (`BindNetworkUvSets`, `BuildMaterialUvSetDescriptors`). A `sourceAsset` document's
+  `geompropvalue` reads are not streams and take their defaults (W143). NIF imports no named streams (Materials_Cutover.md
+  W93).
 - **Finding.** `geomcolor` has no `default` input; MaterialX says a missing colour is zero. `vertex_color_routing.mtlx`'s
   README line says "missing streams take the defaults": for its `geomcolor` that default is black, not white. The fixture
   is valid; its expected missing-case output should say black albedo and moss weight 0.
@@ -209,7 +222,8 @@ Open:
 - Resolved (OP5 stage 3d): BasicRenderer's `time` is `PerFrameBuffer.materialTimeSeconds`, the sum of frame times since
   start, wrapped at 16384 s (2^14) so float keeps about 1 ms. An animation sees a jump at the wrap, every 4.6 hours;
   periodic animations whose period divides 16384 s do not. Scenarios hold it (`material.time`).
-- Which stream names SARP's NIF path will register (vertex alpha as `color0.a` is assumed) belongs to OP9.
+- Which stream names SARP's NIF path will register (vertex alpha as `color0.a` is assumed) belongs to OP10, SARP's
+  lowering; NIF imports none yet (W93).
 
 ### 1.6 Filenames: prefixes and substitutions
 
@@ -243,7 +257,7 @@ and a frame sequence. MaterialX accepts all of it, so the rejection cases are an
   definition marked `isdefaultversion`. A version the pinned library does not have is a load error (proxy and diagnostic).
 - **Shader nodes mapped to library functions** (`open_pbr_surface`, `standard_surface`, `gltf_pbr`, `UsdPreviewSurface`,
   plan §3.0) are recognised by (node, version). An unrecognised version is a load error naming it; it is not silently
-  treated as another version.
+  treated as another version. The functions they map to are brlib's (§1.9).
 - **Upgrading the pin** is one reviewed change that:
   1. bumps the submodule to a release tag;
   2. regenerates `mxStdlib.hlsli` (its test fails until the diff is checked in, plan §4.3), the primitive list
@@ -273,6 +287,108 @@ upgrade ran).
 
 For the coordinator: add the new documents of this section and of §2 and §3 to `MATERIALS_MTLX_FIXTURES` in
 `Plugins/Materials/CMakeLists.txt`. Their README lines are written.
+
+### 1.9 Surface shaders and importers through the library (OP9.5, OP9.6)
+
+**Normative.**
+
+- **Surface shaders are brlib functions** (`brlib_ng.mtlx`): `br_gltf_pbr_base`, `br_gltf_unlit`, `br_gltf_clearcoat`,
+  `br_gltf_sheen`; `br_open_pbr_base`, `_coat`, `_fuzz`; `br_standard_surface_base`, `_coat`, `_sheen` (thin wrappers over
+  the OpenPBR ones); `br_usd_preview_surface_base` (metallic workflow), `_specular_base` (specular workflow) and
+  `_clearcoat`. The loader's `open_pbr_surface`, `standard_surface`, `gltf_pbr` and `UsdPreviewSurface` call one function
+  per layer the shader has; a layer whose weight is a literal 0 is not called. The mapping, with the inputs each shader
+  reads and their MaterialX defaults, is SlabCore's `MaterialSurfaceShaders.h` (`RecogniseSurfaceShader`,
+  `BuildSurfaceShader`, `SurfaceShaderInputDefs`). A `brsurface` definition with a node graph expands as a function, not a
+  kind.
+- **glTF** builds graphs. The importer writes `GltfMaterialArguments` (SlabCore `MaterialLibrary.h`), not a
+  `MaterialDescription`, and the scene cache stores them (`kSceneCacheMaterialVersion`). `br_gltf_material`
+  (`BuildGltfMaterial`) calls the brlib functions with numeric arguments. It reads the eight extensions it read before,
+  `KHR_texture_transform` (one per material, the first slot's: Materials_Cutover.md W124), `KHR_materials_iridescence` and
+  `KHR_materials_anisotropy` (typed extensions, §1.10) and `KHR_texture_procedurals` (below).
+  `KHR_materials_dispersion` and `KHR_materials_diffuse_transmission` are refused with a warning, the base kept;
+  `KHR_materials_variants` is out of scope. The row is still made from an internal description (W121), and a registered
+  kind's base is built in C++ (W123).
+- **`KHR_texture_procedurals`** (SlabCore `MaterialProcedurals.h`: `ProceduralGraph`, `BuildProceduralOutput`). A texture
+  slot may name a procedural graph and output instead of a file; it is sampled as a texel (a float splatted, a `vector2` as
+  (x, y, 0, 1), three channels with alpha 1). A node resolves by its `nodedef` or by category and types (`ResolveNodeDef`);
+  links are type-checked. Cycles, unknown nodes, out-of-range links and wrong value sizes refuse the graph: the importer
+  warns and keeps the slot's fallback texture. Only primitive and provider nodes (W130). A graph's values are program
+  structure, so graphs that differ in a value are two programs, and the proxy row drops the slot to its factor (W132). No
+  MaterialX at run time.
+- **USD** (`BasicRenderer/src/Assets/Import/USD/USDMaterialNetwork.h`, `ReadMaterialNetwork`) reads the surface output of
+  the `mtlx` context, else the universal one.
+  - A shader with `info:implementationSource = sourceAsset` and `info:mtlx:sourceAsset` names a `.mtlx` document (the
+    material by `subIdentifier`), loaded through `ORGMaterialsMtlx`: BasicRenderer links MaterialX only through the
+    Materials module.
+  - A shader whose id is `ND_open_pbr_surface_surfaceshader`, `ND_gltf_pbr_surfaceshader`,
+    `ND_UsdPreviewSurface_surfaceshader` or `UsdPreviewSurface` is a network: every upstream node becomes a
+    `ProceduralGraph` node (an `ND_*` id as itself), built by `BuildSurfaceNetwork` (`MaterialProcedurals.h`) with unset
+    shader inputs from `SurfaceShaderInputDefs`. USD's own nodes are written as MaterialX's `usd_preview_surface.mtlx`
+    implements them: UsdUVTexture as `ND_image_color4`, `UsdPrimvarReader_*` as `geompropvalue`, UsdTransform2d as scale,
+    `rotate2d` and offset (§1.2 for the v flip). `standard_surface` (W137) and brlib's nodes are refused.
+  - Primvars a network reads are streams (§1.5).
+  - Kept on the description path, with a warning naming the reason: a displacement (W138), content with BRNifly's
+    metadata (W139), an unmapped node, a network `CheckSurfaceNetwork` refuses. A network that does not build or a document
+    that does not load renders as the proxy. The row is the importer's description of the material (W141).
+  - The USD material manifest stores the network or document (`USDMaterialCache`, `kManifestVersion`).
+
+### 1.10 Typed extensions (OP9.5b)
+
+**Normative.**
+
+- **Interfaces.** A closure extension implements one interface: Distribution, Fresnel or Frame. `ExtensionKindModel`
+  has `FresnelFactor`, `TangentFrame`, `FrameModulation` and `Bake` (defaults: 1, the frame, 1, the parameters), and
+  `RegisterExtensionKind` accepts all three interfaces (Materials_Cutover.md W77, closed). The generated kinds files
+  dispatch each interface over its own kinds (`SlabExtensionKindFresnelFactor`, `...TangentFrame`, `...FrameModulation`,
+  `...Bake`).
+- **Lighting**, in every path (`surfaceLighting.hlsli`: deferred, stochastic, forward/AVBOIT and the path tracer): a Frame
+  extension turns the closure's frame before anything reads directions in it. Each extension's factor on the specular is
+  per channel: Fresnel `F_ext / Schlick(F0, F90)` at l · h, Frame its anisotropic D G2 over the isotropic one. The factor
+  scales the whole specular, the multiple-scattering lobe included; the albedo and the sampler stay the closure's (W126).
+  Image-based light lights the closure with each Fresnel and Frame extension baked in by `Bake` (W127, closed in OP9.5d); a
+  Frame extension's stretched reflection is not modelled (W134). With no Fresnel or Frame kind registered, these paths
+  compile out.
+- **Fit.** `MATERIALS_FIT_DROP_EXTENSION` bakes a Fresnel or Frame extension into F0, F90 and roughness (`Bake`) before
+  it drops it. A Fuzz closure takes no extension of any interface.
+- **Kinds.** `THIN_FILM` (Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`) and `ANISOTROPY` (Frame,
+  `KHR_materials_anisotropy`, node `br_ext_anisotropy`; its direction is in its payload, W125), registered by
+  `materials::RegisterGltfExtensionKinds()` (`Materials/MaterialKinds.h`). Only the demo registers them
+  (`BR_DEMO_GLTF_EXTENSION_KINDS=0` turns it off): SARP does not, so there a glTF with these extensions loads its base with
+  a warning (W128). `br_gltf_material` puts them over the base, before the coat and sheen, when they are registered.
+
+### 1.11 Provider libraries and the program-set archive (OP9.7)
+
+**Normative.**
+
+- **Provider libraries are read through MaterialX** (`Materials/ProviderLibrary.h`, "Reading"; W88, closed). The module
+  reads no XML and links no MaterialX: a library reaches it as its document's elements (`LibraryElement`), which
+  `BuildProviderLibrary` interprets. `ORGMaterialsMtlx` reads documents (`materials::mtlx::ReadLibraryDocument`; not
+  upgraded, XIncludes read). Offline, the tool `MaterialsProviderLibraries` writes the elements beside the document as
+  `<library>.mtlx.bin` (`kSerializedLibraryVersion`), checked in (`terrain_providers.mtlx.bin`,
+  `example_providers.mtlx.bin`); `MaterialsProviderLibrariesCheck` fails while one differs from the tool's output. At run
+  time `LoadProviderLibrary` reads the serialized form (a warning when the document beside it changed since), or the
+  document through MaterialX where the host installed the reader (`InstallLibraryDocumentReader`). Diagnostics name the
+  document but no line (W152); MaterialX keeps the first of two siblings with one name, without a diagnostic (W153).
+- **Graph serialization** (SlabCore `MaterialGraphSerial.h`, `kMaterialGraphSerialVersion`): a `MaterialGraph` to bytes
+  and back, definitions by name, so a read graph compiles to the same program. Another version fails the read.
+- **The program-set archive** (`Materials/ProgramSetArchive.h`, `MaterialsPrograms/program_set.bin`,
+  `kProgramSetArchiveVersion`) is keyed by the compiled side: `kHlslGeneratorVersion`, `kMaterialCompilerVersion` and a
+  hash of the registered closure and extension kinds. Per program it holds the identity, file, namespace, compile options,
+  source graph and variant bits; for the run, the provider resource union and the displacement and coverage sets (which
+  replace `resource_set.txt`, `displacement_set.txt` and `coverage_set.txt`). Another format version is unreadable;
+  another compiled side is rejected: a launch seeds nothing from it, and the next preprocess recompiles its programs from
+  their graphs. An entry's material, options and source graph are those of the smallest material (by name, then options,
+  then graph bytes) that gives the program, so preprocesses of the same content write byte-comparable archives (D94).
+  Entries unseen for `kProgramSetKeepGenerations` preprocesses are dropped.
+- **Known usage.** A launch records each program it newly binds, with its source graph, as
+  `MaterialsPrograms/usage/u_<identity>.bin`; the next preprocess compiles and deletes them. A program registered outside
+  BasicRenderer's content bind records none (W150).
+- **Preprocess.** `PreprocessMaterialPrograms` (`BasicRenderer/Assets/ShaderArtifactCompilation.h`) compiles content
+  graphs, the terrain forms, the archive's programs and the usage files against the registries it is given, a known
+  program against each until one reproduces its identity (W148). The demo runs it as
+  `BasicRenderer.exe --preprocess [--preprocess-documents <dir>]`, device free (DXC only), and takes scene content through
+  known usage, not by importing scenes (W146). SARP's preprocessor calls `LowerMaterialDescriptions`, then
+  `PreprocessMaterialPrograms`.
 
 ---
 
@@ -606,6 +722,10 @@ without handles.
     each a `Mix(Exact)`: every element's closures are kept (elements past the count at weight 0), so the program's shape is
     the body's `max` times and the fit brings it to budget at compile time. The compiler unrolls it before compiling.
 - Limits: `max` at most 64 (`kFoldMaxLimit`); folds do not nest (a body has no fold).
+- Lowering: the loader lowers the call to brlib's `br_fold_index` and `br_fold_*` nodes; `ExpandFolds` (`MaterialFold.h`)
+  unrolls an `exact` fold before compiling. Code generation emits a `[loop]` with an early exit at the count, and a
+  `parameter` fold merges in the program (`materialFold.hlsli` `MaterialsFoldMerge`, the fit's merge, so its host binds the
+  fit tables). A list is opened once per function body and coordinate.
 - Reference and derivatives: the f64 reference runs the body per element (an interpreter loop); a body's texture samples are
   differentiated per element with the sample's seeds, and a sum fold's float result carries the gradient sum.
 
@@ -652,12 +772,20 @@ Fixture: `fold.mtlx` (a sum, an argmax, a parameter fold with and without a defa
 | §9 importers | glTF stops flipping normal-map green; Skyrim's library inverts green and converts NIF UV transforms to MaterialX space; mesh streams declare their UV origin and a name table. |
 | brlib | Drop `uniform` from `br_material` `alpha_cutoff` (both definitions). Document-defined custom nodes carry `brpure`, `brderivative`, `brrequires`, `brstages` on their `brhlsl` implementation. |
 | §10 | Add the fixtures of §1.8, `numeric_edges.mtlx`, `derivative_rules.mtlx` and `pom_texture_handle.mtlx` to the set and to `MATERIALS_MTLX_FIXTURES`. |
+| §11.5 OP9.3 (as built) | `fold` is a call of a node-graph definition with `brfold`, `brlist` and `brmax`, not a `br_fold` node taking a function (§3.8): MaterialX has no function values. |
+| §11.5 OP9.5 (as built) | `ANISOTROPY`'s direction is in its extension payload, not a tangent in the basis table (Materials_Cutover.md W125). |
+| §11.5 OP9.7 (as built) | Provider libraries are read through MaterialX offline or by a host that installs the reader, and reach `ORGMaterials` as serialized element trees (§1.11); `ORGMaterials` links no MaterialX. |
 
 ## 5. Open
 
-- USD importer's UV origin (§1.2); glTF bitangent sign against today's output (§1.2).
+- glTF bitangent sign against today's output (§1.2). (The USD importer's UV origin was resolved in OP9.6b, §1.2.)
 - Skyrim vertex colour space (§1.3); SARP world scale in meters (§1.4).
 - Absolute time in `PerFrameBuffer`, and its wrap period (§1.5).
 - UDIM support (§1.6).
 - Half precision for colour-only subgraphs (§2.1); `isfinite` cost on float textures (§2.4); numeric tolerances (§2.5).
 - Analytic noise gradients (§3.3).
+- Handle types beyond 2D (§3.8, W103); a slice analysis that reads through calls, which would retire the loader's dropping
+  of an unread fold `default` (W110).
+- From OP9.5-OP9.7: `standard_surface` in USD networks (W137); USD displacement and Skyrim content through networks
+  (W138, W139); stream reads in `sourceAsset` documents (W143); procedurals on USD texture coordinates mirrored in v
+  (W144); provider-library identity in program identity (W148).

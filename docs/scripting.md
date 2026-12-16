@@ -55,7 +55,8 @@ Running needs the .NET 10 runtime.
 
 **Preprocess.** `BasicRenderer.exe --preprocess --preprocess-documents scenarios` compiles, without a device, what the
 scenarios' launches will need: the compile manifest, every material program a launch of this build registered (known usage)
-and the materials of the `.mtlx` documents under the given folder, as `material.program` compiles them. It then exits
+and the materials of the `.mtlx` documents under the given folder, as `material.program` compiles them, with the terrain and
+proxy programs, and records them in the program-set archive `cache/shaders/MaterialsPrograms/program_set.bin`. It then exits
 (1 when a shader did not compile; the log says what it did). Run it after a build or a shader edit, so a launch compiles
 nothing: the materials gate's `demo-preprocess` step does, and `scripts\deploy_demo.ps1` runs it in the deployment. A
 scenario that registers a program no earlier launch did compiles that program once; the next preprocess takes it.
@@ -127,7 +128,12 @@ The example modules are opt-in, because their shader prefixes must be registered
 | `BR_DEMO_EXAMPLE_CONTRIBUTOR=1` | Registers the example contributor's shaders, view interface and pass (`contributor-coat`); `example.contributor` then switches it. |
 | `BR_DEMO_SPLATS=1` | Registers the demo record list `demo.splats` (its provider library and its upload pass) at startup (`record-list`, `record-list-pt`, `record-list-coverage`, `-rays`); `demo.splats` then switches it. |
 
-The example closure kinds (`Plugins/ExampleMaterialKinds`) need no switch: the demo registers them at startup.
+The example closure kinds (`Plugins/ExampleMaterialKinds`) need no switch: the demo registers them at startup, and the
+materials module's glTF extension kinds `THIN_FILM` and `ANISOTROPY` too (OP9.5b; `BR_DEMO_GLTF_EXTENSION_KINDS=0` turns those
+off, and a glTF material using them then loads its base with a warning). `BR_TERRAIN_FORM=custom|land` picks the terrain
+material's form for a run (default `custom`, the terrain module's custom node; `land` its fold, OP9.4); the preprocess
+compiles both. `terrain-examples` (`TerrainExamples.cs`) binds each form and example of `terrain_examples.mtlx` to the demo
+terrain with `material.program`.
 
 **Debug views.** The `outputType` setting selects the renderer's debug output (`OutputTypes.h`). Output type 80,
 `MATERIAL_PROVIDER_DEFAULTS`, is the provider defaults view: magenta where a provider read of a material program took its

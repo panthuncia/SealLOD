@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <unordered_set>
 
 #include <BasicRenderer/Assets/MaterialDescription.h>
@@ -301,6 +302,9 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	std::unordered_set<uint64_t> hostDebug;
 	// The archive's entries, by program: the source that made it and when it was last seen (OP9.7).
 	std::map<uint64_t, ::materials::ProgramSetEntry> entries;
+	// The items giving each program (indices into `items`): its entry's name, options and source graph are the smallest item's,
+	// by name, then options, then the graph's bytes, so the archive does not depend on which compile finished first (D94).
+	std::map<uint64_t, std::vector<std::size_t>> givers;
 	std::atomic<std::size_t> failed{ 0 }, knownCompiled{ 0 }, notReproduced{ 0 }, dropped{ 0 };
 	std::vector<std::string> notReproducedNames;
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Compile", items.size(), [&](std::size_t index) {
@@ -358,14 +362,9 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		}
 		{
 			std::scoped_lock lock(mutex);
-			auto [it, inserted] = entries.try_emplace(hash);
-			::materials::ProgramSetEntry& entry = it->second;
-			if (inserted) {
-				entry.identity = hash;
-				entry.name = item.name;
-				entry.options = item.options;
-				entry.source = item.graph ? slab::mg::SerializeMaterialGraph(*graph) : item.source;
-			}
+			::materials::ProgramSetEntry& entry = entries[hash];
+			entry.identity = hash;
+			givers[hash].push_back(index);
 			entry.hostDebug = entry.hostDebug || item.hostDebug;
 			entry.lastSeen = (std::max)(entry.lastSeen, item.seen ? generation : item.lastSeen);
 			if (item.hostDebug) hostDebug.insert(hash);
@@ -386,6 +385,27 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		entries[hash].ns = source.ns;
 		programs.emplace(hash, std::move(source));
 	});
+	// Each entry's source: the smallest giver's (D94). Graphs are serialized only to break a tie on name and options.
+	for (auto& [hash, indices] : givers) {
+		::materials::ProgramSetEntry& entry = entries[hash];
+		const auto sourceOf = [&](std::size_t i) { return items[i].graph ? slab::mg::SerializeMaterialGraph(*items[i].graph) : items[i].source; };
+		const auto byName = [&](std::size_t a, std::size_t b) {
+			return std::tie(items[a].name, items[a].options) < std::tie(items[b].name, items[b].options);
+		};
+		std::size_t best = *std::min_element(indices.begin(), indices.end(), byName);
+		std::string source = sourceOf(best);
+		for (const std::size_t i : indices) {
+			if (i == best || byName(best, i)) continue;
+			std::string other = sourceOf(i);
+			if (other < source) {
+				best = i;
+				source = std::move(other);
+			}
+		}
+		entry.name = items[best].name;
+		entry.options = items[best].options;
+		entry.source = std::move(source);
+	}
 	result.failed += failed.load();
 	result.knownCompiled = knownCompiled.load();
 	result.notReproduced = notReproduced.load();

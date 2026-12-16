@@ -64,7 +64,9 @@ namespace materials {
 		uint64_t identity = 0;   // the program hash
 		std::string fileName;    // p_<identity>.hlsli
 		std::string ns;          // the generated namespace
-		std::string name;        // a material it was made for (diagnostics only)
+		// A material it was made for (diagnostics only). Of the materials an offline compile saw giving the program, the smallest by
+		// name, then options, then graph bytes; `options` and `source` are that material's, so archives are byte-comparable (D94).
+		std::string name;
 		std::string options;     // the host's name for the compile options (the host maps it back)
 		bool hostDebug = false;  // the host's evaluation debug dimensions (a terrain binding)
 		std::string source;      // the material graph (slab::mg::SerializeMaterialGraph)

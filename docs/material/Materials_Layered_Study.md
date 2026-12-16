@@ -6,6 +6,10 @@ take for the language to say it, and the related cases: per-region layer loops, 
 cooperative techniques around them. It compares what other systems do, lists the gaps, and recommends a design with its costs
 and the decisions it raises. Nothing here is scheduled; the natural home is OP9, which writes Skyrim's `land` library function.
 
+Status (OP9.8, 2026-12-16): built. Custom surface nodes in OP7.2; handle values and record lists in OP9.2 (LS3); `fold` in
+OP9.3 (LS4); the `land` function and LS6's measurement in OP9.4. Sections 1-6 are the study as written; section 7 holds
+the answers, the measurements and the limitations left.
+
 Two directions were asked for, and they combine:
 
 1. **The language expresses these materials naturally and efficiently** (the owner's preference).
@@ -257,8 +261,34 @@ The custom node is the one that meets the 3% rule; it stays the default and the 
 - (OP9.3) The loop's cost against the same material unrolled by hand is in the plan's §17 OP9.3 row (Fold.cs' cost case).
 - (OP9.4) A `parameter` fold of layers merges their normals through the fit (pairwise, in world space), not in a tangent or
   derivative space a hand-written blend would use: the `land` terrain's normals differ from the custom node's where layers
-  cross (SaveLab's terrain, below), and an RVT baked from the graph carries the difference.
+  cross (SaveLab's terrain: normals mean_rel 5.0%, lit HDR 4.0%, plan §11.5 OP9.4 "As built"), and an RVT baked from the
+  graph carries the difference.
 - (OP9.4) Nodes cannot share work: each layer node of a fold rebuilds what its layers have in common (the terrain's region
   lookup and basis), since a `static` cache between node calls read back zeros in some programs (Materials_Cutover.md D73).
 - (OP9.4) A host's per-pixel surface adjustments (CLod's normal spread, a Reyes normal blend) apply to each fold element and
-  to the default, not to the merged result.
+  to the default, not to the merged result (close to, not equal to, the custom node's adjustment of the blended surface;
+  Materials_Cutover.md W112).
+- (LS4) There is no `normalize` combine: normalising over a list is two folds, the first computing what the weights need
+  (language reference §3.8, "Pattern"). A list is read twice for it.
+- (LS4) `argmax` keeps the first element with the strictly largest key; with no element it gives the default and key 0.
+- (LS4) A fold's `default` is passed to the body only when the body reads it: the coverage slice treats a call
+  as reading every argument (W110), so the loader drops an unread `default`.
+- (LS4) Image-based light keeps a Distribution extension's smooth lobe, so an `argmax` fold's dominant glint reflects the
+  environment's sun smooth in raster and sparkling in path tracing; `M_fold_argmax`'s raster against path traced tolerance
+  is 0.07, not 0.05 (W136).
+- (LS6, OP9.4) The `land` form costs more than the custom node: +47% `EvaluateMaterialGroupsPass` at SaveLab's terrain pose
+  and 2.1x on the demo terrain without an RVT (above). The loop runs even where the RVT page is resident, every element
+  skipped, and the occlusion is a second fold over the same list. Both forms are kept (Q4), the custom node the default.
+- (OP9.4) The form is chosen by an environment variable read once by BasicRenderer (`BR_TERRAIN_FORM`, `custom` or
+  `land`), not a renderer setting or a terrain module option (W118).
+- (OP9.4) The custom form keeps its own copy of the layer code the land form's nodes factor out, kept in step by hand: built
+  on the shared helpers it cost +19% with the same program text (W119).
+- (OP9.4) The land form has no terrain or RVT debug views; they are the custom node's (W112).
+- (OP9.4) The terrain's overlay source composes the module's evaluation in both forms, so meshes blended into a land-form
+  terrain take the custom form's surface (W115).
+- (OP9.4) The land form's RVT bake recovers albedo and metallic from the merged slab by luminance; small metallics on dark
+  layers are lost (W120). It compiles the land program for one row, terrain set 0 (W113), and its bake variant is compiled
+  when a land-form graph is first built, not by the preprocessor (W116). It marks more pages short of a source texture and
+  re-renders more of them than the custom form's bake (D75, open).
+- (OP9.4) The land form's glint coordinate and footprint come from the world position's gradients through the graph, not
+  the custom node's tangent-plane footprint; the glints' filter width differs slightly at grazing angles (W114).

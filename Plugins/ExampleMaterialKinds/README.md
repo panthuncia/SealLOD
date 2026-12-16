@@ -28,6 +28,10 @@ startup, unconditionally, so the preprocess sees the kinds and their programs co
 Registering changes every shader that lights a slab: the generated kinds dispatch (`MaterialsKinds/`),
 `SLAB_EXTENSION_SLOTS 2` and `SLAB_REGISTERED_RECORD_WORDS 8`. A host that does not use the kinds should not register them.
 
+`EXAMPLE_BRUSH` is a Distribution extension. Fresnel and Frame extensions are dispatched in every lighting path too (OP9.5b);
+the materials module's own glTF kinds `THIN_FILM` and `ANISOTROPY` are examples of those
+([Materials README](../Materials/README.md)).
+
 ## Tests and scenarios
 
 - `SlabKindGenericTests` runs the generic kind checks (albedo against a sampled estimate, the sampling histogram, pdf,

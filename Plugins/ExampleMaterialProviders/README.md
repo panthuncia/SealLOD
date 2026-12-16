@@ -20,6 +20,9 @@ They are declared in a **provider library**, `shaders/example_providers.mtlx`: M
 `br*` attributes carry the provider contract (shape, file and function, requirements, export names, fallback, state,
 addressing, resource set, version). The module ships it as data; the host registers it with
 `materials::RegisterProviderLibrary(path, shaderRoot)` (OP8.2, plan decision Q4 (a)). No module links another.
+Beside it is its checked-in serialized form, `example_providers.mtlx.bin`, which a host without MaterialX reads (OP9.7b):
+after editing the document, rerun `MaterialsProviderLibraries shaders/example_providers.mtlx`
+(`MaterialsProviderLibrariesCheck` fails until then).
 
 ## Exports
 

@@ -602,12 +602,13 @@ composition, and belongs in the material's graph as an input (`weather.wetness`)
 
 ## 8. Extension points
 
-As built at OP8's close (2026-12-15). The column "How" names the entry point; "Example" the in-tree user that proves it.
+As built at OP9's close (2026-12-16; OP8's close, 2026-12-15, with OP9's additions). The column "How" names the entry point; "Example" the in-tree user that proves it.
 
 | Extension | How | Notes | Example |
 |---|---|---|---|
-| Input (provider) | §3.3. Host inputs: the host's registry (`ContentProgramProviders`). Modules: a provider library (MaterialX `br_external` declarations and `nodedef`s with `brhlsl`), registered by the host with `materials::RegisterProviderLibrary(path, shaderRoot)` (OP8.2). | Three shapes: `Function`, resource view (world-planar and UV addressing; screen and instance not built, W94) and geometry stream (a mesh's named CLod attribute set behind the host's per-mesh table, OP8.3). Late registration recompiles exactly the dependents (`ProviderDependents`). Missing cases take the declaration's default and are noted (debug view, output type 80; W98). | `Plugins/ExampleMaterialProviders`; terrain's `terrain_providers.mtlx` |
-| Custom node | §3.4: a `nodedef` with a `brhlsl` implementation, or a registered `Function` provider of its name. Optional CPU twin (LS2). | Custom surface nodes (OP7.2) output one Slab closure, with or without a glint. | terrain's `ND_terrain_surface` |
+| Input (provider) | §3.3. Host inputs: the host's registry (`ContentProgramProviders`). Modules: a provider library (MaterialX `br_external` declarations and `nodedef`s with `brhlsl`), registered by the host with `materials::RegisterProviderLibrary(path, shaderRoot)` (OP8.2). MaterialX reads the document (`ORGMaterialsMtlx`) where the host installed the reader; otherwise `ORGMaterials` loads its checked-in serialized form `<library>.mtlx.bin` (tool `MaterialsProviderLibraries`, check `MaterialsProviderLibrariesCheck`; OP9.7b, W88 closed). | Three shapes: `Function`, resource view (world-planar and UV addressing; screen and instance not built, W94) and geometry stream (a mesh's named CLod attribute set behind the host's per-mesh table, OP8.3). Late registration recompiles exactly the dependents (`ProviderDependents`). A resource view can be a record list (`brrecord` records; `br_list_count`, `br_list_get_<type>`, OP9.2), which a bounded `fold` iterates (OP9.3: sum, `Mix(Parameter)`, argmax, `Mix(Exact)` with max at most 4). Missing cases take the declaration's default and are noted (debug view, output type 80; W98). | `Plugins/ExampleMaterialProviders`; terrain's `terrain_providers.mtlx` (its `land` fold over the region's layer list, OP9.4); the demo's `demo.splats` list |
+| Custom node | §3.4: a `nodedef` with a `brhlsl` implementation, or a registered `Function` provider of its name. Optional CPU twin (LS2). Texture handles are graph values (`filename` inputs, or `br_list_get_filename` from a record, OP9.2). | Custom surface nodes (OP7.2) output one Slab closure, with or without a glint (W28). | terrain's `ND_terrain_surface` (`M_terrain`); `pom_texture_handle.mtlx` |
+| Library surface function | A `brlib` function written in MaterialX (checked-in node tables), called by an importer or a document: glTF, OpenPBR, Standard Surface and UsdPreviewSurface (`br_usd_preview_surface_*`), and SlabCore's `br_gltf_material` (OP9.5, OP9.6). | glTF stores the call's arguments (`GltfMaterialArguments`, scene cache 7); USD networks and `sourceAsset` documents build graphs through `MaterialSurfaceShaders` and `BuildSurfaceNetwork` (manifest 13). NIF content and USD displacement still lower a `MaterialDescription` (W121, W138, W139; OP10). | the glTF and USD importers; `gltf-extensions`, `usd-materials` |
 | Closure kind | `materials::RegisterClosureKind(model, shaderRoot)` (OP8.1): a `ClosureKindModel` (evaluate, albedo, sampling, shape, `RecordInputs`, `EncodeRecord`, `FromBase`, cover role, CPU twin) and an HLSL struct implementing `ISlabClosureKind`; ids 16-31. | Stored as a Slab base plus a record of 16 or 32 B (layout 8). Per-pixel inputs from the graph; any number per pixel within the budget. The fit merges or folds it through the generic `ToSlab` (from its shape and albedos), not a per-kind `Merge`. | `EXTERNAL_DIFFUSE`, `EXTERNAL_TWO_TONE` |
 | Cover | A closure kind's role (`CoverModel`, `MakeCover`), registered with its closure kind (Q3 (c)). | No standalone cover kind (`RegisterCoverKind` removed in OP8.1): a cover is its closure's interface and stores nothing of its own. | `TEST_VEIL` (tests) |
 | Closure extension | `materials::RegisterExtensionKind(model, shaderRoot)` (OP8.1): an `ExtensionKindModel` (interface, units, parameters, `Encode`, `PayloadOf`, CPU twin) and its HLSL; ids 16-31. | Up to two per closure, in 16-byte units, listed in the record's extension table. Each interface has its lighting dispatch (OP9.5b, W77 closed): Distribution modulates the specular lobe, Fresnel scales it by `FresnelFactor` over Schlick's, Frame turns the closure's local frame (`TangentFrame`) and scales the lobe (`FrameModulation`). Each has a drop-or-bake fit move (Distribution drops; Fresnel and Frame `Bake` into F0, F90 and roughness). Glint is the first Distribution extension. | `EXAMPLE_BRUSH`; `TEST_RIPPLE` (tests); the Materials module's `THIN_FILM` (Fresnel) and `ANISOTROPY` (Frame), registered by `materials::RegisterGltfExtensionKinds` |
@@ -625,16 +626,16 @@ GPU the same fit checks run over random forms with every registered kind in `Mat
 
 - **MaterialX documents are the authoring and interchange form** (§3.0): the standard library for values, `brlib` for
   surfaces and external values. `MaterialGraph` is what they load into, and it also has a builder API (C++, and the C#
-  scenario bindings) for importers and tests. Caches store the compiled side (program hash and instance block), not
-  documents.
+  scenario bindings) for importers and tests. Content caches store the material's source (a library call's arguments, a
+  network or a document reference), and the program set is its own archive (OP9 Q2 (b), amending OD9; OP9.7).
 - **Standard library** of graph functions: `OpenPBRSurface`, `GltfMetallicRoughness` and the `KHR_materials_*`
   extensions, `TerrainLayer`, triplanar and parallax addressing, normal blending.
-- **Importers produce graphs.** glTF, USD and NIF call library functions. `MaterialDescription` survives only as an
-  argument struct to `OpenPBRSurface`, if the importers find it convenient (OD10).
+- **Importers produce graphs.** glTF and USD call library functions (OP9.5, OP9.6). NIF still lowers a
+  `MaterialDescription` to `br_openpbr_surface`, and material rows are still made from descriptions (W121); both are OP10's.
 - **SARP** (OP10, §11.5). A Skyrim library with one function per lighting-shader type (default, environment map, glow, parallax,
   multilayer parallax, skin, hair, eye, tree, LOD, land). Vertex colour and vertex alpha become inputs and multilayer
   parallax a real `Layer`. `AssetBridge` and the protocol path call it. The static path lowers offline: caches store
-  the graph's program hash and the instance block, and the preprocessor compiles the program set (OD9). The surface
+  the material's source and the preprocessor compiles the program set into the archive (OD9 as amended by OP9 Q2 (b)). The surface
   contract in `Surface.h` becomes the guide targets plus the kernel entry point, changed with BasicRenderer in one
   commit.
 - **USD and glTF** materials that carry MaterialX graphs (UsdMtlx networks, `KHR_texture_procedurals`) load through the
@@ -1933,17 +1934,33 @@ metals.
   path tracing brushes too, replacing the tile bound `KIND_MIX_BRUSH_MIN_INSIDE` (0.75 since OP9.5b, below the 80-84%
   tile spread).
 - **The OP9 close-out row** in §17, against §11's OP9 row and this section.
+- **As built (2026-12-16).**
+  - *Docs:* the language reference (§1.2's USD UV origin resolved; §1.5 named streams per importer; new §1.9 surface shaders
+    and importers through the library, §1.10 typed extensions, §1.11 provider libraries and the program-set archive; §3.8's
+    fold lowering; §4 and §5 current); the layered study (a status paragraph; §7 with LS4's and LS6's limitations);
+    Materials_Storage_Layout.md (no layout changed in OP9: `kRecordLayoutVersion` 8; stale extension statements fixed);
+    the Terrain, Materials and example-module READMEs; `docs/scripting.md` (the preprocess's outputs,
+    `BR_DEMO_GLTF_EXTENSION_KINDS`, `BR_TERRAIN_FORM`); SARP's `docs/preprocessing.md` (the archive, the material sources per
+    cache, comparing archives); §8 and §9 as built; this section's open-rows table; the handoff, with OP10's planning next.
+  - *D77 (gate harness):* the kind-mix brush row judged by pixel, bound `KIND_MIX_BRUSH_MIN_PIXELS` 0.80 from two launches per
+    mode (87.1-91.2%), raster pixels counted above 0.4 of their own luminance for frame noise (W154); Cutover D77.
+  - *D94:* archive entries take the smallest giving material's name, options and graph (`PreprocessMaterialPrograms`); two
+    preprocesses from the same state write byte-identical archives (demo 64 programs, SaveLab 39); format unchanged.
+  - *The full gate:* §17's OP9.8 row.
 
-#### Open rows folded in, and those left out
+
+As built at OP9's close (OP9.8, 2026-12-16): what each stage closed, and what OP9 left and why.
 
 **In OP9:**
 - OP9.1: D58, W86, M1, W67 (D46's follow-up), the per-kind checks of §8, W78, W82, W85.
 - OP9.2: W91.
 - OP9.4: W90, W29.
-- OP9.5: W77.
-- OP9.6: W93's USD half.
+- OP9.5: W77, and W127 (image-based light bakes Fresnel and Frame extensions); D78-D82 found and closed on the way.
+- OP9.6: W93's USD half; W122; D84, D87, and D88 for networks.
 - OP9.3b: the rest of M1 (Slab's Turquin compensation).
-- OP9.7: W66, D35, D36, and W88 by Q1's route.
+- OP9.7: W66, D35, D36, and W88 by Q1's route; D91, D93.
+- OP9.8: D77 (the kind-mix brush row judged by pixel) and D94 (deterministic archive entries).
+- Not done as planned: W67's energy-correct `Sink` (OP9.1, two attempts recorded with the row; the residual stays recorded).
 
 **Left out, and why:**
 
@@ -1964,6 +1981,16 @@ metals.
 | D33, D38, D42, D43, D48-D51, D53, D54, D60, D62, D63, D65 | Launch state and flakes, fixed when they block a gate. D63 is handled in OP9.4's gate scope. |
 | D49 | The stochastic denoiser's restart (StochasticLighting), not materials. |
 | Decals as geometry | Deferred by the owner (2026-12-14). |
+| W121, W138, W139; the NIF payload's generic source | OP10's: rows from descriptions, USD displacement and BRNifly content keep the description path until the Skyrim library and SARP's lowering exist. |
+| W146 | Accepted open by the owner (OP9.7b): the demo preprocess takes scene content from known usage. |
+| W147 | Deferred by the owner as ORG work (prefix registration per module). |
+| D83, W140 | Raster's sun is a point, path tracing's a disc: deferred by the owner to a lighting stage; W140's allowances retire with it. |
+| W133, W136 | Accepted approximations (owner): the sheen split sum and the argmax glint's smooth image-based light. |
+| W134 | Deferred (owner): a Frame extension's stretched reflection in image-based light. |
+| D88 | Stays open (owner): fixed for networks; the description path's specular workflow in the path tracer remains. |
+| D90 | Accepted (owner): SaveLab census counts are judged as a range. |
+| D95 | Outside materials: a warm SARP preprocess removes 14 `clod/merged` files a cold one wrote (reported, not investigated). |
+| OP9's other open workarounds (W100-W153 not named above or closed) | Each has its exit in Materials_Cutover.md §7; none stops the library representing a material, they bound how (cost, an allowance, a refused case). |
 
 **Owner questions for OP9** (asked 2026-12-15; recommendations in the last column; answered 2026-12-15, below the table and
 in §13). Each one changes what gets built.
@@ -2220,7 +2247,9 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP9.7b (W88: provider libraries through MaterialX; the remaining exit-gate items) | Done 2026-12-16 | Second of OP9.7's parts (§11.5 "As built, OP9.7b"). **W88 closed** (owner decision: MaterialX not required by `ORGMaterials`, one reader): libraries are read by MaterialX only, offline into `<library>.mtlx.bin` (`MaterialsProviderLibraries`) or directly with `ORGMaterialsMtlx`; the subset reader is gone; D91, D93 fixed; D92, D94, D95, W151-W153 recorded. **Gate:** pre-snapshot `--git-head` (run 20261216_080957, HEAD SARP 595628b). Targeted build (run 20261216_081811); deploy, full-build, ctest 183/184 (run 20261216_081956; `BasicTelemetryTests` 0xc0000409 once, passed alone, D92; new `MaterialsProviderLibrariesCheck` and `TerrainProviderLibraryValidate` pass). Demo preprocess and SARP preprocess (run 20261216_082219): 39 programs, 0 gaps, 1843 static import requests, 0 compiled. Demo provider-library scenarios, post (run 20261216_082641: `providers`, `custom-surface`, `fold`, `record-list`, `terrain`, `terrain-examples`, `gltf-extensions`, `usd-materials`, `kind-mix`, `program-kinds`): 21 of 21 checks, **0 compiled** in every launch. SaveLab census and terrain, one post launch each (run 20261216_083118): 0 compiled, objects 16873, census programs 17 and rows 3815, terrain 16 and 3813 (within D90's range), `EvaluateMaterialGroupsPass` within 3%; D60 known. Program identity: the demo archive's 59 and SaveLab's 39 identities equal before and after (D94 aside). `deploy_demo.ps1` (to the scratchpad): after D93's fix it preprocessed (12 compiled, the documents the runtime's stale copy lacked) and its `providers` launch compiled 0; the gate's `demo-preprocess` on the repository's scenarios (run 20261216_083910): 15 documents, 64 programs. Cache trees: cold (run 20261216_083225, 1763 s) against warm (run 20261216_090323) on a fresh root: 88152/88139 files, the 9 content differences are the recipe packs and Object Reyes payloads a warm run rewrites, plus D95's 14 removed `clod/merged` files and one added texture header index; the archive's 39 identities equal cold, warm and deployed. Cost and hdr-noise skipped (no per-pixel change). |
 | OP9.7 (offline program sets and cache formats) | Closed 2026-12-16 | OP9.7a and OP9.7b (§11.5's "As built" notes). Exit gate: cache trees cold against warm (OP9.7b); the demo set and SaveLab compile 0 after their preprocess with counts in range (OP9.7a, OP9.7b); a stale archive is rejected and rebuilt, a generator bump recompiles programs with content caches warm, load-time lowering at SaveLab scale measured (OP9.7a). W66, D35, D36, W88 closed; W146 (accepted) and W147 (ORG work) open. |
 | OP9.5 (glTF through the library) | Closed 2026-12-16 (D80 fixed in OP9.5d) | OP9.5a-c (§11.5 OP9.5's "As built" notes). Exit gate: T1 passes (surface functions, the Fresnel and Frame extensions, procedurals, the `.mtlx` twin); the scenarios' weight-0 rows equal the base and the procedurals row equals its `.mtlx` twin (identity equal, surface planes identical); the existing glTF content passes against the reference; raster against path traced holds for clearcoat, emissive strength, ior, procedurals, texture transform and unlit and not for anisotropy and iridescence (W127) or sheen and specular (D80). |
-| OP10 (Skyrim content) | Not planned | Follows OP9's close-out, with its own §11.x and owner questions (§11's OP10 row). |
+| OP9.8 (close-out: docs, D77, D94, the full gate) | Done 2026-12-16, gate passed but for four lines explained below | §11.5 OP9.8 "As built". **Docs:** the language reference, the layered study's §7, the storage layout (unchanged: layout 8), the READMEs, `docs/scripting.md`, SARP's `docs/preprocessing.md`, §8, §9, §11.5's open-rows table and the handoff (OP10's planning next). **D77:** the kind-mix brush row judged by pixel (bound 0.80; 87.1-91.2% over two launches per mode; W154). **D94:** deterministic archive entries; two preprocesses from one state wrote byte-identical archives (demo 336817 B, SaveLab 705889 B; warm SaveLab preprocess 131-132 s). **Full gate** (pre: HEAD 50c3fe4 by `pre-snapshot --git-head`, 0 files from HEAD): deploy, build, full-build PASS; ctest 184 of 184; demo-preprocess 64 programs, 0 gaps; SARP preprocess 39 programs, 0 gaps, 0 compiled. Demo set (50 scenarios, run 20261216_092108): every launch 0 compiled; 96 of 98 checks passed, the two `kind-mix ... vs pathtraced` lines failed on the brush row's first per-pixel form (raster at 0.1, frame noise; 51-53%), which led to W154's 0.4; judged again on the kept captures with the final rule, both pass (84-91%), and the kind-mix rerun (run 20261216_095633) passed both, with D96 (the path traced `w0 vs none` tile at 0.0102 against 0.01, once). No known flake recurred (instance, program-kinds, blend w1 passed first time). SaveLab `--sides pre,post,pre,post`, every pose (run 20261216_093943): 37 checks PASS, 0 compiled in every launch; counts as ranges (D90): objects 16873 everywhere, programs 15-18, rows 3813-3817; `EvaluateMaterialGroupsPass` census pre 1.050/1.093 post 1.051/1.075 ms, terrain pre 1.255/1.238 post 1.232/1.229, terrain-rays pre 1.227/1.244 post 1.229/1.252, terrain-grass pre 1.236/1.214 post 1.222/1.222; terrain-pt `PathTracePass` pre 10.557/10.606 post 10.657/10.644 (+0.4%); terrain-rays reflections sum +0.6%; picks match; D60 reported run-wide (post 1/10, publication 9/10 against pre 7/10). Cost and hdr-noise (run 20261216_095128): coverage cases pass (class 3 over class 2 as before), hdr-noise pass (post-pre tile_max 0.72-0.93, mean 0.50-0.51%); `cost timing avboit` failed on `Shadow:RasterizeClusters1` 0.002 against 0.003 ms with identical shaders (D97, an owner decision). **Not done:** D95 (outside materials) reported only. |
+| OP9 close-out | Done 2026-12-16 | **Work (§11's OP9 row, re-scoped to the library side in §11.5), delivered:** kind and fit correctness (OP9.1: D58 and the sheen's reciprocity, per-kind `ToSlab` and `Merge` checks, W78, W82, W85, W86); Slab's reciprocal Kulla-Conty compensation in place of Turquin's (OP9.3b, the rest of M1); texture handles as graph values and record lists (OP9.2, LS3); the bounded `fold` with LS4's combines (OP9.3); the terrain's `land` function and the custom-node terrain, both kept and measured (OP9.4, LS6, Q4; W90, W29); glTF through library functions with iridescence, anisotropy and `KHR_texture_procedurals` (OP9.5, Q3; W77, W127); USD networks and `sourceAsset` documents through the library (OP9.6; W93's USD half); the program-set archive, BasicRenderer's device-free preprocess and SARP on the same API (OP9.7a; W66, D35, D36); provider libraries through MaterialX with serialized forms (OP9.7b, Q1; W88). **Gate criteria:** (1) *Every new fixture in deferred, stochastic and the path tracer:* met for fold, record lists, kind-mix, gltf-extensions and usd-materials (their `-pt` scenarios and the raster/path traced comparisons); the stochastic mode is covered where a scenario has it (kind-mix, blend) and otherwise by the deferred path's shared programs. Raster against path traced holds within the blend bound with recorded allowances: W133 and W136 (accepted approximations), W140 (retires with D83, deferred to a lighting stage). (2) *LS6 decided by measurement:* met (land +47% at SaveLab's terrain pose, 2.1x on the demo's direct layers; both kept, Q4). (3) *Warm demo and SaveLab runs compile nothing:* met (OP9.8's full gate: every demo, SaveLab and cost launch 0 compiled after their preprocess). (4) *Cache trees verified as SARP's preprocessing doc describes:* met in OP9.7b (cold against warm, D95 outside materials), archives byte-comparable since OP9.8 (D94). **Also closed in OP9:** W67's planned energy-correct `Sink` was not landed (two attempts recorded with the row); D77, D78-D82, D84, D87, D91, D93, D94; W91, W104, W109, W122. **Open, by owner decision:** W146 (accepted), W147 (deferred, ORG), D83 and W140 (a lighting stage), D88 (open), W133 and W136 (accepted), W134 (deferred), D90 (counts as a range). **Open, for OP10:** W121, W138, W139 and the NIF payload's generic source. **Outside materials:** D95. **New in OP9.8:** D96, D97, W154. **Next:** OP10 (Skyrim content), planned first with its own owner questions (handoff §8). Decals as geometry stay deferred. |
+| OP10 (Skyrim content) | Not planned; next | Follows OP9's close-out (done 2026-12-16), with its own §11.x and owner questions (§11's OP10 row). |
 
 Open issues (not blocking a gate):
 

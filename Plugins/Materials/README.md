@@ -53,6 +53,18 @@ per-instance values, and the storage images the kernel's load hooks read. The ho
 geometry variants and pipelines beside it (BasicRenderer: `BrMaterialProgramTable`). `ProgramRuntimeTests` runs it with no
 host and no device.
 
+The program-set archive (`include/Materials/ProgramSetArchive.h`; plan §11.5, OP9.7) is what an offline compile built for a
+host, `MaterialsPrograms/program_set.bin` beside its program files: per program its identity, file, namespace, variants and
+source graph (`SlabCore/MaterialGraphSerial.h`), and the sets a runtime starts with (the provider resource union, the
+displacement and coverage dispatches' cases). It is keyed by the compiled side (`kHlslGeneratorVersion`,
+`kMaterialCompilerVersion`, the registered kinds): a runtime seeds nothing from another's, and the next offline compile
+recompiles its programs from their graphs. A runtime records each program it registers as a usage file
+(`MaterialsPrograms/usage/u_<identity>.bin`), which the next offline compile folds in; an entry unseen for
+`kProgramSetKeepGenerations` (4) offline compiles is dropped. An entry's name, options and graph are those of the smallest
+material giving the program (by name, then options, then graph bytes), so two archives of the same content differ only in
+`generation` and `lastSeen` (D94). `ProgramSourceStore` reads and writes it. Bump `kProgramSetArchiveVersion` with a layout
+change and `kMaterialGraphSerialVersion` with a change to how graphs serialize.
+
 Overlay sources (`include/Materials/OverlaySources.h`; plan §7, OP7.1, OP7.6) are run-time composition's second operand: a
 source has a name, an operator, a static shape, a near limit (the deepest pixel it composes over, default 1024) and two HLSL
 functions: its signed distance at a sample with its surface normal there, and its surface there. The weight comes first
@@ -97,8 +109,19 @@ every slab consumer reaches the kinds without being edited. Storage is layout 8 
 [Materials_Storage_Layout.md](../../docs/material/Materials_Storage_Layout.md)): a registered closure is a base Slab payload
 plus its record of 16 or 32 bytes; a closure carries up to two extensions, each a kind id in the record's extension table and
 16-byte units (glint is the first Distribution extension). A cover is a closure kind's role (`CoverModel`, `MakeCover`):
-there is no standalone cover kind. Only Distribution extensions have a lighting dispatch (W77). Each extension has a
-drop-or-bake fit move (`DropExtension`).
+there is no standalone cover kind. Each extension has a drop-or-bake fit move (`DropExtension`): Distribution extensions are
+dropped, Fresnel and Frame extensions baked into F0, F90 and roughness first (`Bake`).
+
+Extensions of every interface are dispatched (OP9.5b, W77 closed): the generated kinds files dispatch each interface over its
+own kinds (`SlabExtensionKindFresnelFactor`, `SlabExtensionKindTangentFrame`, `SlabExtensionKindFrameModulation`,
+`SlabExtensionKindBake`), and `surfaceLighting.hlsli` applies them in every lighting path (deferred, stochastic, forward and
+AVBOIT, the path tracer): a Frame extension turns the closure's frame before anything reads directions in it, and a Fresnel
+extension's factor scales the specular per channel (the whole specular, W126; IBL applies none, W127). Without a registered
+Fresnel or Frame kind that code compiles out. The CPU twin is `SlabSurfaceModel::Evaluate`. The module's own two such kinds
+are the glTF ones, `THIN_FILM` (id 26, Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`) and `ANISOTROPY` (id 27,
+Frame, `KHR_materials_anisotropy`, node `br_ext_anisotropy`), registered by `materials::RegisterGltfExtensionKinds()`. They are
+opt-in, as any kind: BasicRenderer's demo registers them (`BR_DEMO_GLTF_EXTENSION_KINDS=0` turns that off), SARP does not
+(W128), and a glTF material using them then loads its base with a warning.
 
 Provider libraries (`include/Materials/ProviderLibrary.h`; plan §11.4, OP8.2) are how a module that does not link this one
 declares its providers: a MaterialX document of `nodedef`s with `brhlsl` implementations and `br_external` declarations, the
@@ -136,6 +159,9 @@ The state's row 0 `.x` is the availability flag, rows 1 and 2 hold the world-pla
 grid. Graphs read a list with `br_list_count` and `br_list_get_<type>` (brlib README). The generated accessor is
 `MaterialsListOpen`/`MaterialsListRow` in `materialProviderView.hlsli`, and the CPU twin reads `SampleInputs::lists`. The
 demo's `demo.splats` (`BasicRenderer/src/Integrations/DemoSplats`, `BR_DEMO_SPLATS=1`) is the example.
+A texture handle read from a list is a graph value: an `image` whose `file` is a list read samples `MaterialsDataTexture(row)`
+with the sample's gradients (non-uniform descriptors), and a custom node takes a `filename` argument as a `MaterialsTexture`.
+An absent handle is the null texture.
 
 A **fold** (OP9.3) runs a function body over a list's elements and combines the results: `sum`, `argmax` (first strictly
 largest key), `Mix(Parameter)` (one closure, merged in program by `MaterialsFoldMerge` in `materialFold.hlsli`, which needs
