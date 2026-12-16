@@ -1,6 +1,7 @@
 # MaterialX (ThirdParty/MaterialX, a submodule pinned to a release tag): the document model and XML reader only, as static
-# libraries for import-side code (importers, tools, the preprocessor). Never linked by SlabCore or the renderer library
-# (docs/material/Materials_Overhaul_Plan.md, OD14).
+# libraries for import-side code (importers, tools, the preprocessor) and the materials module's loader (ORGMaterialsMtlx).
+# Never linked by SlabCore or another module (docs/material/Materials_Overhaul_Plan.md, OD14); the renderer library reaches it
+# only through the materials module's loader, which loads the terrain module's document at run time (OP9.4, owner answer Q1).
 #
 # The upstream top-level CMakeLists.txt is not added: it forces CMAKE_INSTALL_PREFIX when it was defaulted, always configures
 # MaterialXGenShader, registers install rules for every target, sets a ccache launcher and adds /W4 or -Wall to the whole
@@ -56,6 +57,10 @@ function(basicrenderer_add_materialx materialx_dir)
         "${_src}/MaterialXFormat/XmlIo.cpp"
         "${_src}/MaterialXFormat/External/PugiXML/pugixml.cpp")
     target_link_libraries(MaterialXFormat PUBLIC MaterialXCore)
+    # Its PugiXML is private to it (only XmlIo.cpp includes it) but a different release from the pugixml vcpkg gives assimp: a
+    # binary linking both (the renderer library with assimp, since OP9.4) gets duplicate pugi:: symbols. Renaming the namespace
+    # in MaterialXFormat's own translation units keeps the two apart.
+    target_compile_definitions(MaterialXFormat PRIVATE pugi=MaterialX_pugi)
 
     foreach(_target MaterialXCore MaterialXFormat)
         set_target_properties(${_target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON FOLDER "ThirdParty/MaterialX")

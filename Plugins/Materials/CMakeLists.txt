@@ -159,9 +159,22 @@ function(materials_stage_module_shaders target stage_dir)
     get_property(MATERIALS_SHADER_INCLUDE_FILES GLOBAL PROPERTY MATERIALS_SHADER_INCLUDE_FILES)
     get_property(MATERIALS_SHADER_FILES GLOBAL PROPERTY MATERIALS_SHADER_FILES)
     get_property(MATERIALS_KINDS_STUB_FILES GLOBAL PROPERTY MATERIALS_KINDS_STUB_FILES)
+    get_property(MATERIALS_MTLX_STAGE_LIBRARIES GLOBAL PROPERTY MATERIALS_MTLX_STAGE_LIBRARIES)
+    get_property(MATERIALS_MTLX_STAGE_BRLIB GLOBAL PROPERTY MATERIALS_MTLX_STAGE_BRLIB)
     get_filename_component(_root "${stage_dir}" DIRECTORY)
     string(MAKE_C_IDENTIFIER "${target}" _id)
     set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${_id}_MaterialsShaders.stamp")
+    # With MaterialX (OP9 Q1: documents load at run time): its data libraries and brlib under <stage dir>/mtlx
+    # (MaterialsMtlx.h Libraries::StagedLibraries, StagedBrlib).
+    set(_mtlx_commands)
+    if(MATERIALS_MTLX_STAGE_LIBRARIES)
+        foreach(_folder targets stdlib pbrlib bxdf)
+            list(APPEND _mtlx_commands COMMAND "${CMAKE_COMMAND}" -E copy_directory "${MATERIALS_MTLX_STAGE_LIBRARIES}/${_folder}"
+                "${stage_dir}/mtlx/libraries/${_folder}")
+        endforeach()
+        list(APPEND _mtlx_commands COMMAND "${CMAKE_COMMAND}" -E make_directory "${stage_dir}/mtlx/brlib"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${MATERIALS_MTLX_STAGE_BRLIB} "${stage_dir}/mtlx/brlib")
+    endif()
     add_custom_command(
         OUTPUT "${_stamp}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${stage_dir}/include"
@@ -169,8 +182,9 @@ function(materials_stage_module_shaders target stage_dir)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${MATERIALS_SHADER_FILES} "${stage_dir}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_root}/MaterialsKinds"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${MATERIALS_KINDS_STUB_FILES} "${_root}/MaterialsKinds"
+        ${_mtlx_commands}
         COMMAND "${CMAKE_COMMAND}" -E touch "${_stamp}"
-        DEPENDS ${MATERIALS_SHADER_INCLUDE_FILES} ${MATERIALS_SHADER_FILES} ${MATERIALS_KINDS_STUB_FILES}
+        DEPENDS ${MATERIALS_SHADER_INCLUDE_FILES} ${MATERIALS_SHADER_FILES} ${MATERIALS_KINDS_STUB_FILES} ${MATERIALS_MTLX_STAGE_BRLIB}
         COMMENT "Staging the materials module's shaders for ${target}"
         VERBATIM)
     add_custom_target(${_id}_MaterialsShaders DEPENDS "${_stamp}")
@@ -258,6 +272,9 @@ set(MATERIALS_BRLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libraries/brlib")
 set(MATERIALS_BRLIB_FILES "${MATERIALS_BRLIB_DIR}/brlib_defs.mtlx" "${MATERIALS_BRLIB_DIR}/brlib_ng.mtlx")
 if(TARGET MaterialXFormat)
     get_target_property(_materials_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
+    # What materials_stage_module_shaders stages for a host that loads documents at run time (OP9 Q1).
+    set_property(GLOBAL PROPERTY MATERIALS_MTLX_STAGE_LIBRARIES "${_materials_mtlx_libraries}")
+    set_property(GLOBAL PROPERTY MATERIALS_MTLX_STAGE_BRLIB ${MATERIALS_BRLIB_FILES})
     add_executable(MaterialsMtlxValidate tools/MaterialsMtlxValidate.cpp)
     target_link_libraries(MaterialsMtlxValidate PRIVATE MaterialXFormat)
     target_sources(MaterialsMtlxValidate PRIVATE ${MATERIALS_BRLIB_FILES})

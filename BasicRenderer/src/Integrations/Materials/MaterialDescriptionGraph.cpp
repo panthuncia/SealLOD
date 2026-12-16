@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <stdexcept>
+#include <string_view>
 #include <vector>
 
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "BasicRenderer/Assets/Texture.h"
 #include "SlabCore/SlabKinds.h"
+#include "Integrations/Terrain/BrTerrain.h"
 
 namespace br::materials {
 
@@ -365,72 +368,47 @@ namespace br::materials {
 
 	} // namespace
 
-	slab::mg::CustomNodeDef TerrainValueNodeDef(const char* name) {
-		using namespace slab::mg;
-		CustomNodeDef d;
-		d.name = name;
-		d.node = std::string(name).substr(3); // "terrain_..."
-		d.inputs = {
-			{ "position", { BaseType::Vector3, Space::None }, Value::Vector3(0.0, 0.0, 0.0), false, "Pworld" },
-			{ "normal", { BaseType::Vector3, Space::None }, Value::Vector3(0.0, 1.0, 0.0), false, "Nworld" },
-			{ "color", { BaseType::Color3, Space::None }, Value::Color3(1.0, 1.0, 1.0), false, {} },
-			{ "terrain_set", { BaseType::Integer, Space::None }, Value::Integer(0), false, {} },
-			{ "sample_flags", { BaseType::Integer, Space::None }, Value::Integer(0), false, {} },
-		};
-		d.outputs = { { "out", { BaseType::Float, Space::None }, {} } };
-		// The function is a registered provider of the definition's name (no file of its own).
-		d.derivative = DerivativeRule::Passthrough;
-		d.derivativeInput = "position";
-		return d;
-	}
+	namespace {
 
-	slab::mg::CustomNodeDef TerrainSurfaceNodeDef() {
-		using namespace slab::mg;
-		CustomNodeDef d = TerrainValueNodeDef(kTerrainSurfaceNode);
-		d.outputs = { { "out", { BaseType::Surface, Space::None }, {} } };
-		d.surface = CustomSurfaceShape{ { DeclaredClosure{ slab::ClosureKind::Slab, true } } };
-		return d;
+		// Sets a constant node's value: a new literal, as literals may be shared between nodes.
+		void SetGraphConstant(slab::mg::MaterialGraph& graph, std::string_view name, const slab::mg::Value& value) {
+			for (const slab::mg::Node& node : graph.body.nodes) {
+				if (node.name != name || node.inputCount != 1) continue;
+				slab::mg::Input& input = graph.body.inputs[node.firstInput];
+				if (input.source != slab::mg::InputSource::Literal) break;
+				input.literal = static_cast<uint32_t>(graph.literals.size());
+				graph.literals.push_back(value);
+				return;
+			}
+			throw std::runtime_error("the terrain material has no constant node " + std::string(name));
+		}
+
+	} // namespace
+
+	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain, TerrainMaterialForm form) {
+		using slab::mg::Value;
+		slab::mg::MaterialGraph graph = *br::render::BrTerrainMaterialGraph(form);
+		SetGraphConstant(graph, "terrain_set", Value::Integer(static_cast<int32_t>(terrain.terrainSet)));
+		SetGraphConstant(graph, "sample_flags", Value::Integer(static_cast<int32_t>(terrain.sampleFlags)));
+		SetGraphConstant(graph, "displacement_min", Value::Float(terrain.displacementMin));
+		SetGraphConstant(graph, "displacement_max", Value::Float(terrain.displacementMax));
+		return graph;
 	}
 
 	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain) {
-		using namespace slab::mg;
-		MaterialGraphBuilder b("sarp_terrain");
-		const Port position = b.Geomprop("Pworld");
-		const Port normal = b.Geomprop("Nworld");
-		const Port color = MaterialGraphBuilder::Out(b.GeomProp("color0", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)));
-		// One node per instance value, shared by the three nodes: each node reads the same instance slot, so the shared terrain
-		// evaluation's key (terrain_material_nodes.hlsli) is provably equal between the surface and occlusion nodes and the
-		// compiler keeps one evaluation (per-node literals gave each node its own slot and a second inlined evaluation).
-		const Port terrainSet = b.Constant(Value::Integer(static_cast<int32_t>(terrain.terrainSet)), "terrain_set");
-		const Port sampleFlags = b.Constant(Value::Integer(static_cast<int32_t>(terrain.sampleFlags)), "sample_flags");
-		const auto call = [&](uint32_t def, const char* name) {
-			return b.Custom(def, { Arg("position", position), Arg("normal", normal), Arg("color", color),
-				Arg("terrain_set", terrainSet), Arg("sample_flags", sampleFlags) }, name);
-		};
-		const NodeId surface = call(b.AddCustomDef(TerrainSurfaceNodeDef()), "terrain_surface");
-		const NodeId occlusion = call(b.AddCustomDef(TerrainValueNodeDef(kTerrainOcclusionNode)), "terrain_occlusion");
-		const NodeId height = call(b.AddCustomDef(TerrainValueNodeDef(kTerrainHeightNode)), "terrain_height");
-		MaterialOutputs& out = b.Outputs();
-		out.surface = MaterialGraphBuilder::Out(surface);
-		out.occlusion = MaterialGraphBuilder::Out(occlusion);
-		out.blend.push_back({ "height", MaterialGraphBuilder::Out(height) });
-		// The geometric displacement: the height, saturated, over the row's range. The slice reads the height node alone.
-		const Port displacementMin = b.Constant(Value::Float(terrain.displacementMin), "displacement_min");
-		const Port displacementMax = b.Constant(Value::Float(terrain.displacementMax), "displacement_max");
-		const Port saturated = MaterialGraphBuilder::Out(b.Node("clamp", BaseType::Float,
-			{ Arg("in", MaterialGraphBuilder::Out(height)), Arg("low", b.Float(0.0)), Arg("high", b.Float(1.0)) }));
-		out.displacement = MaterialGraphBuilder::Out(b.Node("mix", BaseType::Float,
-			{ Arg("bg", displacementMin), Arg("fg", displacementMax), Arg("mix", saturated) }));
-		out.alphaMode = AlphaMode::Opaque;
-		out.twoSided = false;
-		return b.Build();
+		return BuildTerrainMaterialGraph(terrain, br::render::BrTerrainMaterialFormInUse());
 	}
 
 	MaterialDescriptionGraph BuildMaterialDescriptionGraph(const MaterialDescription& description, const TerrainGraphArguments& terrain) {
 		if (description.sourceFamily == MaterialSourceFamily::SarpTerrain) {
 			MaterialDescriptionGraph result;
-			result.graph = BuildTerrainMaterialGraph(terrain);
 			result.terrain = true;
+			try {
+				result.graph = BuildTerrainMaterialGraph(terrain);
+			} catch (const std::exception& e) {
+				// The row binds its proxy (an empty graph does not compile); the loader logged the document's diagnostics once.
+				result.error = e.what();
+			}
 			return result;
 		}
 		return Converter(description).Run();

@@ -182,7 +182,9 @@ includes `materialKernel.hlsli`.
   (`custom-surface`, `custom-surface-pt` in SARP's `materials_gate.py`), its node `demo_stripes` in
   `MaterialsHost/demo_surface_nodes.hlsli`.
 - The terrain program (OP7.2) is a graph of three custom nodes BasicRenderer registers as Function providers
-  (`BrMaterialPrograms.cpp` `ContentProgramProviders`; graph `MaterialDescriptionGraph.cpp` `BuildTerrainMaterialGraph`):
+  (`BrMaterialPrograms.cpp` `ContentProgramProviders`; graph: since OP9.4 the terrain module's document
+  `terrain_material.mtlx`, `M_terrain`, loaded by `BrTerrain.cpp` and given the row's values by `BuildTerrainMaterialGraph`;
+  its other form, `M_terrain_land`, folds the layer nodes over `terrain.layers`):
   `ND_terrain_surface` (shape Slab with a glint) on `surface`, `ND_terrain_occlusion` on `occlusion` and `ND_terrain_height`
   on `blend.height` and, scaled into the row's displacement range, on `displacement` (OP7.3: a displacing terrain row
   displaces through this slice, which reads no UV set). Each reads `Pworld` (passthrough, with its gradients), `Nworld`, `color0` and two integer instance

@@ -217,6 +217,12 @@ void MaterialsApplyFormRules(inout MaterialsClosure c)
     {
         c.emission = 0.0f.xxx;
     }
+    // A glint whose density is not above 0 at the sample is none (Materials_Language_Reference.md §3.5, OP9.4): its presence is
+    // the closure's structure, its density where it is (the land function's dominant layer).
+    if ((c.flags & MATERIALS_CLOSURE_GLINT) != 0u && !(c.glint.x > 0.0f))
+    {
+        c.flags &= ~(MATERIALS_CLOSURE_GLINT | MATERIALS_CLOSURE_GLINT_COORD);
+    }
 }
 
 // One-way normal-incidence transmittance of a leaf given it is present (N7; SlabCore SlabNormalForm.cpp LeafTransmittance).

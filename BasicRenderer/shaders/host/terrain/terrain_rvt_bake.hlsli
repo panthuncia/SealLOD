@@ -1,0 +1,73 @@
+#ifndef HOST_TERRAIN_RVT_BAKE_HLSLI
+#define HOST_TERRAIN_RVT_BAKE_HLSLI
+
+// BasicRenderer's host bake for the terrain module's RVT (terrain::Options::rvtBake; Plugins/Terrain README.md "Host bake"), set
+// when the terrain renders in its graph form (BrTerrain.h BrTerrainMaterialForm::Land): each texel of a generated page is the
+// graph form's surface slice (Plugins/Terrain/shaders/terrain_material.mtlx M_terrain_land), run in a Field context (the texel's
+// world position on the terrain plane, its gradients one texel, the normal up, vertex colour 1), so the RVT holds what the
+// direct evaluation would give (Materials_Cutover.md W29). TerrainRvt.hlsl includes this file after the module's terrain.hlsli.
+//
+// The pipeline's defines are the program's (materials::RegisterContributorProgram: MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM) and its
+// instance block inline (MATERIALS_PROGRAM_INLINE_ROWS, MATERIALS_PROGRAM_INLINE_BLOCK: the bake's row, its sample flags the
+// geometric displacement's, so no layer marches parallax). The program host is terrain_rvt_bake_host.hlsli. The pass declares the
+// slab fit tables (the fold's merges read them) and the record list terrain.layers (BrTerrain.cpp DeclareBrTerrainBake).
+//
+// The RVT stores albedo and metallic; the closure has the slab's diffuse albedo D and F0. The graph builds them from albedo A
+// and metallic m with the dielectric's F0 at 0.04 (D = A (1 - m), F0 = lerp(0.04, A, m)), merged linearly across layers, so m
+// is recovered from their luminances (the quadratic below) and A from D (or from F0 where m is high). The height page and the
+// height scale are the module's (TerrainSampleGeometricHeightGrad, TerrainSampleBlendedHeightScale), as the displacement reads
+// them.
+
+#define BR_TERRAIN_RVT_BAKE_HOST 1
+#define MATERIALS_PROGRAM_HOST_FILE "TerrainHost/terrain_rvt_bake_host.hlsli"
+
+#include "MaterialsShaders/include/slabTableLoads.hlsli"
+#include "MaterialsShaders/include/materialProgram.hlsli"
+#include MATERIAL_PROGRAM_FILE
+
+bool TerrainHostBakeSurface(uint terrainSet, float3 positionWS, float3 dpdxWS, float3 dpdyWS, inout TerrainSurface surface)
+{
+    if (MATERIAL_PROGRAM::kClosureCount == 0u)
+    {
+        return false;
+    }
+    MaterialsHostSample s;
+    s.positionWS = positionWS;
+    s.dpdxWS = dpdxWS;
+    s.dpdyWS = dpdyWS;
+    const MaterialsInstanceRow row = (MaterialsInstanceRow)0;
+    MATERIAL_PROGRAM::Surface o = MATERIAL_PROGRAM::EvaluateSurface(s, row);
+    [unroll]
+    for (uint m = 0; m < MATERIAL_PROGRAM::kMergeCount; ++m)
+    {
+        MaterialsFitPendingMerge(o.closures[MATERIAL_PROGRAM::kMergeTargets[m]], o.mergeSources[m], o.mergeWeights[m]);
+    }
+    const MaterialsClosure c = o.closures[0];
+    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+    const float d0 = 0.04f;
+    const float dl = dot(max(c.diffuseAlbedo, 0.0f.xxx), luma);
+    const float fl = dot(max(c.f0, 0.0f.xxx), luma);
+    // d0 m^2 + (dl + fl - 2 d0) m - (fl - d0) = 0, its root in [0, 1].
+    float metallic = 0.0f;
+    if (fl > d0)
+    {
+        const float b = dl + fl - 2.0f * d0;
+        metallic = saturate((-b + sqrt(max(b * b + 4.0f * d0 * (fl - d0), 0.0f))) / (2.0f * d0));
+    }
+    const float3 albedo = metallic < 0.5f
+        ? c.diffuseAlbedo / max(1.0f - metallic, 1.0e-4f)
+        : (c.f0 - d0 * (1.0f - metallic)) / max(metallic, 1.0e-4f);
+    surface.albedo = saturate(albedo);
+    surface.metallic = metallic;
+    surface.roughness = saturate(c.roughness);
+    const float normalLengthSq = dot(c.normal, c.normal);
+    surface.normalWS = normalLengthSq > 1.0e-8f ? c.normal * rsqrt(normalLengthSq) : float3(0.0f, 1.0f, 0.0f);
+    surface.ambientOcclusion = saturate(o.occlusion);
+    surface.opacity = 1.0f;
+    surface.emissive = 0.0f.xxx;
+    surface.rvtHeightScale = TerrainSampleBlendedHeightScale(terrainSet, positionWS);
+    surface.geometricHeightDebug = TerrainSampleGeometricHeightGrad(terrainSet, positionWS, dpdxWS, dpdyWS);
+    return true;
+}
+
+#endif // HOST_TERRAIN_RVT_BAKE_HLSLI

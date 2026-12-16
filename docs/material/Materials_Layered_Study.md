@@ -219,6 +219,21 @@ constant handles.
 The cost is the list's loads and the opens repeated per read (Materials_Cutover.md W104), not divergence: the floor's
 handles vary per world tile. `fold` (OP9.3) reads one element's fields once per iteration, so it pays the open once.
 
+**LS6's cost, measured (OP9.4, 2026-12-15).** Both terrain forms run from the terrain module's document
+(`terrain_material.mtlx`): `M_terrain` (the custom node) and `M_terrain_land` (a `parameter` fold over `terrain.layers`, the
+RVT's surface its default).
+- SaveLab's terrain pose, `EvaluateMaterialGroupsPass`, launches alternated: custom 1.226 and 1.231 ms, land 1.804 and
+  1.823 ms (+47%). terrain-grass 1.250 against 1.780, terrain-rays 1.234-1.283 against 1.756; the reflection hits' evaluation
+  1.49 against 1.59 ms.
+- The demo terrain (no RVT: every pixel evaluates its layers, which is what the RVT bake does per texel), stochastic,
+  `terrain-examples` cost case: custom 6.588 and 6.522 ms, land 13.711 and 13.718 ms (2.1x). The examples: `M_terrain_land_rules`
+  11.893, `M_terrain_custom_rules` 9.136 ms.
+- Where it goes: each layer node rebuilds the region's context (no sharing between nodes, D73), the fold merges a slab per
+  element through the fit, and the occlusion is a second fold over the same list. Even where the RVT page is resident the
+  loop runs, with every element skipped.
+
+The custom node is the one that meets the 3% rule; it stays the default and the graph form stays selectable (Q4).
+
 **Limitations the decisions leave** (kept current as they are found):
 
 - A custom surface node's shape is one Slab closure, with or without a glint (W28); several closures wait for a user.
@@ -240,3 +255,10 @@ handles vary per world tile. `fold` (OP9.3) reads one element's fields once per 
 - (OP9.3) The MaterialX form is a call with `brfold`, `brlist` and `brmax` attributes, not a `br_fold` node: MaterialX has
   no function values, so the body is named by the calling node's definition.
 - (OP9.3) The loop's cost against the same material unrolled by hand is in the plan's §17 OP9.3 row (Fold.cs' cost case).
+- (OP9.4) A `parameter` fold of layers merges their normals through the fit (pairwise, in world space), not in a tangent or
+  derivative space a hand-written blend would use: the `land` terrain's normals differ from the custom node's where layers
+  cross (SaveLab's terrain, below), and an RVT baked from the graph carries the difference.
+- (OP9.4) Nodes cannot share work: each layer node of a fold rebuilds what its layers have in common (the terrain's region
+  lookup and basis), since a `static` cache between node calls read back zeros in some programs (Materials_Cutover.md D73).
+- (OP9.4) A host's per-pixel surface adjustments (CLod's normal spread, a Reyes normal blend) apply to each fold element and
+  to the default, not to the merged result.

@@ -2,7 +2,8 @@
 
 // The MaterialX loader (target ORGMaterialsMtlx; docs/material/Materials_Graph_IR.md §10, Materials_Language_Reference.md §1):
 // reads a MaterialX document over MaterialX's stdlib, pbrlib and bxdf and brlib, and builds one slab::mg::MaterialGraph per
-// material. Import side only: it links MaterialX, and nothing the renderer links includes this header (plan §3.0, OD14).
+// material. It links MaterialX. OP9 Q1 (2026-12-15, amending OD14): the materials module may load documents at run time through
+// it, so a host renderer may link it (BasicRenderer does, for the terrain module's documents); no other module links MaterialX.
 //
 // What the loader does, in the order a node meets it:
 //   - The document upgrades on read (MaterialX's upgradeVersion), so a 1.38 document loads as its 1.39 form.
@@ -27,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,9 +43,18 @@ namespace materials::mtlx {
 	// its data library, so library elements keep their own scope (colour space, file prefix) and are not copied.
 	class Libraries {
 	public:
-		// mtlxLibraries: MaterialX's libraries/ folder. brlib: Plugins/Materials/libraries/brlib. Throws std::runtime_error when
-		// a folder does not load.
-		static std::shared_ptr<const Libraries> Load(const std::filesystem::path& mtlxLibraries, const std::filesystem::path& brlib);
+		// mtlxLibraries: MaterialX's libraries/ folder. brlib: Plugins/Materials/libraries/brlib. moduleLibraries: documents a
+		// module ships as libraries, which every loaded document may use (the terrain module's provider library and its land
+		// library, OP9.4): node definitions with node graph implementations, which expand as brlib's do, and with brhlsl
+		// implementations, which bind to the registered function provider of the definition's name (the host registers the same
+		// document as a provider library, ProviderLibrary.h), not to the implementation's file. Throws std::runtime_error when a
+		// folder or file does not load.
+		static std::shared_ptr<const Libraries> Load(const std::filesystem::path& mtlxLibraries, const std::filesystem::path& brlib,
+			std::span<const std::filesystem::path> moduleLibraries = {});
+		// The folder materials_stage_module_shaders stages MaterialX's data libraries and brlib into, under the module's shader
+		// folder: <shader folder>/mtlx/libraries and <shader folder>/mtlx/brlib (a host that loads documents at run time, Q1).
+		static std::filesystem::path StagedLibraries(const std::filesystem::path& shaderFolder) { return shaderFolder / "mtlx" / "libraries"; }
+		static std::filesystem::path StagedBrlib(const std::filesystem::path& shaderFolder) { return shaderFolder / "mtlx" / "brlib"; }
 		~Libraries();
 		size_t NodeDefCount() const;
 

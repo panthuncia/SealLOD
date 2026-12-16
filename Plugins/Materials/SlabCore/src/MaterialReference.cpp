@@ -1288,6 +1288,12 @@ namespace slab::mg {
 			if (f90Derived) {
 				p.f90 = F90FromF0(p.f0);
 			}
+			// A glint whose density is not above 0 at the sample is none (language reference §3.5; materialClosure.hlsli
+			// MaterialsApplyFormRules): glint presence is structure, its density says where a glint is (the land function's
+			// dominant layer, OP9.4).
+			if (s.closure.glint && !(s.closure.glintDensity > 0.0)) {
+				s.closure.glint = false;
+			}
 			p.hasMedium = hasMedium && schema.kind == ClosureKind::Slab;
 			if (!p.hasMedium) {
 				p.mediumTransmittance = Splat(1.0);

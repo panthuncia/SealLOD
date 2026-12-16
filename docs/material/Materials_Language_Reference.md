@@ -364,6 +364,10 @@ slab) has none.
   schema default. Range clamps (roughness, albedo ≤ 1) are the kind's job (its schema), not the value language's.
 - A closure normal input of length below `1e-6` (after the `normalize` rule gives zero) is replaced by the geometric
   normal by the kind's input decode.
+- A Slab's glint with `glint_density` at or below 0 is no glint (OP9.4): the reference drops it, and the kernel's form
+  rules clear the closure's glint flags. A graph that needs a glint on some samples only (a fold whose layers' glints differ;
+  the terrain's dominant glint layer, absent where none weighs) sets `glint` true and drives the density to 0 where it has
+  none, since a parameter fold's elements and default must share one structure.
 
 Open: whether float-format textures (EXR displacement, HDR emission) are common enough that their `isfinite` selects
 matter. Probably not; measured in OP3.

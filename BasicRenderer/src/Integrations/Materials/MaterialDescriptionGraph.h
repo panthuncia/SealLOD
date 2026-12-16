@@ -19,6 +19,7 @@
 
 struct MaterialDescription;
 class TextureAsset;
+namespace br::render { enum class TerrainMaterialForm : uint8_t; }
 
 namespace br::materials {
 
@@ -44,8 +45,8 @@ namespace br::materials {
 	inline constexpr const char* kParallaxScaleInput = "br.parallax_scale";
 	inline constexpr const char* kParallaxFadeInput = "br.parallax_fade";
 
-	// The terrain program's custom nodes (Materials_Overhaul_Plan.md OP7.2, OD28): BasicRenderer registers each as a Function
-	// provider (BrMaterialPrograms.cpp ContentProgramProviders; TerrainHost/terrain_material_nodes.hlsli). Each takes the world
+	// The terrain program's custom nodes (Materials_Overhaul_Plan.md OP7.2, OD28): the terrain module declares them
+	// (terrain_providers.mtlx) and BasicRenderer implements them (TerrainHost/terrain_material_nodes.hlsli). Each takes the world
 	// position with its gradients (passthrough), the shading normal, vertex colour 0, the terrain set and the sample flags.
 	inline constexpr const char* kTerrainSurfaceNode = "ND_terrain_surface";     // surface, one Slab with a glint
 	inline constexpr const char* kTerrainHeightNode = "ND_terrain_height";       // float, blend.height
@@ -64,19 +65,24 @@ namespace br::materials {
 		float displacementMax = 0.0f;
 	};
 
-	// The terrain program's graph: br_material's surface is terrain_surface, its occlusion terrain_occlusion and its blend.height
-	// terrain_height, each over the same inputs. Its displacement is the height mapped onto the row's displacement range
-	// (mix(displacement_min, displacement_max, clamp(terrain_height, 0, 1))): Reyes patches displace through the program's
-	// displacement slice, as any displacing program's (OP7.3). Opaque, one-sided.
+	// The terrain material's two forms (OP9.4; the terrain module's terrain_material.mtlx): CustomNode (M_terrain: br_material's
+	// surface is terrain_surface, its occlusion terrain_occlusion) and Land (M_terrain_land: the layers folded over the record list
+	// terrain.layers, terrain_land.mtlx). In both, blend.height is terrain_height and the displacement is the height mapped onto the
+	// row's displacement range (mix(displacement_min, displacement_max, clamp(terrain_height, 0, 1))): Reyes patches displace
+	// through the program's displacement slice, as any displacing program's (OP7.3). Opaque, one-sided.
+	using br::render::TerrainMaterialForm; // BrTerrain.h: CustomNode, Land
+
+	// The terrain program's graph in a form (default: the run's, BrTerrainMaterialFormInUse): the module's document (BrTerrain.h
+	// BrTerrainMaterialGraph) with the row's instance values set on its constant nodes (terrain_set, sample_flags,
+	// displacement_min, displacement_max; terrain::kMaterialConstants). Throws when the document does not load.
 	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain);
-	// The node definitions the terrain graph uses (BuildTerrainMaterialGraph), for registration and tests.
-	slab::mg::CustomNodeDef TerrainSurfaceNodeDef();
-	slab::mg::CustomNodeDef TerrainValueNodeDef(const char* name);
+	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain, TerrainMaterialForm form);
 
 	struct MaterialDescriptionGraph {
 		slab::mg::MaterialGraph graph;
 		slab::mg::library::OpenPBRSurfaceArguments arguments; // what the graph was built from (defaults for terrain)
 		bool terrain = false; // the terrain program's graph (a SarpTerrain description; BuildTerrainMaterialGraph)
+		std::string error;    // a terrain description whose document did not load (gaps holds no bit for it: the row binds its proxy)
 		uint32_t gaps = 0;                                     // DescriptionGraphGap bits
 		uint32_t approximations = 0;                           // DescriptionGraphApproximation bits
 		std::map<std::string, std::shared_ptr<TextureAsset>> textures; // the graph's file names; null for a source path only

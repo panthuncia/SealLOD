@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-15, after OP9.3b)
+# Materials overhaul: session handoff (2026-12-15, after OP9.4)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
 once, then work from the plan.
@@ -19,8 +19,9 @@ once, then work from the plan.
   - OP8.5: D64 fixed (scripted binds outrank content offers); D65 found; READMEs for the three example modules and the Materials
     module; `docs/scripting.md` has the materials commands and switches; the plan's §8 extension table is as built;
     Materials_Storage_Layout.md §4.1, §10 current; the full gate.
-- **Commits.** OP9.1 is BR a13dff1a / SARP b070db9; OP9.2 is BR 366295af / SARP 7b6bf38; OP9.3 is BR d5b3039f / SARP f484c33. OP9.3b's changes are in the
-  working tree for the orchestrator to commit (BasicRenderer, then the SARP gitlink bump with `scripts/materials_gate.py`).
+- **Commits.** OP9.1 is BR a13dff1a / SARP b070db9; OP9.2 is BR 366295af / SARP 7b6bf38; OP9.3 is BR d5b3039f / SARP f484c33; OP9.3b is BR c4ff006b / SARP d2c8403. OP9.4's changes are in the
+  working tree for the orchestrator to commit (the Terrain submodule, then BasicRenderer, then the SARP gitlink bump with
+  `scripts/materials_gate.py`).
   Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
   decals will be revisited later").
@@ -33,15 +34,20 @@ once, then work from the plan.
   generator version 16; W67's energy-correct `Sink` was attempted and not landed (Cutover W67). **OP9.3b is done**
   (2026-12-15, §17 row): Slab's Turquin compensation replaced by Kulla and Conty's reciprocal lobe (M1 fixed; every kind
   reciprocal to 1e-3 on the CPU and the GPU), the average table reduced to two columns, the demo and SaveLab references
-  retaken (old set in `build/materials_gate/reference_backup_20261215_op93`). Next is **OP9.4**.
-- **Next free numbers:** **D73** and **W112** (OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
+  retaken (old set in `build/materials_gate/reference_backup_20261215_op93`). **OP9.4 is done** (2026-12-15, §17 row; §11.5
+  OP9.4 "As built"): the terrain's material is the terrain module's document (`terrain_material.mtlx`) in two forms, the
+  custom node (`M_terrain`, the default) and the `land` fold (`M_terrain_land`, `BR_TERRAIN_FORM=land`), with an example of
+  each (`terrain_examples.mtlx`); W90 and W29 closed; LS6 measured (land +47% at SaveLab's terrain pose, 2.1x on the demo's
+  direct layers; both kept, Q4). Next is **OP9.5** (or OP9.6; they are independent).
+- **Next free numbers:** **D76** and **W121** (OP9.4 used D73-D75 and W112-W120; OP9.1 used D66-D68 and W100-W102; OP9.2 used D69 and W103-W108; OP9.3 used D70-D72
   and W109-W110; OP9.3b used W111).
-- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.3b and preprocessed (generator 16); the
+- **Deployed state.** The deployed SARP host and the SaveLab shader store are at OP9.4 and preprocessed (generator 16; the
+  land form's RVT bake variant is in the store from OP9.4's runs, W116); the
   demo is not preprocessed (W66: its first launch after a shader change compiles on demand, and `baselines`, `dynamic` and
   `program-kinds` failed on it in OP9.3b's demo run and passed warm). `build/materials_gate/reference` (retaken at OP9.3b, with
-  `reference/op84_grass`), its backup `build/materials_gate/reference_backup_20261215_op93` (OP9.3's set; delete when OP9.4 no
-  longer needs it) and `build/materials_gate/pre` (taken at OP9.3b's start with `--git-head`) are kept. After OP9.3b is
-  committed and before editing: `pre-snapshot --git-head`.
+  `reference/op84_grass`; OP9.4 judged against it unchanged), its backup `build/materials_gate/reference_backup_20261215_op93`
+  (OP9.3's set; no longer needed after OP9.4, deletable) and `build/materials_gate/pre` (taken at OP9.4's start with
+  `--git-head`) are kept. After OP9.4 is committed and before editing: `pre-snapshot --git-head`.
 
 ## 2. Read these, in this order
 
@@ -50,7 +56,7 @@ once, then work from the plan.
      points as built).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP8.1 to OP8.5 and the OP8 close-out row.
-2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D68 and workarounds W1-W102. Next free are **D69** and **W103**.
+2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects D1-D75 and workarounds W1-W120. Next free are **D76** and **W121**.
 3. [Materials_Layered_Study.md](Materials_Layered_Study.md) (LS1-LS6: `fold` and the `land` function are OP9's) and
    [Materials_Language_Reference.md](Materials_Language_Reference.md).
 4. The module READMEs: `Plugins/Materials/README.md`, `Plugins/ExampleMaterialKinds`, `Plugins/ExampleMaterialProviders`,
@@ -225,12 +231,19 @@ function measured against the custom-node terrain (LS6), terrain layers leaving 
 into a coat if its content wants one (Q1), and the plan's §9 (Authoring and content).
 
 OP9 is planned in the plan's §11.5 (re-scoped to the library side; the Skyrim library and SARP's lowering are OP10), with
-stages OP9.1 to OP9.8 and OP9.3b. The owner answered its questions Q1-Q4 on 2026-12-15 (§4 above). OP9.1 to OP9.3 are
-done. Next is OP9.3b (reciprocal energy compensation), then OP9.4 (the `land` function and LS6, both terrain forms kept);
-OP9.5 and OP9.6 may run before or after OP9.4.
+stages OP9.1 to OP9.8 and OP9.3b. The owner answered its questions Q1-Q4 on 2026-12-15 (§4 above). OP9.1 to OP9.4 and
+OP9.3b are done. Next is OP9.5 (glTF through the library) or OP9.6 (USD); they are independent.
 
 ## 9. Traps worth knowing before touching code
 
+- **Terrain (OP9.4).** No `static` caches of large structs between node calls in program HLSL: they read back zeros in
+  some programs (D73). Splitting `TerrainEvaluateSurface` into helper functions with a context struct cost +19% of
+  `EvaluateMaterialGroupsPass` with the same program text (W119): time a terrain shader refactor at SaveLab's terrain pose.
+  The demo terrain has no RVT unless `BR_DEMO_TERRAIN_RVT=1`, so the land form's RVT path is exercised only by
+  `terrain-displacement` and SaveLab. `materials_gate.py savelab --passes` must list only passes that run every frame: a
+  sample is rejected unless every listed pass is in it, so the RVT bake passes (request-driven) leave a launch with no
+  profile. SaveLab's first launch after a shader edit is timed while programs are pending (0.74-0.77 ms readings): judge the
+  second.
 - **Folds (OP9.3).** A parameter fold merges in program (`materialFold.hlsli` `MaterialsFoldMerge`, through the fit's
   closure merge), so any host that runs such a program's surface slice needs the `SLAB_TABLE_*` fit tables bound. The fold
   scenarios need `BR_DEMO_SPLATS=1`. Cellnoise lattices at integer coordinates put a flat floor on a cell boundary, where

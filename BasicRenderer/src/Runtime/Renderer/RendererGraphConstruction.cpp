@@ -161,6 +161,7 @@
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "Integrations/Terrain/BrTerrain.h"
+#include "Integrations/Terrain/BrTerrainLayerList.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"
 
 namespace {
@@ -2275,7 +2276,10 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     // VirtualShadows (the VSM's page management and its other writers) gathers after CLodShadow, its first writer.
     // DepthPyramid (the pyramid over the views' linear depth) gathers after CLodOpaque, whose depth copies it follows.
     // Terrain (the frame's upload and the RVT's passes) gathers after material binning, before the material evaluation that samples it.
-    for (const char* id : { "CLodOpaque", "DepthPyramid", "CLodRayTracing", "CLodAlpha", "OitAvboit", "CLodShadow", "VirtualShadows", "StochasticLighting", "Terrain" }) {
+    // TerrainLayers (the upload of the terrain's record list terrain.layers, BrTerrainLayerList.h) goes where the terrain's passes
+    // go; TerrainLayers::Exports serves its exports to every epoch (the path tracer's material evaluation is in Shading).
+    for (const char* id : { "CLodOpaque", "DepthPyramid", "CLodRayTracing", "CLodAlpha", "OitAvboit", "CLodShadow", "VirtualShadows", "StochasticLighting", "Terrain",
+             "TerrainLayers", "TerrainLayers::Exports" }) {
         ids.push_back(id);
     }
     epochs["CLodOpaque"] = epochs["DepthPyramid"] = epochs["CLodRayTracing"] = epochs["CLodShadow"] = epochs["VirtualShadows"] = epochs["Terrain"] = br::render::kVisibilityEpoch;
@@ -2289,6 +2293,10 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
         makers["Terrain"] = [terrainState = in.terrain, rvt = in.terrainRvt, terrainInsert]() -> ExtensionPtr {
             return br::render::MakeBrTerrainExtension(terrainState, rvt, terrainInsert);
         };
+        makers["TerrainLayers"] = [terrainInsert]() -> ExtensionPtr { return br::render::MakeBrTerrainLayerListExtension(true, false, terrainInsert); };
+        makers["TerrainLayers::Exports"] = []() -> ExtensionPtr { return br::render::MakeBrTerrainLayerListExtension(false, true, {}); };
+        epochs["TerrainLayers"] = br::render::kVisibilityEpoch;
+        epochs["TerrainLayers::Exports"] = br::render::kNoFrameEpoch;
     }
     epochs["CLodAlpha"] = epochs["OitAvboit"] = epochs["StochasticLighting"] = br::render::kShadingEpoch;
     const auto streaming = persistent.clodStreaming;

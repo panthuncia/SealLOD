@@ -32,6 +32,7 @@
 #include "Render/Runtime/IUploadService.h"
 #include "Render/Runtime/IDescriptorService.h"
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
+#include "Integrations/Terrain/BrTerrainLayerList.h"
 
 namespace {
     constexpr std::uint32_t kInvalidDescriptor = 0xffffffffu;
@@ -963,6 +964,8 @@ std::uint32_t TerrainManager::SetActiveTerrain(const TerrainMaterialDesc& desc, 
     SettingsManager::GetInstance().getSettingSetter<float>("directionalShadowSceneExtent")(
         std::hypot(terrainWidth, terrainHeight));
     m_desiredSet = set;
+	// The graph form's record list (BrTerrainLayerList.h): this set's regions and layers, from the CPU rows.
+	br::render::PublishBrTerrainLayerList(m_desiredSet, m_regionData, m_layerRefData, m_layerData);
 	++m_terrainRowsRevision;
 	m_terrainGraphDirty = true;
 	m_terrainGraphStableFrames = 0;
@@ -1234,6 +1237,7 @@ void TerrainManager::ClearActiveTerrain()
 		if (resolver) resolver->SetPublishedEnabled(false);
 	}
     m_desiredSet = MakeEmptySet();
+	br::render::PublishBrTerrainLayerList(m_desiredSet, {}, {}, {});
 }
 
 std::shared_ptr<org::Resource> TerrainManager::ProvideResource(org::ResourceIdentifier const& key)

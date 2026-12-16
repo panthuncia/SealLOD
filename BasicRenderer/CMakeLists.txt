@@ -326,6 +326,8 @@ set(SOURCES
     "src/Integrations/Stochastic/BrStochastic.h"
     "src/Integrations/Terrain/BrTerrain.cpp"
     "src/Integrations/Terrain/BrTerrain.h"
+    "src/Integrations/Terrain/BrTerrainLayerList.cpp"
+    "src/Integrations/Terrain/BrTerrainLayerList.h"
     "src/Lighting/Environment/RenderPasses/brdfIntegrationPass.h"
     "src/Lighting/Environment/RenderPasses/EnvironmentConversionPass.h"
     "src/Lighting/Environment/RenderPasses/EnvironmentFilterPass.h"
@@ -896,13 +898,24 @@ else()
     target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_HAS_SCRIPTING=0)
 endif()
 # The demo's material.program command loads MaterialX documents (docs/material/Materials_Program_Bins.md): an importer, so it
-# links the loader; the renderer library does not (OD14). The loader's target is defined after this directory, so link by name.
+# links the loader. The renderer library links it too since OP9.4 (owner answer Q1: the materials module's loader may load
+# .mtlx at run time): the terrain's material is the terrain module's document (BrTerrain.cpp). The loader's target is defined
+# after this directory, so link by name.
+if(BASICRENDERER_WITH_MATERIALX AND TARGET MaterialXCore)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ORGMaterialsMtlx)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE BASICRENDERER_HAS_MTLX=1)
+else()
+    target_compile_definitions(${PROJECT_NAME} PRIVATE BASICRENDERER_HAS_MTLX=0)
+endif()
 if(BASICRENDERER_WITH_MATERIALX AND TARGET MaterialXCore)
     get_target_property(_demo_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
-    target_link_libraries(${BASICRENDERER_DEMO_TARGET} PRIVATE ORGMaterialsMtlx)
+    # The terrain module's libraries (its nodes and the land blend's bodies, OP9.4) load beside every program document: their
+    # names from its public header, its source tree's shaders.
+    target_link_libraries(${BASICRENDERER_DEMO_TARGET} PRIVATE ORGMaterialsMtlx ORGTerrain::Terrain)
     target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=1
         "BASICRENDERER_DEMO_MTLX_LIBRARIES=\"${_demo_mtlx_libraries}\""
-        "BASICRENDERER_DEMO_MTLX_BRLIB=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/brlib\"")
+        "BASICRENDERER_DEMO_MTLX_BRLIB=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/brlib\""
+        "BASICRENDERER_DEMO_TERRAIN_SHADERS=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders\"")
 else()
     target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=0)
 endif()
@@ -2078,12 +2091,22 @@ target_include_directories(PipelineRecipeTests PRIVATE "${BASICRENDERER_SOURCE_R
 target_link_libraries(MaterialBinTests PRIVATE ${PROJECT_NAME})
 target_include_directories(MaterialBinTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_link_libraries(MaterialOwnershipGuardTests PRIVATE ${PROJECT_NAME})
-target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} SlabCore ORGExampleMaterialKinds::ExampleMaterialKinds)
+target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} SlabCore ORGExampleMaterialKinds::ExampleMaterialKinds ORGTerrain::Terrain)
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_features(MaterialDescriptionGraphTests PRIVATE cxx_std_23)
 target_compile_definitions(MaterialDescriptionGraphTests PRIVATE
-    "TERRAIN_PROVIDER_LIBRARY=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders/terrain_providers.mtlx\"")
+    "TERRAIN_PROVIDER_LIBRARY=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders/terrain_providers.mtlx\""
+    # The terrain material's document and its libraries, from the source trees (BrTerrain.h SetBrTerrainMaterialSources).
+    "TERRAIN_SHADERS_DIR=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders\""
+    "TERRAIN_BRLIB_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/brlib\"")
+if(BASICRENDERER_WITH_MATERIALX AND TARGET MaterialXCore)
+    get_target_property(_terrain_test_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
+    target_compile_definitions(MaterialDescriptionGraphTests PRIVATE "TERRAIN_MTLX_LIBRARIES=\"${_terrain_test_mtlx_libraries}\""
+        # The terrain examples (OP9.4, TerrainExamples.cs): both load over the terrain module's libraries and compile.
+        "TERRAIN_EXAMPLES_DOCUMENT=\"${BASICRENDERER_REPO_ROOT}/Scripting/Scenarios/Materials/terrain_examples.mtlx\"")
+    target_link_libraries(MaterialDescriptionGraphTests PRIVATE ORGMaterialsMtlx)
+endif()
 target_include_directories(MaterialOwnershipGuardTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(MaterialOwnershipGuardTests PRIVATE cxx_std_23)
 target_link_libraries(VirtualShadowBudgetTests PRIVATE ${PROJECT_NAME})

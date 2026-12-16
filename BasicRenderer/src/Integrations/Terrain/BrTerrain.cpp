@@ -11,6 +11,7 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "BuiltinResources.h"
 #include "Integrations/BrModuleShaderRoots.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Render/PassBuilders.h"
 #include "Runtime/Device/DeviceManager.h"
@@ -18,11 +19,22 @@
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Assets/MaterialOverlay.h>
+#include <BasicRenderer/Assets/ContributorProgram.h>
+#include <Materials/ContributorProgram.h>
+#include <Materials/Materials.h>
 #include <Materials/ProviderLibrary.h>
+#include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
+#if BASICRENDERER_HAS_MTLX
+#include <Materials/MaterialsMtlx.h>
+#endif
+#include "Integrations/Terrain/BrTerrainLayerList.h"
 
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <mutex>
+#include <optional>
+#include <string_view>
 #include <string>
 
 #include <spdlog/spdlog.h>
@@ -54,6 +66,8 @@ namespace br::render {
 		std::call_once(once, [] {
 			// What the nodes read: the module's sampling resources, the RVT's among them (optional: declared where the graph has it).
 			RegisterBrProviderResourceInterface(std::string(terrain::kSamplingResources), terrain::SamplingInterfaceResources(true));
+			// The record list terrain.layers' exports (BrTerrainLayerList.h), which the library's declaration names.
+			RegisterBrTerrainLayerListResources();
 			const std::filesystem::path library = BrModuleShaderDirectory(terrain::kShaderPrefix) / std::string(terrain::kProviderLibrary);
 			const auto registered = ::materials::RegisterProviderLibrary(library, terrain::kHostShaderPrefix);
 			if (!registered.Ok()) {
@@ -190,6 +204,149 @@ namespace br::render {
 		return frame;
 	}
 
+	TerrainMaterialForm BrTerrainMaterialFormInUse() {
+		static const TerrainMaterialForm form = [] {
+			const char* value = std::getenv("BR_TERRAIN_FORM");
+			const std::string text = value ? value : "";
+			const auto parsed = text == "land" ? TerrainMaterialForm::Land : TerrainMaterialForm::CustomNode;
+			if (!text.empty() && text != "land" && text != "custom")
+				spdlog::warn("Terrain: BR_TERRAIN_FORM={} is not custom or land; the custom-node form", text);
+			spdlog::info("Terrain: the material's {} form (BR_TERRAIN_FORM)", BrTerrainMaterialFormName(parsed));
+			return parsed;
+		}();
+		return form;
+	}
+
+	const char* BrTerrainMaterialFormName(TerrainMaterialForm form) {
+		return form == TerrainMaterialForm::Land ? "land" : "custom";
+	}
+
+	namespace {
+
+		std::mutex g_sourcesMutex;
+		std::optional<BrTerrainMaterialSources> g_sources;
+
+		BrTerrainMaterialSources TerrainMaterialSources() {
+			std::scoped_lock lock(g_sourcesMutex);
+			if (g_sources) return *g_sources;
+			BrTerrainMaterialSources sources;
+#if BASICRENDERER_HAS_MTLX
+			const std::filesystem::path materials = BrModuleShaderDirectory(::materials::kShaderPrefix);
+			sources.mtlxLibraries = ::materials::mtlx::Libraries::StagedLibraries(materials);
+			sources.brlib = ::materials::mtlx::Libraries::StagedBrlib(materials);
+#endif
+			sources.terrainShaders = BrModuleShaderDirectory(terrain::kShaderPrefix);
+			return sources;
+		}
+
+		struct LoadedTerrainMaterial {
+			std::shared_ptr<const slab::mg::MaterialGraph> forms[2];
+			std::string error;
+		};
+
+		const LoadedTerrainMaterial& LoadedTerrainMaterialForms() {
+			static const LoadedTerrainMaterial loaded = [] {
+				LoadedTerrainMaterial made;
+#if BASICRENDERER_HAS_MTLX
+				const BrTerrainMaterialSources sources = TerrainMaterialSources();
+				const std::filesystem::path document = sources.terrainShaders / std::string(terrain::kMaterialDocument);
+				try {
+					const auto libraries = ::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.brlib, BrTerrainMaterialLibraries());
+					const ::materials::mtlx::LoadResult result = ::materials::mtlx::LoadFile(*libraries, document);
+					for (const auto form : { TerrainMaterialForm::CustomNode, TerrainMaterialForm::Land }) {
+						const std::string_view name = form == TerrainMaterialForm::Land ? terrain::kLandMaterial : terrain::kCustomNodeMaterial;
+						const ::materials::mtlx::LoadedMaterial* material = result.Find(name);
+						if (!material || material->proxy) {
+							std::string why = slab::mg::FormatDiagnostics(result.diagnostics);
+							if (material) why += slab::mg::FormatDiagnostics(material->diagnostics);
+							made.error += std::string(name) + " does not load from " + document.string() + ":\n" + why;
+							continue;
+						}
+						made.forms[form == TerrainMaterialForm::Land ? 1 : 0] = std::make_shared<const slab::mg::MaterialGraph>(material->graph);
+					}
+				} catch (const std::exception& e) {
+					made.error = document.string() + ": " + e.what();
+				}
+#else
+				made.error = "this build has no MaterialX (BASICRENDERER_WITH_MATERIALX): the terrain material's document cannot load";
+#endif
+				if (!made.error.empty()) spdlog::error("Terrain: {}", made.error);
+				else spdlog::info("Terrain: material document {} loaded (forms custom and land)", std::string(terrain::kMaterialDocument));
+				return made;
+			}();
+			return loaded;
+		}
+
+	} // namespace
+
+	void SetBrTerrainMaterialSources(BrTerrainMaterialSources sources) {
+		std::scoped_lock lock(g_sourcesMutex);
+		g_sources = std::move(sources);
+	}
+
+	std::vector<std::filesystem::path> BrTerrainMaterialLibraries() {
+		const BrTerrainMaterialSources sources = TerrainMaterialSources();
+		return { sources.terrainShaders / std::string(terrain::kProviderLibrary), sources.terrainShaders / std::string(terrain::kLandLibrary) };
+	}
+
+	std::shared_ptr<const slab::mg::MaterialGraph> BrTerrainMaterialGraph(TerrainMaterialForm form) {
+		const LoadedTerrainMaterial& loaded = LoadedTerrainMaterialForms();
+		const auto& graph = loaded.forms[form == TerrainMaterialForm::Land ? 1 : 0];
+		if (!graph) throw std::runtime_error("the terrain material's " + std::string(BrTerrainMaterialFormName(form)) + " form: " + loaded.error);
+		return graph;
+	}
+
+	terrain::Options::HostBake BrTerrainRvtBake() {
+		terrain::Options::HostBake bake;
+		if (BrTerrainMaterialFormInUse() != TerrainMaterialForm::Land) return bake;
+		// BR_TERRAIN_HOST_BAKE=0 keeps the module's own bake under the land form (a comparison switch: what the bake changes).
+		static const bool hostBake = [] {
+			const char* value = std::getenv("BR_TERRAIN_HOST_BAKE");
+			const bool on = !value || std::string_view(value) != "0";
+			if (!on) spdlog::info("Terrain: the RVT bakes the module's evaluation under the land form (BR_TERRAIN_HOST_BAKE=0)");
+			return on;
+		}();
+		if (!hostBake) return bake;
+		// Made once: the bake row's program and block do not change within a run.
+		static const std::optional<terrain::Options::HostBake> made = []() -> std::optional<terrain::Options::HostBake> {
+			try {
+				br::materials::TerrainGraphArguments row;
+				row.sampleFlags = br::materials::kTerrainSampleGeometricDisplacement;
+				const slab::mg::MaterialGraph graph = br::materials::BuildTerrainMaterialGraph(row, TerrainMaterialForm::Land);
+				const ContributorProgramHost host = GetContributorProgramHost();
+				const ::materials::ContributorProgram program = ::materials::RegisterContributorProgram(graph, *host.providers, host.options);
+				if (!program.ok) {
+					spdlog::error("Terrain: the RVT's bake program does not compile ({}); the RVT bakes the module's evaluation", program.error);
+					return std::nullopt;
+				}
+				terrain::Options::HostBake b;
+				b.enabled = true;
+				b.defines = program.defines;
+				std::wstring block;
+				for (size_t i = 0; i + 3 < program.block.size(); i += 4) {
+					if (!block.empty()) block += L",";
+					block += std::format(L"uint4({}u,{}u,{}u,{}u)", program.block[i], program.block[i + 1], program.block[i + 2], program.block[i + 3]);
+				}
+				const size_t rows = program.block.size() / 4;
+				b.defines.push_back({ L"MATERIALS_PROGRAM_INLINE_ROWS", std::to_wstring(rows == 0 ? 1 : rows) });
+				b.defines.push_back({ L"MATERIALS_PROGRAM_INLINE_BLOCK", rows == 0 ? std::wstring(L"uint4(0u,0u,0u,0u)") : block });
+				b.declare = [](org::PassBuilder& builder) {
+					using org::modules::ShaderInterfaceAccess;
+					for (const std::string_view name : { ::materials::res::Slab::GgxAlbedo, ::materials::res::Slab::FonAlbedo,
+							 ::materials::res::Slab::SpecularMoments, ::materials::res::Slab::FuzzTable, terrain::kLayerListRecordsExport,
+							 terrain::kLayerListStateExport })
+						org::modules::DeclareShaderInterfaceResource(builder, { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource });
+				};
+				spdlog::info("Terrain: the RVT bakes the land form's program {:016x} ({} block rows)", program.key, rows);
+				return b;
+			} catch (const std::exception& e) {
+				spdlog::error("Terrain: the RVT's bake program: {}; the RVT bakes the module's evaluation", e.what());
+				return std::nullopt;
+			}
+		}();
+		return made ? *made : bake;
+	}
+
 	std::unique_ptr<org::IRenderGraphExtension> MakeBrTerrainExtension(std::shared_ptr<const terrain::Persistent> persistent, bool rvt,
 		org::ExternalInsertPoint insertPoint) {
 		terrain::Options options;
@@ -203,6 +360,8 @@ namespace br::render {
 		options.insertPoint = std::move(insertPoint);
 		options.techniquePath = "Primary Visibility::Terrain RVT";
 		options.declareTextures = DeclareBrTerrainTextures;
+		// The graph form bakes its own program into the RVT (W29).
+		if (rvt) options.rvtBake = BrTerrainRvtBake();
 		return terrain::MakeExtension(std::move(options));
 	}
 

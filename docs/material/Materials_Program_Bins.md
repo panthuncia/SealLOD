@@ -21,7 +21,9 @@ is a program like any other (its terrain bins and their fixed evaluation went), 
   `MATERIALS_KERNEL_FIT`). `BrMaterialEvaluationProgramDefines` picks them by key.
 - **Terrain (OP7.2).** Every terrain row binds the one terrain program (`BuildTerrainMaterialGraph`, its custom nodes in
   `shaders/host/terrain/terrain_material_nodes.hlsli`); its terrain set, sample flags and displacement range are instance
-  values. Since OP7.3 it is a program in every pass: ray hits (reflections and the path tracer) take its ray hit bin, and
+  values. Since OP9.4 the program is the terrain module's document (`terrain_material.mtlx`) in the run's form
+  (`BR_TERRAIN_FORM`: `M_terrain`, the custom node, or `M_terrain_land`, the layers folded over `terrain.layers`); the
+  preprocessor compiles both. Since OP7.3 it is a program in every pass: ray hits (reflections and the path tracer) take its ray hit bin, and
   a displacing terrain row displaces through the program's displacement slice (`terrain.height` scaled into the row's
   range), whose bound and scale kind come from the binding (`MaterialProgramBinding::displacementBound`,
   `displacementScale`). One host behaviour is left on its binding (Materials_Cutover.md W31): the evaluation's debug

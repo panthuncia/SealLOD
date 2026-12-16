@@ -206,14 +206,21 @@ br::assets::ContentMaterialPrograms br::assets::PrecompileContentMaterialProgram
 	std::atomic<std::size_t> gaps{ 0 }, failed{ 0 };
 	// The providers, the modules' provider libraries among them (OP8.2: registered before anything compiles), as one snapshot.
 	const auto providers = br::render::ContentProgramProviders();
-	// One more than the descriptions: the terrain program (OP7.2), which every terrain row binds whatever its description (its
-	// terrain set and sample flags are instance values), so the preprocess compiles it whether or not it saw a terrain.
-	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size() + 1u,
+	// Two more than the descriptions: the terrain program (OP7.2) in both its forms (OP9.4: custom node and land, BR_TERRAIN_FORM),
+	// which every terrain row binds whatever its description (its terrain set and sample flags are instance values), so the
+	// preprocess compiles them whether or not it saw a terrain.
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileContentMaterialPrograms::Compile", tried.size() + 2u,
 		[&](std::size_t index) {
 			br::materials::MaterialDescriptionGraph converted;
-			if (index == tried.size()) {
-				converted.graph = br::materials::BuildTerrainMaterialGraph({});
+			if (index >= tried.size()) {
 				converted.terrain = true;
+				try {
+					converted.graph = br::materials::BuildTerrainMaterialGraph({}, index == tried.size() ? br::materials::TerrainMaterialForm::CustomNode
+						: br::materials::TerrainMaterialForm::Land);
+				} catch (const std::exception&) {
+					failed.fetch_add(1, std::memory_order_relaxed); // BrTerrain.cpp logged the document's diagnostics
+					return;
+				}
 			} else {
 				converted = br::materials::BuildMaterialDescriptionGraph(*tried[index]);
 			}

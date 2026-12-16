@@ -33,6 +33,9 @@ namespace materials::mtlx {
 		mx::DocumentPtr doc;
 		// unittype -> unit -> scale (MaterialX's unitdefs: value * scale(from) / scale(to)).
 		std::map<std::string, std::map<std::string, double>> unitScales;
+		// The definitions the module libraries brought (Libraries::Load's moduleLibraries) whose implementation is brhlsl: a custom
+		// node of one binds to the registered function provider of its definition's name, not to the implementation's file.
+		std::set<std::string, std::less<>> providerDefinitions;
 	};
 
 	namespace {
@@ -950,8 +953,12 @@ namespace materials::mtlx {
 					CustomNodeDef def;
 					def.name = nodedef->getName();
 					def.node = nodedef->getNodeString();
-					def.hlslFile = impl->getAttribute("file");
-					def.hlslFunction = impl->getAttribute("function");
+					// A module library's definition (a provider library the host also registers): the registered provider of the
+					// definition's name supplies the file, under the root the host registered the library with.
+					if (!m_libraries.providerDefinitions.contains(nodedef->getName())) {
+						def.hlslFile = impl->getAttribute("file");
+						def.hlslFunction = impl->getAttribute("function");
+					}
 					def.pure = impl->getAttribute("brpure") == "true";
 					const std::string derivative = impl->getAttribute("brderivative");
 					if (derivative == "none") {
@@ -1407,7 +1414,7 @@ namespace materials::mtlx {
 			if (!doc->validate(&message)) {
 				result.diagnostics.push_back(Make(Severity::Error, DiagnosticCode::LoadFailed, doc->getSourceUri(), "MaterialX validate() fails:\n" + message));
 			}
-			Libraries::Impl units = { nullptr, libraries.Get().unitScales };
+			Libraries::Impl units = { nullptr, libraries.Get().unitScales, libraries.Get().providerDefinitions };
 			ReadUnitScales(doc, units.unitScales);
 
 			for (const mx::ElementPtr& child : doc->getChildren()) {
@@ -1531,7 +1538,8 @@ namespace materials::mtlx {
 	Libraries::Libraries(std::unique_ptr<Impl> impl) : m_impl(std::move(impl)) {}
 	Libraries::~Libraries() = default;
 
-	std::shared_ptr<const Libraries> Libraries::Load(const std::filesystem::path& mtlxLibraries, const std::filesystem::path& brlib) {
+	std::shared_ptr<const Libraries> Libraries::Load(const std::filesystem::path& mtlxLibraries, const std::filesystem::path& brlib,
+		std::span<const std::filesystem::path> moduleLibraries) {
 		auto impl = std::make_unique<Impl>();
 		impl->doc = mx::createDocument();
 		const mx::FileSearchPath search(mx::FilePath(mtlxLibraries.generic_string()));
@@ -1543,6 +1551,30 @@ namespace materials::mtlx {
 		const mx::StringSet brlibLoaded = mx::loadLibraries({ mx::FilePath(brlib.generic_string()) }, mx::FileSearchPath(), impl->doc);
 		if (brlibLoaded.empty()) {
 			throw std::runtime_error("no brlib under " + brlib.string());
+		}
+		for (const std::filesystem::path& file : moduleLibraries) {
+			if (!std::filesystem::is_regular_file(file)) {
+				throw std::runtime_error("no module library " + file.string());
+			}
+			mx::DocumentPtr module = mx::createDocument();
+			mx::readFromXmlFile(module, mx::FilePath(file.generic_string()));
+			for (const mx::ImplementationPtr& implementation : module->getImplementations()) {
+				if (implementation->getTarget() == "brhlsl" && implementation->hasNodeDefString()) {
+					impl->providerDefinitions.insert(implementation->getNodeDefString());
+				}
+			}
+			// Definitions only: a provider library's declarations (br_external record lists and the like) are the provider
+			// registry's, not nodes of the documents that import it.
+			std::vector<std::string> declarations;
+			for (const mx::ElementPtr& child : module->getChildren()) {
+				if (!child->isA<mx::NodeDef>() && !child->isA<mx::Implementation>() && !child->isA<mx::NodeGraph>() && !child->isA<mx::TypeDef>()) {
+					declarations.push_back(child->getName());
+				}
+			}
+			for (const std::string& name : declarations) {
+				module->removeChild(name);
+			}
+			impl->doc->importLibrary(module);
 		}
 		ReadUnitScales(impl->doc, impl->unitScales);
 		return std::shared_ptr<const Libraries>(new Libraries(std::move(impl)));

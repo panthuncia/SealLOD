@@ -1,10 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <vector>
 
 #include <Terrain/Terrain.h>
 
+
+namespace slab::mg { struct MaterialGraph; }
 namespace org { class IRenderGraphExtension; class RenderGraph; class RenderPassBuilder; using PassBuilder = RenderPassBuilder; }
 struct UpdateContext;
 
@@ -57,5 +61,32 @@ namespace br::render {
 	// and its resource set terrain.sampling mapped to terrain::SamplingInterfaceResources(true) (BrProviderResources.h). Called
 	// by EnsureBrMaterialProviders, before anything compiles.
 	void RegisterBrTerrainProviders();
+
+	// The terrain's material (OP9.4; Plugins/Terrain/shaders/terrain_material.mtlx, "Terrain as a graph" in the module's README):
+	// the module's document, loaded over the materials module's staged MaterialX libraries and the module's own libraries
+	// (terrain_providers.mtlx, terrain_land.mtlx), in two forms, TerrainMaterialForm: CustomNode (M_terrain, the
+	// module's evaluation behind custom nodes) or Land (M_terrain_land, the layers folded over the record list terrain.layers).
+	// The form a run uses is BR_TERRAIN_FORM (custom, the default, or land), read once.
+	// (br::materials names it too, for BuildTerrainMaterialGraph; it lives here so this header need not declare that namespace.)
+	enum class TerrainMaterialForm : uint8_t { CustomNode, Land };
+	TerrainMaterialForm BrTerrainMaterialFormInUse();
+	const char* BrTerrainMaterialFormName(TerrainMaterialForm form);
+	// Where the document and the libraries are read from: by default the staged folders (MaterialsShaders/mtlx/, TerrainShaders/).
+	// A test sets its source trees before the first load.
+	struct BrTerrainMaterialSources {
+		std::filesystem::path mtlxLibraries, brlib, terrainShaders;
+	};
+	void SetBrTerrainMaterialSources(BrTerrainMaterialSources sources);
+	// The module's libraries a document using the terrain's nodes loads over (terrain_providers.mtlx, terrain_land.mtlx).
+	std::vector<std::filesystem::path> BrTerrainMaterialLibraries();
+	// A form's graph as the document has it (its constants at their defaults), loaded once. Throws with the loader's diagnostics
+	// when the document does not load or the build has no MaterialX.
+	std::shared_ptr<const slab::mg::MaterialGraph> BrTerrainMaterialGraph(TerrainMaterialForm form);
+
+	// The RVT's host bake for the graph form (terrain::Options::rvtBake; shaders/host/terrain/terrain_rvt_bake.hlsli): the form's
+	// program, compiled for the bake row (terrain set 0, the geometric displacement's sample flags), inline. Disabled for the
+	// custom form, with BR_TERRAIN_HOST_BAKE=0, or with an error logged when the program does not compile (the module's own bake
+	// then).
+	terrain::Options::HostBake BrTerrainRvtBake();
 
 } // namespace br::render

@@ -23,7 +23,11 @@
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "ExampleMaterialKinds/ExampleKinds.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Integrations/Terrain/BrTerrain.h"
 #include "Materials/ProviderLibrary.h"
+#if defined(TERRAIN_EXAMPLES_DOCUMENT)
+#include "Materials/MaterialsMtlx.h"
+#endif
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialLibrary.h"
@@ -45,10 +49,11 @@ namespace {
 	}
 
 	// The terrain module's provider library (Plugins/Terrain/shaders/terrain_providers.mtlx), under the host's TerrainHost/ root.
+	// Eight providers: seven custom nodes and the record list terrain.layers (OP9.4).
 	const ::materials::ProviderLibrary& TerrainLibrary() {
 		static const ::materials::ProviderLibrary library = [] {
 			auto l = ::materials::LoadProviderLibrary(TERRAIN_PROVIDER_LIBRARY, "TerrainHost/");
-			Require(!l.HasErrors() && l.providers.size() == 3u, "the terrain provider library does not load:\n" + slab::mg::FormatDiagnostics(l.diagnostics));
+			Require(!l.HasErrors() && l.providers.size() == 8u, "the terrain provider library does not load (" + std::to_string(l.providers.size()) + " providers):\n" + slab::mg::FormatDiagnostics(l.diagnostics));
 			return l;
 		}();
 		return library;
@@ -625,23 +630,48 @@ namespace {
 		const slab::mg::CompileResult ca = slab::mg::CompileMaterial(a.graph, Host(), Options());
 		const slab::mg::CompileResult cb = slab::mg::CompileMaterial(b.graph, Host(), Options());
 		Require(ca.Ok() && cb.Ok() && !ca.proxy && ca.program && cb.program, "the terrain program compiles:\n" + slab::mg::FormatDiagnostics(ca.diagnostics));
-		// The graph's custom node definitions are the terrain module's (its provider library, OP8.2): the same names, inputs (their
-		// types, geometric defaults, and values where no geometric default stands in), outputs, surface shape and derivative rule.
-		for (const slab::mg::CustomNodeDef& graphDef : { br::materials::TerrainSurfaceNodeDef(), br::materials::TerrainValueNodeDef(br::materials::kTerrainHeightNode),
-				 br::materials::TerrainValueNodeDef(br::materials::kTerrainOcclusionNode) }) {
-			const slab::mg::CustomNodeDef* def = TerrainLibrary().FindNode(graphDef.name);
-			Require(def && def->node == graphDef.node && def->surface == graphDef.surface && def->derivative == graphDef.derivative &&
-						def->derivativeInput == graphDef.derivativeInput && def->inputs.size() == graphDef.inputs.size() &&
-						def->outputs.size() == graphDef.outputs.size() && def->outputs[0].type == graphDef.outputs[0].type,
-				graphDef.name + " differs from the terrain module's definition");
-			for (size_t i = 0; i < def->inputs.size(); ++i) {
-				const auto& x = def->inputs[i];
-				const auto& y = graphDef.inputs[i];
-				Require(x.name == y.name && x.type == y.type && x.defaultGeomprop == y.defaultGeomprop &&
-							(!x.defaultGeomprop.empty() || x.defaultValue == y.defaultValue),
-					graphDef.name + " input " + y.name + " differs from the terrain module's definition");
+		// The land form (OP9.4): the same document's M_terrain_land, a parameter fold over terrain.layers with the RVT's surface as its
+		// default and a sum fold for occlusion; its constants are instance values too, and it is a program of its own.
+		{
+			const slab::mg::MaterialGraph la = br::materials::BuildTerrainMaterialGraph({ 3u, br::materials::kTerrainSampleGeometricDisplacement, -0.1f, 0.3f },
+				br::materials::TerrainMaterialForm::Land);
+			const slab::mg::MaterialGraph lb = br::materials::BuildTerrainMaterialGraph({ 7u, 0u }, br::materials::TerrainMaterialForm::Land);
+			const slab::mg::CompileResult cla = slab::mg::CompileMaterial(la, Host(), Options());
+			const slab::mg::CompileResult clb = slab::mg::CompileMaterial(lb, Host(), Options());
+			Require(cla.Ok() && clb.Ok() && !cla.proxy && cla.program && clb.program,
+				"the land form compiles:\n" + slab::mg::FormatDiagnostics(cla.diagnostics));
+			Require(cla.program->hash.value == clb.program->hash.value && cla.instance.block != clb.instance.block,
+				"the land form's terrain set and sample flags are instance values");
+			Require(cla.program->hash.value != ca.program->hash.value, "the two forms are two programs");
+			Require(la.outputs.occlusion.Valid() && la.outputs.blend.size() == 1 && la.outputs.blend[0].name == "height" && la.outputs.displacement.Valid(),
+				"the land form's outputs: surface, occlusion, blend.height and displacement");
+			const slab::mg::GeneratedProgram land = slab::mg::GenerateProgramHlsl(*cla.program, Host());
+			Require(land.ok && land.source.find("MaterialsFoldMerge") != std::string::npos && land.source.find("TerrainLayerNode(s, ") != std::string::npos &&
+						land.source.find("TerrainRvtNode(s, ") != std::string::npos,
+				"the land form folds the layer node over the list and reads the RVT node\n" + land.source);
+		}
+#if defined(TERRAIN_EXAMPLES_DOCUMENT)
+		// The terrain examples (TerrainExamples.cs): the graph form with rules and the custom-node form with the same rules load
+		// over the terrain module's libraries and compile; the graph form folds, the rules add two slabs to each.
+		{
+			const auto libraries = ::materials::mtlx::Libraries::Load(TERRAIN_MTLX_LIBRARIES, TERRAIN_BRLIB_DIR, br::render::BrTerrainMaterialLibraries());
+			Require(libraries != nullptr, "the MaterialX libraries and the terrain module's load");
+			const ::materials::mtlx::LoadResult examples = ::materials::mtlx::LoadFile(*libraries, TERRAIN_EXAMPLES_DOCUMENT);
+			for (const std::string name : { "M_terrain_land_rules", "M_terrain_custom_rules" }) {
+				const ::materials::mtlx::LoadedMaterial* example = examples.Find(name);
+				Require(example != nullptr, "the terrain example " + name + " loads:\n" + slab::mg::FormatDiagnostics(examples.diagnostics));
+				const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(example->graph, Host(), Options());
+				Require(compiled.Ok() && compiled.program && !compiled.proxy,
+					"the terrain example " + name + " compiles:\n" + slab::mg::FormatDiagnostics(compiled.diagnostics));
+				const slab::mg::GeneratedProgram hlsl = slab::mg::GenerateProgramHlsl(*compiled.program, Host());
+				const bool land = name == "M_terrain_land_rules";
+				Require(hlsl.ok && (hlsl.source.find("MaterialsFoldMerge") != std::string::npos) == land &&
+							hlsl.source.find(land ? "TerrainLayerNode(s, " : "TerrainSurfaceNode(s, ") != std::string::npos,
+					"the terrain example " + name + "'s nodes");
+				Require(compiled.program->surface.closures >= 3, "the terrain example " + name + ": the terrain's surface and the two rules' slabs");
 			}
 		}
+#endif
 		Require(ca.program->hash.value == cb.program->hash.value, "the terrain set, sample flags and displacement range are not program identity");
 		Require(ca.instance.block != cb.instance.block, "the terrain set and sample flags are instance values");
 		const slab::mg::SurfaceShape& shape = ca.program->surface;
@@ -719,6 +749,10 @@ namespace {
 
 int main() {
 	example_kinds::RegisterExampleKinds({}); // EXTERNAL_DIFFUSE and its schema (stage 4e)
+#if defined(TERRAIN_MTLX_LIBRARIES)
+	// The terrain material's document from the source trees (the staged folders are the renderer's).
+	br::render::SetBrTerrainMaterialSources({ TERRAIN_MTLX_LIBRARIES, TERRAIN_BRLIB_DIR, TERRAIN_SHADERS_DIR });
+#endif
 	int failed = 0;
 	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "corpus and sweep", &TestCorpusAndSweep } }) {
 		try {

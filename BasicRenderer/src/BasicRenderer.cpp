@@ -48,6 +48,7 @@
 #include <ExampleMaterialProviders/ExampleProviders.h>
 #include "Integrations/ExampleContributor/BrExampleContributor.h"
 #include "Integrations/DemoSplats/BrDemoSplats.h"
+#include <Terrain/Terrain.h>
 #include <ExampleContributor/ExampleContributor.h>
 #include <Materials/ProviderLibrary.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
@@ -2853,8 +2854,12 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     const std::string file = args.value("file", std::string());
     const std::string name = args.value("name", std::string());
     if (material.empty() || file.empty()) throw std::runtime_error("material.program needs 'material' and 'file'");
+    // With the terrain module's libraries (its nodes and the land blend's bodies, OP9.4): documents may use them.
+    static const std::vector<std::filesystem::path> terrainLibraries{
+        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kProviderLibrary),
+        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kLandLibrary) };
     static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
-        ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB);
+        ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB, terrainLibraries);
     if (!libraries) throw std::runtime_error("material.program: cannot load the MaterialX libraries");
     // The module registry as of now: the renderer's host values and the modules' libraries. Before the renderer has registered
     // its own (its first content program does), the host's built-ins with what is there.
