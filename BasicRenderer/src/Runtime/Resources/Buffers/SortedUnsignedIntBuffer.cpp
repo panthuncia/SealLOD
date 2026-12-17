@@ -143,6 +143,7 @@ void SortedUnsignedIntBuffer::RequestAsyncReserveCapacity(uint64_t requiredSize)
     m_pendingResizeValid = true;
     m_asyncResizeState.Request(org::AsyncBufferBackingResizeRequest{
         .resourceID = resourceID,
+        .contentLifetime = GetContentLifetime(),
         .heapType = rhi::HeapType::DeviceLocal,
         .byteSize = newCapacity * stride,
         .unorderedAccess = m_UAV,
@@ -434,7 +435,7 @@ void SortedUnsignedIntBuffer::CreateBuffer(uint64_t capacity) {
     auto device = DeviceManager::GetInstance().GetDevice();
     m_capacity = capacity;
     const auto stride = ElementStride();
-    auto newDataBuffer = org::GpuBufferBacking::CreateUnique(rhi::HeapType::DeviceLocal, capacity * stride, GetGlobalResourceID(), m_UAV, nullptr, false, BackingResourceFlags() | StructuredBackingFlags(stride));
+    auto newDataBuffer = org::GpuBufferBacking::CreateUnique(GetContentLifetime(), rhi::HeapType::DeviceLocal, capacity * stride, GetGlobalResourceID(), m_UAV, nullptr, false, BackingResourceFlags() | StructuredBackingFlags(stride));
     SetBacking(std::move(newDataBuffer), capacity * stride);
     EnsureCpuShadowSize(GetBufferSize());
     m_uploadPolicyState.OnBufferResized(GetBufferSize());
@@ -496,7 +497,7 @@ void SortedUnsignedIntBuffer::ApplyResizeBacking(std::unique_ptr<org::GpuBufferB
 
 void SortedUnsignedIntBuffer::GrowBuffer(uint64_t newSize) {
     const auto stride = ElementStride();
-    auto newDataBuffer = org::GpuBufferBacking::CreateUnique(rhi::HeapType::DeviceLocal, newSize * stride, GetGlobalResourceID(), m_UAV, nullptr, false, BackingResourceFlags() | StructuredBackingFlags(stride));
+    auto newDataBuffer = org::GpuBufferBacking::CreateUnique(GetContentLifetime(), rhi::HeapType::DeviceLocal, newSize * stride, GetGlobalResourceID(), m_UAV, nullptr, false, BackingResourceFlags() | StructuredBackingFlags(stride));
     ApplyResizeBacking(std::move(newDataBuffer), newSize);
 }
 

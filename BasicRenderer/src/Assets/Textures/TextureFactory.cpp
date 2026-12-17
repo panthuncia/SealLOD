@@ -567,7 +567,7 @@ namespace {
 
     std::shared_ptr<org::Buffer> CreateRawByteAddressBuffer(uint64_t bufferSize, bool unorderedAccess, std::string_view debugName)
     {
-        auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal, bufferSize, unorderedAccess);
+        auto buffer = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, bufferSize, unorderedAccess);
 
         org::BufferBase::DescriptorRequirements requirements{};
         requirements.createSRV = true;
@@ -605,6 +605,7 @@ namespace {
     org::TextureDescription BuildBc7CompressedDescription(const TextureSourceData& preparedSourceData, const TextureFileMeta& meta)
     {
         org::TextureDescription desc = preparedSourceData.desc;
+        desc.contentLifetime = rhi::ContentLifetime::Persistent;
         desc.format = meta.preferSRGB ? rhi::Format::BC7_UNorm_sRGB : rhi::Format::BC7_UNorm;
         desc.channels = 4;
         desc.generateMipMaps = false;
@@ -674,6 +675,7 @@ std::shared_ptr<org::PixelBuffer> TextureFactory::CreateAlwaysResidentPixelBuffe
     bool forceSrgbMipEncoding,
     uint32_t maxMipLevels)
     const {
+    desc.contentLifetime = rhi::ContentLifetime::Persistent; // Uploaded once, with its mips built in a later frame.
     if (initialData.Empty()) {
         throw std::runtime_error("CreateAlwaysResidentPixelBuffer: initialData is empty. Use PixelBuffer::CreateShared for data-less textures.");
     }
@@ -1033,6 +1035,7 @@ bool TextureFactory::SubmitBC6HCompressionJob(
         workingDesc, TextureInitialData::FromBytes(source->subresources), debugName + "[BC6HWorking]");
 
     org::TextureDescription compressedDesc = workingDesc;
+    compressedDesc.contentLifetime = rhi::ContentLifetime::Persistent;
     compressedDesc.format = rhi::Format::BC6H_UF16;
     compressedDesc.srvFormat = rhi::Format::BC6H_UF16;
     compressedDesc.channels = 4;
@@ -1123,6 +1126,7 @@ std::shared_ptr<org::PixelBuffer> TextureFactory::CreateMaterialResidentPixelBuf
 	desc.hasUAV = false;
 	desc.hasNonShaderVisibleUAV = false;
 	desc.initialLayout = rhi::ResourceLayout::Common;
+	desc.contentLifetime = rhi::ContentLifetime::Persistent;
 	auto image = org::PixelBuffer::CreateShared(desc);
 	org::memory::SetResourceUsageHint(*image, "Material textures");
 	if (!debugName.empty()) image->SetName(std::string(debugName));

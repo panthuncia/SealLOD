@@ -14,6 +14,7 @@
 #include "../../../generated/BuiltinResources.h"
 #include <BasicRenderer/Renderer.h>
 #include <Materials/MaterialsModule.h>
+#include <ORGModuleServices/FrameTransients.h>
 #include "Modules/BrModuleTextureService.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -684,13 +685,8 @@ void Renderer::Initialize(
             org::GraphHost::FramePlacementSettings placement;
             placement.enabled = true;
             placement.logLifetimes = br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BASICRENDERER_FRAME_PLACEMENT_LOG");
-            // A rebuilt graph's new version keeps the running graphs' resources where they are (M4 step 9).
-            placement.keepRunning = true;
-            // A staged set's graphs publish their usage summaries before the first of them places (M5 step 6).
-            placement.summariesFirst = true;
-            // The worker's settled and trimmed versions are published once every graph prepared its re-placement on a worker (M5 step
-            // 7).
-            placement.prepareReplacements = true;
+            // The host proposes layouts; the renderer builds the epochs one changes for it and attaches them together
+            // (AdoptFramePlacement, FinishFrameBuild).
             m_frameHost->SetFramePlacement(placement);
         }
         // A failure of the attached graph's preparation, handed over by PollEpochFailures (ConsolidateFrameGraph). A build's own
@@ -951,6 +947,7 @@ void Renderer::Initialize(
     // manager commits a bin: its classification buffers hold the bins, and a material state publishes no more than they hold.
     br::SetModuleTextureFactory(m_pTextureFactory.get());
     m_materialsModule = br::render::CreateBrMaterialsModule();
+    m_frameTransients = std::make_shared<org::services::FrameTransients>();
     if (m_pMaterialManager) m_pMaterialManager->SetMaterialsModule(m_materialsModule);
     m_textureJobs->StartSelfTestIfRequested();
     m_clodRayTracingSystem = clod::CreateCLodRayTracingSystem();

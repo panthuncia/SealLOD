@@ -201,7 +201,7 @@ void ReadbackManager::Submit(org::ExternalClient& client, uint32_t queueSlot)
         range.planeCount = 1;
         const auto info = device.GetCopyableFootprints(
             range, footprints.data(), static_cast<uint32_t>(footprints.size()));
-        auto buffer = org::Buffer::CreateShared(rhi::HeapType::Readback, info.totalBytes);
+        auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, info.totalBytes);
         buffer->SetName("Readback");
         accesses.push_back({input.texture.get(), {}, copySource});
         for (uint32_t slice = 0; slice < slices; ++slice) {
@@ -222,6 +222,7 @@ void ReadbackManager::Submit(org::ExternalClient& client, uint32_t queueSlot)
         request.totalSize = info.totalBytes;
         request.outputFile = output;
         request.fenceValue = fenceValue;
+        request.input = input;
         request.callback = [buffer, footprints, width, height, format, mipCount,
             output, callback, cubemap = input.cubemap]() {
             TaskSchedulerManager::GetInstance().Submit(TaskLane::Background,
@@ -253,13 +254,7 @@ void ReadbackManager::Submit(org::ExternalClient& client, uint32_t queueSlot)
                 region.footprint = copy.footprint;
                 list.CopyTextureToBuffer(region);
             }
-        }, {&signal, 1}, std::make_shared<std::vector<ReadbackInfo>>(inputs), {}, true, [state = m_state, inputs] {
-            // Queued behind the submission thread and failed there: queue the requests again for a later frame, as a throw does.
-            spdlog::error("ReadbackManager: a queued readback submission failed; retrying next frame");
-            std::scoped_lock lock(state->mutex);
-            if (state->accepting)
-                for (const auto& input : inputs) state->queuedReadbacks.push_back(input);
-        });
+        }, {&signal, 1}, std::make_shared<std::vector<ReadbackInfo>>(inputs), {}, true);
     } catch (const std::exception& error) {
         // Nothing was submitted. Queue the requests again for the next frame.
         spdlog::error("ReadbackManager: readback submission failed: {}", error.what());
@@ -284,7 +279,12 @@ void ReadbackManager::ProcessReadbackRequests() {
         remainingRequests.reserve(m_state->readbackRequests.size());
         for (auto& request : m_state->readbackRequests) {
             if (completedValue >= request.fenceValue) {
-                if (request.failed && request.failed->load(std::memory_order_acquire)) continue;  // queued again
+                if (request.failed && request.failed->load(std::memory_order_acquire)) {
+                    // Queued behind the submission thread and failed there: queue the request again, as a throw does.
+                    spdlog::error("ReadbackManager: a queued readback submission failed; retrying next frame");
+                    if (m_state->accepting) m_state->queuedReadbacks.push_back(std::move(request.input));
+                    continue;
+                }
                 if (request.callback)
                     completedCallbacks.push_back(std::move(request.callback));
             }

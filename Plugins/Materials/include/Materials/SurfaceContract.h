@@ -138,6 +138,8 @@ std::vector<std::string> TargetNames(uint32_t uses, const HostNaming& naming);
 // pool from content (above).
 using ResourceSink = std::function<void(const Target& target, std::shared_ptr<org::Resource> resource)>;
 void CreateTargets(uint32_t width, uint32_t height, uint32_t recordStride, const ResourceSink& sink);
+// One of them. Throws for a plane that CreateTargets does not make (IsFrameTarget).
+std::shared_ptr<org::Resource> CreateTarget(const Target& target, uint32_t width, uint32_t height, uint32_t recordStride);
 
 // The surface contributor interface: what a pass outside material evaluation declares to write the surface through
 // MaterialsWriteSurface (the V1 targets, the identity planes and the slab header: a simple or domain pixel, no record).

@@ -29,6 +29,7 @@ public:
 		if (desc.width == 0 || desc.height == 0 || desc.texels.size() != rowPitch * desc.height)
 			throw std::invalid_argument("Module texture service: '" + desc.name + "' has no extent or the wrong number of texel bytes");
 		org::TextureDescription texture{};
+		texture.contentLifetime = rhi::ContentLifetime::Persistent;
 		texture.channels = static_cast<uint16_t>(desc.channels);
 		texture.format = desc.format;
 		texture.hasSRV = true;

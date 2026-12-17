@@ -87,7 +87,7 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 		return nullptr;
 	}
 	auto* readback = br::GetReadbackCaptureService();
-	auto visibility = currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::PrimaryCamera::VisibilityTexture) }, true);
+	auto visibility = currentRenderGraph->RequestCurrentResource(org::ResourceIdentifier{ std::string(Builtin::PrimaryCamera::VisibilityTexture) }, true);
 	if (readback == nullptr || !visibility) {
 		return nullptr;
 	}
@@ -164,7 +164,7 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 	}
 
 	// Optional inputs: each one present is read in the same pass, so all of them describe one frame.
-	auto records = currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Records) }, true);
+	auto records = currentRenderGraph->RequestCurrentResource(org::ResourceIdentifier{ std::string(Builtin::Surface::Records) }, true);
 	// identity.x per pixel names its record (several pixels can share one), and the target's size is the frame's.
 	const auto readIdentity = [&, anchor](org::Resource* identity) {
 		readback->RequestReadbackCapture(anchor, identity, org::RangeSpec{}, [pending](br::ReadbackCaptureResult&& result) {
@@ -198,7 +198,7 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 		if (!records) {
 			return nullptr;
 		}
-		auto identity = currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Identity) }, true);
+		auto identity = currentRenderGraph->RequestCurrentResource(org::ResourceIdentifier{ std::string(Builtin::Surface::Identity) }, true);
 		if (!identity) {
 			return nullptr;
 		}
@@ -215,12 +215,12 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 	if (sideBand) pending->waiting.push_back("side band");
 	if (diceQueue) pending->waiting.push_back("reyes dice queue");
 	auto identity = records
-		? currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::Identity) }, true) : nullptr;
+		? currentRenderGraph->RequestCurrentResource(org::ResourceIdentifier{ std::string(Builtin::Surface::Identity) }, true) : nullptr;
 	if (records) pending->waiting.push_back("surface records");
 	if (identity) pending->waiting.push_back("surface identity");
 	// Slab storage (plan P3.8): the header. Written by material evaluation, the anchor. Since layout 7 the payloads hold no
 	// cover (it is in the record pool), so they are not read.
-	auto slabHeader = currentRenderGraph->RequestResourcePtr(org::ResourceIdentifier{ std::string(Builtin::Surface::SlabHeader) }, true);
+	auto slabHeader = currentRenderGraph->RequestCurrentResource(org::ResourceIdentifier{ std::string(Builtin::Surface::SlabHeader) }, true);
 	if (slabHeader) pending->waiting.push_back("slab header");
 
 	readback->RequestReadbackCapture(anchor, visibility.get(), org::RangeSpec{},

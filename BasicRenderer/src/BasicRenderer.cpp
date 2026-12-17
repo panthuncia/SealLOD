@@ -1215,7 +1215,7 @@ private:
                     anchor = name.substr(at + 1);
                     name.resize(at);
                 }
-                auto texture = graph->RequestResourcePtr(org::ResourceIdentifier{ name }, true);
+                auto texture = graph->RequestCurrentResource(org::ResourceIdentifier{ name }, true);
                 if (!texture) throw std::runtime_error("the render graph has no resource " + name);
                 reads.push_back({ std::move(texture), std::move(anchor), target, true, std::move(name) });
                 continue;
@@ -1223,7 +1223,7 @@ private:
             if (target == "stochastic_diffuse" || target == "stochastic_specular") {
                 const org::ResourceIdentifier id{ target == "stochastic_diffuse"
                     ? Builtin::StochasticLighting::Diffuse : Builtin::StochasticLighting::Specular };
-                auto texture = graph->RequestResourcePtr(id, true);
+                auto texture = graph->RequestCurrentResource(id, true);
                 if (!texture) throw std::runtime_error("stochastic lighting is not running (no " + target + " texture)");
                 reads.push_back({ std::move(texture), "DeferredShadingPass", target });
                 continue;
@@ -1232,7 +1232,7 @@ private:
                 // stochastic::res::Guide, registered by the stochastic lighting module with the denoiser in its (the Shading
                 // epoch's) graph.
                 auto* shading = renderer.GetFrameEpochRenderGraph(br::render::kShadingEpoch);
-                auto texture = shading ? shading->RequestResourcePtr(org::ResourceIdentifier{ "Stochastic::Guide" }, true) : nullptr;
+                auto texture = shading ? shading->RequestCurrentResource(org::ResourceIdentifier{ "Stochastic::Guide" }, true) : nullptr;
                 if (!texture) throw std::runtime_error("stochastic lighting's denoiser is not running (no guide texture)");
                 reads.push_back({ std::move(texture), "DeferredShadingPass", target });
                 continue;
@@ -1247,7 +1247,7 @@ private:
                     throw std::runtime_error("the render graph has no TonemappingPass to read the HDR colour at");
                 }
             }
-            auto hdr = graph->RequestResourcePtr(org::ResourceIdentifier{ Builtin::PostProcessing::UpscaledHDR }, true);
+            auto hdr = graph->RequestCurrentResource(org::ResourceIdentifier{ Builtin::PostProcessing::UpscaledHDR }, true);
             if (!hdr) throw std::runtime_error("the render graph has no Builtin::PostProcessing::UpscaledHDR");
             reads.push_back({ std::move(hdr), kAnchor, target });
         }

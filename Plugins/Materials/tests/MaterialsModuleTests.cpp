@@ -45,6 +45,7 @@ class InlineTaskService final : public org::runtime::ITaskService {
         void Cancel() noexcept override {}
         void Wait() override {}
         void CancelAndWait() override {}
+        bool Idle() const noexcept override { return true; }  // every task runs inside Submit
     };
 public:
     void ParallelFor(std::string_view, size_t count, std::function<void(size_t)> func) override { for (size_t i = 0; i < count; ++i) func(i); }
@@ -68,6 +69,7 @@ public:
     std::shared_ptr<org::Resource> CreateResidentTexture(const org::modules::ResidentTextureDesc& desc) override {
         asked.push_back({ desc.name, desc.width, desc.height, desc.channels, desc.texels.size() });
         org::TextureDescription texture;
+        texture.contentLifetime = rhi::ContentLifetime::Persistent;
         texture.channels = static_cast<uint16_t>(desc.channels);
         texture.format = desc.format;
         texture.hasSRV = true;
@@ -83,7 +85,7 @@ public:
 
 std::shared_ptr<org::Resource> Registered(org::GraphHost& host, const std::string& name) {
     org::RenderGraph* graph = host.Graph();
-    return graph ? graph->RegisteredResource(org::ResourceIdentifier{ name }) : nullptr;
+    return graph ? graph->RequestCurrentResource(org::ResourceIdentifier{ name }, true) : nullptr;
 }
 
 int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime) {
@@ -169,9 +171,9 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
         std::vector<std::shared_ptr<org::Resource>> first;
         for (size_t classification = 0; classification < 2; ++classification) {
             for (const materials::surface::Target& target : materials::surface::Targets()) {
+                if (!materials::surface::IsFrameTarget(target)) continue;  // the program buffers
                 auto resource = Registered(host, surfaceName(classification, target));
-                CHECK(materials::surface::IsFrameTarget(target) == (resource != nullptr));
-                if (!resource) continue;
+                CHECK(resource != nullptr);
                 if (auto* texture = dynamic_cast<org::PixelBuffer*>(resource.get()))
                     CHECK(texture->GetWidth() == 64 && texture->GetHeight() == 32);
                 first.push_back(std::move(resource));

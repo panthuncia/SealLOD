@@ -264,6 +264,11 @@ void TaskScope::Wait() const {
     if (error) std::rethrow_exception(error);
 }
 void TaskScope::CancelAndWait() const { Cancel(); Wait(); }
+bool TaskScope::Idle() const noexcept {
+    if (!m_state) return true;
+    std::lock_guard lock(m_state->mutex);
+    return m_state->outstanding == 0;
+}
 
 bool TaskContext::StopRequested() const noexcept {
     const auto scope = m_state ? m_state->scope.lock() : nullptr;

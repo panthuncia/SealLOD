@@ -42,6 +42,7 @@ void Renderer::CreateGlobalResources() {
 std::shared_ptr<org::PixelBuffer> Renderer::EnsureBrdfLut() {
     if (m_brdfLut) return m_brdfLut;
     org::TextureDescription desc;
+    desc.contentLifetime = rhi::ContentLifetime::Persistent;
     desc.arraySize = 1;
     desc.channels = 2;
     desc.isCubemap = false;
@@ -69,6 +70,7 @@ std::shared_ptr<org::PixelBuffer> Renderer::EnsureBrdfLut() {
 void Renderer::CreateDefaultEnvironmentResources() {
     auto makeFallbackCubemap = [](uint32_t resolution, bool generateMipMaps, const char* name) {
         org::TextureDescription desc;
+        desc.contentLifetime = rhi::ContentLifetime::Persistent;
         desc.channels = 4;
         desc.isCubemap = true;
         desc.format = rhi::Format::R8G8B8A8_UNorm;
@@ -113,6 +115,7 @@ std::shared_ptr<br::render::ResolutionObjects> Renderer::CreateTextures(DirectX:
     objects->output = outputResolution;
     // Create HDR color target
     org::TextureDescription hdrDesc;
+    hdrDesc.contentLifetime = rhi::ContentLifetime::Transient;
     hdrDesc.arraySize = 1;
     hdrDesc.channels = 4; // RGBA
     hdrDesc.isCubemap = false;
@@ -147,6 +150,7 @@ std::shared_ptr<br::render::ResolutionObjects> Renderer::CreateTextures(DirectX:
     // presentation copy depends on the acquired swapchain image, so compiled
     // scene work can eventually be planned and recorded before acquisition.
     org::TextureDescription presentationDesc{};
+    presentationDesc.contentLifetime = rhi::ContentLifetime::Transient;
     presentationDesc.arraySize = 1;
     presentationDesc.channels = 4;
     presentationDesc.hasRTV = true;
@@ -167,6 +171,7 @@ std::shared_ptr<br::render::ResolutionObjects> Renderer::CreateTextures(DirectX:
     }
 
     org::TextureDescription motionVectors;
+    motionVectors.contentLifetime = rhi::ContentLifetime::Transient;
     motionVectors.arraySize = 1;
     motionVectors.channels = 2;
     motionVectors.isCubemap = false;

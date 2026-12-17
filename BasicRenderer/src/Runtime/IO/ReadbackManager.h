@@ -50,8 +50,9 @@ private:
         std::function<void()> callback;
         uint64_t fenceValue = 0;
         // Set when the copy was queued behind the frame host's submission thread and failed there (ExternalClient::Signal::failed).
-        // Its fence value is signalled anyway, so the request is dropped then: the failure callback queued it again.
+        // Its fence value is signalled anyway. ProcessReadbackRequests then queues `input` again for a later frame.
         std::shared_ptr<const std::atomic<bool>> failed;
+        ReadbackInfo input;
     };
 
     struct State {

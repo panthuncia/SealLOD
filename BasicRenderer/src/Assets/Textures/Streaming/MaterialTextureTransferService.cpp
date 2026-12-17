@@ -593,7 +593,7 @@ void MaterialTextureTransferService::PumpWorker()
 		const auto footprintInfo = m_device.GetCopyableFootprints(
 			range, footprints.data(), static_cast<uint32_t>(footprints.size()));
 		if (footprintInfo.count != mipLevels || footprintInfo.totalBytes == 0) continue;
-		auto buffer = org::Buffer::CreateShared(rhi::HeapType::Readback, footprintInfo.totalBytes);
+		auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, footprintInfo.totalBytes);
 		buffer->SetName("External material texture readback");
 		auto toCopy = MakeWholeTextureBarrier(
 			*request.image,

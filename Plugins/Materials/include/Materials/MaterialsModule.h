@@ -31,6 +31,7 @@
 #include <Materials/ProgramRuntime.h>
 #include <Materials/SurfaceContract.h>
 #include <ORGModuleServices/Facade/Module.h>
+#include <ORGModuleServices/FrameTransients.h>
 #include <ORGModuleServices/Modules/PublicationService.h>
 
 namespace org::modules { class IModuleHost; }
@@ -104,6 +105,10 @@ public:
         return ClassificationExportName(m_options.classifications.at(classification), classification == 0, resName);
     }
 
+    // The surfaces' planes, which the graphs of several epochs use within a frame: a host that adopts frame placements asks here
+    // for their versions at a new one (FrameTransients::MakeVersions). Any thread.
+    org::services::FrameTransients& Transients() noexcept { return m_transients; }
+
     // The bins every posted version of the classification buffers holds. Any thread.
     uint32_t BinCapacity() const;
     // Any thread: grows the classification buffers of every instance to hold `bins` (doubling), each as a new version of one
@@ -138,7 +143,7 @@ public:
 private:
     struct Surface {
         org::RenderGraph::RenderExtent extent{};
-        std::vector<std::pair<std::string, std::shared_ptr<org::Resource>>> planes; // export name, plane
+        std::vector<std::pair<std::string, std::shared_ptr<org::VersionedResource>>> planes; // export name, plane
     };
 
     void PostBins(uint32_t bins); // under m_binMutex
@@ -160,6 +165,7 @@ private:
     std::vector<std::pair<std::string, std::shared_ptr<org::Resource>>> m_tables; // export name, table
     std::mutex m_mutex; // graphs build on the host's build threads
     std::vector<Surface> m_surfaces; // per classification
+    org::services::FrameTransients m_transients; // the surfaces' planes
 };
 
 } // namespace materials

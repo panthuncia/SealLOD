@@ -1603,6 +1603,7 @@ std::shared_ptr<TextureAsset> TextureAsset::CreateForPipeline(
 	// The shape is unknown until the pipeline reads the cache header or processes the
 	// source; a 1x1 description stands in, so streaming stays ineligible until then.
 	org::TextureDescription desc{};
+	desc.contentLifetime = rhi::ContentLifetime::Persistent;
 	desc.channels = 4;
 	desc.format = request->preferSRGB ? rhi::Format::R8G8B8A8_UNorm_sRGB : rhi::Format::R8G8B8A8_UNorm;
 	desc.hasRTV = request->allowRTV;

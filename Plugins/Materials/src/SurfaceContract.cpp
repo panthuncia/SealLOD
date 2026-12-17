@@ -104,39 +104,42 @@ std::vector<std::string> TargetNames(uint32_t uses, const HostNaming& naming)
     return names;
 }
 
+std::shared_ptr<org::Resource> CreateTarget(const Target& target, uint32_t width, uint32_t height, uint32_t recordStride)
+{
+    // The record pool and its cursor are the host's, kept across frames (content-sized: SurfaceContract.h).
+    if (!IsFrameTarget(target)) throw std::invalid_argument("materials::surface::CreateTarget: '" + std::string(target.debugName) + "' is content-sized");
+    if (target.format == Format::Structured) {
+        auto records = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Transient, width * height, recordStride, true, false, false,
+            rhi::HeapType::DeviceLocal);
+        records->SetAllowAlias(true);
+        records->SetName(std::string(target.debugName));
+        org::memory::SetResourceUsageHint(*records, std::string(kUsageHint));
+        return records;
+    }
+    const rhi::Format format = ToRhi(target.format);
+    org::TextureDescription desc;
+    desc.contentLifetime = rhi::ContentLifetime::Transient;
+    desc.channels = 4;
+    desc.format = format;
+    desc.hasRTV = true;
+    desc.rtvFormat = format;
+    desc.hasSRV = true;
+    desc.srvFormat = format;
+    desc.hasUAV = true;
+    desc.uavFormat = format;
+    desc.hasNonShaderVisibleUAV = true;
+    desc.allowAlias = true;
+    desc.imageDimensions.push_back(org::ImageDimensions{ width, height, 0, 0 });
+    auto texture = org::PixelBuffer::CreateSharedUnmaterialized(desc);
+    texture->SetName(std::string(target.debugName));
+    org::memory::SetResourceUsageHint(*texture, std::string(kUsageHint));
+    return texture;
+}
+
 void CreateTargets(uint32_t width, uint32_t height, uint32_t recordStride, const ResourceSink& sink)
 {
-    const org::ImageDimensions dimensions{ width, height, 0, 0 };
-    for (const Target& target : kTargets) {
-        if (target.format == Format::Structured) {
-            auto records = org::Buffer::CreateUnmaterializedStructuredBuffer(width * height, recordStride, true, false, false,
-                rhi::HeapType::DeviceLocal);
-            records->SetAllowAlias(true);
-            records->SetName(std::string(target.debugName));
-            org::memory::SetResourceUsageHint(*records, std::string(kUsageHint));
-            sink(target, std::move(records));
-            continue;
-        }
-        // The record pool and its cursor are the host's, kept across frames (content-sized: SurfaceContract.h).
-        if (target.format == Format::PoolWords || target.format == Format::Counter) continue;
-        const rhi::Format format = ToRhi(target.format);
-        org::TextureDescription desc;
-        desc.channels = 4;
-        desc.format = format;
-        desc.hasRTV = true;
-        desc.rtvFormat = format;
-        desc.hasSRV = true;
-        desc.srvFormat = format;
-        desc.hasUAV = true;
-        desc.uavFormat = format;
-        desc.hasNonShaderVisibleUAV = true;
-        desc.allowAlias = true;
-        desc.imageDimensions.push_back(dimensions);
-        auto texture = org::PixelBuffer::CreateSharedUnmaterialized(desc);
-        texture->SetName(std::string(target.debugName));
-        org::memory::SetResourceUsageHint(*texture, std::string(kUsageHint));
-        sink(target, std::move(texture));
-    }
+    for (const Target& target : kTargets)
+        if (IsFrameTarget(target)) sink(target, CreateTarget(target, width, height, recordStride));
 }
 
 namespace {

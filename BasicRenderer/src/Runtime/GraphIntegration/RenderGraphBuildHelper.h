@@ -36,13 +36,10 @@ inline void TagPassTechnique(org::RenderGraph* graph, std::string_view passName,
     graph->SetPassTechnique(std::string(passName), std::string(techniquePath));
 }
 
-// Where a resource helper puts what it makes: a graph's registration, or the renderer's frame interface (FrameInterface).
-using FrameResourceSink = std::function<void(std::string_view id, std::shared_ptr<org::Resource> resource)>;
-
-inline void CreateDebugVisualizationResources(const FrameResourceSink& sink) {
-    auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
-
+// The debug visualization target of a render resolution, which every epoch's passes may write (FrameInterface).
+inline std::shared_ptr<org::PixelBuffer> CreateDebugVisualizationTexture(DirectX::XMUINT2 resolution) {
     org::TextureDescription debugVisDesc;
+    debugVisDesc.contentLifetime = rhi::ContentLifetime::Transient;
     debugVisDesc.channels = 2;
     debugVisDesc.format = rhi::Format::R32G32_UInt;
     debugVisDesc.hasUAV = true;
@@ -56,13 +53,7 @@ inline void CreateDebugVisualizationResources(const FrameResourceSink& sink) {
     auto debugVisTex = org::PixelBuffer::CreateSharedUnmaterialized(debugVisDesc);
     debugVisTex->SetName("Debug Visualization");
     org::memory::SetResourceUsageHint(*debugVisTex, "Debug");
-    sink(Builtin::DebugVisualization, debugVisTex);
-}
-
-inline void CreateDebugVisualizationResources(org::RenderGraph* graph) {
-    CreateDebugVisualizationResources([graph](std::string_view id, std::shared_ptr<org::Resource> resource) {
-        graph->RegisterResource(id, std::move(resource));
-    });
+    return debugVisTex;
 }
 
 // The BRDF LUT is rendered once, in a graph of its own (Renderer::EnsureBrdfLut); the frame graph only reads it.
@@ -113,6 +104,7 @@ inline void RegisterGTAOResources(org::RenderGraph* graph) {
     constexpr uint64_t gtaoAliasPoolID = 1;
 
     org::TextureDescription workingDepthsDesc;
+    workingDepthsDesc.contentLifetime = rhi::ContentLifetime::Transient;
     workingDepthsDesc.arraySize = 1;
     workingDepthsDesc.channels = 1;
     workingDepthsDesc.isCubemap = false;
@@ -129,6 +121,7 @@ inline void RegisterGTAOResources(org::RenderGraph* graph) {
     workingDepths->SetName("GTAO Working Depths");
 
     org::TextureDescription workingEdgesDesc;
+    workingEdgesDesc.contentLifetime = rhi::ContentLifetime::Transient;
     workingEdgesDesc.arraySize = 1;
     workingEdgesDesc.channels = 1;
     workingEdgesDesc.isCubemap = false;
@@ -143,6 +136,7 @@ inline void RegisterGTAOResources(org::RenderGraph* graph) {
     workingEdges->SetName("GTAO Working Edges");
 
     org::TextureDescription workingAOTermDesc;
+    workingAOTermDesc.contentLifetime = rhi::ContentLifetime::Transient;
     workingAOTermDesc.arraySize = 1;
     workingAOTermDesc.channels = 1;
     workingAOTermDesc.isCubemap = false;
@@ -205,7 +199,7 @@ inline void BuildLightClusteringPipeline(org::RenderGraph* graph, bool forwardLi
     capacities.records = std::max(LightGridMinRecordCapacity, settings.getSettingGetter<uint32_t>(LightGridRecordCapacitySettingName)());
 
     const auto registerBuffer = [&](std::string_view id, uint32_t elements, uint32_t stride, const char* name) {
-        auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(elements, stride, true, false, false, rhi::HeapType::DeviceLocal);
+        auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Transient, elements, stride, true, false, false, rhi::HeapType::DeviceLocal);
         buffer->SetAllowAlias(true);
         buffer->SetName(name);
         org::memory::SetResourceUsageHint(*buffer, "Lighting buffers");
@@ -258,6 +252,7 @@ inline void BuildPrimaryPass(org::RenderGraph* graph, Environment* currentEnviro
 // output size takes the same object (ResolutionObjects::bloom).
 inline std::shared_ptr<org::PixelBuffer> CreateBloomTexture(DirectX::XMUINT2 resolution) {
     org::TextureDescription bloomDesc;
+    bloomDesc.contentLifetime = rhi::ContentLifetime::Transient;
     bloomDesc.arraySize = 1;
     bloomDesc.channels = 4;
     bloomDesc.isCubemap = false;
@@ -276,10 +271,10 @@ inline std::shared_ptr<org::PixelBuffer> CreateBloomTexture(DirectX::XMUINT2 res
 }
 
 // bloomTexture: the build's (ResolutionObjects::bloom), or null for one of the graph's own.
-inline void BuildBloomPipeline(org::RenderGraph* graph, std::shared_ptr<org::PixelBuffer> bloomTexture = nullptr) {
+inline void BuildBloomPipeline(org::RenderGraph* graph, const std::shared_ptr<org::VersionedResource>& bloomTexture = nullptr) {
 	auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("outputResolution")();
-    if (!bloomTexture) bloomTexture = CreateBloomTexture(resolution);
-    graph->RegisterResource(Builtin::PostProcessing::BloomTexture, bloomTexture);
+    if (bloomTexture) graph->RegisterResolver(Builtin::PostProcessing::BloomTexture, bloomTexture);
+    else graph->RegisterResource(Builtin::PostProcessing::BloomTexture, CreateBloomTexture(resolution));
 
     // Calculate max mips
 	unsigned int maxBloomMips = static_cast<unsigned int>(std::log2(std::max(resolution.x, resolution.y))) + 1;
@@ -317,6 +312,7 @@ inline void BuildSSRPasses(org::RenderGraph* graph) {
 	auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 
     org::TextureDescription ssrDesc;
+    ssrDesc.contentLifetime = rhi::ContentLifetime::Transient;
     ssrDesc.arraySize = 1;
     ssrDesc.channels = 4;
     ssrDesc.isCubemap = false;
@@ -347,6 +343,7 @@ inline void BuildRayTracedReflectionPasses(org::RenderGraph* graph, std::shared_
     auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 
     org::TextureDescription rtReflectionDesc;
+    rtReflectionDesc.contentLifetime = rhi::ContentLifetime::Transient;
     rtReflectionDesc.arraySize = 1;
     rtReflectionDesc.channels = 4;
     rtReflectionDesc.isCubemap = false;

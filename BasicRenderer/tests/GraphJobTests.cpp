@@ -27,6 +27,7 @@ class InlineTaskService final : public org::runtime::ITaskService {
         void Cancel() noexcept override {}
         void Wait() override {}
         void CancelAndWait() override {}
+        bool Idle() const noexcept override { return true; }
     };
 public:
     void ParallelFor(std::string_view, size_t count, std::function<void(size_t)> func) override { for (size_t i = 0; i < count; ++i) func(i); }
@@ -145,13 +146,13 @@ int RunChain(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime) {
     using Context = Graph::ArtifactBuildContext;
     using org::async::ArtifactReadiness;
 
-    auto source = org::Buffer::CreateShared(rhi::HeapType::Upload, kBytes);
-    auto readback = org::Buffer::CreateShared(rhi::HeapType::Readback, kBytes);
+    auto source = org::Buffer::CreateShared(rhi::ContentLifetime::Static, rhi::HeapType::Upload, kBytes);
+    auto readback = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, kBytes);
     source->SetName("job.source"); readback->SetName("job.readback");
     org::GraphCache cache(runtime);
     // Placeholders the graphs are compiled with; every execution binds its own buffers.
-    auto placeholderA = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, kBytes);
-    auto placeholderB = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, kBytes);
+    auto placeholderA = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, kBytes);
+    auto placeholderB = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, kBytes);
     auto first = CopyGraph(cache, "job.first", 1, org::QueueKind::Graphics, source, placeholderA);
     auto second = CopyGraph(cache, "job.second", 2, org::QueueKind::Copy, placeholderA, placeholderB);
     auto third = CopyGraph(cache, "job.third", 3, org::QueueKind::Graphics, placeholderB, readback);
@@ -164,7 +165,7 @@ int RunChain(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime) {
 
     Graph::ArtifactProducerRegistration produceFirst;
     produceFirst.producer = [&](const Context&) {
-        auto out = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, kBytes);
+        auto out = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, kBytes);
         out->SetName("job.a");
         const org::JobGraph::Binding bindings[] = {{"out", out}};
         return org::services::RunGraphJob<Result>(first, bindings,
@@ -175,7 +176,7 @@ int RunChain(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime) {
         const auto input = context.Dependency<Stage>(firstKey);
         if (!input.payload) return Result::Failure("no first stage");
         firstWhenSecondStarted = graph.Snapshot(firstKey).readiness;
-        auto out = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, kBytes);
+        auto out = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, kBytes);
         out->SetName("job.b");
         const org::JobGraph::Binding bindings[] = {{"in", input.payload->buffer}, {"out", out}};
         return org::services::RunGraphJob<Result>(second, bindings,

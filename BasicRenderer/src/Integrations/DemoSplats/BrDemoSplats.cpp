@@ -122,7 +122,7 @@ namespace br::demo_splats {
 			if (auto held = g_shared.lock()) return held;
 			auto r = std::make_shared<Resources>();
 			const auto buffer = [](uint32_t rows, const char* name) {
-				auto b = org::Buffer::CreateUnmaterializedStructuredBuffer(rows, 16, true, false, false, rhi::HeapType::DeviceLocal);
+				auto b = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, rows, 16, true, false, false, rhi::HeapType::DeviceLocal);
 				b->Materialize();
 				b->SetName(name);
 				org::memory::SetResourceUsageHint(*b, "Demo splats");

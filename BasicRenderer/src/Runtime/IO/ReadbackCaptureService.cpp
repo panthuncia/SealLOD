@@ -14,6 +14,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/PixelBuffer.h"
 #include "Resources/Resource.h"
+#include "Resources/VersionedResource.h"
 #include "Runtime/Device/DeviceManager.h"
 
 namespace br {
@@ -87,6 +88,7 @@ bool RecordCapture(rhi::CommandList& commands, rhi::ResourceHandle source, const
 
 	rhi::ResourceDesc desc{};
 	desc.type = rhi::ResourceType::Buffer;
+	desc.contentLifetime = rhi::ContentLifetime::Transient;
 	desc.heapType = rhi::HeapType::Readback;
 	desc.buffer.sizeBytes = request.totalBytes;
 	desc.debugName = "ReadbackCapture";
@@ -118,6 +120,8 @@ struct CaptureBindings {
 	org::ResourceBindingToken source{};
 	std::shared_ptr<FrameReadbackCaptures::Site> site;
 	std::shared_ptr<org::Resource> resource;
+	// A versioned resource (or another resolver) instead of `resource`: each preparation copies the version it binds.
+	std::shared_ptr<org::IResourceResolver> resolver;
 };
 
 // The requests a frame's preparation took from its site. Preparation runs on the render thread one frame at a time, so every
@@ -138,15 +142,18 @@ struct TakenCaptures {
 
 struct CaptureFrameData {
 	std::shared_ptr<TakenCaptures> taken;
+	std::shared_ptr<org::Resource> resource;  // describes what is copied; every version has the same shape class
 };
 
 class ReadbackCapturePass : public org::TypedRenderGraphPass<ReadbackCapturePass, CaptureFrameData, CaptureBindings> {
 public:
-	ReadbackCapturePass(std::shared_ptr<FrameReadbackCaptures::Site> site, std::shared_ptr<org::Resource> resource)
-		: m_site(std::move(site)), m_resource(std::move(resource)) {}
+	ReadbackCapturePass(std::shared_ptr<FrameReadbackCaptures::Site> site, std::shared_ptr<org::Resource> resource,
+		std::shared_ptr<org::IResourceResolver> resolver)
+		: m_site(std::move(site)), m_resource(std::move(resource)), m_resolver(std::move(resolver)) {}
 
 	CaptureBindings Declare(org::PassBuilder& builder) {
-		return {builder.CopySource(m_resource), m_site, m_resource};
+		if (m_resolver) return {builder.CopySource(org::ResourceResolverAndRange(*m_resolver)), m_site, m_resource, m_resolver};
+		return {builder.CopySource(m_resource), m_site, m_resource, nullptr};
 	}
 
 	CaptureFrameData Prepare(const CaptureBindings& bindings, const org::PassPrepareContext&) {
@@ -156,7 +163,10 @@ public:
 		auto taken = std::make_shared<TakenCaptures>();
 		taken->site = bindings.site;
 		taken->requests.swap(site.pending);
-		return {std::move(taken)};
+		auto resource = bindings.resource;
+		if (bindings.resolver)
+			if (auto current = bindings.resolver->Resolve(); !current.empty() && current.front()) resource = std::move(current.front());
+		return {std::move(taken), std::move(resource)};
 	}
 
 	static void Record(const CaptureBindings& bindings, const CaptureFrameData& frame, org::PassRecordContext& recording) {
@@ -167,7 +177,7 @@ public:
 		const auto source = recording.Resolve(bindings.source).GetHandle();
 		std::vector<std::shared_ptr<FrameReadbackCaptures::Request>> recorded;
 		for (auto& request : taken) {
-			if (RecordCapture(recording.Commands(), source, *bindings.resource, *request)) recorded.push_back(std::move(request));
+			if (RecordCapture(recording.Commands(), source, *frame.resource, *request)) recorded.push_back(std::move(request));
 		}
 		auto list = site.recorded.lock();
 		if (!list || !site.recordedMutex) return;
@@ -178,7 +188,19 @@ public:
 private:
 	std::shared_ptr<FrameReadbackCaptures::Site> m_site;
 	std::shared_ptr<org::Resource> m_resource;
+	std::shared_ptr<org::IResourceResolver> m_resolver;
 };
+
+// The versioned resource of the graph whose current version is `resource`, or null. Its passes declare the versioned resource,
+// so a copy declares it too: the version alone would be another resource to the graph, with barriers of its own.
+std::shared_ptr<org::IResourceResolver> VersionedOwnerOf(const org::RenderGraph& graph, const org::Resource& resource) {
+	for (const auto& [id, resolver] : graph._resolverMap) {
+		const auto* versioned = dynamic_cast<const org::IVersionedResource*>(resolver.get());
+		if (!versioned || versioned->LateBound()) continue;
+		if (const auto version = versioned->SelectVersion(nullptr); version && version->resource.get() == &resource) return resolver;
+	}
+	return nullptr;
+}
 
 } // namespace
 
@@ -196,10 +218,11 @@ public:
 			}
 		}
 		for (const auto& site : sites) {
-			auto resource = site->identifier.empty() ? site->resource.lock()
-				: graph.RequestResourcePtr(org::ResourceIdentifier{site->identifier}, true);
+			const org::ResourceIdentifier id{site->identifier};
+			auto resource = site->identifier.empty() ? site->resource.lock() : graph.RequestCurrentResource(id, true);
 			if (!resource) continue;
-			out.push_back(org::ExternalPassDesc::Render(site->passName, std::make_shared<ReadbackCapturePass>(site, std::move(resource)))
+			auto resolver = VersionedOwnerOf(graph, *resource);
+			out.push_back(org::ExternalPassDesc::Render(site->passName, std::make_shared<ReadbackCapturePass>(site, std::move(resource), std::move(resolver)))
 				.At(org::ExternalInsertPoint::After(site->anchor)));
 		}
 	}
@@ -266,6 +289,7 @@ rhi::ResourceHandle FrameReadbackCaptures::FillSourceFor(uint32_t word, uint64_t
 	auto device = DeviceManager::GetInstance().GetDevice();
 	rhi::ResourceDesc desc{};
 	desc.type = rhi::ResourceType::Buffer;
+	desc.contentLifetime = rhi::ContentLifetime::Static;
 	desc.heapType = rhi::HeapType::Upload;
 	desc.buffer.sizeBytes = size;
 	desc.debugName = "ReadbackCaptureFill";
@@ -339,13 +363,7 @@ void FrameReadbackCaptures::SubmitAfterGraph(org::ExternalClient& client, uint32
 			for (auto& request : requests) {
 				if (RecordCapture(list, request->resource->GetAPIResource().GetHandle(), *request->resource, *request)) recorded.push_back(request);
 			}
-		}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(requests), {}, true, [this, requests] {
-			// Queued behind the submission thread and failed there: retried next frame, as a throw is. The service outlives the
-			// graphs' clients, which wait for their queued submissions.
-			spdlog::error("ReadbackCapture: a queued after-graph submission failed, retrying next frame");
-			std::scoped_lock lock(m_mutex);
-			if (m_accepting) for (const auto& request : requests) m_afterGraph.push_back(request);
-		});
+		}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(requests), {}, true);
 	} catch (const std::exception& error) {
 		spdlog::error("ReadbackCapture: after-graph submission failed, retrying next frame: {}", error.what());
 		std::scoped_lock lock(m_mutex);
@@ -371,7 +389,7 @@ void FrameReadbackCaptures::SubmitAfterGraph(org::ExternalClient& client, uint32
 					}
 					list.CopyBufferRegion(request->resource->GetAPIResource().GetHandle(), 0, source, 0, request->totalBytes);
 				}
-			}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(fills), {}, true, {});
+			}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(fills), {}, true);
 		} catch (const std::exception& error) {
 			// Not retried: the buffer keeps its words, and the next readback reads them with the new ones (a reset missed, not data).
 			spdlog::error("ReadbackCapture: after-graph fill failed: {}", error.what());
@@ -404,7 +422,10 @@ void FrameReadbackCaptures::ProcessCompleted() {
 			const bool reached = runtime ? runtime->Reached({it->timeline, it->value})
 				: it->timeline.GetCompletedValue() >= it->value;
 			if (reached && it->failed && it->failed->load(std::memory_order_acquire)) {
-				it = m_inFlight.erase(it);  // queued again by its failure callback
+				// Queued behind the submission thread and failed there: retried next frame, as a throw is.
+				spdlog::error("ReadbackCapture: a queued after-graph submission failed, retrying next frame");
+				if (m_accepting) m_afterGraph.push_back(std::move(it->request));
+				it = m_inFlight.erase(it);
 			} else if (reached) {
 				completed.push_back(std::move(it->request));
 				it = m_inFlight.erase(it);

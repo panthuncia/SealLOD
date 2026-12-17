@@ -46,6 +46,7 @@ void UpscalingGenerationService::MakeRayReconstructionGuides(
     const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
     const auto registerGuide = [&](std::string_view id, const char* name, rhi::Format format, uint16_t channels) {
         org::TextureDescription desc;
+        desc.contentLifetime = rhi::ContentLifetime::Transient;
         desc.channels = channels;
         desc.format = format;
         desc.hasSRV = desc.hasUAV = desc.hasNonShaderVisibleUAV = true;

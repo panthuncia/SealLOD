@@ -57,7 +57,7 @@ namespace br::render::slab_tiles {
 	}
 
 	inline std::shared_ptr<org::Buffer> MakeBuffer(uint32_t count, const char* name) {
-		auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(count, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
+		auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Transient, count, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
 		buffer->SetAllowAlias(true);
 		buffer->SetName(name);
 		org::memory::SetResourceUsageHint(*buffer, "Slab Tile Classification");

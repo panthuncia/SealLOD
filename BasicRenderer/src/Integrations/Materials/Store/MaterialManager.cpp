@@ -515,6 +515,7 @@ std::shared_ptr<TextureAsset> MaterialManager::CreateCoverageMaskTexture(const s
 		return nullptr;
 	// One level, R8: the alpha test reads the red channel with the mask's address mode (BakeCoverageMask's SampleCoverageMask).
 	org::TextureDescription desc;
+	desc.contentLifetime = rhi::ContentLifetime::Persistent;
 	desc.channels = 1;
 	desc.format = rhi::Format::R8_UNorm;
 	desc.hasSRV = true;
@@ -1305,6 +1306,7 @@ void MaterialManager::CreateTextureFallbacks(TextureFactory& textureFactory) {
 	const auto makeFallback = [&](std::array<uint8_t, 4> texel, const char* name) {
 		constexpr uint32_t kExtent = 4u;
 		org::TextureDescription desc;
+		desc.contentLifetime = rhi::ContentLifetime::Persistent;
 		desc.channels = 4;
 		desc.format = rhi::Format::R8G8B8A8_UNorm;
 		desc.hasSRV = true;

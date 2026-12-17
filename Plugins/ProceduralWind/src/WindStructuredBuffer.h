@@ -254,6 +254,8 @@ public:
 private:
     WindStructuredBuffer(UINT capacity = 64, std::string bufName = "", bool UAV = false)
         : m_capacity(capacity), m_UAV(UAV), m_needsUpdate(false) {
+		// Rows are written now and then, by uploads, and read across frames.
+		SetContentLifetime(rhi::ContentLifetime::Persistent);
 		SetUploadPolicyTag(org::runtime::UploadPolicyTag::Coalesced);
 		name = bufName;
         CreateBuffer(capacity);
@@ -325,6 +327,7 @@ private:
             m_pendingResizeCapacity = (std::max)(m_pendingResizeCapacity, newCapacity);
             m_asyncResizeState.Request(org::AsyncBufferBackingResizeRequest{
                 .resourceID = GetGlobalResourceID(),
+                .contentLifetime = GetContentLifetime(),
                 .heapType = rhi::HeapType::DeviceLocal,
                 .byteSize = sizeof(T) * static_cast<size_t>(m_pendingResizeCapacity),
                 .unorderedAccess = m_UAV,
@@ -339,6 +342,7 @@ private:
         m_pendingResizeValid = true;
         m_asyncResizeState.Request(org::AsyncBufferBackingResizeRequest{
             .resourceID = resourceID,
+            .contentLifetime = GetContentLifetime(),
             .heapType = rhi::HeapType::DeviceLocal,
             .byteSize = sizeof(T) * static_cast<size_t>(newCapacity),
             .unorderedAccess = m_UAV,
@@ -474,6 +478,7 @@ private:
 
     void CreateBuffer(size_t capacity, size_t previousCapacity = 0) {
         auto backing = org::GpuBufferBacking::CreateUnique(
+            GetContentLifetime(),
             rhi::HeapType::DeviceLocal,
             sizeof(T) * capacity,
             GetGlobalResourceID(),

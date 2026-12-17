@@ -17,6 +17,7 @@
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/CachePaths.h>
+#include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Utilities/Utilities.h"
 
 namespace br::shaderstore {
@@ -98,13 +99,19 @@ void RetireOldCache()
 
 org::services::ShaderStore& OpenStore()
 {
-    // Never destroyed: static destructors may still compile (a late pipeline build), and the index is saved as it
-    // changes, so nothing is lost at exit. Windows releases the store's ownership mutex with the process.
+    // Never destroyed: static destructors may still compile (a late pipeline build). The index is saved every few seconds on
+    // the task scheduler and after each batch (FinishBatch), so nothing is lost at exit. Windows releases the store's ownership mutex with the process.
     static org::services::ShaderStore* const store = [] {
         org::services::ShaderStoreOptions options;
         options.sourceRoot = SourceRoot();
         options.cacheDirectory = StoreDirectory();
         options.maxBytes = MaxBytes();
+        options.scheduleAfter = [](std::chrono::milliseconds delay, std::function<void()> save) {
+            auto& scheduler = TaskSchedulerManager::GetInstance();
+            static const TaskScope scope = scheduler.CreateScope("ShaderStoreSave");
+            return scheduler.ScheduleAfter(scope, delay, TaskLane::Background, TaskDomain::ShaderCompile, "ShaderStore::SaveIndex",
+                [save = std::move(save)](const TaskContext&) { save(); });
+        };
         auto* created = new org::services::ShaderStore(std::move(options));
         if (!created->OwnsIndex()) {
             spdlog::warn("Shader store: another process owns {}; this one uses it but does not save its index", StoreDirectory().string());

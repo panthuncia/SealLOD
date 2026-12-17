@@ -244,9 +244,9 @@ if(WIN32)
                 VERBATIM)
         endif()
     endif()
-    # The DLLs of imported libraries it links (oneTBB, through ORGModuleServices).
+    # The DLLs of imported libraries it links (a shared oneTBB, through ORGModuleServices), if any.
     add_custom_command(TARGET MaterialsModuleTests POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:MaterialsModuleTests> "$<TARGET_FILE_DIR:MaterialsModuleTests>"
+        COMMAND "${CMAKE_COMMAND}" -E $<IF:$<BOOL:$<TARGET_RUNTIME_DLLS:MaterialsModuleTests>>,copy_if_different,true> $<TARGET_RUNTIME_DLLS:MaterialsModuleTests> "$<TARGET_FILE_DIR:MaterialsModuleTests>"
         COMMAND_EXPAND_LISTS
         VERBATIM)
     set_target_properties(MaterialsModuleTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)

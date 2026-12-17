@@ -19,7 +19,7 @@ PrimaryCameraUploadPass::PrimaryCameraUploadPass(
     : m_cameraDestination(std::move(cameraDestination)) {
     m_staging.reserve(frameSlotCount);
     for (std::uint32_t slot = 0; slot < frameSlotCount; ++slot) {
-        auto buffer = org::Buffer::CreateShared(rhi::HeapType::Upload, UploadBytes, false);
+        auto buffer = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Upload, UploadBytes, false);
         buffer->SetName("PrimaryCameraUpload_" + std::to_string(slot));
         m_staging.push_back(std::move(buffer));
     }

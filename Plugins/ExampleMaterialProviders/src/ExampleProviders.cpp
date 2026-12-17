@@ -57,6 +57,7 @@ namespace example_providers {
 			auto r = std::make_shared<Resources>();
 			const auto texture = [](uint32_t size, const char* name) {
 				org::TextureDescription desc;
+				desc.contentLifetime = rhi::ContentLifetime::Persistent; // painted when the settings change
 				desc.imageDimensions.push_back(org::ImageDimensions{ size, size, 0, 0 });
 				desc.format = rhi::Format::R32G32B32A32_Float;
 				desc.srvFormat = rhi::Format::R32G32B32A32_Float;
@@ -71,7 +72,7 @@ namespace example_providers {
 			};
 			r->wetness = texture(kWetnessResolution, "Example providers wetness");
 			r->fallback = texture(1, "Example providers wetness fallback");
-			r->state = org::Buffer::CreateUnmaterializedStructuredBuffer(3, 16, true, false, false, rhi::HeapType::DeviceLocal);
+			r->state = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Persistent, 3, 16, true, false, false, rhi::HeapType::DeviceLocal);
 			r->state->Materialize();
 			r->state->SetName("Example providers wetness state");
 			org::memory::SetResourceUsageHint(*r->state, "Example material providers");

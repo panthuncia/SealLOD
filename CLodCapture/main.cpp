@@ -229,7 +229,7 @@ public:
 
 	void RequestSingleLayer(org::RenderGraph& graph, const LayerDefinition& layer)
 	{
-		auto resource = graph.RequestResourcePtr(org::ResourceIdentifier{ std::string(layer.resource) }, true);
+		auto resource = graph.RequestCurrentResource(org::ResourceIdentifier{ std::string(layer.resource) }, true);
 		if (!resource) {
 			throw std::runtime_error(std::format("the render graph has no resource {}", layer.resource));
 		}
@@ -250,7 +250,7 @@ public:
 	{
 		RequestCoverageFrame(graph);
 		const LayerDefinition& layer = FindLayer("hdr");
-		auto resource = graph.RequestResourcePtr(org::ResourceIdentifier{ std::string(layer.resource) }, true);
+		auto resource = graph.RequestCurrentResource(org::ResourceIdentifier{ std::string(layer.resource) }, true);
 		if (!resource) {
 			throw std::runtime_error(std::format("the render graph has no resource {}", layer.resource));
 		}
@@ -299,7 +299,7 @@ private:
 	void RequestCoverageFrame(org::RenderGraph& graph)
 	{
 		const LayerDefinition& layer = FindLayer("visibility");
-		auto resource = graph.RequestResourcePtr(org::ResourceIdentifier{ std::string(layer.resource) }, true);
+		auto resource = graph.RequestCurrentResource(org::ResourceIdentifier{ std::string(layer.resource) }, true);
 		if (!resource) {
 			throw std::runtime_error(std::format("the render graph has no resource {}", layer.resource));
 		}

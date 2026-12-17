@@ -10,6 +10,7 @@ public:
     void Cancel() noexcept override { scope.Cancel(); }
     void Wait() override { scope.Wait(); }
     void CancelAndWait() override { scope.CancelAndWait(); }
+    bool Idle() const noexcept override { return scope.Idle(); }
     TaskScope scope;
 };
 

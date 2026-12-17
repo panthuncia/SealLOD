@@ -518,7 +518,7 @@ namespace clodcapture {
 			m_recording->snapshot.frames = m_recordingFramesLeft;
 			const auto single = [&](std::string_view name, auto handler) {
 				const LayerDefinition& layer = FindLayer(name);
-				auto resource = graph->RequestResourcePtr(org::ResourceIdentifier{ std::string(layer.resource) }, true);
+				auto resource = graph->RequestCurrentResource(org::ResourceIdentifier{ std::string(layer.resource) }, true);
 				if (!resource) {
 					return;
 				}
@@ -561,8 +561,8 @@ namespace clodcapture {
 			--m_recordingFramesLeft;
 			const LayerDefinition& hdrLayer = FindLayer("hdr");
 			const LayerDefinition& keyLayer = FindLayer("visibility");
-			auto hdr = graph->RequestResourcePtr(org::ResourceIdentifier{ std::string(hdrLayer.resource) }, true);
-			auto keys = graph->RequestResourcePtr(org::ResourceIdentifier{ std::string(keyLayer.resource) }, true);
+			auto hdr = graph->RequestCurrentResource(org::ResourceIdentifier{ std::string(hdrLayer.resource) }, true);
+			auto keys = graph->RequestCurrentResource(org::ResourceIdentifier{ std::string(keyLayer.resource) }, true);
 			if (hdr && keys) {
 				m_recording->outstanding.fetch_add(2u);
 				br::GetReadbackCaptureService()->RequestReadbackCapture(std::string(hdrLayer.anchorPass), hdr.get(), org::RangeSpec{},

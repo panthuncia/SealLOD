@@ -425,6 +425,7 @@ inline void BuildLensFlarePasses(org::RenderGraph* graph, const std::shared_ptr<
     uint32_t divisor) {
     const uint32_t width = std::max(1u, outputWidth / std::max(divisor, 1u)), height = std::max(1u, outputHeight / std::max(divisor, 1u));
     org::TextureDescription description;
+    description.contentLifetime = rhi::ContentLifetime::Transient;
     description.channels = 4;
     description.format = rhi::Format::R16G16B16A16_Float;
     description.hasRTV = description.hasSRV = true;

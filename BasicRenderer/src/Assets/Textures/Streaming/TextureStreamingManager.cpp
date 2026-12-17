@@ -431,6 +431,16 @@ void TextureStreamingManager::PollCompletedReadbackSlots(uint64_t& lastProcessed
 		for (uint32_t index = 0; index < static_cast<uint32_t>(m_readbackSlots.size()); ++index) {
 			auto& slot = m_readbackSlots[index];
 			if (!slot.inFlight || slot.fenceValue == 0 || slot.fenceValue > completed || !slot.staging) continue;
+			if (slot.failed && slot.failed->load(std::memory_order_acquire)) {
+				// Queued behind the submission thread and failed there: nothing was copied. The slot is freed, as when Submit throws.
+				spdlog::error("Texture streaming feedback readback submission failed on the submission thread");
+				slot.activeStreamingTextureIDs.clear();
+				slot.inFlight = false;
+				slot.copyBytes = 0;
+				slot.fenceValue = 0;
+				slot.failed.reset();
+				continue;
+			}
 			completedSlots.push_back(CompletedSlot{
 				.index = index,
 				.fenceValue = slot.fenceValue,
@@ -1238,7 +1248,7 @@ void TextureStreamingManager::SubmitTextureStreamingFeedbackReadback(org::Extern
 		}
 		auto& slot = m_readbackSlots[selectedSlot];
 		if (!slot.staging || slot.capacityBytes < bytes) {
-			slot.staging = org::Buffer::CreateShared(rhi::HeapType::Readback, bytes);
+			slot.staging = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, bytes);
 			slot.staging->SetName(("MaterialTextureStreamingReadback_" + std::to_string(selectedSlot)).c_str());
 			org::memory::SetResourceUsageHint(*slot.staging, "Material texture streaming readback");
 			slot.capacityBytes = bytes;
@@ -1247,6 +1257,7 @@ void TextureStreamingManager::SubmitTextureStreamingFeedbackReadback(org::Extern
 		slot.inFlight = true;
 		slot.copyBytes = bytes;
 		slot.fenceValue = 0;
+		slot.failed.reset();
 		staging = slot.staging;
 		m_readbackSlotCursor = (selectedSlot + 1u) % static_cast<uint32_t>(m_readbackSlots.size());
 	}
@@ -1254,7 +1265,7 @@ void TextureStreamingManager::SubmitTextureStreamingFeedbackReadback(org::Extern
 	std::shared_ptr<org::Resource> source = m_textureStreamingFeedbackBuffer;
 	const uint64_t fenceValue = m_readbackFenceCounter.fetch_add(1u, std::memory_order_acq_rel) + 1u;
 	// After a successful submission: record the slot's fence value so the drain reads it once the copy finishes.
-	auto submitted = [state = m_readbackCallbackState, selectedSlot, fenceValue]() {
+	auto submitted = [state = m_readbackCallbackState, selectedSlot, fenceValue](std::shared_ptr<const std::atomic<bool>> failed) {
 			std::lock_guard stateLock(state->mutex);
 			auto* owner = state->owner;
 			if (!owner) return;
@@ -1263,6 +1274,7 @@ void TextureStreamingManager::SubmitTextureStreamingFeedbackReadback(org::Extern
 				if (selectedSlot >= owner->m_readbackSlots.size()
 					|| !owner->m_readbackSlots[selectedSlot].inFlight) return;
 				owner->m_readbackSlots[selectedSlot].fenceValue = fenceValue;
+				owner->m_readbackSlots[selectedSlot].failed = std::move(failed);
 			}
 			owner->ScheduleDrain();
 		};
@@ -1288,32 +1300,17 @@ void TextureStreamingManager::SubmitTextureStreamingFeedbackReadback(org::Extern
 		rhi::AccessToLayout(rhi::ResourceAccessType::CopyDest, true), rhi::RenderSyncFromAccess(rhi::ResourceAccessType::CopyDest)};
 	const std::array<org::ExternalClient::Access, 2> accesses{{{source.get(), {}, copySource}, {staging.get(), {}, copyDest}}};
 	const rhi::TimelinePoint signal{m_readbackFence.GetHandle(), fenceValue};
+	org::ExternalClient::Signal signalled{};
 	try {
-		client.Submit(queueSlot, accesses, [&](rhi::CommandList& list) {
+		signalled = client.Submit(queueSlot, accesses, [&](rhi::CommandList& list) {
 			list.CopyBufferRegion(staging->GetAPIResource().GetHandle(), 0, source->GetAPIResource().GetHandle(), 0, bytes);
-		}, {&signal, 1}, {}, {}, true, [state = m_readbackCallbackState, selectedSlot, fenceValue]() {
-			// Queued behind the submission thread and failed there, on that thread: the slot is freed, as when Submit throws. It may
-			// run before or after `submitted` records the fence value, so either is taken as this submission's.
-			spdlog::error("Texture streaming feedback readback submission failed on the submission thread");
-			std::lock_guard stateLock(state->mutex);
-			auto* owner = state->owner;
-			if (!owner) return;
-			std::lock_guard lock(owner->m_readbackSlotMutex);
-			if (selectedSlot >= owner->m_readbackSlots.size()) return;
-			auto& slot = owner->m_readbackSlots[selectedSlot];
-			if (slot.inFlight && (slot.fenceValue == 0 || slot.fenceValue == fenceValue)) {
-				slot.activeStreamingTextureIDs.clear();
-				slot.inFlight = false;
-				slot.copyBytes = 0;
-				slot.fenceValue = 0;
-			}
-		});
+		}, {&signal, 1}, {}, {}, true);
 	} catch (const std::exception& error) {
 		spdlog::error("Texture streaming feedback readback submission failed: {}", error.what());
 		cancel();
 		return;
 	}
-	submitted();
+	submitted(std::move(signalled.failed));
 }
 
 void TextureStreamingManager::EnsureTextureUploadAdvanced(

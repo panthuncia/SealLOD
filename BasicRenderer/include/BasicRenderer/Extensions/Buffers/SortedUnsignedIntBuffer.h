@@ -136,6 +136,8 @@ public:
 private:
     SortedUnsignedIntBuffer(uint64_t capacity = 64, std::string name = "", bool UAV = false, bool activeEntryMode = false, bool graphManaged = false)
         : m_capacity(capacity), m_earliestModifiedIndex(0), m_UAV(UAV), m_activeEntryMode(activeEntryMode), m_graphManaged(graphManaged) {
+        // The list is written by uploads when it changes and read across frames.
+        SetContentLifetime(rhi::ContentLifetime::Persistent);
         SetUploadPolicyTag(org::runtime::UploadPolicyTag::Coalesced);
         if (!m_graphManaged) CreateBuffer(capacity);
         SetName(name);

@@ -281,6 +281,7 @@ namespace detail {
         }
 
         org::TextureDescription desc{};
+        desc.contentLifetime = rhi::ContentLifetime::Persistent;
         desc.format = static_cast<rhi::Format>(header.format);
         desc.channels = static_cast<unsigned short>(header.channels);
         desc.isCubemap = br::processed_texture_cache::HasFlag(header, br::processed_texture_cache::FlagIsCubemap);
@@ -1380,6 +1381,7 @@ XMFLOAT3 GetGlobalPositionFromMatrix(const DirectX::XMMATRIX& mat) {
 
 Components::DepthMap CreateDepthMapComponent(unsigned int xRes, unsigned int yRes, unsigned int arraySize, bool isCubemap) {
 	org::TextureDescription desc;
+	desc.contentLifetime = rhi::ContentLifetime::Transient;
 	org::ImageDimensions dims;
 	dims.width = xRes;
 	dims.height = yRes;
@@ -1401,6 +1403,7 @@ Components::DepthMap CreateDepthMapComponent(unsigned int xRes, unsigned int yRe
 
     // Linear depth, which the depth pyramid (Plugins/DepthPyramid) reduces in place: its shape is the module's. The clears
     // (FLT_MAX: nothing drawn) need the render target and non-shader-visible views.
+    // Mip history: the next frame's first culling phase tests against it.
     org::TextureDescription downsampledDesc = depthpyramid::DescribeTexture(xRes, yRes, arraySize, isCubemap);
 	downsampledDesc.hasNonShaderVisibleUAV = true;
     downsampledDesc.hasRTV = true;
@@ -1413,6 +1416,7 @@ Components::DepthMap CreateDepthMapComponent(unsigned int xRes, unsigned int yRe
 
 	// Projected (non-linear) depth for upscalers — R32_Float with UAV+SRV, same resolution as depth buffer
 	org::TextureDescription projectedDesc;
+	projectedDesc.contentLifetime = rhi::ContentLifetime::Transient;
 	org::ImageDimensions projDims;
 	projDims.width = xRes;
 	projDims.height = yRes;
@@ -1456,6 +1460,7 @@ std::string GetDirectoryFromPath(const std::string& path) {
 
 std::shared_ptr<org::Buffer> CreateIndexedStructuredBuffer(size_t numElements, unsigned int elementSize, bool UAV, bool UAVCounter) {
     auto dataBuffer = org::Buffer::CreateUnmaterializedStructuredBuffer(
+        rhi::ContentLifetime::Persistent,
         static_cast<uint32_t>(numElements),
         static_cast<uint32_t>(elementSize),
         UAV,
@@ -1481,7 +1486,7 @@ std::shared_ptr<org::Buffer> CreateIndexedTypedBuffer(
 
     const size_t bufferSize = numElements * elementSize;
 
-    auto dataBuffer = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, bufferSize, UAV);
+    auto dataBuffer = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, bufferSize, UAV);
 
     org::BufferBase::DescriptorRequirements descReq{};
 
@@ -1528,7 +1533,7 @@ std::shared_ptr<org::Buffer> CreateIndexedConstantBuffer(size_t bufferSize, std:
     // Calculate the size of the buffer to be 256-byte aligned
     UINT paddedSize = (bufferSize + 255) & ~255;
 
-    auto dataBuffer = org::Buffer::CreateShared(rhi::HeapType::DeviceLocal, paddedSize, false);
+    auto dataBuffer = org::Buffer::CreateShared(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, paddedSize, false);
     dataBuffer->SetName(name);
 
     org::BufferBase::DescriptorRequirements descReq{};

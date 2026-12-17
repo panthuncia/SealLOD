@@ -81,6 +81,8 @@ public:
     void Cancel() const noexcept;
     void Wait() const;
     void CancelAndWait() const;
+    // Whether no task of the scope is queued, delayed or running. Never waits for one.
+    [[nodiscard]] bool Idle() const noexcept;
 
 private:
     explicit TaskScope(std::shared_ptr<State> state) : m_state(std::move(state)) {}

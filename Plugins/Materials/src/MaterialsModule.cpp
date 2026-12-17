@@ -329,19 +329,19 @@ void Module::ProvideExports(org::modules::facade::ExportSetup& exports)
     // its own (aliased with the graph's other transients), as when the host registered them per graph.
     for (size_t classification = 0; classification < m_options.classifications.size(); ++classification) {
         const std::string& instance = m_options.classifications[classification];
-        auto pixelList = org::Buffer::CreateUnmaterializedStructuredBuffer(uint64_t(extent.width) * extent.height, evaluation::kPixelRefStride,
+        auto pixelList = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Transient, uint64_t(extent.width) * extent.height, evaluation::kPixelRefStride,
             true, false, false, rhi::HeapType::DeviceLocal);
         pixelList->SetAllowAlias(true);
         pixelList->SetName("Materials " + instance + " PixelList");
         org::memory::SetResourceUsageHint(*pixelList, "Material evaluation buffers");
         exports.Provide(ClassificationExport(classification, evaluation::res::PixelList), std::move(pixelList));
-        auto total = org::Buffer::CreateUnmaterializedStructuredBuffer(1, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
+        auto total = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Transient, 1, sizeof(uint32_t), true, false, false, rhi::HeapType::DeviceLocal);
         total->SetAllowAlias(true);
         total->SetName("Materials " + instance + " TotalPixelCount");
         org::memory::SetResourceUsageHint(*total, "Material evaluation buffers");
         exports.Provide(ClassificationExport(classification, evaluation::res::TotalPixelCount), std::move(total));
         const auto frameBuffer = [&](std::string_view name, uint64_t elements, uint32_t stride, std::string_view label) {
-            auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(elements, stride, true, false, false, rhi::HeapType::DeviceLocal);
+            auto buffer = org::Buffer::CreateUnmaterializedStructuredBuffer(rhi::ContentLifetime::Transient, elements, stride, true, false, false, rhi::HeapType::DeviceLocal);
             buffer->SetAllowAlias(true);
             buffer->SetName("Materials " + instance + " " + std::string(label));
             org::memory::SetResourceUsageHint(*buffer, "Material evaluation buffers");
@@ -357,12 +357,15 @@ void Module::ProvideExports(org::modules::facade::ExportSetup& exports)
         if (surface.planes.empty() || surface.extent != extent) {
             surface.planes.clear();
             surface.extent = extent;
-            surface::CreateTargets(extent.width, extent.height, m_options.surfaceRecordStride,
-                [&](const surface::Target& target, std::shared_ptr<org::Resource> resource) {
-                    surface.planes.emplace_back(SurfaceExport(classification, target), std::move(resource));
-                });
+            for (const surface::Target& target : surface::Targets()) {
+                if (!surface::IsFrameTarget(target)) continue;
+                surface.planes.emplace_back(SurfaceExport(classification, target),
+                    m_transients.Make([&target, extent, stride = m_options.surfaceRecordStride] {
+                        return surface::CreateTarget(target, extent.width, extent.height, stride);
+                    }));
+            }
         }
-        for (const auto& [name, plane] : surface.planes) exports.Provide(name, plane);
+        for (const auto& [name, plane] : surface.planes) exports.ProvideResolver(name, plane);
     }
 }
 

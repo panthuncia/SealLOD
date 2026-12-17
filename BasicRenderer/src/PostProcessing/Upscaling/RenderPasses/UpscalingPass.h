@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include "Runtime/GraphIntegration/NamedTexture.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Scene/Scene.h"
 #include "PostProcessing/Upscaling/UpscalingGenerationService.h"
@@ -118,19 +119,19 @@ public:
     }
 
     void Initialize() {
-        m_pHDRTarget = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::Color::HDRColorTarget);
+        m_pHDRTarget = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::Color::HDRColorTarget);
         const bool useDilatedMotionVectors = m_service->UsesDilatedMotionVectors();
         const auto motionVectors = useDilatedMotionVectors
             ? Builtin::Surface::DilatedMotion
             : Builtin::Surface::Motion;
-        m_pMotionVectors = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(motionVectors);
-		m_pDepthTexture = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::PrimaryCamera::ProjectedDepthTexture);
-		m_pUpscaledHDRTarget = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::PostProcessing::UpscaledHDR);
+        m_pMotionVectors = br::render::NamedTexture::Request(*m_resourceRegistryView, motionVectors);
+		m_pDepthTexture = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::PrimaryCamera::ProjectedDepthTexture);
+		m_pUpscaledHDRTarget = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::PostProcessing::UpscaledHDR);
         if (m_service->Mode() == UpscalingMode::DLSSRayReconstruction) {
-            m_pDiffuseAlbedo = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::Surface::BaseColorOpacity);
-            m_pSpecularAlbedo = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::RayTracing::SpecularAlbedo);
-            m_pNormalRoughness = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::Surface::NormalRoughness);
-            m_pSpecularHitDistance = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::RayTracing::SpecularHitDistance);
+            m_pDiffuseAlbedo = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::Surface::BaseColorOpacity);
+            m_pSpecularAlbedo = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::RayTracing::SpecularAlbedo);
+            m_pNormalRoughness = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::Surface::NormalRoughness);
+            m_pSpecularHitDistance = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::RayTracing::SpecularHitDistance);
         }
     }
 
@@ -148,14 +149,14 @@ public:
         return UpscalingFrameData{
             .service = m_service,
             .run = m_runValues,
-            .hdr = m_pHDRTarget,
-            .output = m_pUpscaledHDRTarget,
-            .depth = m_pDepthTexture,
-            .motion = m_pMotionVectors,
-            .diffuseAlbedo = m_pDiffuseAlbedo,
-            .specularAlbedo = m_pSpecularAlbedo,
-            .normalRoughness = m_pNormalRoughness,
-            .specularHitDistance = m_pSpecularHitDistance,
+            .hdr = m_pHDRTarget.Get(),
+            .output = m_pUpscaledHDRTarget.Get(),
+            .depth = m_pDepthTexture.Get(),
+            .motion = m_pMotionVectors.Get(),
+            .diffuseAlbedo = m_pDiffuseAlbedo.Get(),
+            .specularAlbedo = m_pSpecularAlbedo.Get(),
+            .normalRoughness = m_pNormalRoughness.Get(),
+            .specularHitDistance = m_pSpecularHitDistance.Get(),
             .reactiveMask = m_service->Mode() == UpscalingMode::DLSS || m_service->Mode() == UpscalingMode::FSR3 ? m_reactiveMask : nullptr,
         };
     }
@@ -209,14 +210,14 @@ private:
         commands.Barriers(batch);
     }
 
-    std::shared_ptr<org::PixelBuffer> m_pHDRTarget;
-    std::shared_ptr<org::PixelBuffer> m_pMotionVectors;
-	std::shared_ptr<org::PixelBuffer> m_pDepthTexture;
-	std::shared_ptr<org::PixelBuffer> m_pUpscaledHDRTarget;
-    std::shared_ptr<org::PixelBuffer> m_pDiffuseAlbedo;
-    std::shared_ptr<org::PixelBuffer> m_pSpecularAlbedo;
-    std::shared_ptr<org::PixelBuffer> m_pNormalRoughness;
-    std::shared_ptr<org::PixelBuffer> m_pSpecularHitDistance;
+    br::render::NamedTexture m_pHDRTarget;
+    br::render::NamedTexture m_pMotionVectors;
+	br::render::NamedTexture m_pDepthTexture;
+	br::render::NamedTexture m_pUpscaledHDRTarget;
+    br::render::NamedTexture m_pDiffuseAlbedo;
+    br::render::NamedTexture m_pSpecularAlbedo;
+    br::render::NamedTexture m_pNormalRoughness;
+    br::render::NamedTexture m_pSpecularHitDistance;
     std::shared_ptr<org::PixelBuffer> m_reactiveMask; // the one this declaration names
 
     std::shared_ptr<const br::render::UpscalingGenerationService> m_service;

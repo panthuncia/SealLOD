@@ -70,6 +70,7 @@ std::unique_ptr<Environment> EnvironmentManager::CreateEnvironment(std::wstring 
 	dims.slicePitch = m_reflectionCubemapResolution * m_reflectionCubemapResolution * 8;
 
 	org::TextureDescription prefilteredDesc;
+	prefilteredDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 	for (int i = 0; i < 6; i++) {
 		prefilteredDesc.imageDimensions.push_back(dims);
 	}
@@ -380,6 +381,7 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::share
 		const auto& skyHDR = source;
 
 		org::TextureDescription skyboxDesc;
+		skyboxDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 		org::ImageDimensions dims;
 		res = m_skyboxResolution;
 		dims.height = m_skyboxResolution;
@@ -439,6 +441,7 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::share
 		dims.slicePitch = res * res * 8;
 
 		org::TextureDescription prefilteredDesc;
+		prefilteredDesc.contentLifetime = rhi::ContentLifetime::Persistent;
 		for (int i = 0; i < 6; i++) {
 			prefilteredDesc.imageDimensions.push_back(dims);
 		}

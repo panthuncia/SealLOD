@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "OpenRenderGraph/GraphHost.h"
+#include "ORGModuleServices/FrameTransients.h"
 #include "BasicRenderer/Runtime/Detail/FrameRevisions.h"
 
 namespace br::render {
@@ -54,6 +55,11 @@ struct FrameBuildJob {
     // Its attach gives the primary view the build's depth maps (a new render size): the view manager's depth map group changes
     // then, and Post's depth history pass declares again at its first run (a new executable), so Post's copies would be stale.
     bool swapsPrimaryDepth = false;
+    // The frame placement its graphs are for (Renderer::AdoptFramePlacement): their attach adopts it. Null: the one the host runs.
+    std::shared_ptr<const org::FramePlacementVersion> placement;
+    // The versioned transients' versions at its places (org::services::FrameTransients), made by the thread that builds and
+    // adopted with the attach.
+    std::shared_ptr<const org::services::PlacementVersions> placedVersions;
 
     // Written by the thread that builds: one graph per host epoch of the build (FrameBuild::hostEpochs), in that order.
     struct EpochGraphBuild {
@@ -70,13 +76,11 @@ struct FrameBuildJob {
         org::GraphHost::StagedRecordings result;
     };
     std::vector<StagedRecordings> staged;
-    // Built on the render thread by the host's own build point (GraphHost::BuildIfRequested), so already in place: no attach.
-    bool installed = false;
     std::vector<std::string> pipelineFailures;
     size_t pipelinesDeclared = 0;
     std::vector<std::string> settingsWritten;
     std::string error;  // a failure outside the host's build (it reports its own through the graph)
-    // Its epoch check waits for its first frame: built in place, it had no schedule yet (Renderer::CheckFrameEpochInterface).
+    // Its epoch check waits for its first frame: it was attached without a schedule (Renderer::CheckFrameEpochInterface).
     bool epochCheckDeferred = false;
     double buildMs = 0.0;          // the whole build, pipeline waits included
     double pipelineWaitMs = 0.0;   // waiting for the build's own pipelines

@@ -346,6 +346,7 @@ public:
         if (SettingsManager::GetInstance().getSettingGetter<bool>("pathTracingAccumulate")()) {
             const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
             org::TextureDescription description;
+            description.contentLifetime = rhi::ContentLifetime::History;
             description.channels = 4;
             description.format = rhi::Format::R32G32B32A32_Float;
             description.hasSRV = description.hasUAV = true;

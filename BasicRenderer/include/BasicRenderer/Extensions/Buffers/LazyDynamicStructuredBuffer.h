@@ -375,6 +375,8 @@ public:
 private:
     LazyDynamicStructuredBuffer(UINT capacity = 64, std::string name = "", uint64_t alignment = 1, bool UAV = false)
         : m_capacity(capacity), m_needsUpdate(false), m_UAV(UAV) {
+        // Rows are written now and then, by uploads, and read across frames.
+        SetContentLifetime(rhi::ContentLifetime::Persistent);
         SetUploadPolicyTag(org::runtime::UploadPolicyTag::Coalesced);
         if (alignment == 0) {
 			alignment = 1;
@@ -416,6 +418,7 @@ private:
             m_pendingResizeCapacity = (std::max)(m_pendingResizeCapacity, newCapacity);
             m_asyncResizeState.Request(AsyncBufferBackingResizeRequest{
                 .resourceID = GetGlobalResourceID(),
+                .contentLifetime = GetContentLifetime(),
                 .heapType = rhi::HeapType::DeviceLocal,
                 .byteSize = static_cast<uint64_t>(m_elementSize) * m_pendingResizeCapacity,
                 .unorderedAccess = m_UAV,
@@ -430,6 +433,7 @@ private:
         m_pendingResizeValid = true;
         m_asyncResizeState.Request(AsyncBufferBackingResizeRequest{
             .resourceID = resourceID,
+            .contentLifetime = GetContentLifetime(),
             .heapType = rhi::HeapType::DeviceLocal,
             .byteSize = static_cast<uint64_t>(m_elementSize) * newCapacity,
             .unorderedAccess = m_UAV,
@@ -525,6 +529,7 @@ private:
 
     void CreateBuffer(uint64_t capacity, size_t previousCapacity = 0) {
         auto backing = GpuBufferBacking::CreateUnique(
+            GetContentLifetime(),
             rhi::HeapType::DeviceLocal,
             m_elementSize * capacity,
             GetGlobalResourceID(),

@@ -162,23 +162,6 @@ void Renderer::RecordFrameGraphExecution(size_t index, double milliseconds, doub
                 last.executeUs - (e.retireUs + e.admissionUs + e.acquireUs + e.recordUs + e.submitUs + e.commitUs), last.signalUs};
             auto& stages = timing.stageMs[index];
             for (size_t stage = 0; stage < FrameGraphExecutionTiming::kStages; ++stage) stages[stage] += parts[stage] / 1000.0;
-            if (last.probed) {
-                if (timing.probes.size() <= index) timing.probes.resize(index + 1);
-                auto& probe = timing.probes[index];
-                const auto& p = last.probe;
-                probe.runs += p.runs;
-                probe.firstRuns += p.firstRuns;
-                probe.publication += p.publication;
-                probe.publicationBound += p.publicationBound;
-                probe.bindings += p.bindings;
-                probe.perFrame += p.perFrame;
-                probe.versions += p.versions;
-                probe.backings += p.backings;
-                probe.placement += p.placement;
-                probe.any += p.any;
-                probe.anyByIdentity += p.anyByIdentity;
-                for (const auto& [name, count] : p.names) probe.names[name] += count;
-            }
             // Kept recordings (M6 step 3): what the epoch's run did with its kept copy, and why it recorded.
             // With the submission thread the run's outcome comes from the thread's report (RecordSubmittedExecutions).
             if (last.kept != org::RenderGraph::KeptRunOutcome::None) AddKeptStats(index, index < hosts.size() ? hosts[index] : 0u);
@@ -284,15 +267,15 @@ void Renderer::FinishFrameGraphExecution(double milliseconds) {
     // consolidation point before it.
     const bool afterAttach = m_framesSinceFrameGraphAttach < 2;
     if (m_framesSinceFrameGraphAttach != UINT32_MAX) ++m_framesSinceFrameGraphAttach;
-    // The frames around a new frame placement version (a trim, the settled layout): the one it was published in, and the first that
-    // places from it, where every graph re-places (diagnostic, M5 step 7).
-    if (const auto placement = m_frameHost->CurrentFramePlacementId(); placement != m_lastFramePlacementId) {
+    // The first two frames on a newly adopted frame placement (diagnostic, M5 step 7).
+    const auto adopted = m_frameHost->AdoptedFramePlacement();
+    if (const auto placement = adopted ? adopted->Id() : 0; placement != m_lastFramePlacementId) {
         if (m_lastFramePlacementId) m_framesSinceFramePlacementChange = 0;
         m_lastFramePlacementId = placement;
     }
     if (m_framesSinceFramePlacementChange < 2)
         spdlog::info("Renderer: frame {} {} frame placement {}: consolidation {:.2f} ms, frame graph {:.2f} ms; per host epoch {}", m_totalFramesRendered,
-            m_framesSinceFramePlacementChange == 0 ? "published" : "first on", m_lastFramePlacementId, timing.consolidationMs, milliseconds,
+            m_framesSinceFramePlacementChange == 0 ? "first on" : "second on", m_lastFramePlacementId, timing.consolidationMs, milliseconds,
             timing.frameEpochs);
     if (m_framesSinceFramePlacementChange != UINT32_MAX) ++m_framesSinceFramePlacementChange;
     if (milliseconds + timing.consolidationMs > 16.0 || afterAttach)
@@ -320,19 +303,6 @@ void Renderer::FinishFrameGraphExecution(double milliseconds) {
         for (size_t stage = 0; stage < FrameGraphExecutionTiming::kStages; ++stage)
             stages += fmt::format("{}{} {:.3f}", stages.empty() ? "" : ", ", kStageNames[stage], timing.stageMs[epoch][stage] / timing.frames);
         spdlog::info("Renderer: frame graph stages over {} frames, host epoch {}: {}", timing.frames, epoch < hosts.size() ? hosts[epoch] : 0u, stages);
-    }
-    // The currency probe: of the runs compared with the epoch's previous one, how many changed what a kept recording is keyed on.
-    for (size_t epoch = 0; epoch < timing.probes.size(); ++epoch) {
-        const auto& probe = timing.probes[epoch];
-        std::vector<std::pair<uint32_t, std::string>> names;
-        for (const auto& [name, count] : probe.names) names.emplace_back(count, name);
-        std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-        std::string top;
-        for (size_t i = 0; i < names.size() && i < 12; ++i) top += fmt::format("{}{} {}", top.empty() ? "" : ", ", names[i].second, names[i].first);
-        spdlog::info("Renderer: currency probe over {} frames, host epoch {}: runs {} (first {}), stale {} (by identity {}); publication {} "
-            "(in a bound slot {}), bindings {}, per-frame {}, versions {}, backings {}, placement {}; changed: {}", timing.frames,
-            epoch < hosts.size() ? hosts[epoch] : 0u, probe.runs, probe.firstRuns, probe.any, probe.anyByIdentity, probe.publication,
-            probe.publicationBound, probe.bindings, probe.perFrame, probe.versions, probe.backings, probe.placement, top.empty() ? "none" : top);
     }
     // Kept recordings (M6 step 3, BASICRENDERER_KEPT_RECORDINGS): runs that submitted their copy's kept recording, runs that recorded
     // and kept it, runs whose recording cannot be kept, and why each recorded.
@@ -644,9 +614,6 @@ void Renderer::ExecuteFrameGraph(const org::UpdateExecutionContext& frameContext
             org::UpdateExecutionContext laterEpochs = frameContext;
             laterEpochs.beforeCompileFrame = {};
             (void)CheckFrameBuildSet();
-            // The currency probe (diagnostic, M6 step 2): off unless BASICRENDERER_CURRENCY_PROBE is set.
-            static const bool currencyProbe = br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BASICRENDERER_CURRENCY_PROBE");
-            m_frameHost->SetCurrencyProbe(currencyProbe);
             for (size_t index = 0; index < hosts.size(); ++index) {
                 const auto epochBegin = std::chrono::steady_clock::now();
                 m_frameHost->ExecuteFrame(index == 0 ? frameContext : laterEpochs, {}, hosts[index], m_frameInputs);

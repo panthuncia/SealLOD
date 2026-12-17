@@ -22,6 +22,7 @@ namespace
     org::TextureDescription CreateCLodDeepVisibilityHeadPointerDesc(const org::PixelBuffer& visibilityBuffer)
     {
         org::TextureDescription desc;
+        desc.contentLifetime = rhi::ContentLifetime::Transient;
         org::ImageDimensions dims;
         dims.width = visibilityBuffer.GetWidth();
         dims.height = visibilityBuffer.GetHeight();

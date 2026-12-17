@@ -67,9 +67,11 @@ class CLodVirtualShadowFrameTelemetryState;
 struct PathTraceState;
 namespace br::lens { class LensManager; class GhostFlareManager; }
 namespace materials { class Module; struct OverlayBinding; }
+namespace org::services { class FrameTransients; }
 namespace org {
 class DynamicResource;
 class ExternalTextureResource;
+class FramePlacementVersion;
 class PixelBuffer;
 class RenderGraph;
 struct ScheduleTrace;
@@ -459,8 +461,9 @@ private:
     static constexpr uint32_t kPostEpoch = br::render::kPostEpoch;
     static constexpr uint32_t kOverlayEpoch = br::render::kOverlayEpoch;
     static constexpr uint32_t kFrameEpoch = kVisibilityEpoch;
-    // ORG's frame placement over the frame epochs (GraphHost::SetFramePlacement) is always on. Graphs take a new placement in
-    // place; graphs whose pool placements went stale are rebuilt (ConsolidateFrameGraph).
+    // ORG's frame placement over the frame epochs (GraphHost::SetFramePlacement) is always on. The host proposes layouts; the epochs
+    // one changes are built for it and attached together (AdoptFramePlacement). Graphs whose pool placements went stale are rebuilt
+    // (ConsolidateFrameGraph).
     // The host's graph. A build replaces it, so it is read again after each attach (FinishFrameBuild).
     org::RenderGraph* currentRenderGraph = nullptr;
     // The extension ids registered on the host, in build order, so a change of extensions removes the old ones. Each id's
@@ -488,6 +491,8 @@ private:
     std::shared_ptr<br::render::FrameBuild> m_frameBuild;
     // The objects the frame's epochs share (FrameBuild.h): made on the render thread, a build takes a copy (MakeFrameBuild).
     std::shared_ptr<br::render::FrameInterface> m_frameInterface;
+    // The renderer's transients that several epochs' graphs use, versioned so a frame placement can move them.
+    std::shared_ptr<org::services::FrameTransients> m_frameTransients;
     // The last epoch check's crossing set per host epoch's graph, and across them, so a full list is logged only when it
     // changes (CheckFrameEpochInterface, CheckFrameInterfaceAcrossGraphs).
     std::unordered_map<uint32_t, std::string> m_lastFrameEpochCheckKeys;
@@ -500,7 +505,7 @@ private:
     std::shared_ptr<const std::unordered_map<std::string, uint32_t>> m_knownPassEpochs;
     // The host epochs the attached Visibility graph's build forwarded passes to (ForwardedPasses): built with Visibility.
     uint32_t m_frameForwardMask = 0;
-    // The attached build's serial, and whether its epoch check waits for its schedule (built in place).
+    // The attached build's serial, and whether its epoch check waits for its schedule.
     uint64_t m_frameBuildSerialAttached = 0;
     bool m_frameEpochCheckDeferred = false;
     // Frame-graph builds run on this thread while the attached graph keeps rendering (M3 step 9); the render thread attaches a
@@ -733,6 +738,7 @@ private:
     void PublishResourceEntityWrites(br::render::FrameBuild& build);
     // Render thread, from MakeFrameBuild: makes the cross-epoch objects the recipe needs, or again when their shape changed.
     void UpdateFrameInterface(uint64_t primaryViewID);
+    void EnsureShadingInputs(bool rayTracedSunShadow, bool stochasticLighting);
     // The building thread, after a build: every pass has a frame epoch (an error names those that have none), and what
     // crosses epochs is logged. Nullopt while the graph has no schedule yet (a graph built in place, before its first frame).
     // hostEpoch: the host epoch the graph is built for (kNoFrameEpoch: a graph with no epoch filter).
@@ -789,16 +795,9 @@ private:
         // This frame's, for the slow-frame line: each epoch's time and phases, and the consolidation point's time before it.
         std::string frameEpochs;
         double consolidationMs = 0.0;
-        // Per host epoch (M6 step 2): the render thread's time by stage, summed over the frames (GraphHost::LastFrameTimings), and
-        // the currency probe's counts (BASICRENDERER_CURRENCY_PROBE=1).
+        // Per host epoch (M6 step 2): the render thread's time by stage, summed over the frames (GraphHost::LastFrameTimings).
         static constexpr size_t kStages = 14;
         std::vector<std::array<double, kStages>> stageMs;
-        struct Probe {
-            uint32_t runs = 0, firstRuns = 0, publication = 0, publicationBound = 0, bindings = 0, perFrame = 0, versions = 0, backings = 0,
-                placement = 0, any = 0, anyByIdentity = 0;
-            std::map<std::string, uint32_t> names;
-        };
-        std::vector<Probe> probes;
         // Per host epoch (M6 step 3): what its runs did with their kept copies (GraphHost::SetKeptEpochs), and why the ones that
         // recorded did (GraphHost::TakeKeptStats).
         struct Kept {
@@ -843,6 +842,20 @@ private:
     // The frame placement version at the last frame's end, and the frames logged since it changed (diagnostic, M5 step 7).
     uint64_t m_lastFramePlacementId = 0;
     uint32_t m_framesSinceFramePlacementChange = UINT32_MAX;
+    // The frame placement the next build, or the one in flight, is for (GraphHost::BuildForPlacement), and the epochs it changes:
+    // every build started meanwhile includes them, so their graphs attach as one set, which adopts it. Null: none.
+    std::shared_ptr<const org::FramePlacementVersion> m_buildPlacement;
+    uint32_t m_buildPlacementMask = 0;
+    // The PlacementHash of a proposal whose build failed: the same layout is not tried again. 0: none.
+    uint64_t m_refusedPlacementHash = 0;
+    // Video memory is nearly used up (FollowVideoMemory); the frame placement then closes its gaps sooner.
+    bool m_videoMemoryShort = false;
+    // The consolidation point, with nothing else to build: takes the host's proposed frame placement, if there is one, and
+    // requests the build that adopts it.
+    void AdoptFramePlacement();
+    // Gives the pending placement up: the epochs stay on, or are built for, the layout the host runs. refused: do not try it again.
+    void DropFramePlacement(std::string_view why, bool refused);
+    void FollowVideoMemory();
     // No mixed frames (M4 step 7): each frame, before its first ExecuteFrame, every host epoch's attached graph (GraphHost::
     // BuildGeneration) is mapped back to the build that attached it. A frame is mixed when an epoch runs an older build than
     // another epoch's build attached together with it (a build's set must run whole). Counted per 600 frames and in total.

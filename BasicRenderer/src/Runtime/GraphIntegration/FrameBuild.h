@@ -13,6 +13,7 @@
 
 #include <flecs.h>
 #include <ORGModuleServices/Modules/HostFrame.h>
+#include <Resources/VersionedResource.h>
 
 #include "BasicRenderer/Extensions/FrameEpochs.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodBuildContext.h"
@@ -29,6 +30,7 @@ struct CLodStreamingGraphBinding;
 struct PathTraceState;
 namespace vsm { class WriterRegistry; }
 namespace terrain { struct Persistent; }
+namespace materials { class Module; }
 struct UpdateContext;
 
 namespace org {
@@ -83,18 +85,20 @@ struct FrameInterface {
     // textures and records, the debug visualization and, with Ray Reconstruction, its guides. Made again only for another
     // render resolution. So rebuilding one epoch makes none of them again and the other epochs keep their graphs, and frame
     // placement matches each by identity across the epochs that use it.
+    // A versioned one (org::services::FrameTransients) moves with the frame placement; a plain one keeps memory of its own.
     struct Registration {
         std::string id;
         std::shared_ptr<org::Resource> resource;
+        std::shared_ptr<org::VersionedResource> versioned;  // instead of resource
     };
     std::vector<Registration> registrations;
-    // Shading's inputs that Visibility's passes (or none) write and Shading's read, made with the registrations but registered
-    // only when the build's options use them (DeclareFrameProviders): the ray traced sun shadow mask (the CLod ray tracing view
+    // Shading's inputs that Visibility's passes (or none) write and Shading's read, versioned as above. Made and registered only
+    // for builds whose options use them (Renderer::MakeFrameBuild, DeclareFrameProviders): the ray traced sun shadow mask (the CLod ray tracing view
     // traces it in Visibility after material evaluation), stochastic lighting's diffuse and specular radiance, and the VSM
-    // flicker telemetry's receiver history. Unused, they hold no memory.
-    std::shared_ptr<org::PixelBuffer> sunShadowMask;
-    std::shared_ptr<org::PixelBuffer> stochasticDiffuse;
-    std::shared_ptr<org::PixelBuffer> stochasticSpecular;
+    // flicker telemetry's receiver history.
+    std::shared_ptr<org::VersionedResource> sunShadowMask;
+    std::shared_ptr<org::VersionedResource> stochasticDiffuse;
+    std::shared_ptr<org::VersionedResource> stochasticSpecular;
     uint32_t width = 0, height = 0;   // the render resolution they were made for
     bool rayReconstructionGuides = false;  // whether the guides are among the registrations
     // The attached graph's CLod streaming binding, which its Visibility epoch made (the opaque variant owns streaming). The
@@ -121,8 +125,9 @@ struct ResolutionObjects {
     std::vector<std::shared_ptr<org::PixelBuffer>> presentationColor;
     std::shared_ptr<org::DynamicResource> dynamicPresentationColor;
     // The bloom mip chain at the output size (M6 step 3): Post's bloom writes it and Overlay's tonemapping reads it, so every build
-    // of this size takes this one. Made by the first build that needs it (MakeFrameBuild); unmaterialized, it holds no memory.
-    std::shared_ptr<org::PixelBuffer> bloom;
+    // of this size takes this one. Made by the first build that needs it (MakeFrameBuild). Versioned, so the frame placement can
+    // move it (org::services::FrameTransients).
+    std::shared_ptr<org::VersionedResource> bloom;
     // The primary view's depth maps for this render size, until the attach gives them to the view (its id stays). Unset when the
     // view has them already: builds then take the camera's.
     std::optional<Components::DepthMap> primaryDepth;
@@ -142,6 +147,8 @@ struct FrameBuildInputs {
     // The renderer's resource providers (its managers), copied on the render thread (SnapshotResourceProvider): the build
     // registers these instead of the live managers, whose maps the render thread keeps changing.
     std::vector<std::shared_ptr<org::IResourceProvider>> providers;
+    // The materials module, whose versioned surfaces a build makes at its frame placement's places (Renderer::RunFrameBuild).
+    std::shared_ptr<::materials::Module> materialsModule;
     // CLod's geometry slabs (null before the first CLod mesh).
     std::shared_ptr<org::ResourceGroup> clodSlabs;
 

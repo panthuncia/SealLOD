@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Runtime/GraphIntegration/NamedTexture.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Scene/Scene.h"
@@ -53,13 +54,13 @@ public:
     }
 
     void Initialize() {
-        m_pHDRTarget = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::Color::HDRColorTarget);
-        m_pDepthTexture = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::PrimaryCamera::DepthTexture);
-		m_pNormals = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::Surface::NormalRoughness);
-		m_pMotionVectors = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::Surface::Motion);
-		m_pEnvironmentCubemap = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::Environment::CurrentPrefilteredCubemap);
-        m_pBRDFLUT = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::BRDFLUT);
-		m_pSSSROutput = m_resourceRegistryView->RequestSharedAs<org::PixelBuffer>(Builtin::PostProcessing::ScreenSpaceReflections);
+        m_pHDRTarget = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::Color::HDRColorTarget);
+        m_pDepthTexture = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::PrimaryCamera::DepthTexture);
+		m_pNormals = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::Surface::NormalRoughness);
+		m_pMotionVectors = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::Surface::Motion);
+		m_pEnvironmentCubemap = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::Environment::CurrentPrefilteredCubemap);
+        m_pBRDFLUT = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::BRDFLUT);
+		m_pSSSROutput = br::render::NamedTexture::Request(*m_resourceRegistryView, Builtin::PostProcessing::ScreenSpaceReflections);
     }
 
     void Update(const org::UpdateExecutionContext& execution) override {
@@ -74,9 +75,9 @@ public:
 
     ScreenSpaceReflectionsFrameData Prepare(const org::PassPrepareContext&) {
         return {.service=m_service, .run=m_run,
-            .hdr=m_pHDRTarget, .depth=m_pDepthTexture, .normals=m_pNormals,
-            .motion=m_pMotionVectors, .environment=m_pEnvironmentCubemap,
-            .brdf=m_pBRDFLUT, .output=m_pSSSROutput};
+            .hdr=m_pHDRTarget.Get(), .depth=m_pDepthTexture.Get(), .normals=m_pNormals.Get(),
+            .motion=m_pMotionVectors.Get(), .environment=m_pEnvironmentCubemap.Get(),
+            .brdf=m_pBRDFLUT.Get(), .output=m_pSSSROutput.Get()};
     }
     static void Record(const ScreenSpaceReflectionsFrameData& data, org::PassRecordContext& recording) {
         recording.Commands().SetDescriptorHeaps(data.run->resourceHeap, data.run->samplerHeap);
@@ -89,7 +90,7 @@ public:
 
 private:
 
-    std::shared_ptr<org::PixelBuffer> m_pHDRTarget, m_pMotionVectors, m_pDepthTexture,
+    br::render::NamedTexture m_pHDRTarget, m_pMotionVectors, m_pDepthTexture,
         m_pNormals, m_pEnvironmentCubemap, m_pBRDFLUT, m_pSSSROutput;
     std::shared_ptr<const br::render::ScreenSpaceReflectionsGenerationService> m_service;
     std::shared_ptr<ScreenSpaceReflectionsRunValues> m_run = std::make_shared<ScreenSpaceReflectionsRunValues>();

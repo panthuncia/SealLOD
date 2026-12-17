@@ -54,7 +54,7 @@ std::shared_ptr<const RtShaderTable> RtShaderTable::Create(rhi::Device device, c
     for (size_t index = 0; index < layout.hit.size(); ++index) writeRecord(hitOffset + stride * index, layout.hit[index]);
 
     rhi::ResourcePtr buffer;
-    const auto description = rhi::helpers::ResourceDesc::Buffer(totalSize, rhi::HeapType::Upload, {}, debugName);
+    const auto description = rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Static, totalSize, rhi::HeapType::Upload, {}, debugName);
     if (!rhi::IsOk(device.CreateCommittedResource(description, buffer)) || !buffer) {
         throw std::runtime_error("Failed to create shader table buffer");
     }

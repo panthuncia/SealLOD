@@ -503,13 +503,13 @@ void TestPublishedCullingInvocationPreparation()
     // device, scene loader, shader compilation or singleton manager initialization.
     org::Resource::ScopedECSRegistrationSuppression suppressECS;
     auto indirect = std::make_shared<br::render::PublishedIndirectState>();
-    indirect->visibilityGenerations = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal,4096);
+    indirect->visibilityGenerations = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal,4096);
     indirect->visibilityGenerationsSRVIndex = 17;
     br::render::PublishedIndirectWorkload workload;
     workload.viewID = 13;
     workload.key.renderPhase = RenderPhase("Opaque");
     workload.key.clodOnly = true;
-    workload.activeDrawList = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal,4096);
+    workload.activeDrawList = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal,4096);
     workload.activeDrawListSRVIndex = 7;
     workload.count = 513; workload.capacity = 1024;
     indirect->workloads.push_back(workload);
@@ -531,7 +531,7 @@ void TestPublishedCullingInvocationPreparation()
     replacement->workloads[0].count = 1025;
     replacement->workloads[0].capacity = 2048;
     replacement->workloads[0].activeDrawListSRVIndex = 31;
-    replacement->workloads[0].activeDrawList = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal,8192);
+    replacement->workloads[0].activeDrawList = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal,8192);
     auto next = std::make_shared<br::render::PublishedRendererState>(*publication);
     next->epoch = 2;
     next->indirectWorkloads.payload = br::render::ArtifactPayload::Make<br::render::PublishedIndirectState>(replacement);
@@ -549,6 +549,7 @@ void TestPublishedCullingInvocationPreparation()
 std::shared_ptr<org::PixelBuffer> MakeHistoryResource()
 {
     org::TextureDescription description;
+    description.contentLifetime = rhi::ContentLifetime::Persistent;
     description.format = rhi::Format::R32_Float;
     description.imageDimensions.push_back({ 16u, 16u, 0u, 0u });
     description.hasSRV = true;
@@ -676,6 +677,7 @@ void TestInvalidRecipes()
     Require(!duplicateExtensions.Validate().valid, "duplicate extension ids must fail validation");
 
     org::TextureDescription environmentDescription;
+    environmentDescription.contentLifetime = rhi::ContentLifetime::Persistent;
     environmentDescription.format = rhi::Format::R16G16B16A16_Float;
     environmentDescription.imageDimensions.push_back({ 4u, 4u, 0u, 0u });
     environmentDescription.isCubemap = true;

@@ -321,6 +321,8 @@ private:
 		uint64_t capacityBytes = 0;
 		uint64_t copyBytes = 0;
 		uint64_t fenceValue = 0;
+		// Set when the copy failed on the submission thread (ExternalClient::Signal::failed): its fence value is reached anyway.
+		std::shared_ptr<const std::atomic<bool>> failed;
 		bool inFlight = false;
 	};
 	struct ReadbackCallbackState {

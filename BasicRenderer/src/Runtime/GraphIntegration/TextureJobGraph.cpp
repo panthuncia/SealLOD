@@ -59,7 +59,7 @@ std::vector<uint8_t> ReadMip(rhi::Device device, org::PixelBuffer& texture, uint
     rhi::CommandListPtr list;
     rhi::TimelinePtr done;
     if (rhi::Failed(device.CreateCommittedResource(
-            rhi::helpers::ResourceDesc::Buffer(info.totalBytes, rhi::HeapType::Readback, {}, "TextureJobSelfTestReadback"), readback))
+            rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Transient, info.totalBytes, rhi::HeapType::Readback, {}, "TextureJobSelfTestReadback"), readback))
         || rhi::Failed(device.CreateCommandAllocator(rhi::QueueKind::Graphics, allocator))
         || rhi::Failed(device.CreateCommandList(rhi::QueueKind::Graphics, allocator.Get(), list))
         || rhi::Failed(device.CreateTimeline(done, 0, "TextureJobSelfTest")))
@@ -117,6 +117,7 @@ void TextureJobGraph::StartSelfTestIfRequested() {
         for (uint32_t x = 0; x < size; ++x)
             std::memset(texels->data() + (size_t{y} * size + x) * 4u, ((x + y) & 1u) ? 0xFF : 0x00, 4);
     org::TextureDescription desc{};
+    desc.contentLifetime = rhi::ContentLifetime::Persistent;
     desc.format = rhi::Format::R8G8B8A8_UNorm;
     desc.channels = 4;
     desc.hasSRV = true;

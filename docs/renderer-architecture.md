@@ -103,10 +103,21 @@ held back for publications (`SubmitUploadsWithoutFrame`).
   (`GraphHost::AttachStagedEpochGraphs`), so a frame never mixes graphs from two builds. A
   replaced graph is destroyed on the runtime's deleter thread. `BASICRENDERER_SYNC_FRAME_BUILD=1`
   runs the same build on the render thread, for debugging.
-- **Placement.** ORG's frame placement places every epoch's transients from the frame's usage
-  summaries, so a transient that several epochs share is placed once over its span. A build's
-  placement is staged on the build thread. Its version keeps the running graphs' resources where
-  they are.
+- **Placement.** ORG plans a layout of the frame's transients from the epochs' usage summaries and
+  proposes it when it saves enough memory (`GraphHost::ProposedFramePlacement`). The renderer looks
+  once a frame, with no build in flight, and builds the epochs the layout changes for it
+  (`Renderer::AdoptFramePlacement`, `GraphHost::BuildForPlacement`), on the build thread like any
+  other build. Their attach as one staged set adopts the layout. A layout whose set fails or is
+  refused is dropped and not tried again. Until then every graph keeps its places.
+  A transient that several epochs use can only be placed when it is versioned: its owner makes it
+  with `org::services::FrameTransients`, and the build makes the versions at the new places, which
+  become current at the attach (`PlacementVersions`). The materials module's surfaces, the debug
+  visualization, the bloom chain and Shading's lighting inputs are. A plain one shared by epochs keeps
+  memory of its own, as do textures the upscaler takes through legacy barriers (HDR color, motion,
+  projected depth, the ray reconstruction guides). A pass that keeps such a transient's pointer asks
+  the graph for it in each `Prepare` (`br::render::NamedTexture`,
+  `RenderGraph::RequestCurrentResource`). While video memory is short (`Renderer::FollowVideoMemory`)
+  ORG proposes smaller savings too. `BASICRENDERER_FRAME_PLACEMENT_LOG=1` logs the planned lifetimes.
 - **Kept recordings.** Visibility, Shading and Post keep their recordings
   (`GraphHost::SetKeptEpochs`). A run reuses each batch while its passes' revisions are unchanged,
   and records only stale batches, with a named reason. A build records the kept epochs' copies on

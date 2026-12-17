@@ -77,7 +77,7 @@ void ::ResourceManager::Initialize(std::shared_ptr<org::runtime::IUploadService>
 	perFrameCBData.ambientLighting = DirectX::XMVectorSet(0.1f, 0.1f, 0.1f, 1.0f);
 	UpdateDirectionalShadowConstants(perFrameCBData);
 
-	auto result = device.CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(sizeof(UINT), rhi::HeapType::Upload), m_uavCounterReset);
+	auto result = device.CreateCommittedResource(rhi::helpers::ResourceDesc::Buffer(rhi::ContentLifetime::Static, sizeof(UINT), rhi::HeapType::Upload), m_uavCounterReset);
 
 	void* pMappedCounterReset = nullptr;
 	

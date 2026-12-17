@@ -136,6 +136,8 @@ void Renderer::Update(float elapsedSeconds) {
     }
     BT_ZONE_SCOPE("Renderer::Update");
     m_updateBegin = std::chrono::steady_clock::now();
+    // What earlier frames handed to the runtime's deleter thread is freed now, in one pass: posting doesn't wake it.
+    if (m_orgRuntime) m_orgRuntime->WakeDeleter();
     // Capture input before camera application clears the per-frame mouse delta.
     // Used only by the opt-in camera telemetry stream below.
     const auto cameraTelemetryMovement = movementState;
@@ -1235,7 +1237,7 @@ void Renderer::Update(float elapsedSeconds) {
                             });
                     };
                     const auto capture = [&](const char* label, const char* anchor, org::ResourceIdentifier id) {
-                        captureResource(label, anchor, currentRenderGraph->RequestResourcePtr(id, true));
+                        captureResource(label, anchor, currentRenderGraph->RequestCurrentResource(id, true));
                     };
                     // Preserve the visibility target at the two phase-1 producer
                     // boundaries as well as at its first material consumer.  The
@@ -1628,9 +1630,9 @@ void Renderer::Update(float elapsedSeconds) {
                                 ? m_pViewManager->Get(m_context.primaryViewID) : nullptr) {
                             requestTexture("visibility", primaryView->gpu.visibilityBuffer);
                         }
-                        requestTexture("surface-base-color", currentRenderGraph->RequestResourcePtr(
+                        requestTexture("surface-base-color", currentRenderGraph->RequestCurrentResource(
                             Builtin::Surface::BaseColorOpacity, true));
-                        requestTexture("surface-records", currentRenderGraph->RequestResourcePtr(
+                        requestTexture("surface-records", currentRenderGraph->RequestCurrentResource(
                             Builtin::Surface::Records, true));
                     }
                 }

@@ -466,7 +466,7 @@ int main() {
             auto version = std::make_shared<PublishedGpuBufferVersion>();
             version->revision = revision;
             version->elementStride = sizeof(std::uint32_t);
-            version->resource = org::Buffer::CreateSharedUnmaterialized(rhi::HeapType::DeviceLocal, 16);
+            version->resource = org::Buffer::CreateSharedUnmaterialized(rhi::ContentLifetime::Persistent, rhi::HeapType::DeviceLocal, 16);
             auto fragment = std::make_shared<RendererStateFragmentArtifact>();
             fragment->fragment.payload = ArtifactPayload::Make<PublishedGpuBufferVersion>(version);
             return ArtifactPayload::Make<RendererStateFragmentArtifact>(fragment);
@@ -2265,6 +2265,7 @@ int main() {
 	const auto directMissingIdentity = directResolver.CaptureDeclarationState()->resourceSetIdentity;
 	Check(directResolver.Resolve().empty());
 	auto directResource = org::Buffer::CreateSharedUnmaterialized(
+		rhi::ContentLifetime::Persistent,
 		rhi::HeapType::DeviceLocal, sizeof(std::uint32_t), false);
 	auto directResources = std::make_shared<PublishedResourceCatalog::ResourceList>();
 	directResources->push_back(directResource);

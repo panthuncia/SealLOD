@@ -237,6 +237,10 @@ std::vector<uint32_t> Renderer::SelectBuildHostEpochs(uint32_t mask, bool shadow
     const uint32_t visibility = br::render::HostEpochBit(br::render::kFrameHostEpoch);
     if (wanted & visibility) wanted |= m_frameForwardMask;
     if (wanted & m_frameForwardMask) wanted |= visibility;
+    // The epochs of a pending frame placement attach together (GraphHost::BuildForPlacement).
+    wanted |= m_buildPlacementMask;
+    if (wanted & visibility) wanted |= m_frameForwardMask;
+    if (wanted & m_frameForwardMask) wanted |= visibility;
     // A Visibility build with the CLod shadow variant, or replacing a binding that had it, makes new CLod streaming buffers
     // (BuildCLodStreamingBinding), which Shading's graph (the streaming tail, the alpha variant) must be built with.
     // Both come from the build's own inputs (the makers MakeFrameExtensions made), so the two graphs go in one set.
@@ -311,7 +315,7 @@ void Renderer::ConsolidateFrameGraph() {
     // frame here and only with no build in flight. It requests the build that answers it, started below.
     ApplyResolutionRequest();
     if (!currentRenderGraph && !m_frameRevisions.TopologyPending() && !FrameBuildInFlight()) RequestGraphRebuild("first build");
-    // A graph built in place is checked once it has a schedule. It runs already, so a failure is only reported.
+    // A graph attached without a schedule is checked once it has one. It runs already, so a failure is only reported.
     if (m_frameEpochCheckDeferred && currentRenderGraph && m_frameBuild) {
         bool checked = true;
         for (const auto host : br::render::FrameHostEpochs()) {
@@ -330,8 +334,7 @@ void Renderer::ConsolidateFrameGraph() {
             CheckFrameInterfaceAcrossGraphs(m_frameBuildSerialAttached);
         }
     }
-    // With frame placement, a graph whose placements are in a pool generation another graph grew is built again. A graph placed
-    // from an older frame placement takes the current one in place, at its next preparation (ORG), so it is not rebuilt.
+    // A graph whose placements are in a pool generation another graph grew is built again.
     if (currentRenderGraph && !m_frameRevisions.TopologyPending() && !FrameBuildInFlight()) {
         if (const auto stale = m_frameHost->StaleAliasPlacementEpochs(); !stale.empty()) {
             std::string epochs;
@@ -343,11 +346,52 @@ void Renderer::ConsolidateFrameGraph() {
             RequestGraphRebuild("stale alias placements in epoch(s) " + epochs, mask);
         }
     }
-    // A second round only after a render-thread build whose graph was installed and then failed (its rollback follows at once).
+    AdoptFramePlacement();
+    // A second round only after a failed first build that left nothing to render: its recipe's rollback follows at once.
     for (int round = 0; round < 2; ++round) {
-        if (round && !m_nextFrameBuildSynchronous) return;
+        if (round && (currentRenderGraph || !m_frameRevisions.TopologyPending())) return;
         StartAndRunFrameBuild();
     }
+}
+
+// GraphHost's frame placement only proposes layouts. The renderer builds the epochs a proposal changes for it, like any other
+// build, and their attach as one staged set adopts it (FinishFrameBuild), so no frame runs some epochs on one layout and some on
+// another. Only with nothing else to build: a pending request would change what the graphs use, and the layout with it.
+void Renderer::AdoptFramePlacement() {
+    if (!m_frameHost) return;
+    FollowVideoMemory();
+    if (m_buildPlacement || !currentRenderGraph || m_frameRevisions.TopologyPending() || FrameBuildInFlight()) return;
+    auto proposed = m_frameHost->ProposedFramePlacement();
+    if (!proposed || proposed->PlacementHash() == m_refusedPlacementHash) return;
+    const auto epochs = m_frameHost->BuildForPlacement(proposed, "frame placement " + std::to_string(proposed->Id()));
+    uint32_t mask = 0;
+    for (const auto epoch : epochs) if (epoch != kUploadEpoch) mask |= br::render::HostEpochBit(epoch);
+    m_buildPlacement = std::move(proposed);
+    if (!mask) {
+        DropFramePlacement("it changes no epoch the renderer builds", true);
+        return;
+    }
+    m_buildPlacementMask = mask;
+    RequestGraphRebuild("frame placement " + std::to_string(m_buildPlacement->Id()), mask);
+}
+
+void Renderer::DropFramePlacement(std::string_view why, bool refused) {
+    if (!m_buildPlacement) return;
+    spdlog::info("Renderer: frame placement {} given up: {}", m_buildPlacement->Id(), why);
+    if (refused) m_refusedPlacementHash = m_buildPlacement->PlacementHash();
+    m_buildPlacement.reset();
+    m_buildPlacementMask = 0;
+    (void)m_frameHost->BuildForPlacement(nullptr, "a frame placement was given up");
+}
+
+void Renderer::FollowVideoMemory() {
+    if (m_totalFramesRendered % 30 != 0) return;
+    rhi::VideoMemoryInfo local{};
+    if (rhi::Failed(DeviceManager::GetInstance().GetDevice().QueryVideoMemoryInfo(0, rhi::MemorySegmentGroup::Local, local)) || !local.budgetBytes) return;
+    // Short above 96% of the budget, until below 92% (what texture streaming fits its windows to, kBudgetTarget).
+    const double used = static_cast<double>(local.currentUsageBytes) / static_cast<double>(local.budgetBytes);
+    m_videoMemoryShort = used > (m_videoMemoryShort ? 0.92 : 0.96);
+    m_frameHost->SetFramePlacementMemoryShort(m_videoMemoryShort);
 }
 
 void Renderer::StartAndRunFrameBuild() {
@@ -397,6 +441,8 @@ void Renderer::DiscardFrameBuildInFlight(std::string_view why) {
     if (job->build->clod) job->build->clod->TakeDiagnostics();
     job->graphs.clear();
     ++m_graphBuildStats.discarded;
+    // What it was placed for goes with it: the next build's graphs use other resources.
+    if (job->placement) DropFramePlacement("its build was dropped", false);
     // Its requests are asked again below; a resolution build's are answered by the next build.
     if (job->resolution) {
         if (m_resolutionStats.resolutionBuildsInFlight) --m_resolutionStats.resolutionBuildsInFlight;
@@ -528,6 +574,7 @@ std::shared_ptr<br::render::FrameBuildJob> Renderer::StartFrameBuild(br::render:
         spdlog::warn("Renderer: the frame build's inputs wrote settings (its snapshot does not see these): {}", names);
         writes.clear();
     }
+    job->placement = m_buildPlacement;
     for (const auto host : frameBuild.hostEpochs) job->hostRequestsAtStart.push_back(m_frameHost->RebuildRequests(host));
     // Published-state resolvers capture against a manifest lease, as each frame's preparation does (RendererFrameUpdate).
     job->captureContext = std::make_shared<const org::ResolverCaptureContext>(m_context.publishedManifestLease,
@@ -629,45 +676,46 @@ void Renderer::RunFrameBuild(br::render::FrameBuildJob& job) {
         // another build's.
         br::PipelineDeclarationScope declarations(PSOManager::GetInstance().GetPipelineLibrary());
         bool built = true;
-        if (job.onRenderThread && !currentRenderGraph) {
-            // The first build, on the render thread: the host builds its graphs in place (its own build point). Nothing ran yet,
-            // so there is no set to keep whole.
-            spdlog::info("Renderer: frame graph build {} on the render thread (host epochs {}); why: {}", job.serial,
-                DescribeHostEpochs(frameBuild.hostEpochs), job.reason);
-            RendererECSManager::ScopedBuildWorldAccessCheck worldAccessCheck;
-            const auto failuresBefore = m_graphBuildStats.epochFailures;
-            for (const auto host : frameBuild.hostEpochs) m_frameHost->RequestRebuild(host, job.reason);
-            m_frameHost->BuildIfRequested();
-            m_frameHost->PollEpochFailures();
-            if (m_graphBuildStats.epochFailures != failuresBefore) job.error = m_graphBuildStats.lastEpochFailure;
-            built = job.error.empty();
-            job.installed = built;
-        } else {
-            // New graphs, detached, one per host epoch of the build, in execution order: an earlier epoch's graph forwards its
-            // extensions' later-epoch passes to the later graph's build (ForwardedPasses). Each graph's extensions' PrepareForBuild
-            // run the renderer's declarations (DeclareFrameProviders, DeclareFramePasses) for its own epochs, then the structural
-            // build, Setup and the first schedule. The attached graphs are not touched.
-            // A build after a GPU idle wait (resize, upscaler restart, path tracing on or off) runs this on the render thread,
-            // before any frame: it is attached as one staged set like any other (M4 step 8), not built in place epoch by epoch.
-            spdlog::info("Renderer: frame graph build {} on the {} thread (host epochs {}); why: {}", job.serial,
-                job.onRenderThread ? "render" : "build", DescribeHostEpochs(frameBuild.hostEpochs), job.reason);
-            RendererECSManager::ScopedBuildWorldAccessCheck worldAccessCheck;
-            for (const auto host : frameBuild.hostEpochs) {
-                auto graph = m_frameHost->BuildEpochGraph(host, job.reason, job.captureContext);
-                const bool ok = graph && graph->Built();
-                job.graphs.push_back({ host, std::move(graph) });
-                if (!ok) {
-                    built = false;
-                    break;
-                }
+        // The renderer's and its modules' versioned transients that the build's frame placement moves: a new version of each at its
+        // place, pending until the attach. The graphs are built, placed and recorded with them.
+        if (job.placement) {
+            BT_ZONE_SCOPE("Renderer::RunFrameBuild::PlacedVersions");
+            auto versions = std::make_shared<org::services::PlacementVersions>();
+            const auto changed = job.placement->ChangedVersions(m_frameHost->AdoptedFramePlacement().get());
+            m_frameTransients->MakeVersions(*job.placement, changed, *versions);
+            if (const auto& module = frameBuild.inputs.materialsModule) module->Transients().MakeVersions(*job.placement, changed, *versions);
+            for (const auto& change : changed)
+                if (change.placed && !versions->Has(change.slotID))
+                    spdlog::info("Renderer: frame placement {}: nothing makes a version of '{}' at its place, so the place stays empty", job.placement->Id(), change.name);
+            job.placedVersions = versions;
+            auto context = std::make_shared<org::ResolverCaptureContext>(*job.captureContext);
+            context->SetVersions(std::move(versions));
+            job.captureContext = std::move(context);
+        }
+        // New graphs, detached, one per host epoch of the build, in execution order: an earlier epoch's graph forwards its
+        // extensions' later-epoch passes to the later graph's build (ForwardedPasses). Each graph's extensions' PrepareForBuild
+        // run the renderer's declarations (DeclareFrameProviders, DeclareFramePasses) for its own epochs, then the structural
+        // build, Setup and the first schedule. The attached graphs are not touched.
+        // A build after a GPU idle wait (resize, upscaler restart, path tracing on or off) runs this on the render thread,
+        // before any frame: it is attached as one staged set like any other (M4 step 8), not built in place epoch by epoch.
+        // So is the first build: placed as one set, epochs that share a transient know it before their first frame.
+        spdlog::info("Renderer: frame graph build {} on the {} thread (host epochs {}); why: {}", job.serial,
+            job.onRenderThread ? "render" : "build", DescribeHostEpochs(frameBuild.hostEpochs), job.reason);
+        RendererECSManager::ScopedBuildWorldAccessCheck worldAccessCheck;
+        for (const auto host : frameBuild.hostEpochs) {
+            auto graph = m_frameHost->BuildEpochGraph(host, job.reason, job.captureContext);
+            const bool ok = graph && graph->Built();
+            job.graphs.push_back({ host, std::move(graph) });
+            if (!ok) {
+                built = false;
+                break;
             }
         }
         if (built) {
             // Every pass has a frame epoch, and what crosses epochs is logged (docs/frame_graph_composition_plan.md, M4).
             for (const auto host : frameBuild.hostEpochs) {
-                org::RenderGraph* graph = job.installed ? m_frameHost->Graph(host) : nullptr;
-                if (!job.installed)
-                    for (auto& entry : job.graphs) if (entry.hostEpoch == host && entry.graph) graph = entry.graph->Graph();
+                org::RenderGraph* graph = nullptr;
+                for (auto& entry : job.graphs) if (entry.hostEpoch == host && entry.graph) graph = entry.graph->Graph();
                 if (!graph) continue;
                 if (auto failure = CheckFrameEpochInterface(*graph, *job.build, job.serial, host)) {
                     if (!failure->empty()) {
@@ -676,16 +724,14 @@ void Renderer::RunFrameBuild(br::render::FrameBuildJob& job) {
                         break;
                     }
                 } else {
-                    // Built in place: its schedule is selected at its first preparation, so it is checked after its first frame.
+                    // Its schedule is selected at its first preparation, so it is checked after its first frame.
                     job.epochCheckDeferred = true;
                 }
             }
         }
-        // The graphs' transients are placed here, on the build's thread, from one staging of the host's frame placement (ORG
-        // GraphHost::PlaceEpochGraphs): the attach then only swaps them in. A graph whose placement would move a resource the
-        // running graphs bind (a new version that moves a shared one) places at its attach, as before; its version's heaps are
-        // allocated here all the same. Before the pipeline wait, so it overlaps the compiles.
-        if (built && !job.installed && !job.graphs.empty()) {
+        // The graphs' transients are placed here, on the build's thread, from the frame placement the graphs are for (ORG
+        // GraphHost::PlaceEpochGraphs): the attach then only swaps them in. Before the pipeline wait, so it overlaps the compiles.
+        if (built && !job.graphs.empty()) {
             BT_ZONE_SCOPE("Renderer::RunFrameBuild::PlaceTransients");
             std::vector<org::GraphHost::EpochGraph*> graphs;
             for (auto& entry : job.graphs) if (entry.graph) graphs.push_back(entry.graph.get());
@@ -710,7 +756,7 @@ void Renderer::RunFrameBuild(br::render::FrameBuildJob& job) {
         // build's thread, once its pipelines are in, so the first frames after the attach submit kept recordings instead of
         // recording on the render thread. The host records nothing for an epoch whose passes do not all report revisions
         // (Visibility, until it converts) and says why. Each copy's first run confirms its recording against its own frame data.
-        if (built && job.stagedFrame && !job.installed && job.pipelineFailures.empty()) {
+        if (built && job.stagedFrame && job.pipelineFailures.empty()) {
             BT_ZONE_SCOPE("Renderer::RunFrameBuild::StagedRecordings");
             // By run (M7 step 2) when the attach resizes the swapchain: the first run's frame, then the later runs', each copy
             // recorded for the run that takes it (the drain frees every copy, so the new graph's runs take them in order). Every
@@ -775,7 +821,7 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
         spdlog::warn("Renderer: frame graph build {} wrote settings (its snapshot does not see these): {}", job->serial, names);
     }
     std::string failure = job->error;
-    if (failure.empty() && !job->installed) {
+    if (failure.empty()) {
         if (job->graphs.size() != frameBuild.hostEpochs.size()) failure = "no graph was made for every host epoch";
         for (auto& entry : job->graphs) {
             if (!(entry.graph && entry.graph->Built())) {
@@ -789,7 +835,7 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
         for (const auto& pipelineFailure : job->pipelineFailures) failure += "; " + pipelineFailure;
     }
     bool askAgain = false;
-    if (failure.empty() && !job->installed && !m_frameHost->Graph(kUploadEpoch)) {
+    if (failure.empty() && !m_frameHost->Graph(kUploadEpoch)) {
         // The first build: the host's upload epoch (its upload pass alone) is built and attached first. The host points the
         // upload service at the registry of the graph it prepares (GraphHost::ExecuteFrame), and the frame's after this one.
         auto uploads = m_frameHost->BuildEpochGraph(kUploadEpoch, "first build");
@@ -800,7 +846,7 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
     // The host epochs this build's graphs run in from now on.
     std::vector<uint32_t> attachedHosts;
     uint32_t refusedMask = 0;
-    if (failure.empty() && !job->installed) {
+    if (failure.empty()) {
         // The build's graphs are one staged set (M4 step 7): each is staged (GraphHost::StageEpochGraph checks it and runs its
         // shared setup), then all are swapped in by one AttachStagedEpochGraphs at this consolidation point. A refusal of any
         // drops the whole set, so no frame runs some epochs of this build with others of an older one. Each old graph stops and
@@ -813,7 +859,10 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
             // The host changed under the build: a new build sees the change.
             const bool hostChanged = refusal == org::GraphHost::AttachRefusal::HostConfiguration
                 || refusal == org::GraphHost::AttachRefusal::EpochConfiguration
-                || refusal == org::GraphHost::AttachRefusal::NewerAttached;
+                || refusal == org::GraphHost::AttachRefusal::NewerAttached
+                || refusal == org::GraphHost::AttachRefusal::PlacementMixed
+                || refusal == org::GraphHost::AttachRefusal::PlacementStale
+                || refusal == org::GraphHost::AttachRefusal::PlacementIncomplete;
             if (attachedHosts.empty()) {
                 failure = why;
                 askAgain = hostChanged;
@@ -863,10 +912,21 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
         for (const auto host : frameBuild.hostEpochs)
             if (std::find(attachedHosts.begin(), attachedHosts.end(), host) != attachedHosts.end()) ordered.push_back(host);
         attachedHosts = std::move(ordered);
-    } else if (failure.empty()) {
-        attachedHosts = frameBuild.hostEpochs;
     }
     const auto latencyMs = std::chrono::duration<double, std::milli>(begin - job->started).count();
+    if (job->placement) {
+        const auto adopted = m_frameHost->AdoptedFramePlacement();
+        if (failure.empty() && adopted && adopted->Id() == job->placement->Id()) {
+            m_buildPlacement.reset();
+            m_buildPlacementMask = 0;
+            // No epoch of this frame is prepared yet, so every graph binds the new versions from its first run on.
+            if (job->placedVersions) job->placedVersions->AdoptAll();
+            spdlog::info("Renderer: frame placement {} adopted with build {}: {:.1f} MB of blocks, {} versioned transient(s) moved", job->placement->Id(),
+                job->serial, job->placement->Bytes() / 1048576.0, job->placedVersions ? job->placedVersions->Size() : 0);
+        } else {
+            DropFramePlacement(failure.empty() ? "its set was refused" : "its build failed", true);
+        }
+    }
     if (!failure.empty()) {
         // Nothing of a failed build is published: its extension instances go with its graphs, and the attached graphs keep
         // their directory entries, streaming binding and casters.
@@ -875,15 +935,9 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
         job->graphs.clear();
         ++m_graphBuildStats.failed;
         m_graphBuildStats.lastError = failure;
-        // A graph the host's own build point installed is in place already: it cannot be kept from running.
-        const bool keep = currentRenderGraph && !job->installed;
+        const bool keep = currentRenderGraph != nullptr;
         spdlog::error("Renderer: frame graph build {} failed ({}): {}; why it was built: {}", job->serial,
             keep ? "the attached graphs keep rendering" : "there is no graph to keep", failure, job->reason);
-        if (job->installed) {
-            // Its pipelines failed after the host installed it: the rollback's build follows at once, on this thread.
-            currentRenderGraph = m_frameHost->Graph(br::render::kFrameHostEpoch);
-            m_nextFrameBuildSynchronous = true;
-        }
         if (m_pipelineRollbackRecipe) {
             // A recipe replacement failed: back to the recipe the attached graph was built from, and its settings.
             HandlePipelineReplacementFailure(std::runtime_error(failure));
@@ -1070,7 +1124,8 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
     // output size. Made here, on the render thread, before any build of theirs.
     if (!m_lpmConstants) m_lpmConstants = TonemappingPass::CreateLpmConstants();
     in.lpmConstants = m_lpmConstants;
-    if (in.resolution && !in.resolution->bloom) in.resolution->bloom = CreateBloomTexture(in.resolution->output);
+    if (in.resolution && !in.resolution->bloom && m_pipelineRecipe.Contains<br::pipeline::BloomTechnique>())
+        in.resolution->bloom = m_frameTransients->Make([output = in.resolution->output] { return CreateBloomTexture(output); });
 
     if (m_pipelineRecipe.Contains<EnvironmentTechnique>()) {
         const auto& bindings = m_pipelineRecipe.Bindings();
@@ -1114,6 +1169,8 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
     in.stochasticLightingActive = StochasticLightingActive();
     // Stochastic lighting traces the sun itself.
     in.rayTracedSunShadow = m_rayTracedShadows && rayTracingSupported && !in.stochasticLightingActive;
+    EnsureShadingInputs(in.rayTracedSunShadow, in.stochasticLightingActive);
+    in.frameInterface = *m_frameInterface;
     in.rayTracedReflections = m_rayTracedReflections && rayTracingSupported;
     in.screenSpaceReflections = m_screenSpaceReflections;
     in.lensFlareRayQuery = m_pipelineRecipe.Contains<PathTracingTechnique>() && m_clodRayTracingSystem
@@ -1164,6 +1221,7 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
             if (provider) in.providers.push_back(br::render::SnapshotResourceProvider(*provider,
                 provider == m_pMeshManager.get() ? &clodBindings : nullptr));
         }
+        in.materialsModule = m_materialsModule;
     }
 
     MakeFrameExtensions(build);
@@ -1349,31 +1407,17 @@ void Renderer::UpdateFrameInterface(uint64_t primaryViewID) {
         || frameInterface.rayReconstructionGuides != guides) {
         frameInterface.registrations.clear();
         const auto keep = [&](std::string_view id, std::shared_ptr<org::Resource> resource) {
-            frameInterface.registrations.push_back({ std::string(id), std::move(resource) });
+            frameInterface.registrations.push_back({ std::string(id), std::move(resource), nullptr });
         };
-        // The canonical surface is the materials module's (its extension's Frame exports, at the extent set above).
-        CreateDebugVisualizationResources(keep);
+        // The canonical surface is the materials module's (its extension's exports, at the extent set above).
+        frameInterface.registrations.push_back({ std::string(Builtin::DebugVisualization), nullptr,
+            m_frameTransients->Make([resolution] { return CreateDebugVisualizationTexture(resolution); }) });
+        // Plain: the upscaler takes them through legacy-barrier interop, so no placement can share their memory.
         if (guides) br::render::UpscalingGenerationService::MakeRayReconstructionGuides(keep);
-        // Shading's inputs from Visibility (or Shading's own, by name in every graph): one object for every build, so a
-        // Visibility rebuild leaves Shading's graph valid and frame placement matches them across the two.
-        const auto texture = [&](uint32_t channels, rhi::Format format, const char* name, uint32_t arraySize = 0) {
-            org::TextureDescription desc;
-            desc.channels = channels;
-            desc.format = format;
-            desc.hasSRV = desc.hasUAV = true;
-            if (arraySize) {
-                desc.hasSRV = false;
-                desc.isArray = true;
-                desc.arraySize = arraySize;
-            }
-            desc.imageDimensions.emplace_back(resolution.x, resolution.y, 0, 0);
-            auto made = org::PixelBuffer::CreateSharedUnmaterialized(desc);
-            made->SetName(name);
-            return made;
-        };
-        frameInterface.sunShadowMask = texture(1, rhi::Format::R8_UNorm, "CLod RT sun shadow");
-        frameInterface.stochasticDiffuse = texture(4, rhi::Format::R16G16B16A16_Float, "Stochastic lighting diffuse");
-        frameInterface.stochasticSpecular = texture(4, rhi::Format::R16G16B16A16_Float, "Stochastic lighting specular");
+        // Made again when a build uses them (EnsureShadingInputs).
+        frameInterface.sunShadowMask.reset();
+        frameInterface.stochasticDiffuse.reset();
+        frameInterface.stochasticSpecular.reset();
         frameInterface.width = resolution.x;
         frameInterface.height = resolution.y;
         frameInterface.rayReconstructionGuides = guides;
@@ -1388,6 +1432,32 @@ void Renderer::UpdateFrameInterface(uint64_t primaryViewID) {
     frameInterface.visibilityHeadPointers = m_pViewManager->MakeCLodDeepVisibilityHeadPointers(primaryViewID, *frameInterface.visibilityBuffer);
     frameInterface.primaryViewID = primaryViewID;
     spdlog::info("Renderer: frame interface: visibility buffer {}x{} for view {}", resolution.x, resolution.y, primaryViewID);
+}
+
+// Shading's inputs from Visibility (or Shading's own, by name in every graph): one resource for every build, so a Visibility rebuild
+// leaves Shading's graph valid and frame placement matches them across the two.
+void Renderer::EnsureShadingInputs(bool rayTracedSunShadow, bool stochasticLighting) {
+    if (!m_frameInterface || !m_frameInterface->width) return;
+    auto& frameInterface = *m_frameInterface;
+    const auto make = [&](std::shared_ptr<org::VersionedResource>& texture, uint32_t channels, rhi::Format format, const char* name) {
+        if (texture) return;
+        texture = m_frameTransients->Make([channels, format, name, width = frameInterface.width, height = frameInterface.height] {
+            org::TextureDescription desc;
+            desc.contentLifetime = rhi::ContentLifetime::Transient;
+            desc.channels = channels;
+            desc.format = format;
+            desc.hasSRV = desc.hasUAV = true;
+            desc.imageDimensions.emplace_back(width, height, 0, 0);
+            auto made = org::PixelBuffer::CreateSharedUnmaterialized(desc);
+            made->SetName(name);
+            return made;
+        });
+    };
+    if (rayTracedSunShadow) make(frameInterface.sunShadowMask, 1, rhi::Format::R8_UNorm, "CLod RT sun shadow");
+    if (stochasticLighting) {
+        make(frameInterface.stochasticDiffuse, 4, rhi::Format::R16G16B16A16_Float, "Stochastic lighting diffuse");
+        make(frameInterface.stochasticSpecular, 4, rhi::Format::R16G16B16A16_Float, "Stochastic lighting specular");
+    }
 }
 
 std::optional<std::string> Renderer::CheckFrameEpochInterface(org::RenderGraph& graph, const br::render::FrameBuild& build, uint64_t serial,
@@ -1572,13 +1642,16 @@ void Renderer::DeclareFrameProviders(org::RenderGraph& graph) {
     // The renderer's cross-epoch objects, the same in every epoch's graph (FrameInterface), before any extension declares.
     const auto& frameInterface = frameBuild->inputs.frameInterface;
     if (frameInterface.visibilityBuffer) graph.RegisterResource(Builtin::PrimaryCamera::VisibilityTexture, frameInterface.visibilityBuffer);
-    for (const auto& registration : frameInterface.registrations) graph.RegisterResource(registration.id, registration.resource);
+    for (const auto& registration : frameInterface.registrations) {
+        if (registration.versioned) graph.RegisterResolver(registration.id, registration.versioned);
+        else graph.RegisterResource(registration.id, registration.resource);
+    }
     // Registered only for the options that use them: passes read their presence.
     const auto& in = frameBuild->inputs;
-    if (in.rayTracedSunShadow && frameInterface.sunShadowMask) graph.RegisterResource(Builtin::RayTracing::SunShadow, frameInterface.sunShadowMask);
+    if (in.rayTracedSunShadow && frameInterface.sunShadowMask) graph.RegisterResolver(Builtin::RayTracing::SunShadow, frameInterface.sunShadowMask);
     if (in.stochasticLightingActive && frameInterface.stochasticDiffuse) {
-        graph.RegisterResource(Builtin::StochasticLighting::Diffuse, frameInterface.stochasticDiffuse);
-        graph.RegisterResource(Builtin::StochasticLighting::Specular, frameInterface.stochasticSpecular);
+        graph.RegisterResolver(Builtin::StochasticLighting::Diffuse, frameInterface.stochasticDiffuse);
+        graph.RegisterResolver(Builtin::StochasticLighting::Specular, frameInterface.stochasticSpecular);
     }
     // The directional virtual shadow map, which Visibility's shadow variant writes and Shading's receivers (deferred shading, the
     // alpha variant) read: the renderer's objects, so a graph of another epoch binds what Visibility's graph writes even when it
@@ -1807,6 +1880,7 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
             if (resolution.x == 0u && resolution.y == 0u)
                 resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
             org::TextureDescription workingDesc;
+            workingDesc.contentLifetime = rhi::ContentLifetime::Transient;
             workingDesc.channels = 1;
             workingDesc.format = rhi::Format::R8_UNorm;
             workingDesc.hasSRV = workingDesc.hasUAV = true;
@@ -1933,7 +2007,7 @@ void Renderer::DeclareOverlayPasses(const br::render::FramePassDeclaration& d, b
         if (bloom) {
             if (!in.resolution || !in.resolution->bloom)
                 throw std::logic_error("DeclareOverlayPasses: tonemapping reads bloom, but the build has no bloom texture of its output size");
-            graph.RegisterResource(Builtin::PostProcessing::BloomTexture, in.resolution->bloom);
+            graph.RegisterResolver(Builtin::PostProcessing::BloomTexture, in.resolution->bloom);
         }
         graph.BuildPass<TonemappingPass>("TonemappingPass", bloom, in.lpmConstants);
         graph.SetPassTechnique("TonemappingPass", "Post Process::Tonemapping");

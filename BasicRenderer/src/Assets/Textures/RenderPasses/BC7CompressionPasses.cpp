@@ -521,7 +521,7 @@ TextureFactory::BC7CompressionReadbackPass::Prepare(const BC7CompressionReadback
         range.arraySize = job->sliceCount; range.planeCount = 1;
         const auto info = DeviceManager::GetInstance().GetDevice().GetCopyableFootprints(
             range, footprints.data(), static_cast<uint32_t>(footprints.size()));
-        auto readback = org::Buffer::CreateShared(rhi::HeapType::Readback, info.totalBytes);
+        auto readback = org::Buffer::CreateShared(rhi::ContentLifetime::Transient, rhi::HeapType::Readback, info.totalBytes);
         if (!job->debugName.empty()) readback->SetName(job->debugName + "[BC7Readback]");
         preparation.Retain(readback);
         for (size_t index = 0; index < job->subresources.size(); ++index) {
