@@ -17,9 +17,9 @@
 // own, or reads them by the module's names. The module adds no passes yet: the host builds the classification and evaluation
 // passes (MaterialEvaluation.h), which declare the exports by the host's names. The module's shaders read a surface plane by its
 // classification-neutral slot (Materials::Slot::*, surface::SlotName), which every pass maps to its own classification's plane,
-// and the other exports by the primary classification's names (Materials::Programs::*, Materials::Evaluation::*): a host that
-// binds an export to a name of its own gets the export name as a shader slot alias, and a pass that declares another resource for
-// one (another classification's buffer) names it under the export name.
+// and a classification's buffers the same way (Materials::Slot::Evaluation::*, evaluation::SlotName). The program storage's
+// exports are read by their names (Materials::Programs::*): a host that binds one to a name of its own gets the export name as
+// a shader slot alias.
 #include <cstddef>
 #include <span>
 #include <atomic>

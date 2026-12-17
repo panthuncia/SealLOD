@@ -124,6 +124,11 @@ private:
         DirectX::XMUINT2 output{};
         uint64_t serial = 0;
         uint32_t viewport = 0; // Streamline viewport, 0 without DLSS
+        // The viewport's last Streamline frame index (EvaluateDLSS, under the Streamline lock). Streamline keys a viewport's
+        // constants by frame index and refuses a second, different set for its latest index (eErrorDuplicatedConstants), so the
+        // index counts the viewport's evaluations: a graph replaced for the same configuration, or a configuration sharing this
+        // feature, starts its own runs at 1 again (D126).
+        uint32_t streamlineFrameIndex = 0;
         // Made by the preparation, read once it is prepared.
         ffx::Context fsrContext = nullptr; // FSR only
         bool allocatedAhead = false; // the DLSS feature exists before the first evaluation

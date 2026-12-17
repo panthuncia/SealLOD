@@ -15,6 +15,7 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Programs/BrProgramHostInterface.h"
 #include "Render/PassBuilders.h"
+#include "Render/ShaderAPI.h"
 
 namespace br::render {
 
@@ -115,6 +116,11 @@ namespace br::render {
 			try {
 				const auto defines = DxcDefines(mains[m]);
 				libraries[m] = PSOManager::GetInstance().CompileShaderLibrary(ShaderLibraryInfo(kPathTraceLibrary, kPathTraceTarget), defines);
+				// The root-constant budget the provider interfaces share with the library's own names (W149, BrProviderResources.h).
+				if (const auto& slots = libraries[m].slotNames) {
+					spdlog::info("Path tracer program closest hits: library {} of {} uses {} of {} descriptor slots", m + 1, mains.size(),
+						slots->mandatory.size() + slots->optional.size(), org::shaderapi::kNumResourceDescriptorIndicesRootConstants);
+				}
 			} catch (const std::exception& error) {
 				spdlog::error("Path tracer program closest hits: the path tracer's library ({} defines) did not compile: {}", mains[m].size(), error.what());
 				result.failed.push_back(std::format("the path tracer's library ({} defines)", mains[m].size()));

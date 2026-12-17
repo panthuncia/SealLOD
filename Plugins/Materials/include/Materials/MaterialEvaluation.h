@@ -129,11 +129,13 @@ struct Options {
     // false: the primary classification.
     //   - classification: the classification instance whose surface the passes write (ModuleOptions::classifications' name, as
     //     the module's exports name it). Empty: the primary. Each pass declares that classification's surface export for every
-    //     plane it uses and names it under the plane's slot (surface::SlotName), which the module's shaders read; the record
-    //     pool and cursor are the module's one pair (the primary's names).
-    //   - resourceName: the name of the host's resource that stands in for a module name (res::*, the classification's surface
-    //     exports, the record pool and cursor). The pass declares it; a res::* name it names under the module's name, so the
-    //     shaders read it. Return the name itself to share the module's resource.
+    //     plane it uses and names it under the plane's slot (surface::SlotName), which the module's shaders read, and so for
+    //     each classification buffer it uses (its export, ClassificationExportName, under evaluation::SlotName); the record
+    //     pool and cursor and the per-bin record words are the module's one set (the primary's names).
+    //   - resourceName: the name of the host's resource that stands in for a module name (the classification's buffer and
+    //     surface exports, the record pool and cursor, the program storage). The pass declares it, named under the slot (or,
+    //     for the program storage, under the module's name), so the shaders read it. Return the name itself to use the
+    //     module's resource.
     std::string classification;
     //   - classifyDefines: defines for the classification stages' pipelines, which select the host's classification.
     //   - label: appended to the pipelines' names.

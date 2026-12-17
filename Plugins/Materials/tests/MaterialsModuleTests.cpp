@@ -114,6 +114,8 @@ int TestExports(rhi::Device device, const std::shared_ptr<org::Runtime>& runtime
         bindings.resources[module->ClassificationExport(1, name)] = "host.hits/" + std::string(name);
     CHECK(module->ClassificationExport(0, materials::evaluation::res::PixelList) == materials::evaluation::res::PixelList);
     CHECK(module->ClassificationExport(1, materials::evaluation::res::PixelList) == "Materials::RayHits::Evaluation::PixelList");
+    // The shaders read both classifications' buffers by one slot, which no export is.
+    CHECK(materials::evaluation::SlotName(materials::evaluation::res::PixelList) == "Materials::Slot::Evaluation::PixelList");
     const auto surfaceName = [&](size_t classification, const materials::surface::Target& target) {
         return classification == 0 ? module->SurfaceExport(0, target) : "host.hits/" + std::string(target.exportPlane);
     };

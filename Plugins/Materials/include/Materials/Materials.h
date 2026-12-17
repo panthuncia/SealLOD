@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace materials {
@@ -62,6 +63,14 @@ namespace evaluation {
         inline constexpr std::string_view ComposeCommands = "Materials::Evaluation::ComposeCommands";         // kCommandStride
         inline constexpr std::string_view ComposeFormCommands = "Materials::Evaluation::ComposeFormCommands"; // kCommandStride
     } // namespace res
+    // The slot a res name is read by in the module's shaders, whichever classification a pass serves: "Materials::Slot::Evaluation::
+    // <leaf>". No slot is an export: each evaluation::Pass declares its own classification's export of the buffer
+    // (ClassificationExportName, MaterialsModule.h; BinRecordWords is the program storage's, one for every classification) and maps
+    // it to the slot (org::PassBuilder::NameUse), as it does a surface plane (surface::SlotName).
+    inline constexpr std::string_view kSlotPrefix = "Materials::Slot::";
+    inline std::string SlotName(std::string_view resName) {
+        return std::string(kSlotPrefix).append(resName.starts_with(kResourcePrefix) ? resName.substr(kResourcePrefix.size()) : resName);
+    }
 } // namespace evaluation
 
 // One lookup table the closures sample: a 2D texture the host creates always resident from these texels and registers under

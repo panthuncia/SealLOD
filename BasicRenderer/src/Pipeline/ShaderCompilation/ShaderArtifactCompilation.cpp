@@ -743,20 +743,13 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			spdlog::error("Content material programs: the provider resource set was not written: {}", resourceError);
 			result.derivedFailures.push_back("provider resource set: " + resourceError);
 		}
-		std::vector<std::string> sets;
-		for (const auto& source : written) sets.insert(sets.end(), source.resources.begin(), source.resources.end());
-		std::sort(sets.begin(), sets.end());
-		sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
 		// The registries are the base and the base with opt-in provider libraries, each a superset of a smaller one (the demo's:
 		// with the splats, with the splats and the example providers). A library's sets are those its registry names beyond the
-		// smaller ones; a launch registers any of the libraries, so its sets are the base's with any subset of theirs.
+		// smaller ones; a launch registers any of the libraries, so its sets are the base's with any subset of theirs. The sets are
+		// every registered interface the registry names, read by a written program or not, as a launch's library names them
+		// (BrProviderResourceSlotSets, W149): a program bound later changes no closest hit's slot list.
 		std::vector<std::vector<std::string>> named;
-		for (const auto& registry : registries) {
-			auto& list = named.emplace_back();
-			for (const std::string& set : sets) {
-				if (br::render::ProviderRegistryNamesResourceSet(*registry, set)) list.push_back(set);
-			}
-		}
+		for (const auto& registry : registries) named.push_back(br::render::BrProviderResourceSlotSets(*registry));
 		std::ranges::sort(named, [](const auto& a, const auto& b) { return a.size() < b.size(); });
 		std::vector<std::string> baseSets = named.empty() ? std::vector<std::string>{} : named.front();
 		std::vector<std::vector<std::string>> libraries;

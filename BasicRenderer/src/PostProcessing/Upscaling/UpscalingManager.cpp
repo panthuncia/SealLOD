@@ -1052,7 +1052,8 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
     std::scoped_lock streamlineLock(m_streamlineMutex);
 
     sl::FrameToken* frameToken = nullptr;
-    const uint32_t streamlineFrameIndex = static_cast<uint32_t>(frameNumber);
+    // Per viewport, not the pass's run count (Feature::streamlineFrameIndex, D126).
+    const uint32_t streamlineFrameIndex = ++configuration.m_feature->streamlineFrameIndex;
     if (SL_FAILED(result, slGetNewFrameToken(frameToken, &streamlineFrameIndex)) || frameToken == nullptr)
     {
         return HandleFailedEvaluation(commandList, frameNumber, inputs, rayReconstruction, false, "no Streamline frame token", 0, FailedOutput::Undefined);
@@ -1144,7 +1145,8 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
 
     if (SL_FAILED(result, slSetConstants(consts, *frameToken, myViewport))) // constants are changing per frame so frame index is required
     {
-        spdlog::error("Failed to set DLSS constants: Streamline result {} (frame index {}, viewport {})", static_cast<int>(result), streamlineFrameIndex, static_cast<unsigned>(myViewport));
+        spdlog::error("Failed to set DLSS constants: Streamline result {} (frame index {}, viewport {}, the pass's run {})", static_cast<int>(result),
+            streamlineFrameIndex, static_cast<unsigned>(myViewport), frameNumber);
     }
 
     sl::Resource colorIn{};

@@ -33,8 +33,8 @@
 [numthreads(64, 1, 1)]
 void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
 {
-    RWStructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelCounts)];
-    RWStructuredBuffer<uint> writeCursors = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::WriteCursors)];
+    RWStructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::PixelCounts)];
+    RWStructuredBuffer<uint> writeCursors = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::WriteCursors)];
     if (tid.x < MATERIALS_CLASSIFY_BINS)
     {
         pixelCounts[tid.x] = 0u;
@@ -53,8 +53,8 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
     // Options::compose (the ray hits') does not declare them and never reaches these reads (D47).
     if (tid.x == 0u && (MATERIALS_COMPOSE_FLAGS & MATERIALS_COMPOSE_LISTS_ON) != 0u)
     {
-        RWStructuredBuffer<uint> commands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Evaluation::ComposeCommands)];
-        RWStructuredBuffer<uint> formCommands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Evaluation::ComposeFormCommands)];
+        RWStructuredBuffer<uint> commands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Slot::Evaluation::ComposeCommands)];
+        RWStructuredBuffer<uint> formCommands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Slot::Evaluation::ComposeFormCommands)];
         MaterialsComposeClearCommand(commands, 0u, MATERIALS_COMPOSE_LIST_FIELD);
         MaterialsComposeClearCommand(formCommands, 0u, MATERIALS_COMPOSE_LIST_FORM);
     }
@@ -76,7 +76,7 @@ void MaterialHistogramCS(uint3 dtid : SV_DispatchThreadID)
     {
         return;
     }
-    RWStructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelCounts)];
+    RWStructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::PixelCounts)];
     const uint4 mask = WaveMatch(bin);
     if (IsWaveGroupLeader(mask))
     {
@@ -98,13 +98,13 @@ uint MaterialBinRecordWords(StructuredBuffer<uint> pixelCounts, StructuredBuffer
 [numthreads(MATERIAL_SCAN_THREADS, 1, 1)]
 void BlockScanCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_GroupID)
 {
-    StructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelCounts)];
-    RWStructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::Offsets)];
-    RWStructuredBuffer<uint> blockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BlockSums)];
+    StructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::PixelCounts)];
+    RWStructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::Offsets)];
+    RWStructuredBuffer<uint> blockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::BlockSums)];
     MaterialScanBlocks(pixelCounts, offsets, blockSums, MATERIALS_CLASSIFY_BINS, groupId.x, groupThreadId.x);
 
-    StructuredBuffer<uint> recordWords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BinRecordWords)];
-    RWStructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::RecordBases)];
+    StructuredBuffer<uint> recordWords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::BinRecordWords)];
+    RWStructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::RecordBases)];
     const uint bins = MATERIALS_CLASSIFY_BINS;
     const uint blocks = (bins + MATERIAL_SCAN_BLOCK - 1u) / MATERIAL_SCAN_BLOCK;
     const uint base = groupId.x * MATERIAL_SCAN_BLOCK;
@@ -129,15 +129,15 @@ void BlockOffsetsCS(uint3 groupThreadId : SV_GroupThreadID, uint3 groupId : SV_G
     {
         return;
     }
-    RWStructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::Offsets)];
-    StructuredBuffer<uint> blockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BlockSums)];
-    RWStructuredBuffer<uint> scannedBlockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::ScannedBlockSums)];
-    RWStructuredBuffer<uint> total = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::TotalPixelCount)];
+    RWStructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::Offsets)];
+    StructuredBuffer<uint> blockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::BlockSums)];
+    RWStructuredBuffer<uint> scannedBlockSums = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::ScannedBlockSums)];
+    RWStructuredBuffer<uint> total = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::TotalPixelCount)];
     const uint bins = MATERIALS_CLASSIFY_BINS;
     const uint blocks = MATERIALS_CLASSIFY_ARGUMENT;
     MaterialScanBlockOffsets(offsets, blockSums, scannedBlockSums, total, bins, blocks, groupThreadId.x);
 
-    RWStructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::RecordBases)];
+    RWStructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::RecordBases)];
     GroupMemoryBarrierWithGroupSync();
     for (uint i = groupThreadId.x; i < blocks; i += MATERIAL_SCAN_THREADS)
     {
@@ -181,7 +181,7 @@ void BuildPixelListCS(uint3 dtid : SV_DispatchThreadID)
     // The compose pass's field region (OP7.6): the pixels whose object may compose a Field source.
     if (compose && (MATERIALS_COMPOSE_FLAGS & MATERIALS_COMPOSE_LISTS_ON) != 0u)
     {
-        RWStructuredBuffer<uint> commands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Evaluation::ComposeCommands)];
+        RWStructuredBuffer<uint> commands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Slot::Evaluation::ComposeCommands)];
         MaterialsComposeAppend(commands, 0u, MATERIALS_COMPOSE_LIST_FIELD, MaterialsComposePackPixel(dtid.xy));
     }
 #else
@@ -190,9 +190,9 @@ void BuildPixelListCS(uint3 dtid : SV_DispatchThreadID)
         return;
     }
 #endif
-    StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::Offsets)];
-    RWStructuredBuffer<uint> writeCursors = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::WriteCursors)];
-    RWStructuredBuffer<PixelRef> pixelList = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelList)];
+    StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::Offsets)];
+    RWStructuredBuffer<uint> writeCursors = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::WriteCursors)];
+    RWStructuredBuffer<PixelRef> pixelList = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::PixelList)];
 
     const uint4 groupMask = WaveMatch(bin);
     const uint lane = WaveGetLaneIndex();
@@ -215,9 +215,9 @@ void BuildEvaluateIndirectArgsCS(uint3 dtid : SV_DispatchThreadID)
     {
         return;
     }
-    StructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelCounts)];
-    StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::Offsets)];
-    RWStructuredBuffer<MaterialEvaluationIndirectArgs> commands = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::Commands)];
+    StructuredBuffer<uint> pixelCounts = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::PixelCounts)];
+    StructuredBuffer<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::Offsets)];
+    RWStructuredBuffer<MaterialEvaluationIndirectArgs> commands = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::Commands)];
     const uint bin = dtid.x;
     const uint count = pixelCounts[bin];
     commands[bin] = MaterialMakeEvaluationArgs(bin, count != 0u ? offsets[bin] : 0u, count);

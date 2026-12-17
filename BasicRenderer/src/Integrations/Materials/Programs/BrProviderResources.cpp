@@ -65,7 +65,9 @@ namespace br::render {
 				"// library whose programs' closest hits take its slot list (pathTrace.lib.hlsl PathTraceProgramSlots).\n"
 				"uint MaterialsProviderResourceSlotScan()\n{\n    uint value = 0u;\n";
 			for (const auto& resource : resources) {
-				text += std::format("    value += {}({});\n", resource.optional ? "OptionalResourceDescriptorIndex" : "ResourceDescriptorIndex", resource.name);
+				// Optional, all of them: the list names every registered interface's resources (SlotSetsLocked), and passes declare
+				// only the requested union's; a program's closest hit runs only once its sets are declared (BrProviderResourcesLive).
+				text += std::format("    value += OptionalResourceDescriptorIndex({});\n", resource.name);
 			}
 			text += "    return value;\n}\n";
 			return text;
@@ -90,7 +92,18 @@ namespace br::render {
 			return { { L"MATERIALS_PROVIDER_RESOURCE_SLOTS", made->defineValue } };
 		}
 
-		std::shared_ptr<const BrProviderResourceSet> MakeSetLocked(Registry& registry) {
+		// The sets the path tracer's library names (W149): every registered interface the provider registry names, sorted, whether or
+		// not a bound program reads it. A closest hit is compiled against the library's slot list, so the list must not follow the
+		// requested union: a union that grows mid-run would change every closest hit's key and compile them all again.
+		std::vector<std::string> SlotSetsLocked(const Registry& registry, const slab::mg::ProviderRegistry* providers) {
+			std::vector<std::string> sets;
+			for (const auto& [name, resources] : registry.interfaces) {
+				if (!providers || ProviderRegistryNamesResourceSet(*providers, name)) sets.push_back(name);
+			}
+			return sets;
+		}
+
+		std::shared_ptr<const BrProviderResourceSet> MakeSetLocked(Registry& registry, const slab::mg::ProviderRegistry* providers) {
 			const auto store = BrMaterialProgramSources().Resources();
 			auto set = std::make_shared<BrProviderResourceSet>();
 			set->revision = store->revision;
@@ -101,12 +114,18 @@ namespace br::render {
 				if (registry.reportedUnmapped.insert(name).second)
 					spdlog::error("Material programs: provider resource set '{}' has no registered resources; programs reading it are held", name);
 			}
-			set->slotDefines = SlotDefinesLocked(registry, set->names);
+			set->slotDefines = SlotDefinesLocked(registry, SlotSetsLocked(registry, providers));
 			if (!set->names.empty()) {
 				std::string list;
 				for (const std::string& name : set->names) list += (list.empty() ? "" : ", ") + name;
-				spdlog::info("Material programs: passes declare provider resource sets {} (revision {}, {} resources)", list, set->revision,
-					set->resources.resources.size());
+				// The path tracer's slot file (W149): the same file across a union growth means no closest hit's key moved.
+				std::string slots = "none";
+				for (const auto& define : set->slotDefines) {
+					slots.clear();
+					for (const wchar_t c : define.value) slots.push_back(static_cast<char>(c));
+				}
+				spdlog::info("Material programs: passes declare provider resource sets {} (revision {}, {} resources); the path tracer's library "
+					"names the registered sets' slots, file {}", list, set->revision, set->resources.resources.size(), slots);
 			}
 			return set;
 		}
@@ -125,13 +144,31 @@ namespace br::render {
 		Registry& registry = Providers();
 		std::scoped_lock lock(registry.mutex);
 		registry.interfaces[std::move(name)] = std::move(resources);
+		// The path tracer's library names every registered interface's resources (W149), each a root-constant slot: past the budget
+		// its library would not compile. Say which interfaces spend it, here rather than at the first path traced frame.
+		std::vector<org::modules::ShaderInterfaceResource> all;
+		std::vector<std::string> names;
+		for (const auto& [registered, list] : registry.interfaces) names.push_back(registered);
+		Collect(registry, names, all, nullptr);
+		if (all.size() > kBrProviderResourceSlotBudget) {
+			std::string list;
+			for (const auto& [registered, resources] : registry.interfaces) list += std::format("{}{} ({})", list.empty() ? "" : ", ", registered, resources.size());
+			spdlog::error("Material programs: the registered provider resource interfaces name {} distinct resources, over the path tracer's budget "
+				"of {} root-constant slots ({}); its library will not compile", all.size(), kBrProviderResourceSlotBudget, list);
+		}
+	}
+
+	std::vector<std::string> BrProviderResourceSlotSets(const slab::mg::ProviderRegistry& providers) {
+		Registry& registry = Providers();
+		std::scoped_lock lock(registry.mutex);
+		return SlotSetsLocked(registry, &providers);
 	}
 
 	std::shared_ptr<const BrProviderResourceSet> BrProviderResources() {
-		EnsureBrMaterialProviders(); // the sets' interfaces are registered with the providers that name them
+		const auto providers = ContentProgramProviders(); // the sets' interfaces are registered with the providers that name them
 		Registry& registry = Providers();
 		std::scoped_lock lock(registry.mutex);
-		if (!registry.requested) registry.requested = MakeSetLocked(registry);
+		if (!registry.requested) registry.requested = MakeSetLocked(registry, providers.get());
 		return registry.requested;
 	}
 
@@ -141,10 +178,10 @@ namespace br::render {
 	}
 
 	std::shared_ptr<const BrProviderResourceSet> RequestBrProviderResources() {
-		EnsureBrMaterialProviders();
+		const auto providers = ContentProgramProviders();
 		Registry& registry = Providers();
 		std::scoped_lock lock(registry.mutex);
-		registry.requested = MakeSetLocked(registry);
+		registry.requested = MakeSetLocked(registry, providers.get());
 		return registry.requested;
 	}
 

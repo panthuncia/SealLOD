@@ -166,11 +166,20 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     PassBindings bindings;
     bindings.stage = m_stage;
     bindings.appendRecords = m_options.appendRecords;
-    // A module name, or the host's stand-in for it named under the module's name (Options::resourceName).
+    // An evaluation buffer (res::*): this pass's classification's export of it (or the host's stand-in for it), named under the
+    // buffer's slot (evaluation::SlotName), which the module's shaders read. The per-bin record words are the program storage's,
+    // one for every classification. Another module name (the program storage's): the host's stand-in named under the module's name.
+    const bool primary = m_options.classification.empty();
+    const auto exportOf = [&](std::string_view name) {
+        return name == res::BinRecordWords ? std::string(name) : ClassificationExportName(m_options.classification, primary, name);
+    };
+    const auto hostOf = [&](const std::string& name) { return m_options.resourceName ? m_options.resourceName(name) : name; };
     const auto use = [&](std::string_view name, bool write) {
-        const std::string host = m_options.resourceName ? m_options.resourceName(name) : std::string(name);
+        const bool evaluationBuffer = name.starts_with("Materials::Evaluation::");
+        const std::string host = hostOf(evaluationBuffer ? exportOf(name) : std::string(name));
         const auto declared = write ? builder.UnorderedAccess(std::string_view{ host }) : builder.ShaderResource(std::string_view{ host });
-        if (host != name) builder.NameUse(org::ResourceIdentifier{ name }, declared);
+        if (evaluationBuffer) builder.NameUse(org::ResourceIdentifier{ SlotName(name) }, declared);
+        else if (host != name) builder.NameUse(org::ResourceIdentifier{ name }, declared);
     };
     // A surface plane: this pass's classification's export (or the host's stand-in for it), named under the plane's slot, which
     // the module's shaders read (surfaceTargets.hlsli; W11). The record pool and cursor are the module's one pair.
@@ -220,11 +229,11 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
             if ((target.uses & surface::kEvaluationWrite) != 0u) usePlane(target, true);
         // The closure tables: the surface write folds a layered pixel's emission through its covers (layout 7).
         for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
-        const std::string commands = m_options.resourceName ? m_options.resourceName(res::Commands) : std::string(res::Commands);
+        const std::string commands = hostOf(exportOf(res::Commands));
         bindings.commands = builder.IndirectArguments(std::string_view{ commands });
         // Each step's command count is its bin's pixel count, capped at one command (OP6.5, P1): the command processor skips an
         // empty bin's dispatch instead of launching zero groups.
-        const std::string counts = m_options.resourceName ? m_options.resourceName(res::PixelCounts) : std::string(res::PixelCounts);
+        const std::string counts = hostOf(exportOf(res::PixelCounts));
         bindings.counts = builder.IndirectArguments(std::string_view{ counts });
         bindings.signature = m_pipelines->DeclareCommandSignature(
             org::modules::ConstantsDispatchCommandSignature(kCommandConstants, kCommandStride, "MaterialEvaluation"));
@@ -241,9 +250,7 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
         read({ programs::res::ComposePlans });
         write({ res::ComposeList });
         if (m_stage == Stage::Compose) write({ res::ComposeFormCommands });
-        const std::string commands = m_options.resourceName
-            ? m_options.resourceName(m_stage == Stage::Compose ? res::ComposeCommands : res::ComposeFormCommands)
-            : std::string(m_stage == Stage::Compose ? res::ComposeCommands : res::ComposeFormCommands);
+        const std::string commands = hostOf(exportOf(m_stage == Stage::Compose ? res::ComposeCommands : res::ComposeFormCommands));
         bindings.commands = builder.IndirectArguments(std::string_view{ commands });
         bindings.signature = m_pipelines->DeclareCommandSignature(
             org::modules::ConstantsDispatchCommandSignature(kCommandConstants, kCommandStride, "MaterialEvaluation"));

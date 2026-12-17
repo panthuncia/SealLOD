@@ -323,14 +323,14 @@ namespace br::render {
             bindings.resources[::materials::surface::ExportName(kBrMaterialsMainClassification, true, target)] = std::string(host);
             bindings.resources[::materials::surface::ExportName(kBrMaterialsHitClassification, false, target)] = BrRayHitResourceName(host);
         }
-        // The classification buffers: the primary's by the module's names (no binding), the hit classification's by the names the
-        // hit passes declare (MakeBrMaterialHitEvaluationOptions' resourceName).
-        for (uint32_t buffer = 0; buffer < uint32_t(::materials::BinBuffer::Count); ++buffer) {
-            const auto name = ::materials::BinBufferName(::materials::BinBuffer(buffer));
-            bindings.resources[::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name)] = BrRayHitResourceName(name);
-        }
-        for (const std::string_view name : { ::materials::evaluation::res::PixelList, ::materials::evaluation::res::TotalPixelCount })
-            bindings.resources[::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name)] = BrRayHitResourceName(name);
+        // The classification buffers: the primary's by the module's names (no binding), the hit classification's exports by the
+        // names the hit passes declare for them (MakeBrMaterialHitEvaluationOptions' resourceName).
+        const auto bindHit = [&bindings](std::string_view name) {
+            const std::string hitExport = ::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name);
+            bindings.resources[hitExport] = BrRayHitResourceName(hitExport);
+        };
+        for (uint32_t buffer = 0; buffer < uint32_t(::materials::BinBuffer::Count); ++buffer) bindHit(::materials::BinBufferName(::materials::BinBuffer(buffer)));
+        for (const std::string_view name : { ::materials::evaluation::res::PixelList, ::materials::evaluation::res::TotalPixelCount }) bindHit(name);
         // The record pool and its cursor (shared by both classifications), by the names the passes and the lighting declare. The
         // program storage keeps the module's names.
         bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordPool)] = std::string(Builtin::Surface::RecordPool);
@@ -343,6 +343,11 @@ namespace br::render {
         // W11) by the primary plane's host name, as MakeBrMaterialsBindings binds it.
         const std::string hitSurface = "Materials::" + std::string(kBrMaterialsHitClassification) + "::Surface::";
         if (moduleName.starts_with(hitSurface)) return "br.reflection-hits/" + std::string(BrSurfaceHostName(moduleName.substr(hitSurface.size())));
+        // The hit classification's own buffer exports (Materials::RayHits::Evaluation::<leaf>, which its passes declare) by the
+        // primary buffer's name.
+        const std::string hitEvaluation = "Materials::" + std::string(kBrMaterialsHitClassification) + "::Evaluation::";
+        if (moduleName.starts_with(hitEvaluation))
+            return "br.reflection-hits/Materials::Evaluation::" + std::string(moduleName.substr(hitEvaluation.size()));
         // A primary surface export by its host name first (BrSurfaceResourceName).
         const std::string name = BrSurfaceResourceName(moduleName);
         // Shared with the primary classification: the pool and cursor its records follow, and the per-bin record words.

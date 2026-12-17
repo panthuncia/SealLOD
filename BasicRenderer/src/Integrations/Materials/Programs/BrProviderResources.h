@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -64,9 +65,19 @@ namespace br::render {
 	// A set's resources, for a shader interface that lists them (CLod's displacement interface).
 	std::vector<org::modules::ShaderInterfaceResource> BrProviderResourceList(const BrProviderResourceSet& set);
 
-	// The slot file's define for a union of set names (empty for none): the path tracer's library includes it, and the
-	// preprocess compiles that library with the preprocess's union (ShaderArtifactCompilation.cpp).
+	// The slot file's define for a list of set names (empty for none): the path tracer's library includes it, and the
+	// preprocess compiles that library for each provider registry a launch may have (ShaderArtifactCompilation.cpp).
 	std::vector<org::modules::PipelineShaderDefine> BrProviderResourceSlotDefines(std::span<const std::string> sets);
+	// The sets the path tracer's library names under `registry` (W149): every registered interface the registry names, sorted,
+	// not the requested union, so a program bound mid-run changes no closest hit's slot list (BrProviderResourceSet::slotDefines).
+	std::vector<std::string> BrProviderResourceSlotSets(const slab::mg::ProviderRegistry& registry);
+	// The path tracer's root-constant slots its own library leaves for provider resources (descriptor indices are 64 root
+	// constants, org::shaderapi): 64 less the 35 names pathTrace.lib.hlsl reads that are no provider set's (measured in CS3e: the
+	// library uses 35 + the distinct provider resources it names, 64 with demo.splats, example.wetness and terrain's two sets, 29
+	// resources; the preprocess logs the count, "uses N of 64 descriptor slots"). Registering interfaces whose distinct resources
+	// pass it is an error naming each interface and its count; the library's compile also fails, naming the count. Update it when
+	// the library's own names change.
+	inline constexpr std::size_t kBrProviderResourceSlotBudget = 64 - 35;
 	// Whether a registration of `registry` reads the resource set `set` (ProviderRegistration::resources). A launch seeds from
 	// the program-set archive only the sets its registered providers name (OP9.7); the preprocess compiles the path tracer's
 	// closest hits for each registry's sets alike.

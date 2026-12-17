@@ -81,8 +81,8 @@ void MaterialEvaluateProgramPixel(uint2 pixel, uint64_t visibility, uint bin, ui
     MaterialsTree tree = MaterialsTreeFromForm(form);
 
     // The bin's records: placed by the scan, R words each.
-    StructuredBuffer<uint> recordWordsTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BinRecordWords)];
-    StructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::RecordBases)];
+    StructuredBuffer<uint> recordWordsTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::BinRecordWords)];
+    StructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::RecordBases)];
     RWStructuredBuffer<uint> cursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordCursor)];
     RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordPool)];
     const uint recordWords = recordWordsTable[bin];

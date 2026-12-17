@@ -3,6 +3,7 @@
 
 // The compose lists (Materials_Overhaul_Plan.md §7, OP7.6; MaterialEvaluation.h Stage::Compose): the pixels the Field compose
 // visits (materialOverlayCompose.hlsl), so it runs over them alone rather than the render extent (Materials_Cutover.md W48).
+// Read by their slots, Materials::Slot::Evaluation::<leaf> (materialClassification.hlsli).
 //
 //   Materials::Evaluation::ComposeList          MATERIALS_COMPOSE_LIST_COUNT regions of one uint per pixel of the extent, a pixel
 //                                               packed x | y << 16

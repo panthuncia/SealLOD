@@ -27,7 +27,7 @@ void EvaluateMaterialGroupCS(uint3 dispatchThreadId : SV_DispatchThreadID)
     {
         return;
     }
-    StructuredBuffer<PixelRef> pixelList = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::PixelList)];
+    StructuredBuffer<PixelRef> pixelList = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::PixelList)];
     const PixelRef ref = pixelList[IndirectCommandSignatureRootConstant1 + index];
     MaterialEvaluateProgramPixel(MaterialPixelRefPixel(ref), MaterialPixelRefVisibility(ref), IndirectCommandSignatureRootConstant0, index,
         IndirectCommandSignatureRootConstant2);

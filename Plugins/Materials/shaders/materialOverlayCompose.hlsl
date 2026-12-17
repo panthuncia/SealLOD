@@ -533,7 +533,7 @@ void MaterialsComposeStore(uint2 pixel, bool store, MaterialsTree tree)
 bool MaterialsComposeEntry(uint index, out uint entry)
 {
     entry = 0u;
-    RWStructuredBuffer<uint> list = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::ComposeList)];
+    RWStructuredBuffer<uint> list = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::ComposeList)];
     const uint capacity = MaterialsComposeListCapacity(list);
     if (index >= min(IndirectCommandSignatureRootConstant1, capacity))
     {
@@ -556,7 +556,7 @@ void ComposeFieldCS(uint3 id : SV_DispatchThreadID)
     const uint result = listed ? MaterialsComposePixel(pixel, false, tree) : 0u;
     if (result == 2u)
     {
-        RWStructuredBuffer<uint> formCommands = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::ComposeFormCommands)];
+        RWStructuredBuffer<uint> formCommands = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Evaluation::ComposeFormCommands)];
         MaterialsComposeAppend(formCommands, 0u, MATERIALS_COMPOSE_LIST_FORM, entry);
     }
     MaterialsComposeStore(pixel, result == 1u, tree);

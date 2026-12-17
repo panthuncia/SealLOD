@@ -5,7 +5,9 @@
 // list, and one indirect evaluation per bin. The bins are the host's (its material variants in use); the module counts, scans
 // and lists them (materialClassify.hlsl) and evaluates each bin's pixels with that bin's program (materialEvaluate.hlsl).
 //
-// The buffers, named by the module (materials::evaluation::res, include/Materials/MaterialEvaluation.h):
+// The buffers, named by the module (materials::evaluation::res, include/Materials/Materials.h). The shaders read each by its
+// classification-neutral slot, Materials::Slot::Evaluation::<leaf> (evaluation::SlotName), which every pass maps to its own
+// classification's export of the buffer:
 //   Materials::Evaluation::PixelCounts      uint per bin: the bin's pixels
 //   Materials::Evaluation::WriteCursors     uint per bin: the list's fill cursor
 //   Materials::Evaluation::Offsets          uint per bin: the bin's first pixel in the list (exclusive scan of the counts)
