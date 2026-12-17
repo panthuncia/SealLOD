@@ -135,6 +135,10 @@ struct ContentMaterialPrograms {
 	std::string coverageDispatch;
 	std::size_t coverageCases = 0;
 	std::size_t coverageRayBundles = 0;
+	// The terrain RVT's land-form bake (W116): recorded page generation bundles compiled again with its defines, and how many of
+	// those a run had recorded already (the same bundle, so the same key).
+	std::size_t terrainBakeBundles = 0;
+	std::size_t terrainBakeBundlesRecorded = 0;
 	std::string Describe() const;
 };
 ContentMaterialPrograms PreprocessMaterialPrograms(const MaterialProgramPreprocess& request);

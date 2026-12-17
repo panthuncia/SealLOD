@@ -300,17 +300,7 @@ namespace br::render {
 		return graph;
 	}
 
-	terrain::Options::HostBake BrTerrainRvtBake() {
-		terrain::Options::HostBake bake;
-		if (BrTerrainMaterialFormInUse() != TerrainMaterialForm::Land) return bake;
-		// BR_TERRAIN_HOST_BAKE=0 keeps the module's own bake under the land form (a comparison switch: what the bake changes).
-		static const bool hostBake = [] {
-			const char* value = std::getenv("BR_TERRAIN_HOST_BAKE");
-			const bool on = !value || std::string_view(value) != "0";
-			if (!on) spdlog::info("Terrain: the RVT bakes the module's evaluation under the land form (BR_TERRAIN_HOST_BAKE=0)");
-			return on;
-		}();
-		if (!hostBake) return bake;
+	std::optional<terrain::Options::HostBake> BrTerrainLandRvtBake() {
 		// Made once: the bake row's program and block do not change within a run.
 		static const std::optional<terrain::Options::HostBake> made = []() -> std::optional<terrain::Options::HostBake> {
 			try {
@@ -349,6 +339,21 @@ namespace br::render {
 				return std::nullopt;
 			}
 		}();
+		return made;
+	}
+
+	terrain::Options::HostBake BrTerrainRvtBake() {
+		terrain::Options::HostBake bake;
+		if (BrTerrainMaterialFormInUse() != TerrainMaterialForm::Land) return bake;
+		// BR_TERRAIN_HOST_BAKE=0 keeps the module's own bake under the land form (a comparison switch: what the bake changes).
+		static const bool hostBake = [] {
+			const char* value = std::getenv("BR_TERRAIN_HOST_BAKE");
+			const bool on = !value || std::string_view(value) != "0";
+			if (!on) spdlog::info("Terrain: the RVT bakes the module's evaluation under the land form (BR_TERRAIN_HOST_BAKE=0)");
+			return on;
+		}();
+		if (!hostBake) return bake;
+		const std::optional<terrain::Options::HostBake> made = BrTerrainLandRvtBake();
 		return made ? *made : bake;
 	}
 

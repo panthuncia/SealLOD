@@ -1,6 +1,7 @@
 #include "Runtime/IO/ReadbackCaptureService.h"
 
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cstring>
 #include <stdexcept>
@@ -36,6 +37,9 @@ struct FrameReadbackCaptures::Request {
 	std::shared_ptr<org::Resource> readbackResource; // Or a destination the requester made (AwaitCopy).
 	uint64_t totalBytes = 0;
 	std::optional<uint32_t> fillAfter; // After-graph: every word of the buffer set to this after the copy.
+	bool afterGraph = false;
+	std::chrono::steady_clock::time_point asked = std::chrono::steady_clock::now();
+	uint32_t submissions = 0; // after-graph: the submissions it went out in (a failed queued one is retried)
 };
 
 struct FrameReadbackCaptures::Site {
@@ -268,6 +272,7 @@ void FrameReadbackCaptures::RequestReadbackCapture(const std::string& passName, 
 	std::scoped_lock lock(m_mutex);
 	if (!m_accepting) return;
 	if (passName == kReadbackAfterGraph) {
+		request->afterGraph = true;
 		m_afterGraph.push_back(std::move(request));
 		return;
 	}
@@ -283,6 +288,7 @@ void FrameReadbackCaptures::RequestReadbackAndFillAfterGraph(org::Resource* buff
 	request->result.desc.kind = ReadbackResourceKind::Buffer;
 	request->result.desc.resourceId = buffer->GetGlobalResourceID();
 	request->fillAfter = word;
+	request->afterGraph = true;
 	std::scoped_lock lock(m_mutex);
 	if (m_accepting) m_afterGraph.push_back(std::move(request));
 }
@@ -402,7 +408,10 @@ void FrameReadbackCaptures::SubmitAfterGraph(org::ExternalClient& client, uint32
 		}
 	}
 	std::scoped_lock lock(m_mutex);
-	for (auto& request : recorded) m_inFlight.push_back({signal.timeline, signal.value, std::move(request), {}, signal.failed});
+	for (auto& request : recorded) {
+		++request->submissions;
+		m_inFlight.push_back({signal.timeline, signal.value, std::move(request), {}, signal.failed});
+	}
 }
 
 void FrameReadbackCaptures::NoteFrameSubmitted(rhi::Timeline frameFence, uint64_t value) {
@@ -441,6 +450,14 @@ void FrameReadbackCaptures::ProcessCompleted() {
 		}
 	}
 	for (auto& request : completed) {
+		// A prompt answer comes a frame or three after the request. A slow one is C9 (Materials_Cutover.md: a capture asked for
+		// just before a rebuild waited seconds); W10's retry in the program table is there for it.
+		if (request->afterGraph) {
+			const double waitedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - request->asked).count();
+			if (waitedMs > 500.0)
+				spdlog::warn("ReadbackCapture: an after-graph capture of '{}' answered {:.0f} ms after its request ({} submission(s); C9)",
+					request->resource ? request->resource->GetName() : std::string("?"), waitedMs, request->submissions);
+		}
 		auto& result = request->result;
 		result.data.resize(request->totalBytes);
 		void* mapped = nullptr;

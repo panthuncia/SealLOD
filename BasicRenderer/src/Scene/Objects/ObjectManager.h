@@ -134,6 +134,11 @@ public:
 		// is awaiting publication.
 		return m_drawRecordVisibilityGenerations.size();
 	}
+	// The instance transform journal's write sequence now: a published version with writeSequence at or past it holds every
+	// transform written so far (PublishedObjectBufferState, kObjectInstanceTransformVariant).
+	std::uint64_t InstanceTransformWriteSequence() const {
+		return m_perInstanceTransformBuffers ? m_perInstanceTransformBuffers->VersionedGraphWriteSequence() : 0u;
+	}
 	std::uint64_t GetResidentInstanceTransformCount() const {
 		return m_perInstanceTransformBuffers
 			? m_perInstanceTransformBuffers->GetBufferSize() / sizeof(PerInstanceTransformCB)

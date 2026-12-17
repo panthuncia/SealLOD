@@ -730,6 +730,21 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		result.derivedFailures.push_back("coverage dispatch: " + error);
 	}
 
+	// The terrain RVT's host bake under the land form (W116): every recorded page generation pipeline (the custom form's, which
+	// a run with the RVT records) compiled again with the bake's defines after its own, as Terrain.cpp's DeclareBake appends
+	// them, so a land-form launch finds it whichever form the recorded runs used.
+	if (const auto bake = br::render::BrTerrainLandRvtBake()) {
+		std::vector<std::pair<std::wstring, std::wstring>> trailing = { { L"TERRAIN_RVT_HOST_BAKE", L"1" } };
+		for (const auto& define : bake->defines) trailing.emplace_back(define.name, define.value);
+		InitializeShaderArtifactCompiler();
+		result.terrainBakeBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithTrailingDefines(trailing,
+			[](const ShaderInfo& compute) {
+				return compute.entryPoint == L"TerrainRvtGeneratePagesCS" && compute.filename.ends_with(L"TerrainRvt.hlsl");
+			}, &result.terrainBakeBundlesRecorded);
+	} else {
+		result.derivedFailures.push_back("terrain RVT bake (land form): its program did not compile");
+	}
+
 	// The provider resource sets the written programs read (OP8.2, BrProviderResources.h): written as the set a runtime starts
 	// with, so a warm launch declares them from its first graph and holds no program. The path tracer's library names their
 	// resources (its slot file), after the coverage dispatch's defines, as the runtime compiles it (MakePathTraceState).
@@ -890,7 +905,8 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 		coverageDispatch.empty() ? "none" : coverageDispatch, coverageCases, coverageRayBundles, pathTraceHits,
 		derivedFailures.size(), archiveWritten ? "" : " (not written)", generation, content, archived, usage, usageUnreadable, knownCompiled,
 		notReproduced, dropped, archiveRejected.empty() ? std::string() : "; the previous archive was another build's: " + archiveRejected) +
-		std::format("; {} known programs renamed, {} recorded bundles compiled with their new files", renamedPrograms, renamedBundles);
+		std::format("; {} known programs renamed, {} recorded bundles compiled with their new files", renamedPrograms, renamedBundles) +
+		std::format("; terrain RVT land bake: {} bundles compiled ({} as recorded)", terrainBakeBundles, terrainBakeBundlesRecorded);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const

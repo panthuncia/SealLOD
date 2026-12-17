@@ -264,7 +264,7 @@ void Renderer::Cleanup() {
     // These hold flecs queries, which must go before the world does.
     m_frameBuild.reset();
     m_epochBuilds.clear();
-    m_vsmTransformChangedQuery.reset();
+    m_clodInstanceChanges.reset();
     m_debugSceneSnapshots.reset();
     m_publishedResourceEntities.clear();
     // CLod's diagnostics directory lists this renderer's resources; it empties with the ECS world they were published in before.

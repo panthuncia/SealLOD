@@ -202,7 +202,7 @@ namespace {
 			st.type = {BaseType::Vector2, Space::None};
 			st.requirements.bits = kRequireTexcoord;
 			r.Register(std::move(st));
-			// record_list.mtlx's record list (OP9.2): UV set 0 in kSplatGrid cells, served by the test host from g_lists
+			// record_list.mtlx's record list (OP9.2): UV set 0 in kSplatGrid cells, served through the descriptor heap (heap buffers 0 and 1)
 			// (materials_program_host.hlsli: the state at row 0, the export at row 4). test.unregistered stays unregistered.
 			add("test.splat_index", BaseType::Integer);
 			ProviderRegistration splats;
@@ -514,7 +514,7 @@ namespace {
 		std::vector<std::array<uint32_t, 4>> dynamic;
 		std::array<uint32_t, 4> params{};
 		std::array<uint32_t, 4> instanceParams{}; // g_params[1]: the per-instance table's first row, object id, program
-		std::vector<std::array<uint32_t, 4>> lists; // g_lists: test.splats' state (kListStateRows), then its export
+		std::vector<std::array<uint32_t, 4>> lists; // test.splats' state (kListStateRows), then its export
 	};
 
 	std::array<float, 4> Pad(const Value &v) {
@@ -563,7 +563,7 @@ namespace {
 		return in;
 	}
 
-	// g_lists for a program reading test.splats: the state (available unless `unavailable`; the cell grid), the cells' headers
+	// The list rows for a program reading test.splats: the state (available unless `unavailable`; the cell grid), the cells' headers
 	// and the records as LayoutRecord places them; and each point's cell's records for the reference (none outside [0, 1]^2 or
 	// when unavailable). A texture handle is (the file's id, address modes 0: periodic, streaming id 0, packed bits 0), no
 	// texture both indices invalid.
@@ -1026,7 +1026,8 @@ namespace {
 		const std::wstring file = L"MATERIAL_PROGRAM_FILE=\"" + std::wstring(g.includePath.begin(), g.includePath.end()) + L"\"";
 		const std::wstring ns = L"MATERIAL_PROGRAM=" + std::wstring(g.ns.begin(), g.ns.end());
 		const std::vector<std::wstring> includes = {SLAB_GPU_TEST_INCLUDE_DIR, MATERIALS_CODEGEN_DATA_DIR, OutputRoot().wstring()};
-		return CompileComputeShader(MATERIALS_CODEGEN_TEST_SHADER, includes, {file, ns}, nullptr, L"cs_6_2");
+		// SM 6.6: the record lists load through ResourceDescriptorHeap, as in the renderer (W108).
+		return CompileComputeShader(MATERIALS_CODEGEN_TEST_SHADER, includes, {file, ns}, nullptr, L"cs_6_6");
 	}
 
 	void Run(Case &c, const std::vector<uint8_t> &shader) {
@@ -1072,14 +1073,21 @@ namespace {
 															 Bytes(points[0].dynamic),
 															 Bytes(params),
 															 Bytes(BakedSlabTables().fuzz),
-															 Bytes(points[0].lists),
+															 // t9: unused (the lists are served through the heap since CS4, W108).
+															 std::vector<uint8_t>(16u, 0u),
 															 // The slab tables (t10..t12): a parameter fold merges in the program (materialFold.hlsli).
 															 Bytes(BakedSlabTables().ggx),
 															 Bytes(BakedSlabTables().fon),
 															 Bytes(BakedSlabTables().average)};
 		const Layout layout = LayoutOf(g);
 		const size_t bytes = static_cast<size_t>(kPoints) * layout.Stride() * sizeof(float);
-		const std::vector<uint8_t> out = RunOnGpu(shader, buffers, bytes, kPoints);
+		// The heap: the state rows at [0], the export (its rows numbered from its own start) at [1].
+		const auto &rows = points[0].lists;
+		const size_t stateRows = std::min<size_t>(rows.size(), kListStateRows);
+		const std::vector<std::vector<uint8_t>> lists = {
+			Bytes(std::vector<std::array<uint32_t, 4>>(rows.begin(), rows.begin() + stateRows)),
+			Bytes(std::vector<std::array<uint32_t, 4>>(rows.begin() + stateRows, rows.end()))};
+		const std::vector<uint8_t> out = RunOnGpu(shader, buffers, bytes, kPoints, lists);
 		c.values.resize(bytes / sizeof(float));
 		std::memcpy(c.values.data(), out.data(), bytes);
 		CheckCase(c, points);

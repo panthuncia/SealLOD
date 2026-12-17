@@ -16,8 +16,6 @@
 #define MATERIALS_VIEW_ADDRESSING_UV 1u           // ViewAddressing::Uv
 #define MATERIALS_VIEW_ABSENT 0xFFFFFFFFu
 
-// A host that serves no resource view (the codegen test, without a descriptor heap) defines MATERIALS_HOST_NO_VIEWS.
-#ifndef MATERIALS_HOST_NO_VIEWS
 float4 MaterialsViewTexel(Texture2D<float4> t, int2 p, int2 size)
 {
     return t.Load(int3(clamp(p, int2(0, 0), size - 1), 0));
@@ -86,7 +84,6 @@ bool MaterialsViewRead(uint addressing, float4 c, float4 cx, float4 cy, uint exp
     ddy = dU * uvy.x + dV * uvy.y;
     return true;
 }
-#endif
 
 // --- Record lists (OP9.2; Materials_Overhaul_Plan.md §11.5 "Record lists") ------------------------------------------------------
 // A record list is a resource view whose export is a StructuredBuffer<uint4>: rows [0, cells) are the cells' headers (x: the
@@ -94,11 +91,7 @@ bool MaterialsViewRead(uint addressing, float4 c, float4 cx, float4 cy, uint exp
 // the view's ([0].x available this frame; [1], [2] the planar rows for world-planar) and [3].xy the cell grid over [0, 1]^2.
 // Without the state or the export, when unavailable, or outside [0, 1]^2, the list is empty (count 0: every field reads its
 // default). The generated code reads MaterialsListOpen once per read and MaterialsListRow for a field's row.
-//
-// A host may serve the buffers itself (the codegen test does): define MATERIALS_HOST_LIST_LOADS and
-// uint4 MaterialsHostListStateRow(uint stateIndex, uint row) and uint4 MaterialsHostListRow(uint exportIndex, uint row).
 
-#ifndef MATERIALS_HOST_LIST_LOADS
 uint4 MaterialsHostListStateRow(uint stateIndex, uint row)
 {
     StructuredBuffer<uint4> state = ResourceDescriptorHeap[stateIndex];
@@ -110,7 +103,6 @@ uint4 MaterialsHostListRow(uint exportIndex, uint row)
     StructuredBuffer<uint4> records = ResourceDescriptorHeap[NonUniformResourceIndex(exportIndex)];
     return records[row];
 }
-#endif
 
 struct MaterialsList
 {

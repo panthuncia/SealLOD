@@ -1166,7 +1166,8 @@ and `Mix(Exact)` folds and over-budget imports go through the fit's cover moves.
     - The layered furnace within 1e-3 for every kind under every cover, white bases included.
     - The reciprocity test within its stated limit, fuzz included.
     - `MaterialsSurfaceGpuTests.compose` with one bound for every plan (W67 closed), or the residual recorded in W67.
-    - The per-kind checks in `SlabKindGenericTests` and `SlabKindGenericGpuTests`; `SlabFitTests` and
+    - The per-kind checks in `SlabKindGenericTests` and `SlabKindGenericGpuTests` (the GPU's per-kind fit checks are
+      `MaterialsSurfaceGpuTests.registered`'s, W102); `SlabFitTests` and
       `MaterialFitCompileTests` updated.
   - T3: images change only where fuzz or a cover-move plan is. Those changes are attributed against the reference and judged
     raster against path traced within the blend tolerance. The scenarios: `kind-mix`, `kind-mix-pt`, `program-kinds`,
@@ -2185,6 +2186,19 @@ format. Each stage has a §17 row.
     example providers uses 64 of 64 (Cutover W149). D124 read, not fixed: the two-frame moved and settled window is the likely gap
     (Cutover D124). D127 opened (the upscaler's ahead allocation fails with `eErrorInvalidParameter` in a fifth of preparations).
     W16 not done (proposal in the stage report).
+  - **As built, CS4.** D124 fixed at its cause: the moved-caster window was keyed on the host's ECS marks, while the GPU
+    reads the instance transforms of the frame's published object buffers, which trail the scene sync by about two frames even
+    idle; at the move and settled frames the invalidation and the culling saw the old transform, so the stage's static pages
+    kept no shadow. `BrCLodInstanceChanges` (one per renderer now) reports a change moved until the frame's published instance
+    transform version holds the object's last write, then settled (`BeginFrame`, `PublishedObjectBufferState`); CLod's contract
+    says "changed" is as the frame's GPU work sees it, CLod's code unchanged. Proved by a deterministic repro (a 40-frame wait
+    before the first row) that failed before and passes, and the full default demo set twice (D124's steps pass both times).
+    Workarounds: W39 (CLod's pick record names host words), W108 (the codegen test at SM 6.6 through a descriptor heap, both
+    host defines gone), W116 (the preprocess compiles the land form's RVT bake variant) closed; W53 (OP7.6a had done it) and
+    W102 (the plan now names the test that checks the GPU fit per kind) closed as already done; W10 kept with a slow-answer
+    warning (every slow answer in the demo set was D130), W118 and W119 kept. D127 narrowed to the first allocation of each
+    upscaler feature per launch. Opened: D128 (VSM reset on every rebuild of its epoch), D129 (the frame placement rebuild after a
+    configuration change: needed by ORG's design), D130 (single-frame captures write on the readback thread).
 
 ## 12. Substrate as a reference
 
@@ -2429,6 +2443,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | CS3c (D119, W103) | Done 2026-12-17, uncommitted | §11.6 "As built, CS3c-2". **Closed:** D119 (cross checks on the HDR before the upscaler; 15 of 15 launches pass, the upscaled image would have failed 5 of 15), W103 (handles beyond 2D). **Opened:** W164 (the gate skips terrain's pre side until the next pre snapshot). **Checks:** build (demo and 116 test executables), ctest 283 of 283, MaterialsCodegenGpuTests with `texture_handles.mtlx` (a mutated CPU twin fails each of the three nodes), the default heap path compiled at cs_6_6, demo preprocess (0 gaps), the affected demo set. Not run: SaveLab (no SARP shader changed). |
 | CS3d (D119 bounds, D123, W164, W11) | Done 2026-12-17, uncommitted | §11.6 "As built, CS3d". **Closed:** W11 (slots `Materials::Slot::<plane>`), W164, D123 (no material defect; W140's missing bounce), D125 (found and fixed). **Opened:** D124 (a long render-thread stall, or a busy full demo set, leaves a step's new casters unshadowed; predates CS3d), D126 (`Failed to set DLSS constants`, Streamline `eErrorInvalidParameter` at a configuration's frame index 1, intermittent since this build), W165. **Checks:** build (demo and 116 test executables) and full build, ctest 195 of 195, demo preprocess (0 gaps), two full default demo sets and the affected scenarios (see the stage report), cost, SARP shaders-only preprocess and one SaveLab launch. |
 | CS3e (D126, evaluation slots, W149) | Done 2026-12-17, uncommitted | §11.6 "As built, CS3e". **Closed:** D126, W149 (option A). **Opened:** D127. **Read, open:** D124. **Checks:** build (all and the demo), ctest 195 of 195, demo preprocess (88 programs, 0 gaps), the full default demo set once (fails only on D124's signature, `gltf-extensions` and `usd-materials` base steps; both pass alone), 37 path traced launches of the D126 scenarios without the error (Cutover D126; the race itself did not recur), cost twice interleaved (one 2 microsecond flag per run, on different passes each time: noise at D97's floor), SARP full preprocess (the content fingerprint covers `ShaderArtifactCompilation.cpp`; 924 s, 0 gaps) and one SaveLab census launch (0 compiled; `EvaluateMaterialGroupsPass` +5.4% against the stage start of 2026-12-16, from another session, the unattributed drift the brief names; no interleaved pre/post possible with the fingerprint changed). |
+| CS4 (D124, workarounds, D127) | Done 2026-12-17, uncommitted | §11.6 "As built, CS4". **Closed:** D124, W39, W53, W102, W108, W116. **Kept:** W10 (with a diagnostic), W118, W119. **Diagnosed, open:** D127. **Opened:** D128, D129, D130. **Checks:** build (demo and 116 test executables), ctest 195 of 195, `MaterialsCodegenGpuTests` on the hardware GPU and on WARP (uncached, 86 of 86), demo preprocess (88 programs, 0 gaps), the D124 repro (run 20261217_133146), the full default demo set twice (20261217_134755: every D124 step passes, one A/A-noise miss in `custom-surface` w1 against ground, p99_abs 0.06503 against 0.065, a scenario with no moving object; 20261217_141404: 115 of 115), a land-form launch after the preprocess (20261217_141236, 0 compiled), SARP deploy and full preprocess (20261217_143909: 48 programs, 0 gaps) and SaveLab (20261217_144154: 0 compiled in every pose; `EvaluateMaterialGroupsPass` against the stage-start numbers census -1.3%, terrain +2.5%, terrain-rays +8.3%, terrain-grass +4.3%, and against CS3d's 20261217_101908 -3.2%, -4.1%, +3.6%, -2.9%: mixed signs, session drift with no CS4 change on that pass; no interleaved pre/post, the content fingerprint moved with `ShaderArtifactCompilation.cpp`; `terrain-pt`'s first launch never committed its static scene (import queue stuck at 16356, committed scene sequence 0: the open radius-20 static publication stall), its rerun 20261217_144738 passed with `PathTracePass` 11.267 ms, CS3d's 11.268) |
 | OP10 (Skyrim content) | Not planned; next | Follows OP9's close-out (done 2026-12-16), with its own §11.x and owner questions (§11's OP10 row). |
 
 Open issues (not blocking a gate):

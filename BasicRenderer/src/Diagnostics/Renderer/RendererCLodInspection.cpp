@@ -128,7 +128,7 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 	if (pathTraced && m_clodRayTracingSystem) {
 		for (const auto& hit : m_clodRayTracingSystem->GetPickedHits()) {
 			pending->frame.pathTracedHits.push_back({ hit.x, hit.y, hit.drawRecord, hit.assemblyTransform, hit.globalGroup, hit.localMeshlet,
-				hit.primitive, hit.materialSlot, hit.paletteBase, hit.materialDataIndex });
+				hit.primitive, hit.materialSlot, hit.paletteBase, hit.hostWord }); // hostWord: the material row pathTrace.lib.hlsl records
 		}
 	}
 	pending->frame.reyesPatchIndexBase = CLodReyesPatchVisibilityIndexBase(m_materialEvaluationInputs.visibleClusterCapacity);

@@ -48,6 +48,7 @@ namespace br::pipeline { class PipelineRecipe; }
 
 namespace br::render {
 
+class BrCLodInstanceChanges;
 class DebugSceneSnapshotService;
 class UpscalingGenerationService;
 
@@ -209,9 +210,9 @@ struct FrameBuildInputs {
     std::shared_ptr<DebugSceneSnapshotService> debugSnapshots;
     bool drawBoundingSpheres = false;
 
-    // The objects whose transforms changed this frame, for virtual shadow page invalidation. Made once on the render
-    // thread: making a flecs query writes the world.
-    std::shared_ptr<flecs::query<const Components::ObjectDrawInfo>> vsmTransformChangedQuery;
+    // The shadow casters whose transforms changed, for virtual shadow page invalidation. Made once on the render thread:
+    // making its flecs query writes the world. The renderer starts its frames (BeginFrame).
+    std::shared_ptr<BrCLodInstanceChanges> movedShadowCasters;
 
     // The frame graph's extensions, in build order: the ids the host has a factory for (Renderer::RegisterFrameHostExtensions).
     // The list changes only when the recipe's extension ids do, so a recipe change does not change the host's configuration.

@@ -1954,29 +1954,48 @@ std::size_t PSOManager::PrecompileRecordedShaderBundlesRenamingDefines(
 std::size_t PSOManager::PrecompileRecordedShaderBundlesWithLeadingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
     const std::function<bool(const ShaderInfo& compute)>& select)
 {
+    return PrecompileRecordedShaderBundlesWithAddedDefines(defines, select, true, nullptr);
+}
+
+std::size_t PSOManager::PrecompileRecordedShaderBundlesWithTrailingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
+    const std::function<bool(const ShaderInfo& compute)>& select, std::size_t* alreadyRecorded)
+{
+    return PrecompileRecordedShaderBundlesWithAddedDefines(defines, select, false, alreadyRecorded);
+}
+
+std::size_t PSOManager::PrecompileRecordedShaderBundlesWithAddedDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
+    const std::function<bool(const ShaderInfo& compute)>& select, bool leading, std::size_t* alreadyRecorded)
+{
     std::vector<std::unique_ptr<RecordedShaderBundle>> bundles;
+    std::unordered_set<std::string> recordedBundles; // every recorded compute bundle, as serialized, for alreadyRecorded
     {
         std::unordered_set<std::string> seen;
         std::ifstream in(ShaderBundleManifestPath(), std::ios::binary);
         for (std::string line; std::getline(in, line);) {
             if (line.empty()) continue;
             auto recorded = ParseShaderBundle(line);
+            if (alreadyRecorded && recorded && !recorded->library && recorded->bundle.computeShader)
+                recordedBundles.insert(SerializeShaderBundle(recorded->bundle));
             if (!recorded || recorded->library || !recorded->bundle.computeShader || !select(*recorded->bundle.computeShader)) continue;
             bool has = false;
             for (const auto& define : recorded->bundle.defines)
                 for (const auto& [name, value] : defines) has = has || (define.Name && name == define.Name);
             if (has) continue;
-            // The define's strings are recorded->strings[2i], [2i + 1] (ParseManifestDefines): rebuilt with the new ones first.
+            // The define's strings are recorded->strings[2i], [2i + 1] (ParseManifestDefines): rebuilt with the new ones first or last.
             std::vector<std::wstring> strings;
             strings.reserve((defines.size() + recorded->bundle.defines.size()) * 2);
-            for (const auto& [name, value] : defines) {
-                strings.push_back(name);
-                strings.push_back(value);
-            }
+            const auto addNew = [&] {
+                for (const auto& [name, value] : defines) {
+                    strings.push_back(name);
+                    strings.push_back(value);
+                }
+            };
+            if (leading) addNew();
             for (std::size_t index = 0; index < recorded->bundle.defines.size(); ++index) {
                 strings.push_back(recorded->strings[index * 2]);
                 strings.push_back(recorded->strings[index * 2 + 1]);
             }
+            if (!leading) addNew();
             recorded->strings = std::move(strings);
             recorded->bundle.defines.clear();
             for (std::size_t index = 0; index * 2 < recorded->strings.size(); ++index)
@@ -1984,14 +2003,18 @@ std::size_t PSOManager::PrecompileRecordedShaderBundlesWithLeadingDefines(const 
             if (seen.insert(SerializeShaderBundle(recorded->bundle)).second) bundles.push_back(std::move(recorded));
         }
     }
+    if (alreadyRecorded) {
+        *alreadyRecorded = 0;
+        for (const auto& bundle : bundles) *alreadyRecorded += recordedBundles.contains(SerializeShaderBundle(bundle->bundle)) ? 1u : 0u;
+    }
     std::atomic<std::size_t> compiled{ 0 };
-    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundlesWithLeadingDefines", bundles.size(), [&](std::size_t index) {
+    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundlesWithAddedDefines", bundles.size(), [&](std::size_t index) {
         try {
             CompileShadersForBackend(bundles[index]->bundle, rhi::Backend::D3D12);
             compiled.fetch_add(1, std::memory_order_relaxed);
         }
         catch (const std::exception& error) {
-            spdlog::warn("Recorded shader bundle {} does not compile with its leading defines: {}",
+            spdlog::warn("Recorded shader bundle {} does not compile with its added defines: {}",
                 ws2s(bundles[index]->bundle.computeShader->filename), error.what());
         }
     });

@@ -135,8 +135,8 @@ includes `materialKernel.hlsli`.
   coordinate: the first read emits the open into a variable the others share (OP9.3, W104 closed; generator version 16). A `filename` field becomes a `MaterialsTexture` through `MaterialsDataTexture(row)`, and an `image`
   whose `file` is one samples it with role `MATERIALS_ROLE_DATA`, or returns its `default` when the handle is not valid.
   The texture is not a binding role. `GeneratedProgram::lists` (an `HlslList` per provider) and `HlslSample::data` describe
-  these to the host. A host can serve the buffers itself with `MATERIALS_HOST_LIST_LOADS`, and compile views out with
-  `MATERIALS_HOST_NO_VIEWS` (the WARP codegen test does both, W108). A program with no list reads generates the same
+  these to the host. The buffers load through `ResourceDescriptorHeap` (SM 6.6), in every host: the codegen test serves
+  them from a heap too (W108, closed in CS4). A program with no list reads generates the same
   text as before, so the generator version did not move.
 - (OP9.3) A fold (`br_fold_sum_<T>`, `br_fold_argmax_<T>`, `br_fold_mix_brsurface` over `br_fold_index`; language reference
   §3.8) is one `[loop]` over `n = clamp(count, 0, max)` (`fn<id>`), the canonical graph's loop region (the nodes between the

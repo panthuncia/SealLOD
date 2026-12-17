@@ -128,6 +128,11 @@ public:
     // generated include keeps them out of the manifest). Returns the bundles compiled; failures are logged.
     std::size_t PrecompileRecordedShaderBundlesWithLeadingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
         const std::function<bool(const ShaderInfo& compute)>& select);
+    // The same with `defines` after their own: a variant a pass declares by appending defines (the terrain RVT's host bake,
+    // TERRAIN_RVT_HOST_BAKE and the land form's program; Materials_Cutover.md W116). `alreadyRecorded`, when given, counts the
+    // bundles made that the manifest already holds as they are (a run recorded the same variant), which checks the order.
+    std::size_t PrecompileRecordedShaderBundlesWithTrailingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
+        const std::function<bool(const ShaderInfo& compute)>& select, std::size_t* alreadyRecorded = nullptr);
 
     // Compiles and creates the state object on the calling thread, unless the same recipe was made before. Throws when the
     // primary backend isn't D3D12. It has no peer-backend build: ResolvePipeline leaves it absent, so its pass must stay on
@@ -177,6 +182,8 @@ public:
     static bool DiscardStoredShaders(uint64_t storeKeyHigh, uint64_t storeKeyLow);
 
 private:
+    std::size_t PrecompileRecordedShaderBundlesWithAddedDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
+        const std::function<bool(const ShaderInfo& compute)>& select, bool leading, std::size_t* alreadyRecorded);
     // The permutation caches' compute pipelines (deferred shading, software raster, ...), primary device only. Passes declare
     // theirs through org::RenderPassBuilder::Pipeline instead.
     br::PipelineState MakeComputePipeline(rhi::PipelineLayoutHandle layout,

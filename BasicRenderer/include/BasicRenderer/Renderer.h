@@ -91,6 +91,7 @@ class FrameBuildWorker;
 struct FrameInterface;
 struct FramePassDeclaration;
 struct ResolutionObjects;
+class BrCLodInstanceChanges;
 class DebugSceneSnapshotService;
 class RendererFrameInputs;
 class TextureJobGraph;
@@ -518,8 +519,9 @@ private:
     uint64_t m_frameBuildSerial = 0;
     // Made once: its ECS queries write the world, which a build on another thread must not.
     std::shared_ptr<br::render::DebugSceneSnapshotService> m_debugSceneSnapshots;
-    // Made once, for the same reason: virtual shadow page invalidation's changed-transform query (FrameBuildInputs).
-    std::shared_ptr<flecs::query<const Components::ObjectDrawInfo>> m_vsmTransformChangedQuery;
+    // Made once, for the same reason: CLod's moved shadow casters (FrameBuildInputs), whose query writes the world. One
+    // for every build, since it follows each change until the published transforms hold it (BeginFrame, D124).
+    std::shared_ptr<br::render::BrCLodInstanceChanges> m_clodInstanceChanges;
     // The resources builds published in the ECS directory, by name (FrameBuild.h, ResourceEntityWrite::directoryKey).
     // Each with the host epoch whose build published it: a build drops only its own epochs' entries it does not publish again.
     struct PublishedResourceEntity {

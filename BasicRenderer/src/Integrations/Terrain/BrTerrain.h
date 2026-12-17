@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <Terrain/Terrain.h>
@@ -91,5 +92,8 @@ namespace br::render {
 	// custom form, with BR_TERRAIN_HOST_BAKE=0, or with an error logged when the program does not compile (the module's own bake
 	// then).
 	terrain::Options::HostBake BrTerrainRvtBake();
+	// The land form's host bake whatever form the run uses, made once (null when its program does not compile): what
+	// BrTerrainRvtBake returns under the land form, and what the preprocess compiles the bake variant with (W116).
+	std::optional<terrain::Options::HostBake> BrTerrainLandRvtBake();
 
 } // namespace br::render

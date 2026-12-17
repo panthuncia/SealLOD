@@ -43,6 +43,7 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Integrations/CLod/BrCLodBindings.h"
+#include "Integrations/CLod/BrCLodInstanceChanges.h"
 #include "Runtime/Resources/ResourceManager.h"
 #include "Lighting/Environment/RenderPasses/EnvironmentFilterPass.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
@@ -1661,6 +1662,18 @@ void Renderer::Update(float elapsedSeconds) {
             m_preparationFrameIndex < m_presentationColorResources.size()) {
             m_dynamicPresentationColor->SetResource(
                 m_presentationColorResources[m_preparationFrameIndex]);
+        }
+        // CLod's moved shadow casters this frame, against the instance transforms the frame's published object buffers hold
+        // (BrCLodInstanceChanges, D124).
+        if (m_clodInstanceChanges) {
+            std::optional<std::uint64_t> publishedTransforms;
+            if (const auto& published = m_context.publishedRendererState) {
+                if (const auto objects = published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>()) {
+                    if (const auto version = objects->FindVersion(br::render::kObjectInstanceTransformVariant))
+                        publishedTransforms = version->writeSequence;
+                }
+            }
+            m_clodInstanceChanges->BeginFrame(publishedTransforms);
         }
         ExecuteFrameGraph(context);
     });

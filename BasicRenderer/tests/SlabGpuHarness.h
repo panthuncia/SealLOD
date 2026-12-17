@@ -16,6 +16,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -423,12 +424,14 @@ namespace slab_gpu_test {
 	}
 
 	// Runs the shader once over groupsX groups, inputs[i] bound as root SRV ti, and returns the outputBytes of the UAV u0.
+	// heapBuffers[i], when given, is a StructuredBuffer<uint4> at ResourceDescriptorHeap[i] (the root signature indexes the heap
+	// directly; the shader needs SM 6.6), as a renderer serves its resources.
 	// Each call has its own list and fence and records in parallel; every call submits to the process's one compute queue
 	// (TestQueue). On WARP calls are serialized process-wide: WARP's shader JIT crashes intermittently (d3d10warp FeCleanup::Pass2, in
 	// Task_CompileShader) when several WARP devices compile at once, seen in 6 of 48 loaded SlabComposeGpuTests runs
 	// (2026-12-07).
 	inline std::vector<uint8_t> RunOnGpu(const std::vector<uint8_t>& shader, const std::vector<std::vector<uint8_t>>& inputs, size_t outputBytes,
-		uint32_t groupsX) {
+		uint32_t groupsX, const std::vector<std::vector<uint8_t>>& heapBuffers = {}) {
 		static std::mutex warpMutex;
 		bool isWarp = false;
 		ID3D12Device* const device = TestDevice(isWarp);
@@ -456,7 +459,30 @@ namespace slab_gpu_test {
 		D3D12_ROOT_SIGNATURE_DESC rootDesc{ static_cast<UINT>(parameters.size()), parameters.data(), 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE };
 		ComPtr<ID3DBlob> rootBlob;
 		ComPtr<ID3DBlob> rootErrors;
-		Check(D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &rootBlob, &rootErrors), "root signature");
+		if (heapBuffers.empty()) {
+			Check(D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &rootBlob, &rootErrors), "root signature");
+		} else {
+			// The same parameters in a 1.1 signature that indexes the heap directly.
+			std::vector<D3D12_ROOT_PARAMETER1> parameters1(parameters.size());
+			for (size_t i = 0; i < parameters.size(); ++i) {
+				parameters1[i].ParameterType = parameters[i].ParameterType;
+				parameters1[i].ShaderVisibility = parameters[i].ShaderVisibility;
+				if (parameters[i].ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS) {
+					parameters1[i].Constants = parameters[i].Constants;
+				} else {
+					parameters1[i].Descriptor = { parameters[i].Descriptor.ShaderRegister, parameters[i].Descriptor.RegisterSpace,
+						D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE };
+				}
+			}
+			D3D12_VERSIONED_ROOT_SIGNATURE_DESC versioned{};
+			versioned.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+			versioned.Desc_1_1 = { static_cast<UINT>(parameters1.size()), parameters1.data(), 0, nullptr,
+				D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED };
+			if (FAILED(D3D12SerializeVersionedRootSignature(&versioned, &rootBlob, &rootErrors)) && rootErrors) {
+				std::fprintf(stderr, "%s\n", static_cast<const char*>(rootErrors->GetBufferPointer()));
+			}
+			Require(rootBlob != nullptr, "the heap-indexed root signature serializes");
+		}
 		ComPtr<ID3D12RootSignature> root;
 		Check(device->CreateRootSignature(0, rootBlob->GetBufferPointer(), rootBlob->GetBufferSize(), IID_PPV_ARGS(&root)), "root");
 		D3D12_COMPUTE_PIPELINE_STATE_DESC psoDesc{};
@@ -498,10 +524,51 @@ namespace slab_gpu_test {
 			keep.push_back(upload);
 			gpuInputs.push_back(input);
 		}
+		// The heap's buffers: copied like the inputs, then a structured SRV of uint4 each (at least one element).
+		ComPtr<ID3D12DescriptorHeap> heap;
+		if (!heapBuffers.empty()) {
+			D3D12_DESCRIPTOR_HEAP_DESC heapDesc{ D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, static_cast<UINT>(heapBuffers.size()),
+				D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+			Check(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap)), "descriptor heap");
+			const UINT increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+			D3D12_CPU_DESCRIPTOR_HANDLE slot = heap->GetCPUDescriptorHandleForHeapStart();
+			for (const auto& source : heapBuffers) {
+				std::vector<uint8_t> bytes = source;
+				bytes.resize(std::max<size_t>((bytes.size() + 15u) / 16u * 16u, 16u), 0u);
+				auto upload = MakeBuffer(device, D3D12_HEAP_TYPE_UPLOAD, bytes.size(), D3D12_RESOURCE_STATE_GENERIC_READ);
+				auto buffer = MakeBuffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes.size(), D3D12_RESOURCE_STATE_COPY_DEST);
+				void* mapped = nullptr;
+				Check(upload->Map(0, nullptr, &mapped), "map upload");
+				std::memcpy(mapped, bytes.data(), bytes.size());
+				upload->Unmap(0, nullptr);
+				list->CopyBufferRegion(buffer.Get(), 0, upload.Get(), 0, bytes.size());
+				D3D12_RESOURCE_BARRIER barrier{};
+				barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+				barrier.Transition.pResource = buffer.Get();
+				barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+				barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+				barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+				barriers.push_back(barrier);
+				D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+				view.Format = DXGI_FORMAT_UNKNOWN;
+				view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+				view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+				view.Buffer.NumElements = static_cast<UINT>(bytes.size() / 16u);
+				view.Buffer.StructureByteStride = 16u;
+				device->CreateShaderResourceView(buffer.Get(), &view, slot);
+				slot.ptr += increment;
+				keep.push_back(upload);
+				keep.push_back(buffer);
+			}
+		}
 		auto output = MakeBuffer(device, D3D12_HEAP_TYPE_DEFAULT, outputBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
 			D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
 		auto readback = MakeBuffer(device, D3D12_HEAP_TYPE_READBACK, outputBytes, D3D12_RESOURCE_STATE_COPY_DEST);
 		list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+		if (heap) {
+			ID3D12DescriptorHeap* heaps[] = { heap.Get() };
+			list->SetDescriptorHeaps(1, heaps);
+		}
 		list->SetComputeRootSignature(root.Get());
 		// Root SRV/UAV views of structured buffers: the shader reads the element count from the stride it declares.
 		for (size_t i = 0; i < gpuInputs.size(); ++i) {

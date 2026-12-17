@@ -659,9 +659,8 @@ void Renderer::RunFrameBuild(br::render::FrameBuildJob& job) {
         clodInputs.untaggedGraphEpoch = br::render::kNoFrameEpoch;
         clodInputs.attachedStreaming = in.frameInterface.clodStreaming;
         clodInputs.buildHasShadowVariant = in.extensionMakers.contains("CLodShadow");
-        // Over the query made once on the render thread; without one the shadow variant makes its own, as before.
-        if (in.vsmTransformChangedQuery)
-            clodInputs.movedShadowCasters = std::make_shared<br::render::BrCLodInstanceChanges>(in.vsmTransformChangedQuery);
+        // The renderer's, made once on the render thread; without one the shadow variant makes its own, as before.
+        if (in.movedShadowCasters) clodInputs.movedShadowCasters = in.movedShadowCasters;
         // The frame epoch whose declarations run on the recording thread, Visibility's when none does (WriteResourceEntity's rule).
         clodInputs.diagnosticScope = [] {
             const uint32_t epoch = br::render::CurrentDeclarationEpoch();
@@ -1189,10 +1188,13 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
     in.drawBoundingSpheres = getDrawBoundingSpheres ? getDrawBoundingSpheres() : false;
 
     if (m_pipelineRecipe.Contains<ClusterLodShadowTechnique>()) {
-        if (!m_vsmTransformChangedQuery) {
-            m_vsmTransformChangedQuery = br::render::BrCLodInstanceChanges::MakeMovedShadowCasterQuery();
+        if (!m_clodInstanceChanges) {
+            // Moves are reported against the transforms the frame's published object buffers hold (D124).
+            m_clodInstanceChanges = std::make_shared<br::render::BrCLodInstanceChanges>(
+                br::render::BrCLodInstanceChanges::MakeMovedShadowCasterQuery(),
+                [this] { return m_pObjectManager ? m_pObjectManager->InstanceTransformWriteSequence() : std::uint64_t{0}; });
         }
-        in.vsmTransformChangedQuery = m_vsmTransformChangedQuery;
+        in.movedShadowCasters = m_clodInstanceChanges;
     }
 
     // The terrain module's frame buffer and, with the RVT, its pages for the settings' shape (made again when it changed or a
