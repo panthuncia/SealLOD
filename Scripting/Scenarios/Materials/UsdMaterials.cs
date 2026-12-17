@@ -14,7 +14,7 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/UsdMaterials.cs --script-exit
 //
 // Environment: USD_MATERIALS_DIR (default captures/usd_materials), USD_MATERIALS_MODES (comma list of deferred_vsm, stochastic,
-// pathtraced; default deferred_vsm), USD_MATERIALS_PT_SPP (default 64). Per mode and step: <dir>/<mode>/<step>/: raster surface
+// pathtraced; default deferred_vsm), USD_MATERIALS_PT_SPP (default 64), USD_MATERIALS_LIGHTING (sky_sun, the default; sun_only; sky). Per mode and step: <dir>/<mode>/<step>/: raster surface
 // and hdr at a deterministic frame (renderer.deterministic, aligned to 64); path traced accumulation.dds. <dir>/usd_materials.json
 // lists the rows in step order.
 using System.IO;
@@ -36,9 +36,12 @@ public sealed class UsdMaterials : Scenario
             if (m is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown USD_MATERIALS_MODES entry '{m}'");
         }
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("USD_MATERIALS_PT_SPP"), out var n) && n > 0 ? n : 64u;
+        // One light alone (D123's split), as GltfExtensions.cs: sky_sun (the default), sun_only (a black environment) or sky.
+        string lighting = Environment.GetEnvironmentVariable("USD_MATERIALS_LIGHTING") is { Length: > 0 } l ? l : "sky_sun";
+        if (lighting is not ("sky_sun" or "sun_only" or "sky")) throw new ArgumentException($"unknown USD_MATERIALS_LIGHTING '{lighting}'");
 
         var scene = ctx.Scene;
-        scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
+        if (lighting != "sky") scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
         var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"));
         var rows = new Dictionary<string, Model>();
         for (int i = 0; i < Rows.Length; i++) rows[Rows[i]] = scene.Instantiate(Path.Combine(here, Rows[i] + ".usda"), position: Parked(i), name: Rows[i]);
@@ -48,6 +51,14 @@ public sealed class UsdMaterials : Scenario
         File.WriteAllText(Path.Combine(root, "usd_materials.json"),
             "{\"spheres\": " + Spheres + ", \"rows\": [" + string.Join(", ", Rows.Select(r => $"\"{r}\"")) + "]}");
         await WaitForPrograms(ctx, "content programs");
+        if (lighting == "sun_only") {
+            await ctx.WaitUntilStable();
+            string target = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath)!, "textures", "environment", "black.hdr");
+            File.Copy(Path.Combine(ctx.ScenarioDirectory, "black.hdr"), target, overwrite: true);
+            scene.Environment("black");
+            await ctx.Frames(30);
+            await ctx.WaitUntilStable();
+        }
 
         string? shown = null;
         void Show(string? row)
@@ -95,6 +106,11 @@ public sealed class UsdMaterials : Scenario
         }
     }
 
+    // The frames the averaged hdr_pre_upscale capture takes (CS3d; MATERIALS_PRE_UPSCALE_FRAMES overrides it), at most the 30 the
+    // deterministic mode runs before the capture frame.
+    static uint PreUpscaleFrames() =>
+        Math.Min(uint.TryParse(Environment.GetEnvironmentVariable("MATERIALS_PRE_UPSCALE_FRAMES"), out var frames) && frames > 0 ? frames : 16u, 30u);
+
     static async Task Capture(ScenarioContext ctx, string directory, string what)
     {
         await ctx.Frames(10);
@@ -111,8 +127,14 @@ public sealed class UsdMaterials : Scenario
         } else {
             var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
             ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
-            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr", "hdr_pre_upscale" },
+            // The HDR before the upscaler, which the gate judges against path tracing (D119), is the mean of PreUpscaleFrames()
+            // consecutive frames ending at the same one, all in deterministic mode: the per-frame noise the upscaler's history would
+            // hide averages out (CS3d). Ending there keeps the mode's window as it was (a longer one delays the next step's shadows).
+            var main = ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },
                 at_frame = atFrame, timeout_seconds = 20.0 });
+            var preUpscale = ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "hdr_pre_upscale.bin"), target = "hdr_pre_upscale",
+                frames = PreUpscaleFrames(), average = true, at_frame = atFrame + 1 - PreUpscaleFrames(), timeout_seconds = 20.0 });
+            await Task.WhenAll(main, preUpscale);
             ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
         }
         ctx.Log($"usd-materials: {what} captured to {directory}");

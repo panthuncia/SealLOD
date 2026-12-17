@@ -1144,7 +1144,7 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
 
     if (SL_FAILED(result, slSetConstants(consts, *frameToken, myViewport))) // constants are changing per frame so frame index is required
     {
-        spdlog::error("Failed to set DLSS constants");
+        spdlog::error("Failed to set DLSS constants: Streamline result {} (frame index {}, viewport {})", static_cast<int>(result), streamlineFrameIndex, static_cast<unsigned>(myViewport));
     }
 
     sl::Resource colorIn{};

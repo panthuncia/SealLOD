@@ -11,10 +11,12 @@
 //   - The module's private planes (layout 7, docs/material/Materials_Storage_Layout.md): the header, the record offset of a
 //     complex pixel and the per-frame record pool with its allocation cursor.
 //
-// The module names every plane by its export name (ExportName, "Materials::Surface::<plane>"). The host's resource names are the
-// host's: it binds the exports to them (org::ModuleBindings), maps them in the evaluation passes it builds
-// (evaluation::Options::resourceName) and passes its naming (HostNaming) to the helpers below that name host resources. No
-// naming is process-wide: two hosts (BasicRenderer and another renderer linking the module) name their surfaces each their own.
+// The module names every plane by its export name (ExportName, "Materials::Surface::<plane>" for the primary classification) and
+// its shaders read it by a classification-neutral slot (SlotName, "Materials::Slot::<plane>"), which each pass maps to its own
+// classification's plane. The host's resource names are the host's: it binds the exports to them (org::ModuleBindings), maps them
+// in the evaluation passes it builds (evaluation::Options::resourceName) and passes its naming (HostNaming) to the helpers below
+// that name host resources. No naming is process-wide: two hosts (BasicRenderer and another renderer linking the module) name
+// their surfaces each their own.
 //
 // Writers, in frame order: material evaluation (materialEvaluate.hlsl's compiled programs), then surface contributors
 // (MaterialsWriteSurface through the materials.surface.write interface). The lighting passes read the surface after the last of
@@ -114,10 +116,15 @@ const Target& TargetOf(std::string_view exportPlane);
 
 // The materials module's export name of a plane for one classification instance (materials::Module, MaterialsModule.h): the
 // primary classification's planes are "Materials::Surface::<plane>", another's "Materials::<classification>::Surface::<plane>".
-// The module's shaders read the primary's (surfaceTargets.hlsli). A host binds them to its own names.
+// The record pool and cursor are one per module, the primary's names. A host binds them to its own names.
 std::string ExportName(std::string_view classification, bool primary, const Target& target);
 // The primary classification's export name of a plane (plane::*).
 std::string ExportName(std::string_view exportPlane);
+// The shader slot a plane is read by in the module's shaders, whichever classification a pass serves: "Materials::Slot::<plane>"
+// (surfaceTargets.hlsli). Every pass that runs them declares its classification's resource for the plane and names it under the
+// slot (org::PassBuilder::NameUse; evaluation::Pass does this). No slot is an export, so no binding answers to one.
+std::string SlotName(const Target& target);
+inline constexpr std::string_view kSlotPrefix = "Materials::Slot::";
 // Whether the module makes the plane per build at the render extent (a Frame export): every plane but the record pool and
 // its cursor, which are content-sized.
 inline bool IsFrameTarget(const Target& target) { return target.format != Format::PoolWords && target.format != Format::Counter; }

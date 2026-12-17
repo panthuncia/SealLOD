@@ -43,7 +43,7 @@ static bool g_materialsProgramDefaulted = false;
 
 void MaterialProgramPoolStore(uint address, uint value)
 {
-    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordPool)];
+    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordPool)];
     pool[address] = value;
 }
 #define MATERIALS_RECORD_POOL_STORE(address, value) MaterialProgramPoolStore(address, value)
@@ -83,8 +83,8 @@ void MaterialEvaluateProgramPixel(uint2 pixel, uint64_t visibility, uint bin, ui
     // The bin's records: placed by the scan, R words each.
     StructuredBuffer<uint> recordWordsTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::BinRecordWords)];
     StructuredBuffer<uint> recordBases = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Evaluation::RecordBases)];
-    RWStructuredBuffer<uint> cursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordCursor)];
-    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordPool)];
+    RWStructuredBuffer<uint> cursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordCursor)];
+    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordPool)];
     const uint recordWords = recordWordsTable[bin];
     const uint base = cursor[1] + recordBases[bin];
     const uint binWords = ((binPixels + MATERIALS_RECORD_BLOCK - 1u) / MATERIALS_RECORD_BLOCK) * MATERIALS_RECORD_BLOCK * recordWords;

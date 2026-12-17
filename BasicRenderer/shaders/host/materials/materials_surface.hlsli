@@ -5,8 +5,9 @@
 // targets by the Builtin::Surface names its graph registers the module's targets under (BrSurfaceNames.h, generated
 // BuiltinResources.h), the primary camera's view direction at a pixel, and the identity hook (OD22): the SARP canonical surface
 // contract's identity (SARP include/SARP/RenderModule/Surface.h), which BasicRenderer writes beside every surface write. The module's own writes read the targets by the
-// module's export names (Materials::Surface::*), which the graph aliases to these. A program's ray hit variant (PSO_CLOD_RAY_HIT)
-// writes the hit surface, which its pass names under the module's names, and sees along the hit's ray.
+// module's slots (Materials::Slot::*), which each evaluation pass maps to its classification's targets (these for the primary).
+// A program's ray hit variant (PSO_CLOD_RAY_HIT) writes the hit surface, which its pass maps to the same slots, and sees along the
+// hit's ray.
 
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -75,8 +76,8 @@ static uint g_brSurfaceIdentityFlags = 0u;
 void BrWriteSurfaceIdentityRecord(uint2 pixel, SARPSurfaceRecordV1 record)
 {
     record.flags |= g_brSurfaceIdentityFlags;
-    RWTexture2D<uint2> surfaceIdentity = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Identity)];
-    RWStructuredBuffer<SARPSurfaceRecordV1> surfaceRecords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Records)];
+    RWTexture2D<uint2> surfaceIdentity = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Identity)];
+    RWStructuredBuffer<SARPSurfaceRecordV1> surfaceRecords = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Records)];
     uint width;
     uint height;
     surfaceIdentity.GetDimensions(width, height);

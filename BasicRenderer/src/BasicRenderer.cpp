@@ -1041,11 +1041,17 @@ public:
         for (const auto& name : targets) checkTarget(name);
         const std::uint32_t frames = document.value("frames", std::uint32_t{ 1 });
         if (frames == 0u || frames > 256u) throw std::runtime_error("capture.hdr 'frames' must be 1 to 256");
+        // "average": true writes each target once, the mean of its frames, as RGBA32F (raw targets too: a float format is
+        // converted, any other refused). For a per-frame noise the frames' mean removes, in deterministic mode (D119).
+        const bool average = document.value("average", false);
+        if (average && std::ranges::any_of(targets, [](const std::string& name) { return name == "accumulation"; })) {
+            throw std::runtime_error("capture.hdr: 'average' does not take the accumulation target");
+        }
         const std::string pathPattern = pathField.get<std::string>();
         if (targets.size() > 1u && pathPattern.find("{target}") == std::string::npos) {
             throw std::runtime_error("capture.hdr: a path for several targets needs {target}");
         }
-        if (frames > 1u && pathPattern.find("{frame}") == std::string::npos) {
+        if (frames > 1u && !average && pathPattern.find("{frame}") == std::string::npos) {
             throw std::runtime_error("capture.hdr: a path for several frames needs {frame}");
         }
         const bool multiple = targets.size() > 1u || frames > 1u;
@@ -1074,6 +1080,7 @@ public:
         job->target = targets.front();
         job->targets = targets;
         job->frames = frames;
+        job->average = average;
         job->luminance = document.value("luminance", false);
         job->spp = spp;
         job->atFrame = atFrame;
@@ -1157,6 +1164,10 @@ private:
         // frame, so the frames are consecutive unless one passes without a graph.
         std::vector<std::string> targets;
         std::uint32_t frames = 1, issuedFrames = 0, outstanding = 0, written = 0;
+        // "average": each target's frames summed (RGBA32F) by its output path, written once all of them are in.
+        bool average = false;
+        struct Sum { std::vector<float> rgba; std::uint32_t frames = 0; std::uint32_t width = 0, height = 0; };
+        std::map<std::filesystem::path, Sum> sums;
         bool luminance = false;
         std::uint64_t spp = 0;
         std::uint64_t atFrame = 0;  // 0: the next frame
@@ -1277,7 +1288,8 @@ private:
             if (read.raw) std::ranges::replace_if(fileTarget, [](char c) { return c == ':' || c == '@' || c == '/' || c == '\\'; }, '_');
             auto path = FilePath(*job, fileTarget, frame);
             auto callback = [job, path = std::move(path), raw = read.raw](br::ReadbackCaptureResult&& result) {
-                if (raw) OnRawRead(job, path, std::move(result));
+                if (job->average) OnAverageRead(job, path, std::move(result));
+                else if (raw) OnRawRead(job, path, std::move(result));
                 else OnFrameRead(job, path, std::move(result));
             };
             if (read.raw) {
@@ -1299,7 +1311,7 @@ private:
     {
         nlohmann::json sidecar{
             { "job_id", job.id }, { "targets", job.targets }, { "frames", job.frames }, { "spp", job.spp },
-            { "luminance", job.luminance }, { "frames_rendered_at_request", renderer.GetTotalFramesRendered() },
+            { "luminance", job.luminance }, { "average", job.average }, { "frames_rendered_at_request", renderer.GetTotalFramesRendered() },
             { "path_tracing_frames_since_restart", renderer.GetPathTracingAccumulation().framesSinceRestart },
         };
         if (const auto meta = request.find("meta"); meta != request.end()) sidecar["meta"] = *meta;
@@ -1341,7 +1353,8 @@ private:
             for (auto at = path.find(key); at != std::string::npos; at = path.find(key, at + value.size())) path.replace(at, key.size(), value);
         };
         replace("{target}", target);
-        replace("{frame}", std::to_string(frame));
+        // An averaged capture writes one file per target, its frames' mean: {frame} reads "mean".
+        replace("{frame}", job.average ? std::string("mean") : std::to_string(frame));
         return path;
     }
 
@@ -1407,6 +1420,66 @@ private:
             --job->outstanding;
             ++job->written;
             if (job->issuedFrames == job->frames && job->outstanding == 0u) job->state = State::Published;
+        } catch (const std::exception& exception) {
+            Fail(*job, exception.what());
+        }
+    }
+
+    // "average": adds a frame of a target to its sum; the last frame's read writes the mean (RGBA32F, or R32F luminance).
+    // Off the thread that delivers readbacks (the render thread): converting a frame takes tens of milliseconds, and a run of
+    // such frames stalled the renderer enough that the next scene change rendered without its new casters' shadows (D124).
+    static void OnAverageRead(const std::shared_ptr<Job>& job, const std::filesystem::path& path, br::ReadbackCaptureResult&& result)
+    {
+        std::thread([job, path, result = std::move(result)]() mutable { AccumulateAverage(job, path, std::move(result)); }).detach();
+    }
+
+    static void AccumulateAverage(const std::shared_ptr<Job>& job, const std::filesystem::path& path, br::ReadbackCaptureResult&& result)
+    {
+        // Converted outside the job's lock: the frames' reads may arrive together.
+        std::vector<float> pixels;
+        std::string error;
+        try {
+            pixels = ToRgba32F(result);
+        } catch (const std::exception& exception) {
+            error = exception.what();
+        }
+        std::scoped_lock lock(job->mutex);
+        if (job->state == State::Failed || job->state == State::Published) return;
+        try {
+            if (!error.empty()) throw std::runtime_error(error);
+            auto& sum = job->sums[path];
+            if (sum.frames == 0u) {
+                sum.rgba = std::move(pixels);
+                sum.width = result.width;
+                sum.height = result.height;
+            } else {
+                if (result.width != sum.width || result.height != sum.height || pixels.size() != sum.rgba.size()) {
+                    throw std::runtime_error("capture.hdr 'average': the target's size changed between frames");
+                }
+                for (std::size_t i = 0; i < pixels.size(); ++i) sum.rgba[i] += pixels[i];
+            }
+            job->width = result.width;
+            job->height = result.height;
+            --job->outstanding;
+            if (++sum.frames == job->frames) {
+                const float scale = 1.0f / static_cast<float>(job->frames);
+                for (float& value : sum.rgba) value *= scale;
+                if (job->luminance) {
+                    for (std::size_t pixel = 0; pixel < sum.rgba.size() / 4u; ++pixel) {
+                        const float* rgba = sum.rgba.data() + pixel * 4u;
+                        sum.rgba[pixel] = 0.2126f * rgba[0] + 0.7152f * rgba[1] + 0.0722f * rgba[2];
+                    }
+                    sum.rgba.resize(sum.rgba.size() / 4u);
+                }
+                WriteDds(path, sum.width, sum.height, sum.rgba, job->luminance ? 1u : 4u);
+                sum.rgba = {};
+                ++job->written;
+            }
+            if (job->issuedFrames == job->frames && job->outstanding == 0u) {
+                job->state = State::Published;
+                spdlog::info("capture.hdr {}: wrote {} files of {}x{}, each the mean of {} frames, to '{}'", job->id, job->written,
+                    job->width, job->height, job->frames, job->path.string());
+            }
         } catch (const std::exception& exception) {
             Fail(*job, exception.what());
         }

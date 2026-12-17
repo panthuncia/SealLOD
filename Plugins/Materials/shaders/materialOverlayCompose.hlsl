@@ -57,12 +57,12 @@
 
 uint MaterialsComposePoolLoad(uint address)
 {
-    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordPool)];
+    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordPool)];
     return pool[address];
 }
 void MaterialsComposePoolStore(uint address, uint value)
 {
-    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordPool)];
+    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordPool)];
     pool[address] = value;
 }
 #define MATERIALS_RECORD_POOL_LOAD(address) MaterialsComposePoolLoad(address)
@@ -324,17 +324,17 @@ bool MaterialsComposeLoad(uint2 pixel, out MaterialsComposeStored stored)
 {
     stored = (MaterialsComposeStored)0;
     stored.tree = MaterialsTreeEmpty();
-    RWTexture2D<uint> headers = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::SlabHeader)];
+    RWTexture2D<uint> headers = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::SlabHeader)];
     const uint header = headers[pixel];
     if (header == 0u || (header & MATERIALS_HEADER_DOMAIN) != 0u)
     {
         return false; // background, or a contributor's own BSDF
     }
-    RWTexture2D<float4> baseColor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::BaseColorOpacity)];
-    RWTexture2D<float4> normal = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::NormalRoughness)];
-    RWTexture2D<float4> specular = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::SpecularAo)];
-    RWTexture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Emissive)];
-    RWTexture2D<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordOffset)];
+    RWTexture2D<float4> baseColor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::BaseColorOpacity)];
+    RWTexture2D<float4> normal = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::NormalRoughness)];
+    RWTexture2D<float4> specular = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::SpecularAo)];
+    RWTexture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Emissive)];
+    RWTexture2D<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordOffset)];
     stored.header = header;
     stored.complexPixel = (header & MATERIALS_HEADER_SIMPLE) == 0u;
     stored.offset = stored.complexPixel ? offsets[pixel] : 0u;
@@ -512,11 +512,11 @@ void MaterialsComposeStore(uint2 pixel, bool store, MaterialsTree tree)
         tree = MaterialsTreeSimpleProjection(tree);
     }
     const MaterialsEncodedSurface encoded = MaterialsEncodeTree(tree, offset);
-    RWTexture2D<float4> baseColor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::BaseColorOpacity)];
-    RWTexture2D<float4> normal = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::NormalRoughness)];
-    RWTexture2D<float4> specular = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::SpecularAo)];
-    RWTexture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::Emissive)];
-    RWTexture2D<uint> headers = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::SlabHeader)];
+    RWTexture2D<float4> baseColor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::BaseColorOpacity)];
+    RWTexture2D<float4> normal = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::NormalRoughness)];
+    RWTexture2D<float4> specular = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::SpecularAo)];
+    RWTexture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::Emissive)];
+    RWTexture2D<uint> headers = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::SlabHeader)];
     baseColor[pixel] = encoded.baseColorOpacity;
     normal[pixel] = encoded.normalRoughness;
     specular[pixel] = encoded.specularAo;
@@ -524,7 +524,7 @@ void MaterialsComposeStore(uint2 pixel, bool store, MaterialsTree tree)
     headers[pixel] = encoded.header;
     if (encoded.recordWords > 0u)
     {
-        RWTexture2D<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordOffset)];
+        RWTexture2D<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordOffset)];
         offsets[pixel] = offset;
     }
 }

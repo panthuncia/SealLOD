@@ -339,6 +339,10 @@ namespace br::render {
     }
 
     std::string BrRayHitResourceName(std::string_view moduleName) {
+        // The hit classification's own surface export (Materials::RayHits::Surface::<plane>, which its evaluation passes declare,
+        // W11) by the primary plane's host name, as MakeBrMaterialsBindings binds it.
+        const std::string hitSurface = "Materials::" + std::string(kBrMaterialsHitClassification) + "::Surface::";
+        if (moduleName.starts_with(hitSurface)) return "br.reflection-hits/" + std::string(BrSurfaceHostName(moduleName.substr(hitSurface.size())));
         // A primary surface export by its host name first (BrSurfaceResourceName).
         const std::string name = BrSurfaceResourceName(moduleName);
         // Shared with the primary classification: the pool and cursor its records follow, and the per-bin record words.
@@ -365,6 +369,7 @@ namespace br::render {
         };
         options.frame = [](const org::IHostExecutionData* hostData, Stage stage, Frame& frame) { return MakeHitFrame(hostData, stage, frame); };
         options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(key); };
+        options.classification = std::string(kBrMaterialsHitClassification);
         options.resourceName = [](std::string_view name) { return BrRayHitResourceName(name); };
         options.classifyDefines = { { L"MATERIALS_HOST_RAY_HITS", L"1" } };
         options.label = ".RayHits";

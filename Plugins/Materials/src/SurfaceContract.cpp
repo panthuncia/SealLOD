@@ -90,6 +90,11 @@ std::string ExportName(std::string_view exportPlane)
     return ExportName({}, true, TargetOf(exportPlane));
 }
 
+std::string SlotName(const Target& target)
+{
+    return std::string(kSlotPrefix).append(target.exportPlane);
+}
+
 std::string HostName(const Target& target, const HostNaming& naming)
 {
     return naming ? naming(target) : ExportName({}, true, target);

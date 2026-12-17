@@ -123,6 +123,11 @@ public sealed class Providers : Scenario
 
     static uint s_pathTracedSpp;
 
+    // The frames the averaged hdr_pre_upscale capture takes (CS3d; MATERIALS_PRE_UPSCALE_FRAMES overrides it), at most the 30 the
+    // deterministic mode runs before the capture frame.
+    static uint PreUpscaleFrames() =>
+        Math.Min(uint.TryParse(Environment.GetEnvironmentVariable("MATERIALS_PRE_UPSCALE_FRAMES"), out var frames) && frames > 0 ? frames : 16u, 30u);
+
     static async Task Capture(ScenarioContext ctx, string directory, string what)
     {
         await ctx.Frames(10);
@@ -139,8 +144,14 @@ public sealed class Providers : Scenario
         } else {
             var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
             ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
-            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr", "hdr_pre_upscale" },
+            // The HDR before the upscaler, which the gate judges against path tracing (D119), is the mean of PreUpscaleFrames()
+            // consecutive frames ending at the same one, all in deterministic mode: the per-frame noise the upscaler's history would
+            // hide averages out (CS3d). Ending there keeps the mode's window as it was (a longer one delays the next step's shadows).
+            var main = ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },
                 at_frame = atFrame, timeout_seconds = 20.0 });
+            var preUpscale = ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "hdr_pre_upscale.bin"), target = "hdr_pre_upscale",
+                frames = PreUpscaleFrames(), average = true, at_frame = atFrame + 1 - PreUpscaleFrames(), timeout_seconds = 20.0 });
+            await Task.WhenAll(main, preUpscale);
             ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
             // The provider defaults view: the evaluation's debug variant writes it (raster only).
             ctx.Settings.Set("outputType", ProviderDefaultsOutput);

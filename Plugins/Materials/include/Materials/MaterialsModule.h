@@ -15,10 +15,11 @@
 //     host reads back: GrowRecordPool), its cursor and the footprint words (GPU-modified), each a family of its own.
 // The host adds the module's extension to every graph that reads them (ExtensionFactory) and binds the export names to its
 // own, or reads them by the module's names. The module adds no passes yet: the host builds the classification and evaluation
-// passes (MaterialEvaluation.h), which declare the exports by the host's names. The module's shaders read the primary
-// classification's export names (Materials::Surface::*, Materials::Programs::*, Materials::Evaluation::*): a host that binds an
-// export to a name of its own gets the export name as a shader slot alias, and a pass that declares another resource for one
-// (another classification's) names it under the export name.
+// passes (MaterialEvaluation.h), which declare the exports by the host's names. The module's shaders read a surface plane by its
+// classification-neutral slot (Materials::Slot::*, surface::SlotName), which every pass maps to its own classification's plane,
+// and the other exports by the primary classification's names (Materials::Programs::*, Materials::Evaluation::*): a host that
+// binds an export to a name of its own gets the export name as a shader slot alias, and a pass that declares another resource for
+// one (another classification's buffer) names it under the export name.
 #include <cstddef>
 #include <span>
 #include <atomic>

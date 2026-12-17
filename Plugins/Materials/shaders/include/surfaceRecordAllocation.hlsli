@@ -46,11 +46,11 @@ bool MaterialSurfaceAllocateRecord(bool complexPixel, uint bound, out uint offse
     uint waveBase = 0u;
     if (WaveIsFirstLane())
     {
-        RWStructuredBuffer<uint> cursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordCursor)];
+        RWStructuredBuffer<uint> cursor = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordCursor)];
         InterlockedAdd(cursor[0], waveWords, waveBase);
     }
     waveBase = WaveReadLaneFirst(waveBase);
-    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordPool)];
+    RWStructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordPool)];
     uint poolWords;
     uint poolStride;
     pool.GetDimensions(poolWords, poolStride);

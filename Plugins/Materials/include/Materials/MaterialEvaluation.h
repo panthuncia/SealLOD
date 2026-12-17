@@ -127,9 +127,14 @@ struct Options {
 
     // A second classification, over another set of samples than the visibility buffer (ray hits, say), uses these. Empty and
     // false: the primary classification.
-    //   - resourceName: the name of the host's resource that stands in for a module name (res::*, the surface targets, the
-    //     record pool and cursor). The pass declares it and names it under the module's name, so the shaders read it.
-    //     Return the name itself to share the module's resource.
+    //   - classification: the classification instance whose surface the passes write (ModuleOptions::classifications' name, as
+    //     the module's exports name it). Empty: the primary. Each pass declares that classification's surface export for every
+    //     plane it uses and names it under the plane's slot (surface::SlotName), which the module's shaders read; the record
+    //     pool and cursor are the module's one pair (the primary's names).
+    //   - resourceName: the name of the host's resource that stands in for a module name (res::*, the classification's surface
+    //     exports, the record pool and cursor). The pass declares it; a res::* name it names under the module's name, so the
+    //     shaders read it. Return the name itself to share the module's resource.
+    std::string classification;
     //   - classifyDefines: defines for the classification stages' pipelines, which select the host's classification.
     //   - label: appended to the pipelines' names.
     //   - appendRecords: Reset leaves the record cursor alone, so this classification's records follow the ones already in

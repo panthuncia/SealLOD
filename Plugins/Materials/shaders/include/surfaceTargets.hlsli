@@ -1,10 +1,10 @@
 #ifndef MATERIALS_SURFACE_TARGETS_HLSLI
 #define MATERIALS_SURFACE_TARGETS_HLSLI
 
-// The surface targets the module's shaders write (SurfaceContract.h's kEvaluationWrite targets). They read them by the primary
-// classification's export names, ResourceDescriptorIndex(Materials::Surface::<plane>) (surface::ExportName): a host that binds
-// an export to a name of its own gets the export name as a shader slot alias, and a pass that writes another classification's
-// surface names its targets under these names:
+// The surface targets the module's shaders write (SurfaceContract.h's kEvaluationWrite targets). They read them by
+// classification-neutral slots, ResourceDescriptorIndex(Materials::Slot::<plane>) (surface::SlotName), which every pass that
+// runs them maps to its own classification's plane (W11: evaluation::Pass declares the classification's export, or the host's
+// name for it, and names it under the slot; the record pool and cursor are the module's one pair):
 //   BaseColorOpacity  R8G8B8A8_UNorm               NormalRoughness  R16G16B16A16_Float
 //   SpecularAo        R8G8B8A8_UNorm: sqrt(F0).rgb, AO (BF-21)
 //   Emissive          R16G16B16A16_Float: emission, EON sigma (layout 7)
@@ -25,8 +25,8 @@
 //   MaterialsHostSurfaceIdentity                   the host's identity of a pixel, which its MaterialsHostResolveProgramPixel
 //                                                  fills (MaterialsProgramPixel::identity) and its own surface write builds
 //   void MaterialsHostWriteSurfaceIdentity(uint2 pixel, MaterialsHostSurfaceIdentity identity)
-//                                                  after a material evaluation writer's write: Identity and Records by the
-//                                                  module's export names (a ray hit pass names its own under them)
+//                                                  after a material evaluation writer's write: Identity and Records by their
+//                                                  slots (Materials::Slot::Identity, Records), which the pass maps
 //   void MaterialsHostWriteContributorIdentity(MaterialSurfaceWriteTargets targets, uint2 pixel, uint recordIndex,
 //       uint2 objectId, uint2 materialId, uint semanticFamily, uint flags, bool slab)
 //                                                  after a contributor's write (materialSurfaceWrite.hlsli): its provenance,

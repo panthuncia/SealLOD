@@ -166,19 +166,29 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     PassBindings bindings;
     bindings.stage = m_stage;
     bindings.appendRecords = m_options.appendRecords;
-    // A module name, or the host's stand-in for it named under the module's name (Options::resourceName). A surface target's
-    // module name is the primary classification's export name, which the module's shaders read (surfaceTargets.hlsli).
+    // A module name, or the host's stand-in for it named under the module's name (Options::resourceName).
     const auto use = [&](std::string_view name, bool write) {
         const std::string host = m_options.resourceName ? m_options.resourceName(name) : std::string(name);
         const auto declared = write ? builder.UnorderedAccess(std::string_view{ host }) : builder.ShaderResource(std::string_view{ host });
         if (host != name) builder.NameUse(org::ResourceIdentifier{ name }, declared);
     };
-    const std::string recordCursor = surface::ExportName(surface::plane::RecordCursor);
+    // A surface plane: this pass's classification's export (or the host's stand-in for it), named under the plane's slot, which
+    // the module's shaders read (surfaceTargets.hlsli; W11). The record pool and cursor are the module's one pair.
+    const auto usePlane = [&](const surface::Target& target, bool write) {
+        const std::string name = surface::IsFrameTarget(target)
+            ? surface::ExportName(m_options.classification, m_options.classification.empty(), target)
+            : surface::ExportName({}, true, target);
+        const std::string host = m_options.resourceName ? m_options.resourceName(name) : name;
+        const auto declared = write ? builder.UnorderedAccess(std::string_view{ host }) : builder.ShaderResource(std::string_view{ host });
+        builder.NameUse(org::ResourceIdentifier{ surface::SlotName(target) }, declared);
+    };
+    const surface::Target& recordCursor = surface::TargetOf(surface::plane::RecordCursor);
     const auto read = [&](std::initializer_list<std::string_view> names) { for (const auto name : names) use(name, false); };
     const auto write = [&](std::initializer_list<std::string_view> names) { for (const auto name : names) use(name, true); };
     switch (m_stage) {
     case Stage::Reset:
-        write({ res::PixelCounts, res::WriteCursors, recordCursor });
+        write({ res::PixelCounts, res::WriteCursors });
+        usePlane(recordCursor, true);
         if (m_options.compose) write({ res::ComposeCommands, res::ComposeFormCommands });
         break;
     case Stage::Histogram:
@@ -191,7 +201,8 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
     case Stage::BlockOffsets:
         // The record bases' level two, and the cursor moved past the bins' records.
         read({ res::PixelCounts, res::BlockSums });
-        write({ res::Offsets, res::ScannedBlockSums, res::TotalPixelCount, res::RecordBases, recordCursor });
+        write({ res::Offsets, res::ScannedBlockSums, res::TotalPixelCount, res::RecordBases });
+        usePlane(recordCursor, true);
         break;
     case Stage::PixelList:
         read({ res::Offsets });
@@ -206,7 +217,7 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
         // A compiled program's bin addresses its records from its base (Materials_Program_Bins.md).
         read({ res::PixelList, res::BinRecordWords, res::RecordBases });
         for (const surface::Target& target : surface::Targets())
-            if ((target.uses & surface::kEvaluationWrite) != 0u) use(surface::ExportName({}, true, target), true);
+            if ((target.uses & surface::kEvaluationWrite) != 0u) usePlane(target, true);
         // The closure tables: the surface write folds a layered pixel's emission through its covers (layout 7).
         for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
         const std::string commands = m_options.resourceName ? m_options.resourceName(res::Commands) : std::string(res::Commands);
@@ -225,7 +236,7 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
         // table and the closure tables the fit reads. The program storage the overlay records are in is the program host's to
         // declare (its interface names it, as for Evaluate).
         for (const surface::Target& target : surface::Targets())
-            if ((target.uses & surface::kEvaluationWrite) != 0u) use(surface::ExportName({}, true, target), true);
+            if ((target.uses & surface::kEvaluationWrite) != 0u) usePlane(target, true);
         for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
         read({ programs::res::ComposePlans });
         write({ res::ComposeList });

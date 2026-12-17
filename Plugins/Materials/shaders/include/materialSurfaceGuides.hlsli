@@ -32,18 +32,18 @@ void MaterialWriteSurfaceTargets(uint2 pixel, float4 baseColorOpacity, float4 no
     float2 motionVector, uint header, bool hasRecord, uint recordOffset)
 {
     MaterialSurfaceWriteTargets targets;
-    targets.baseColorOpacity = ResourceDescriptorIndex(Materials::Surface::BaseColorOpacity);
-    targets.normalRoughness = ResourceDescriptorIndex(Materials::Surface::NormalRoughness);
-    targets.specularAo = ResourceDescriptorIndex(Materials::Surface::SpecularAo);
-    targets.emissive = ResourceDescriptorIndex(Materials::Surface::Emissive);
-    targets.motion = ResourceDescriptorIndex(Materials::Surface::Motion);
-    targets.identity = ResourceDescriptorIndex(Materials::Surface::Identity);
-    targets.records = ResourceDescriptorIndex(Materials::Surface::Records);
-    targets.slabHeader = ResourceDescriptorIndex(Materials::Surface::SlabHeader);
+    targets.baseColorOpacity = ResourceDescriptorIndex(Materials::Slot::BaseColorOpacity);
+    targets.normalRoughness = ResourceDescriptorIndex(Materials::Slot::NormalRoughness);
+    targets.specularAo = ResourceDescriptorIndex(Materials::Slot::SpecularAo);
+    targets.emissive = ResourceDescriptorIndex(Materials::Slot::Emissive);
+    targets.motion = ResourceDescriptorIndex(Materials::Slot::Motion);
+    targets.identity = ResourceDescriptorIndex(Materials::Slot::Identity);
+    targets.records = ResourceDescriptorIndex(Materials::Slot::Records);
+    targets.slabHeader = ResourceDescriptorIndex(Materials::Slot::SlabHeader);
     MaterialWriteSurfaceGuides(targets, pixel, baseColorOpacity, normalRoughness, specularAo, emissive, motionVector, header);
     if (hasRecord)
     {
-        RWTexture2D<uint> offsetTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Surface::RecordOffset)];
+        RWTexture2D<uint> offsetTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slot::RecordOffset)];
         offsetTexture[pixel] = recordOffset;
     }
 }

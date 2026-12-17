@@ -150,7 +150,8 @@ graphHost.AddExtension("Materials", materials->ExtensionFactory(), {}, hostBindi
 ```
 
 plus its HLSL host files. BasicRenderer's `hostBindings` maps the surface exports to its `Builtin::Surface::*` names and
-supplies nothing. A minimal app passes no bindings and reads `Materials::Surface::*`.
+supplies nothing. A minimal app passes no bindings and reads `Materials::Surface::*` (the module's own shaders read the
+slots `Materials::Slot::*`, which each evaluation pass maps to its exports, CS3d).
 
 ### C'. The same, in the facade only
 
@@ -399,7 +400,8 @@ the bin record words, exported as Published under their `Materials::Programs::*`
 `Module::ProgramResolver`). The record pool (`gpuWritten`), its cursor and the footprint words (`gpuModified`) are module
 families too, each posted on its own; the pool and cursor are exported as `Materials::Surface::RecordPool` and
 `RecordCursor`, which BasicRenderer binds to its existing host names. The module shaders read the surface planes and the
-cursor by export name (`ResourceDescriptorIndex(Materials::Surface::<plane>)`); `MaterialsHostSurfaceTarget`,
+cursor by export name (`ResourceDescriptorIndex(Materials::Surface::<plane>)`; by slot, `Materials::Slot::<plane>`, since
+CS3d); `MaterialsHostSurfaceTarget`,
 `MaterialsHostSurfaceRecordCursor` and the `MATERIAL_SURFACE_TARGET_*` indices are gone. BasicRenderer registers no
 `Materials::` name, and no materials buffer is a `DynamicStructuredBuffer`. Departures:
 
@@ -415,9 +417,10 @@ cursor by export name (`ResourceDescriptorIndex(Materials::Surface::<plane>)`); 
   since it is indexed by forward bucket, not by row.
 - **Surfaces resolve through the graph's slot aliases, and the hit classification renames.** Passes declare the host
   name (`sarp.surface.*`), and the binding makes the module's export name a slot alias of it in every graph. The module's
-  shaders name the primary's exports for any classification, so `materials::evaluation::Pass` makes each surface plane it
-  declares under another classification's host name (`br.reflection-hits/*`) answer to the primary's export name too
-  (`NameUse`). Cutover §7 W11.
+  shaders read neutral slots (`Materials::Slot::<plane>`, CS3d): every `materials::evaluation::Pass`, the primary's
+  included, declares its own classification's export (`Options::classification`; `Materials::RayHits::Surface::*`, which
+  BasicRenderer names `br.reflection-hits/*`) and maps it to the slot with `NameUse`. No slot is an export. Cutover §7 W11
+  (closed in CS3d).
 - **The program table is created when the module is set** (`MaterialManager::SetMaterialsModule`), since its families
   join the module's group. Nothing reads it earlier: no material state is published before the module is set (3b).
 - **Old-path counters are a host family.** `Builtin::MaterialPrograms::OldPathCounters` is a `gpuModified` family of
@@ -447,8 +450,8 @@ included. Departures:
   (the evaluation passes, the contributor interface, the lighting's `DeclareClosureLighting`); only their contents are the
   host's. The records' stride is the host's (`ModuleOptions::surfaceRecordStride`, 4 bytes unless set; BasicRenderer sets
   32, `kBrSurfaceRecordStride`). Moving the planes to the host would change every pass that declares the surface and the hit
-  classification's aliasing (W11) for no change in output. The hook writes them by the module's export names, which a ray hit
-  pass gives its own planes.
+  classification's slot mapping (W11) for no change in output. The hook writes them by slot (`Materials::Slot::Identity`,
+  `Records`), which each pass maps to its own classification's planes.
 - **The host passes its plane names to each helper** that declares host resources (`TargetNames`,
   `WriteInterfaceResources`, `RegisterShaderInterfaces`, `DeclareClosureLighting` through `ClosureLightingUse::naming`):
   `surface::HostNaming`, BasicRenderer's `BrSurfaceHostNaming`. The process-wide setter is gone (CS1, Cutover §7 W13 closed).
