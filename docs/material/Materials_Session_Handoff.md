@@ -95,7 +95,7 @@ once, then work from the plan.
 ## 2. Read these, in this order
 
 1. [Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md):
-   - §11's phase table (OP9's, OP10's and OP11's rows), §11.7 (OP10's stages and owner questions), §11.5 (OP9's stages and their "As built" notes, and "Open rows folded in, and
+   - §11's phase table (OP9's, OP10's and OP11's rows), §11.7 (OP10's stages, its "References" subsection: one primary paper or spec per feature with costs and fit, and owner questions), §11.5 (OP9's stages and their "As built" notes, and "Open rows folded in, and
      those left out"), §9 (authoring and content: OP11's starting point), §8 (the extension points as built at OP9's close).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP9.1 to OP9.8 and the OP9 close-out row.
@@ -251,7 +251,11 @@ The owner reordered the plan on 2026-12-17: the optical features come before Sky
 now OP11 (every doc renumbered). **OP10 is planned** in the plan's §11.7: a survey of each feature per consumer, the per-feature
 template, the subsurface design (Zhang and d'Eon's SIGGRAPH 2025 hybrid where hardware ray tracing is available, screen-space
 Burley diffusion without it, the path tracer's random walk as the reference for both), nine stages and owner questions OP10
-Q1-Q10. **The first step is to put Q1-Q10 to the owner**; then OP10.1 (anisotropy and thin film completed) and OP10.2 (Fresnel
+Q1-Q12. A research pass on 2026-12-17 added §11.7's "References" (one primary reference per feature, in the manner of the
+glint paper and the subsurface talk) and changed the stages accordingly: spherical-cap VNDF sampling and Cocco et al. 2024's
+major-axis IBL for anisotropy, OpenPBR's formulas for F82 and the coat, OpenPBR's planned haze inputs, glints and sheen in IBL
+added to OP10.3, a table (not a closed form) for the thin medium, Xie et al. 2020's adaptive sampling for screen-space SSS,
+OpenPBR's subsurface conversion. Each stage reads its rows there first. **The first step is to put Q1-Q12 to the owner**; then OP10.1 (anisotropy and thin film completed) and OP10.2 (Fresnel
 and coat corrections), which are independent. OP10.4 (the interior contract) is the risky stage: its gate is an
 identical-image A/B. D131 (USD's description path drops optical inputs silently) is OP10's to fix.
 
