@@ -1,6 +1,7 @@
 #include "Runtime/IO/ReadbackCaptureService.h"
 
 #include <atomic>
+#include <climits>
 #include <cstring>
 #include <stdexcept>
 
@@ -218,12 +219,17 @@ public:
 			}
 		}
 		for (const auto& site : sites) {
+			// A before-anchor's copy takes the last priority, so every pass the graph can order ahead of the anchor runs first. It
+			// joins only the graph that builds its anchor: placed before nothing, it would belong to no frame epoch.
+			const bool before = site->anchor.starts_with(kReadbackBeforePrefix);
+			if (before && !graph.FindPassBuilder(site->anchor.substr(kReadbackBeforePrefix.size()))) continue;
 			const org::ResourceIdentifier id{site->identifier};
 			auto resource = site->identifier.empty() ? site->resource.lock() : graph.RequestCurrentResource(id, true);
 			if (!resource) continue;
 			auto resolver = VersionedOwnerOf(graph, *resource);
 			out.push_back(org::ExternalPassDesc::Render(site->passName, std::make_shared<ReadbackCapturePass>(site, std::move(resource), std::move(resolver)))
-				.At(org::ExternalInsertPoint::After(site->anchor)));
+				.At(before ? org::ExternalInsertPoint::Before(site->anchor.substr(kReadbackBeforePrefix.size()), INT_MAX - 1)
+					: org::ExternalInsertPoint::After(site->anchor)));
 		}
 	}
 
@@ -329,7 +335,7 @@ void FrameReadbackCaptures::AddPendingLocked(const std::string& passName, std::s
 		site->recordedMutex = RecordedMutex();
 		site->recorded = m_recordedThisFrame;
 		m_rebuildRequested = true;
-		spdlog::info("ReadbackCapture: adding a copy of '{}' after '{}'; the frame graph rebuilds once",
+		spdlog::info("ReadbackCapture: adding a copy of '{}' at '{}'; the frame graph rebuilds once",
 			resource ? resource->GetName() : key, passName);
 	}
 	std::scoped_lock siteLock(site->mutex);

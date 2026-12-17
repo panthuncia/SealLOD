@@ -629,6 +629,14 @@ namespace materials::mtlx {
 					scale = file ? file->fileScale : 1.0;
 					break;
 				}
+				case Op::BrImage2dArray:
+				case Op::BrImage3d:
+				case Op::BrImageCube: {
+					// brlib's images beyond 2D (W103): the file is a handle from data; its input's colorspace says how a colour decodes.
+					const Bound* file = g.Find("file");
+					colorSpace = colour ? ColorSpaceOf(file ? file->colorSpace : std::string(), where) : ColorSpace::Data;
+					break;
+				}
 				case Op::Geomcolor:
 				case Op::Geompropvalue:
 				case Op::Geompropvalueuniform: {

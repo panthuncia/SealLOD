@@ -343,6 +343,9 @@ namespace slab::mg {
 		}
 		case BaseType::String:
 		case BaseType::Filename:
+		case BaseType::TextureArray:
+		case BaseType::Texture3D:
+		case BaseType::TextureCube:
 			v.s = std::string(text);
 			return v;
 		case BaseType::Surface:
@@ -381,7 +384,10 @@ namespace slab::mg {
 		case BaseType::Boolean: return value.b ? "true" : "false";
 		case BaseType::Integer: return std::to_string(value.i);
 		case BaseType::String:
-		case BaseType::Filename: return value.s;
+		case BaseType::Filename:
+		case BaseType::TextureArray:
+		case BaseType::Texture3D:
+		case BaseType::TextureCube: return value.s;
 		case BaseType::Surface: return "";
 		default: break;
 		}

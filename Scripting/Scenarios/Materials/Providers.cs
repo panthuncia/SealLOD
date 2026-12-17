@@ -139,7 +139,7 @@ public sealed class Providers : Scenario
         } else {
             var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
             ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
-            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },
+            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr", "hdr_pre_upscale" },
                 at_frame = atFrame, timeout_seconds = 20.0 });
             ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
             // The provider defaults view: the evaluation's debug variant writes it (raster only).

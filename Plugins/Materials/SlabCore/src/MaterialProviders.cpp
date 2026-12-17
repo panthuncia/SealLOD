@@ -33,7 +33,10 @@ namespace slab::mg {
 		case BaseType::Color3: return 3;
 		case BaseType::Vector4:
 		case BaseType::Color4:
-		case BaseType::Filename: return 4;
+		case BaseType::Filename:
+		case BaseType::TextureArray:
+		case BaseType::Texture3D:
+		case BaseType::TextureCube: return 4; // a handle: a binding span entry's four words
 		default: return 0;
 		}
 	}

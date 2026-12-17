@@ -110,6 +110,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceGuides.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWrite.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialSurfaceWriteForm.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/materialTextureDims.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlib.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/mxStdlibDispatch.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/overlayPlane.hlsli"
@@ -313,7 +314,8 @@ if(TARGET MaterialXFormat)
         pom_texture_handle.mtlx
         object_triplanar.mtlx
         record_list.mtlx
-        fold.mtlx)
+        fold.mtlx
+        texture_handles.mtlx)
     list(TRANSFORM MATERIALS_MTLX_FIXTURES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mtlx/")
     set(_materials_mtlx_args --mtlx-libraries "${_materials_mtlx_libraries}" --brlib "${MATERIALS_BRLIB_DIR}")
     add_test(NAME MaterialsMtlxFixtureTests COMMAND MaterialsMtlxValidate ${_materials_mtlx_args} ${MATERIALS_MTLX_FIXTURES})

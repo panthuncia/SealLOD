@@ -43,6 +43,7 @@ Texture file names are placeholders: validation does not open them. Later phases
 | `object_triplanar.mtlx` | brlib's `br_object_triplanar` and `br_object_triplanar_normal`: functions written in MaterialX (`brlib_ng.mtlx`), expanded by the loader; their taps compile to lazy branches (Materials_Cutover.md stage 4d). | OP5 |
 | `record_list.mtlx` | Record lists (OP9.2): `br_list_count` and `br_list_get_<type>` over `test.splats`, a `filename` field sampled as a texture handle, and the valid, out-of-range, unregistered and unavailable cases. | OP9.2 (T1, WARP T2) |
 | `fold.mtlx` | Folds (OP9.3) over `test.splats`: `sum` and `argmax` of value bodies (`M_fold_values`), `Mix(Parameter)` of a surface body with a default (`M_fold_parameter`) and without (`M_fold_parameter_bare`), and `Mix(Exact)` with `max` 2 (`M_fold_exact`). | OP9.3 (T1 against the unrolled reference, WARP T2) |
+| `texture_handles.mtlx` | Texture handles beyond 2D (W103): `brtexture2darray`, `brtexture3d` and `brtexturecube` fields of `test.splats` sampled by `br_image2darray` (a layer per record), `br_image3d` and `br_imagecube` (along the world normal), with empty and unregistered handles giving the defaults. | W103 (T1, WARP T2) |
 
 `invalid/` holds documents the validator must reject (a misspelt node; a type mismatch and an undeclared input). They run
 as `MaterialsMtlxRejects_*`, expected to fail, so the fixture test cannot pass by accepting everything.

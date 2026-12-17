@@ -762,6 +762,10 @@ namespace slab::mg {
 					EmitImage(n, def);
 					return;
 				}
+				if (IsBrImageDimsOp(def.op)) {
+					EmitImageDims(n, def);
+					return;
+				}
 				if (def.cls == NodeDefClass::Texture) {
 					// Not sampled yet (hextiled images, heighttonormal): the default, as the reference does.
 					m_gen.Report(Severity::Warning, n, def.node + " is not implemented: its default");
@@ -1481,6 +1485,64 @@ namespace slab::mg {
 				m_val[n][0] = v;
 			}
 
+			// brlib's image nodes beyond 2D (W103): br_image2darray, br_image3d and br_imagecube sample a handle from data through the
+			// module's materialTextureDims.hlsli (no host function: these textures are resident and report no streaming feedback),
+			// with the coordinate's gradients. MaterialX's v points up, D3D's down: texcoord's v is flipped, as image's; a cube's
+			// direction is passed as it is. A file input that is not a handle from data has no texture: the node reads its default.
+			void EmitImageDims(NodeId n, const NodeDef &def) {
+				const Node &node = m_g.body.nodes[n];
+				const BaseType T = OutType(n, 0);
+				const bool cube = def.op == Op::BrImageCube;
+				const uint32_t kFile = def.InputIndex("file"), kDefault = def.InputIndex("default");
+				const uint32_t kCoord = def.InputIndex(cube ? "direction" : "texcoord");
+				const string fallback = Bcast(Raw(n, kDefault), InType(n, kDefault), T);
+				const std::optional<string> handle = DataHandle(n, kFile);
+				if (!handle) {
+					m_gen.Report(Severity::Warning, n, def.node + ": the file is not a texture handle from data (a record list's field): its default");
+					Define(n, 0, fallback);
+					return;
+				}
+				m_gen.Include("MaterialsShaders/include/materialTextureDims.hlsli");
+				const BaseType C = def.op == Op::BrImage2dArray ? BaseType::Vector2 : BaseType::Vector3;
+				const string coord = Bcast(Raw(n, kCoord), InType(n, kCoord), C);
+				const string dx = RawGrad(n, kCoord, 0), dy = RawGrad(n, kCoord, 1);
+				const string v = Var(n, 0);
+				const string t = "t" + std::to_string(n), x = "x" + std::to_string(n);
+				const string zero = C == BaseType::Vector2 ? "0.0f.xx" : "0.0f.xxx";
+				// The D3D coordinate and its gradients: v flipped (not a cube's direction).
+				const auto d3d = [&](const string &e, bool gradient) {
+					if (cube) {
+						return e;
+					}
+					const string y = gradient ? std::format("-({}).y", e) : std::format("1.0f - ({}).y", e);
+					return C == BaseType::Vector2 ? std::format("float2(({0}).x, {1})", e, y) : std::format("float3(({0}).x, {1}, ({0}).z)", e, y);
+				};
+				const string gx = dx.empty() ? zero : d3d(Bcast(dx, InType(n, kCoord), C), true);
+				const string gy = dy.empty() ? zero : d3d(Bcast(dy, InType(n, kCoord), C), true);
+				Line(std::format("const {} {} = {};", HlslType(C), t, coord));
+				Line(std::format("{} {} = {};", HlslType(T), v, fallback));
+				string sample;
+				if (def.op == Op::BrImage2dArray) {
+					const uint32_t kLayer = def.InputIndex("layer");
+					const string layer = Bcast(Raw(n, kLayer), InType(n, kLayer), BaseType::Integer);
+					Line(std::format("if (MaterialsTextureValid({}) && !MaterialsRoleOutside({}.entry, {}))", *handle, *handle, t));
+					sample = std::format("MaterialsSampleTexture2DArray({}, {}, {}, {}, {})", *handle, d3d(t, false), layer, gx, gy);
+				} else {
+					Line(std::format("if (MaterialsTextureValid({}))", *handle));
+					sample = std::format("MaterialsSampleTexture{}({}, {}, {}, {})", cube ? "Cube" : "3D", *handle, d3d(t, false), gx, gy);
+				}
+				Line("{");
+				Line(std::format("\tconst float4 {} = {};", x, sample));
+				if (node.colorSpace == ColorSpace::SrgbRec709 && IsColorType(T)) {
+					Line(std::format("\t{} = ({}.entry.packedRole & MATERIALS_SPAN_SRGB_VIEW) != 0u ? {} : {};", v, *handle, FromFloat4(x, T),
+									 DecodeColor(FromFloat4(x, T), T, node.colorSpace)));
+				} else {
+					Line(std::format("\t{} = {};", v, DecodeColor(FromFloat4(x, T), T, node.colorSpace)));
+				}
+				Line("}");
+				m_val[n][0] = v;
+			}
+
 			// An image of a texture handle from data (OP9.2, LS3): sampled where the handle names a texture, through the host's
 			// MaterialsHostSampleRole with role MATERIALS_ROLE_DATA (the host indexes it non-uniformly and reports its streaming demand
 			// per texture). The handle's packed bits carry the constant address modes and the sRGB view as a span entry's do.
@@ -1690,7 +1752,10 @@ namespace slab::mg {
 				case BaseType::Color3: value = "asfloat(" + words(3) + ")"; break;
 				case BaseType::Vector4:
 				case BaseType::Color4: value = "asfloat(" + words(4) + ")"; break;
-				case BaseType::Filename: value = "MaterialsDataTexture(" + r + ")"; break;
+				case BaseType::Filename:
+				case BaseType::TextureArray:
+				case BaseType::Texture3D:
+				case BaseType::TextureCube: value = "MaterialsDataTexture(" + r + ")"; break; // every handle type: a span entry's words
 				default:
 					m_gen.Report(Severity::Error, n, std::string("a record field of type ") + TypeName(T));
 					value = handle ? string("MaterialsNullTexture()") : Zero(T);

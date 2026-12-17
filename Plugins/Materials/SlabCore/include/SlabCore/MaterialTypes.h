@@ -37,8 +37,8 @@ namespace slab::mg {
 		Invalid,
 	};
 
-	// MaterialX's name ("float", "color3", ...; "brsurface" for Surface, "material"; brtexture2darray and the other handle types
-	// are this IR's names until brlib defines them).
+	// MaterialX's name ("float", "color3", ...; "brsurface" for Surface, "material"; brlib's brtexture2darray, brtexture3d and
+	// brtexturecube for the handle types beyond 2D, W103).
 	const char* TypeName(BaseType type);
 	BaseType ParseType(std::string_view name);
 	// The number of float components of a float-valued type (1 to 16, matrices row-major), 0 for any other type.

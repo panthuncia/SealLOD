@@ -124,7 +124,7 @@ public sealed class Terrain : Scenario
         } else {
             var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
             ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 255) / 256 * 256;
-            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },
+            await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr", "hdr_pre_upscale" },
                 at_frame = atFrame, timeout_seconds = 20.0 });
             ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
         }

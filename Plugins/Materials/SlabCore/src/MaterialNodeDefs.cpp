@@ -22,6 +22,7 @@ namespace slab::mg {
 			"image", "hextiledimage", "hextilednormalmap", "heighttonormal",
 			"br_slab", "br_fuzz", "br_mix", "br_weight", "br_layer", "br_external", "br_material", "br_list_count", "br_list_get",
 			"br_fold_index", "br_fold_sum", "br_fold_argmax", "br_fold_mix",
+			"br_image2darray", "br_image3d", "br_imagecube",
 		};
 		static_assert(std::size(kOpNames) == static_cast<size_t>(Op::Count), "an Op without a name");
 

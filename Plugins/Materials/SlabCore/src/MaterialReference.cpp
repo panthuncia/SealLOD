@@ -1008,6 +1008,9 @@ namespace slab::mg {
 			if (def.op == Op::Image) {
 				return Fresh({ Image(frame, id, def, in) });
 			}
+			if (IsBrImageDimsOp(def.op)) {
+				return Fresh({ ImageDims(frame, id, def, in) });
+			}
 			if (def.cls == NodeDefClass::Texture) {
 				Report(Severity::Warning, DiagnosticCode::NotImplemented, frame, id, def.node + " is not in the reference yet: its default");
 				const uint32_t k = def.InputIndex("default");
@@ -1093,6 +1096,46 @@ namespace slab::mg {
 			Value out = Value::Of(type);
 			for (uint32_t k = 0; k < FloatComponents(type); ++k) {
 				out.f[k] = (*texel)[k];
+			}
+			return Decode(out, n.colorSpace);
+		}
+
+		// brlib's image nodes beyond 2D (W103), as MaterialHlsl.cpp EmitImageDims: a handle from data only (else the default), the
+		// coordinate in D3D space (v flipped, not a cube's direction), the texel from the fixture.
+		Value ImageDims(Frame& frame, NodeId id, const NodeDef& def, const std::vector<Value>& in) {
+			const Node& n = graph.Body(frame.function).nodes[id];
+			const Inputs args{ def, in };
+			const Value& fallback = args["default"];
+			const BaseType type = def.outputs[0].type;
+			const GraphBody& body = graph.Body(frame.function);
+			const uint32_t k = def.InputIndex("file");
+			const std::span<const Input> ins = graph.InputsOf(body, id);
+			const bool data = k < ins.size() && ins[k].source == InputSource::Connection && body.nodes[ins[k].port.node].cls == NodeClass::External &&
+							  body.nodes[ins[k].port.node].external < graph.externals.size() &&
+							  graph.externals[body.nodes[ins[k].port.node].external].read == ExternalRead::ListField;
+			if (!data || args["file"].s.empty()) {
+				return fallback;
+			}
+			TextureQuery q;
+			q.file = args["file"].s;
+			q.colorSpace = n.colorSpace;
+			q.node = n.name;
+			q.handle = def.op == Op::BrImage2dArray ? BaseType::TextureArray : def.op == Op::BrImage3d ? BaseType::Texture3D : BaseType::TextureCube;
+			if (def.op == Op::BrImage2dArray) {
+				q.uv = { args["texcoord"].f[0], 1.0 - args["texcoord"].f[1] };
+				q.layer = args["layer"].i;
+			} else if (def.op == Op::BrImage3d) {
+				q.coord = { args["texcoord"].f[0], 1.0 - args["texcoord"].f[1], args["texcoord"].f[2] };
+			} else {
+				q.coord = { args["direction"].f[0], args["direction"].f[1], args["direction"].f[2] };
+			}
+			const std::optional<std::array<double, 4>> texel = inputs.texels ? inputs.texels(q) : std::nullopt;
+			if (!texel) {
+				return fallback;
+			}
+			Value out = Value::Of(type);
+			for (uint32_t c = 0; c < FloatComponents(type); ++c) {
+				out.f[c] = (*texel)[c];
 			}
 			return Decode(out, n.colorSpace);
 		}

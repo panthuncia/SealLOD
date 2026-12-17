@@ -113,7 +113,7 @@ public:
 	void AfterExecute(org::RenderGraph& graph) override { m_inner->AfterExecute(graph); }
 	// The graph keeps the passes of its own host epoch (RenderGraph::PassEpochFilter). A pass of a later host epoch goes to that
 	// epoch's graph of the same build (ForwardedPasses); one of an earlier epoch cannot run in order and is dropped. A follower
-	// (a readback capture) takes the host epoch of its anchor, so each epoch's graph copies only after its own passes.
+	// (a readback capture) takes the host epoch of its anchor, so each epoch's graph copies only around its own passes.
 	void GatherStructuralPasses(org::RenderGraph& graph, std::vector<org::ExternalPassDesc>& out) override {
 		const size_t first = out.size();
 		{
@@ -133,8 +133,9 @@ public:
 			uint32_t passEpoch = epoch;
 			if (m_passEpochs && !pass.name.empty()) {
 				if (IsFrameEpoch(epoch)) m_passEpochs->Tag(pass.name, epoch);
-				else if (pass.where && !pass.where->after.empty()) {
-					m_passEpochs->Follows(pass.name, pass.where->after.front());
+				else if (pass.where && (!pass.where->after.empty() || (!pass.where->before.empty() && !pass.where->before.front().starts_with("__rg_")))) {
+					// Placed only before a pass (a readback of what that pass will read), it follows that one.
+					m_passEpochs->Follows(pass.name, !pass.where->after.empty() ? pass.where->after.front() : pass.where->before.front());
 					passEpoch = m_passEpochs->EpochOf(pass.name);
 				}
 			}

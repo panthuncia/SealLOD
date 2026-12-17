@@ -9,7 +9,8 @@ Rows, by class:
   primitive  stdlib and pbrlib value nodes the compiler implements (Materials_Language_Primitives.md).
   provider   geometric and application nodes (texcoord, position, geompropvalue, time, ...): external values (plan §3.3).
   texture    image and texture reads (class "ours" of the primitive list).
-  brlib      brlib's surface, external and material nodes. Closure kinds (br_slab, br_fuzz) are listed so a test can check the
+  brlib      brlib's surface, external and material nodes (its image nodes, node group texture2d or texture3d, are
+             texture). Closure kinds (br_slab, br_fuzz) are listed so a test can check the
              kind schemas against them; the IR takes closure inputs from the registered kind schema, not from this table.
 
 Flattened (node-graph) and excluded (closure and shader) definitions are not rows: the loader flattens the former through
@@ -68,7 +69,8 @@ def main():
             continue
         rows.append((cls, lib, nd))
     for lib, nd in brlib:
-        rows.append(("brlib", lib, nd))
+        # brlib's image nodes (br_image2darray, br_image3d, br_imagecube; W103) are texture reads like stdlib's image.
+        rows.append(("ours" if nd.get("nodegroup") in ("texture2d", "texture3d") else "brlib", lib, nd))
 
     inputs = []
     outputs = []

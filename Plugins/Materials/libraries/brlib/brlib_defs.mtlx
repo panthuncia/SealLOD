@@ -17,6 +17,13 @@
        not a MaterialX shader type: it is never evaluated per light in place, and only the br operators combine it. -->
   <typedef name="brsurface" semantic="closure" doc="A surface in normal form: weighted closures under chains of covers (plan §3.5, §6.1)." />
 
+  <!-- Texture handles beyond 2D (plan §3.1, CS3c W103). MaterialX's filename is the 2D handle; these name a 2D array, a 3D
+       texture and a cube. A handle of these types comes from data (a record list's field, br_list_get) and is sampled by
+       br_image2darray, br_image3d and br_imagecube. -->
+  <typedef name="brtexture2darray" doc="A 2D array texture handle: a record field read by br_list_get, sampled by br_image2darray." />
+  <typedef name="brtexture3d" doc="A 3D texture handle: a record field read by br_list_get, sampled by br_image3d." />
+  <typedef name="brtexturecube" doc="A cube texture handle: a record field read by br_list_get, sampled by br_imagecube." />
+
   <!-- The target of custom node implementations (§3.4): an HLSL file and function, compiled by DXC inside a generated
        program. Inheriting nothing: MaterialX's own generators never see these implementations. -->
   <targetdef name="brhlsl" />
@@ -373,6 +380,153 @@
     <input name="occlusion" type="float" value="1.0" />
     <input name="blend_height" type="float" value="0.0" unittype="distance" unit="meter" />
     <output name="out" type="material" />
+  </nodedef>
+
+  <!-- ======================================================================== -->
+  <!-- Texture handles beyond 2D (CS3c, W103; plan §3.1)                        -->
+  <!-- ======================================================================== -->
+
+  <!-- Appended after every other definition, so no earlier definition's index moves. br_list_get reads a record's handle
+       field of each type (as ND_br_list_get_filename: no default; absent, it is no texture). The image nodes sample a handle
+       from data with the coordinate's gradients and the handle's sampler; a missing handle reads `default`. No streaming
+       feedback: these textures are resident. A file input that is not a handle from data reads `default` (reported).
+       - br_image2darray: texcoord as image's (MaterialX space, v up), layer the array slice (rounded, clamped to the array).
+       - br_image3d: texcoord in [0, 1]^3, u and v as image's (v up), w the depth slice coordinate.
+       - br_imagecube: direction in the cube's frame (D3D's cube faces), not normalised. -->
+  <nodedef name="ND_br_list_get_brtexture2darray" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="brtexture2darray" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_brtexture3d" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="brtexture3d" />
+  </nodedef>
+  <nodedef name="ND_br_list_get_brtexturecube" node="br_list_get" nodegroup="application">
+    <input name="name" type="string" value="" uniform="true" />
+    <input name="field" type="string" value="" uniform="true" />
+    <input name="index" type="integer" value="0" />
+    <input name="missing" type="string" value="default" enum="default,marker,required" uniform="true" />
+    <output name="out" type="brtexturecube" />
+  </nodedef>
+  <nodedef name="ND_br_image2darray_float" node="br_image2darray" nodegroup="texture2d">
+    <input name="file" type="brtexture2darray" />
+    <input name="layer" type="integer" value="0" />
+    <input name="default" type="float" value="0.0" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <output name="out" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_image2darray_color3" node="br_image2darray" nodegroup="texture2d">
+    <input name="file" type="brtexture2darray" />
+    <input name="layer" type="integer" value="0" />
+    <input name="default" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodedef name="ND_br_image2darray_color4" node="br_image2darray" nodegroup="texture2d">
+    <input name="file" type="brtexture2darray" />
+    <input name="layer" type="integer" value="0" />
+    <input name="default" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <output name="out" type="color4" />
+  </nodedef>
+  <nodedef name="ND_br_image2darray_vector2" node="br_image2darray" nodegroup="texture2d">
+    <input name="file" type="brtexture2darray" />
+    <input name="layer" type="integer" value="0" />
+    <input name="default" type="vector2" value="0.0, 0.0" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <output name="out" type="vector2" />
+  </nodedef>
+  <nodedef name="ND_br_image2darray_vector3" node="br_image2darray" nodegroup="texture2d">
+    <input name="file" type="brtexture2darray" />
+    <input name="layer" type="integer" value="0" />
+    <input name="default" type="vector3" value="0.0, 0.0, 0.0" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <output name="out" type="vector3" />
+  </nodedef>
+  <nodedef name="ND_br_image2darray_vector4" node="br_image2darray" nodegroup="texture2d">
+    <input name="file" type="brtexture2darray" />
+    <input name="layer" type="integer" value="0" />
+    <input name="default" type="vector4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <output name="out" type="vector4" />
+  </nodedef>
+  <nodedef name="ND_br_image3d_float" node="br_image3d" nodegroup="texture3d">
+    <input name="file" type="brtexture3d" />
+    <input name="default" type="float" value="0.0" />
+    <input name="texcoord" type="vector3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_image3d_color3" node="br_image3d" nodegroup="texture3d">
+    <input name="file" type="brtexture3d" />
+    <input name="default" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="texcoord" type="vector3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodedef name="ND_br_image3d_color4" node="br_image3d" nodegroup="texture3d">
+    <input name="file" type="brtexture3d" />
+    <input name="default" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="texcoord" type="vector3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="color4" />
+  </nodedef>
+  <nodedef name="ND_br_image3d_vector2" node="br_image3d" nodegroup="texture3d">
+    <input name="file" type="brtexture3d" />
+    <input name="default" type="vector2" value="0.0, 0.0" />
+    <input name="texcoord" type="vector3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="vector2" />
+  </nodedef>
+  <nodedef name="ND_br_image3d_vector3" node="br_image3d" nodegroup="texture3d">
+    <input name="file" type="brtexture3d" />
+    <input name="default" type="vector3" value="0.0, 0.0, 0.0" />
+    <input name="texcoord" type="vector3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="vector3" />
+  </nodedef>
+  <nodedef name="ND_br_image3d_vector4" node="br_image3d" nodegroup="texture3d">
+    <input name="file" type="brtexture3d" />
+    <input name="default" type="vector4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="texcoord" type="vector3" value="0.0, 0.0, 0.0" />
+    <output name="out" type="vector4" />
+  </nodedef>
+  <nodedef name="ND_br_imagecube_float" node="br_imagecube" nodegroup="texture3d">
+    <input name="file" type="brtexturecube" />
+    <input name="default" type="float" value="0.0" />
+    <input name="direction" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="float" />
+  </nodedef>
+  <nodedef name="ND_br_imagecube_color3" node="br_imagecube" nodegroup="texture3d">
+    <input name="file" type="brtexturecube" />
+    <input name="default" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="direction" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodedef name="ND_br_imagecube_color4" node="br_imagecube" nodegroup="texture3d">
+    <input name="file" type="brtexturecube" />
+    <input name="default" type="color4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="direction" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="color4" />
+  </nodedef>
+  <nodedef name="ND_br_imagecube_vector2" node="br_imagecube" nodegroup="texture3d">
+    <input name="file" type="brtexturecube" />
+    <input name="default" type="vector2" value="0.0, 0.0" />
+    <input name="direction" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="vector2" />
+  </nodedef>
+  <nodedef name="ND_br_imagecube_vector3" node="br_imagecube" nodegroup="texture3d">
+    <input name="file" type="brtexturecube" />
+    <input name="default" type="vector3" value="0.0, 0.0, 0.0" />
+    <input name="direction" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="vector3" />
+  </nodedef>
+  <nodedef name="ND_br_imagecube_vector4" node="br_imagecube" nodegroup="texture3d">
+    <input name="file" type="brtexturecube" />
+    <input name="default" type="vector4" value="0.0, 0.0, 0.0, 0.0" />
+    <input name="direction" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="vector4" />
   </nodedef>
 
 </materialx>

@@ -1003,10 +1003,14 @@ public:
         // is on).
         const auto checkTarget = [](const std::string& name) {
             // raw:<resource>[@<pass>]: any graph texture's bytes as they are (tight rows, no conversion) plus a .json sidecar
-            // with width, height, format and bytes per pixel, read after <pass> (default DeferredShadingPass). For exact A/B checks.
+            // with width, height, format and bytes per pixel, read after <pass> (default DeferredShadingPass), or before it with
+            // @before:<pass>. For exact A/B checks.
+            // hdr_pre_upscale: the HDR colour as the upscaler reads it (render resolution, before its history), as a raw read
+            // named hdr_pre_upscale. A launch's upscaled image follows the upscaler's history; this one does not (D119).
             if (name.rfind("raw:", 0) == 0 && name.size() > 4u) return;
-            if (name != "accumulation" && name != "hdr" && name != "stochastic_diffuse" && name != "stochastic_specular" && name != "stochastic_guide") {
-                throw std::runtime_error("capture.hdr 'target' must be 'accumulation', 'hdr', 'surface', 'stochastic_diffuse', 'stochastic_specular', 'stochastic_guide' or 'raw:<resource>'");
+            if (name != "accumulation" && name != "hdr" && name != "hdr_pre_upscale" && name != "stochastic_diffuse" && name != "stochastic_specular"
+                && name != "stochastic_guide") {
+                throw std::runtime_error("capture.hdr 'target' must be 'accumulation', 'hdr', 'hdr_pre_upscale', 'surface', 'stochastic_diffuse', 'stochastic_specular', 'stochastic_guide' or 'raw:<resource>'");
             }
         };
         // "targets": several targets read in the same frame, and "frames": that many consecutive frames. The path then names
@@ -1235,6 +1239,21 @@ private:
                 auto texture = shading ? shading->RequestCurrentResource(org::ResourceIdentifier{ "Stochastic::Guide" }, true) : nullptr;
                 if (!texture) throw std::runtime_error("stochastic lighting's denoiser is not running (no guide texture)");
                 reads.push_back({ std::move(texture), "DeferredShadingPass", target });
+                continue;
+            }
+            if (target == "hdr_pre_upscale") {
+                constexpr const char* kUpscaler = "UpscalingPass";
+                if (const auto* statistics = graph->GetStatisticsService()) {
+                    const auto passIndices = statistics->PassIndices();
+                    const auto& names = passIndices->names;
+                    if (!names.empty() && std::ranges::find(names, std::string(kUpscaler)) == names.end()) {
+                        throw std::runtime_error("the render graph has no UpscalingPass to read its input at");
+                    }
+                }
+                std::string name{ Builtin::Color::HDRColorTarget };
+                auto texture = graph->RequestCurrentResource(org::ResourceIdentifier{ name }, true);
+                if (!texture) throw std::runtime_error("the render graph has no " + name);
+                reads.push_back({ std::move(texture), std::string(br::kReadbackBeforePrefix) + kUpscaler, target, true, std::move(name) });
                 continue;
             }
             // The upscaled HDR colour aliases, so it is read where tonemapping reads it, after the upscaler's write: output

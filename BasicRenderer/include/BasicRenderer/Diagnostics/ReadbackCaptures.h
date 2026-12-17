@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <rhi.h>
@@ -21,6 +22,8 @@ namespace org { class Resource; }
 // - After a named pass: the contents as that pass left them. The first request for a (pass, resource) pair adds a copy
 //   pass after the anchor, which rebuilds the frame graph once; later requests for the pair reuse it. A request whose
 //   anchor never runs is never answered, so callers that can lose their anchor need a timeout.
+//   An anchor written kReadbackBeforePrefix + <pass> places the copy right before <pass> instead, after every other pass
+//   the graph can order ahead of it: the contents as <pass> will read them.
 // - After the graph (kReadbackAfterGraph): the end-of-frame contents, copied after the frame's submission without
 //   touching the graph. Periodic telemetry should use this. A resource the graph aliases has no end-of-frame contents.
 //
@@ -53,6 +56,8 @@ using ReadbackCaptureCallback = std::function<void(ReadbackCaptureResult&&)>;
 
 // The anchor name of an after-graph capture.
 inline constexpr const char* kReadbackAfterGraph = "__rg_end__";
+// The prefix of an anchor that captures before the named pass ("before:UpscalingPass").
+inline constexpr std::string_view kReadbackBeforePrefix = "before:";
 
 class ReadbackCaptureService {
 public:

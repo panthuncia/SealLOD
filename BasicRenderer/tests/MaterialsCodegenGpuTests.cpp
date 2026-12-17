@@ -212,7 +212,8 @@ namespace {
 			splats.exportName = "TestSplatRecords";
 			splats.stateResource = "TestSplatState";
 			splats.requirements.bits = kRequireTexcoord;
-			splats.record = *ParseRecordSchema("tint:color3, weight:float, tex:filename");
+			// arr, vol and cube: texture_handles.mtlx's handles beyond 2D (W103).
+			splats.record = *ParseRecordSchema("tint:color3, weight:float, tex:filename, arr:brtexture2darray, vol:brtexture3d, cube:brtexturecube");
 			if (HasErrors(r.Register(std::move(splats)))) {
 				throw std::runtime_error("test.splats does not register");
 			}
@@ -221,16 +222,27 @@ namespace {
 		return registry;
 	}
 
-	// record_list.mtlx's records per cell (test.splats): cell 0 holds two, cell 1 three, one without a texture.
+	// record_list.mtlx's records per cell (test.splats): cell 0 holds two, cell 1 three, one without a texture. The handles beyond
+	// 2D (texture_handles.mtlx) are empty in cell 0's first record and cell 1's last.
 	constexpr uint32_t kSplatGrid[2] = {2, 1};
 	constexpr uint32_t kListStateRows = 4;
 	std::vector<std::vector<RecordValues>> SplatCells() {
-		const auto record = [](Value tint, double weight, const char *tex) {
-			return RecordValues{{"tint", tint}, {"weight", Value::Float(weight)}, {"tex", Value::Filename(tex)}};
+		const auto record = [](Value tint, double weight, const char *tex, bool dims = true) {
+			const auto handle = [&](BaseType type, const char *file) {
+				Value v = Value::Filename(dims ? file : "");
+				v.type = type;
+				return v;
+			};
+			return RecordValues{{"tint", tint},
+								{"weight", Value::Float(weight)},
+								{"tex", Value::Filename(tex)},
+								{"arr", handle(BaseType::TextureArray, "C:/textures/layers.dds")},
+								{"vol", handle(BaseType::Texture3D, tex[0] ? tex : "C:/textures/volume.dds")},
+								{"cube", handle(BaseType::TextureCube, "C:/textures/sky.dds")}};
 		};
-		return {{record(Value::Color3(0.8, 0.5, 0.3), 0.25, "C:/textures/splat_a.png"), record(Value::Color3(0.1, 0.9, 0.4), 0.75, "C:/textures/splat_b.png")},
+		return {{record(Value::Color3(0.8, 0.5, 0.3), 0.25, "C:/textures/splat_a.png", false), record(Value::Color3(0.1, 0.9, 0.4), 0.75, "C:/textures/splat_b.png")},
 				{record(Value::Color3(0.6, 0.6, 0.2), 0.4, "C:/textures/splat_c.png"), record(Value::Color3(0.3, 0.2, 0.9), 0.6, ""),
-				 record(Value::Color3(0.5, 0.5, 0.5), 0.1, "C:/textures/splat_a.png")}};
+				 record(Value::Color3(0.5, 0.5, 0.5), 0.1, "C:/textures/splat_a.png", false)}};
 	}
 
 	constexpr uint32_t kPoints = 6;
@@ -253,6 +265,24 @@ namespace {
 				0.6 + 0.3 * std::cos(tau * (u - v + k))};
 	}
 	uint32_t FileId(const std::string &file) { return Fnv32(file) % 997u + 1u; }
+	// The handles beyond 2D (materials_program_host.hlsli MaterialsHostSampleTexture2DArray/3D/Cube): a 2D array of 4 layers,
+	// each its own test texture; a 3D texture and a cube read as smooth functions of the coordinate and the normalised direction.
+	std::array<double, 4> TestTexelDims(const TextureQuery &q) {
+		const uint32_t file = FileId(q.file);
+		switch (q.handle) {
+		case BaseType::TextureArray:
+			return TestTexel(file + 101u * static_cast<uint32_t>(std::clamp(q.layer, 0, 3)), q.uv[0], q.uv[1]);
+		case BaseType::Texture3D:
+			return TestTexel(file, q.coord[0] + 0.5 * q.coord[2], q.coord[1] - 0.25 * q.coord[2]);
+		case BaseType::TextureCube: {
+			const double l = std::sqrt(q.coord[0] * q.coord[0] + q.coord[1] * q.coord[1] + q.coord[2] * q.coord[2]);
+			const double x = q.coord[0] / l, y = q.coord[1] / l, z = q.coord[2] / l;
+			return TestTexel(file, 0.5 * x + 0.25 * z, 0.5 * y - 0.125 * z);
+		}
+		default:
+			return TestTexel(file, q.uv[0], q.uv[1]);
+		}
+	}
 	uint32_t AddressMode(const std::string &mode) { return mode == "clamp" ? 1u : mode == "mirror" ? 2u : mode == "constant" ? 3u : 0u; }
 
 	// A sample point's value of an input, by name and type.
@@ -558,7 +588,7 @@ namespace {
 				std::vector<uint32_t> words(4u * list.stride, 0u);
 				for (const RecordField &f : list.record) {
 					const Value &v = r.at(f.name);
-					if (f.type == BaseType::Filename) {
+					if (IsTextureHandle(f.type)) {
 						const bool none = v.s.empty();
 						words[f.word] = none ? 0xFFFFFFFFu : FileId(v.s);
 						words[f.word + 1] = none ? 0xFFFFFFFFu : 0u;
@@ -714,7 +744,7 @@ namespace {
 				inputs.push_back({1.0f, 0.0f, 0.0f, 0.0f});
 			}
 			ci.reference.texels = [](const TextureQuery &q) -> std::optional<std::array<double, 4>> {
-				return TestTexel(FileId(q.file), q.uv[0], q.uv[1]);
+				return TestTexelDims(q);
 			};
 			ci.gradients.customFunctions["ND_fixture_brick"] = [](std::span<const Value>) {
 				return std::vector<Value>{Value::Color3(0.55, 0.2, 0.12), Value::Float(0.25)};

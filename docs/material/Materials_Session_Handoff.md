@@ -323,6 +323,9 @@ retaken once, as OP9.3b did).
   with a temporary `GIT_INDEX_FILE` and `git add -N`. (New READMEs do not trip it.)
 - **Standalone DXC fails** on module shaders: it lacks the renderer's generated resource-name prologue.
 - **The harness prunes run directories.** `--keep-runs` defaults to 3, and every invocation deletes the oldest beyond it.
+  A run cited as evidence (a defect row, a close-out) must survive later gates: pass `--keep-run "WHY"`, which writes a
+  `KEEP` file (the reason) into the new run directory, and pruning and `clean` skip it. Delete a kept run by hand, by its
+  exact name, once nothing cites it. Before CS3c-2 cited runs were pruned (D119's 023530, 023653, 023831).
 - **The `all` target does not relink the demo.** Run `build` (default target the demo) before a demo gate.
 - **Git Bash quirks.** Heredocs turn `\\` into `\`, and `sed -i` strips CR from CRLF files. Prefer the Edit tool.
 - **Markdown tables.** A `|` inside a table cell (for example `|d|`) splits the row; write `abs(d)`.

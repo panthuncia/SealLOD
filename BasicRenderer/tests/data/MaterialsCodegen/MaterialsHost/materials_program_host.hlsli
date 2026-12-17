@@ -149,6 +149,24 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     return MaterialsTestTexel(entry.descriptorIndex, a);
 }
 
+// Texture handles beyond 2D (W103; materialTextureDims.hlsli): no descriptor heap at cs_6_2, so the host samples them, from the
+// test texture (MaterialsCodegenGpuTests.cpp TestTexelDims is the same function): a 2D array of 4 layers, each its own texture;
+// a 3D texture and a cube read as smooth functions of the coordinate and of the normalised direction.
+#define MATERIALS_HOST_TEXTURE_DIMS
+float4 MaterialsHostSampleTexture2DArray(MaterialBindingSpanEntry entry, float2 uv, int layer, float2 ddx, float2 ddy)
+{
+    return MaterialsTestTexel(entry.descriptorIndex + 101u * uint(clamp(layer, 0, 3)), uv);
+}
+float4 MaterialsHostSampleTexture3D(MaterialBindingSpanEntry entry, float3 uvw, float3 ddx, float3 ddy)
+{
+    return MaterialsTestTexel(entry.descriptorIndex, float2(uvw.x + 0.5f * uvw.z, uvw.y - 0.25f * uvw.z));
+}
+float4 MaterialsHostSampleTextureCube(MaterialBindingSpanEntry entry, float3 direction, float3 ddx, float3 ddy)
+{
+    const float3 d = normalize(direction);
+    return MaterialsTestTexel(entry.descriptorIndex, float2(0.5f * d.x + 0.25f * d.z, 0.5f * d.y - 0.125f * d.z));
+}
+
 bool MaterialsHostFieldSurface(MaterialsHostSample s, uint id, uint slot, out MaterialsClosure c)
 {
     const uint b = slot * 9u;

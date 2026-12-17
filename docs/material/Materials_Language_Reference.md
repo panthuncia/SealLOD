@@ -729,8 +729,20 @@ MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping an
   gradient of its own: the sample uses the coordinate's. The host reports streaming feedback for it per texture (plan
   §11.5 OP9.2).
 - A literal handle is uniform. Besides a handle from data, a per-sample choice between textures is an array texture and
-  an index value (plan §3.2). Handle types beyond 2D (array, 3D, cube) need brlib types (brlib README, Open; Cutover W103).
-  In generated code the handle is a `MaterialsTexture` (span entry and role).
+  an index value (plan §3.2). In generated code the handle is a `MaterialsTexture` (span entry and role).
+- **Handles beyond 2D (W103).** brlib types `brtexture2darray`, `brtexture3d` and `brtexturecube` are handles of a 2D
+  array, a 3D texture and a cube. They come from data only: a record list field of that type (`br_list_get_<type>`); a
+  literal value binds nothing and is the empty handle. `filename` stays the 2D handle. brlib samples them:
+  `br_image2darray(file, layer, default, texcoord)` reads layer `layer` (an integer; the texture clamps it to its layers)
+  at the coordinate, `br_image3d(file, default, texcoord)` at a `vector3` coordinate (u, v, w), and
+  `br_imagecube(file, default, direction)` along a direction (default the world normal; not normalised first). Each
+  returns `float`, `color3`, `color4`, `vector2`, `vector3` or `vector4` like `image`, decodes by the file input's
+  colour space as `image` does, and returns its `default` for an empty handle. The array and the 3D coordinate follow
+  §1.2 (v flipped, the depth not); a cube direction is used as given. The array honours the handle's address modes as
+  an `image` does (constant outside gives the default); 3D and cube sample with the handle's sampler. Each samples with
+  `SampleGrad` and its coordinate's gradients, in the module's own HLSL (`materialTextureDims.hlsli`); a host without a
+  descriptor heap defines `MATERIALS_HOST_TEXTURE_DIMS` and implements the three `MaterialsHostSample*` functions. They
+  report no streaming feedback of their own.
 - **Gradients.** An iterative node receives its coordinate as a dual and declares how its output coordinate is
   differentiated. For POM the rule is `passthrough:texcoord`: the marched coordinate takes the input's gradient, which
   is the usual practice and avoids mip pops along the march. Its internal height reads use `SampleGrad` with the input's
@@ -837,5 +849,4 @@ Fixture: `fold.mtlx` (a sum, an argmax, a parameter fold with and without a defa
 - UDIM support (§1.6).
 - Half precision for colour-only subgraphs (§2.1); `isfinite` cost on float textures (§2.4); numeric tolerances (§2.5).
 - Analytic noise gradients (§3.3).
-- Handle types beyond 2D (§3.8, W103).
 - From OP9.5-OP9.7: USD displacement and Skyrim content through networks (W138, W139).

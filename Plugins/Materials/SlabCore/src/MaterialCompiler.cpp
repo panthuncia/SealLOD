@@ -255,8 +255,11 @@ namespace slab::mg {
 			if (type == BaseType::Surface || type == BaseType::Material) {
 				return LitClass::Static;
 			}
-			if (IsTextureHandle(type) || value.type == BaseType::Filename) {
+			if (type == BaseType::Filename || value.type == BaseType::Filename) {
 				return LitClass::Binding;
+			}
+			if (IsTextureHandle(type)) {
+				return LitClass::Static; // a handle beyond 2D comes from data only (W103): a literal one binds nothing
 			}
 			if (type == BaseType::String) {
 				if (textureNode && (name == "uaddressmode" || name == "vaddressmode")) {

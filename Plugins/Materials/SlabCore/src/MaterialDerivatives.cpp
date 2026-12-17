@@ -220,6 +220,9 @@ namespace slab::mg {
 					if (def.op == Op::Heighttonormal) {
 						return name == "in" ? std::optional(GradientConsumerKind::HeightToNormal) : std::nullopt;
 					}
+					if (def.op == Op::BrImageCube) {
+						return name == "direction" ? std::optional(GradientConsumerKind::Sample) : std::nullopt; // W103
+					}
 					return name == "texcoord" ? std::optional(GradientConsumerKind::Sample) : std::nullopt;
 				}
 				if ((def.op == Op::Splitlr || def.op == Op::Splittb) && name == "texcoord") {
