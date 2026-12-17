@@ -57,10 +57,12 @@
 // (clodHostRasterMaterial.hlsli, BR_MATERIALS_COVERAGE_PROGRAM) evaluate the program's coverage at a rasterizer's sample, CLod's
 // raster sample (CLodShaders/include/clodRasterSample.hlsli), which holds only what the bucket asked for (the program's coverage
 // requirements, BrMaterialPrograms.cpp). The sample's model-space position goes to world space through the instance's model;
-// its UV sets carry their screen gradients (the pixel shader's derivatives, or the software rasterizer's steps). A raster
-// sample has no interpolated normal: the normal is the surface's geometric normal from the position gradients, toward the
-// camera. No tangent frame is offered (normal maps return the normal) and vertex colour reads as missing (Materials_Cutover.md
-// W15). Coverage reports no footprints and has no glints.
+// its UV sets carry their screen gradients (the pixel shader's derivatives, or the software rasterizer's steps). A coverage
+// that reads a normal or a tangent frame asks for the interpolated vertex normal (CLOD_RASTER_SAMPLE_NORMAL, turned toward the
+// rasterized side as a two-sided shading turns it), and the tangent frame is the cotangent frame the shading builds from it and
+// the position and UV gradients; one that reads vertex colour asks for the colour stream (CLOD_RASTER_SAMPLE_COLOR; W15). The
+// geometric normal from the position gradients, toward the camera, stands in only where the sample has no vertex normal.
+// Coverage reports no footprints and has no glints.
 
 #if defined(MATERIALS_HOST_RASTER_SAMPLE) && defined(MATERIALS_HOST_POINT_ONLY)
 #error materials_program_host.hlsli: a raster sample host is not a point host
@@ -254,6 +256,9 @@ MaterialsHostRasterGeometry MaterialsHostRasterGeometryFromSample(CLodRasterSamp
 #else
     geo.obj.model = float4x4(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
 #endif
+#if CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_COLOR)
+    geo.vertexColor = sample.color;
+#endif
 #if CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_POSITION)
     geo.posOS = sample.position;
     geo.dpdxOS = sample.positionDx;
@@ -271,6 +276,19 @@ MaterialsHostRasterGeometry MaterialsHostRasterGeometryFromSample(CLodRasterSamp
             geo.normalWS = -geo.normalWS;
         }
         geo.normalOS = normalize(mul((float3x3)geo.obj.model, geo.normalWS));
+    }
+#endif
+#if CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_NORMAL)
+    if (dot(sample.normal, sample.normal) > 0.0f)
+    {
+        // The vertex normal to world space through the model's inverse transpose (its cofactors; row vectors), as the shading
+        // fetch transforms it.
+        const float3x3 m = (float3x3)geo.obj.model;
+        const float3x3 cofactors = float3x3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1]));
+        const float det = dot(m[0], cofactors[0]);
+        geo.normalOS = sample.normal;
+        geo.normalWS = normalize(mul(sample.normal, cofactors) * (det < 0.0f ? -1.0f : 1.0f));
+        geo.hasNormal = true;
     }
 #endif
     return geo;
@@ -413,7 +431,10 @@ bool MaterialsProgramTangentFrameOffered(MaterialsHostSample s)
     {
         return false;
     }
-#if defined(PSO_CLOD_VOXEL) || defined(MATERIALS_HOST_POINT_ONLY) || defined(MATERIALS_HOST_RASTER_SAMPLE)
+#if defined(MATERIALS_HOST_RASTER_SAMPLE)
+    // The cotangent frame needs the vertex normal and the position's gradients (the coverage asked for both, W15).
+    return CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_NORMAL) && CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_POSITION) && s.geo.hasNormal;
+#elif defined(PSO_CLOD_VOXEL) || defined(MATERIALS_HOST_POINT_ONLY)
     return false;
 #elif defined(PSO_CLOD_REYES_PATCH)
     return saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT)) > 1.0e-4f;
@@ -631,8 +652,8 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         return true;
     }
     case MATERIALS_PROGRAM_INPUT_COLOR0:
-#if defined(MATERIALS_HOST_RASTER_SAMPLE)
-        return false; // a raster sample has no vertex colour (Materials_Cutover.md W15)
+#if defined(MATERIALS_HOST_RASTER_SAMPLE) && !CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_COLOR)
+        return false; // the coverage did not ask for the colour stream (BrCoverageRasterSampleRequirements)
 #endif
         if (s.pointUvSet != MATERIALS_HOST_NOT_POINT)
         {

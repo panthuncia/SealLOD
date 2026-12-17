@@ -9,8 +9,8 @@
 namespace fidelityfx_backend::detail {
 bool CreateUpscaleContextDX12(ffx::Context& context, rhi::Device device, ffx::CreateContextDescUpscale& createUpscaling);
 bool CreateUpscaleContextVulkan(ffx::Context& context, rhi::Device device, ffx::CreateContextDescUpscale& createUpscaling);
-FfxApiResource GetApiResourceDX12(org::PixelBuffer* resource, FfxApiResourceState state);
-FfxApiResource GetApiResourceVulkan(org::PixelBuffer* resource, FfxApiResourceState state);
+FfxApiResource GetApiResourceDX12(rhi::Resource resource, FfxApiResourceState state);
+FfxApiResource GetApiResourceVulkan(rhi::Resource resource, const org::PixelBuffer& description, FfxApiResourceState state);
 void* GetApiCommandListDX12(rhi::CommandList& commandList);
 void* GetApiCommandListVulkan(rhi::CommandList& commandList);
 
@@ -148,12 +148,13 @@ bool fidelityfx_backend::api::CreateUpscaleContext(ffx::Context& context, rhi::B
     }
 }
 
-FfxApiResource fidelityfx_backend::api::GetResource(rhi::Backend backend, org::PixelBuffer* resource, const wchar_t* name, FfxApiResourceState state) {
+FfxApiResource fidelityfx_backend::api::GetResource(rhi::Backend backend, rhi::Resource resource, const org::PixelBuffer& description, const wchar_t* name,
+    FfxApiResourceState state) {
     switch (backend) {
     case rhi::Backend::D3D12:
         return detail::GetApiResourceDX12(resource, state);
     case rhi::Backend::Vulkan:
-        return detail::GetApiResourceVulkan(resource, state);
+        return detail::GetApiResourceVulkan(resource, description, state);
     default:
         spdlog::error("Failed to get FFX API resource '{}' for unsupported backend {}", name ? "<named>" : "<unnamed>", BackendName(backend));
         return {};

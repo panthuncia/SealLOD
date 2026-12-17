@@ -181,10 +181,9 @@ bool CreateUpscaleContextVulkan(ffx::Context& context, rhi::Device device, ffx::
     return api::CreateContext(context, nullptr, createUpscaling, backendDesc) == ffx::ReturnCode::Ok;
 }
 
-FfxApiResource GetApiResourceVulkan(org::PixelBuffer* resource, FfxApiResourceState state) {
-    const rhi::Resource apiResource = resource->GetAPIResource();
+FfxApiResource GetApiResourceVulkan(rhi::Resource apiResource, const org::PixelBuffer& description, FfxApiResourceState state) {
     const VkImage nativeImage = rhi::vulkan::get_resource(apiResource);
-    const VkImageCreateInfo createInfo = BuildVkImageCreateInfo(apiResource, resource->GetDescription());
+    const VkImageCreateInfo createInfo = BuildVkImageCreateInfo(apiResource, description.GetDescription());
     const FfxApiResourceDescription desc = ffxApiGetImageResourceDescriptionVK(nativeImage, createInfo, 0u);
     return ffxApiGetResourceVK(reinterpret_cast<void*>(nativeImage), desc, state);
 }
@@ -256,7 +255,7 @@ bool CreateUpscaleContextVulkan(ffx::Context&, rhi::Device, ffx::CreateContextDe
     return false;
 }
 
-FfxApiResource GetApiResourceVulkan(org::PixelBuffer*, FfxApiResourceState) {
+FfxApiResource GetApiResourceVulkan(rhi::Resource, const org::PixelBuffer&, FfxApiResourceState) {
     spdlog::warn("FidelityFX Vulkan upscaling resource access is unavailable because Vulkan headers are not available in this build.");
     return {};
 }

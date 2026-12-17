@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 
 #include "Runtime/GraphIntegration/NamedTexture.h"
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
@@ -34,8 +35,19 @@ struct UpscalingFrameData {
     bool operator==(const UpscalingFrameData&) const = default;
 };
 
+// One texture as Declare named it: Record resolves its backing and views through these, never through the object (D117).
+struct UpscalingDeclaredTexture {
+    std::optional<org::ResourceBindingToken> resource;
+    std::optional<org::DeclaredViewToken> view;      // UpscalingTexture::view
+    std::optional<org::DeclaredViewToken> clearView; // UpscalingTexture::clearView
+};
+
+struct UpscalingBindings {
+    UpscalingDeclaredTexture hdr, output, depth, motion, diffuseAlbedo, specularAlbedo, normalRoughness, specularHitDistance, reactiveMask;
+};
+
 class UpscalingPass
-    : public org::TypedRenderGraphPass<UpscalingPass, UpscalingFrameData>, public org::IDynamicDeclaredResources {
+    : public org::TypedRenderGraphPass<UpscalingPass, UpscalingFrameData, UpscalingBindings>, public org::IDynamicDeclaredResources {
 public:
     explicit UpscalingPass(
         std::shared_ptr<const br::render::UpscalingGenerationService> service)
@@ -44,11 +56,11 @@ public:
     // An extension gave the upscaler a reactive mask, replaced it or took it away: declare again.
     bool DeclaredResourcesChanged() const override { return m_reactiveMask != br::render::GetUpscalerReactiveMask(); }
 
-    void Declare(org::PassBuilder& declaration) {
-        auto* builder = &declaration;
+    UpscalingBindings Declare(org::PassBuilder& builder) {
+        UpscalingBindings bindings{};
         m_reactiveMask = br::render::GetUpscalerReactiveMask();
         // The SDK evaluation takes this run's values (UpscalingRunValues): recorded at execution, in a batch of its own.
-        declaration.RecordAtExecution();
+        builder.RecordAtExecution();
         // Upscalers produce only the full-resolution image in mip 0. Keep the
         // interop contract explicit so it remains correct if this output is
         // replaced by an external resource with additional subresources.
@@ -61,24 +73,33 @@ public:
         const auto motionVectors = useDilatedMotionVectors
             ? Builtin::Surface::DilatedMotion
             : Builtin::Surface::Motion;
+        const auto read = [&builder](UpscalingDeclaredTexture& texture, const auto& resource) {
+            const org::DeclaredViewToken view = builder.ShaderResource(resource).View();
+            texture.resource = view.Resource();
+            texture.view = view;
+        };
+        const auto interop = [&builder](UpscalingDeclaredTexture& texture, const auto& resource) {
+            texture.resource = builder.LegacyInteropUse(resource).Resource();
+        };
 
         if (upscalingMode == UpscalingMode::FSR3) {
-            builder->ShaderResource(
-                Builtin::Color::HDRColorTarget,
-                motionVectors,
-                Builtin::PrimaryCamera::ProjectedDepthTexture);
-            if (m_reactiveMask) builder->ShaderResource(m_reactiveMask);
-            builder->UnorderedAccess(upscaledHDR);
-            return;
+            read(bindings.hdr, Builtin::Color::HDRColorTarget);
+            read(bindings.motion, motionVectors);
+            read(bindings.depth, Builtin::PrimaryCamera::ProjectedDepthTexture);
+            if (m_reactiveMask) read(bindings.reactiveMask, m_reactiveMask);
+            const org::DeclaredViewToken output = builder.UnorderedAccess(upscaledHDR).View();
+            bindings.output.resource = output.Resource();
+            bindings.output.view = output;
+            return bindings;
         }
 
         if (upscalingMode == UpscalingMode::None && backend == rhi::Backend::Vulkan) {
-            builder->CopySource(Builtin::Color::HDRColorTarget);
-            builder->CopyDestination(upscaledHDR);
-            builder->ShaderResource(
+            bindings.hdr.resource = builder.CopySource(Builtin::Color::HDRColorTarget);
+            bindings.output.resource = builder.CopyDestination(upscaledHDR);
+            builder.ShaderResource(
                     Builtin::Surface::Motion,
                     Builtin::PrimaryCamera::ProjectedDepthTexture);
-            return;
+            return bindings;
         }
 
         org::ResourceState vulkanStreamlineExitState{
@@ -92,30 +113,31 @@ public:
 
         // TODO: Remove these backend-specific workarounds when ORG can model combined non-conflicting usages on one resource.
         if (backend == rhi::Backend::Vulkan) {
-            builder->ShaderResource(
-                Builtin::Color::HDRColorTarget,
-                motionVectors,
-                Builtin::PrimaryCamera::ProjectedDepthTexture);
-            builder->UnorderedAccessClear(upscaledHDR);
-            builder->InternalTransition(upscaledHDR, vulkanStreamlineExitState);
+            read(bindings.hdr, Builtin::Color::HDRColorTarget);
+            read(bindings.motion, motionVectors);
+            read(bindings.depth, Builtin::PrimaryCamera::ProjectedDepthTexture);
+            const org::DeclaredResourceUse output = builder.UnorderedAccessClear(upscaledHDR);
+            bindings.output.resource = output.Resource();
+            bindings.output.view = output.View(0);
+            bindings.output.clearView = output.View(1);
+            builder.InternalTransition(upscaledHDR, vulkanStreamlineExitState);
         }
         else {
-            builder->LegacyInterop(
-                Builtin::Color::HDRColorTarget,
-                motionVectors,
-                Builtin::PrimaryCamera::ProjectedDepthTexture,
-                upscaledHDR)
-                .InternalTransition(upscaledHDR, dx12StreamlineExitState);
+            interop(bindings.hdr, Builtin::Color::HDRColorTarget);
+            interop(bindings.motion, motionVectors);
+            interop(bindings.depth, Builtin::PrimaryCamera::ProjectedDepthTexture);
+            interop(bindings.output, upscaledHDR);
+            builder.InternalTransition(upscaledHDR, dx12StreamlineExitState);
             // Super Resolution's bias-current-colour hint. Ray Reconstruction and no upscaling do not take it.
-            if (m_reactiveMask && upscalingMode == UpscalingMode::DLSS) builder->LegacyInterop(m_reactiveMask);
+            if (m_reactiveMask && upscalingMode == UpscalingMode::DLSS) interop(bindings.reactiveMask, m_reactiveMask);
             if (upscalingMode == UpscalingMode::DLSSRayReconstruction) {
-                builder->LegacyInterop(
-                    Builtin::Surface::BaseColorOpacity,
-                    Builtin::Surface::NormalRoughness,
-                    Builtin::RayTracing::SpecularAlbedo,
-                    Builtin::RayTracing::SpecularHitDistance);
+                interop(bindings.diffuseAlbedo, Builtin::Surface::BaseColorOpacity);
+                interop(bindings.normalRoughness, Builtin::Surface::NormalRoughness);
+                interop(bindings.specularAlbedo, Builtin::RayTracing::SpecularAlbedo);
+                interop(bindings.specularHitDistance, Builtin::RayTracing::SpecularHitDistance);
             }
         }
+        return bindings;
     }
 
     void Initialize() {
@@ -145,7 +167,7 @@ public:
     // Recorded at each run, so only the service it evaluates through names its recording.
     void Revision(std::vector<uint64_t>& out) const { out.push_back(reinterpret_cast<uintptr_t>(m_service.get())); }
 
-    UpscalingFrameData Prepare(const org::PassPrepareContext&) {
+    UpscalingFrameData Prepare(const UpscalingBindings&, const org::PassPrepareContext&) {
         return UpscalingFrameData{
             .service = m_service,
             .run = m_runValues,
@@ -160,34 +182,44 @@ public:
             .reactiveMask = m_service->Mode() == UpscalingMode::DLSS || m_service->Mode() == UpscalingMode::FSR3 ? m_reactiveMask : nullptr,
         };
     }
-    static void Record(const UpscalingFrameData& data, org::PassRecordContext& recording) {
+    static void Record(const UpscalingBindings& bindings, const UpscalingFrameData& data, org::PassRecordContext& recording) {
+        const auto resolve = [&recording](const UpscalingDeclaredTexture& declared, const std::shared_ptr<org::PixelBuffer>& object) {
+            UpscalingTexture texture{};
+            if (!object || !declared.resource) return texture;
+            texture.description = object.get();
+            texture.resource = recording.Resolve(*declared.resource);
+            if (declared.view) texture.view = recording.View(*declared.view);
+            if (declared.clearView) texture.clearView = recording.View(*declared.clearView);
+            return texture;
+        };
         const UpscalingInputs inputs{
-            .color = data.hdr.get(),
-            .output = data.output.get(),
-            .depth = data.depth.get(),
-            .motionVectors = data.motion.get(),
-            .diffuseAlbedo = data.diffuseAlbedo.get(),
-            .specularAlbedo = data.specularAlbedo.get(),
-            .normalRoughness = data.normalRoughness.get(),
-            .specularHitDistance = data.specularHitDistance.get(),
-            .reactiveMask = data.reactiveMask.get(),
+            .color = resolve(bindings.hdr, data.hdr),
+            .output = resolve(bindings.output, data.output),
+            .depth = resolve(bindings.depth, data.depth),
+            .motionVectors = resolve(bindings.motion, data.motion),
+            .diffuseAlbedo = resolve(bindings.diffuseAlbedo, data.diffuseAlbedo),
+            .specularAlbedo = resolve(bindings.specularAlbedo, data.specularAlbedo),
+            .normalRoughness = resolve(bindings.normalRoughness, data.normalRoughness),
+            .specularHitDistance = resolve(bindings.specularHitDistance, data.specularHitDistance),
+            .reactiveMask = resolve(bindings.reactiveMask, data.reactiveMask),
         };
         const auto& run = *data.run;
         const bool written = data.service->Evaluate(recording.Commands(), run.camera,
             run.frameNumber, run.deltaTime, inputs);
         recording.RestoreDescriptorHeaps();
-        if (!written && data.service->Backend() == rhi::Backend::D3D12 && data.output) {
-            ClearOutput(recording.Commands(), *data.output);
+        if (!written && data.service->Backend() == rhi::Backend::D3D12 && inputs.output) {
+            ClearOutput(recording, *bindings.output.resource, inputs.output.resource);
         }
     }
 
 private:
     // DLSS didn't run (UpscalingManager::HandleFailedEvaluation) and nothing could stand in for it: the output is aliased, so
     // black rather than whatever the memory held. After RestoreDescriptorHeaps, since Streamline may have bound its own. The
-    // output is declared as legacy interop, left in the common state.
-    static void ClearOutput(rhi::CommandList& commands, org::PixelBuffer& output) {
+    // output is declared as legacy interop, left in the common state; its clear views are the declared resource's (D117).
+    static void ClearOutput(org::PassRecordContext& recording, org::ResourceBindingToken token, rhi::Resource output) {
+        rhi::CommandList& commands = recording.Commands();
         rhi::TextureBarrier barrier{};
-        barrier.texture = output.GetAPIResource().GetHandle();
+        barrier.texture = output.GetHandle();
         barrier.range = { 0, 1, 0, 1 };
         barrier.beforeSync = rhi::ResourceSyncState::All;
         barrier.afterSync = rhi::ResourceSyncState::ClearUnorderedAccessView;
@@ -199,9 +231,9 @@ private:
         batch.textures = { &barrier };
         commands.Barriers(batch);
         rhi::UavClearInfo info{};
-        info.resource = output.GetAPIResource();
-        info.shaderVisible = output.GetUAVShaderVisibleInfo(0).slot;
-        info.cpuVisible = output.GetUAVNonShaderVisibleInfo(0).slot;
+        info.resource = output;
+        info.shaderVisible = recording.View(token, org::UavView{});
+        info.cpuVisible = recording.View(token, org::BindlessViewRequest{ org::BindlessViewKind::NonShaderVisibleUnorderedAccess, UINT32_MAX, 0, 0 });
         commands.ClearUavFloat(info, {});
         std::swap(barrier.beforeSync, barrier.afterSync);
         barrier.afterSync = rhi::ResourceSyncState::All;

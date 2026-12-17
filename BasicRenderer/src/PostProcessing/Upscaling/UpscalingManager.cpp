@@ -168,7 +168,7 @@ namespace {
 
     bool MakeStreamlineVulkanTextureResource(
         rhi::Device device,
-        org::PixelBuffer* texture,
+        const UpscalingTexture& texture,
         rhi::DescriptorSlot viewSlot,
         VkImageLayout layout,
         sl::Resource& resource)
@@ -179,7 +179,7 @@ namespace {
 
         rhi::VulkanResourceInfo resourceInfo{};
         rhi::VulkanDescriptorSlotInfo slotInfo{};
-        if (!rhi::vulkan::get_resource_info(texture->GetAPIResource(), resourceInfo) ||
+        if (!rhi::vulkan::get_resource_info(texture.resource, resourceInfo) ||
             !rhi::vulkan::get_descriptor_slot_info(device, viewSlot, slotInfo)) {
             return false;
         }
@@ -1037,10 +1037,11 @@ bool UpscalingManager::InitSL() {
 
 bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, rhi::CommandList& commandList, const Components::Camera* camera,
     uint64_t frameNumber, const UpscalingInputs& inputs, bool rayReconstruction) {
-    org::PixelBuffer* pHDRTarget = inputs.color;
-    org::PixelBuffer* pUpscaledHDRTarget = inputs.output;
-    org::PixelBuffer* pDepthTexture = inputs.depth;
-    org::PixelBuffer* pMotionVectors = inputs.motionVectors;
+    // The pass's declared textures, this run's backings (UpscalingTexture): never the objects' current ones (D117).
+    const UpscalingTexture& pHDRTarget = inputs.color;
+    const UpscalingTexture& pUpscaledHDRTarget = inputs.output;
+    const UpscalingTexture& pDepthTexture = inputs.depth;
+    const UpscalingTexture& pMotionVectors = inputs.motionVectors;
     const rhi::Backend backend = DeviceManager::GetInstance().GetBackend();
     if (backend != rhi::Backend::D3D12 && backend != rhi::Backend::Vulkan) {
         spdlog::warn("UpscalingManager::EvaluateDLSS called on unsupported backend {}; skipping.", static_cast<uint32_t>(backend));
@@ -1152,15 +1153,13 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
     sl::Resource mvec{};
     // An extension's reactive mask (UpscalerReactiveMask.h), for Super Resolution on D3D12: how far each pixel
     // takes the current frame over its history.
-    org::PixelBuffer* pReactiveMask = !rayReconstruction && backend == rhi::Backend::D3D12 ? inputs.reactiveMask : nullptr;
+    const UpscalingTexture pReactiveMask = !rayReconstruction && backend == rhi::Backend::D3D12 ? inputs.reactiveMask : UpscalingTexture{};
     if (backend == rhi::Backend::Vulkan) {
         rhi::Device device = DeviceManager::GetInstance().GetDevice();
-        const rhi::DescriptorSlot colorInView = pHDRTarget->GetSRVInfo(0).slot;
-        const rhi::DescriptorSlot colorOutView = pUpscaledHDRTarget->HasUAVShaderVisible()
-            ? pUpscaledHDRTarget->GetUAVShaderVisibleInfo(0).slot
-            : pUpscaledHDRTarget->GetSRVInfo(0).slot;
-        const rhi::DescriptorSlot depthView = pDepthTexture->GetSRVInfo(0).slot;
-        const rhi::DescriptorSlot motionVectorView = pMotionVectors->GetSRVInfo(0).slot;
+        const rhi::DescriptorSlot colorInView = pHDRTarget.view;
+        const rhi::DescriptorSlot colorOutView = pUpscaledHDRTarget.view;
+        const rhi::DescriptorSlot depthView = pDepthTexture.view;
+        const rhi::DescriptorSlot motionVectorView = pMotionVectors.view;
 
         if (!MakeStreamlineVulkanTextureResource(device, pHDRTarget, colorInView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, colorIn) ||
             !MakeStreamlineVulkanTextureResource(device, pUpscaledHDRTarget, colorOutView, VK_IMAGE_LAYOUT_GENERAL, colorOut) ||
@@ -1171,10 +1170,10 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
         }
     }
     else {
-        colorIn = sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(pHDRTarget->GetAPIResource()), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
-        colorOut = sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(pUpscaledHDRTarget->GetAPIResource()), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
-        depth = sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(pDepthTexture->GetAPIResource()), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
-        mvec = sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(pMotionVectors->GetAPIResource()), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
+        colorIn = sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(pHDRTarget.resource), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
+        colorOut = sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(pUpscaledHDRTarget.resource), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
+        depth = sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(pDepthTexture.resource), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
+        mvec = sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(pMotionVectors.resource), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
     }
     //sl::Resource exposure = { sl::ResourceType::Tex2d, myExposureBuffer, nullptr, nullptr, nullptr }; // TODO
 
@@ -1225,8 +1224,8 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
         }
 
         rhi::TextureBarrier streamlineOutputBarrier{};
-        streamlineOutputBarrier.texture = pUpscaledHDRTarget->GetAPIResource().GetHandle();
-        streamlineOutputBarrier.range = { 0, pUpscaledHDRTarget->GetMipLevels(), 0, pUpscaledHDRTarget->GetArraySize() };
+        streamlineOutputBarrier.texture = pUpscaledHDRTarget.resource.GetHandle();
+        streamlineOutputBarrier.range = { 0, pUpscaledHDRTarget.description->GetMipLevels(), 0, pUpscaledHDRTarget.description->GetArraySize() };
         streamlineOutputBarrier.beforeSync = rhi::ResourceSyncState::ClearUnorderedAccessView;
         streamlineOutputBarrier.afterSync = rhi::ResourceSyncState::AllShading | rhi::ResourceSyncState::ClearUnorderedAccessView;
         streamlineOutputBarrier.beforeAccess = rhi::ResourceAccessType::UnorderedAccessClear;
@@ -1246,9 +1245,9 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
         sl::ResourceTag depthTag = sl::ResourceTag{ &depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &renderExtent };
         sl::ResourceTag mvecTag = sl::ResourceTag{ &mvec, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &renderExtent };
 
-        const auto makeGuideResource = [](org::PixelBuffer* texture) {
+        const auto makeGuideResource = [](const UpscalingTexture& texture) {
             return texture
-                ? sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(texture->GetAPIResource()), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON }
+                ? sl::Resource{ sl::ResourceType::eTex2d, rhi::dx12::get_resource(texture.resource), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON }
                 : sl::Resource{};
         };
         sl::Resource diffuseAlbedo = makeGuideResource(inputs.diffuseAlbedo);
@@ -1282,7 +1281,8 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
             // Nothing was written to the output, which is aliased. Where the sizes differ, DLSS SR may still fit: it needs a
             // fraction of Ray Reconstruction's memory (643 MiB at 2560x1600).
             bool superResolutionWrote = false;
-            const bool sameSize = pHDRTarget->GetWidth() == pUpscaledHDRTarget->GetWidth() && pHDRTarget->GetHeight() == pUpscaledHDRTarget->GetHeight();
+            const bool sameSize = pHDRTarget.description->GetWidth() == pUpscaledHDRTarget.description->GetWidth()
+                && pHDRTarget.description->GetHeight() == pUpscaledHDRTarget.description->GetHeight();
             if (rayReconstruction && !sameSize && m_dlssSupported) {
                 if (!configuration.m_superResolutionOptionsSet) {
                     sl::DLSSOptions superResolutionOptions{};
@@ -1334,10 +1334,10 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
 
 void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, rhi::CommandList& commandList, const Components::Camera* camera,
     double elapsedSeconds, const UpscalingInputs& inputs) {
-    org::PixelBuffer* pHDRTarget = inputs.color;
-    org::PixelBuffer* pUpscaledHDRTarget = inputs.output;
-    org::PixelBuffer* pDepthTexture = inputs.depth;
-    org::PixelBuffer* pMotionVectors = inputs.motionVectors;
+    const UpscalingTexture& pHDRTarget = inputs.color;
+    const UpscalingTexture& pUpscaledHDRTarget = inputs.output;
+    const UpscalingTexture& pDepthTexture = inputs.depth;
+    const UpscalingTexture& pMotionVectors = inputs.motionVectors;
     ffx::Context context = configuration.m_feature->fsrContext; // prepared: Evaluate waited
     if (context == nullptr) {
         spdlog::warn("UpscalingManager::EvaluateFSR3 skipped dispatch because configuration {} has no FSR context", configuration.Serial());
@@ -1353,13 +1353,13 @@ void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, 
         return;
     }
 
-    dispatchUpscale.color = fidelityfx_backend::api::GetResource(backend, pHDRTarget, L"UpscaleColorIn", FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    dispatchUpscale.depth = fidelityfx_backend::api::GetResource(backend, pDepthTexture, L"UpscaleDepth", FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    dispatchUpscale.motionVectors = fidelityfx_backend::api::GetResource(backend, pMotionVectors, L"UpscaleMotionVectors", FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    dispatchUpscale.output = fidelityfx_backend::api::GetResource(backend, pUpscaledHDRTarget, L"UpscaleColorOut", FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    dispatchUpscale.color = fidelityfx_backend::api::GetResource(backend, pHDRTarget.resource, *pHDRTarget.description, L"UpscaleColorIn", FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    dispatchUpscale.depth = fidelityfx_backend::api::GetResource(backend, pDepthTexture.resource, *pDepthTexture.description, L"UpscaleDepth", FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    dispatchUpscale.motionVectors = fidelityfx_backend::api::GetResource(backend, pMotionVectors.resource, *pMotionVectors.description, L"UpscaleMotionVectors", FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    dispatchUpscale.output = fidelityfx_backend::api::GetResource(backend, pUpscaledHDRTarget.resource, *pUpscaledHDRTarget.description, L"UpscaleColorOut", FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
     // An extension's reactive mask (UpscalerReactiveMask.h). The transparency and composition mask stays unset.
     if (inputs.reactiveMask) {
-        dispatchUpscale.reactive = fidelityfx_backend::api::GetResource(backend, inputs.reactiveMask, L"UpscaleReactiveMask", FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        dispatchUpscale.reactive = fidelityfx_backend::api::GetResource(backend, inputs.reactiveMask.resource, *inputs.reactiveMask.description, L"UpscaleReactiveMask", FFX_API_RESOURCE_STATE_COMPUTE_READ);
     }
     //dispatchUpscale.transparencyAndComposition;
 
@@ -1403,19 +1403,19 @@ void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, 
 }
 
 void UpscalingManager::EvaluateNone(rhi::CommandList& commandList, const Components::Camera* camera, const UpscalingInputs& inputs) {
-    org::PixelBuffer* pHDRTarget = inputs.color;
-    org::PixelBuffer* pUpscaledHDRTarget = inputs.output;
+    const UpscalingTexture& pHDRTarget = inputs.color;
+    const UpscalingTexture& pUpscaledHDRTarget = inputs.output;
     UINT mipSlice = 0;
     UINT arraySlice = 0;
     UINT dstSubresource = CalcSubresource(
         /*MipSlice=*/mipSlice,
         /*ArraySlice=*/arraySlice,
         /*PlaneSlice=*/0,
-        /*TotalMipCount=*/pUpscaledHDRTarget->GetNumSRVMipLevels(),
+        /*TotalMipCount=*/pUpscaledHDRTarget.description->GetNumSRVMipLevels(),
         /*ArraySize=*/1);
 
     rhi::TextureCopyRegion dst = {
-        .texture = pUpscaledHDRTarget->GetAPIResource().GetHandle(),
+        .texture = pUpscaledHDRTarget.resource.GetHandle(),
         .mip = mipSlice,
         .arraySlice = arraySlice,
         .x = 0,
@@ -1424,7 +1424,7 @@ void UpscalingManager::EvaluateNone(rhi::CommandList& commandList, const Compone
         .depth = 1,
     };
     rhi::TextureCopyRegion src = {
-        .texture = pHDRTarget->GetAPIResource().GetHandle(),
+        .texture = pHDRTarget.resource.GetHandle(),
         .mip = mipSlice,
         .arraySlice = arraySlice,
         .x = 0,
@@ -1508,7 +1508,8 @@ bool UpscalingManager::HandleFailedEvaluation(rhi::CommandList& commandList, uin
         m_fallbackSuperResolution.fetch_add(1, std::memory_order_relaxed);
     }
     else if (output == FailedOutput::Undefined && DeviceManager::GetInstance().GetBackend() == rhi::Backend::D3D12 && inputs.color && inputs.output
-        && inputs.color->GetWidth() == inputs.output->GetWidth() && inputs.color->GetHeight() == inputs.output->GetHeight()) {
+        && inputs.color.description->GetWidth() == inputs.output.description->GetWidth()
+        && inputs.color.description->GetHeight() == inputs.output.description->GetHeight()) {
         // The pass declares both as legacy interop in the common state, as it does for no upscaling, which copies the same way.
         EvaluateNone(commandList, nullptr, inputs);
         m_fallbackCopies.fetch_add(1, std::memory_order_relaxed);

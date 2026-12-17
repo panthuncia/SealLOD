@@ -1,0 +1,50 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    Fixture: a programmable coverage (class 3) that reads the vertex streams (Materials_Cutover.md W15).
+    keep = (vertex colour red > 0.5) and (interpolated object normal x > 0): on streams_card.glb (a colour ramp up the card,
+    normals bent apart across it) the top right quarter of the card seen from the front, the top left seen from behind (the
+    normal turns toward the rasterized side). The geometric normal has no x on this flat card, so a sample without the
+    interpolated normal keeps nothing; one without the colour stream reads white and keeps the whole right half.
+  -->
+  <nodegraph name="NG_streams">
+    <geomcolor name="vcolor" type="color3" />
+    <extract name="red" type="float">
+      <input name="in" type="color3" nodename="vcolor" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <normal name="n_object" type="vector3">
+      <input name="space" type="string" value="object" />
+    </normal>
+    <extract name="nx" type="float">
+      <input name="in" type="vector3" nodename="n_object" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <ifgreater name="upper" type="float">
+      <input name="value1" type="float" nodename="red" />
+      <input name="value2" type="float" value="0.5" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <ifgreater name="keep" type="float">
+      <input name="value1" type="float" nodename="nx" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="float" nodename="upper" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <output name="coverage" type="float" nodename="keep" />
+  </nodegraph>
+
+  <br_slab name="hull" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.2, 0.25, 0.3" />
+    <input name="f0" type="color3" value="0.5, 0.5, 0.5" />
+    <input name="roughness" type="float" value="0.35" />
+  </br_slab>
+  <br_material name="M_vertex_stream_coverage" type="material">
+    <input name="surface" type="brsurface" nodename="hull" />
+    <input name="coverage" type="float" nodegraph="NG_streams" output="coverage" />
+    <input name="alpha_mode" type="string" value="mask" />
+    <input name="alpha_cutoff" type="float" value="0.5" />
+    <input name="two_sided" type="boolean" value="true" />
+  </br_material>
+</materialx>

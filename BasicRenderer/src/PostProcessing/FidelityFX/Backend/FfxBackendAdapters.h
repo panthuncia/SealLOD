@@ -18,7 +18,9 @@ ffx::ReturnCode DestroyContext(ffx::Context& context, const ffxAllocationCallbac
 ffx::ReturnCode Query(ffx::Context& context, ffxQueryDescHeader* header);
 ffx::ReturnCode Dispatch(ffx::Context& context, ffxDispatchDescHeader* header);
 bool CreateUpscaleContext(ffx::Context& context, rhi::Backend backend, rhi::Device device, ffx::CreateContextDescUpscale& createUpscaling);
-FfxApiResource GetResource(rhi::Backend backend, org::PixelBuffer* resource, const wchar_t* name, FfxApiResourceState state);
+// `resource` is the texture's backing as the caller's pass resolved it (RecordingContext::Resolve); `description` gives only its
+// description (D117).
+FfxApiResource GetResource(rhi::Backend backend, rhi::Resource resource, const org::PixelBuffer& description, const wchar_t* name, FfxApiResourceState state);
 void* GetCommandList(rhi::Backend backend, rhi::CommandList& commandList);
 
 template<class... Desc>

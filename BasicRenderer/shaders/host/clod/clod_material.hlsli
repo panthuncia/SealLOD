@@ -20,7 +20,7 @@
 //   void ClodHostRasterCoverage(CLodRasterSample sample)              pixel shaders: discards the pixel the coverage rejects (pixel
 //                                                                     derivatives). The sample (CLod's clodRasterSample.hlsli) holds the
 //                                                                     coverage UV set and what the bucket's defines ask for
-//                                                                     (CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS: position, instance, UV sets)
+//                                                                     (CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS: position, instance, colour, normal, UV sets)
 //   ClodHostAlphaMaterial ClodHostLoadAlphaMaterial(uint rasterMaterial)                       software raster, once per cluster
 //   bool ClodHostAlphaTestFailed(ClodHostAlphaMaterial m, CLodRasterSample sample)            software raster, per sample (the
 //                                                                     same sample, with its gradients: gradients 1)

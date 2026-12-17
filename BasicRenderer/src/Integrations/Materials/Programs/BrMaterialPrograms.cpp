@@ -311,7 +311,7 @@ namespace br::render {
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialCoverageDispatchDefines(const BrMaterialCoverageDispatch& dispatch) {
 		// Every raster sample field a programmable coverage may read: a ray hit fills the ones its row asks for (record.coverage.y).
 		// Set here, not in the shader: a pass may include clodRasterSample.hlsli before the ray hit hook.
-		return { { kMaterialCoverageDispatchDefine, dispatch.defineValue }, { L"CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS", L"0xF3u" } };
+		return { { kMaterialCoverageDispatchDefine, dispatch.defineValue }, { L"CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS", L"0xFFu" } };
 	}
 
 	std::shared_ptr<const BrMaterialCoverageDispatch> WriteContentCoverageDispatch(std::span<const slab::mg::GeneratedProgram> cases,
@@ -401,7 +401,8 @@ namespace br::render {
 
 	uint32_t BrCoverageRasterSampleRequirements(const slab::mg::Program& program) {
 		// CLodShaders/include/clodRasterSample.hlsli's bits.
-		constexpr uint32_t kSamplePosition = 0x1u, kSampleInstance = 0x2u, kSampleUvSet0 = 0x10u, kSampleUvSets = 0xF0u;
+		constexpr uint32_t kSamplePosition = 0x1u, kSampleInstance = 0x2u, kSampleColor = 0x4u, kSampleNormal = 0x8u, kSampleUvSet0 = 0x10u,
+			kSampleUvSets = 0xF0u;
 		const slab::mg::ProgramSlice* slice = program.FindSlice("coverage");
 		if (!slice || !slice->present) return 0u;
 		const uint32_t bits = slice->requirements.bits;
@@ -410,6 +411,9 @@ namespace br::render {
 		if ((bits & (slab::mg::kRequirePosition | slab::mg::kRequireNormal | slab::mg::kRequireTangent | slab::mg::kRequireView |
 			slab::mg::kRequireViewTangent)) != 0u)
 			sample |= kSamplePosition | kSampleInstance;
+		// The shading's normal and tangent frame: the interpolated vertex normal, with the position's and UV sets' gradients (W15).
+		if ((bits & (slab::mg::kRequireNormal | slab::mg::kRequireTangent | slab::mg::kRequireViewTangent)) != 0u) sample |= kSampleNormal;
+		if ((bits & slab::mg::kRequireColor) != 0u) sample |= kSampleColor;
 		if ((bits & slab::mg::kRequireInstance) != 0u) sample |= kSampleInstance;
 		// Per-instance constants are found by the instance's stable scene id (MaterialsHostStableSceneId).
 		if (!program.Constants(slab::mg::ConstantClass::PerInstance).slots.empty()) sample |= kSampleInstance;

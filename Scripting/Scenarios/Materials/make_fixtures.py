@@ -35,6 +35,9 @@ fixture's material identity is its file name. Standard library only; the outputs
     masked_card_uv1.glb    masked_card with its base colour (and so its coverage) on TEXCOORD_1, which holds the card's UVs
                            turned a quarter, halved and offset (4 x 4 checker cells, not 8 x 8): the coverage UV set (OP6.1)
     masked_card_uv1_twin.glb  the same card with those UVs as its only set, TEXCOORD_0: what masked_card_uv1 must look like
+    streams_card.glb       masked_card with a vertex colour ramp (COLOR_0 black at the bottom, white at the top) and vertex
+                           normals bent apart (object x -0.6 on the left edge, +0.6 on the right; z toward the front): what a
+                           coverage reading vertex colour and the interpolated normal (vertex_stream_coverage.mtlx, W15) cuts
     keys_card.glb          upright opaque one-sided quad facing -Z (its back toward the coverage camera), checker texture:
                            a program's raster keys (OP6.5) show it
     keys_card_twin.glb     the same card masked (cutoff 0.5) and two-sided: what keys_card must look like under one program
@@ -172,7 +175,7 @@ def bumps_normal_png(size=128, cells=6, slope=0.9):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
-def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=None, scalars=None):
+def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=None, scalars=None, colors=None):
     positions, normals, uvs, indices = mesh
     blob = bytearray()
     views, accessors = [], []
@@ -202,6 +205,9 @@ def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=N
     if uvs1 is not None:
         add([c for t in uvs1 for c in t], "f", "VEC2", ARRAY_BUFFER, len(uvs1))
         attributes["TEXCOORD_1"] = 4
+    if colors is not None:
+        add([c for t in colors for c in t], "f", "VEC3", ARRAY_BUFFER, len(colors))
+        attributes["COLOR_0"] = len(accessors) - 1
     # Named one-component attributes ("_example.mask": a geometry stream, OP8.3), after every other accessor.
     for attribute, values in (scalars or {}).items():
         add(list(values), "f", "SCALAR", ARRAY_BUFFER, len(values))
@@ -1069,6 +1075,10 @@ def main():
     card_uv1["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0, "texCoord": 1}
     emit("masked_card_uv1.glb", card_mesh, card_uv1, image=checker_png(), uvs1=turned)
     emit("masked_card_uv1_twin.glb", (card_mesh[0], card_mesh[1], turned, card_mesh[3]), card, image=checker_png())
+    # Vertex streams for a coverage (W15): a colour ramp up the card and normals bent apart across it.
+    bent = [[-0.6 if p[0] < 0.0 else 0.6, 0.0, 0.8] for p in card_mesh[0]]
+    ramp = [[p[1] / 1.2] * 3 for p in card_mesh[0]]
+    emit("streams_card.glb", (card_mesh[0], bent, card_mesh[2], card_mesh[3]), card, image=checker_png(), colors=ramp)
     emit("floor.glb", quad(20.0, 20.0, upright=False), pbr((0.5, 0.5, 0.5), 0.7, 0.0))
     # A named geometry stream (OP8.3): clay_sphere with "_example.mask", one component, 0 at the bottom to 1 at the top (the
     # example providers' stream example.mask); its twin has none, so a program reading the stream takes the default there.
