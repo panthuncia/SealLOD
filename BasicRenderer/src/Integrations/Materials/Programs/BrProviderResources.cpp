@@ -92,7 +92,7 @@ namespace br::render {
 			return { { L"MATERIALS_PROVIDER_RESOURCE_SLOTS", made->defineValue } };
 		}
 
-		// The sets the path tracer's library names (W149): every registered interface the provider registry names, sorted, whether or
+		// The sets the path tracer's library names: every registered interface the provider registry names, sorted, whether or
 		// not a bound program reads it. A closest hit is compiled against the library's slot list, so the list must not follow the
 		// requested union: a union that grows mid-run would change every closest hit's key and compile them all again.
 		std::vector<std::string> SlotSetsLocked(const Registry& registry, const slab::mg::ProviderRegistry* providers) {
@@ -118,7 +118,7 @@ namespace br::render {
 			if (!set->names.empty()) {
 				std::string list;
 				for (const std::string& name : set->names) list += (list.empty() ? "" : ", ") + name;
-				// The path tracer's slot file (W149): the same file across a union growth means no closest hit's key moved.
+				// The path tracer's slot file: the same file across a union growth means no closest hit's key moved.
 				std::string slots = "none";
 				for (const auto& define : set->slotDefines) {
 					slots.clear();
@@ -144,7 +144,7 @@ namespace br::render {
 		Registry& registry = Providers();
 		std::scoped_lock lock(registry.mutex);
 		registry.interfaces[std::move(name)] = std::move(resources);
-		// The path tracer's library names every registered interface's resources (W149), each a root-constant slot: past the budget
+		// The path tracer's library names every registered interface's resources, each a root-constant slot: past the budget
 		// its library would not compile. Say which interfaces spend it, here rather than at the first path traced frame.
 		std::vector<org::modules::ShaderInterfaceResource> all;
 		std::vector<std::string> names;

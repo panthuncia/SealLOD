@@ -37,7 +37,7 @@ namespace br::demo_splats {
 
 		// The provider library: one record list. Its view resources are the extensions' exports; no HLSL of its own (the
 		// materials module generates the accessor), so no shader root. Its document's elements, built here (the module reads no XML;
-		// Materials/ProviderLibrary.h, "Reading", W88): a <br_external> as a provider library document would declare it.
+		// Materials/ProviderLibrary.h, "Reading"): a <br_external> as a provider library document would declare it.
 		::materials::LibraryElement Library() {
 			::materials::LibraryElement external;
 			external.name = "br_external";

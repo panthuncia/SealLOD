@@ -1,7 +1,7 @@
 # Decals: does OP7.5's design fit how decals are used?
 
 Review of 2026-12-14. Read-only: nothing was built or run. Sources: the OP7.5 design (Materials_Overhaul_Plan.md §7, §11.2
-OP7.5/OP7.6, §13 OD32 and "Blend approach", §17 OP7.5; Materials_Cutover.md W27, W48-W58;
+OP7.5/OP7.6, §13 OD32 and "Blend approach", §17 OP7.5; Materials_Cutover.md's overlay rows;
 Materials_Blend_Approach_Study.md), the code as it stands in the working tree (which already carries part of OP7.6: compose
 lists, the layer pass's box test before the fetch), SARP's import and capture code, and Community Shaders' `org_integration`
 branch at commit 4a4b9e8 (2026-12-14), read as data from a shallow clone. CS paths below are relative to that repository.
@@ -27,7 +27,7 @@ Statements marked **(Skyrim knowledge)** are not confirmed in any source read he
 - **Under the owner's scope rule, the compose pass is for deferred surfaces that must blend (terrain), and decals do not
   need it.** Recommendation: **delete OP7.5's screen overlay** (the accumulation pass, the 64 B/pixel target, the
   per-decal full-screen dispatch, the layer API, `material.decal`, the C# binding and the `decals` fixture). **Keep the
-  compose pass** for OP7.6's `Field` sources. Ask OP7.6 to stop extending the screen path (W58's box test and the screen
+  compose pass** for OP7.6's `Field` sources. Ask OP7.6 to stop extending the screen path (the layer pass's box test before the fetch and the screen
   compose list are in progress in the working tree).
 - **The path tracer is the strongest argument.** SARP defaults to the path tracer (project notes, 2026-12-07; confirm).
   OP7.5's decals are invisible there (`decals-pt` at w = 1 equals "none"). Decals as geometry are in the acceleration
@@ -193,9 +193,9 @@ OP5 stages 6/6c; `Plugins/ClusterLOD/shaders/AVBOITShade.hlsl`). SARP's blended-
 **Cost.** Proportional to the decal's own pixels: occupancy, capture and shading over its triangles only. AVBOIT already runs
 in any SARP frame with blended content, so a decal adds no fixed pass. For scale, the stage 6b gate measured the program
 forward shade at 0.375 ms for a sheet filling the demo view. By comparison, OP7.5's compose route for one decal costs a full
-render-extent dispatch for the layer (W49; 2.0 ms when the box fills the view, W58), plus 1.44 ms of compose per full screen
+render-extent dispatch for the layer (2.0 ms when the box fills the view), plus 1.44 ms of compose per full screen
 of covered pixels (W57). It also costs a separate dispatch for every decal, so Whiterun's ~58 blended decals would be ~58
-full-extent dispatches before W49's tile binning. Even with OP7.6's box test before the fetch, each such dispatch still
+full-extent dispatches before any tile binning of the layers. Even with OP7.6's box test before the fetch, each such dispatch still
 reads the depth of every pixel. **Forward is the cheaper path by a wide margin, and it scales with what is drawn.**
 
 ### 3.2 Hashed alpha in the visibility buffer
@@ -209,7 +209,7 @@ today. It is an option, not a default.
 ### 3.3 The compose pass (OP7.5 as built)
 
 This is the most expensive route (§3.1). It expresses only `MixOver`/`LayerOver`. It is primary-only, and it misses Reyes,
-voxels, grass and hair (W51). It needs a separate full-extent dispatch per decal (W49) and a 64 B/pixel target (twice the
+voxels, grass and hair (W51). It needs a separate full-extent dispatch per decal and a 64 B/pixel target (twice the
 render extent of `uint4`: ~133 MB at 1080p, ~531 MB at 4K, `overlayLayers.hlsli`). Its one advantage is that deferred
 lighting, DI and AO see the decal. Under the owner's scope rule that does not justify it for decals.
 
@@ -230,25 +230,25 @@ lighting, DI and AO see the decal. Under the owner's scope rule that does not ju
   data (`ComposePlans.cpp`, `Materials/ComposePlans.h`), tail records. It is OP7.6's basis for `Field` sources (R2) and for
   terrain blending, which must stay deferred on virtualised geometry and must blend: the owner's scope rule.
 - `surfaceCompose.hlsli`, `MixOver`/`LayerOver`, the §7.1 tests. They serve `Field` sources.
-- W52, W53, W56 and W57 remain as rows of the compose pass and move to OP7.6 (the `Field` path has the same issues).
+- W52, W56 and W57, and the compose plan table built with every program storage publication, remain as rows of the compose pass and move to OP7.6 (the `Field` path has the same issues).
 
 ### 4.2 Delete (no consumer, and every alternative is cheaper and shows in the path tracer)
 
-| Item | Files | W rows it closes |
+| Item | Files | What it closes |
 |---|---|---|
-| Screen accumulation pass and its clear | `Plugins/Materials/shaders/materialOverlayAccumulate.hlsl`; `Stage::Overlay` in `MaterialEvaluation.cpp`/`.h`; `OverlayPipelineDesc` | W49, W50, W58 |
-| The overlay target (64 B/pixel, 2x extent) and its reader | `include/overlayLayers.hlsli`; `res::OverlayTarget`; `MATERIALS_OVERLAY_TARGET*`; `BrMaterialOverlayLayersPresent` and the graph rebuild on the first and last layer | W54 |
-| The screen half of the compose pass | `ComposeScreenCS`, `MaterialsOverlayLayerClaim`, `MATERIALS_COMPOSE_LIST_SCREEN`, `MATERIALS_COMPOSE_SOURCE_SCREEN` (the field pass then composes one source, without the claim) | W48's screen part |
+| Screen accumulation pass and its clear | `Plugins/Materials/shaders/materialOverlayAccumulate.hlsl`; `Stage::Overlay` in `MaterialEvaluation.cpp`/`.h`; `OverlayPipelineDesc` | The full-screen dispatch per decal and its 2.0 ms cost; the decal pipeline compiled when a decal is first set |
+| The overlay target (64 B/pixel, 2x extent) and its reader | `include/overlayLayers.hlsli`; `res::OverlayTarget`; `MATERIALS_OVERLAY_TARGET*`; `BrMaterialOverlayLayersPresent` and the graph rebuild on the first and last layer | The render graph rebuilt on the first and last decal |
+| The screen half of the compose pass | `ComposeScreenCS`, `MaterialsOverlayLayerClaim`, `MATERIALS_COMPOSE_LIST_SCREEN`, `MATERIALS_COMPOSE_SOURCE_SCREEN` (the field pass then composes one source, without the claim) | The whole-extent compose scan, for the screen overlay |
 | Host layer resolve | `BasicRenderer/shaders/host/materials/materials_overlay_layer.hlsli`; `MATERIALS_HOST_OVERLAY_LAYER` in `materials_program_host.hlsli` | W51's decal part |
 | The layer API | `MaterialOverlayLayer`, `MakeMaterialOverlayBox` (`BasicRenderer/Assets/MaterialOverlay.h`), `Renderer::SetMaterialOverlayLayer`, `MaterialManager`'s layer store, `material.decal` (`src/BasicRenderer.cpp`), the diagnostics lines | - |
-| C# binding and fixture | `MaterialsApi.cs` `Decal`/`ClearDecal`/`DecalOperator`; `Scripting/Scenarios/Materials/Decals.cs`, `decal_programs.mtlx`; `MaterialBaselines.cs` `SLAB_DECAL_WEIGHT`; the gate's `decals`, `decals-pt` and the `decals` cost case (`scripts/materials_gate.py`, `check_decals`) | W55 |
-| `OverlayDomain::Screen` | `Materials/OverlaySources.h`, `MATERIALS_OVERLAY_SCREEN` | W27 (closed by removal) |
+| C# binding and fixture | `MaterialsApi.cs` `Decal`/`ClearDecal`/`DecalOperator`; `Scripting/Scenarios/Materials/Decals.cs`, `decal_programs.mtlx`; `MaterialBaselines.cs` `SLAB_DECAL_WEIGHT`; the gate's `decals`, `decals-pt` and the `decals` cost case (`scripts/materials_gate.py`, `check_decals`) | Decals in C# through a demo command, not an ABI entry |
+| `OverlayDomain::Screen` | `Materials/OverlaySources.h`, `MATERIALS_OVERLAY_SCREEN` | `Screen` sources that register but compose nowhere |
 
 The over-budget plan path that the `decals` fixture covered (the four-closure program) stays covered by `terrain-blend`'s
 `M_blend_layered`, through the same pass.
 
 **Timing.** OP7.6 is in progress, and its working-tree changes extend the screen path (`MATERIALS_HOST_LAYER_POSITION`,
-W58's box test before the fetch, the screen compose list). That work is spent on a path recommended for deletion. Do the
+the layer pass's box test before the fetch, the screen compose list). That work is spent on a path recommended for deletion. Do the
 deletion inside OP7.6, before R2's lists are finalised, so R2 builds a field-only list.
 
 ### 4.3 If G-buffer decals are ever needed
@@ -283,7 +283,7 @@ small decal raster trait before SARP's decals arrive in OP9.
 | Stage | Do | Cost | Gate |
 |---|---|---|---|
 | S0 | Census of SARP's content: decal-flagged shapes by alpha mode (test, blend + test, blend only, vertex alpha, effect with mult/add), from the preprocessed BRNifly metadata or `GameDataDump`; plus per-pose counts at SaveLab | Small, CPU only | Numbers to set the defaults |
-| S1 (in OP7.6) | Delete §4.2's list; remove the screen region from R2's lists; update plan §7.2/§7.3 ("Decals use the same pass"), §12's DBuffer row, OD32's wording, and the Cutover rows W27, W48-W51, W54, W55, W58 (closed by removal) | Medium, mostly deletion | Every scenario except `decals*` unchanged; SaveLab unchanged; the compose pass's cost cases unchanged |
+| S1 (in OP7.6) | Delete §4.2's list; remove the screen region from R2's lists; update plan §7.2/§7.3 ("Decals use the same pass"), §12's DBuffer row, OD32's wording, and the screen path's Cutover rows (closed by removal) | Medium, mostly deletion | Every scenario except `decals*` unchanged; SaveLab unchanged; the compose pass's cost cases unchanged |
 | S2 (before OP9) | §4.4 items 1-2 in CLod host hooks and BR; a demo fixture with a coplanar decal (exact tie and offset), overlapping decals with priorities, a blended decal in AVBOIT, a multiplicative decal, all raster and path traced | Small-medium | No flicker across frames (pick stability), decal visible at every LOD, path traced against raster within tolerance for offset decals |
 | S3 (OP9) | §4.4 items 3-4 (SARP importer and protocol) | Content work | SaveLab decal census and picks |
 | S4 (only if needed) | Hashed alpha for tested decals' edges, as an off-by-default option; a geometry-driven G-buffer decal (§4.3) only if a case appears that forward cannot serve | - | - |
@@ -291,7 +291,7 @@ small decal raster trait before SARP's decals arrive in OP9.
 ## 6. Open questions for the owner
 
 1. **Delete or freeze** the screen overlay (accumulation, target, API, binding, fixture)? Recommended: delete in OP7.6, and
-   stop OP7.6's W58 and screen-list work now.
+   stop OP7.6's layer-pass box test and screen-list work now.
 2. **Blended decals through forward/AVBOIT:** acceptable that their own pixels miss stochastic DI, RT/SSR reflections and
    AO (the base keeps them)? With SARP's default being the path tracer, is the raster difference secondary?
 3. **Blended + tested decals** (the largest blended group): keep the hard alpha test (today), or hashed alpha for soft edges
@@ -308,7 +308,7 @@ small decal raster trait before SARP's decals arrive in OP9.
 
 **Answered 2026-12-14 (owner):** (1) delete the screen path, done in OP7.6a (S1: the accumulation pass, the screen
 compose pass, the overlay target, `Renderer::SetMaterialOverlayLayer`, the `material.decal` command, the C# binding, the
-`decals` scenarios and the `Screen` stages; Cutover W27, W49, W50, W54, W55, W58 closed by removal). (2) Blended decals
+`decals` scenarios and the `Screen` stages). (2) Blended decals
 draw forward through AVBOIT; missing stochastic DI, reflections and AO on their own pixels is accepted for now. (3) Keep
 the hard alpha test; hashed alpha later as an off-by-default option. (4) Both: decal meshes get an LOD floor at full
 detail and a footprint-sized nudge. (5) Exact ties in the path tracer: offset along the normal at import. (6) Dynamic

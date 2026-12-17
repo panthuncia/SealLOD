@@ -46,7 +46,7 @@ namespace br::materials {
 	// step cap, as the fixed path does.
 	inline constexpr const char* kParallaxScaleInput = "br.parallax_scale";
 	inline constexpr const char* kParallaxFadeInput = "br.parallax_fade";
-	// Its displacement scales (W37), renderer settings the frame constants carry: the object scale (objectReyesDisplacementScale),
+	// Its displacement scales, renderer settings the frame constants carry: the object scale (objectReyesDisplacementScale),
 	// which a description's displacement is multiplied by, and the terrain's (terrainReyesDisplacementGlobalScale), which the
 	// terrain module's document reads (terrain_material.mtlx). A document's own displacement is in scene units and reads neither.
 	inline constexpr const char* kDisplacementScaleInput = "br.displacement_scale";
@@ -128,7 +128,7 @@ namespace br::materials {
 	};
 	std::vector<MaterialGraphImage> MaterialGraphImages(const slab::mg::MaterialGraph& graph);
 	// The named streams a MaterialX document's material reads (its geompropvalue nodes, slab::mg::DeriveMaterialRowTraits), for
-	// an importer to extract from the mesh (CS2, W143); empty when the document does not load.
+	// an importer to extract from the mesh; empty when the document does not load.
 	std::vector<std::string> MaterialDocumentStreams(const std::string& document, const std::string& material);
 
 	// "height object_triplanar ..." for the set bits, in bit order.

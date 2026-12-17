@@ -419,8 +419,7 @@ CS3d); `MaterialsHostSurfaceTarget`,
   name (`sarp.surface.*`), and the binding makes the module's export name a slot alias of it in every graph. The module's
   shaders read neutral slots (`Materials::Slot::<plane>`, CS3d): every `materials::evaluation::Pass`, the primary's
   included, declares its own classification's export (`Options::classification`; `Materials::RayHits::Surface::*`, which
-  BasicRenderer names `br.reflection-hits/*`) and maps it to the slot with `NameUse`. No slot is an export. Cutover §7 W11
-  (closed in CS3d).
+  BasicRenderer names `br.reflection-hits/*`) and maps it to the slot with `NameUse`. No slot is an export.
 - **The program table is created when the module is set** (`MaterialManager::SetMaterialsModule`), since its families
   join the module's group. Nothing reads it earlier: no material state is published before the module is set (3b).
 - **Old-path counters are a host family.** `Builtin::MaterialPrograms::OldPathCounters` is a `gpuModified` family of
@@ -450,11 +449,11 @@ included. Departures:
   (the evaluation passes, the contributor interface, the lighting's `DeclareClosureLighting`); only their contents are the
   host's. The records' stride is the host's (`ModuleOptions::surfaceRecordStride`, 4 bytes unless set; BasicRenderer sets
   32, `kBrSurfaceRecordStride`). Moving the planes to the host would change every pass that declares the surface and the hit
-  classification's slot mapping (W11) for no change in output. The hook writes them by slot (`Materials::Slot::Identity`,
+  classification's slot mapping for no change in output. The hook writes them by slot (`Materials::Slot::Identity`,
   `Records`), which each pass maps to its own classification's planes.
 - **The host passes its plane names to each helper** that declares host resources (`TargetNames`,
   `WriteInterfaceResources`, `RegisterShaderInterfaces`, `DeclareClosureLighting` through `ClosureLightingUse::naming`):
-  `surface::HostNaming`, BasicRenderer's `BrSurfaceHostNaming`. The process-wide setter is gone (CS1, Cutover §7 W13 closed).
+  `surface::HostNaming`, BasicRenderer's `BrSurfaceHostNaming`. There is no process-wide setter.
 - **Contributors keep their provenance fields.** `ContributorSurfaceInputs` still carries the object and material ids, the
   semantic family and the source flags (hair and grass set them); the module passes them to the host's hook unread.
 - **Renames.** `materialSurfaceIdentity.hlsli` is now `materialSurfaceGuides.hlsli` (the guide-target writes only). The

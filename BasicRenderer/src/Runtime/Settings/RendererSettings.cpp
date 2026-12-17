@@ -926,7 +926,7 @@ void Renderer::SetSettings() {
             };
             if (m_pathTracing) {
                 // The raster recipe waiting for raster to come back is the one that has it, as for enableShadows (BF-5): an
-                // edit of the path-traced recipe was lost when raster came back (D28).
+                // edit of the path-traced recipe was lost when raster came back.
                 if (m_rasterRecipeBeforePathTracing) setReyes(*m_rasterRecipeBeforePathTracing);
                 return;
             }

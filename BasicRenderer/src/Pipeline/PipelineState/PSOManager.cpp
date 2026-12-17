@@ -1589,8 +1589,8 @@ std::string SerializeDefines(const std::vector<DxcDefine>& defines)
 // A ray tracing library's line: "lib", its file, its target and its defines. A library on another's slots
 // (ShaderLibraryInfo::fixedSlots: a material program's path tracer closest hit) adds that library's file, target and defines
 // (ShaderLibrarySlots::source) and its own roots. The slot names and roots are part of its store key (BR_LIBRARY_FIXED_SLOTS):
-// a line without them replayed a key no launch asks for, so the launch's own went stale when a file it reads changed (CS2,
-// D106). The replay takes the slots from the other library compiled again, so they follow an edit to that library too.
+// a line without them replayed a key no launch asks for, so the launch's own went stale when a file it reads changed.
+// The replay takes the slots from the other library compiled again, so they follow an edit to that library too.
 constexpr char kManifestLibrary[] = "lib";
 
 // A library's file, target and defines, as its line holds them.

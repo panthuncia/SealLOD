@@ -244,7 +244,7 @@ private:
 	// Worker drain only: what feedback reported since the last tick.
 	std::unordered_map<uint32_t, uint32_t> m_textureTopSinceTick;
 	std::unordered_map<uint32_t, float> m_textureFootprintSinceTick; // ReportTextureFootprints since the last tick
-	// Readiness (Materials_Cutover.md D12). Each windowed texture's demand as the last tick saw it; the textures a report since
+	// Readiness. Each windowed texture's demand as the last tick saw it; the textures a report since
 	// that tick asks more of (both under m_textureStreamingFeedbackMutex); and the textures on screen short of their wanted
 	// window at the last tick (in flight or not started).
 	struct TickDemand {

@@ -125,7 +125,7 @@ namespace br::render {
 		// coverage dispatch, and the program host's reads (not its footprint feedback), which every tracing pass declares, so
 		// a pass declared before the dispatch changes still binds what a pipeline compiled with it reads.
 		services.rayHitDefines = [] { return BrMaterialCoverageDispatchDefines(); };
-		// With a coverage dispatch, they also declare the provider resource sets (OP9.2, W91): a case reading a record list or a view
+		// With a coverage dispatch, they also declare the provider resource sets (OP9.2): a case reading a record list or a view
 		// reads it in the hit tests as in the rasterizers (clod.material.raster) and the material evaluation. The dispatch's change
 		// and the sets' growth both rebuild the graph, so a pass declares the sets of the dispatch its pipelines compile with.
 		services.declareRayHits = [](org::RenderPassBuilder& builder) {

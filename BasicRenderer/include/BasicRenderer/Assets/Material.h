@@ -39,9 +39,9 @@ enum class MaterialGraphSourceKind : uint8_t {
 // images are named by the loader's resolved paths, the keys of `textures` for that kind.
 //
 // The row (flags, technique, two-sidedness, the texture streaming set) is derived from the graph the program compiles from
-// (slab::mg::DeriveMaterialRowTraits, Material::CreateFromGraphSource; CS1b, W121, W141), and the alpha test's reads and micromap
+// (slab::mg::DeriveMaterialRowTraits, Material::CreateFromGraphSource), and the alpha test's reads and micromap
 // identity from the bound program's coverage row; a graph-sourced row has no fixed texture slots. So are the proxy's arguments and
-// the record flags (EvaluateProxyArguments; W156). `twoSided` is the mesh's: USD states the sides on the gprim, not the material.
+// the record flags (EvaluateProxyArguments). `twoSided` is the mesh's: USD states the sides on the gprim, not the material.
 // A network's or document's `row` names the material (name, source identity, semantic family, diagnostics) and is what
 // ToCacheDescription returns; nothing that is drawn comes from it.
 struct MaterialGraphSource {
@@ -319,7 +319,7 @@ public:
         return material;
     }
     // A material whose program is built from `source` (OP9.5, OP9.6). Its row is derived from the graph its program compiles
-    // from (slab::mg::DeriveMaterialRowTraits; CS1b, Materials_Cutover.md W121, W141): the alpha mode gives the technique (blend:
+    // from (slab::mg::DeriveMaterialRowTraits): the alpha mode gives the technique (blend:
     // the OIT pass; mask: the alpha test) and MATERIAL_ALPHA_TEST, the graph's sides MATERIAL_DOUBLE_SIDED, its images the
     // texture streaming set (ForEachReferencedTexture). No fixed slots and no description coverage: until the program binds,
     // the coverage row tests nothing and no micromap answers for it. A glTF source's twoSided is set to BasicRenderer's rule

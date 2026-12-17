@@ -714,7 +714,7 @@ BrModuleHost::BrModuleHost(BrModuleHostDesc desc) : m_impl(std::make_unique<Impl
 	br::RegisterRendererShaderIncludePrefixes();
 	// The materials module's surface contributor interface (Materials/SurfaceContract.h, materials.surface.write): every writer
 	// of the canonical surface outside material evaluation declares it and includes the module's MaterialsWriteSurface.
-	// Its resources carry BasicRenderer's surface names (Builtin::Surface; Materials_Cutover.md W13: per host, not process-wide).
+	// Its resources carry BasicRenderer's surface names (Builtin::Surface; per host, not process-wide).
 	::materials::surface::RegisterShaderInterfaces(m_impl->shaderInterfaces, br::render::BrSurfaceHostNaming());
 	auto& live = GetLiveHosts();
 	std::scoped_lock lock(live.mutex);

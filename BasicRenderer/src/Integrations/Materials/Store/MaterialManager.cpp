@@ -723,7 +723,7 @@ namespace {
 			AddCoverageRead(row, { base.baseColorTextureIndex, base.baseColorSamplerIndex, base.baseColorStreamingTextureID, 0u }, 3u);
 		if ((flags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u)
 			AddCoverageRead(row, { base.opacityTextureIndex, base.opacitySamplerIndex, base.opacityStreamingTextureID, 0u }, 3u);
-		// The description's UV set (CS2, W7; DescriptionCoverageUvSet).
+		// The description's UV set (DescriptionCoverageUvSet).
 		row.reads |= (std::min)(uvSet, kMaterialCoverageUvSetMask) << kMaterialCoverageUvSetShift;
 		return row;
 	}
@@ -784,7 +784,7 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 	}
 	PostMaterialMutation([this, job = std::move(offered)]() mutable {
 		if (!ContentRowCurrent(job)) return;
-		// A row a scripted binding holds keeps it (D64): no proxy bind, which would drop the scripted binding still pending.
+		// A row a scripted binding holds keeps it: no proxy bind, which would drop the scripted binding still pending.
 		if (m_programTable->IsScriptedRow(job.slot)) return;
 		if (!m_programTable->RowHasBinding(job.slot)) {
 			if (const auto proxy = br::render::MakeBrMaterialProxyInstance({}))
@@ -898,7 +898,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	ZoneScopedN("MaterialManager::ApplyContentCompileResult");
 	ContentProgramStats& stats = m_contentProgramStats;
 	const unsigned int materialSlot = result.job.slot;
-	// Scripted binds outrank content offers (D64): a content result that lands after a scripted `material.program` bind of the
+	// Scripted binds outrank content offers: a content result that lands after a scripted `material.program` bind of the
 	// row, in whatever order the two arrived, neither binds, proxies nor unbinds the row, and leaves its coverage alone.
 	if (m_programTable->IsScriptedRow(materialSlot)) {
 		spdlog::info("Material programs: '{}' has a scripted binding; its content program result is not applied", result.job.name);
@@ -995,7 +995,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	binding.instance = compiled.instance;
 	binding.source = sourceIt->second;
 	// The displacement's bound is the program's, over the instance's values and the renderer's scales (ProgramRuntime::
-	// DisplacementBound, W18, W37).
+	// DisplacementBound).
 	binding.hostEvaluationDebug = result.converted.terrain;
 	// Known usage (OP9.7): read while the bind registers a new program, within this call, so not owned.
 	binding.sourceGraph = std::shared_ptr<const slab::mg::MaterialGraph>(std::shared_ptr<const void>(), &result.converted.graph);
@@ -1550,7 +1550,7 @@ MaterialTextureStreamingReadinessStats MaterialManager::GetMaterialTextureStream
 	MaterialTextureStreamingReadinessStats stats = m_textureStreamingManager
 		? m_textureStreamingManager->GetTextureStreamingReadinessStats()
 		: MaterialTextureStreamingReadinessStats{};
-	// Program rows whose textures have had no footprint yet still hold their bootstrap mips (D12).
+	// Program rows whose textures have had no footprint yet still hold their bootstrap mips.
 	if (m_textureStreamingManager && m_programTable && IsMaterialTextureStreamingEnabledSetting()) {
 		stats.pendingDemandTextureCount += m_programTable->AwaitingFootprintRows();
 	}
@@ -1561,7 +1561,7 @@ bool MaterialManager::ApplyMaterialRowArtifact(const br::render::MaterialRowArti
 	// Reached from the row reservation's acceptance callback, which the graph
 	// dispatches on TaskDomain::MaterialAcceptance.
 	RegistryLock registryLock(m_registryMutex);
-	// Superseded (D61): a newer source revision of the row was applied first, by a usage reservation's first-use commit
+	// Superseded: a newer source revision of the row was applied first, by a usage reservation's first-use commit
 	// (CreateMaterialUsageReservation), which applies its own capture of the material directly. The newest revision wins: this
 	// older artifact retires without applying, and the material is dirtied again, so a flush compares its current content with
 	// the row now applied and submits a row only where they differ.

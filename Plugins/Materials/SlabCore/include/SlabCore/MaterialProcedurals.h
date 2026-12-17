@@ -11,7 +11,7 @@
 //
 // What it maps: the stdlib value nodes (NodeDefClass Primitive), the geometric and application nodes (Provider: texcoord,
 // position, normal, geomcolor, time, ...), the image nodes, and the value functions of the library table
-// (MaterialLibraryFunctions.h; W130): MaterialX's stdlib nodes a node graph implements (place2d, tiledimage, checkerboard, ...) and
+// (MaterialLibraryFunctions.h): MaterialX's stdlib nodes a node graph implements (place2d, tiledimage, checkerboard, ...) and
 // brlib's, called as functions. A node that reads or returns a surface is refused with a message. An image's file is a filename value the
 // importer resolved to its texture's name; glTF names a texture by index, and a file input whose texture is not resolved is
 // refused. Values are linear: a colour constant is in the working space, as a MaterialX document without a colorspace attribute
@@ -42,7 +42,7 @@ namespace slab::mg {
 		int32_t node = -1;
 		std::string output;
 		std::string interfaceName;
-		std::string colorspace; // a file input's colour space (OP9.6, W130): empty is the working space
+		std::string colorspace; // a file input's colour space (OP9.6): empty is the working space
 		bool operator==(const ProceduralInput&) const = default;
 	};
 
@@ -93,7 +93,7 @@ namespace slab::mg {
 	// can be given its own texture. Nodes with no definition, unset and linked inputs are passed over.
 	void VisitProceduralFiles(ProceduralGraph& graph, const std::function<void(ProceduralInput& file, ColorSpace colorSpace)>& visit);
 
-	// How a graph's values enter the graph built from it (W132). A value the graph states for a float, vector or colour input, or a
+	// How a graph's values enter the graph built from it. A value the graph states for a float, vector or colour input, or a
 	// file, is data: with a sink, the port it returns for (name, value) is connected there, so a caller makes it a parameter of a
 	// function body and two graphs that differ in values alone are one program. Integers, booleans, strings and uniform inputs are
 	// structure, always literals. `name` is unique per stated value and does not depend on node names ("n3_in1" for node 3's
@@ -119,7 +119,7 @@ namespace slab::mg {
 	// UsdMtlx form) by BasicRenderer's USD importer, with one difference: one node is the
 	// material's surface shader (a standard surface shader's definition: MaterialSurfaceShaders.h), built by the same mapping
 	// as the loader's, its inputs from the network: a link, an interface input, a value, or else the definition's default.
-	// standard_surface is not mapped in networks (W137). Throws std::invalid_argument as BuildProceduralOutput does.
+	// standard_surface is not mapped in networks. Throws std::invalid_argument as BuildProceduralOutput does.
 	// `read` gets the names of the shader inputs the mapping read.
 	void BuildSurfaceNetwork(MaterialGraphBuilder& b, const ProceduralGraph& network, uint32_t shaderNode, std::set<std::string>* read = nullptr);
 	// The same check without a graph to build into: empty when BuildSurfaceNetwork would succeed, else its message.

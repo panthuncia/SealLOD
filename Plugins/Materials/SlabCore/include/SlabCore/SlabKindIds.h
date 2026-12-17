@@ -90,7 +90,7 @@ namespace slab {
 
 	// The first list's kinds, then the second's it lacks, up to kMaxExtensionsPerClosure (the fit's merge of two closures'
 	// shapes). A fit plan never merges past it: it drops the second's kinds that would not fit first (DropExtension, SlabFit.h),
-	// so the merged shape and the merged values name the same survivors (Materials_Cutover.md W78).
+	// so the merged shape and the merged values name the same survivors.
 	inline ExtensionKindList UnionExtensionKinds(const ExtensionKindList& a, const ExtensionKindList& b) {
 		ExtensionKindList out = a;
 		for (ExtensionKind kind : b) out.Add(kind);

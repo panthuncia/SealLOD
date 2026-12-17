@@ -259,7 +259,7 @@ namespace slab::mg {
 				return LitClass::Binding;
 			}
 			if (IsTextureHandle(type)) {
-				return LitClass::Static; // a handle beyond 2D comes from data only (W103): a literal one binds nothing
+				return LitClass::Static; // a handle beyond 2D comes from data only: a literal one binds nothing
 			}
 			if (type == BaseType::String) {
 				if (textureNode && (name == "uaddressmode" || name == "vaddressmode")) {
@@ -1798,7 +1798,7 @@ namespace slab::mg {
 				}
 
 				// The providers the program reads: the canonical graph's link, not the source's (a provider whose reads were folded away,
-				// such as a fold's body over an empty list, is not part of the program; D70).
+				// such as a fold's body over an empty list, is not part of the program).
 				p.providerVersions = link.boundVersions;
 				p.unboundProviders = link.unboundNames;
 				p.statistics = f.stats;

@@ -1189,7 +1189,7 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
 
     if (m_pipelineRecipe.Contains<ClusterLodShadowTechnique>()) {
         if (!m_clodInstanceChanges) {
-            // Moves are reported against the transforms the frame's published object buffers hold (D124).
+            // Moves are reported against the transforms the frame's published object buffers hold.
             m_clodInstanceChanges = std::make_shared<br::render::BrCLodInstanceChanges>(
                 br::render::BrCLodInstanceChanges::MakeMovedShadowCasterQuery(),
                 [this] { return m_pObjectManager ? m_pObjectManager->InstanceTransformWriteSequence() : std::uint64_t{0}; });

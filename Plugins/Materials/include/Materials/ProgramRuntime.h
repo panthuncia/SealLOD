@@ -6,7 +6,7 @@
 //   - Programs, one entry per generated program, keyed by its file name (GeneratedProgram::fileName). An entry's index is the
 //     program's slot (MaterialsInstanceRow::program) and is never reused: a retired program's key is forgotten, so binding it
 //     again makes a new entry. A program with no instance for `retireIdleCommits` commits retires (Tick).
-//   - Instances: rows of a MaterialInstancePool, named by opaque handles (InstanceHandle: the row and the row's generation; W8)
+//   - Instances: rows of a MaterialInstancePool, named by opaque handles (InstanceHandle: the row and the row's generation)
 //     and reference counted by the host's uses (Retain, Release). The last release frees the row after `instanceGraceCommits`
 //     commits (0: at once), so storage a frame still binds is not reused under it; freeing bumps the row's generation, so every
 //     call refuses a handle kept past it, even after another instance took the row.
@@ -47,7 +47,7 @@
 namespace materials {
 
 	inline constexpr uint32_t kNoProgram = UINT32_MAX;
-	// A footprint finer than any texture's top mip (log2 UV per pixel): a streaming client clamps it to mip 0 (Materials_Cutover.md D13).
+	// A footprint finer than any texture's top mip (log2 UV per pixel): a streaming client clamps it to mip 0.
 	inline constexpr float kFinestFootprint = -32.0f;
 	// A texture's footprint for a host's streaming: (the binding's streaming texture id, log2 UV per pixel).
 	using TextureFootprint = std::pair<uint32_t, float>;
@@ -60,7 +60,7 @@ namespace materials {
 		std::shared_ptr<const slab::mg::Program> program;
 		slab::mg::Instance instance;
 		slab::mg::GeneratedProgram source;
-		// Known usage (ProgramSetArchive.h; Materials_Cutover.md W150): the material graph the program compiles from, the host's
+		// Known usage (ProgramSetArchive.h): the material graph the program compiles from, the host's
 		// name for the compile options it compiled with, and whether it has the host's evaluation debug dimensions. With a graph,
 		// Register records the program as known usage through the store, so the host's next offline compile builds it again,
 		// whichever host registered it.
@@ -117,7 +117,7 @@ namespace materials {
 		std::vector<uint32_t> composePlans;             // the compose pass's plan table (ComposePlans.h), the live programs'
 	};
 
-	// An instance (W8): its row in the pool and the generation the row had when the instance took it. Hosts keep it as it is: the
+	// An instance: its row in the pool and the generation the row had when the instance took it. Hosts keep it as it is: the
 	// row is what GPU tables name (Row: MaterialsInstanceRow's index, a binding word's), and the runtime refuses a handle whose
 	// row was freed since (IsLive false), whatever instance holds the row now. A default handle names no instance.
 	class InstanceHandle {
@@ -186,7 +186,7 @@ namespace materials {
 		};
 		void BinRecordWords(std::span<const BinProgram> bins, std::vector<uint32_t> &words) const;
 
-		// Instances (W8: by handle). AddInstance returns an instance with no use: the host retains it for each place it keeps it.
+		// Instances (by handle). AddInstance returns an instance with no use: the host retains it for each place it keeps it.
 		// Every call taking a handle refuses a stale one (IsLive false): false, kNoProgram, an empty or invalid result.
 		InstanceHandle AddInstance(uint32_t program, const slab::mg::Instance &instance, const ResolveProgramTexture &resolve);
 		// Repacks the instance's row in place with a new instance of `program` (the row's program or one of the same layout).
@@ -205,14 +205,14 @@ namespace materials {
 		uint32_t ProgramOf(InstanceHandle handle) const { return IsLive(handle) ? m_instances.Rows()[handle.Row()].program : kNoProgram; }
 		uint32_t Uses(InstanceHandle handle) const { return IsLive(handle) ? m_uses[handle.Row()] : 0u; }
 		// The textures a displacing instance's displacement slice reads, each at kFinestFootprint: a dicer reads the top mip of
-		// the height's resident window at once, before any footprint (Materials_Cutover.md D13). Empty for a non-displacing one.
+		// the height's resident window at once, before any footprint. Empty for a non-displacing one.
 		std::vector<TextureFootprint> DisplacementTextures(InstanceHandle handle) const;
 		// The host's named values' ranges (slab::mg::HostValueRanges: a renderer's displacement scale, a per-frame value), which the
 		// displacement bounds of slices reading them follow: a change recomputes every live displacing instance's bound. Returns
 		// whether any bound changed (the host republishes its rows). Cheap when the ranges are the ones held: call it per frame.
 		bool SetHostValueRanges(slab::mg::HostValueRanges ranges);
 		// The largest displacement a displacing instance's slice gives, in the slice's units (slab::mg::DisplacementBound of the
-		// program over the instance's values and the host's ranges; Materials_Cutover.md W18): what sizes a dicer's bounds and decides
+		// program over the instance's values and the host's ranges): what sizes a dicer's bounds and decides
 		// its candidacy.
 		// nullopt for a non-displacing instance, a stale handle, or a slice with no bound (Register notes it).
 		std::optional<float> DisplacementBound(InstanceHandle handle) const {
@@ -290,7 +290,7 @@ namespace materials {
 		std::vector<ComposePlan> MakeComposePlans(const slab::mg::Program &program) const;
 		MaterialInstancePool m_instances;
 		std::vector<uint32_t> m_uses;        // per instance row
-		std::vector<uint32_t> m_generations; // per instance row: bumped when the row is freed (W8)
+		std::vector<uint32_t> m_generations; // per instance row: bumped when the row is freed
 		std::vector<bool> m_liveRows;        // per instance row: an instance holds it (added, not yet freed)
 		InstanceHandle Took(uint32_t row);   // a row an instance just took: its handle
 		struct Freeing {
@@ -302,7 +302,7 @@ namespace materials {
 		std::map<uint64_t, Values> m_objectValues; // ordered: stable records
 		std::map<uint64_t, std::vector<std::array<uint32_t, 4>>> m_objectOverlays; // ordered: stable records
 		std::vector<std::vector<float>> m_feedbackOffsets; // per instance row, per role
-		std::vector<std::optional<float>> m_displacementBounds; // per instance row (W18)
+		std::vector<std::optional<float>> m_displacementBounds; // per instance row
 		slab::mg::HostValueRanges m_hostValueRanges;            // SetHostValueRanges
 		// Per live row of a displacing program: its instance, to bound again when the host's ranges change.
 		std::unordered_map<uint32_t, slab::mg::Instance> m_displacingInstances;

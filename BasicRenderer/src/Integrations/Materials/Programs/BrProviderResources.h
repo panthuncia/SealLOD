@@ -14,7 +14,7 @@
 namespace org { class RenderPassBuilder; using PassBuilder = RenderPassBuilder; }
 namespace slab::mg { class ProviderRegistry; }
 
-// Provider resource sets (Materials_Overhaul_Plan.md §11.4, OP8.2; closes Materials_Cutover.md W38). A provider names the
+// Provider resource sets (Materials_Overhaul_Plan.md §11.4, OP8.2). A provider names the
 // resource sets its HLSL reads (a provider library's brresources, slab::mg::ProviderRegistration::resources); a program records
 // the sets of the providers it binds (GeneratedProgram::resources), and the program sources' store keeps their union over the
 // programs it holds (ProgramSourceStore::Resources: bound this run, or archived by the preprocess). BasicRenderer maps each set to
@@ -31,7 +31,7 @@ namespace slab::mg { class ProviderRegistry; }
 // attached passes declare. A warm launch starts from the preprocess's set, so it declares everything once and holds nothing.
 namespace br::render {
 
-	// Provider libraries (Materials/ProviderLibrary.h, "Reading"; W88, OP9.7b): in a build with MaterialX (BASICRENDERER_HAS_MTLX),
+	// Provider libraries (Materials/ProviderLibrary.h, "Reading"; OP9.7b): in a build with MaterialX (BASICRENDERER_HAS_MTLX),
 	// installs the MaterialX loader's document reader, so libraries load from their documents; without it they load from their
 	// serialized forms. Idempotent; every BasicRenderer path that loads a library calls it first.
 	void EnsureBrProviderLibraryReader();
@@ -68,7 +68,7 @@ namespace br::render {
 	// The slot file's define for a list of set names (empty for none): the path tracer's library includes it, and the
 	// preprocess compiles that library for each provider registry a launch may have (ShaderArtifactCompilation.cpp).
 	std::vector<org::modules::PipelineShaderDefine> BrProviderResourceSlotDefines(std::span<const std::string> sets);
-	// The sets the path tracer's library names under `registry` (W149): every registered interface the registry names, sorted,
+	// The sets the path tracer's library names under `registry`: every registered interface the registry names, sorted,
 	// not the requested union, so a program bound mid-run changes no closest hit's slot list (BrProviderResourceSet::slotDefines).
 	std::vector<std::string> BrProviderResourceSlotSets(const slab::mg::ProviderRegistry& registry);
 	// The path tracer's root-constant slots its own library leaves for provider resources (descriptor indices are 64 root

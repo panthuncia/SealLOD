@@ -124,7 +124,7 @@ namespace materials::mtlx {
 	// `valuesOnly` leaves out definitions with a closure, shader or material among their inputs or outputs.
 	std::vector<LoadedFunction> LoadLibraryFunctions(const Libraries& libraries, std::string_view prefix = "ND_br_", bool valuesOnly = false);
 
-	// Provider libraries (ProviderLibrary.h, "Reading"; W88, OP9.7b): a library document's elements as MaterialX reads them (not
+	// Provider libraries (ProviderLibrary.h, "Reading"; OP9.7b): a library document's elements as MaterialX reads them (not
 	// upgraded; XIncludes read), for the materials module to interpret or serialize. nullopt with `error` set when it does not read.
 	std::optional<LibraryElement> ReadLibraryDocument(const std::filesystem::path& path, std::string& error);
 	std::optional<LibraryElement> ReadLibraryDocumentString(std::string_view xml, std::string& error);
@@ -139,7 +139,7 @@ namespace materials::mtlx {
 	inline constexpr std::string_view kSceneDistanceUnit = "meter";
 	inline constexpr std::string_view kSceneAngleUnit = "degree";
 	// The coat thickness and medium distance UsdPreviewSurface's coat uses (meters): a coat's colour is its transmittance at one
-	// crossing. brlib's br_usd_preview_surface_clearcoat states the same value (OP9.6, W122).
+	// crossing. brlib's br_usd_preview_surface_clearcoat states the same value (OP9.6).
 	inline constexpr double kStandInCoatThickness = 1.0e-4;
 
 } // namespace materials::mtlx

@@ -1,5 +1,5 @@
 // Provider library documents through MaterialX (include/Materials/MaterialsMtlx.h ReadLibraryDocument; ProviderLibrary.h,
-// "Reading"; W88, OP9.7b): MaterialX reads the .mtlx, and its elements become the module's LibraryElement tree, which the
+// "Reading"; OP9.7b): MaterialX reads the .mtlx, and its elements become the module's LibraryElement tree, which the
 // materials module interprets (BuildProviderLibrary) and serializes (SerializeLibraryDocument) without linking MaterialX.
 
 #include "Materials/MaterialsMtlx.h"
@@ -41,7 +41,7 @@ namespace materials::mtlx {
 			return options;
 		}
 
-		// MaterialX keeps the first of two sibling elements with one name and drops the other without a diagnostic (W153). The
+		// MaterialX keeps the first of two sibling elements with one name and drops the other without a diagnostic. The
 		// document's text is scanned for that first: a repeated name among one element's children is an error naming both.
 		std::string RepeatedSiblingName(std::string_view xml) {
 			std::vector<std::set<std::string>> names(1);
@@ -100,7 +100,7 @@ namespace materials::mtlx {
 				}
 				if (!name.empty() && !names.back().insert(name).second) {
 					return "<" + category + " name=\"" + name + "\"> appears twice among the children of " + parents.back() +
-						" (MaterialX would keep the first without a word, Materials_Cutover.md W153)";
+						" (MaterialX would keep the first without a word)";
 				}
 				if (!closed) {
 					names.emplace_back();

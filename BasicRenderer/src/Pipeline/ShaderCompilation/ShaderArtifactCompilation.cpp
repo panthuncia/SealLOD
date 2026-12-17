@@ -155,7 +155,7 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 		list.push_back(std::move(entry));
 	}
 	// The texture jobs' block compressors: a launch that builds a missing cache (the prefiltered environment's BC6H) must
-	// not compile its compressor on first use (D84), and a store without a recorded run never saw them.
+	// not compile its compressor on first use, and a store without a recorded run never saw them.
 	for (const bool bc6h : { false, true }) {
 		const auto desc = br::render::TextureBlockCompressionPipeline(bc6h);
 		Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
@@ -284,7 +284,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		bool hostDebug = false;
 		uint64_t identity = 0;   // known: the identity to reproduce (0: content)
 		std::string source;      // known: the archived graph's bytes
-		::materials::ProgramSetEntry link; // known: the program's link (bound and unbound), which picks its registry (W148)
+		::materials::ProgramSetEntry link; // known: the program's link (bound and unbound), which picks its registry
 		bool seen = true;        // content and usage: seen this generation (an archived entry's last sighting is in `link`)
 	};
 	std::vector<Item> items;
@@ -338,7 +338,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	std::map<uint64_t, ::materials::ProgramSetEntry> entries;
 	std::unordered_set<uint64_t> usedByRuntime; // the programs of the usage files taken
 	// The items giving each program (indices into `items`): its entry's name, options and source graph are the smallest item's,
-	// by name, then options, then the graph's bytes, so the archive does not depend on which compile finished first (D94).
+	// by name, then options, then the graph's bytes, so the archive does not depend on which compile finished first.
 	std::map<uint64_t, std::vector<std::size_t>> givers;
 	std::atomic<std::size_t> failed{ 0 }, knownCompiled{ 0 }, notReproduced{ 0 }, dropped{ 0 };
 	std::vector<std::string> notReproducedNames;
@@ -370,7 +370,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			return;
 		}
 		// Content against the first registry; a known program against the registry that binds exactly its link (the providers it
-		// bound at their versions, none of the names it left unbound; W148), else the first.
+		// bound at their versions, none of the names it left unbound), else the first.
 		std::shared_ptr<const slab::mg::ProviderRegistry> providers = registries.front();
 		if (known) {
 			for (const auto& registry : registries) {
@@ -434,7 +434,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			if (entry.lastContent != 0u && entry.lastContent + 2u <= generation) entry.lastContent = 0u;
 		}
 	}
-	// Each entry's source: the smallest giver's (D94). Graphs are serialized only to break a tie on name and options.
+	// Each entry's source: the smallest giver's. Graphs are serialized only to break a tie on name and options.
 	for (auto& [hash, indices] : givers) {
 		::materials::ProgramSetEntry& entry = entries[hash];
 		const auto sourceOf = [&](std::size_t i) { return items[i].graph ? slab::mg::SerializeMaterialGraph(*items[i].graph) : items[i].source; };
@@ -730,7 +730,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		result.derivedFailures.push_back("coverage dispatch: " + error);
 	}
 
-	// The terrain RVT's host bake under the land form (W116): every recorded page generation pipeline (the custom form's, which
+	// The terrain RVT's host bake under the land form: every recorded page generation pipeline (the custom form's, which
 	// a run with the RVT records) compiled again with the bake's defines after its own, as Terrain.cpp's DeclareBake appends
 	// them, so a land-form launch finds it whichever form the recorded runs used.
 	if (const auto bake = br::render::BrTerrainLandRvtBake()) {
@@ -762,7 +762,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		// with the splats, with the splats and the example providers). A library's sets are those its registry names beyond the
 		// smaller ones; a launch registers any of the libraries, so its sets are the base's with any subset of theirs. The sets are
 		// every registered interface the registry names, read by a written program or not, as a launch's library names them
-		// (BrProviderResourceSlotSets, W149): a program bound later changes no closest hit's slot list.
+		// (BrProviderResourceSlotSets): a program bound later changes no closest hit's slot list.
 		std::vector<std::vector<std::string>> named;
 		for (const auto& registry : registries) named.push_back(br::render::BrProviderResourceSlotSets(*registry));
 		std::ranges::sort(named, [](const auto& a, const auto& b) { return a.size() < b.size(); });
@@ -831,7 +831,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		spdlog::warn("Content material programs: no displacement dispatch: {}", error);
 	}
 
-	// Known programs whose file was another generator's (W155): a recorded pipeline that includes the old file (a contributor's
+	// Known programs whose file was another generator's: a recorded pipeline that includes the old file (a contributor's
 	// pass names its program's file and namespace; no program bin of the preprocess's covers it) compiled again with the new one,
 	// so the runtime that registers the program again finds its pipelines compiled.
 	{

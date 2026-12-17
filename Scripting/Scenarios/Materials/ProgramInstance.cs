@@ -12,7 +12,7 @@
 //
 // Environment: PROGRAM_INSTANCE_DIR (default captures/program_instance), PROGRAM_INSTANCE_MODE (deferred_vsm, the default,
 // stochastic, or pathtraced: each step's accumulation.dds at PROGRAM_INSTANCE_PT_SPP samples, default 64, through the programs'
-// path tracer closest hits; Materials_Cutover.md D18).
+// path tracer closest hits).
 using System.IO;
 using System.Linq;
 

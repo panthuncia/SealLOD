@@ -36,7 +36,7 @@ namespace br::import
 		namespace library = slab::mg::library;
 
 		// One texture slot: the scene texture key ("#<index>"), colour space, channels, UV set and KHR_texture_transform (offset,
-		// scale, rotation; W124); absent when the slot is.
+		// scale, rotation); absent when the slot is.
 		json TextureSlot(const library::TextureSlot& slot)
 		{
 			json out = { { "file", slot.file }, { "colorSpace", static_cast<std::uint32_t>(slot.colorSpace) }, { "channels", slot.channels },
@@ -182,7 +182,7 @@ namespace br::import
 				else r.value.push_back(number(value));
 			}
 			// A filename input names a glTF texture by its index, as `texture` or as the value; the importer makes it the scene
-			// texture's key (W130). Its colour space is `colorspace`, as a MaterialX document's (none: the working space).
+			// texture's key. Its colour space is `colorspace`, as a MaterialX document's (none: the working space).
 			if (in.contains("texture")) {
 				r.hasValue = true;
 				r.value = { static_cast<double>(in["texture"].get<std::uint32_t>()) };

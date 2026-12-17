@@ -15,7 +15,7 @@
 // The record's parameters: a.x the terrain set, a.y the terrain blend height's scale (0: the base surface alone). A sample
 // outside the set's regions, or in a region with no base surface, is not composed.
 //
-// Why here and not in TerrainShaders/: the terrain module names no materials type (OD29, Materials_Cutover.md W26).
+// Why here and not in TerrainShaders/: the terrain module names no materials type (OD29).
 
 #if defined(MATERIALS_HOST_RASTER_SAMPLE) || defined(MATERIALS_HOST_POINT_ONLY)
 

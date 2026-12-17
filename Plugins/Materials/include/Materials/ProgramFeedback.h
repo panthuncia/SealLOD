@@ -84,7 +84,7 @@ namespace materials {
 		bool Take(const ProgramRuntime &runtime, const Sink &sink);
 
 		// An instance went live in the host: its streamed textures hold their bootstrap mip until a footprint reaches streaming,
-		// so it awaits one (Materials_Cutover.md D12). Rows reading no streamed texture are not awaited.
+		// so it awaits one. Rows reading no streamed texture are not awaited.
 		void NoteLive(uint32_t row, const ProgramRuntime &runtime);
 		// Any thread. Live instances whose first footprint has not come: no answer to a request made after the instance went live
 		// has shown it, and two such answers have not passed without it (an instance off screen).

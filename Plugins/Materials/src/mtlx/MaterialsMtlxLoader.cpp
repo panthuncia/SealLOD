@@ -632,7 +632,7 @@ namespace materials::mtlx {
 				case Op::BrImage2dArray:
 				case Op::BrImage3d:
 				case Op::BrImageCube: {
-					// brlib's images beyond 2D (W103): the file is a handle from data; its input's colorspace says how a colour decodes.
+					// brlib's images beyond 2D: the file is a handle from data; its input's colorspace says how a colour decodes.
 					const Bound* file = g.Find("file");
 					colorSpace = colour ? ColorSpaceOf(file ? file->colorSpace : std::string(), where) : ColorSpace::Data;
 					break;
@@ -1103,7 +1103,7 @@ namespace materials::mtlx {
 				return { nullptr, 0 };
 			}
 
-			// A surfacematerial's displacementshader (W37): MaterialX's displacement node, displacement times scale in scene units, along
+			// A surfacematerial's displacementshader: MaterialX's displacement node, displacement times scale in scene units, along
 			// the normal (float) or in the tangent frame (vector3), as br_material's displacement inputs.
 			void LoadDisplacement(const mx::ConstInputPtr& in) {
 				const auto [shader, scope] = ShaderNode(in);

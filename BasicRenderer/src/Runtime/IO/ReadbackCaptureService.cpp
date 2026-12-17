@@ -4,6 +4,7 @@
 #include <chrono>
 #include <climits>
 #include <cstring>
+#include <future>
 #include <stdexcept>
 
 #include <spdlog/spdlog.h>
@@ -449,39 +450,71 @@ void FrameReadbackCaptures::ProcessCompleted() {
 			}
 		}
 	}
+	// A capture of large planes (a 2560x1600 RGBA32F plane is 65 MB) copied here took the render thread about 0.6 s per capture
+	// and held back every answer behind it; above this size the copy runs on a worker.
+	constexpr uint64_t kWorkerCopyBytes = 4ull << 20;
+	const auto unmap = [](Request& request) {
+		if (request.readbackResource) {
+			request.readbackResource->GetAPIResource().Unmap(0, 0);
+			request.readbackResource.reset();
+		} else if (request.readback) {
+			request.readback->Unmap(0, 0);
+			request.readback.Reset();
+		}
+	};
+	const auto answer = [](Request& request) {
+		try {
+			request.callback(std::move(request.result));
+		} catch (const std::exception& error) {
+			spdlog::error("ReadbackCapture: a callback threw: {}", error.what());
+		}
+	};
+	std::vector<std::shared_ptr<Request>> copied;
+	{
+		std::scoped_lock lock(m_mutex);
+		for (auto it = m_copying.begin(); it != m_copying.end();) {
+			if (it->copy.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+				++it;
+				continue;
+			}
+			copied.push_back(std::move(it->request));
+			it = m_copying.erase(it);
+		}
+	}
+	for (auto& request : copied) {
+		unmap(*request);
+		answer(*request);
+	}
 	for (auto& request : completed) {
 		// A prompt answer comes a frame or three after the request. A slow one is C9 (Materials_Cutover.md: a capture asked for
-		// just before a rebuild waited seconds); W10's retry in the program table is there for it.
+		// just before a rebuild waited seconds); the program table asks again after 16 commits for it.
 		if (request->afterGraph) {
 			const double waitedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - request->asked).count();
 			if (waitedMs > 500.0)
 				spdlog::warn("ReadbackCapture: an after-graph capture of '{}' answered {:.0f} ms after its request ({} submission(s); C9)",
 					request->resource ? request->resource->GetName() : std::string("?"), waitedMs, request->submissions);
 		}
-		auto& result = request->result;
-		result.data.resize(request->totalBytes);
 		void* mapped = nullptr;
-		if (request->readbackResource) {
-			auto api = request->readbackResource->GetAPIResource();
-			api.Map(&mapped);
-			if (mapped) {
-				std::memcpy(result.data.data(), mapped, request->totalBytes);
-				api.Unmap(0, 0);
-			}
+		if (request->readbackResource) request->readbackResource->GetAPIResource().Map(&mapped);
+		else if (request->readback) request->readback->Map(&mapped);
+		if (mapped && request->totalBytes >= kWorkerCopyBytes) {
+			auto copy = std::async(std::launch::async, [request, mapped]() {
+				request->result.data.resize(request->totalBytes);
+				std::memcpy(request->result.data.data(), mapped, request->totalBytes);
+			});
+			std::scoped_lock lock(m_mutex);
+			m_copying.push_back({ request, std::move(copy) });
+			continue;
+		}
+		request->result.data.resize(request->totalBytes);
+		if (mapped) std::memcpy(request->result.data.data(), mapped, request->totalBytes);
+		if (mapped) {
+			unmap(*request);
+		} else {
 			request->readbackResource.reset();
-		} else if (request->readback) {
-			request->readback->Map(&mapped);
-			if (mapped) {
-				std::memcpy(result.data.data(), mapped, request->totalBytes);
-				request->readback->Unmap(0, 0);
-			}
 			request->readback.Reset();
 		}
-		try {
-			request->callback(std::move(result));
-		} catch (const std::exception& error) {
-			spdlog::error("ReadbackCapture: a callback threw: {}", error.what());
-		}
+		answer(*request);
 	}
 }
 

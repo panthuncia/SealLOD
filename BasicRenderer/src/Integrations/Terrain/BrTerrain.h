@@ -93,7 +93,7 @@ namespace br::render {
 	// then).
 	terrain::Options::HostBake BrTerrainRvtBake();
 	// The land form's host bake whatever form the run uses, made once (null when its program does not compile): what
-	// BrTerrainRvtBake returns under the land form, and what the preprocess compiles the bake variant with (W116).
+	// BrTerrainRvtBake returns under the land form, and what the preprocess compiles the bake variant with.
 	std::optional<terrain::Options::HostBake> BrTerrainLandRvtBake();
 
 } // namespace br::render

@@ -88,7 +88,7 @@ namespace materials {
 			return r;
 		}
 		r.archiveError = written.archiveError;
-		// Known usage (OP9.7, W150): the program's source, so the next offline compile builds it again, whatever host made it.
+		// Known usage (OP9.7): the program's source, so the next offline compile builds it again, whatever host made it.
 		if (source.graph)
 			store.RecordUsage(ProgramSourceStore::MakeUsage(*source.program, source.source, *source.graph, source.material, source.options, source.hostDebug));
 		const std::string ns = source.source.ns;
@@ -112,7 +112,7 @@ namespace materials {
 																 entry.name));
 			}
 		}
-		// A displacing program whose slice has no bound (an unclamped texel, a provider's value) displaces no row (W18).
+		// A displacing program whose slice has no bound (an unclamped texel, a provider's value) displaces no row.
 		if (entry.displacementCase != 0u) {
 			std::optional<double> bound;
 			try {
@@ -235,7 +235,7 @@ namespace materials {
 		const RuntimeProgram &entry = m_programs[program];
 		if (row >= m_feedbackOffsets.size()) m_feedbackOffsets.resize(row + 1u);
 		m_feedbackOffsets[row] = slab::mg::FeedbackOffsets(*entry.source.program, instance, entry.feedback);
-		// The displacement bound (W18): the program's displacement slice over the instance's values.
+		// The displacement bound: the program's displacement slice over the instance's values.
 		if (row >= m_displacementBounds.size()) m_displacementBounds.resize(row + 1u);
 		m_displacementBounds[row] = BoundOf(program, instance);
 		if (entry.displacementCase != 0u) m_displacingInstances.insert_or_assign(row, instance);
@@ -353,7 +353,7 @@ namespace materials {
 		if (m_uses[row] != 0u || !m_liveRows[row]) return;
 		const uint32_t program = m_instances.Rows()[row].program;
 		m_instances.Remove(row);
-		// Every handle of the row is stale from here (W8): the next instance to take it gets the next generation.
+		// Every handle of the row is stale from here: the next instance to take it gets the next generation.
 		m_liveRows[row] = false;
 		++m_generations[row];
 		if (program < m_programs.size() && m_programs[program].instances != 0u) --m_programs[program].instances;

@@ -2,7 +2,7 @@
 // Test-only slab kinds (OP8.1): TEST_RIPPLE (id 30), a two-unit Distribution extension (S = 1 + a cos(k phi_h), mean 1 under any
 // isotropic D), and TEST_VEIL (id 31), a closure kind with a 32-byte record and its own cover role (a grey veil transmitting T
 // one way). TEST_VEIL's BSDF is the Slab kind's on its base, so it reads the GGX tables (the CPU reference evaluates kinds with
-// the baked tables, Materials_Cutover.md W85). SlabKindGenericTests checks them on the CPU; BasicRenderer's SlabKindGenericGpuTests and MaterialsSurfaceGpuTests
+// the baked tables). SlabKindGenericTests checks them on the CPU; BasicRenderer's SlabKindGenericGpuTests and MaterialsSurfaceGpuTests
 // register them and compare their HLSL twins (TestKinds/testRipple.hlsli, TestKinds/testVeil.hlsli beside this file) on WARP.
 
 #include <SlabCore/SlabKinds.h>

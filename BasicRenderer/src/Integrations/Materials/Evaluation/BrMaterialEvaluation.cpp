@@ -219,7 +219,7 @@ namespace br::render {
                 if (!update || !materials) return false;
                 VisitMaterialEvaluationPrograms(*materials, update->outputType,
                     [&](MaterialBinKey, MaterialBinKey shaderKey, uint32_t slot) {
-                        // Test switch (P1): steps of bins empty at the last pixel count readback are left out. Not safe: a bin
+                        // Test switch (it measures what empty steps cost): steps of bins empty at the last pixel count readback are left out. Not safe: a bin
                         // that gains pixels before the next readback is not evaluated.
                         static const bool skipEmpty = [] {
                             char* value = nullptr;
@@ -232,7 +232,7 @@ namespace br::render {
                         frame.programs.push_back({ shaderKey, slot });
                     });
                 {
-                    // The step count (one pipeline and one indirect dispatch each; an empty bin's has a command count of 0 since OP6.5, Materials_Cutover.md P1), on change.
+                    // The step count (one pipeline and one indirect dispatch each; an empty bin's has a command count of 0 since OP6.5), on change.
                     static std::atomic<uint64_t> logged{ ~0ull };
                     const uint64_t key = frame.programs.size();
                     if (logged.exchange(key, std::memory_order_relaxed) != key)
@@ -339,8 +339,8 @@ namespace br::render {
     }
 
     std::string BrRayHitResourceName(std::string_view moduleName) {
-        // The hit classification's own surface export (Materials::RayHits::Surface::<plane>, which its evaluation passes declare,
-        // W11) by the primary plane's host name, as MakeBrMaterialsBindings binds it.
+        // The hit classification's own surface export (Materials::RayHits::Surface::<plane>, which its evaluation passes declare)
+        // by the primary plane's host name, as MakeBrMaterialsBindings binds it.
         const std::string hitSurface = "Materials::" + std::string(kBrMaterialsHitClassification) + "::Surface::";
         if (moduleName.starts_with(hitSurface)) return "br.reflection-hits/" + std::string(BrSurfaceHostName(moduleName.substr(hitSurface.size())));
         // The hit classification's own buffer exports (Materials::RayHits::Evaluation::<leaf>, which its passes declare) by the

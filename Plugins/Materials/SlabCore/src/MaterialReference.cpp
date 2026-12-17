@@ -1100,7 +1100,7 @@ namespace slab::mg {
 			return Decode(out, n.colorSpace);
 		}
 
-		// brlib's image nodes beyond 2D (W103), as MaterialHlsl.cpp EmitImageDims: a handle from data only (else the default), the
+		// brlib's image nodes beyond 2D, as MaterialHlsl.cpp EmitImageDims: a handle from data only (else the default), the
 		// coordinate in D3D space (v flipped, not a cube's direction), the texel from the fixture.
 		Value ImageDims(Frame& frame, NodeId id, const NodeDef& def, const std::vector<Value>& in) {
 			const Node& n = graph.Body(frame.function).nodes[id];

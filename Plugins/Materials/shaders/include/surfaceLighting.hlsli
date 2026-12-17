@@ -828,7 +828,7 @@ SlabFrame MaterialsLightingClosureFrame(MaterialsLightingSurface s, uint i, Slab
 }
 #endif
 
-// Closure i as image-based light reads it (OP9.5d, W127 closed): a Slab closure with each of its Fresnel and Frame extensions
+// Closure i as image-based light reads it (OP9.5d): a Slab closure with each of its Fresnel and Frame extensions
 // baked into its F0, F90 and roughness by the kind's Bake, in list order, as MATERIALS_FIT_DROP_EXTENSION bakes one it drops. The
 // split sum then takes the extension's directional average (the film's average F, the anisotropic lobe's RMS roughness) for its
 // albedo and its prefiltered radiance. Distribution extensions keep the smooth lobe, as before; a Fuzz closure takes none.
@@ -871,7 +871,7 @@ SlabSurfaceClosure MaterialsLightingImageClosure(MaterialsLightingSurface s, uin
 }
 
 #if MATERIALS_LIGHTING_TYPED_EXTENSIONS
-// Whether closure i carries a Fresnel or Frame extension (W126: its factor then scales the single-scattering lobe alone).
+// Whether closure i carries a Fresnel or Frame extension (its factor then scales the single-scattering lobe alone).
 bool MaterialsLightingClosureTyped(MaterialsLightingSurface s, uint i)
 {
     uint list = s.extensionList[0];
@@ -890,7 +890,7 @@ bool MaterialsLightingClosureTyped(MaterialsLightingSurface s, uint i)
     return typed;
 }
 
-// Closure i's f cos under its extensions' factor (a Slab closure with a Fresnel or Frame extension; W126): the factor on the
+// Closure i's f cos under its extensions' factor (a Slab closure with a Fresnel or Frame extension): the factor on the
 // single-scattering lobe, the compensation lobe and the diffuse of the baked closure (MaterialsLightingImageClosure).
 SlabSurfaceResponse MaterialsLightingClosureExtended(MaterialsLightingSurface s, uint i, float3 l, float3 v, float3 factor)
 {
@@ -912,8 +912,8 @@ SlabSurfaceResponse MaterialsLightingClosureExtended(MaterialsLightingSurface s,
 
 // Closure i's directional albedo at muV for the image-based light's split sum; `image` is its MaterialsLightingImageClosure. A
 // Fresnel kind's Bake matches the cosine-weighted average of its reflectance alone, so its directional albedo is wrong at a given
-// view (a 400 nm film of ior 1.3 over F0 0.04, alpha 0.12: 0.0149 against 0.0266 at mu 0.97, 0.045 against 0.035 at 0.5;
-// Materials_Cutover.md D107). A Slab closure with Fresnel extensions takes its single-scattering albedo from its own F0 and F90,
+// view (a 400 nm film of ior 1.3 over F0 0.04, alpha 0.12: 0.0149 against 0.0266 at mu 0.97, 0.045 against 0.035 at 0.5).
+// A Slab closure with Fresnel extensions takes its single-scattering albedo from its own F0 and F90,
 // times their factors at the mirror direction, where l . h = muV (as the covers' transmission is taken), and its compensation lobe
 // and diffuse from `image`, the split SlabClosureSlabEvaluateExtended evaluates. The roughness is `image`'s (Frame kinds).
 SlabSurfaceResponse MaterialsLightingImageAlbedo(MaterialsLightingSurface s, uint i, SlabSurfaceClosure image, float muV)
@@ -1029,8 +1029,8 @@ void MaterialsLightingCoverTransmission(MaterialsLightingSurface s, float3 l, ou
 }
 
 // Every cover's transmission averaged over the cosine-weighted hemisphere, the integral of tau(mu) 2 mu over [0, 1] by its kind's
-// Transmission at four Gauss-Legendre points, for light that arrives from everywhere: the diffuse lobe's image-based light (OP9.5d,
-// D82). Its transmission at the normal kept nearly all of a fuzz's (A(1) is small where the mean, E_avg, is not), so a sheen
+// Transmission at four Gauss-Legendre points, for light that arrives from everywhere: the diffuse lobe's image-based light (OP9.5d).
+// Its transmission at the normal kept nearly all of a fuzz's (A(1) is small where the mean, E_avg, is not), so a sheen
 // brightened the base it covers in the environment. SlabSurfaceModel::AlbedoThroughput averages tau(L) over the lobe (the CPU
 // twin). Not sqrt(MeanRoundTrip): a dielectric's crossing there takes T(1)^2, twice a refracted diffuse crossing's path.
 void MaterialsLightingCoverMeanTransmission(MaterialsLightingSurface s, out float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES])
@@ -1116,7 +1116,7 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
     for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
     {
 #if MATERIALS_LIGHTING_TYPED_EXTENSIONS
-        // A Slab closure with a Fresnel or Frame extension (W126): the factor on its single-scattering lobe only, the compensation
+        // A Slab closure with a Fresnel or Frame extension: the factor on its single-scattering lobe only, the compensation
         // lobe and the diffuse from the closure with those extensions baked (slabClosureSlab.hlsli SlabClosureSlabEvaluateExtended).
         [branch]
         if (s.closures[i].kind == SLAB_CLOSURE_KIND_SLAB && MaterialsLightingClosureTyped(s, i))

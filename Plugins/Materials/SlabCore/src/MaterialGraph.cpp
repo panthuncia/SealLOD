@@ -1697,7 +1697,7 @@ namespace slab::mg {
 
 		// What a function's body reads of each of its parameters, under the seeds its calls gave it: the slices, and whether the
 		// coverage slice reads the parameter's root coverage (a surface parameter under a coverage-surface read). A call's argument
-		// is read only as its parameter is (Materials_Cutover.md W110): an argument the body never reads is in no slice.
+		// is read only as its parameter is: an argument the body never reads is in no slice.
 		struct ParameterReads {
 			std::vector<std::vector<uint32_t>> masks;          // per function, per parameter
 			std::vector<std::vector<bool>> coverageSurface;    // per function, per parameter
@@ -1734,7 +1734,7 @@ namespace slab::mg {
 				const bool customSurface = n.cls == NodeClass::Custom && n.def < graph.customDefs.size() && graph.customDefs[n.def].IsSurface();
 				if (coverageSurface[id] && !customSurface && (n.cls == NodeClass::External || n.cls == NodeClass::Custom)) {
 					// A field surface or a custom node's surface: its whole cone, conservatively. A function's surface is not: its body is
-					// seeded per output below, and its arguments are read as its parameters are (W110).
+					// seeded per output below, and its arguments are read as its parameters are.
 					masks[id] |= kSliceCoverage;
 				}
 				if (n.cls == NodeClass::Call && n.def < graph.functions.size()) {
@@ -1793,7 +1793,7 @@ namespace slab::mg {
 					}
 					const NodeId src = in.port.node;
 					const std::string& name = k < names.size() ? names[k] : std::string();
-					// A call's or fold's argument: what the function's body reads of its parameter (W110).
+					// A call's or fold's argument: what the function's body reads of its parameter.
 					if (const uint32_t parameter = ArgumentParameter(graph, n, k); parameter != kInvalid) {
 						const uint32_t mask = parameter < parameters.masks[n.def].size() ? parameters.masks[n.def][parameter] : 0u;
 						masks[src] |= mask;
@@ -1938,7 +1938,7 @@ namespace slab::mg {
 	} // namespace
 
 	SliceAnalysis AnalyzeSlices(const MaterialGraph& graph) {
-		// Calls read their arguments as the functions' bodies read their parameters (W110), which the bodies' analysis gives: the
+		// Calls read their arguments as the functions' bodies read their parameters, which the bodies' analysis gives: the
 		// whole analysis runs again until those reads are stable (they only grow, so it ends).
 		ParameterReads parameters;
 		parameters.masks.resize(graph.functions.size());

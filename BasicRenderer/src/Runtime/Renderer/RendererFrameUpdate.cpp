@@ -299,7 +299,7 @@ void Renderer::Update(float elapsedSeconds) {
         if (id != coverageDispatch) {
             const bool first = coverageDispatch == 0u && !currentRenderGraph;
             coverageDispatch = id;
-            // Its raster buckets declare the provider resource sets while there is a dispatch (W91).
+            // Its raster buckets declare the provider resource sets while there is a dispatch.
             br::render::RefreshBrCLodRasterInterface();
             if (!first) RequestGraphRebuild(std::format("material coverage dispatch {:016x}", id));
         }
@@ -1664,7 +1664,7 @@ void Renderer::Update(float elapsedSeconds) {
                 m_presentationColorResources[m_preparationFrameIndex]);
         }
         // CLod's moved shadow casters this frame, against the instance transforms the frame's published object buffers hold
-        // (BrCLodInstanceChanges, D124).
+        // (BrCLodInstanceChanges).
         if (m_clodInstanceChanges) {
             std::optional<std::uint64_t> publishedTransforms;
             if (const auto& published = m_context.publishedRendererState) {

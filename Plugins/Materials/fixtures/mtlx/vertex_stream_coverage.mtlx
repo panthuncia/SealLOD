@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <materialx version="1.39">
   <!--
-    Fixture: a programmable coverage (class 3) that reads the vertex streams (Materials_Cutover.md W15).
+    Fixture: a programmable coverage (class 3) that reads the vertex streams.
     keep = (vertex colour red > 0.5) and (interpolated object normal x > 0): on streams_card.glb (a colour ramp up the card,
     normals bent apart across it) the top right quarter of the card seen from the front, the top left seen from behind (the
     normal turns toward the rasterized side). The geometric normal has no x on this flat card, so a sample without the

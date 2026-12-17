@@ -331,7 +331,7 @@ if(TARGET MaterialXFormat)
 
     # The loader (docs/material/Materials_Graph_IR.md §10): a MaterialX document to one MaterialGraph per material. Import side:
     # it links MaterialX; SlabCore and ORGMaterials do not.
-    # Also provider library documents' elements (src/mtlx/MaterialsMtlxLibraryDocument.cpp; ProviderLibrary.h, "Reading"; W88).
+    # Also provider library documents' elements (src/mtlx/MaterialsMtlxLibraryDocument.cpp; ProviderLibrary.h, "Reading").
     add_library(ORGMaterialsMtlx STATIC
         include/Materials/MaterialsMtlx.h
         src/mtlx/MaterialsMtlxLoader.cpp
@@ -360,7 +360,7 @@ if(TARGET MaterialXFormat)
     add_executable(MaterialsLibraryFunctions tools/MaterialsLibraryFunctions.cpp)
     target_link_libraries(MaterialsLibraryFunctions PRIVATE ORGMaterialsMtlx)
     set_target_properties(MaterialsLibraryFunctions PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
-    # Writes provider libraries' serialized forms (<library>.mtlx.bin; ProviderLibrary.h, "Reading"; W88, OP9.7b), which the
+    # Writes provider libraries' serialized forms (<library>.mtlx.bin; ProviderLibrary.h, "Reading"; OP9.7b), which the
     # module reads without MaterialX; --check is the test MaterialsProviderLibrariesCheck (registered by the host, which names the
     # libraries). It compiles the module's library interpretation itself (no ORGMaterials).
     add_executable(MaterialsProviderLibraries tools/MaterialsProviderLibraries.cpp src/ProviderLibrary.cpp)
@@ -404,7 +404,7 @@ add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp tests/TestLib
 # and the generated loop's shape; over a record list from a provider library.
 add_executable(MaterialFoldTests tests/MaterialFoldTests.cpp tests/TestLibraryText.h src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
     src/ProgramSetArchive.cpp src/MaterialProgramSources.cpp)
-# In every build (W151): the tests read their libraries' text themselves (tests/TestLibraryText.h); with MaterialX they also check
+# In every build: the tests read their libraries' text themselves (tests/TestLibraryText.h); with MaterialX they also check
 # that MaterialX reads the same elements, and what it refuses.
 foreach(_test ProviderLibraryTests MaterialFoldTests)
     target_link_libraries(${_test} PRIVATE SlabCore)

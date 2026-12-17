@@ -212,7 +212,7 @@ namespace {
 			splats.exportName = "TestSplatRecords";
 			splats.stateResource = "TestSplatState";
 			splats.requirements.bits = kRequireTexcoord;
-			// arr, vol and cube: texture_handles.mtlx's handles beyond 2D (W103).
+			// arr, vol and cube: texture_handles.mtlx's handles beyond 2D.
 			splats.record = *ParseRecordSchema("tint:color3, weight:float, tex:filename, arr:brtexture2darray, vol:brtexture3d, cube:brtexturecube");
 			if (HasErrors(r.Register(std::move(splats)))) {
 				throw std::runtime_error("test.splats does not register");
@@ -1026,7 +1026,7 @@ namespace {
 		const std::wstring file = L"MATERIAL_PROGRAM_FILE=\"" + std::wstring(g.includePath.begin(), g.includePath.end()) + L"\"";
 		const std::wstring ns = L"MATERIAL_PROGRAM=" + std::wstring(g.ns.begin(), g.ns.end());
 		const std::vector<std::wstring> includes = {SLAB_GPU_TEST_INCLUDE_DIR, MATERIALS_CODEGEN_DATA_DIR, OutputRoot().wstring()};
-		// SM 6.6: the record lists load through ResourceDescriptorHeap, as in the renderer (W108).
+		// SM 6.6: the record lists load through ResourceDescriptorHeap, as in the renderer.
 		return CompileComputeShader(MATERIALS_CODEGEN_TEST_SHADER, includes, {file, ns}, nullptr, L"cs_6_6");
 	}
 
@@ -1073,7 +1073,7 @@ namespace {
 															 Bytes(points[0].dynamic),
 															 Bytes(params),
 															 Bytes(BakedSlabTables().fuzz),
-															 // t9: unused (the lists are served through the heap since CS4, W108).
+															 // t9: unused (the lists are served through the heap).
 															 std::vector<uint8_t>(16u, 0u),
 															 // The slab tables (t10..t12): a parameter fold merges in the program (materialFold.hlsli).
 															 Bytes(BakedSlabTables().ggx),

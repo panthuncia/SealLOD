@@ -15,7 +15,7 @@
 //          | basis label << 2, where a closure's basis label is the rank of its normal among the surface's distinct normals in
 //          closure order (so labels are canonical, as the GPU decoder sees them)
 //   table: the record's extension table word (§5.6: each extension's closure and kind, in storage order), 0 for a record
-//          without one; so a surface with registered extensions or two on a closure has its own plans (W81)
+//          without one; so a surface with registered extensions or two on a closure has its own plans
 //
 // The table (Materials::Programs::ComposePlans, a uint buffer):
 //   word 0 entries, 1-3 the high budget (closures, covers, record bytes), then 5 words per entry (shape, flags, source,

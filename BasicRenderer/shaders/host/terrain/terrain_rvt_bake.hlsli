@@ -5,7 +5,7 @@
 // when the terrain renders in its graph form (BrTerrain.h BrTerrainMaterialForm::Land): each texel of a generated page is the
 // graph form's surface slice (Plugins/Terrain/shaders/terrain_material.mtlx M_terrain_land), run in a Field context (the texel's
 // world position on the terrain plane, its gradients one texel, the normal up, vertex colour 1), so the RVT holds what the
-// direct evaluation would give (Materials_Cutover.md W29). TerrainRvt.hlsl includes this file after the module's terrain.hlsli.
+// direct evaluation would give. TerrainRvt.hlsl includes this file after the module's terrain.hlsli.
 //
 // The pipeline's defines are the program's (materials::RegisterContributorProgram: MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM) and its
 // instance block inline (MATERIALS_PROGRAM_INLINE_ROWS, MATERIALS_PROGRAM_INLINE_BLOCK: the bake's row, its sample flags the

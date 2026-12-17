@@ -77,7 +77,7 @@ std::unique_ptr<Environment> EnvironmentManager::CreateEnvironment(std::wstring 
 	prefilteredDesc.channels = 4;
 	prefilteredDesc.isCubemap = true;
 	//prefilteredDesc.hasRTV = true;
-	// HDR (OP9.5d, D80): RGBA8 UNorm clamped the specular radiance at 1 while the SH irradiance kept the sun.
+	// HDR (OP9.5d): RGBA8 UNorm clamped the specular radiance at 1 while the SH irradiance kept the sun.
 	prefilteredDesc.format = rhi::Format::R16G16B16A16_Float;
 	prefilteredDesc.generateMipMaps = true;
 	prefilteredDesc.hasUAV = true;
@@ -164,7 +164,7 @@ void SubmitSkyboxCompression(const EnvironmentManager::Bc6hCompressorFn& compres
 	if (!submitted) spdlog::info("EnvironmentManager: GPU BC6H compression unavailable; the skybox stays RGBA16F");
 }
 
-// The BC6H encoder reads float RGB. The prefilter writes RGBA16F (OP9.5d, D80), which goes through as it is (BC6H_UF16 keeps
+// The BC6H encoder reads float RGB. The prefilter writes RGBA16F (OP9.5d), which goes through as it is (BC6H_UF16 keeps
 // its range; it was RGBA8 UNorm, clamped at 1); an RGBA8 one converts exactly.
 std::shared_ptr<TextureSourceData> ToHalfFloat(const std::shared_ptr<TextureSourceData>& data) {
 	if (data && !data->isBlockCompressed && data->desc.format == rhi::Format::R16G16B16A16_Float &&
@@ -447,7 +447,7 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::share
 		}
 		prefilteredDesc.channels = 4;
 		prefilteredDesc.isCubemap = true;
-		prefilteredDesc.format = rhi::Format::R16G16B16A16_Float; // HDR, as above (D80)
+		prefilteredDesc.format = rhi::Format::R16G16B16A16_Float; // HDR, as above
 		prefilteredDesc.generateMipMaps = true;
 		prefilteredDesc.hasUAV = true;
 

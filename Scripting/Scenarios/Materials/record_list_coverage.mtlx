@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <materialx version="1.39">
   <!--
-    A programmable coverage (class 3) that reads a record list (Materials_Overhaul_Plan.md §11.5, OP9.2; Materials_Cutover.md W91):
+    A programmable coverage (class 3) that reads a record list (Materials_Overhaul_Plan.md §11.5, OP9.2):
     MaterialBaselines.cs' coverage scene with SLAB_COVERAGE_PROGRAM naming this document and the demo's demo.splats
     (BR_DEMO_SPLATS=1). The card stands in the z = 0 plane at the origin, where the list's tiles hold records west of x = 0 and
     none east of it (BrDemoSplats.cpp kTileCounts): coverage is 1 where the sample's tile has a record, so the card keeps its

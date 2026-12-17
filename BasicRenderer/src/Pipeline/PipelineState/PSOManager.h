@@ -120,7 +120,7 @@ public:
     std::size_t PrecompileRecordedShaderBundlesWithDefine(const std::wstring& name, const std::wstring& value);
     // Compiles again every recorded bundle that has one of `renames`' (name, old value) defines, each such define given its new
     // value: a generated include renamed since the bundle was recorded (a material program's file and namespace after a
-    // generator change, recorded by a contributor's pass; Materials_Cutover.md W155). Returns the bundles compiled.
+    // generator change, recorded by a contributor's pass). Returns the bundles compiled.
     std::size_t PrecompileRecordedShaderBundlesRenamingDefines(const std::map<std::pair<std::wstring, std::wstring>, std::wstring>& renames);
     // Compiles again, with `defines` ahead of their own, every recorded compute bundle `select` takes that has none of them: a
     // variant every pipeline of a family adds first (the ray hit defines, CLodRtHitDefines: the program table's coverage
@@ -129,7 +129,7 @@ public:
     std::size_t PrecompileRecordedShaderBundlesWithLeadingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
         const std::function<bool(const ShaderInfo& compute)>& select);
     // The same with `defines` after their own: a variant a pass declares by appending defines (the terrain RVT's host bake,
-    // TERRAIN_RVT_HOST_BAKE and the land form's program; Materials_Cutover.md W116). `alreadyRecorded`, when given, counts the
+    // TERRAIN_RVT_HOST_BAKE and the land form's program). `alreadyRecorded`, when given, counts the
     // bundles made that the manifest already holds as they are (a run recorded the same variant), which checks the order.
     std::size_t PrecompileRecordedShaderBundlesWithTrailingDefines(const std::vector<std::pair<std::wstring, std::wstring>>& defines,
         const std::function<bool(const ShaderInfo& compute)>& select, std::size_t* alreadyRecorded = nullptr);

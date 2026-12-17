@@ -69,13 +69,13 @@ struct LoweredMaterialDescriptions {
 };
 LoweredMaterialDescriptions LowerMaterialDescriptions(std::span<const std::shared_ptr<const MaterialDescription>> descriptions);
 // Each material of a glTF file as a bind lowers it from its glTF arguments (GlTFLoader::MaterialGraphSourcesOfFile), so a
-// preprocess knows the programs of the current glTF builder (Materials_Cutover.md D106). Throws when the file does not load.
+// preprocess knows the programs of the current glTF builder. Throws when the file does not load.
 LoweredMaterialDescriptions LowerGltfFileMaterials(const std::string& filePath);
 
 struct MaterialProgramPreprocess {
 	std::vector<MaterialProgramContent> content;
 	// Whether `content` is everything the host's content gives. False for a run that did not look at it all (shaders only, a partial
-	// model selection): it then ages and drops no archived program (Materials/ProgramSetArchive.h, D108).
+	// model selection): it then ages and drops no archived program (Materials/ProgramSetArchive.h).
 	bool completeContent = true;
 	bool knownUsage = true; // the archive's programs and the runtimes' usage files
 	// The registries to compile against (empty: ContentProgramProviders()). Content compiles against the first; a known program
@@ -93,7 +93,7 @@ struct ContentMaterialPrograms {
 	std::size_t notReproduced = 0;   // known programs no registry gives the identity of (logged by name; a runtime compiles them)
 	std::size_t dropped = 0;         // archived programs dropped unused (ProgramSetEntryExpired)
 	// Known programs whose file was another generator's, and the recorded bundles that included an old file compiled again with
-	// the new one (a contributor's pass; Materials_Cutover.md W155).
+	// the new one (a contributor's pass).
 	std::size_t renamedPrograms = 0;
 	std::size_t renamedBundles = 0;
 	std::string archiveRejected;     // why the archive's compiled side was not this build's (its sources were still compiled)
@@ -125,7 +125,7 @@ struct ContentMaterialPrograms {
 	std::size_t pathTraceHits = 0;
 	// Shaders derived from a program that generated (its evaluation shader, geometry, ray hit and proxy variants, forward
 	// pipelines, path tracer closest hits) that did not compile, by name. The runtime would lack them, so a preprocess that
-	// gets any fails (Materials_Cutover.md D18).
+	// gets any fails.
 	std::vector<std::string> derivedFailures;
 	std::string displacementDispatch;
 	std::size_t displacementCases = 0;
@@ -135,7 +135,7 @@ struct ContentMaterialPrograms {
 	std::string coverageDispatch;
 	std::size_t coverageCases = 0;
 	std::size_t coverageRayBundles = 0;
-	// The terrain RVT's land-form bake (W116): recorded page generation bundles compiled again with its defines, and how many of
+	// The terrain RVT's land-form bake: recorded page generation bundles compiled again with its defines, and how many of
 	// those a run had recorded already (the same bundle, so the same key).
 	std::size_t terrainBakeBundles = 0;
 	std::size_t terrainBakeBundlesRecorded = 0;

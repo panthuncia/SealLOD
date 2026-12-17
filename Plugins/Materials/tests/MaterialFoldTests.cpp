@@ -2,7 +2,7 @@
 // unrolled expansion (the source graph's reference, and the compiled canonical graph's loop) over lists shorter than, equal to and
 // longer than max; the endpoints (a list of one is the body alone, count 0 the default); program identity (max enters it, a
 // list's contents do not); the gradient through a sum fold against central differences and the unrolled graph's; the
-// generated loop's shape (one list open per coordinate and per fold, W104). CPU only: the GPU loop is MaterialsCodegenGpuTests'.
+// generated loop's shape (one list open per coordinate and per fold). CPU only: the GPU loop is MaterialsCodegenGpuTests'.
 
 #include <algorithm>
 #include <array>
@@ -364,7 +364,7 @@ namespace {
 		std::printf("  gradients: a sum fold's coordinate against central differences and the unrolled graph\n");
 	}
 
-	// The generated loop: one [loop] per fold, the list opened once before it (W104), the merge include for parameter folds only.
+	// The generated loop: one [loop] per fold, the list opened once before it, the merge include for parameter folds only.
 	void TestGenerated() {
 		const auto generate = [](const MaterialGraph& g) {
 			const CompileResult r = CompileMaterial(g, Registry());
@@ -389,7 +389,7 @@ namespace {
 		Require(sum.find("materialFold.hlsli") == std::string::npos && count(sum, "[loop] for") >= 1u, "a sum fold loops without the merge:\n" + sum);
 		const std::string exact = generate(Material(FoldCombine::Exact, 3, true));
 		Require(count(exact, "[loop] for") == 0u, "an exact fold is unrolled");
-		std::printf("  generated: one loop per fold, one list open per coordinate (W104)\n");
+		std::printf("  generated: one loop per fold, one list open per coordinate\n");
 	}
 
 } // namespace

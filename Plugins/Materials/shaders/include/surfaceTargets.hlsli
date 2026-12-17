@@ -3,7 +3,7 @@
 
 // The surface targets the module's shaders write (SurfaceContract.h's kEvaluationWrite targets). They read them by
 // classification-neutral slots, ResourceDescriptorIndex(Materials::Slot::<plane>) (surface::SlotName), which every pass that
-// runs them maps to its own classification's plane (W11: evaluation::Pass declares the classification's export, or the host's
+// runs them maps to its own classification's plane (evaluation::Pass declares the classification's export, or the host's
 // name for it, and names it under the slot; the record pool and cursor are the module's one pair):
 //   BaseColorOpacity  R8G8B8A8_UNorm               NormalRoughness  R16G16B16A16_Float
 //   SpecularAo        R8G8B8A8_UNorm: sqrt(F0).rgb, AO (BF-21)

@@ -116,7 +116,7 @@ namespace br::render {
 			try {
 				const auto defines = DxcDefines(mains[m]);
 				libraries[m] = PSOManager::GetInstance().CompileShaderLibrary(ShaderLibraryInfo(kPathTraceLibrary, kPathTraceTarget), defines);
-				// The root-constant budget the provider interfaces share with the library's own names (W149, BrProviderResources.h).
+				// The root-constant budget the provider interfaces share with the library's own names (BrProviderResources.h).
 				if (const auto& slots = libraries[m].slotNames) {
 					spdlog::info("Path tracer program closest hits: library {} of {} uses {} of {} descriptor slots", m + 1, mains.size(),
 						slots->mandatory.size() + slots->optional.size(), org::shaderapi::kNumResourceDescriptorIndicesRootConstants);

@@ -219,7 +219,7 @@ namespace USDLoader {
 				const std::string where = "node '" + shader.GetPrim().GetName().GetString() + "' (" + nodedef + ")";
 				Visit visit(*this, key, where);
 				// A row of the node table, or a function of the library table (a stdlib node MaterialX implements as a graph, or
-				// brlib's: place2d, tiledimage, ...; W130).
+				// brlib's: place2d, tiledimage, ...).
 				const slab::mg::NodeDefId defId = slab::mg::FindNodeDef(nodedef);
 				const slab::mg::library::LibraryFunctionSignature* function =
 					defId == slab::mg::kInvalid ? slab::mg::library::FindLibraryFunction(nodedef) : nullptr;
@@ -250,7 +250,7 @@ namespace USDLoader {
 			// UsdUVTexture as MaterialX's IMP_UsdUVTexture_23: image (colour4: file, fallback, st, wrap modes), times scale, plus bias,
 			// then the output: r, g, b, a extracted; rgb combined from r, g and b as the consumer's colour3 or vector3 (a normal
 			// takes a vector3), rgba the colour4. sourceColorSpace sRGB reads the file as srgb_texture, raw as data; auto by
-			// UsdPreviewSurface's rule from the file's header (UsdTextureReadsSrgb, CS2 W145).
+			// UsdPreviewSurface's rule from the file's header (UsdTextureReadsSrgb).
 			int32_t TextureOutput(const pxr::UsdShadeShader& shader, const std::string& output, BaseType wanted, const std::string& where) {
 				const std::string path = shader.GetPath().GetString();
 				const std::string base = shader.GetPrim().GetName().GetString();
@@ -310,7 +310,7 @@ namespace USDLoader {
 				}
 				int32_t tail = Add(Node(base, "ND_image_color4", std::move(inputs)));
 				// A two-channel unsigned texture (BC5, R8G8) has no blue: blue is the unit normal's z from red and green,
-				// 0.5 + 0.5 sqrt(max(1 - x^2 - y^2, 0)) with x = 2r - 1, y = 2g - 1, before scale and bias (CS2, W142; as the
+				// 0.5 + 0.5 sqrt(max(1 - x^2 - y^2, 0)) with x = 2r - 1, y = 2g - 1, before scale and bias (as the
 				// description path reconstructs such a normal).
 				if (const auto header = ReadUsdImageHeader(file, shader.GetPrim().GetStage()); header && header->twoChannelUnorm) {
 					const auto extract = [&](int c) { return Add(Node(base + "_texel_" + "rgba"[c], "ND_extract_color4", { LinkInput("in", tail), ValueInput("index", { double(c) }) })); };
@@ -378,7 +378,7 @@ namespace USDLoader {
 
 			// UsdTransform2d as MaterialX's IMP_UsdTransform2d (in * scale, rotate2d by -rotation, + translation), on st as USD
 			// states it: the importer stores a primvar's texture coordinate as (s, 1 - t) (USDGeometryExtractor) and the host's
-			// texcoord returns (u, 1 - v), so a network's texcoord is st already (CS2, W144: no flip around the transform).
+			// texcoord returns (u, 1 - v), so a network's texcoord is st already (no flip around the transform).
 			int32_t Transform2d(const pxr::UsdShadeShader& shader, const std::string& where) {
 				const std::string key = shader.GetPath().GetString();
 				if (const auto found = m_built.find(key); found != m_built.end()) return found->second;

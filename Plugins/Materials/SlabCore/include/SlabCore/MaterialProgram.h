@@ -253,7 +253,7 @@ namespace slab::mg {
 		std::vector<std::pair<std::string, uint32_t>> providerVersions; // bound providers: part of the identity
 		// The names the canonical graph's link left unbound (sorted): their reads take their defaults, which the canonical graph
 		// holds, so the identity implies them. With providerVersions, the program's link: a registry that binds exactly these
-		// reproduces the program from its source graph (ProgramSetArchive.h entries; Materials_Cutover.md W148).
+		// reproduces the program from its source graph (ProgramSetArchive.h entries).
 		std::vector<std::string> unboundProviders;
 		// Of the compile that made this object, not identity: another source graph compiling to the same program has its own.
 		CompileStatistics statistics;
@@ -284,7 +284,7 @@ namespace slab::mg {
 	// A stable, human-readable description (layouts, roles, slices, coverage, shape, family) for tests, tools and reports.
 	std::string DescribeProgram(const Program &program);
 
-	// The displacement bound (Materials_Cutover.md W18): the largest magnitude the graph's displacement output takes at any
+	// The displacement bound: the largest magnitude the graph's displacement output takes at any
 	// sample (a vector's length), from its slice by interval arithmetic over its nodes: literals exact; clamp, mix, add,
 	// subtract, multiply, divide, min, max, absval, remap, smoothstep, extract, convert, combine and the conditionals by their
 	// ranges; a host value `hostValues` names by the range the host states for it; anything else (a texture's texel, a geometric
@@ -292,8 +292,8 @@ namespace slab::mg {
 	// unbounded (an unclamped texel). OpenPBR's and the terrain's displacement, mix(displacement_min, displacement_max,
 	// clamp(h, 0, 1)) times a host scale s, bound at max(abs(min), abs(max)) s.
 	//
-	// HostValueRanges: what a host knows of its own named values (br_external declarations, e.g. a renderer's displacement scale,
-	// W37): the range each takes over every sample, per component.
+	// HostValueRanges: what a host knows of its own named values (br_external declarations, e.g. a renderer's displacement scale):
+	// the range each takes over every sample, per component.
 	struct HostValueRange {
 		double low = 0.0;
 		double high = 0.0;

@@ -481,7 +481,7 @@ public:
                 ? HashCameraMatrices(context->primaryCamera.info.view, context->primaryCamera.info.unjitteredProjection) : 0u;
             // What the samples see besides the camera: the RT scene, texture residency, the environment (its image and the
             // bright cone the SH pass finds), the lights and the published materials and terrain, and the modules' publications
-            // (the material programs' rows and their per-instance and dynamic values, Materials_Cutover.md D19). Any of them
+            // (the material programs' rows and their per-instance and dynamic values). Any of them
             // changing mid-accumulation left a run-dependent number of samples of the old state in the image (BF-30).
             const auto* published = context->publishedRendererState.get();
             const auto fragment = [published](br::render::PublishedFragmentKind kind) {

@@ -470,7 +470,7 @@ namespace {
 		RequireNear(m.displacement->f[0], 0.5 * 0.01 * 0.6096 + 10.0 * 0.01, 1e-12, "displacement in meters");
 	}
 
-	// A surfacematerial's displacementshader (W37): displacement times scale, in scene units, bounded by its clamp.
+	// A surfacematerial's displacementshader: displacement times scale, in scene units, bounded by its clamp.
 	void TestDisplacementShader() {
 		const mtlx::LoadResult r = Load("mapping_displacementshader.mtlx");
 		const MaterialGraph& g = Material(r, "M_displacementshader").graph;
@@ -732,7 +732,7 @@ namespace {
 	// give the closures of the C++ library built from the same values: BuildGltfMaterial (which calls the same glTF functions,
 	// through the generated table) and br_openpbr_surface (its own C++ body, with OpenPBR's F0 rule stated in C++). Constants
 	// only, so both evaluate the same numbers.
-	// A KHR_texture_procedurals graph that reads an image (W130) and its MaterialX twin (the gltf-extensions scenario's
+	// A KHR_texture_procedurals graph that reads an image and its MaterialX twin (the gltf-extensions scenario's
 	// procedural_images row) evaluate alike: place2d's values, the image's colour space and the tint.
 	void TestProceduralImageTwin() {
 		const auto input = [](std::string name, std::string type, std::vector<double> value, int32_t node = -1) {
@@ -1130,7 +1130,7 @@ namespace {
 		};
 
 		// Each shader with no inputs set: every default the table holds against MaterialX's definition (standard_surface in both
-		// versions, CS2 W137).
+		// versions).
 		for (const auto& [nodedef, category, version] : { std::tuple{ "ND_open_pbr_surface_surfaceshader", "open_pbr_surface", "" },
 				 std::tuple{ "ND_gltf_pbr_surfaceshader", "gltf_pbr", "" }, std::tuple{ "ND_UsdPreviewSurface_surfaceshader", "UsdPreviewSurface", "" },
 				 std::tuple{ "ND_standard_surface_surfaceshader", "standard_surface", "" },
@@ -1141,7 +1141,7 @@ namespace {
 			RequireSameMaterial(walk(network, 0), document(std::string("  <") + category + " name=\"S\" type=\"surfaceshader\"" + version + " />\n"),
 				std::string(nodedef) + " defaults");
 		}
-		// standard_surface with a coat and a sheen (W137): the network as its document.
+		// standard_surface with a coat and a sheen: the network as its document.
 		{
 			ProceduralGraph network;
 			network.name = "standard";
@@ -1163,7 +1163,7 @@ namespace {
 			RequireSameMaterial(a, b, "standard_surface network");
 			Require(Evaluate(a).form.closures.size() == 3, "standard_surface network: base, coat, sheen");
 		}
-		// UsdPreviewSurface (brlib's br_usd_preview_surface_*, W122): a textured diffuse colour through a primvar's UV, a
+		// UsdPreviewSurface (brlib's br_usd_preview_surface_*): a textured diffuse colour through a primvar's UV, a
 		// connected normal, the specular workflow, the clearcoat, an opacity threshold.
 		{
 			ProceduralGraph network;

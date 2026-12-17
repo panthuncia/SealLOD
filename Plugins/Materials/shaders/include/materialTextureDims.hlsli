@@ -1,7 +1,7 @@
 #ifndef MATERIALS_MATERIAL_TEXTURE_DIMS_HLSLI
 #define MATERIALS_MATERIAL_TEXTURE_DIMS_HLSLI
 
-// Texture handles beyond 2D (Materials_Language_Reference.md §3.8, plan §3.1; Materials_Cutover.md W103): brlib's br_image2darray,
+// Texture handles beyond 2D (Materials_Language_Reference.md §3.8, plan §3.1): brlib's br_image2darray,
 // br_image3d and br_imagecube sample a handle from data (a record list's brtexture2darray, brtexture3d or brtexturecube field) by
 // these functions. The generated code includes this file only when a program samples one, after materialProgram.hlsli.
 //

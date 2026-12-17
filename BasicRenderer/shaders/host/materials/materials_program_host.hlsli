@@ -22,7 +22,7 @@
 // renderer values (BrMaterialPrograms.cpp ContentProgramProviders): br.parallax_scale is PerFrameBuffer's object parallax height
 // scale times the height fade at the sample's distance, 0 when parallax is off or past the fade's end; br.parallax_fade is the
 // fade (the march's step cap follows it), as the fixed path's parallax computed them; br.displacement_scale and
-// terrain.displacement_scale are PerFrameBuffer's object and terrain Reyes displacement scales (W37). Time is PerFrameBuffer.materialTimeSeconds (seconds since
+// terrain.displacement_scale are PerFrameBuffer's object and terrain Reyes displacement scales. Time is PerFrameBuffer.materialTimeSeconds (seconds since
 // start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table
 // by instance row; per-instance (instance.*) records by the object's stable scene id (its instance transform row's) and the program.
 // A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
@@ -60,7 +60,7 @@
 // its UV sets carry their screen gradients (the pixel shader's derivatives, or the software rasterizer's steps). A coverage
 // that reads a normal or a tangent frame asks for the interpolated vertex normal (CLOD_RASTER_SAMPLE_NORMAL, turned toward the
 // rasterized side as a two-sided shading turns it), and the tangent frame is the cotangent frame the shading builds from it and
-// the position and UV gradients; one that reads vertex colour asks for the colour stream (CLOD_RASTER_SAMPLE_COLOR; W15). The
+// the position and UV gradients; one that reads vertex colour asks for the colour stream (CLOD_RASTER_SAMPLE_COLOR). The
 // geometric normal from the position gradients, toward the camera, stands in only where the sample has no vertex normal.
 // Coverage reports no footprints and has no glints.
 
@@ -322,7 +322,7 @@ MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, Materials
 
 // A two-sided program (twoSided: MATERIAL_PROGRAM::kTwoSided) seen from behind shades the side facing the viewer: the
 // interpolated normals turn over, and with them the cotangent frames built from them, so a normal map's result turns over too
-// (the fixed resolve's VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE; docs/material/Materials_Cutover.md stage 5b, D7). backFacing is
+// (the fixed resolve's VISUTIL_DOUBLE_SIDED_GBUFFER_RESOLVE; docs/material/Materials_Cutover.md stage 5b). backFacing is
 // the caller's: the derivatives' winding for a raster pixel, the hit's face for a ray, both for the blended forward bucket.
 void MaterialsHostTwoSidedFlip(inout ClodGeometrySample geo, uint twoSided, bool backFacing)
 {
@@ -372,7 +372,7 @@ MaterialsHostSample MaterialsHostMakePoint(ClodGeometrySample base, uint instanc
 
 // The sample's instance row and program, and its object's stable scene id from its instance transform row, which every fetch
 // fills (vis keys, path hits: the path tracer's closest hit, pathTracingProgram.hlsli). CLod's ClodFetchStableSceneId reads the
-// same row but is compiled only with the vis key entry points, not into path hits (Materials_Cutover.md D18). A point has none.
+// same row but is compiled only with the vis key entry points, not into path hits. A point has none.
 bool MaterialsHostStableSceneId(MaterialsHostSample s, out uint instanceRow, out uint program, out uint2 stableSceneId)
 {
     instanceRow = s.instanceRow;
@@ -432,7 +432,7 @@ bool MaterialsProgramTangentFrameOffered(MaterialsHostSample s)
         return false;
     }
 #if defined(MATERIALS_HOST_RASTER_SAMPLE)
-    // The cotangent frame needs the vertex normal and the position's gradients (the coverage asked for both, W15).
+    // The cotangent frame needs the vertex normal and the position's gradients (the coverage asked for both).
     return CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_NORMAL) && CLOD_RASTER_SAMPLE_WANTS(CLOD_RASTER_SAMPLE_POSITION) && s.geo.hasNormal;
 #elif defined(PSO_CLOD_VOXEL) || defined(MATERIALS_HOST_POINT_ONLY)
     return false;
@@ -638,7 +638,7 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     case MATERIALS_PROGRAM_INPUT_BR_DISPLACEMENT_SCALE:
     case MATERIALS_PROGRAM_INPUT_TERRAIN_DISPLACEMENT_SCALE:
     {
-        // The renderer's displacement scales (W37), whose ranges the program table's bounds take (BrMaterialPrograms.cpp).
+        // The renderer's displacement scales, whose ranges the program table's bounds take (BrMaterialPrograms.cpp).
         ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
         value = max(id == MATERIALS_PROGRAM_INPUT_BR_DISPLACEMENT_SCALE ? perFrame.objectReyesDisplacementScale
             : perFrame.terrainReyesDisplacementScale, 0.0f).xxxx;

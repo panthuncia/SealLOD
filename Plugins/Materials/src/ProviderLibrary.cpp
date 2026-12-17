@@ -210,7 +210,7 @@ namespace materials {
 
 		  private:
 			// The element being read, as a path in the document ("nodedef ND_x/input p"): diagnostics name it, since an element tree
-			// has no line numbers (W152).
+			// has no line numbers.
 			static std::string PathOf(const LibraryElement& e) {
 				const std::string name = e.Get("name");
 				return name.empty() ? e.name : e.name + " " + name;

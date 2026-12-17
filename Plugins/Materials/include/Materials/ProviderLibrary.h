@@ -26,7 +26,7 @@
 //     brrecord        a record list (OP9.2): a view whose export holds records, "field:type, ..." (float, integer, boolean,
 //                     vector2-4, color3-4, and filename for a texture handle). Its `type` is integer and may be left out; graphs
 //                     read it with br_list_count and br_list_get (brlib), not br_external. No brfallback.
-// Reading (W88, OP9.7b): the module does not link MaterialX and reads no XML. A library reaches it as its document's elements
+// Reading (OP9.7b): the module does not link MaterialX and reads no XML. A library reaches it as its document's elements
 // (LibraryElement), which only MaterialX reads from the .mtlx:
 //   - offline, the tool MaterialsProviderLibraries (ORGMaterialsMtlx) reads the document through MaterialX and writes the
 //     elements beside it, <library>.mtlx.bin (SerializeLibraryDocument; checked in beside the document and staged with it; the

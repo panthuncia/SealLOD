@@ -1,4 +1,4 @@
-// MaterialsProviderLibraries: writes provider libraries' serialized forms (include/Materials/ProviderLibrary.h, "Reading"; W88,
+// MaterialsProviderLibraries: writes provider libraries' serialized forms (include/Materials/ProviderLibrary.h, "Reading";
 // OP9.7b). Each document is read through MaterialX (materials::mtlx::ReadLibraryDocument) and its elements written beside it as
 // <library>.mtlx.bin, which the materials module reads at run time without MaterialX.
 //

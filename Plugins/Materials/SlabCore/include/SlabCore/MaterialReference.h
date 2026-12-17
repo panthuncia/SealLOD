@@ -39,7 +39,7 @@ namespace slab::mg {
 		ColorSpace colorSpace = kWorkingColorSpace; // the node's: the reference decodes what the fixture returns
 		std::array<double, 2> uv{};
 		std::string node; // the image node's name
-		// The handle's type (W103): Filename for image's 2D sample (uv); for br_image2darray TextureArray (uv, and layer as the node
+		// The handle's type: Filename for image's 2D sample (uv); for br_image2darray TextureArray (uv, and layer as the node
 		// gives it, before rounding); for br_image3d Texture3D (coord: u, 1 - v, w); for br_imagecube TextureCube (coord: the
 		// direction as given).
 		BaseType handle = BaseType::Filename;

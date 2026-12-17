@@ -581,7 +581,7 @@ namespace {
 		const FitPlan six = PlanFit(mix, { 4, 2, 0xffffffffu });
 		Require(six.withinBudget && six.after.extensions <= kRecordMaxExtensions, "the fit brings six extensions to four: " + six.Describe());
 
-		// W78: a merge whose union of kinds would pass kMaxExtensionsPerClosure is preceded by the DropExtension of the second
+		// A merge whose union of kinds would pass kMaxExtensionsPerClosure is preceded by the DropExtension of the second
 		// closure's kinds that do not fit, so the shape and the values (MergeExtensions, the GPU's) keep the same kinds.
 		RegisterExtensionKind(kThird);
 		NormalForm three;

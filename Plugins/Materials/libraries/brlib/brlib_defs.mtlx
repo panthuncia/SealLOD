@@ -17,7 +17,7 @@
        not a MaterialX shader type: it is never evaluated per light in place, and only the br operators combine it. -->
   <typedef name="brsurface" semantic="closure" doc="A surface in normal form: weighted closures under chains of covers (plan §3.5, §6.1)." />
 
-  <!-- Texture handles beyond 2D (plan §3.1, CS3c W103). MaterialX's filename is the 2D handle; these name a 2D array, a 3D
+  <!-- Texture handles beyond 2D (plan §3.1, CS3c). MaterialX's filename is the 2D handle; these name a 2D array, a 3D
        texture and a cube. A handle of these types comes from data (a record list's field, br_list_get) and is sampled by
        br_image2darray, br_image3d and br_imagecube. -->
   <typedef name="brtexture2darray" doc="A 2D array texture handle: a record field read by br_list_get, sampled by br_image2darray." />
@@ -383,7 +383,7 @@
   </nodedef>
 
   <!-- ======================================================================== -->
-  <!-- Texture handles beyond 2D (CS3c, W103; plan §3.1)                        -->
+  <!-- Texture handles beyond 2D (CS3c; plan §3.1)                              -->
   <!-- ======================================================================== -->
 
   <!-- Appended after every other definition, so no earlier definition's index moves. br_list_get reads a record's handle

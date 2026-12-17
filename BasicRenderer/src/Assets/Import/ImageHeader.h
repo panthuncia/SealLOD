@@ -8,7 +8,7 @@
 
 namespace br::import {
 
-	// What an image file's header says about its pixels, read without decoding them (CS2: W145's colour space rule, W142's
+	// What an image file's header says about its pixels, read without decoding them (for UsdPreviewSurface's colour space rule and
 	// two-channel normals). PNG, JPEG, TGA, BMP, DDS, EXR and Radiance HDR; anything else is not known.
 	struct ImageHeaderInfo {
 		enum class Tag : uint8_t {
@@ -19,7 +19,7 @@ namespace br::import {
 		uint32_t channels = 0;        // stored channels: 1 grey, 2 grey and alpha (or BC5's two), 3 RGB, 4 RGBA
 		uint32_t bitsPerChannel = 0;  // 8 for 8-bit (and block-compressed 8-bit) formats, 16, 32 for float
 		Tag tag = Tag::None;
-		bool twoChannelUnorm = false; // red and green only, unsigned (BC5, R8G8): a sampler reads blue 0 (W142)
+		bool twoChannelUnorm = false; // red and green only, unsigned (BC5, R8G8): a sampler reads blue 0
 	};
 
 	// `extension` (".tga", any case) names a format that has no signature.

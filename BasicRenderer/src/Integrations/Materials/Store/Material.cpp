@@ -277,7 +277,7 @@ void Material::RecordProgramSource(const MaterialDescription& desc) {
 namespace {
     // The record flags a graph-sourced row's pixels store besides its surface flags (MaterialManager::CaptureMaterialData: metallic
     // workflow 8, coat 9, fuzz 10, glint 12). A glTF source's from its arguments, as its factors give them; a network's or
-    // document's from its surface, as the proxy's arguments have it (EvaluateProxyArguments, W156). No shading reads them.
+    // document's from its surface, as the proxy's arguments have it (EvaluateProxyArguments). No shading reads them.
     uint32_t GraphSourceRecordFlags(const MaterialGraphSource& source, const slab::mg::library::OpenPBRSurfaceArguments& surface) {
         if (source.kind == MaterialGraphSourceKind::Gltf) {
             const slab::mg::library::GltfMaterialArguments& g = source.gltf;
@@ -325,7 +325,7 @@ std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSou
         }
     }
 
-    // The row from the graph the program compiles from (slab::mg::DeriveMaterialRowTraits; Materials_Cutover.md W121, W141): its
+    // The row from the graph the program compiles from (slab::mg::DeriveMaterialRowTraits): its
     // alpha mode, sides and images. A network the walker refuses or a document that does not load has an empty graph: an opaque
     // row (the program's proxy is opaque too) with the source's sides.
     const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(*graphSource);
@@ -543,7 +543,7 @@ MaterialDescription Material::ToCacheDescription() const
     desc.materialModel = m_materialModel;
     desc.sourceFamily = m_sourceFamily;
     // Each texture's colour space as it was loaded, so a cache that reloads the texture by path decodes it the same way (the USD
-    // manifest, CS2 D104: a raw-authored colour texture otherwise reloads as sRGB by its slot's default).
+    // manifest: a raw-authored colour texture otherwise reloads as sRGB by its slot's default).
     for (TextureAndConstant* slot : { &desc.baseColor, &desc.normal, &desc.aoMap, &desc.heightMap, &desc.metallic, &desc.roughness,
              &desc.emissive, &desc.opacity, &desc.openPBRTextures.coatColor, &desc.openPBRTextures.coatWeight,
              &desc.openPBRTextures.coatRoughness, &desc.openPBRTextures.fuzzColor, &desc.openPBRTextures.fuzzWeight,

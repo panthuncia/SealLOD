@@ -441,7 +441,7 @@ The coordinator folds these in.
 - Coat darkening: the field exists (section 5.1), but the normal form has no darkening, so it is always 1.
 - Registered cover kinds are their closure kind's role (`ClosureKindModel::CoverModel`), so they store nothing; a
   registered closure kind in a top sets bit 20 (medium) or 22 (opaque), the built-in hint, not its own cover kind.
-- Fresnel and Frame extensions are registered and dispatched since OP9.5b (Materials_Cutover.md W77 closed); they store
+- Fresnel and Frame extensions are registered and dispatched since OP9.5b; they store
   as section 5.6, with no layout change.
 - A tile's lighting permutation reads which registered extension kinds a tile holds only from its records' tables; a
   per-tile kind mask is not stored.

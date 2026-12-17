@@ -221,7 +221,7 @@ namespace slab::mg {
 						return name == "in" ? std::optional(GradientConsumerKind::HeightToNormal) : std::nullopt;
 					}
 					if (def.op == Op::BrImageCube) {
-						return name == "direction" ? std::optional(GradientConsumerKind::Sample) : std::nullopt; // W103
+						return name == "direction" ? std::optional(GradientConsumerKind::Sample) : std::nullopt;
 					}
 					return name == "texcoord" ? std::optional(GradientConsumerKind::Sample) : std::nullopt;
 				}

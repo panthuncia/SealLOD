@@ -83,7 +83,7 @@ namespace br::render {
 			return voxels.rows.contains(row);
 		}
 
-		// The process's overlay sources (Materials/OverlaySources.h; MaterialOverlay.h), registered at any time (OP7.4, W23): no
+		// The process's overlay sources (Materials/OverlaySources.h; MaterialOverlay.h), registered at any time (OP7.4): no
 		// program's identity depends on them. A source is never changed or removed. The compose pass's Field pipelines
 		// (materials::evaluation::ComposePipelineDescs; OP7.6) include one dispatch over every registered source, written once per
 		// set (by its text): an object opting in or out compiles nothing.
@@ -411,7 +411,7 @@ namespace br::render {
 		if ((bits & (slab::mg::kRequirePosition | slab::mg::kRequireNormal | slab::mg::kRequireTangent | slab::mg::kRequireView |
 			slab::mg::kRequireViewTangent)) != 0u)
 			sample |= kSamplePosition | kSampleInstance;
-		// The shading's normal and tangent frame: the interpolated vertex normal, with the position's and UV sets' gradients (W15).
+		// The shading's normal and tangent frame: the interpolated vertex normal, with the position's and UV sets' gradients.
 		if ((bits & (slab::mg::kRequireNormal | slab::mg::kRequireTangent | slab::mg::kRequireViewTangent)) != 0u) sample |= kSampleNormal;
 		if ((bits & slab::mg::kRequireColor) != 0u) sample |= kSampleColor;
 		if ((bits & slab::mg::kRequireInstance) != 0u) sample |= kSampleInstance;
@@ -485,7 +485,7 @@ namespace br::render {
 				p.requirements.bits = slab::mg::kRequireView | slab::mg::kRequirePosition;
 				host.Register(std::move(p));
 			}
-			// The renderer's displacement scales, settings the frame constants carry (W37): the same value at every sample.
+			// The renderer's displacement scales, settings the frame constants carry: the same value at every sample.
 			for (const char* name : { br::materials::kDisplacementScaleInput, br::materials::kTerrainDisplacementScaleInput }) {
 				slab::mg::ProviderRegistration p;
 				p.name = name;
@@ -496,8 +496,8 @@ namespace br::render {
 			if (const auto registered = providers.Register(host); !registered.Ok())
 				spdlog::error("Material programs: the host's providers do not register:\n{}", slab::mg::FormatDiagnostics(registered.diagnostics));
 			// The modules' provider libraries (OP8.2): the paths their options name, loaded before anything compiles, here and in
-			// the preprocess (from their documents with MaterialX, else their serialized forms; W88). The terrain module's surface
-			// nodes (W26).
+			// the preprocess (from their documents with MaterialX, else their serialized forms). The terrain module's surface
+			// nodes.
 			EnsureBrProviderLibraryReader();
 			RegisterBrTerrainProviders();
 		});
@@ -579,7 +579,7 @@ namespace br::render {
 		host.providers = ContentProgramProviders();
 		host.options.compile = ContentProgramOptions();
 		host.options.store = &BrMaterialProgramSources();
-		// Known usage under the content programs' options name (the preprocess maps "content" back; W155).
+		// Known usage under the content programs' options name (the preprocess maps "content" back).
 		host.options.usageOptions = "content";
 		// A program bin's host defines (HostProgramBinDefines without the module's): the program host interface's, then the
 		// debug-info switch. The contributor names its own program host (the module drops MATERIALS_PROGRAM_HOST_FILE), and
@@ -721,7 +721,7 @@ namespace br::render {
 		for (const uint32_t row : materialRows) {
 			DropPendingRow(row);
 			SetBrMaterialRowStreams(row, binding.source.streams); // the missing-stream report and the stream table (OP8.3)
-			m_scriptedRows.insert(row); // content offers and results for the row no longer replace it (D64)
+			m_scriptedRows.insert(row); // content offers and results for the row no longer replace it
 		}
 		AddInstanceUse(instance); // the pending binding's
 		m_pending.push_back({ programIndex, instance, materialRows });
@@ -738,7 +738,7 @@ namespace br::render {
 		const std::string fileKey = binding.source.fileName;
 		if (const uint32_t found = m_runtime.Find(fileKey); found != ::materials::kNoProgram) return found;
 		UpdateHostValueRanges(); // before the runtime checks that a displacing slice has a bound
-		// Known usage (OP9.7, W150): the runtime records the program's source, so the next preprocess compiles it again.
+		// Known usage (OP9.7): the runtime records the program's source, so the next preprocess compiles it again.
 		const auto registration = m_runtime.Register({ binding.material, binding.program, binding.instance, binding.source, binding.sourceGraph,
 														 binding.compileOptions, binding.hostEvaluationDebug },
 			BrMaterialProgramSources());
@@ -896,14 +896,14 @@ namespace br::render {
 
 	void BrMaterialProgramTable::AddInstanceUse(::materials::InstanceHandle instance) {
 		if (!m_runtime.Retain(instance))
-			spdlog::error("Material programs: a use of instance row {} (generation {}), which was freed (a stale handle, W8)", instance.Row(),
+			spdlog::error("Material programs: a use of instance row {} (generation {}), which was freed (a stale handle)", instance.Row(),
 				instance.Generation());
 	}
 
 	void BrMaterialProgramTable::ReleaseInstanceUse(::materials::InstanceHandle instance) {
 		if (m_runtime.Uses(instance) == 0u) {
 			spdlog::error("Material programs: instance row {} (generation {}) released more often than used{}", instance.Row(), instance.Generation(),
-				m_runtime.IsLive(instance) ? "" : " (a stale handle, W8)");
+				m_runtime.IsLive(instance) ? "" : " (a stale handle)");
 			return;
 		}
 		m_runtime.Release(instance);
@@ -1138,7 +1138,7 @@ namespace br::render {
 				m_dirty = true;
 			}
 		}
-		// A displacing program's Reyes variant is made when it is bound (D1), not on demand: a displaced material is a Reyes one.
+		// A displacing program's Reyes variant is made when it is bound, not on demand: a displaced material is a Reyes one.
 		for (auto& program : m_programs) {
 			if (!program->retired && !program->held && program->DisplacementCase() != 0u) program->geometryVariants[0].wanted = true;
 		}
@@ -1247,7 +1247,7 @@ namespace br::render {
 			}
 			if (!program.live) spdlog::info("Material programs: {} live in bin {}", program.rt->name, program.bin);
 			m_programs[it->program]->live = true;
-			// Its streamed textures hold their bootstrap mip until a footprint reaches streaming: readiness waits for it (D12).
+			// Its streamed textures hold their bootstrap mip until a footprint reaches streaming: readiness waits for it.
 			m_footprintFeedback.NoteLive(it->instance.Row(), m_runtime);
 			ReportDisplacementTextures(it->instance);
 			ReleaseInstanceUse(it->instance); // the pending binding's
@@ -1296,7 +1296,7 @@ namespace br::render {
 		// the words back to empty in the submission that copies them, so the next one holds only what was evaluated after it, and
 		// the reset posts no version: a new version changes the frames' binding and re-records kept batches (OP6b.2c2). One not
 		// answered in 16 commits is asked again (an answer normally takes 3 or 4): the first request after a graph rebuild can
-		// wait seconds for its answer, and new rows' textures stay at their bootstrap mip until one comes (D12). A late answer is
+		// wait seconds for its answer, and new rows' textures stay at their bootstrap mip until one comes. A late answer is
 		// still used.
 		m_footprintFeedback.Take(m_runtime, m_footprintSink);
 		m_footprintFeedback.Tick(m_footprintSink ? ReadbackRequest(m_module->ProgramResolver(::materials::ProgramBuffer::Footprints), slab::mg::kFootprintNone)
@@ -1305,8 +1305,8 @@ namespace br::render {
 
 	void BrMaterialProgramTable::ReportDisplacementTextures(::materials::InstanceHandle instance) {
 		// The dicer evaluates displacement at points with zero gradients (clodProgramDisplacement.hlsli), so it reads the top mip of
-		// the height's resident window. Until a footprint arrives that window is the bootstrap mip, and the surface dices flat
-		// (Materials_Cutover.md D13). The program's displacement slice's textures are asked for at their finest now. The readback's
+		// the height's resident window. Until a footprint arrives that window is the bootstrap mip, and the surface dices flat.
+		// The program's displacement slice's textures are asked for at their finest now. The readback's
 		// footprints take over at the next policy ticks, and the window comes down to the screen's demand after streaming's
 		// downgrade wait.
 		if (!m_footprintSink) return;
@@ -1545,7 +1545,7 @@ namespace br::render {
 			};
 		};
 		service->RequestReadbackCaptureAfterGraph(resolved.front().get(), {}, capture(m_pixelReadback));
-		// The hit classification's counts with them (W40); a graph without ray traced reflections leaves them zero.
+		// The hit classification's counts with them; a graph without ray traced reflections leaves them zero.
 		if (m_hitCounts && !m_hitReadback->inFlight.exchange(true)) {
 			const auto hits = m_hitCounts->Resolve();
 			if (!hits.empty() && hits.front()) service->RequestReadbackCaptureAfterGraph(hits.front().get(), {}, capture(m_hitReadback));
@@ -1663,7 +1663,7 @@ namespace br::render {
 			MoveLiveRow(row, *instance, parent);
 			++moved;
 		}
-		// What the bins hold (P1): bins with pixels, program bins among them, near-empty ones; logged on change.
+		// What the bins hold: bins with pixels, program bins among them, near-empty ones; logged on change.
 		uint32_t binsWithPixels = 0;
 		uint32_t nearEmpty = 0;
 		for (const uint32_t pixels : counts) {
@@ -1797,7 +1797,7 @@ namespace br::render {
 				// Its displacement is live once the passes run a dispatch with its case and its Reyes fetch variant is live, so the
 				// dicing (clodHostDisplacement.hlsli) and the fetch (materials_program_pixel.hlsli) read the same entry. The entry
 				// carries what the dicing needs beside the case (OP6.4): the UV set the slice reads (program metadata) and the
-				// slice's bound over the instance's values and the renderer's scales (W18, W37; 0, no Reyes candidate, for a slice
+				// slice's bound over the instance's values and the renderer's scales (0, no Reyes candidate, for a slice
 				// with none, which the runtime's registration notes), so no displacing pass reads the material row for a program's
 				// displacement. A slice that reads no UV set names set 0: CLod's patches take a UV set whatever the slice reads
 				// (Materials_Cutover.md W33).

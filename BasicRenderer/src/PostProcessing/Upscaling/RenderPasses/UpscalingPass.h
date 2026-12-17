@@ -35,7 +35,7 @@ struct UpscalingFrameData {
     bool operator==(const UpscalingFrameData&) const = default;
 };
 
-// One texture as Declare named it: Record resolves its backing and views through these, never through the object (D117).
+// One texture as Declare named it: Record resolves its backing and views through these, never through the object.
 struct UpscalingDeclaredTexture {
     std::optional<org::ResourceBindingToken> resource;
     std::optional<org::DeclaredViewToken> view;      // UpscalingTexture::view
@@ -215,7 +215,7 @@ public:
 private:
     // DLSS didn't run (UpscalingManager::HandleFailedEvaluation) and nothing could stand in for it: the output is aliased, so
     // black rather than whatever the memory held. After RestoreDescriptorHeaps, since Streamline may have bound its own. The
-    // output is declared as legacy interop, left in the common state; its clear views are the declared resource's (D117).
+    // output is declared as legacy interop, left in the common state; its clear views are the declared resource's.
     static void ClearOutput(org::PassRecordContext& recording, org::ResourceBindingToken token, rhi::Resource output) {
         rhi::CommandList& commands = recording.Commands();
         rhi::TextureBarrier barrier{};

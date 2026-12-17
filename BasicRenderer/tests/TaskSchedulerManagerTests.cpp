@@ -352,7 +352,7 @@ int main() {
         Check(!ran.load(std::memory_order_acquire));
     }
 
-    // Delayed blocking I/O runs while a ParallelFor holds every worker (D114: the shader store's index save).
+    // Delayed blocking I/O runs while a ParallelFor holds every worker (the shader store's periodic index save during a preprocess).
     {
         auto scope = scheduler.CreateScope("delayed-io");
         std::atomic<bool> ran{false};

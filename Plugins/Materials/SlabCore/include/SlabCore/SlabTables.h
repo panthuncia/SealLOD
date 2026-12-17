@@ -28,7 +28,7 @@ namespace slab {
 		// impl/data/openpbr_ltc_data.h), [fuzz roughness][mu] on its own axes (both [0, 1], endpoints included): the inverse
 		// transform (aInv, bInv), the LTC lobe's directional albedo R, and in w the directional albedo A = (R + X) / 2 of the
 		// reciprocal lobe the fuzz closure evaluates, (f(l, v) + f(v, l)) / 2, X(mu) being the LTC lobe's albedo with light
-		// and view swapped (Materials_Cutover.md M1). Then one more row of fuzzRoughnessCount entries: x is A's cosine-weighted
+		// and view swapped. Then one more row of fuzzRoughnessCount entries: x is A's cosine-weighted
 		// average 2 int A mu dmu at each roughness (which equals R's: X and R have the same average by reciprocity).
 		uint32_t fuzzRoughnessCount = 32;
 		uint32_t fuzzMuCount = 32;

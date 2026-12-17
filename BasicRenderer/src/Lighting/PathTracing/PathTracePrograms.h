@@ -47,7 +47,7 @@ namespace br::render {
 	// PolynomialShaderDefineSets), each library's defines after `leading` (the ray hit defines, CLodRtHitDefines: the coverage
 	// dispatch, OP6.3c2), as MakePathTraceState puts them first. Returns the libraries that compiled and the hit groups that did not (each also logged as an
 	// error): a closest hit that does not compile leaves its program without a hit group at runtime, so the preprocess fails on
-	// any (Materials_Cutover.md D18).
+	// any.
 	struct PathTracePrecompile {
 		size_t compiled = 0;
 		std::vector<std::string> failed;

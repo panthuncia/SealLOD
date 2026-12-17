@@ -18,7 +18,7 @@
 // LightingSurfaceEmission. Image-based light is the split sum per closure (FormSurfaceClosureIBL): each closure's directional
 // albedo times its transfer, the generic lighting's terms with every present cover's transmission taken at the lobe's
 // dominant direction (the reflection for the specular lobe, the closure's normal for the diffuse one). A closure's Fresnel and
-// Frame extensions are baked into it first (MaterialsLightingImageClosure, OP9.5d); the prefiltered environment is HDR (D80).
+// Frame extensions are baked into it first (MaterialsLightingImageClosure, OP9.5d); the prefiltered environment is HDR.
 //
 // Needs slabLighting.hlsli (the tables, SlabLightingFaceView, SlabSheenPrefilteredRadiance) and IBL.hlsli before it. The pass
 // declares the surface (materials::DeclareClosureLighting: the header, the record offset and the pool).
@@ -176,7 +176,7 @@ SlabSurfaceResponse FormSurfaceAlbedoTransfer(MaterialsLightingSurface s, uint i
 }
 
 // Closure i's transfer for the split sum: the specular lobe's at its reflection direction, the diffuse lobe's with each cover's
-// cosine-weighted mean transmission, tauMean (MaterialsLightingCoverMeanTransmission, once per surface; D82: the transmission
+// cosine-weighted mean transmission, tauMean (MaterialsLightingCoverMeanTransmission, once per surface: the transmission
 // at the normal kept nearly all of a fuzz's, which brightened what a sheen covers). A run-time i selects.
 SlabSurfaceResponse FormSurfaceImageTransfer(MaterialsLightingSurface s, uint i, float3 v, float3 tauMean[MATERIALS_LIGHTING_MAX_CLOSURES])
 {
@@ -284,15 +284,15 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     [branch]
     if (FormSurfaceIsComplex(s))
     {
-        // Each cover's mean transmission for the diffuse lobes, once (D82).
+        // Each cover's mean transmission for the diffuse lobes, once.
         float3 tauMean[MATERIALS_LIGHTING_MAX_CLOSURES];
         MaterialsLightingCoverMeanTransmission(s.lit, tauMean);
         // One call site in a loop (the closure body is large); the closure's inputs are selected.
         [loop]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            // Its Fresnel and Frame extensions baked in (MaterialsLightingImageClosure, W127); a Fresnel extension's
-            // albedo at the view (MaterialsLightingImageAlbedo, D107).
+            // Its Fresnel and Frame extensions baked in (MaterialsLightingImageClosure); a Fresnel extension's
+            // albedo at the view (MaterialsLightingImageAlbedo).
             const SlabSurfaceClosure closure = MaterialsLightingImageClosure(s.lit, i);
             if (!(closure.weight > 0.0f))
             {

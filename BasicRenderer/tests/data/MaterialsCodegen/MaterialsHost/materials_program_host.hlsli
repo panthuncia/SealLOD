@@ -139,7 +139,7 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
     return MaterialsTestTexel(entry.descriptorIndex, a);
 }
 
-// Texture handles beyond 2D (W103; materialTextureDims.hlsli): no descriptor heap at cs_6_2, so the host samples them, from the
+// Texture handles beyond 2D (materialTextureDims.hlsli): no descriptor heap at cs_6_2, so the host samples them, from the
 // test texture (MaterialsCodegenGpuTests.cpp TestTexelDims is the same function): a 2D array of 4 layers, each its own texture;
 // a 3D texture and a cube read as smooth functions of the coordinate and of the normalised direction.
 #define MATERIALS_HOST_TEXTURE_DIMS

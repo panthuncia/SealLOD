@@ -1,6 +1,6 @@
 #pragma once
 
-// A material's row traits (Materials_Overhaul_Plan.md §11.6 CS1b; Materials_Cutover.md W121, W141): what a host's material row
+// A material's row traits (Materials_Overhaul_Plan.md §11.6 CS1b): what a host's material row
 // states beside the material's program, derived from the graph the program compiles from and from the program, so that the row
 // and the program cannot disagree. Host-neutral: a host packs them into its own row format (BasicRenderer:
 // Material::CreateFromGraphSource) and keeps its own policies on top (which raster buckets, which passes).
@@ -38,8 +38,8 @@ namespace slab::mg {
 		bool displacement = false;               // the graph has a displacement output
 		// Each image once per colour space, in the order the graph first reads it (the root body, then the functions in order).
 		std::vector<MaterialRowImage> images;
-		// The named streams the graph's geompropvalue nodes read (their geomprop literals), once each, in the same order (CS2,
-		// W143: what a host extracts from the mesh for a document it did not walk).
+		// The named streams the graph's geompropvalue nodes read (their geomprop literals), once each, in the same order
+		// (CS2: what a host extracts from the mesh for a document it did not walk).
 		std::vector<std::string> streams;
 	};
 

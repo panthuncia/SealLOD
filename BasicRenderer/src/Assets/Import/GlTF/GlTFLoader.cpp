@@ -1072,7 +1072,7 @@ uint32_t ReadTextureUvSetIndex(const json& textureInfoNode) {
 }
 
 // A texture info's KHR_texture_transform: offset, rotation and scale (texCoord is read by ReadTextureUvSetIndex). Each slot
-// carries its own (W124).
+// carries its own.
 slab::mg::library::GltfTextureTransform ReadTextureTransform(const json& textureInfoNode) {
     slab::mg::library::GltfTextureTransform result;
     if (!textureInfoNode.contains("extensions") || !textureInfoNode["extensions"].contains("KHR_texture_transform")) return result;
@@ -1202,7 +1202,7 @@ struct GltfSceneDescriber {
                 slab::mg::ProceduralGraph graph;
                 try {
                     graph = br::import::ReadGltfProcedural((*graphs)["procedurals"][index]);
-                    // Its image nodes' files, glTF textures by index, as scene textures read in each node's colour space (W130).
+                    // Its image nodes' files, glTF textures by index, as scene textures read in each node's colour space.
                     slab::mg::VisitProceduralFiles(graph, [&](slab::mg::ProceduralInput& in, slab::mg::ColorSpace space) {
                         if (in.value.size() != 1 || in.value[0] < 0.0) {
                             throw std::runtime_error("input '" + in.name + "' does not name a texture by its index");

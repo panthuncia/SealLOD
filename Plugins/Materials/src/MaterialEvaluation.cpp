@@ -182,7 +182,7 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
         else if (host != name) builder.NameUse(org::ResourceIdentifier{ name }, declared);
     };
     // A surface plane: this pass's classification's export (or the host's stand-in for it), named under the plane's slot, which
-    // the module's shaders read (surfaceTargets.hlsli; W11). The record pool and cursor are the module's one pair.
+    // the module's shaders read (surfaceTargets.hlsli). The record pool and cursor are the module's one pair.
     const auto usePlane = [&](const surface::Target& target, bool write) {
         const std::string name = surface::IsFrameTarget(target)
             ? surface::ExportName(m_options.classification, m_options.classification.empty(), target)
@@ -231,7 +231,7 @@ PassBindings Pass::Declare(org::PassBuilder& builder) {
         for (const std::string_view table : ClosureTableNames()) builder.ShaderResource(table);
         const std::string commands = hostOf(exportOf(res::Commands));
         bindings.commands = builder.IndirectArguments(std::string_view{ commands });
-        // Each step's command count is its bin's pixel count, capped at one command (OP6.5, P1): the command processor skips an
+        // Each step's command count is its bin's pixel count, capped at one command (OP6.5): the command processor skips an
         // empty bin's dispatch instead of launching zero groups.
         const std::string counts = hostOf(exportOf(res::PixelCounts));
         bindings.counts = builder.IndirectArguments(std::string_view{ counts });

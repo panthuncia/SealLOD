@@ -12,7 +12,7 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/ProgramGrowth.cs --script-exit
 //
 // PROGRAM_GROWTH_MODE=pathtraced runs it with the path tracer on (each program's closest hit joins the state object as the
-// table grows; the tinted spheres' instance values reach the path tracer through them: Materials_Cutover.md D18).
+// table grows; the tinted spheres' instance values reach the path tracer through them).
 // PROGRAM_GROWTH_CAPTURE=<dir> captures the settled scene: hdr.bin, or accumulation.dds at 64 samples when path traced.
 using System.IO;
 using System.Linq;

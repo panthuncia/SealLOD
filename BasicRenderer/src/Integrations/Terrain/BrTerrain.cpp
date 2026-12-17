@@ -370,7 +370,7 @@ namespace br::render {
 		options.insertPoint = std::move(insertPoint);
 		options.techniquePath = "Primary Visibility::Terrain RVT";
 		options.declareTextures = DeclareBrTerrainTextures;
-		// The graph form bakes its own program into the RVT (W29).
+		// The graph form bakes its own program into the RVT.
 		if (rvt) options.rvtBake = BrTerrainRvtBake();
 		return terrain::MakeExtension(std::move(options));
 	}

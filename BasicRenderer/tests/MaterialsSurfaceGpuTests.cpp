@@ -559,7 +559,7 @@ namespace {
 			if (o.glints && o.registered && c.parameters.kind != ClosureKind::Fuzz && r.I(3) == 0 && extensions < kRecordMaxExtensions &&
 				e.extensions.size() < kMaxExtensionsPerClosure) {
 				// EXAMPLE_BRUSH (one unit), a third kind: two closures can then carry three between them, which a merge cannot
-				// keep, so plans drop one first (SlabFit.h DropExtension, W78).
+				// keep, so plans drop one first (SlabFit.h DropExtension).
 				RecordExtension x;
 				x.kind = example_kinds::kExampleBrushId;
 				x.words = example_kinds::ExampleBrushExtension().Encode(std::vector<double>{Round(r.U(0.0, 0.9)), Round(r.U(-1.0, 1.0)), Round(r.U(-1.0, 1.0)), 0.5});
@@ -1057,7 +1057,7 @@ namespace {
 			params.Add(fe, cases[i].name + " " + cases[i].plan.Describe());
 			response.Add(re, cases[i].name);
 		}
-		// Plans that drop an extension kind before a merge (SlabFit.h DropExtension, W78): the GPU's merged kinds must be the plan's.
+		// Plans that drop an extension kind before a merge (SlabFit.h DropExtension): the GPU's merged kinds must be the plan's.
 		uint32_t dropsBeforeMerge = 0;
 		for (const FitCase &c : cases) {
 			for (size_t k = 0; k + 1 < c.plan.ops.size(); ++k) {
@@ -1067,7 +1067,7 @@ namespace {
 		std::printf("fit: %u plans (%u fixture presets, %u extension drops before a merge), parameters within %.3g (%s), response within %.3g relative (%s)\n", n,
 					fixturePlans, dropsBeforeMerge, params.value, params.where.c_str(), response.value, response.where.c_str());
 		if (g_registered && dropsBeforeMerge == 0) {
-			Fail("fit: no random plan drops an extension kind before a merge (the W78 case is not exercised)");
+			Fail("fit: no random plan drops an extension kind before a merge (dropping a third kind before a merge is not exercised)");
 		}
 		if (params.value > 1.0e-2 || response.value > 1.0e-2) {
 			Fail(std::format("fit: GPU vs ApplyFitPlan parameters {:.3g}, response {:.3g}", params.value, response.value));
@@ -1545,7 +1545,7 @@ namespace {
 		}
 	}
 
-	// Transmission through composition (Materials_Cutover.md stage 6b, §7 C4): a blended program's coverage C and occupied
+	// Transmission through composition (Materials_Cutover.md stage 6b): a blended program's coverage C and occupied
 	// transmittance U survive MaterialsComposeOverlay by slabCompose's rules, so an overlaid blended surface is not opaque. Mix
 	// lerps C and U; a Layer of top t (the source, weighted w) over bottom b has C = Ct + Cb (1 - Ct) and
 	// U = Ut (1 - Cb) + Ub (1 - Ct) + Ut Ub (SlabCompose.h CoverageStatistics).
@@ -1753,7 +1753,7 @@ namespace {
 		const auto luminance = [](Vec3 c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; };
 		// Reciprocity through the lighting mode, each pair both ways: kReciprocity upper directions l per view, on a Fibonacci spiral.
 		// NormalFormModel's own at the same pairs: the model is reciprocal, the Slab BSDF's GGX multiple-scattering compensation
-		// included since OP9.3b (Materials_Cutover.md M1).
+		// included since OP9.3b.
 		constexpr uint32_t kReciprocity = 16;
 		std::vector<std::pair<Vec3, Vec3>> reciprocityPairs; // (l, v), per view
 		for (uint32_t v = 0; v < viewCount; ++v) {
@@ -1856,7 +1856,7 @@ namespace {
 		if (missed > 0) {
 			Fail(std::format("sampling: {} quadrature directions with f cos > 0 the sampler cannot reach", missed));
 		}
-		// Reciprocity with a limit (M1): every surface, metals and fuzz included, since OP9.3b's reciprocal compensation (before it,
+		// Reciprocity with a limit: every surface, metals and fuzz included, since OP9.3b's reciprocal compensation (before it,
 		// metals were left out: Turquin's compensation reached 0.56 on a rough metal), to the CPU kinds' 1e-3 (worst 3.9e-7); the
 		// GPU must add none of its own.
 		if (reciprocity.value > 1.0e-3) {

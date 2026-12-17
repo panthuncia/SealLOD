@@ -142,7 +142,7 @@ public sealed class ProgramBlend : Scenario
         } else {
             var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
             ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
-            // The HDR before the upscaler, which the gate judges against path tracing (D119), is the mean of PreUpscaleFrames()
+            // The HDR before the upscaler, which the gate judges against path tracing, is the mean of PreUpscaleFrames()
             // consecutive frames ending at the same one, all in deterministic mode: the per-frame noise the upscaler's history would
             // hide averages out (CS3d). Ending there keeps the mode's window as it was (a longer one delays the next step's shadows).
             var main = ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },

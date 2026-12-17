@@ -66,8 +66,8 @@ namespace slab {
 		double weight = 1.0;
 		int cover = kSurfaceNoCover; // index into the surface's covers
 		// T(1): its medium's one-way normal-incidence transmittance over its crossing, which the surface sets when the closure
-		// lies in a Layer's top (MakeClosureCover); 0 for an opaque closure. What its kind's cover role reads (MakeCover;
-		// Materials_Cutover.md W80). The GPU closure has no such slot: its cover role takes T(1) beside it.
+		// lies in a Layer's top (MakeClosureCover); 0 for an opaque closure. What its kind's cover role reads
+		// (MakeCover). The GPU closure has no such slot: its cover role takes T(1) beside it.
 		Vec3 transmittance{};
 	};
 

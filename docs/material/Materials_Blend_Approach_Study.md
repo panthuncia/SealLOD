@@ -29,7 +29,7 @@ No. The current design is not the best way to get CS's terrain blending, for two
    terrain material onto the object's pixels *above* the terrain. §11.3 maps CS wrongly on this point (§1.5). The two looks
    both hide the hard intersection line, but they are mirror images, not the same image.
 2. **It pays in the wrong place.** Composition runs inside each opted program's kernel, so it needs a compose variant per
-   (program, opted source set), compiled when a row first opts in (W41: 14-21 s per bin, 17-57 s per path tracer library on a
+   (program, opted source set), compiled when a row first opts in (14-21 s per bin, 17-57 s per path tracer library on a
    cold store; the preprocess cannot know opt-ins). Every pixel of every object on an opted row then runs the larger kernel,
    and every pixel of an opted object evaluates the whole terrain surface before the weight is known, in the band or not
    (§2.2).
@@ -165,7 +165,7 @@ Can be dropped or done better:
 
 ## 2. The current design, stated honestly
 
-As built in OP7.4, with OP7.5's working-tree change to W45 (`AppendOverlayDefines` now takes the sources the rows opt
+As built in OP7.4, with OP7.5's working-tree change to the overlay dispatch (`AppendOverlayDefines` now takes the sources the rows opt
 into, not every registered source).
 
 ### 2.1 When compiles happen
@@ -175,13 +175,13 @@ into, not every registered source).
   `slab::mg::ComposeProgram` (the program with overlay plans per source and preset, a new hash), generates its HLSL and
   registers it as another runtime program: a new program bin, Reyes and voxel variants where the program has them, a ray-hit
   variant and a path tracer hit group (a new PT library).
-- These compile at the first opt-in, at run time. The preprocess compiles no compose variant because it knows no opt-ins
-  (W41). Measured on a cold store: 14-21 s per `EvaluateMaterialGroupCS` bin with the terrain source, 17-57 s per path tracer
-  library (W41). W43 split the terrain-blend scenarios into separate launches because compiling these variants exceeded the
+- These compile at the first opt-in, at run time. The preprocess compiles no compose variant because it knows no opt-ins.
+  Measured on a cold store: 14-21 s per `EvaluateMaterialGroupCS` bin with the terrain source, 17-57 s per path tracer
+  library. The terrain-blend scenarios were split into separate launches because compiling these variants exceeded the
   60 s launch rule.
 - The count is per **program** and source set, not per material: SaveLab has 15 programs over 3813 rows (OP7.4 gate), so a
   SARP opt-in list would make at most about 15 variants per source set (**estimate**: one per program with an opted row).
-- A source registered later reaches only variants compiled after it (W45).
+- A source registered later reaches only variants compiled after it.
 
 ### 2.2 What an opted material pays where it does not blend
 
@@ -190,7 +190,7 @@ Read from `materialKernel.hlsli` (`MaterialsEvaluateFittedKernel`), `materialOve
 
 | Cost | Who pays | Detail |
 |---|---|---|
-| Larger kernel, lower occupancy | Every pixel of **every object on the row**, opted or not | `MATERIALS_FORM_MAX_CLOSURES` grows by the source's closures, the fit loop takes overlay ops, and the source dispatch (for terrain: `TerrainSampleSurfaceHeight`, `TerrainEvaluateSurface` with the RVT, its direct layer fallback, stochastic texturing and parallax) is inlined into the kernel. W45 measured the effect of code that is present but not run: the `blend` case composing over `demo.ground` ran `EvaluateMaterialGroups` 2.20-2.25 ms with the terrain source in its dispatch and 1.29 ms without. |
+| Larger kernel, lower occupancy | Every pixel of **every object on the row**, opted or not | `MATERIALS_FORM_MAX_CLOSURES` grows by the source's closures, the fit loop takes overlay ops, and the source dispatch (for terrain: `TerrainSampleSurfaceHeight`, `TerrainEvaluateSurface` with the RVT, its direct layer fallback, stochastic texturing and parallax) is inlined into the kernel. OP7.4's gate measured the effect of code that is present but not run: the `blend` case composing over `demo.ground` ran `EvaluateMaterialGroups` 2.20-2.25 ms with the terrain source in its dispatch and 1.29 ms without. |
 | Instance record lookup | Every pixel of every object on the row | `MaterialsOverlayLoadRecord` → `MaterialsFindInstanceRecord`: a linear-probe hash lookup in the per-instance table (`materialDynamicRecord.hlsli`). Objects that did not opt in find nothing and stop here. |
 | **The whole source evaluation** | Every pixel of an **opted object**, in the band or not | `MaterialsHostOverlaySource` calls `MaterialsOverlayDispatch`, which evaluates the source's surface *and* its distance; only then does `MaterialsOverlayWeight` give `w`. For the terrain that is a height lattice sample, optionally the geometric height, and a full `TerrainEvaluateSurface`. There is no early exit on the band. Whether DXC sinks the evaluation under the `w > 0` branch was not checked (no DXIL inspected); the source is written so that it cannot, since distance and surface come out of one call. |
 | Divergence | Waves holding both kinds of pixels | The endpoint test (`MaterialsComposeEndpoint`), the compose (`MaterialsComposeOverlay`) and the fit loop's longer op list are per lane; there is no wave-uniform skip. A wave with one composing lane runs the compose and the longer fit for all 32. |
@@ -199,15 +199,15 @@ Read from `materialKernel.hlsli` (`MaterialsEvaluateFittedKernel`), `materialOve
 So the owner's understanding is **right**, and the cost is broader than stated: it reaches objects on an opted row that did
 not opt in, and for opted objects the expensive part (the terrain's evaluation) runs everywhere, not only in the band.
 
-Where it is **not** right: since OP7.4, materials whose rows never opt in pay nothing (W22 closed: `blend-off` 0.739/0.740 ms
+Where it is **not** right: since OP7.4, materials whose rows never opt in pay nothing (`blend-off` 0.739/0.740 ms
 against `blend-nosource` 0.752/0.746 ms; before OP7.4, with process-wide compose, 1.13/1.11 ms). And the up-front compile is
 per program, not per material.
 
 ### 2.3 What a blending pixel pays
 
 - In the demo `blend` case (a card at `w` = 0.5 over `demo.ground`): `EvaluateMaterialGroups` 1.29 ms without the terrain
-  source registered, against 0.74 ms not composing (W45). That is the compose step itself, with the cheapest source there is.
-- With the terrain source: unmeasured. D41 (the profiler never starts in a scene with `demo.terrain`) blocks the
+  source registered, against 0.74 ms not composing. That is the compose step itself, with the cheapest source there is.
+- With the terrain source: unmeasured. The statistical profiler never started in a scene with `demo.terrain`, which blocked the
   terrain-blend cost case.
 - A composed pixel writes the composed record (11 words for `M_blend_rock`, 21 for `M_blend_layered`, OP7.4 fixture).
 
@@ -241,14 +241,14 @@ target does for decals: one fitted slab, 64 B per pixel in `overlayLayers.hlsli`
 read that buffer as a `Screen`-like source.
 
 - Removes the terrain evaluation from the program kernels: the source becomes four texel loads (`MaterialsOverlayLayers`).
-  W45's register cost should mostly disappear (**expected**, to be measured).
+  The cost of the terrain code inlined into the kernel (§2.2) should mostly disappear (**expected**, to be measured).
 - Keeps compose variants and everything in §2.1: compile at opt-in, the record reservation, the record lookup, divergence.
 - Needs a pass that knows which pixels want the terrain before evaluation: the classification would have to compute the
   pixel's position and the band test, which it does not today (it reads the cluster and material slot only,
   `materials_classify.hlsli`).
 - Rays: the buffer exists only at primary visibility; ray hits keep the in-kernel `Field` path.
 
-A1 fixes the symptom W45 measured and nothing else.
+A1 fixes the inlined terrain code's cost measured in §2.2 and nothing else.
 
 ### A2. Evaluate, then compose in a separate generic pass
 
@@ -365,8 +365,8 @@ One module-owned pass, after `EvaluateMaterialGroupsPass` and before tile classi
 What it changes from today:
 
 - No compose variants: `ComposeProgram`, `EnsureComposeVariant`, `RetargetRow`'s retargeting, `AppendOverlayDefines` per
-  program, `MATERIALS_KERNEL_COMPOSE` in the kernel and the generated `kOverlayPlan*` tables go. W41, W43 and W45 close
-  with them.
+  program, `MATERIALS_KERNEL_COMPOSE` in the kernel and the generated `kOverlayPlan*` tables go. The compiles at first opt-in, the
+  split terrain-blend launches and the overlay dispatch's inlined source code go with them.
 - Opt-in is data. Toggling it, or opting in a new program, compiles nothing.
 - Programs that never compose and opted pixels outside the band pay no kernel cost.
 
@@ -418,13 +418,13 @@ targets. The CS look (CS-1 or CS-2) is an addition to `P`, rated in the last col
 | Image against CS | Mirror image (band above the contact) | Same as C | Either look, by policy | CS's blend math, wrong region unless with CS-1 | Same region, weight and lighting position as CS |
 | Physical correctness | MixOver, fit before compose | As C | MixOver, fit after the program's fit (same within budget) | Parameter blend of one slab | As P |
 | Opted material, pixel not blending | Larger kernel, hash probe, **full terrain evaluation**, larger record reservation; per lane | Larger kernel, probe, buffer read, reservation | List entry, position, one height sample, exit; no kernel cost | Producer's band test | As P, plus the pushed terrain's depth fixes |
-| Blending pixel | In-kernel compose: `blend` case +0.55 ms over not composing with `demo.ground` (W45); terrain unmeasured (D41) | As C minus the in-kernel terrain code | Source evaluation + decode/encode (**estimate** about 0.6 ms per full screen of composed pixels in traffic) | Cheapest: guide RMW only | As P |
+| Blending pixel | In-kernel compose: `blend` case +0.55 ms over not composing with `demo.ground`; terrain unmeasured (the profiler did not start with `demo.terrain`) | As C minus the in-kernel terrain code | Source evaluation + decode/encode (**estimate** about 0.6 ms per full screen of composed pixels in traffic) | Cheapest: guide RMW only | As P |
 | Materials that never opt in | Nothing (since OP7.4) | Nothing | Nothing | Nothing | Nothing (terrain rows: depth push near the camera) |
-| Compiles | Per (program, source set): bins, Reyes/voxel, ray hit, PT library, at first opt-in (W41) | As C | One compose pipeline per source set, at startup; none at opt-in | One producer pipeline | As P |
+| Compiles | Per (program, source set): bins, Reyes/voxel, ray hit, PT library, at first opt-in | As C | One compose pipeline per source set, at startup; none at opt-in | One producer pipeline | As P |
 | Late source registration | New variants for rows opting into it | As C | Rebuild one compose pipeline | Rebuild one producer | As P |
 | Rays and path tracer | Field sources in every ray-hit variant and PT hit group | Rays as C | Reflection hits through the same pass; PT in shared code on `hit.tree` | Primary only | Needs a continuation ray in the PT to agree |
 | Size from today | Built | Medium: buffer producer + variant reads | Medium: compose pass, classification list, plan buffer, source split, PT hook; deletes the variant machinery | Small, but a second, non-physical path | P plus host raster flag and depth resolve |
-| Module boundaries (OD20-OD29) | Holds; terrain source HLSL in BR (W26) | Holds | Holds: the module owns decode/compose/fit/encode and the pass; the host resolves pixels and owns the source HLSL; the terrain module links nothing new | Holds | Depth push and depth resolve are host and CLod-host hooks |
+| Module boundaries (OD20-OD29) | Holds; terrain source HLSL in BR | Holds | Holds: the module owns decode/compose/fit/encode and the pass; the host resolves pixels and owns the source HLSL; the terrain module links nothing new | Holds | Depth push and depth resolve are host and CLod-host hooks |
 | OP8 (contributed providers and sources) | Each contributed source multiplies compose variants | As C | A contributed source joins one pipeline | Per producer | As P |
 | OP9 (SARP list, land, decals) | SARP opt-ins compile variants on first use unless the preprocess learns the list | As C | SARP's list is data; SARP decals use the Screen path | Possible for simple pixels only | As P |
 
@@ -443,10 +443,10 @@ surfaces and is bounded by the same Merge tests.
 
 | Stage | Do | Keep, change, delete |
 |---|---|---|
-| R0 (now, within OP7.5) | Have OP7.5 compose its `Screen` target through the new pass rather than through compose variants, or at least not make decals depend on per-row variants. Fix D41. | Keep OP7.5's accumulation (`materialOverlayAccumulate.hlsl`, `overlayLayers.hlsli`). |
+| R0 (now, within OP7.5) | Have OP7.5 compose its `Screen` target through the new pass rather than through compose variants, or at least not make decals depend on per-row variants. Fix the statistical profiler never starting in a scene with `demo.terrain`. | Keep OP7.5's accumulation (`materialOverlayAccumulate.hlsl`, `overlayLayers.hlsli`). |
 | R1 | Split the source interface into `Distance` and `Surface`. In the current kernel, compute `w` first and evaluate the surface only where `w > 0`. A small change that also gives measurement M2 below. | Change `MaterialsOverlayDispatch`, `BrTerrainOverlaySource`, `MaterialsOverlayPlane`. |
 | R2 | The compose pass: classification list, host resolve hook, plan buffer from `PlanOverlayFit` on each program's stored shape, tail records, re-encode. Reflection hits through it. | Keep `surfaceCompose.hlsli`, `surfaceFit.hlsli`, policies, registry, `OverlayWeight`, the §7.1 tests (rerun against the pass). |
-| R3 | Delete compose variants: `ComposeProgram`, `EnsureComposeVariant`, `RetargetRow`'s retargeting and `CopyInstance` use for it, `AppendOverlayDefines`, `MATERIALS_KERNEL_COMPOSE`, `kOverlayPlan*` generation, `m_composeRows`' variant role. Close W41, W43, W45. PT composes on `hit.tree` in shared code. | Delete. |
+| R3 | Delete compose variants: `ComposeProgram`, `EnsureComposeVariant`, `RetargetRow`'s retargeting and `CopyInstance` use for it, `AppendOverlayDefines`, `MATERIALS_KERNEL_COMPOSE`, `kOverlayPlan*` generation, `m_composeRows`' variant role. PT composes on `hit.tree` in shared code. | Delete. |
 | R4 | `viewDepth` policy; the terrain source with vertex colour (and W44's base heightfield carrying it). Demo: render band-above and a path traced CS-style continuation side by side for the owner. | Add. |
 | R5 (if the owner picks the CS look) | CS-1: terrain depth push near the camera as a host raster flag; the host's resolved scene depth; composed pixels light at the terrain surface; opt-out per object if the owner wants CS's default; PT continuation ray. | Add; `terrain-blend-cs` scenarios redefined to CS's region. |
 
@@ -454,7 +454,7 @@ surfaces and is bounded by the same Merge tests.
 
 All in the demo with `demo.terrain` unless noted; statistical profiler only.
 
-1. **M1:** D41 fixed, then the current design's terrain-blend cost case: `EvaluateMaterialGroups` with the spheres opted in
+1. **M1:** the profiler made to start in a scene with `demo.terrain`, then the current design's terrain-blend cost case: `EvaluateMaterialGroups` with the spheres opted in
    against not opted.
 2. **M2 (after R1):** the same case with the source evaluated only where `w > 0`. The difference from M1 is what opted
    non-blending pixels pay for the unconditional terrain evaluation.
@@ -501,5 +501,5 @@ Every recommendation was accepted. Recorded in Materials_Overhaul_Plan.md §13 (
 **Plan.** R0 went into OP7.5: decals compose through `Stage::Compose` (`materialOverlayCompose.hlsl`), with plans as data
 (`Materials/ComposePlans.h`), tail records, and no per-row variant or `Screen` source in the program kernels; every primary
 pixel in a decal's box receives it. R1-R5 are a new stage, OP7.6, between OP7.5 and OP8; its gate is §7.2's M1-M7. M1 was
-measured in OP7.5 once D41 was fixed: `EvaluateMaterialGroups` 6.525 ms with nothing opted against 9.745 ms with the two
-spheres opted (+3.22 ms, +49%; Materials_Cutover.md D41).
+measured in OP7.5 once the profiler started in that scene (the hang was a race in its readiness check, not the terrain):
+`EvaluateMaterialGroups` 6.525 ms with nothing opted against 9.745 ms with the two spheres opted (+3.22 ms, +49%).

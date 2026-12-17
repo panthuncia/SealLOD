@@ -60,7 +60,7 @@ namespace br::render {
 			const bool changedNow = std::binary_search(changed.begin(), changed.end(), it->first);
 			if (seen && !changedNow) {
 				// The GPU's transform is the last one written and its previous transform is the same: rerender the caster's
-				// static pages with it (D116).
+				// static pages with it.
 				m_reports.push_back({it->first, CasterFlags(entity) | clod::CLodInstanceSettled});
 				it = m_pending.erase(it);
 				continue;
@@ -79,7 +79,7 @@ namespace br::render {
 			// The query already leaves out entities with SkipShadowPass, so every change it yields casts shadows.
 			m_query->each([&](flecs::entity entity, const Components::ObjectDrawInfo& drawInfo) {
 				// The convergence frame (RendererFrameUpdate's cleanup of RenderTransformUpdated): the transform did not change
-				// this frame, it changed last frame. CLod rerenders the caster's static shadow pages with it (D116).
+				// this frame, it changed last frame. CLod rerenders the caster's static shadow pages with it.
 				const bool settled = entity.has<Components::RenderTransformNeedsConvergence>();
 				Visit(entity, drawInfo, CasterFlags(entity) | (settled ? clod::CLodInstanceSettled : 0u), visit);
 			});

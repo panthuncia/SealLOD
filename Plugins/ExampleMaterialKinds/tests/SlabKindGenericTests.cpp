@@ -11,7 +11,7 @@
 //   average      AverageAlbedo against 2 int Albedo(mu) mu dmu (Gauss-Legendre)
 //   layering     the closure under each cover kind's examples (SlabSurfaceModel): the layered BSDF's albedo, its integral by
 //                stratified sampling of the surface's own lobe mixture, finite and <= 1 (the furnace); the closed-form
-//                DirectionalAlbedo within its approximation bound of that integral (D58: the closed form averages the
+//                DirectionalAlbedo within its approximation bound of that integral (the closed form averages the
 //                covers' transfer over nine directions per lobe, which a cover that reflects most at grazing, the Fuzz, is
 //                not resolved by: 1.017 at a white base whose layered BSDF integrates to 0.999)
 //   reciprocity  f(l, v) against f(v, l), alone and under every cover example
@@ -154,11 +154,11 @@ namespace {
 	Worst g_mergeAverage{ "merge average excess", 1.0e-9 };
 	Worst g_mergeDirectional{ "merge albedo excess", 0.12 };
 
-	// Reciprocity (Materials_Cutover.md M1): max over channels of |f(l, v) - f(v, l)| / (max f + 0.02), over 16 lights on a
+	// Reciprocity: max over channels of |f(l, v) - f(v, l)| / (max f + 0.02), over 16 lights on a
 	// Fibonacci spiral at three views, as MaterialsSurfaceGpuTests' sampling part measures the lighting; each closure alone and
 	// under every cover example. Every kind and cover is reciprocal, the Slab BSDF's GGX multiple-scattering compensation
 	// included since OP9.3b (Kulla and Conty's lobe, (1 - E(mu_l)) (1 - E(mu_v)) symmetric; Turquin's 1 / E(mu_v) factor had
-	// left 0.19 on the metal example, M1), so every kind is held to 1e-3.
+	// left 0.19 on the metal example), so every kind is held to 1e-3.
 	Worst g_reciprocity{ "reciprocity", 1.0e-3 };
 
 	template <class Evaluate>

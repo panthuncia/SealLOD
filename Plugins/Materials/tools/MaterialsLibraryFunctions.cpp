@@ -2,7 +2,7 @@
 // (SlabCore/src/MaterialLibraryFunctions.inc; SlabCore/MaterialLibraryFunctions.h; docs/material/Materials_Cutover.md stage 4d).
 // Every brlib definition implemented by a node graph loads through the MaterialX loader as a graph function
 // (LoadLibraryFunctions) and is written as rows of parameters, nodes, inputs and outputs that LibraryFunction() rebuilds. So is
-// every MaterialX stdlib definition of values implemented by a node graph (place2d, tiledimage, checkerboard, ...; W130), which
+// every MaterialX stdlib definition of values implemented by a node graph (place2d, tiledimage, checkerboard, ...), which
 // the node table has no row for: material networks and glTF procedurals call them where no MaterialX is linked.
 //
 //   MaterialsLibraryFunctions --mtlx-libraries <MaterialX>/libraries --brlib <Plugins/Materials/libraries/brlib> --output <file.inc>

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -82,6 +83,13 @@ private:
 	// Copied by a site's recording this frame, waiting for the frame's fence value.
 	std::shared_ptr<std::vector<std::shared_ptr<Request>>> m_recordedThisFrame;
 	std::deque<Completion> m_inFlight;
+	// Large completed readbacks being copied out of their mapped buffers on a worker; the render thread unmaps, releases and
+	// answers them once the copy is done (ProcessCompleted), so a capture's planes do not stall the frame or the answers behind it.
+	struct Copying {
+		std::shared_ptr<Request> request;
+		std::future<void> copy;
+	};
+	std::vector<Copying> m_copying;
 	// Upload-heap sources of the after-graph fills, one per word value, grown to the largest fill; kept until shutdown (a grown
 	// source's predecessor may still be read by a submission in flight).
 	struct FillSource {

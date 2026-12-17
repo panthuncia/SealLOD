@@ -138,7 +138,7 @@ namespace materials {
 		// A runtime's known usage: writes the entry as MaterialsPrograms/usage/u_<identity>.bin unless that file exists. The offline
 		// compile deletes the files it takes, so each launch after one records what it registers again.
 		void RecordUsage(const ProgramSetEntry &entry);
-		// The usage entry of a program a host registers (ProgramRuntime::Register, RegisterContributorProgram; W150, W155): its identity,
+		// The usage entry of a program a host registers (ProgramRuntime::Register, RegisterContributorProgram): its identity,
 		// generated file and namespace, the material graph it compiles from, the host's name for its compile options, whether it has
 		// the host's evaluation debug dimensions, and its link.
 		static ProgramSetEntry MakeUsage(const slab::mg::Program &program, const slab::mg::GeneratedProgram &source, const slab::mg::MaterialGraph &graph,

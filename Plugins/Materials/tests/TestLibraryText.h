@@ -1,5 +1,5 @@
 #pragma once
-// A provider library written as document text, for tests (W151): the module takes a library as elements (LibraryElement) and only
+// A provider library written as document text, for tests: the module takes a library as elements (LibraryElement) and only
 // MaterialX reads documents, so a test that states its library as text reads it here, in every build. This is the tests' own
 // notation, not a document reader: elements, attributes in double quotes, comments and an XML declaration; no entities, no
 // character data. In a build with MaterialX (MATERIALS_TESTS_MTLX) every text is read by both, and they must agree.

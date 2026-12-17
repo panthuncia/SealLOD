@@ -257,7 +257,7 @@ namespace slab::mg {
 				}
 			}
 
-			// brlib's br_usd_preview_surface_base (metallic workflow) or _specular_base, then _clearcoat (W122, OP9.6).
+			// brlib's br_usd_preview_surface_base (metallic workflow) or _specular_base, then _clearcoat (OP9.6).
 			void UsdPreviewSurface() {
 				const SurfaceShaderInput workflow = Get("useSpecularWorkflow", BaseType::Integer);
 				const bool specularWorkflow = workflow.kind == SurfaceShaderInput::Kind::Literal && workflow.value.i != 0;

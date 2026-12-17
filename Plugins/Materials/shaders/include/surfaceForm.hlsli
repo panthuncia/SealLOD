@@ -45,7 +45,7 @@ struct MaterialsForm
     int root; // MATERIALS_FORM_NONE: no closures
     // The surface's transmission at normal incidence (SlabCompose.h CoverageStatistics): coverage C and occupied transmittance
     // U = C T. Closure weights carry C only for a blended program; a masked surface that passed its alpha test has C = 1
-    // (Materials_Cutover.md §7 C3). MaterialsThroughput gives Q = (1 - C) + U, what forward transparency passes on.
+    // (it is not dimmed by its alpha). MaterialsThroughput gives Q = (1 - C) + U, what forward transparency passes on.
     float coverage;  // C, BaseColorOpacity.a (deferred pixels are opaque: 1)
     float3 occupied; // U = C T (forward transparency; storage keeps none)
     float occlusion;

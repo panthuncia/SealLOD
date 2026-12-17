@@ -157,7 +157,7 @@ void WriteSource(Writer& out, const MaterialGraphSource& source) {
 		for (const auto& [name, type] : node.outputs) { out.String(name); out.String(type); }
 	}
 	out.Pod(source.shaderNode); out.String(source.document); out.String(source.documentMaterial);
-	out.Pod(source.twoSided); // version 16 (W156)
+	out.Pod(source.twoSided); // version 16
 }
 
 bool ReadSource(Reader& in, MaterialGraphSource& source) {
@@ -187,8 +187,8 @@ bool ReadSource(Reader& in, MaterialGraphSource& source) {
 	return in.Pod(source.shaderNode) && in.String(source.document) && in.String(source.documentMaterial) && in.Pod(source.twoSided);
 }
 
-// A source's identifier as the manifest keys it: backslashes and lower case, so a path spelled two ways names one manifest (CS2,
-// D104: demo-preprocess imports by ImportedAssetLibrary::MakeAssetKey, lower case with slashes; the demo by the path as given).
+// A source's identifier as the manifest keys it: backslashes and lower case, so a path spelled two ways names one manifest
+// (demo-preprocess imports by ImportedAssetLibrary::MakeAssetKey, lower case with slashes; the demo by the path as given).
 // SARP's keys are MakeAssetKey's already, so their manifests do not move.
 std::string CanonicalSourceIdentifier(std::string sourceIdentifier) {
 	std::replace(sourceIdentifier.begin(), sourceIdentifier.end(), '/', '\\');
@@ -198,13 +198,13 @@ std::string CanonicalSourceIdentifier(std::string sourceIdentifier) {
 }
 
 // BR_TEST_REYES_ANY_HEIGHT changes what an import resolves (Material.h): a launch with it keeps its own manifest, as its CLod
-// identities do, so demo-preprocess's (without it) is not read by the displacement scenarios (CS2, D104).
+// identities do, so demo-preprocess's (without it) is not read by the displacement scenarios.
 std::filesystem::path ManifestPath(const std::string& sourceIdentifier) {
 	return CLodCache::GetCacheFilePathForSource(std::wstring(kManifestFileName),
 		CanonicalSourceIdentifier(sourceIdentifier) + TestReyesAnyHeightIdentitySuffix());
 }
 
-// The source file's last write time (version 15, D105): an edited source must be imported again, as its texture's colour space
+// The source file's last write time (version 15): an edited source must be imported again, as its texture's colour space
 // or its network may have changed. The identifier up to its first '#' (a key's suffixes); 0 when that names no file.
 std::int64_t SourceWriteTime(const std::string& sourceIdentifier) {
 	const std::filesystem::path file(sourceIdentifier.substr(0, sourceIdentifier.find('#')));
@@ -280,7 +280,7 @@ MaterialDescription ExtractMaterialDescription(const pxr::UsdShadeMaterial& mate
 		if (!binding) continue;
 		pxr::SdfAssetPath asset; producer.GetInput(pxr::TfToken("file")).Get(&asset);
 		binding->sourcePath = asset.GetAssetPath().empty() ? asset.GetResolvedPath() : asset.GetAssetPath();
-		// The colour space as the importer resolves it (W145), so the cached load decodes as the fresh one (D100, D104).
+		// The colour space as the importer resolves it, so the cached load decodes as the fresh one.
 		binding->sourceColorSpace = USDLoader::UsdTextureReadsSrgb(producer, binding->sourcePath, producer.GetPrim().GetStage())
 			? TextureSourceColorSpace::Srgb : TextureSourceColorSpace::Raw;
 		binding->channels = Swizzle(connected.front().sourceName.GetString());

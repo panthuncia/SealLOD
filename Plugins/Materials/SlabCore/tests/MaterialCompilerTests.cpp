@@ -1021,7 +1021,7 @@ namespace {
 				"a warning names the skipped extension\n" + FormatDiagnostics(fuzz.diagnostics));
 		RequireEquivalent(ExtendedMix("br_ext_test_amount", 0.25, true), fuzz, "extension over a fuzz layer");
 
-		// The HLSL (OP8.1b, W79): each closure gets the kind and its parameter, the kernel encodes them (the program's
+		// The HLSL (OP8.1b): each closure gets the kind and its parameter, the kernel encodes them (the program's
 		// _EXTENSIONS define and kClosureExtensionComponents, one float per extension).
 		const GeneratedProgram hlsl = GenerateProgramHlsl(*r.program, Host());
 		Require(hlsl.ok, "the generator emits a registered extension\n" + FormatDiagnostics(hlsl.diagnostics));

@@ -45,7 +45,7 @@ namespace slab::mg::library {
 		}
 		TextureSlot S(const TextureSlot& slot, const TextureSlot& canonical) { return slot.Present() ? slot : canonical; }
 
-		// br_gltf_material's transform groups (W124): the distinct KHR_texture_transforms of its present file slots, in
+		// br_gltf_material's transform groups: the distinct KHR_texture_transforms of its present file slots, in
 		// GltfTextureSlots order; group 0 is the first (identity when no slot is present). Every slot reads under its group's
 		// parameters (uv_affine_* for group 0, uv<k>_affine_* for group k), an absent or procedural slot under group 0, so a material
 		// whose slots share one transform builds the body it built before per-slot transforms.
@@ -122,7 +122,7 @@ namespace slab::mg::library {
 						m_glintCoordinate = GlintCoordinate(tBaseColor);
 					}
 					if (!a.kindNode.empty()) {
-						// The kind's Slab-role inputs take br_gltf_pbr_base's, from the function it is built on (W123).
+						// The kind's Slab-role inputs take br_gltf_pbr_base's, from the function it is built on.
 						const NodeId inputs = fb.Call(LibraryFunction(fb, kGltfBaseInputsFunction), { Arg("base_color", base), Arg("metallic", metallic), Arg("specular", specular),
 							Arg("specular_color", specularColor), Arg("ior", ior), Arg("emissive", emissive), Arg("emissive_strength", emissiveStrength) }, "base inputs");
 						surface = KindBase(B::Out(inputs, 0), B::Out(inputs, 1), roughness, B::Out(inputs, 2), normal);
@@ -434,7 +434,7 @@ namespace slab::mg::library {
 			// The transformed coordinate of a UV set, built once per set: x' = a0 x + a1 y + a2, y' = a3 x + a4 y + a5 in MaterialX
 			// space, from parameters, so it is affine in one UV set with uniform coefficients (coverage class 1). The height's UV set
 			// reads the marched coordinate unless `marched` is false.
-			// (br_gltf_material: under transform group `group`, W124.)
+			// (br_gltf_material: under transform group `group`.)
 			Port Coordinate(uint32_t uvSet, bool marched = true, uint32_t group = 0) {
 				if (marched && m_parallax && uvSet == m_parallaxSet) {
 					return *m_parallax;
@@ -487,7 +487,7 @@ namespace slab::mg::library {
 			// KHR_texture_procedurals (OP9.5c): a glTF slot bound to a procedural graph's output reads that output as its texel, a
 			// colour 4 as the slot's channels select from: a float splatted to every channel, colour 3 and vector 3 with alpha 1,
 			// vector 2 with blue 0 and alpha 1. The graph's nodes are structure (built in the body once per graph and output), its
-			// numbers and files parameters of the function (proceduralArguments, W132), so materials whose graphs differ in values
+			// numbers and files parameters of the function (proceduralArguments), so materials whose graphs differ in values
 			// alone share a program. Its texture coordinates are its own (texcoord nodes): KHR_texture_transform and the slot's UV
 			// set do not apply, as the extension says.
 			Port ProceduralTexel(const TextureSlot& slot) {
@@ -1225,7 +1225,7 @@ namespace slab::mg::library {
 		a.coatRoughnessTexture = g.clearcoatRoughnessTexture;
 		a.coatIor = 1.5;
 		a.fuzz = g.sheen;
-		// br_gltf_sheen's weight (OP9.5d, D81): max(sheen colour), the colour over it (by the factor; a colour texture still tints).
+		// br_gltf_sheen's weight (OP9.5d): max(sheen colour), the colour over it (by the factor; a colour texture still tints).
 		{
 			const double c[3] = { std::clamp(g.sheenColorFactor[0], 0.0, 1.0), std::clamp(g.sheenColorFactor[1], 0.0, 1.0),
 				std::clamp(g.sheenColorFactor[2], 0.0, 1.0) };
@@ -1248,7 +1248,7 @@ namespace slab::mg::library {
 		a.coverageFromBaseAlpha = g.alphaMode != AlphaMode::Opaque;
 		a.alphaCutoff = g.alphaCutoff;
 		a.twoSided = g.twoSided;
-		// The proxy row carries one transform: the first present slot's (GltfTextureSlots order), as before W124.
+		// The proxy row carries one transform: the first present slot's (GltfTextureSlots order); the program reads one per slot.
 		a.uvTransform = GltfUvTransform(GltfTransformGroups(g).front());
 		if (g.unlit) {
 			// The base colour is emission, lit by nothing: no diffuse, no specular, no normal map, no occlusion.
@@ -1348,7 +1348,7 @@ namespace slab::mg::library {
 			}
 			if (g.anisotropy && GltfAnisotropyAvailable()) {
 				args.emplace_back("anisotropy_strength", g.anisotropyStrength);
-				// The texture's direction is in its own space: its transform's rotation turns it back into the frame (W129).
+				// The texture's direction is in its own space: its transform's rotation turns it back into the frame.
 				const double rotation = g.anisotropyRotation - (g.anisotropyTexture.Present() && g.anisotropyTexture.procedural < 0 ? g.anisotropyTexture.transform.rotation : 0.0);
 				args.emplace_back("anisotropy_cos", std::cos(rotation));
 				args.emplace_back("anisotropy_sin", std::sin(rotation));

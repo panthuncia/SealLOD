@@ -94,7 +94,7 @@ Forward (OP5 stage 6): the table also owns the row records' forward buckets (per
 published bucket flags). Each blended program gets its own raster bucket, with its slot in raster flag bits 22-31.
 Its AVBOIT pipelines compile the program with `BR_MATERIALS_FORWARD_PROGRAM` (`clodHostProgramSurface.hlsli`). The shading
 raster runs the fitted kernel; occupancy and capture run the throughput-only kernel (`MaterialsEvaluateThroughputKernel`,
-through CLod's `ClodHostEvaluateThroughput`; OP6.3d, Materials_Cutover.md A3). A row goes forward once its bucket is published
+through CLod's `ClodHostEvaluateThroughput`; OP6.3d). A row goes forward once its bucket is published
 and its three AVBOIT pipelines are ready. See
 [Materials_Cutover.md](Materials_Cutover.md) stage 6.
 
@@ -105,7 +105,7 @@ its coverage slice (`MaterialsEvaluateCoverageKernel`) on CLod's raster sample, 
 (`MATERIALS_HOST_RASTER_SAMPLE`), and `CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS` asks the sample for what the slice reads
 (`BrCoverageRasterSampleRequirements`). A row moves into them, through the same row record entry, once its five pipelines
 (hardware visibility, single and multi view, and VSM; software visibility and VSM) are ready; until then it keeps the
-description's row test (Materials_Cutover.md W15). The preprocessor compiles them for content programs
+description's row test. The preprocessor compiles them for content programs
 (`PrecompileContentMaterialPrograms`). Coverage buckets have no transparent surface: AVBOIT and deep visibility skip them.
 
 Rays through programmable coverage (OP6.3c): an inline ray query cannot run a program of its own, so the passes that trace

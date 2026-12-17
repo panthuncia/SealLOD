@@ -37,7 +37,7 @@ fixture's material identity is its file name. Standard library only; the outputs
     masked_card_uv1_twin.glb  the same card with those UVs as its only set, TEXCOORD_0: what masked_card_uv1 must look like
     streams_card.glb       masked_card with a vertex colour ramp (COLOR_0 black at the bottom, white at the top) and vertex
                            normals bent apart (object x -0.6 on the left edge, +0.6 on the right; z toward the front): what a
-                           coverage reading vertex colour and the interpolated normal (vertex_stream_coverage.mtlx, W15) cuts
+                           coverage reading vertex colour and the interpolated normal (vertex_stream_coverage.mtlx) cuts
     keys_card.glb          upright opaque one-sided quad facing -Z (its back toward the coverage camera), checker texture:
                            a program's raster keys (OP6.5) show it
     keys_card_twin.glb     the same card masked (cutoff 0.5) and two-sided: what keys_card must look like under one program
@@ -382,7 +382,7 @@ def checker_mtlx(names_tilings):
     return "\n".join(out) + "\n"
 
 
-# The procedural_images row (CS3, W130): the sphere's place2d scale, its rotation in degrees and the tint over the image. Spheres 0
+# The procedural_images row (CS3): the sphere's place2d scale, its rotation in degrees and the tint over the image. Spheres 0
 # to 2 are one graph (texcoord -> place2d -> image -> multiply) at three sets of values: one program. Sphere 3 is the graph's
 # tiledimage form, a node that samples its image itself.
 PLACED_IMAGES = (((1.0, 1.0), 0.0, (1.0, 1.0, 1.0)), ((0.5, 0.25), 0.0, (1.0, 0.6, 0.4)), ((0.5, 0.5), 30.0, (0.5, 0.8, 1.0)),
@@ -602,7 +602,7 @@ def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_op
     texture_prims = []
     for i, (input_name, (file, channel)) in enumerate((textured or {}).items()):
         # A colour input reads its texture as sRGB, a scalar or a displacement raw (UsdPreviewSurface's sourceColorSpace; the
-        # importer honours it since CS2, W145).
+        # importer honours it since CS2).
         color_space = "sRGB" if kinds.get(input_name) == "color3f" else "raw"
         shader_inputs.append(f'                {kinds.get(input_name, "float")} inputs:{input_name}.connect = '
                              f'</{name}/Material/Texture{i}.outputs:{channel}>')
@@ -716,7 +716,7 @@ def bumps_height_png(size=128, cells=4):
 #                 the float primvar "mask" (geompropvalue; every sphere carries it: 0 below the equator, 1 above, a ramp between)
 #   network-mtlx  the same four materials, each shader's sourceAsset naming its material in usd_materials.mtlx (the equivalent
 #                 document, written from the same node lists)
-#   library, library-mtlx  (CS3, W130) nodes MaterialX implements as graphs (tiledimage, place2d, checkerboard), in both forms
+#   library, library-mtlx  (CS3) nodes MaterialX implements as graphs (tiledimage, place2d, checkerboard), in both forms
 USD_ROW_SPACING = 1.2
 USD_GREY = (0.5, 0.5, 0.5)
 USD_RED = (0.7, 0.08, 0.05)
@@ -1075,7 +1075,7 @@ def main():
     card_uv1["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0, "texCoord": 1}
     emit("masked_card_uv1.glb", card_mesh, card_uv1, image=checker_png(), uvs1=turned)
     emit("masked_card_uv1_twin.glb", (card_mesh[0], card_mesh[1], turned, card_mesh[3]), card, image=checker_png())
-    # Vertex streams for a coverage (W15): a colour ramp up the card and normals bent apart across it.
+    # Vertex streams for a coverage: a colour ramp up the card and normals bent apart across it.
     bent = [[-0.6 if p[0] < 0.0 else 0.6, 0.0, 0.8] for p in card_mesh[0]]
     ramp = [[p[1] / 1.2] * 3 for p in card_mesh[0]]
     emit("streams_card.glb", (card_mesh[0], bent, card_mesh[2], card_mesh[3]), card, image=checker_png(), colors=ramp)

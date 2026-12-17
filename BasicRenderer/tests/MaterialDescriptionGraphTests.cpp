@@ -850,7 +850,7 @@ namespace {
 			out << kNetworkDocument;
 		}
 		std::string documentPath = document.generic_string();
-		// A BC5 normal map's header (W142): DDS with a DX10 header, DXGI_FORMAT_BC5_UNORM (83), no pixels (only the header is read).
+		// A BC5 normal map's header: DDS with a DX10 header, DXGI_FORMAT_BC5_UNORM (83), no pixels (only the header is read).
 		const std::filesystem::path rgNormal = dir / "rg_normal.dds";
 		{
 			std::array<std::uint8_t, 148> dds{};
@@ -1003,7 +1003,7 @@ def Xform "W"
 		Require(previewGraph.error.empty() && previewGraph.graph.outputs.alphaMode == slab::mg::AlphaMode::Mask, "the preview builds a cutout: " + previewGraph.error);
 		const slab::mg::CompileResult pc = slab::mg::CompileMaterial(previewGraph.graph, Host(), Options());
 		Require(pc.Ok() && pc.program, "the preview compiles:\n" + slab::mg::FormatDiagnostics(pc.diagnostics));
-		// UsdTransform2d acts on st as USD states it (W144): texcoord is st (the host's (u, 1 - v) of the stored (s, 1 - t)), so
+		// UsdTransform2d acts on st as USD states it: texcoord is st (the host's (u, 1 - v) of the stored (s, 1 - t)), so
 		// st' = R(30 degrees, counterclockwise) (2 st) + (0.1, 0.2), and the image reads st' at D3D's (s', 1 - t').
 		{
 			slab::mg::ReferenceInputs in = NewInputs();
@@ -1023,7 +1023,7 @@ def Xform "W"
 			Compare(read[1], 1.0 - t1, "UsdTransform2d's t (D3D)");
 		}
 
-		// A two-channel normal (W142): blue is reconstructed from red and green before the scale and bias.
+		// A two-channel normal: blue is reconstructed from red and green before the scale and bias.
 		{
 			const std::optional<MaterialGraphSource> rg = USDLoader::ReadMaterialNetwork(material("/W/Rg"), &why);
 			Require(rg && rg->kind == MaterialGraphSourceKind::Network, "the two-channel normal network reads: " + why);
@@ -1035,7 +1035,7 @@ def Xform "W"
 			Require(rgGraph.error.empty(), "the two-channel normal builds: " + rgGraph.error);
 			Require(slab::mg::CompileMaterial(rgGraph.graph, Host(), Options()).Ok(), "the two-channel normal compiles");
 		}
-		// The colour space rule's headers (W145): 8-bit RGB is sRGB, 8-bit grey raw, 16-bit raw, a gAMA of 1 raw, an sRGB chunk
+		// The colour space rule's headers: 8-bit RGB is sRGB, 8-bit grey raw, 16-bit raw, a gAMA of 1 raw, an sRGB chunk
 		// sRGB whatever the depth.
 		{
 			const auto png = [](uint8_t depth, uint8_t type, const char* chunk, uint32_t value) {

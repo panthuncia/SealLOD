@@ -132,17 +132,17 @@ includes `materialKernel.hlsli`.
   `MaterialsListOpen(addressing, c, exportIndex, stateIndex, strideRows)` from `materialProviderView.hlsli`, with `c` the
   host input the provider's addressing names (`Pworld` or `uv0`). It reads the count, or `MaterialsListRow(list, index,
   row)` for a field when the index is below the count. Otherwise it takes the default. A list is opened once per function and
-  coordinate: the first read emits the open into a variable the others share (OP9.3, W104 closed; generator version 16). A `filename` field becomes a `MaterialsTexture` through `MaterialsDataTexture(row)`, and an `image`
+  coordinate: the first read emits the open into a variable the others share (OP9.3; generator version 16). A `filename` field becomes a `MaterialsTexture` through `MaterialsDataTexture(row)`, and an `image`
   whose `file` is one samples it with role `MATERIALS_ROLE_DATA`, or returns its `default` when the handle is not valid.
   The texture is not a binding role. `GeneratedProgram::lists` (an `HlslList` per provider) and `HlslSample::data` describe
   these to the host. The buffers load through `ResourceDescriptorHeap` (SM 6.6), in every host: the codegen test serves
-  them from a heap too (W108, closed in CS4). A program with no list reads generates the same
+  them from a heap too. A program with no list reads generates the same
   text as before, so the generator version did not move.
 - (OP9.3) A fold (`br_fold_sum_<T>`, `br_fold_argmax_<T>`, `br_fold_mix_brsurface` over `br_fold_index`; language reference
   §3.8) is one `[loop]` over `n = clamp(count, 0, max)` (`fn<id>`), the canonical graph's loop region (the nodes between the
   index and the combine that read the index) emitted inside it once per element. Before the loop it emits what the region reads
   that is not per element (arguments, externals, custom node outputs) and opens every list the region reads, so an element
-  reads each field once per iteration (W104). Accumulators: a sum adds into `v<id>_0` (and its gradient variables), an
+  reads each field once per iteration. Accumulators: a sum adds into `v<id>_0` (and its gradient variables), an
   argmax keeps the first strictly greater key (`v<id>_0`, `v<id>_1`, `fh<id>`), and a parameter fold merges each element's
   closure into `fa<id>` with `MaterialsFoldMerge(acc, e, w_i / W_i)` (`materialFold.hlsli`, included only by programs with a
   parameter fold; W_i the weights so far), then the default last at `max(1 - W, 0) / max(W, 1)`, or, with an empty default,
@@ -301,8 +301,7 @@ Since OP6.4 the case id is the low 32 bits of `displacementKey`, an FNV-64 of th
 equal text, the compiler visits the displacement output first in its canonical post-order, so the slice's nodes, constant
 slots and texture roles take the lowest indices, and the generator emits the displacement function first, so its sample ids
 come first too. Programs without a displacement output generate the same text as before. The displacement
-bound is derived from the slice (`materials::DisplacementBound`, interval arithmetic over the instance's values; CS1 closed
-Materials_Cutover.md W18).
+bound is derived from the slice (`materials::DisplacementBound`, interval arithmetic over the instance's values).
 
 The only implementation today is the T2 test host. BasicRenderer's (visibility buffer, hit shaders) is OP4. The slab
 table loaders come from the includer, as for every slab consumer.

@@ -114,7 +114,7 @@ public:
 
     // GGX samples per texel of a size x size face at a roughness (OP9.5d): a budget of 2^24 samples a face, from 64 to 65536 a
     // texel. A mirror mip needs one. A rough mip has few texels and a wide lobe, so its texels take many samples: a bright small
-    // sun stays smooth instead of a few texels' blotches (16 samples a texel did that once the output kept HDR, D80).
+    // sun stays smooth instead of a few texels' blotches (16 samples a texel did that once the output kept HDR).
     static uint32_t PrefilterSampleCount(uint32_t size, float roughness) {
         if (roughness <= 0.0f) return 1u;
         const uint64_t texels = uint64_t{ size } * size;

@@ -933,7 +933,7 @@ namespace {
 
 	// --- glTF through the library (OP9.5) ---
 
-	// One KHR_texture_transform on every present slot: one coordinate group, as a material with a single transform (W124).
+	// One KHR_texture_transform on every present slot: one coordinate group, as a material with a single transform.
 	void ShareTransform(GltfMaterialArguments& g) {
 		GltfTextureTransform t;
 		t.scale = { 0.8, 1.2 };
@@ -1020,7 +1020,7 @@ namespace {
 		return v;
 	}
 
-	// The row traits (MaterialRow.h; CS1b, W121): what a host's row states agrees with the program the graph compiles to: its alpha
+	// The row traits (MaterialRow.h; CS1b): what a host's row states agrees with the program the graph compiles to: its alpha
 	// mode and sides, every texture the program binds among the graph's images (the streaming set), each image once per colour
 	// space, and the micromap rule (a mask not of programmable coverage).
 	void TestRowTraits() {
@@ -1082,8 +1082,8 @@ namespace {
 					const SlabParameters& q = b.form.closures[i].parameters;
 					const std::string at = what + " closure " + std::to_string(i) + ": ";
 					Require(p.kind == q.kind && p.hasMedium == q.hasMedium, at + "kind or medium");
-					// A sheen's fuzz is weighted by max(colour) with its colour over that (D81): per texel in the graph, by the factor in
-					// the proxy (W135), so with a sheen colour texture only their product, the sheen's colour, agrees.
+					// A sheen's fuzz is weighted by max(colour) with its colour over that: per texel in the graph, by the factor in
+					// the proxy, so with a sheen colour texture only their product, the sheen's colour, agrees.
 					const bool texelWeight = p.kind == ClosureKind::Fuzz && !g.sheenColorTexture.file.empty();
 					const double wa = a.form.closures[i].weight, wb = b.form.closures[i].weight;
 					Require(texelWeight ? near3(p.diffuseAlbedo * wa, q.diffuseAlbedo * wb) : near3(p.diffuseAlbedo, q.diffuseAlbedo), at + "albedo");
@@ -1189,9 +1189,9 @@ namespace {
 		Require(AnisotropyExtension().FrameModulation(z.closures[0].extensions[1], 0.2, l, v) == 1.0, "anisotropy at strength 0 changes the lobe");
 	}
 
-	// KHR_texture_transform per slot (W124): each slot reads its own transform. Base colour under A and metallic under B read where
+	// KHR_texture_transform per slot: each slot reads its own transform. Base colour under A and metallic under B read where
 	// a material with every slot under A reads the base colour and one with every slot under B reads the metallic; the two differ.
-	// The anisotropy texture's rotation turns its direction (W129): rotation 0.4 over a texture turned 0.3 is rotation 0.1 over an
+	// The anisotropy texture's rotation turns its direction: rotation 0.4 over a texture turned 0.3 is rotation 0.1 over an
 	// unturned one, with a texel that does not depend on where it is read.
 	void TestGltfPerSlotTransforms() {
 		GltfTextureTransform a, b;
@@ -1234,7 +1234,7 @@ namespace {
 		const CompileResult r = CompileMaterial(graph, Host(), options);
 		Require(r.Ok() && !HasErrors(r.diagnostics), "per-slot transforms do not compile:\n" + FormatDiagnostics(r.diagnostics));
 		RequireEquivalent(graph, r, "gltf per-slot");
-		// W129.
+		// The anisotropy direction under the texture's rotation.
 		const auto direction = [](double rotation, double textureRotation) {
 			GltfMaterialArguments g;
 			g.name = "gltf anisotropy rotation";
@@ -1320,7 +1320,7 @@ namespace {
 	// KHR_texture_procedurals (OP9.5c): a slot bound to a procedural graph's output reads it through the node table. The base colour
 	// is the checkerboard as written out, at cells of both parities; a packed metallic-roughness procedural (a vector3 constant) feeds
 	// metallic from blue and roughness from green; a node given by its nodedef builds the same program; the graph's nodes are
-	// structure and its values instance data (W132); the proxy drops the procedural (its factor alone); refused graphs report why.
+	// structure and its values instance data; the proxy drops the procedural (its factor alone); refused graphs report why.
 	void TestGltfProcedurals() {
 		CompileOptions options = Options();
 		options.families.push_back(GltfMaterialFamily());
@@ -1445,7 +1445,7 @@ namespace {
 		Require(CheckProceduralOutput(CheckerProcedural(), "out").empty() && CheckProceduralOutput(CheckerProcedural(), "").empty(), "the checker is refused");
 	}
 
-	// A graph's proxy arguments (EvaluateProxyArguments, W156): a surface of constants comes back as it was stated.
+	// A graph's proxy arguments (EvaluateProxyArguments): a surface of constants comes back as it was stated.
 	void TestProxyArguments() {
 		const auto near = [](double x, double y, double tolerance = 1e-3) { return std::abs(x - y) <= tolerance; };
 		OpenPBRSurfaceArguments a;
@@ -1479,7 +1479,7 @@ namespace {
 		Require(coated.alphaMode == AlphaMode::Mask && near(coated.opacity, 0.75) && near(coated.alphaCutoff, 0.3), "the proxy's coverage");
 	}
 
-	// A procedural graph with an image through a stdlib node MaterialX implements as a graph (W130): texcoord -> place2d -> image.
+	// A procedural graph with an image through a stdlib node MaterialX implements as a graph: texcoord -> place2d -> image.
 	// The image is sampled where place2d puts it, its file and place2d's numbers are instance data, its colour space is structure;
 	// tiledimage (a function that samples an image itself) and a texture index nothing resolved.
 	void TestProceduralImages() {

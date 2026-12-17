@@ -141,7 +141,7 @@ namespace slab {
 			}
 			SurfaceResponse r;
 			if (typed && closure.kind == ClosureKind::Slab) {
-				// A Fresnel or Frame extension (W126, slabClosureSlab.hlsli SlabClosureSlabEvaluateExtended): the factor on the
+				// A Fresnel or Frame extension (slabClosureSlab.hlsli SlabClosureSlabEvaluateExtended): the factor on the
 				// single-scattering lobe only; the compensation lobe and the diffuse are the baked closure's, so they follow the
 				// modified lobe's albedo.
 				const SlabParameters lobe = SlabClosureParameters(closure);

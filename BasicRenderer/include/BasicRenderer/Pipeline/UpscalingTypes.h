@@ -24,7 +24,7 @@ static constexpr int UpscalingModeCount = static_cast<int>(UpscalingMode::DLSSRa
 // One texture an upscaler evaluation reads or writes, as the upscaling pass declared it. The object gives only its description
 // (size, format, mips); its backing and views are this run's, resolved through the pass's declaration when it records. An
 // evaluation never reads the object's current backing: the pass records at execution, and an attach may place the graph's
-// transients again while a run is queued (D117).
+// transients again while a run is queued.
 struct UpscalingTexture {
     const org::PixelBuffer* description = nullptr;
     rhi::Resource resource{};

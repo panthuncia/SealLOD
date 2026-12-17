@@ -110,7 +110,7 @@ them (`--scenarios`). They use these demo commands (`ctx.Commands.Invoke`, also 
 
 | Command | Fields | What it does |
 |---|---|---|
-| `material.program` | `material`, `file`, `name`, `expect`, ... | Binds a compiled MaterialX program to every row of the named material ([Materials_Program_Bins.md](material/Materials_Program_Bins.md)). A scripted bind outranks the row's content program: a content compile that lands later leaves the row alone until `material.unbind` (D64). |
+| `material.program` | `material`, `file`, `name`, `expect`, ... | Binds a compiled MaterialX program to every row of the named material ([Materials_Program_Bins.md](material/Materials_Program_Bins.md)). A scripted bind outranks the row's content program: a content compile that lands later leaves the row alone until `material.unbind`. |
 | `material.unbind` | `name` (default `*`, all) | Removes the rows' program bindings, scripted or content. |
 | `material.programs` | | The program table's counts: programs, bins, live rows, displacement, forward, ray-hit and coverage rows, `missing_stream_pairs` (OP8.3). |
 | `material.set`, `material.time`, `material.dynamic`, `material.instance`, `material.overlay` | | Edits a material's base colour, holds the program time, sets a dynamic or per-instance value, opts an object into an overlay source. |

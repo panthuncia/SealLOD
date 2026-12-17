@@ -8,8 +8,8 @@
 // program host's sample (materials_program_host.hlsli) and the row's binding (its row record's binding). The tree carries
 // the coverage C and the occupied transmittance U; the shade host (clodHostShade.hlsli) gives AVBOIT its throughput
 // (MaterialsTreeThroughput) and lights the tree as a FormSurface. The occupancy and capture rasters need only the throughput:
-// ClodHostEvaluateThroughput runs the program's throughput-only kernel (MaterialsEvaluateThroughputKernel; Materials_Cutover.md
-// A3), C and U without the form, the fit or footprint feedback.
+// ClodHostEvaluateThroughput runs the program's throughput-only kernel (MaterialsEvaluateThroughputKernel), C and U without
+// the form, the fit or footprint feedback.
 //
 // The two-sided flip is the program host's (MaterialsHostTwoSidedFlip): a two-sided program seen from behind shades the side
 // facing the viewer. CLod fetched a back face with corners 1 and 2 swapped, which turns the derivatives' winding too, so the
@@ -52,7 +52,7 @@ bool ClodHostProgramKernelInput(inout ClodGeometrySample geo, ClodCamera cam, ou
     return true;
 }
 
-// The throughput alone (AVBOIT's occupancy and capture; Materials_Cutover.md A3): the program's throughput-only kernel, whose C
+// The throughput alone (AVBOIT's occupancy and capture): the program's throughput-only kernel, whose C
 // and U are the fitted tree's, so Q is what ClodHostSurfaceThrough gives for ClodHostEvaluateSurface's surface. C and U are
 // kept, and Q made from them where the caller asks: Q made here crossed the caller's early return as a vector, which left
 // DXC unable to see that a gray Q stays gray (AVBOITCapture kept its colored extinction path, +0.003 ms in the capture pass).

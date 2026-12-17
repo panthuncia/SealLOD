@@ -15,7 +15,7 @@
 // The module's page generation observes the streamed requests (TERRAIN_HOST_TEXTURE_REQUEST_OBSERVER), through materialTextureStreaming.hlsli's
 // BR_TEXTURE_STREAMING_REQUEST_OBSERVER. A texture sampled through its stand-in descriptor (no image in its row yet) is
 // observed too, as wanting mip 30 with none resident, streamed or not: a page cached from the stand-in is re-rendered once
-// the image lands (D63). Readers declare Builtin::PerFrameBuffer (the selected-mip debug view),
+// the image lands. Readers declare Builtin::PerFrameBuffer (the selected-mip debug view),
 // Builtin::Material::TextureStreamingMetadataBuffer and, for requests, Builtin::Material::TextureStreamingFeedbackBuffer (BrTerrain's
 // declareTextures, and each consumer pass).
 
@@ -52,7 +52,7 @@ float2 TerrainHostTextureFullSize(uint streamingId, uint residentWidth, uint res
 uint TerrainHostResidentTopMip(uint streamingId)
 {
     const TextureStreamingGPUInfo streamingInfo = LoadTextureStreamingInfo(streamingId);
-    // No image yet, streamed or not (or no row yet): a page generated from the stand-in waits for it (D63).
+    // No image yet, streamed or not (or no row yet): a page generated from the stand-in waits for it.
     if (streamingInfo.imageDescriptorIndex == 0xffffffffu)
     {
         return 31u;

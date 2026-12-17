@@ -29,7 +29,7 @@ struct MaterialsSamplingLobes
 };
 
 // Closure i as the sampler sees it: with registered Fresnel or Frame kinds, the closure with those extensions baked
-// (MaterialsLightingImageClosure; Materials_Cutover.md W126), so a lobe's probability follows the modified lobe's albedo and the
+// (MaterialsLightingImageClosure), so a lobe's probability follows the modified lobe's albedo and the
 // specular lobe samples the visible normals of its matched roughness (a Frame extension's RMS roughness). The kinds' sampling is
 // isotropic: an anisotropic lobe is sampled through its isotropic match, an unbiased estimate (the pdf is the one sampled) whose
 // variance grows with the anisotropy. Without such kinds, the closure.

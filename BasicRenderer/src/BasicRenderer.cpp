@@ -1006,7 +1006,7 @@ public:
             // with width, height, format and bytes per pixel, read after <pass> (default DeferredShadingPass), or before it with
             // @before:<pass>. For exact A/B checks.
             // hdr_pre_upscale: the HDR colour as the upscaler reads it (render resolution, before its history), as a raw read
-            // named hdr_pre_upscale. A launch's upscaled image follows the upscaler's history; this one does not (D119).
+            // named hdr_pre_upscale. A launch's upscaled image follows the upscaler's history; this one does not.
             if (name.rfind("raw:", 0) == 0 && name.size() > 4u) return;
             if (name != "accumulation" && name != "hdr" && name != "hdr_pre_upscale" && name != "stochastic_diffuse" && name != "stochastic_specular"
                 && name != "stochastic_guide") {
@@ -1042,7 +1042,7 @@ public:
         const std::uint32_t frames = document.value("frames", std::uint32_t{ 1 });
         if (frames == 0u || frames > 256u) throw std::runtime_error("capture.hdr 'frames' must be 1 to 256");
         // "average": true writes each target once, the mean of its frames, as RGBA32F (raw targets too: a float format is
-        // converted, any other refused). For a per-frame noise the frames' mean removes, in deterministic mode (D119).
+        // converted, any other refused). For a per-frame noise the frames' mean removes, in deterministic mode.
         const bool average = document.value("average", false);
         if (average && std::ranges::any_of(targets, [](const std::string& name) { return name == "accumulation"; })) {
             throw std::runtime_error("capture.hdr: 'average' does not take the accumulation target");
@@ -1213,7 +1213,9 @@ private:
         }
         ++job->reads;
         if (job->accumulation) {
-            auto callback = [job](br::ReadbackCaptureResult&& result) { OnRead(job, std::move(result)); };
+            auto callback = [job](br::ReadbackCaptureResult&& result) {
+                OffDeliveryThread([job, result = std::move(result)]() mutable { OnRead(job, std::move(result)); });
+            };
             job->state = State::Reading;
             // Not aliased (it is the history), so it can be read after the whole graph without interrupting it.
             readbacks->RequestReadbackCaptureAfterGraph(accumulation.buffer.get(), org::RangeSpec{}, std::move(callback));
@@ -1288,9 +1290,11 @@ private:
             if (read.raw) std::ranges::replace_if(fileTarget, [](char c) { return c == ':' || c == '@' || c == '/' || c == '\\'; }, '_');
             auto path = FilePath(*job, fileTarget, frame);
             auto callback = [job, path = std::move(path), raw = read.raw](br::ReadbackCaptureResult&& result) {
-                if (job->average) OnAverageRead(job, path, std::move(result));
-                else if (raw) OnRawRead(job, path, std::move(result));
-                else OnFrameRead(job, path, std::move(result));
+                OffDeliveryThread([job, path, raw, result = std::move(result)]() mutable {
+                    if (job->average) AccumulateAverage(job, path, std::move(result));
+                    else if (raw) OnRawRead(job, path, std::move(result));
+                    else OnFrameRead(job, path, std::move(result));
+                });
             };
             if (read.raw) {
                 // By identifier: the copy pass finds the resource in the graph it is built into.
@@ -1360,12 +1364,14 @@ private:
 
     static void OnFrameRead(const std::shared_ptr<Job>& job, const std::filesystem::path& path, br::ReadbackCaptureResult&& result)
     {
-        std::scoped_lock lock(job->mutex);
-        if (job->state == State::Failed || job->state == State::Published) return;
+        // Converted and written outside the job's lock: the render thread takes it every frame (Pump).
+        {
+            std::scoped_lock lock(job->mutex);
+            if (job->state == State::Failed || job->state == State::Published) return;
+        }
+        std::string error;
         try {
             std::vector<float> pixels = ToRgba32F(result);
-            job->width = result.width;
-            job->height = result.height;
             if (job->luminance) {
                 for (std::size_t pixel = 0; pixel < pixels.size() / 4u; ++pixel) {
                     const float* rgba = pixels.data() + pixel * 4u;
@@ -1376,23 +1382,34 @@ private:
             } else {
                 WriteDds(path, result.width, result.height, pixels, 4u);
             }
-            --job->outstanding;
-            ++job->written;
-            if (job->issuedFrames == job->frames && job->outstanding == 0u) {
-                job->state = State::Published;
-                spdlog::info("capture.hdr {}: wrote {} files of {}x{} over {} frames to '{}'", job->id, job->written, result.width,
-                    result.height, job->frames, job->path.string());
-            }
         } catch (const std::exception& exception) {
-            Fail(*job, exception.what());
+            error = exception.what();
+        }
+        std::scoped_lock lock(job->mutex);
+        if (job->state == State::Failed || job->state == State::Published) return;
+        if (!error.empty()) {
+            Fail(*job, error);
+            return;
+        }
+        job->width = result.width;
+        job->height = result.height;
+        --job->outstanding;
+        ++job->written;
+        if (job->issuedFrames == job->frames && job->outstanding == 0u) {
+            job->state = State::Published;
+            spdlog::info("capture.hdr {}: wrote {} files of {}x{} over {} frames to '{}'", job->id, job->written, result.width,
+                result.height, job->frames, job->path.string());
         }
     }
 
-    // The raw target: the first subresource's rows without their pitch padding, and a sidecar describing them.
     static void OnRawRead(const std::shared_ptr<Job>& job, const std::filesystem::path& path, br::ReadbackCaptureResult&& result)
     {
-        std::scoped_lock lock(job->mutex);
-        if (job->state == State::Failed || job->state == State::Published) return;
+        // Written outside the job's lock, as OnFrameRead.
+        {
+            std::scoped_lock lock(job->mutex);
+            if (job->state == State::Failed || job->state == State::Published) return;
+        }
+        std::string error;
         try {
             if (result.layouts.empty() || result.height == 0u) throw std::runtime_error("raw readback has no footprint");
             const auto& layout = result.layouts.front();
@@ -1415,27 +1432,38 @@ private:
             std::filesystem::rename(partial, path);
             std::ofstream(path.string() + ".json") << "{\"width\":" << result.width << ",\"height\":" << result.height << ",\"format\":"
                 << static_cast<int>(result.format) << ",\"row_bytes\":" << rowBytes << ",\"rows\":" << rows << "}";
-            job->width = result.width;
-            job->height = result.height;
-            --job->outstanding;
-            ++job->written;
-            if (job->issuedFrames == job->frames && job->outstanding == 0u) job->state = State::Published;
         } catch (const std::exception& exception) {
-            Fail(*job, exception.what());
+            error = exception.what();
         }
+        std::scoped_lock lock(job->mutex);
+        if (job->state == State::Failed || job->state == State::Published) return;
+        if (!error.empty()) {
+            Fail(*job, error);
+            return;
+        }
+        job->width = result.width;
+        job->height = result.height;
+        --job->outstanding;
+        ++job->written;
+        if (job->issuedFrames == job->frames && job->outstanding == 0u) job->state = State::Published;
+    }
+
+    // Every read is converted and written off the thread that delivers readbacks (the render thread, ProcessCompleted):
+    // converting a 2560x1600 frame to RGBA32F and writing it takes tens of milliseconds, a capture step's nine files about 0.6 s,
+    // and every readback answered after it waits as long. Such a stall also changes what a scenario measures: a run of them
+    // once left the next scene change rendering without its new casters' shadows. The job's state is under its mutex, and the
+    // conversions and writes run outside it, since the render thread takes it every frame (Pump).
+    template <class Work>
+    static void OffDeliveryThread(Work&& work)
+    {
+        std::thread(std::forward<Work>(work)).detach();
     }
 
     // "average": adds a frame of a target to its sum; the last frame's read writes the mean (RGBA32F, or R32F luminance).
-    // Off the thread that delivers readbacks (the render thread): converting a frame takes tens of milliseconds, and a run of
-    // such frames stalled the renderer enough that the next scene change rendered without its new casters' shadows (D124).
-    static void OnAverageRead(const std::shared_ptr<Job>& job, const std::filesystem::path& path, br::ReadbackCaptureResult&& result)
-    {
-        std::thread([job, path, result = std::move(result)]() mutable { AccumulateAverage(job, path, std::move(result)); }).detach();
-    }
-
     static void AccumulateAverage(const std::shared_ptr<Job>& job, const std::filesystem::path& path, br::ReadbackCaptureResult&& result)
     {
-        // Converted outside the job's lock: the frames' reads may arrive together.
+        // Converted and written outside the job's lock: the frames' reads may arrive together, and the render thread takes it
+        // every frame (Pump). A target's last frame leaves it outstanding until its mean is written.
         std::vector<float> pixels;
         std::string error;
         try {
@@ -1443,54 +1471,90 @@ private:
         } catch (const std::exception& exception) {
             error = exception.what();
         }
+        std::vector<float> mean;
+        uint32_t width = 0, height = 0;
+        {
+            std::scoped_lock lock(job->mutex);
+            if (job->state == State::Failed || job->state == State::Published) return;
+            try {
+                if (!error.empty()) throw std::runtime_error(error);
+                auto& sum = job->sums[path];
+                if (sum.frames == 0u) {
+                    sum.rgba = std::move(pixels);
+                    sum.width = result.width;
+                    sum.height = result.height;
+                } else {
+                    if (result.width != sum.width || result.height != sum.height || pixels.size() != sum.rgba.size()) {
+                        throw std::runtime_error("capture.hdr 'average': the target's size changed between frames");
+                    }
+                    for (std::size_t i = 0; i < pixels.size(); ++i) sum.rgba[i] += pixels[i];
+                }
+                job->width = result.width;
+                job->height = result.height;
+                if (++sum.frames == job->frames) {
+                    mean = std::move(sum.rgba);
+                    sum.rgba = {};
+                    width = sum.width;
+                    height = sum.height;
+                } else {
+                    --job->outstanding;
+                    return;
+                }
+            } catch (const std::exception& exception) {
+                Fail(*job, exception.what());
+                return;
+            }
+        }
+        try {
+            const float scale = 1.0f / static_cast<float>(job->frames);
+            for (float& value : mean) value *= scale;
+            if (job->luminance) {
+                for (std::size_t pixel = 0; pixel < mean.size() / 4u; ++pixel) {
+                    const float* rgba = mean.data() + pixel * 4u;
+                    mean[pixel] = 0.2126f * rgba[0] + 0.7152f * rgba[1] + 0.0722f * rgba[2];
+                }
+                mean.resize(mean.size() / 4u);
+            }
+            WriteDds(path, width, height, mean, job->luminance ? 1u : 4u);
+        } catch (const std::exception& exception) {
+            error = exception.what();
+        }
         std::scoped_lock lock(job->mutex);
         if (job->state == State::Failed || job->state == State::Published) return;
-        try {
-            if (!error.empty()) throw std::runtime_error(error);
-            auto& sum = job->sums[path];
-            if (sum.frames == 0u) {
-                sum.rgba = std::move(pixels);
-                sum.width = result.width;
-                sum.height = result.height;
-            } else {
-                if (result.width != sum.width || result.height != sum.height || pixels.size() != sum.rgba.size()) {
-                    throw std::runtime_error("capture.hdr 'average': the target's size changed between frames");
-                }
-                for (std::size_t i = 0; i < pixels.size(); ++i) sum.rgba[i] += pixels[i];
-            }
-            job->width = result.width;
-            job->height = result.height;
-            --job->outstanding;
-            if (++sum.frames == job->frames) {
-                const float scale = 1.0f / static_cast<float>(job->frames);
-                for (float& value : sum.rgba) value *= scale;
-                if (job->luminance) {
-                    for (std::size_t pixel = 0; pixel < sum.rgba.size() / 4u; ++pixel) {
-                        const float* rgba = sum.rgba.data() + pixel * 4u;
-                        sum.rgba[pixel] = 0.2126f * rgba[0] + 0.7152f * rgba[1] + 0.0722f * rgba[2];
-                    }
-                    sum.rgba.resize(sum.rgba.size() / 4u);
-                }
-                WriteDds(path, sum.width, sum.height, sum.rgba, job->luminance ? 1u : 4u);
-                sum.rgba = {};
-                ++job->written;
-            }
-            if (job->issuedFrames == job->frames && job->outstanding == 0u) {
-                job->state = State::Published;
-                spdlog::info("capture.hdr {}: wrote {} files of {}x{}, each the mean of {} frames, to '{}'", job->id, job->written,
-                    job->width, job->height, job->frames, job->path.string());
-            }
-        } catch (const std::exception& exception) {
-            Fail(*job, exception.what());
+        if (!error.empty()) {
+            Fail(*job, error);
+            return;
+        }
+        --job->outstanding;
+        ++job->written;
+        if (job->issuedFrames == job->frames && job->outstanding == 0u) {
+            job->state = State::Published;
+            spdlog::info("capture.hdr {}: wrote {} files of {}x{}, each the mean of {} frames, to '{}'", job->id, job->written,
+                job->width, job->height, job->frames, job->path.string());
         }
     }
 
     static void OnRead(const std::shared_ptr<Job>& job, br::ReadbackCaptureResult&& result)
     {
-        std::scoped_lock lock(job->mutex);
-        if (job->state != State::Reading) return;
+        // Converted and written outside the job's lock, as OnFrameRead.
+        {
+            std::scoped_lock lock(job->mutex);
+            if (job->state != State::Reading) return;
+        }
+        std::vector<float> pixels;
+        std::string error;
         try {
-            std::vector<float> pixels = ToRgba32F(result);
+            pixels = ToRgba32F(result);
+        } catch (const std::exception& exception) {
+            error = exception.what();
+        }
+        {
+            std::scoped_lock lock(job->mutex);
+            if (job->state != State::Reading) return;
+            if (!error.empty()) {
+                Fail(*job, error);
+                return;
+            }
             job->width = result.width;
             job->height = result.height;
             if (job->accumulation) {
@@ -1504,13 +1568,21 @@ private:
                     return;
                 }
             }
-            WriteDds(job->path, result.width, result.height, pixels, 4u);
-            job->state = State::Published;
-            spdlog::info("capture.hdr {}: wrote {}x{} {} to '{}' (samples {}..{})", job->id, result.width, result.height,
-                job->target, job->path.string(), job->samplesMin, job->samplesMax);
-        } catch (const std::exception& exception) {
-            Fail(*job, exception.what());
         }
+        try {
+            WriteDds(job->path, result.width, result.height, pixels, 4u);
+        } catch (const std::exception& exception) {
+            error = exception.what();
+        }
+        std::scoped_lock lock(job->mutex);
+        if (job->state != State::Reading) return;
+        if (!error.empty()) {
+            Fail(*job, error);
+            return;
+        }
+        job->state = State::Published;
+        spdlog::info("capture.hdr {}: wrote {}x{} {} to '{}' (samples {}..{})", job->id, result.width, result.height,
+            job->target, job->path.string(), job->samplesMin, job->samplesMax);
     }
 
     static std::pair<float, float> SampleRange(const std::vector<float>& pixels)
@@ -2099,8 +2171,8 @@ DemoLaunchDefaults ApplyDemoLaunchDefaults(std::string_view commandLine)
 } // namespace
 
 // The demo's preprocess (--preprocess; Materials_Overhaul_Plan.md §11.5 OP9.7): BasicRenderer's preprocess, device-free (DXC
-// only), which the gate and scripts/deploy_demo.ps1 run after a build so that a launch compiles nothing (Materials_Cutover.md W66,
-// D35, D36). WinMain has registered what every launch registers (the overlay source, the kinds, every module's shader prefixes:
+// only), which the gate and scripts/deploy_demo.ps1 run after a build so that a launch compiles nothing.
+// WinMain has registered what every launch registers (the overlay source, the kinds, every module's shader prefixes:
 // a shader's store key covers the whole prefix table). This replays the compile manifest (every pipeline a launch compiled, after
 // the shader edits since), then compiles the demo's program set (br::assets::PreprocessMaterialPrograms): every material of the
 // documents under --preprocess-documents (as material.program compiles them), known usage (every program a launch registered),
@@ -2156,7 +2228,7 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
 #endif
     // The scenarios' USD files, imported as a launch imports them (USDLoader::LoadImportedAssetFromFile under the runtime's
     // asset key, as CLodCacheTool does, device-free): their material manifests are written, so the first launch after a
-    // converter fingerprint move reads the cache instead of importing fresh (CS2, D100).
+    // converter fingerprint move reads the cache instead of importing fresh.
     std::size_t usdFiles = 0, usdFailures = 0;
     if (const auto directory = FindCommandLinePath(commandLine, "--preprocess-documents")) {
         std::error_code error;
@@ -2180,7 +2252,7 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     }
     // The scenarios' glTF files: each material's program as a launch builds it from its arguments (LowerGltfFileMaterials,
     // the current glTF builder). Known usage alone holds the graphs older builds made, so a change
-    // to the builder (BuildGltfMaterial) left the first launch compiling the new programs (CS2, D106).
+    // to the builder (BuildGltfMaterial) left the first launch compiling the new programs.
     std::size_t gltfFiles = 0, gltfFailures = 0, gltfMaterials = 0, gltfGaps = 0;
     if (const auto directory = FindCommandLinePath(commandLine, "--preprocess-documents")) {
         std::error_code error;
@@ -2207,13 +2279,13 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     }
     // The registries a launch may compile against: the base, with the demo splats (BR_DEMO_SPLATS), with the example providers
     // too (BR_DEMO_EXAMPLE_PROVIDERS). Content compiles against the fullest; a known program against the one that binds exactly
-    // its link (its archive entry's bound providers and unbound names, W148).
+    // its link (its archive entry's bound providers and unbound names).
     const auto base = br::assets::ContentProgramProviderSnapshot();
     br::demo_splats::RegisterBrDemoSplats();
     const auto splats = br::assets::ContentProgramProviderSnapshot();
     br::example_providers::RegisterBrExampleProviders(exampleProvidersShaders);
     request.providers = { br::assets::ContentProgramProviderSnapshot(), base, splats };
-    // Without the documents' directory the run has seen none of the demo's content: it ages no archived program (D108).
+    // Without the documents' directory the run has seen none of the demo's content: it ages no archived program.
     request.completeContent = FindCommandLinePath(commandLine, "--preprocess-documents").has_value();
     const br::assets::ContentMaterialPrograms programs = br::assets::PreprocessMaterialPrograms(request);
     spdlog::info("Demo preprocess: {} documents ({} with no material); material programs: {}", documents, documentErrors, programs.Describe());
@@ -3218,8 +3290,8 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     // Known usage (OP9.7): the document's graph, compiled with default options ("plain"), so the demo's preprocess compiles it.
     binding.sourceGraph = std::make_shared<const slab::mg::MaterialGraph>(source->graph);
     binding.compileOptions = "plain";
-    // The displacement's bound is the program's own, from its slice over the instance's values (ProgramRuntime::DisplacementBound,
-    // Materials_Cutover.md W18): no argument.
+    // The displacement's bound is the program's own, from its slice over the instance's values (ProgramRuntime::DisplacementBound):
+    // no argument.
     // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the
     // reference reads through their CPU twin. `mask_size` (default 256) squared texels.
     if (compiled.program->alphaMode == slab::mg::AlphaMode::Mask && compiled.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {

@@ -158,7 +158,7 @@ namespace br::render {
 
 	// A programmable coverage's raster buckets (OP6.3b; include/materials/clodHostRasterMaterial.hlsli) evaluate the program's
 	// coverage slice in the rasterizers: the program host's resources (BrProgramHostInterface.h) but its footprint feedback,
-	// which a coverage test does not report, and the provider resource sets (OP9.2, W91: a coverage reading a record list or a
+	// which a coverage test does not report, and the provider resource sets (OP9.2: a coverage reading a record list or a
 	// view reads it in the rasterizers as in the hit tests) while there is a coverage dispatch.
 	void RegisterBrCLodRasterInterface(org::modules::IShaderInterfaceService& service) {
 		ShaderInterface raster = MakeInterface(clod::kShaderInterfaceMaterialRaster, "CLodHost/clod_material_raster.hlsli", {

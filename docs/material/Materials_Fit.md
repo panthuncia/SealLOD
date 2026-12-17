@@ -26,7 +26,7 @@ it is folded before the fit (normal form N8).
 
 1. Different kinds: `ToSlab` each, then as Slab.
 2. Slab + Slab: area-weighted parameters. Roughness is averaged in `α² = r⁴`.
-3. Then the averages are matched to the area-weighted means of the inputs' own averages (D68: each input's average
+3. Then the averages are matched to the area-weighted means of the inputs' own averages (each input's average
    from its own parameters, not the merged roughness's). The specular average is set by F90, so F0 (normal
    incidence) is kept. Where F90 would leave [0, 1] it is clamped and F0 is solved instead. The diffuse albedo is found by
    bisection so the diffuse average matches. Without this step a dielectric + metal merge lost 22% of its albedo; with
@@ -43,9 +43,9 @@ it is folded before the fit (normal form N8).
 - roughness from the kind's `Shape`;
 - F0 and F90 solved so the specular albedo matches at normal incidence and in the hemispherical average;
 - the diffuse albedo matches at normal incidence, capped so the diffuse average does not exceed the kind's average
-  (D68: a kind brighter at normal incidence than on average would otherwise gain energy).
+  (a kind brighter at normal incidence than on average would otherwise gain energy).
 
-F0 and F90 come from a quadratic; both CPU and GPU use the cancellation-free root `-2c / (b + sqrt(b² - 4ac))` (D66).
+F0 and F90 come from a quadratic; both CPU and GPU use the cancellation-free root `-2c / (b + sqrt(b² - 4ac))`: the textbook form cancels in float and lost every digit of the F0 roots.
 
 A Fuzz becomes a clear medium slab (`T = 1`), so as a cover it transmits what the fuzz did at normal incidence.
 Registered kinds go through `FromBase`, then the same.

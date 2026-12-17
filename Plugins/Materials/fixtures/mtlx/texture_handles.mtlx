@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <materialx version="1.39" colorspace="lin_rec709_scene">
   <!--
-    Fixture: texture handles beyond 2D (Materials_Cutover.md W103; language reference §3.8). test.splats (record_list.mtlx)
+    Fixture: texture handles beyond 2D (language reference §3.8). test.splats (record_list.mtlx)
     carries a 2D array (arr:brtexture2darray), a 3D texture (vol:brtexture3d) and a cube (cube:brtexturecube) per record,
     empty in some records. br_image2darray samples layer test.splat_index of the array at UV set 0, br_image3d the volume at
     (u, v, u + v), br_imagecube the cube along the world normal (its default direction). An empty handle, and a handle from

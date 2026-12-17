@@ -117,9 +117,9 @@ USD meshes (resolved, OP9.6b): `st` is lower-left by USD convention, and the imp
 (`USDGeometryExtractor`), top-left like every other stream, so the provider's flip applies. A UsdShade network's
 `texcoord` and its primvar read of `st` see st itself (the provider's (u, 1 − v) of the stored (s, 1 − t)), so a
 procedural on texture coordinates reads as a USD renderer's, and `UsdTransform2d` acts on st as USD defines it, with no
-flip (CS2; Materials_Cutover.md W144, D102). `UsdUVTexture`'s `sourceColorSpace` `auto` follows UsdPreviewSurface: the
-file's own colour space, else sRGB for an 8-bit image of three or four channels, raw otherwise (W145); a two-channel
-unsigned normal map (BC5, R8G8) gets its blue reconstructed (W142).
+flip. `UsdUVTexture`'s `sourceColorSpace` `auto` follows UsdPreviewSurface: the
+file's own colour space, else sRGB for an 8-bit image of three or four channels, raw otherwise; a two-channel
+unsigned normal map (BC5, R8G8) gets its blue reconstructed.
 
 Open:
 - The sign derivation of the stored bitangent for glTF tangents (`tangent.w`) must be checked against today's renderer
@@ -170,7 +170,7 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
 - A `geompropdef` with a unit: the same, after the stream fetch.
 - MaterialX's validator requires the `unittype` on the input that carries a `unit`, even where the node definition
   declares it (found writing the fixture). Importers that write documents must emit both.
-- **Displacement bound (CS1, W18).** A displacing program's bound (the largest displacement its slice can return, which
+- **Displacement bound.** A displacing program's bound (the largest displacement its slice can return, which
   sizes Reyes bounds and decides Reyes candidacy) is derived from the graph, per instance: `materials::DisplacementBound`
   evaluates the displacement slice by interval arithmetic over the instance's slot values. A texture sample, geomprop or
   any op outside constants, `convert`, `extract`, `combine*`, arithmetic, `min`/`max`, `absval`, `clamp`, `mix`, `remap`,
@@ -178,7 +178,7 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
   missing input takes its node definition's default; a vector's bound is its length. A slice with no finite bound: `ProgramRuntime::Register` notes a
   warning and the row is no Reyes candidate. Neither content nor a script supplies a bound (`material.program`'s
   `displacement_bound` argument is gone).
-- **Displacement scale (CS3, W37).** The slice returns the final offset, in the mesh's units; a host applies nothing on top.
+- **Displacement scale.** The slice returns the final offset, in the mesh's units; a host applies nothing on top.
   A host's own scale is a value its graphs read: a `br_external` (BasicRenderer's `br.displacement_scale` for objects,
   `terrain.displacement_scale` for terrain; `OpenPBRSurfaceArguments::displacementScaleInput` in the library), read per
   frame by the shaders. The host states the value's range to the bound (`ProgramRuntime::SetHostValueRanges`), which
@@ -228,7 +228,7 @@ a canonical name. Canonical names:
   (OP9.6b): in a network, a two-component read of a texture set (`st`, or a set the description names) is that set's
   `texcoord`; every other primvar the network reads is a named stream, the mesh's float primvar of that name as a
   one-component set, not flipped (`BindNetworkUvSets`, `BuildMaterialUvSetDescriptors`). A `sourceAsset` document's
-  `geompropvalue` reads are streams too: the importer loads the document to name them (CS2, W143). NIF imports no named streams (Materials_Cutover.md
+  `geompropvalue` reads are streams too: the importer loads the document to name them. NIF imports no named streams (Materials_Cutover.md
   W93).
 - **Finding.** `geomcolor` has no `default` input; MaterialX says a missing colour is zero. `vertex_color_routing.mtlx`'s
   README line says "missing streams take the defaults": for its `geomcolor` that default is black, not white. The fixture
@@ -329,21 +329,21 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `KHR_materials_dispersion` and `KHR_materials_diffuse_transmission` are refused with a warning, the base kept;
   `KHR_materials_variants` is out of scope. `br_gltf_base_inputs` turns glTF's metallic-roughness inputs into a closure's
   (diffuse albedo, F0, emission); `br_gltf_pbr_base` is `br_slab` on it, and a registered kind's base takes the same
-  outputs, in the importer's function and in a document alike (CS3, W123). The material's row comes from
+  outputs, in the importer's function and in a document alike. The material's row comes from
   its graph and program (below, "Rows").
 - **`KHR_texture_procedurals`** (SlabCore `MaterialProcedurals.h`: `ProceduralGraph`, `BuildProceduralOutput`). A texture
   slot may name a procedural graph and output instead of a file; it is sampled as a texel (a float splatted, a `vector2` as
   (x, y, 0, 1), three channels with alpha 1). A node resolves by its `nodedef` or by category and types (`ResolveNodeDef`);
   links are type-checked. Cycles, unknown nodes, out-of-range links and wrong value sizes refuse the graph: the importer
   warns and keeps the slot's fallback texture. No MaterialX at run time.
-  - Nodes (CS3, W130): the node table's, images, and the library table's value functions: MaterialX's stdlib nodes that a
+  - Nodes: the node table's, images, and the library table's value functions: MaterialX's stdlib nodes that a
     node graph implements (`place2d`, `tiledimage`, `checkerboard`, `triplanarprojection`, the noise nodes, ...) and
     brlib's. A node that takes or returns a surface is refused. The table holds every such stdlib definition but
     `ND_UsdPrimvarReader_*`, whose primvar name is a parameter.
   - An image's file input names a glTF texture by its index, as `"texture": n` or as an integer `value`, with an optional
     `"colorspace"` (`srgb_texture`, ...); without one the texel is in the working space, as in a MaterialX document.
   - Float, vector and colour values and files are arguments of the material's function, not structure, so graphs that
-    differ in them share a program (W132). Integers, booleans, strings, uniform inputs and the nodes are structure.
+    differ in them share a program. Integers, booleans, strings, uniform inputs and the nodes are structure.
   - The proxy row reads files only: a procedural slot becomes the evaluated material's mean (`GltfProxyArguments`,
     `EvaluateProxyArguments`).
 - **USD** (`BasicRenderer/src/Assets/Import/USD/USDMaterialNetwork.h`, `ReadMaterialNetwork`) reads the surface output of
@@ -365,9 +365,9 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
     that does not load renders as the proxy, on an opaque row. The row comes from the graph and program (below, "Rows"),
     with the proxy's arguments and the record flags (`EvaluateProxyArguments`: the surface evaluated at a few texture
     coordinates with mid-grey texels). `MaterialGraphSource::twoSided` is the gprim's sides, and
-    `MaterialGraphSource::row`, the importer's description, only names the material (CS3, W156).
+    `MaterialGraphSource::row`, the importer's description, only names the material.
   - The USD material manifest stores the network or document (`USDMaterialCache`, `kManifestVersion`).
-- **Rows** (SlabCore `MaterialRow.h`; CS1b, W121, W141). A host's material row is derived from the graph the program
+- **Rows** (SlabCore `MaterialRow.h`). A host's material row is derived from the graph the program
   compiles from, not from a description, so the two cannot disagree. `DeriveMaterialRowTraits(graph)` gives the alpha mode,
   two-sidedness, whether the material displaces and every image it samples with its decode; the bound program's coverage row
   (`DeriveCoverageRow`) gives the alpha test's reads, and `CoverageRowMicromapEligible` whether an opacity micromap bake may
@@ -383,16 +383,16 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
 
 - **Interfaces.** A closure extension implements one interface: Distribution, Fresnel or Frame. `ExtensionKindModel`
   has `FresnelFactor`, `TangentFrame`, `FrameModulation` and `Bake` (defaults: 1, the frame, 1, the parameters), and
-  `RegisterExtensionKind` accepts all three interfaces (Materials_Cutover.md W77, closed). The generated kinds files
+  `RegisterExtensionKind` accepts all three interfaces. The generated kinds files
   dispatch each interface over its own kinds (`SlabExtensionKindFresnelFactor`, `...TangentFrame`, `...FrameModulation`,
   `...Bake`).
 - **Lighting**, in every path (`surfaceLighting.hlsli`: deferred, stochastic, forward/AVBOIT and the path tracer): a Frame
   extension turns the closure's frame before anything reads directions in it. Each extension's factor on the specular is
   per channel: Fresnel `F_ext / Schlick(F0, F90)` at l · h, Frame its anisotropic D G2 over the isotropic one. The factor
   scales the single-scattering lobe; the multiple-scattering lobe, the diffuse and the sampler take the closure with each
-  Fresnel and Frame extension baked in by `Bake` (W126, closed in CS2). Image-based light lights the baked closure too (W127),
+  Fresnel and Frame extension baked in by `Bake`. Image-based light lights the baked closure too,
   except that a Fresnel extension's single-scattering albedo is the closure's own times the factor at the mirror direction
-  (`MaterialsLightingImageAlbedo`, D107); a Frame extension's stretched reflection is not modelled (W134). With no Fresnel or Frame kind registered, these paths
+  (`MaterialsLightingImageAlbedo`); a Frame extension's stretched reflection is not modelled (W134). With no Fresnel or Frame kind registered, these paths
   compile out.
 - **Fit.** `MATERIALS_FIT_DROP_EXTENSION` bakes a Fresnel or Frame extension into F0, F90 and roughness (`Bake`) before
   it drops it. A Fuzz closure takes no extension of any interface.
@@ -406,7 +406,7 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
 
 **Normative.**
 
-- **Provider libraries are read through MaterialX** (`Materials/ProviderLibrary.h`, "Reading"; W88, closed). The module
+- **Provider libraries are read through MaterialX** (`Materials/ProviderLibrary.h`, "Reading"). The module
   reads no XML and links no MaterialX: a library reaches it as its document's elements (`LibraryElement`), which
   `BuildProviderLibrary` interprets. `ORGMaterialsMtlx` reads documents (`materials::mtlx::ReadLibraryDocument`; not
   upgraded, XIncludes read). Offline, the tool `MaterialsProviderLibraries` writes the elements beside the document as
@@ -414,31 +414,30 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `example_providers.mtlx.bin`); `MaterialsProviderLibrariesCheck` fails while one differs from the tool's output. At run
   time `LoadProviderLibrary` reads the serialized form (a warning when the document beside it changed since), or the
   document through MaterialX where the host installed the reader (`InstallLibraryDocumentReader`). Diagnostics name the
-  document but no line (W152); a name repeated among one element's children is refused before MaterialX reads the document
-(which would keep the first without a word; CS2, W153).
+  document but no line; a name repeated among one element's children is refused before MaterialX reads the document
+(which would keep the first without a word).
 - **Graph serialization** (SlabCore `MaterialGraphSerial.h`, `kMaterialGraphSerialVersion`): a `MaterialGraph` to bytes
   and back, definitions by name, so a read graph compiles to the same program. Another version fails the read.
 - **The program-set archive** (`Materials/ProgramSetArchive.h`, `MaterialsPrograms/program_set.bin`,
   `kProgramSetArchiveVersion`) is keyed by the compiled side: `kHlslGeneratorVersion`, `kMaterialCompilerVersion` and a
   hash of the registered closure and extension kinds. Per program it holds the identity, file, namespace, compile options,
-  source graph, variant bits and link (the providers it bound with their versions, the names it left unbound; version 2, CS1,
-  W148); for the run, the provider resource union and the displacement and coverage sets (which
+  source graph, variant bits and link (the providers it bound with their versions, the names it left unbound; version 2); for the run, the provider resource union and the displacement and coverage sets (which
   replace `resource_set.txt`, `displacement_set.txt` and `coverage_set.txt`). Another format version is unreadable;
   another compiled side is rejected: a launch seeds nothing from it, and the next preprocess recompiles its programs from
   their graphs. An entry's material, options and source graph are those of the smallest material (by name, then options,
-  then graph bytes) that gives the program, so preprocesses of the same content write byte-comparable archives (D94).
+  then graph bytes) that gives the program, so preprocesses of the same content write byte-comparable archives.
   Entries unseen for `kProgramSetKeepGenerations` preprocesses of the whole content are dropped, those only runtimes
-  register after `kProgramSetKeepUsageDays` days besides (version 3, CS-P, D108).
+  register after `kProgramSetKeepUsageDays` days besides (version 3), so preprocesses run between launches do not drop a
+  program only a launch uses and leave it to compile on first use.
 - **Known usage.** `ProgramRuntime::Register` records each program it newly registers whose `ProgramSource` names its source
-  graph (`graph`, `options`, `hostDebug`) as `MaterialsPrograms/usage/u_<identity>.bin`, with its link, for any host (CS1,
-  W150); the next preprocess compiles and deletes them. A contributor program (`RegisterContributorProgram`) records its
+  graph (`graph`, `options`, `hostDebug`) as `MaterialsPrograms/usage/u_<identity>.bin`, with its link, for any host; the next preprocess compiles and deletes them. A contributor program (`RegisterContributorProgram`) records its
   graph the same way when `ContributorOptions::usageOptions` names its compile options (BasicRenderer's contributor host:
-  `content`), under `usageName` (CS1b, W155). After a generator change the preprocess compiles every recorded pipeline that
+  `content`), under `usageName`. After a generator change the preprocess compiles every recorded pipeline that
   included a known program's old file again with its new file and namespace (`PrecompileRecordedShaderBundlesRenamingDefines`:
   a contributor's pass, which no program bin covers).
 - **Preprocess.** `PreprocessMaterialPrograms` (`BasicRenderer/Assets/ShaderArtifactCompilation.h`) compiles content
   graphs, the terrain forms, the archive's programs and the usage files against the registries it is given, a known
-  program against the one that binds exactly its link (`ProgramSetLinkMatches`, W148), else the first. The demo runs it as
+  program against the one that binds exactly its link (`ProgramSetLinkMatches`), else the first. The demo runs it as
   `BasicRenderer.exe --preprocess [--preprocess-documents <dir>]`, device free (DXC only), and takes scene content through
   known usage, not by importing scenes (W146). SARP's preprocessor calls `LowerMaterialDescriptions`, then
   `PreprocessMaterialPrograms`.
@@ -730,7 +729,7 @@ MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping an
   §11.5 OP9.2).
 - A literal handle is uniform. Besides a handle from data, a per-sample choice between textures is an array texture and
   an index value (plan §3.2). In generated code the handle is a `MaterialsTexture` (span entry and role).
-- **Handles beyond 2D (W103).** brlib types `brtexture2darray`, `brtexture3d` and `brtexturecube` are handles of a 2D
+- **Handles beyond 2D.** brlib types `brtexture2darray`, `brtexture3d` and `brtexturecube` are handles of a 2D
   array, a 3D texture and a cube. They come from data only: a record list field of that type (`br_list_get_<type>`); a
   literal value binds nothing and is the empty handle. `filename` stays the 2D handle. brlib samples them:
   `br_image2darray(file, layer, default, texcoord)` reads layer `layer` (an integer; the texture clamps it to its layers)

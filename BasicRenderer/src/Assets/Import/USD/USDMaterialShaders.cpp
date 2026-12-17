@@ -565,7 +565,7 @@ namespace USDLoader {
 				// Resolve asset path
 				std::string logicalPath = GetUsdAssetLogicalPath(asset);
 
-				// sourceColorSpace as UsdPreviewSurface states it (CS2, W145, D100): sRGB, raw, or auto from the file.
+				// sourceColorSpace as UsdPreviewSurface states it: sRGB, raw, or auto from the file.
 				const bool preferSRGB = UsdTextureReadsSrgb(srcShader, logicalPath, stage);
 				const TextureSemantic semantic = GetTextureSemanticForUsdInput(name);
 				const NormalMapConvention normalConvention = semantic == TextureSemantic::Normal
@@ -1073,7 +1073,7 @@ namespace USDLoader {
 			auto source = std::make_shared<MaterialGraphSource>(std::move(*network));
 			LoadMaterialGraphSourceTextures(*source, stage, loadMaterialTextures);
 			if (source->kind == MaterialGraphSourceKind::Document) {
-				// A document's geompropvalue reads become streams as a network's do (CS2, W143).
+				// A document's geompropvalue reads become streams as a network's do.
 				for (std::string& stream : br::materials::MaterialDocumentStreams(source->document, source->documentMaterial)) {
 					if (std::find(record.referencedUvSetNames.begin(), record.referencedUvSetNames.end(), stream) == record.referencedUvSetNames.end() &&
 						std::find(record.referencedStreamNames.begin(), record.referencedStreamNames.end(), stream) == record.referencedStreamNames.end()) {

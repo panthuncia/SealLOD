@@ -449,6 +449,9 @@ namespace {
         return resource;
     }
 
+    // How many frames of common constants Streamline keeps per viewport (sl.common's ViewportIdFrameData<3, true>).
+    constexpr uint32_t kStreamlineConstantFrames = 3;
+
     double MillisecondsSince(std::chrono::steady_clock::time_point begin) {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
     }
@@ -827,6 +830,7 @@ void UpscalingManager::PrepareFeature(UpscalerConfiguration::Feature& configurat
             auto motion = MakeStreamlineStandIn(d3d, DXGI_FORMAT_R16G16_FLOAT, renderSize, false);
             sl::Result result = sl::Result::eErrorInvalidParameter;
             double allocateMs = 0.0;
+            std::string calls; // the setup calls' results, when the allocation failed
             if (colorIn && colorOut && depth && motion) {
                 sl::Resource colorInResource{ sl::ResourceType::eTex2d, colorIn.Get(), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
                 sl::Resource colorOutResource{ sl::ResourceType::eTex2d, colorOut.Get(), nullptr, nullptr, D3D12_RESOURCE_STATE_COMMON };
@@ -842,16 +846,10 @@ void UpscalingManager::PrepareFeature(UpscalerConfiguration::Feature& configurat
                 };
                 auto* nativeList = rhi::dx12::get_streamline_cmd_list(list.Get());
                 std::scoped_lock streamlineLock(m_streamlineMutex);
-                if (rayReconstruction) {
-                    slDLSSDSetOptions(viewport, MakeRayReconstructionOptions(configuration.quality, outputSize));
-                }
-                else {
-                    slDLSSSetOptions(viewport, MakeSuperResolutionOptions(configuration.quality, outputSize));
-                }
-                slSetTag(viewport, tags, _countof(tags), nativeList);
-                // Constants on a frame token of their own, far from the frames' (their index is the frame number).
-                sl::FrameToken* token = nullptr;
-                const uint32_t tokenIndex = 0x80000000u + static_cast<uint32_t>(configuration.serial);
+                const sl::Result optionsResult = rayReconstruction
+                    ? slDLSSDSetOptions(viewport, MakeRayReconstructionOptions(configuration.quality, outputSize))
+                    : slDLSSSetOptions(viewport, MakeSuperResolutionOptions(configuration.quality, outputSize));
+                const sl::Result tagResult = slSetTag(viewport, tags, _countof(tags), nativeList);
                 sl::Constants constants{};
                 const sl::float4x4 identity{ sl::float4(1, 0, 0, 0), sl::float4(0, 1, 0, 0), sl::float4(0, 0, 1, 0), sl::float4(0, 0, 0, 1) };
                 constants.cameraViewToClip = constants.clipToCameraView = constants.clipToPrevClip = constants.prevClipToClip = identity;
@@ -863,16 +861,38 @@ void UpscalingManager::PrepareFeature(UpscalerConfiguration::Feature& configurat
                 constants.cameraFOV = 1.0f;
                 constants.cameraAspectRatio = static_cast<float>(renderSize.x) / static_cast<float>(std::max(1u, renderSize.y));
                 constants.mvecScale = { -0.5f, 0.5f };
+                constants.jitterOffset = { 0, 0 };
+                constants.cameraPinholeOffset = { 0, 0 };
+                constants.cameraPos = { 0, 0, 0 };
+                // The feature's creation flags come from these (depth inverted, jittered motion): as the frames' constants.
                 constants.depthInverted = sl::Boolean::eTrue;
+                constants.motionVectorsJittered = sl::Boolean::eFalse;
                 constants.cameraMotionIncluded = sl::Boolean::eTrue;
                 constants.motionVectors3D = sl::Boolean::eFalse;
                 constants.reset = sl::Boolean::eTrue;
-                if (slGetNewFrameToken(token, &tokenIndex) == sl::Result::eOk && token) {
-                    slSetConstants(constants, *token, viewport);
+                // The constants go on frame tokens of their own, far from the frames' (whose index is the frame number), and on
+                // as many as Streamline keeps per viewport (kStreamlineConstantFrames). slAllocateResources reads the viewport's
+                // constants for frame 0, and a slot of that queue never set reads as frame 0 with no data: Streamline then keeps
+                // the plugin's pointer to the constants of its last evaluation, and a plugin that has evaluated nothing yet in
+                // the process has none, so the allocation returned eErrorInvalidParameter without a log line (the first DLSS and
+                // the first Ray Reconstruction preparation of every launch). With every slot set, frame 0 is not found and the
+                // lookup takes the last constants set: these.
+                sl::Result constantsResult = sl::Result::eOk;
+                for (uint32_t slot = 0; slot < kStreamlineConstantFrames && constantsResult == sl::Result::eOk; ++slot) {
+                    sl::FrameToken* token = nullptr;
+                    const uint32_t tokenIndex = 0x80000000u + static_cast<uint32_t>(configuration.serial) * kStreamlineConstantFrames + slot;
+                    constantsResult = slGetNewFrameToken(token, &tokenIndex);
+                    if (constantsResult == sl::Result::eOk) {
+                        constantsResult = token ? slSetConstants(constants, *token, viewport) : sl::Result::eErrorInvalidParameter;
+                    }
                 }
                 const auto allocateBegin = std::chrono::steady_clock::now();
                 result = slAllocateResources(nativeList, feature, viewport);
                 allocateMs = MillisecondsSince(allocateBegin);
+                if (result != sl::Result::eOk) {
+                    calls = " (options " + std::to_string(static_cast<int>(optionsResult)) + ", tags " + std::to_string(static_cast<int>(tagResult))
+                        + ", constants " + std::to_string(static_cast<int>(constantsResult)) + ")";
+                }
                 // The stand-ins go with this function: untag them.
                 for (auto& tag : tags) tag.resource = nullptr;
                 slSetTag(viewport, tags, _countof(tags), nativeList);
@@ -887,13 +907,16 @@ void UpscalingManager::PrepareFeature(UpscalerConfiguration::Feature& configurat
             configuration.allocatedAhead = result == sl::Result::eOk && submitted;
             outcome = configuration.allocatedAhead
                 ? std::string(rayReconstruction ? "Ray Reconstruction" : "DLSS") + " feature allocated (slAllocateResources " + std::to_string(allocateMs).substr(0, 5) + " ms)"
-                : std::string("slAllocateResources result ") + std::to_string(static_cast<int>(result)) + (submitted ? "" : ", submission failed")
-                    + "; allocated at its first evaluation";
+                : std::string("slAllocateResources result ") + std::to_string(static_cast<int>(result)) + calls
+                    + (submitted ? "" : ", submission failed") + "; allocated at its first evaluation";
         }
     }
     configuration.prepareMs = MillisecondsSince(begin);
-    spdlog::info("UpscalingManager: configuration {} prepared on the preparation worker in {:.2f} ms: {}", configuration.serial,
-        configuration.prepareMs, outcome);
+    // A failed ahead allocation is a stall at the configuration's first evaluation (the feature is made on the recording thread).
+    const bool streamlineFailed = (configuration.effective == UpscalingMode::DLSS || configuration.effective == UpscalingMode::DLSSRayReconstruction)
+        && !configuration.allocatedAhead && outcome.rfind("slAllocateResources result", 0) == 0;
+    spdlog::log(streamlineFailed ? spdlog::level::warn : spdlog::level::info,
+        "UpscalingManager: configuration {} prepared on the preparation worker in {:.2f} ms: {}", configuration.serial, configuration.prepareMs, outcome);
 }
 
 void UpscalingManager::MakeCurrent(const std::shared_ptr<const UpscalerConfiguration>& configuration) {
@@ -1037,7 +1060,7 @@ bool UpscalingManager::InitSL() {
 
 bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, rhi::CommandList& commandList, const Components::Camera* camera,
     uint64_t frameNumber, const UpscalingInputs& inputs, bool rayReconstruction) {
-    // The pass's declared textures, this run's backings (UpscalingTexture): never the objects' current ones (D117).
+    // The pass's declared textures, this run's backings (UpscalingTexture): never the objects' current ones, which a later graph may have placed anew.
     const UpscalingTexture& pHDRTarget = inputs.color;
     const UpscalingTexture& pUpscaledHDRTarget = inputs.output;
     const UpscalingTexture& pDepthTexture = inputs.depth;
@@ -1052,7 +1075,7 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
     std::scoped_lock streamlineLock(m_streamlineMutex);
 
     sl::FrameToken* frameToken = nullptr;
-    // Per viewport, not the pass's run count (Feature::streamlineFrameIndex, D126).
+    // Per viewport, not the pass's run count (Feature::streamlineFrameIndex): a new graph restarts the run count, and a repeated index is refused as duplicated constants.
     const uint32_t streamlineFrameIndex = ++configuration.m_feature->streamlineFrameIndex;
     if (SL_FAILED(result, slGetNewFrameToken(frameToken, &streamlineFrameIndex)) || frameToken == nullptr)
     {

@@ -4,7 +4,7 @@
 // The Fuzz closure kind (SLAB_CLOSURE_KIND_FUZZ): the fuzz layer's own reflection, a sheen lobe (Zeltner, Burley and Chiang
 // 2022, "Practical Multiple-Scattering Sheen Using Linearly Transformed Cosines", as OpenPBR 1.1's fuzz uses it). Lobe 0 is
 // the sheen made reciprocal, color (f(l, v) + f(v, l)) / 2 of the LTC lobe f(l, v) = R(mu_v) D_v(l) / mu_l, D_v the LTC in a
-// frame turned about the normal so v has no y component (Materials_Cutover.md M1); lobe 1 is empty. Its albedo is
+// frame turned about the normal so v has no y component; lobe 1 is empty. Its albedo is
 // color A(mu_v), A = (R + X) / 2 from the table. It samples the LTC of v (exact for the first half, an unbiased proposal for
 // the whole). Where the table holds no lobe (its zero entries, where R is 0 too) that LTC samples the cosine. CPU twin: SlabCore
 // SlabKinds.cpp FuzzClosureKindModel. Included by slabKinds.hlsli; needs slabSurface.hlsli's types and helpers.

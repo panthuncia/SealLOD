@@ -38,7 +38,7 @@ namespace slab::mg::library {
 	};
 
 	// The names of the functions the table holds, in its order: brlib's, then MaterialX's stdlib definitions of values that a node
-	// graph implements (ND_place2d_vector2, ND_tiledimage_color3, ND_checkerboard_color3, ...; W130), which the node table
+	// graph implements (ND_place2d_vector2, ND_tiledimage_color3, ND_checkerboard_color3, ...), which the node table
 	// (MaterialNodeDefs.h) has no row for.
 	std::vector<std::string> LibraryFunctionNames();
 

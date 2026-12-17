@@ -55,7 +55,7 @@ namespace USDLoader {
 	// description names) becomes that set's texcoord: texture sets are not named streams. The rest stay geompropvalue streams.
 	void BindNetworkUvSets(slab::mg::ProceduralGraph& network, const std::vector<std::string>& uvSetNames);
 
-	// UsdUVTexture's sourceColorSpace as UsdPreviewSurface states it (CS2, W145): sRGB, raw, or auto: the file's own colour
+	// UsdUVTexture's sourceColorSpace as UsdPreviewSurface states it: sRGB, raw, or auto: the file's own colour
 	// space, else sRGB for an 8-bit image of three or four channels, raw otherwise (an unreadable file: its rgb output).
 	// The header of the image a texture's logical path resolves to (a file, or bytes inside a package); cached per resolved path.
 	std::optional<br::import::ImageHeaderInfo> ReadUsdImageHeader(const std::string& logicalPath, const pxr::UsdStageRefPtr& stage);

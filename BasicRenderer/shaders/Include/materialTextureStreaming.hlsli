@@ -342,7 +342,7 @@ float4 SampleStreamingMaterialTexture2DGrad(
         RecordTextureStreamingFeedback(streamingInfo, streamingTextureID, dUVdx * texelScale, dUVdy * texelScale);
 #if defined(BR_TEXTURE_STREAMING_REQUEST_OBSERVER)
         // The descriptor stands in for a texture with no image. A streamed texture told the observer through its feedback;
-        // one without streaming (or without a row yet) records none, so tell it here that the texture has no image (D63).
+        // one without streaming (or without a row yet) records none, so tell it here that the texture has no image.
         if ((streamingInfo.flags & kTextureStreamingFlagEnabled) == 0u || streamingInfo.totalMipCount <= 1u)
             BR_TEXTURE_STREAMING_REQUEST_OBSERVER(streamingTextureID, 30u, 31u);
 #endif
@@ -451,7 +451,7 @@ float SampleStreamingMaterialTexture2DGrad(
         RecordTextureStreamingFeedback(streamingInfo, streamingTextureID, dUVdx * texelScale, dUVdy * texelScale);
 #if defined(BR_TEXTURE_STREAMING_REQUEST_OBSERVER)
         // The descriptor stands in for a texture with no image. A streamed texture told the observer through its feedback;
-        // one without streaming (or without a row yet) records none, so tell it here that the texture has no image (D63).
+        // one without streaming (or without a row yet) records none, so tell it here that the texture has no image.
         if ((streamingInfo.flags & kTextureStreamingFlagEnabled) == 0u || streamingInfo.totalMipCount <= 1u)
             BR_TEXTURE_STREAMING_REQUEST_OBSERVER(streamingTextureID, 30u, 31u);
 #endif

@@ -749,7 +749,7 @@ namespace {
 				1.0e-2, "max |a - b| / max(|b|, 1e-3) over 210 pairs");
 			++cases;
 		}
-		// W126 (CS2): a Fresnel or Frame factor scales the single-scattering lobe only; the compensation lobe and the diffuse come
+		// A Fresnel or Frame factor scales the single-scattering lobe only; the compensation lobe and the diffuse come
 		// from the closure with the extension baked. A white furnace (F0 = F90 = 1, no diffuse) under a strong anisotropy keeps
 		// its energy near 1, and a white dielectric (diffuse albedo 1) under a film reflects no more than it receives.
 		{
@@ -776,7 +776,7 @@ namespace {
 			const Vec3 n{ 0.0, 0.0, 1.0 };
 			const SlabSurfaceModel plain = surfaceOf(white, n, {});
 			const SlabSurfaceModel stretched = surfaceOf(white, n, { words(AnisotropyExtension(), { 0.9, 1.0, 0.0, 0.0 }, 1.0) });
-			// Before W126: the anisotropic factor on the base's whole specular, compensation lobe included.
+			// The old rule: the anisotropic factor on the base's whole specular, compensation lobe included.
 			const RecordExtension stretchWords = words(AnisotropyExtension(), { 0.9, 1.0, 0.0, 0.0 }, 1.0);
 			SurfaceExtension stretch;
 			stretch.kind = stretchWords.kind;
@@ -805,14 +805,14 @@ namespace {
 				worstStretched = (std::max)(worstStretched, std::abs(albedo(stretched, v) - 1.0));
 				worstBefore = (std::max)(worstBefore, std::abs(stretchedBefore(v) - 1.0));
 			}
-			std::printf("W126 furnace: |E - 1| isotropic %.4f, anisotropy 0.9 %.4f (before W126 %.4f)\n", worstPlain, worstStretched, worstBefore);
-			Within("W126: a white furnace under anisotropy keeps its energy", worstStretched, 0.06, "the RMS bake's compensation");
+			std::printf("extension furnace: |E - 1| isotropic %.4f, anisotropy 0.9 %.4f (factor on the whole specular %.4f)\n", worstPlain, worstStretched, worstBefore);
+			Within("a white furnace under anisotropy keeps its energy", worstStretched, 0.06, "the RMS bake's compensation");
 			SlabParameters dielectric1;
 			dielectric1.diffuseAlbedo = Splat(1.0);
 			dielectric1.f0 = Splat(0.04);
 			dielectric1.roughness = 0.4;
 			const SlabSurfaceModel film = surfaceOf(dielectric1, n, { words(ThinFilmExtension(), { 1.0, 380.0, 1.6 }, 1.0) });
-			// Before W126 the factor scaled the base's whole specular and the diffuse kept the base's complement.
+			// Under the old rule the factor scaled the base's whole specular and the diffuse kept the base's complement.
 			const SlabSurfaceModel bare = surfaceOf(dielectric1, n, {});
 			const RecordExtension filmWords = words(ThinFilmExtension(), { 1.0, 380.0, 1.6 }, 1.0);
 			SurfaceExtension filmExtension;
@@ -842,8 +842,8 @@ namespace {
 				most = (std::max)(most, albedo(film, v));
 				mostBefore = (std::max)(mostBefore, before(v));
 			}
-			std::printf("W126 film over a white dielectric: largest E %.4f (before W126 %.4f)\n", most, mostBefore);
-			Within("W126: a film over a white dielectric reflects about what it receives", (std::max)(most - 1.0, 0.0), 0.03,
+			std::printf("film over a white dielectric: largest E %.4f (factor on the whole specular %.4f)\n", most, mostBefore);
+			Within("a film over a white dielectric reflects about what it receives", (std::max)(most - 1.0, 0.0), 0.03,
 				"3%: the diffuse's complement is the baked closure's (Schlick at the film's average F), not the film's own albedo per direction");
 		}
 		// A Fresnel or Frame extension on a Fuzz closure is refused, as a Distribution one is.

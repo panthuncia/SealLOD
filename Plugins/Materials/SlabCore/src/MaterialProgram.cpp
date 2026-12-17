@@ -313,7 +313,7 @@ namespace slab::mg {
 		return out.str();
 	}
 
-	// --- The displacement bound (W18) --------------------------------------------------------------------------------------
+	// --- The displacement bound --------------------------------------------------------------------------------------------
 
 	namespace {
 		struct Interval {
@@ -418,7 +418,7 @@ namespace slab::mg {
 				Range out{};
 				const Node &n = m_g.body.nodes[port.node];
 				if (n.cls == NodeClass::External && n.external < m_g.externals.size()) {
-					// A host value whose range the host states (W37); any other external value is unbounded.
+					// A host value whose range the host states; any other external value is unbounded.
 					const ExternalDecl &decl = m_g.externals[n.external];
 					if (decl.read != ExternalRead::Value) return out;
 					if (const auto it = m_hostValues.find(decl.name); it != m_hostValues.end()) out.fill({ it->second.low, it->second.high });

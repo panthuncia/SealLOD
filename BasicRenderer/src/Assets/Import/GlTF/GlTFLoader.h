@@ -28,7 +28,7 @@ namespace GlTFLoader {
 		const br::import::ImportSettings& settings = {});
 
 	// The file's materials as a live import makes their program sources (GltfSceneRealizer::GetMaterial), their textures requested
-	// without samplers: device-free, for the demo preprocess to compile the programs the current glTF builder makes (CS2, D106).
+	// without samplers: device-free, for the demo preprocess to compile the programs the current glTF builder makes.
 	std::vector<MaterialGraphSource> MaterialGraphSourcesOfFile(const std::string& filePath, const br::import::ImportSettings& settings = {});
 
 	// The file as a scene cache holds it, for CLodCacheTool to write into its scene manifest: the parts of the meshes

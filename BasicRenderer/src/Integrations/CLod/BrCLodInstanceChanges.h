@@ -17,7 +17,7 @@
 // Components::RenderTransformUpdated, as virtual shadow invalidation read them before the contract.
 //
 // The GPU does not read the transforms the scene sync just wrote. A frame binds the scene's published object buffers
-// (PublishedObjectBufferState), whose instance transform version can trail the writes by a few frames, idle included (D124).
+// (PublishedObjectBufferState), whose instance transform version can trail the writes by a few frames, idle included.
 // CLod invalidates shadow pages under the bounds the GPU reads, so a change is reported against the published version:
 // moved every frame from the write until the frame's version holds the object's last write (its convergence upload, which
 // makes the previous transform the current one), then settled once. Reported settled while the GPU still had the old

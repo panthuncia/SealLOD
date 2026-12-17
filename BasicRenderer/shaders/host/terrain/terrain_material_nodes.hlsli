@@ -66,7 +66,7 @@ void TerrainOcclusionNode(MaterialsHostSample s, float3 position, float3 positio
 static TerrainHostFeedback g_brTerrainBakeFeedback;
 
 // The texel's layer context, built by each layer node: a static copy of it, kept for the next node, read back zeros in some
-// programs (D73), so it is not cached.
+// programs, so it is not cached.
 bool BrTerrainBakeContext(float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet, int sampleFlags,
     out TerrainLayerContext ctx)
 {
@@ -405,7 +405,7 @@ void BrTerrainLandAdjust(MaterialsHostSample s, float3 position, float3 dpdx, fl
 }
 
 // The sample's layer context (TerrainBuildLayerContext), built by each layer node. Not cached: a static copy kept for the next
-// node read back zeros (the region's layer count 0) in some programs, though not in others (Materials_Cutover.md D73).
+// node read back zeros (the region's layer count 0) in some programs, though not in others.
 static TerrainHostFeedback g_brTerrainLayerFeedback;
 
 bool BrTerrainLayerContextAt(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet,

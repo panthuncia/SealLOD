@@ -43,7 +43,7 @@ enum class ObjectSurfaceSamplingMode : uint32_t {
     AtlasBakedHeight = 2,
 };
 
-// A source texture's colour space as its importer resolved it (USD's sourceColorSpace, CS2 W145); Default: the slot's
+// A source texture's colour space as its importer resolved it (USD's sourceColorSpace); Default: the slot's
 // semantic default (base colour and emission sRGB, the rest data).
 enum class TextureSourceColorSpace : uint8_t { Default, Srgb, Raw };
 

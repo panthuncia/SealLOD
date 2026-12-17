@@ -253,7 +253,7 @@ namespace slab::mg {
 			ClosureKind kind = ClosureKind::Slab;
 			uint32_t schema = kInvalid;
 			string label;
-			// Leaves: the registered extensions an extension node gave it (W79), in storage order after the glint (inner first), and
+			// Leaves: the registered extensions an extension node gave it, in storage order after the glint (inner first), and
 			// each one's parameter floats; staticGlint: the leaf's glint is the literal true (the compiler's ClosureExtensions rule).
 			std::vector<uint32_t> extensions;
 			std::vector<uint32_t> extensionComponents;
@@ -1485,7 +1485,7 @@ namespace slab::mg {
 				m_val[n][0] = v;
 			}
 
-			// brlib's image nodes beyond 2D (W103): br_image2darray, br_image3d and br_imagecube sample a handle from data through the
+			// brlib's image nodes beyond 2D: br_image2darray, br_image3d and br_imagecube sample a handle from data through the
 			// module's materialTextureDims.hlsli (no host function: these textures are resident and report no streaming feedback),
 			// with the coordinate's gradients. MaterialX's v points up, D3D's down: texcoord's v is flipped, as image's; a cube's
 			// direction is passed as it is. A file input that is not a handle from data has no texture: the node reads its default.
@@ -1772,7 +1772,7 @@ namespace slab::mg {
 			// the cell's header, the provider's export and state named by their resources (each optional: absent, the list is empty).
 			// Returns the MaterialsList variable, or empty after reporting an addressing with no generated accessor.
 			string ListOpen(NodeId n, const ProviderRegistration &provider) {
-				// Once per list and coordinate in a scope (W104): the open is cached like an implicit input, so it is forgotten after
+				// Once per list and coordinate in a scope: the open is cached like an implicit input, so it is forgotten after
 				// the lazy block or loop it was first made in.
 				const string key = "list:" + provider.name;
 				if (const auto it = m_implicit.find(key); it != m_implicit.end()) {
@@ -2156,7 +2156,7 @@ namespace slab::mg {
 			}
 
 			// A fold's loop: n = clamp(count, 0, max) elements, the body's nodes emitted inside the loop with the index reading the
-			// loop counter, their inputs from outside emitted before it (and the record lists they read opened before it, W104).
+			// loop counter, their inputs from outside emitted before it (and the record lists they read opened before it).
 			void EmitFold(NodeId n) {
 				const Node &node = m_g.body.nodes[n];
 				const NodeDef &def = GetNodeDef(node.def);
@@ -2594,7 +2594,7 @@ namespace slab::mg {
 				return -1;
 			}
 
-			// An extension node (OP8.1b, W79): the compiler pushed it down to one leaf (MaterialCompiler.cpp PushExtension), so its
+			// An extension node (OP8.1b): the compiler pushed it down to one leaf (MaterialCompiler.cpp PushExtension), so its
 			// surface is a closure, a field or custom surface, or an extension node over one. The leaf is copied with the kind
 			// appended to its registered extensions and its parameters in extensionParameters (record order; the kernel encodes them
 			// with the kind's Encode), under ClosureExtensions' rule: none on a Fuzz closure, distinct kinds, two at most with the

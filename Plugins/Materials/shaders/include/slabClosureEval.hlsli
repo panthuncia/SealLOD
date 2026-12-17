@@ -120,7 +120,7 @@ float3 SlabEvaluateSpecular(SlabClosure closure, SlabClosureTerms terms, float3 
     return f * (d * g2 / (4.0f * l.z * v.z)) + SlabMultipleScatteringFresnel(closure.f0, closure.f90, terms.ggxAverage) * shape;
 }
 
-// SlabEvaluateSpecular's two lobes apart (Materials_Cutover.md W126): the single-scattering GGX lobe D G2 F / (4 mu_l mu_v), and
+// SlabEvaluateSpecular's two lobes apart: the single-scattering GGX lobe D G2 F / (4 mu_l mu_v), and
 // the compensation lobe F_ms f_ms(l, v). Their sum is SlabEvaluateSpecular.
 float3 SlabEvaluateSpecularSingle(SlabClosure closure, float3 l, float3 v)
 {

@@ -121,7 +121,7 @@ namespace slab {
 		// extension goes to strength 0, the smooth lobe; a Fresnel or Frame one would bake into the closure). Plans emit it in
 		// two places: before a Merge whose union of the two closures' extension kinds would pass kMaxExtensionsPerClosure, for
 		// the second closure's kinds that would not fit (highest index first), so the merge's shape (UnionExtensionKinds) and
-		// its values (MergeExtensions) keep the same kinds (W78); and as the first of the byte cap's two last resorts
+		// its values (MergeExtensions) keep the same kinds; and as the first of the byte cap's two last resorts
 		// (Materials_Storage_Layout.md §7), only while the record is over its cap (or holds more than kRecordMaxExtensions
 		// extensions), on the closure's last extension. The other last resort, after it, is ToSlab of a registered kind's closure.
 		DropExtension = 3,

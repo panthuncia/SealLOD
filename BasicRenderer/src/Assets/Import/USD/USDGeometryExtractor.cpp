@@ -2725,7 +2725,7 @@ StageExtractionResult ExtractAllFromStage(
 	const auto requiredUvSetNamesFor = [](const UsdShadeMaterial& material) {
 		std::vector<std::string> names = { "st" };
 		if (const std::optional<MaterialGraphSource> source = USDMaterialCache::ExtractMaterialGraphSource(material)) {
-			// A document's geompropvalue reads too (CS2, W143).
+			// A document's geompropvalue reads too.
 			const std::vector<std::string> streams = source->kind == MaterialGraphSourceKind::Network
 				? USDLoader::MaterialNetworkStreams(source->network)
 				: source->kind == MaterialGraphSourceKind::Document ? br::materials::MaterialDocumentStreams(source->document, source->documentMaterial)

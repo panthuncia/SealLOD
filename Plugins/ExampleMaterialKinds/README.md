@@ -17,7 +17,7 @@ Target `ORGExampleMaterialKinds` (links SlabCore publicly and the materials modu
 
 Each closure kind keeps the default cover role (a dielectric cover of its base) when it sits in a top: covers are each
 closure kind's role, not kinds of their own (plan decision Q3 (c)). `EXTERNAL_TWO_TONE`'s examples include a white case (A = B =
-1), which the generic tests' layered furnace holds at 1 under every cover (D58 and W86 closed in OP9.1).
+1), which the generic tests' layered furnace holds at 1 under every cover.
 
 ## Registration
 

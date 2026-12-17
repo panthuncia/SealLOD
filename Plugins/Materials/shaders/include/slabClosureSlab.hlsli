@@ -38,7 +38,7 @@ SlabClosure SlabClosureSlabParameters(SlabSurfaceClosure c)
     return closure;
 }
 
-// A Slab closure under Fresnel or Frame extensions (Materials_Cutover.md W126, CS2), not multiplied by the cosine. `factor`, the
+// A Slab closure under Fresnel or Frame extensions (CS2), not multiplied by the cosine. `factor`, the
 // product of the extensions' factors (surfaceLighting.hlsli MaterialsLightingExtension), scales the single-scattering lobe of `c`
 // alone. The compensation lobe and the diffuse are those of `baked`, `c` with its Fresnel and Frame extensions baked into F0,
 // F90 and roughness by each kind's Bake (the film's average F, the anisotropic lobe's RMS roughness), so the multiple scattering

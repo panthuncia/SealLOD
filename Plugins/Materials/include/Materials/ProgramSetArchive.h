@@ -18,7 +18,7 @@
 // in the archive's entry format), which the next offline compile folds into the archive and deletes. So programs only a runtime
 // makes (a script's document, an importer's content the offline compile is not given) are compiled offline too.
 //
-// Dropping unused entries (ProgramSetEntryExpired; D108). Two kinds of entry go stale for different reasons. A program the
+// Dropping unused entries (ProgramSetEntryExpired). Two kinds of entry go stale for different reasons. A program the
 // host's content gives is gone once the content stops giving it, so it is dropped after kProgramSetKeepGenerations offline
 // compiles of the whole content without it. A program only a runtime registers says nothing by its absence: the launch that
 // makes it may just not have run lately, however many offline compiles ran since. It is dropped only when, besides, no runtime
@@ -40,8 +40,8 @@ namespace slab::mg {
 
 namespace materials {
 
-	// 1: OP9.7. 2: CS1 (an entry carries its program's link, ProgramSetEntry::bound and unbound; W148). 3: CS-P (lastSeenDay and
-	// lastContent; D108). Version 2 archives and usage files are read too, their entries with both at 0.
+	// 1: OP9.7. 2: CS1 (an entry carries its program's link, ProgramSetEntry::bound and unbound). 3: CS-P (lastSeenDay and
+	// lastContent). Version 2 archives and usage files are read too, their entries with both at 0.
 	inline constexpr uint32_t kProgramSetArchiveVersion = 3;
 	inline constexpr uint32_t kProgramSetArchiveOldestRead = 2;
 	inline constexpr const char *kProgramSetArchiveFile = "program_set.bin";
@@ -79,7 +79,7 @@ namespace materials {
 		std::string fileName;    // p_<identity>.hlsli
 		std::string ns;          // the generated namespace
 		// A material it was made for (diagnostics only). Of the materials an offline compile saw giving the program, the smallest by
-		// name, then options, then graph bytes; `options` and `source` are that material's, so archives are byte-comparable (D94).
+		// name, then options, then graph bytes; `options` and `source` are that material's, so archives are byte-comparable.
 		std::string name;
 		std::string options;     // the host's name for the compile options (the host maps it back)
 		bool hostDebug = false;  // the host's evaluation debug dimensions (a terrain binding)
@@ -89,7 +89,7 @@ namespace materials {
 		uint32_t lastSeenDay = 0; // the day it did (ProgramSetToday); 0: unknown (a version 2 entry)
 		// The generation whose content last gave it; 0 for a program only runtimes register.
 		uint32_t lastContent = 0;
-		// The program's link (slab::mg::Program::providerVersions and unboundProviders; W148): the providers it bound, with their
+		// The program's link (slab::mg::Program::providerVersions and unboundProviders): the providers it bound, with their
 		// versions, and the names it left unbound. An offline compile compiles the source against the registry that binds exactly
 		// these (ProgramSetLinkMatches), not against each registry until one reproduces the identity.
 		std::vector<std::pair<std::string, uint32_t>> bound;
@@ -99,7 +99,7 @@ namespace materials {
 	// An entry's link from its compiled program (ProgramSetEntry::bound and unbound).
 	void SetProgramSetLink(ProgramSetEntry &entry, const slab::mg::Program &program);
 	// Whether `registry` binds exactly the entry's link: each bound provider registered at its version, and no unbound name
-	// registered. The registry an offline compile reproduces the entry's program with (W148).
+	// registered. The registry an offline compile reproduces the entry's program with.
 	bool ProgramSetLinkMatches(const ProgramSetEntry &entry, const slab::mg::ProviderRegistry &registry);
 
 	// Today as entries record it: whole days since 1970-01-01, UTC.

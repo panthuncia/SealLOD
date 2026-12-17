@@ -71,7 +71,7 @@ public:
 	static void AppendTextureDisplayRequirements(
 		const Material& material, std::vector<br::render::ArtifactRequirement>& requirements);
 	// A row artifact's acceptance: applies it, or retires it quietly when a newer source revision of the row was applied first
-	// (superseded, D61: true, and the material is dirtied again). False when it is refused.
+	// (superseded: true, and the material is dirtied again). False when it is refused.
 	bool ApplyMaterialRowArtifact(const br::render::MaterialRowArtifact& row);
 	// Dirties a material by id from any thread (as MarkMaterialDirty).
 	void RedirtyMaterial(uint32_t materialID);
@@ -172,7 +172,7 @@ private:
 	std::atomic_uint64_t m_rowRequestsAccepted{ 0 };
 	std::atomic_uint64_t m_rowsApplied{ 0 };
 	std::atomic_uint64_t m_rowsRefused{ 0 };
-	std::atomic_uint64_t m_rowsSuperseded{ 0 }; // row artifacts retired because a newer revision applied first (D61)
+	std::atomic_uint64_t m_rowsSuperseded{ 0 }; // row artifacts retired because a newer revision applied first
 	std::atomic_uint32_t m_lastRequestedRowMaterial{ 0 };
 	// Dirty-material rows are rebuilt and journaled on the serialized material
 	// acceptance domain, never on the renderer thread.
@@ -324,7 +324,7 @@ private:
 		// The material's technique (OP6.5): its raster flags and whether it blends, for the program key (UpdateRowRasterKeys).
 		uint32_t techniqueRasterFlags = 0;
 		bool techniqueBlend = false;
-		uint32_t descriptionCoverageUvSet = 0; // DescriptionCoverageUvSet of the row's description (CS2, W7)
+		uint32_t descriptionCoverageUvSet = 0; // DescriptionCoverageUvSet of the row's description
 	};
 	std::vector<MaterialGpuUploadSignature> m_materialUploadSignatures;
 	void JournalMaterialRow(unsigned int materialSlot);

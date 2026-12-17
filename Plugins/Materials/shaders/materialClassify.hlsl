@@ -50,7 +50,7 @@ void ClearMaterialCountersCS(uint3 tid : SV_DispatchThreadID)
         recordCursor[0] = 0u;
     }
     // The compose lists' commands (OP7.6): empty each frame. The compose buffers are optional slots: a classification without
-    // Options::compose (the ray hits') does not declare them and never reaches these reads (D47).
+    // Options::compose (the ray hits') does not declare them and never reaches these reads.
     if (tid.x == 0u && (MATERIALS_COMPOSE_FLAGS & MATERIALS_COMPOSE_LISTS_ON) != 0u)
     {
         RWStructuredBuffer<uint> commands = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Materials::Slot::Evaluation::ComposeCommands)];

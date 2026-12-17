@@ -220,7 +220,8 @@ constant handles.
 - `PathTrace`: 1.762 against 1.783 ms (within noise).
 - Every other pass is within noise.
 
-The cost is the list's loads and the opens repeated per read (Materials_Cutover.md W104), not divergence: the floor's
+The cost is the list's loads and the opens repeated per read (the generator then opened a list at every read; since OP9.3 it opens
+it once per function body and coordinate), not divergence: the floor's
 handles vary per world tile. `fold` (OP9.3) reads one element's fields once per iteration, so it pays the open once.
 
 **LS6's cost, measured (OP9.4, 2026-12-15).** Both terrain forms run from the terrain module's document
@@ -232,7 +233,7 @@ RVT's surface its default).
 - The demo terrain (no RVT: every pixel evaluates its layers, which is what the RVT bake does per texel), stochastic,
   `terrain-examples` cost case: custom 6.588 and 6.522 ms, land 13.711 and 13.718 ms (2.1x). The examples: `M_terrain_land_rules`
   11.893, `M_terrain_custom_rules` 9.136 ms.
-- Where it goes: each layer node rebuilds the region's context (no sharing between nodes, D73), the fold merges a slab per
+- Where it goes: each layer node rebuilds the region's context (no sharing between nodes), the fold merges a slab per
   element through the fit, and the occlusion is a second fold over the same list. Even where the RVT page is resident the
   loop runs, with every element skipped.
 
@@ -264,15 +265,13 @@ The custom node is the one that meets the 3% rule; it stays the default and the 
   cross (SaveLab's terrain: normals mean_rel 5.0%, lit HDR 4.0%, plan §11.5 OP9.4 "As built"), and an RVT baked from the
   graph carries the difference.
 - (OP9.4) Nodes cannot share work: each layer node of a fold rebuilds what its layers have in common (the terrain's region
-  lookup and basis), since a `static` cache between node calls read back zeros in some programs (Materials_Cutover.md D73).
+  lookup and basis), since a `static` cache between node calls read back zeros in some programs.
 - (OP9.4) A host's per-pixel surface adjustments (CLod's normal spread, a Reyes normal blend) apply to each fold element and
   to the default, not to the merged result (close to, not equal to, the custom node's adjustment of the blended surface;
   Materials_Cutover.md W112).
 - (LS4) There is no `normalize` combine: normalising over a list is two folds, the first computing what the weights need
   (language reference §3.8, "Pattern"). A list is read twice for it.
 - (LS4) `argmax` keeps the first element with the strictly largest key; with no element it gives the default and key 0.
-- (LS4) A fold's `default` is passed to the body only when the body reads it: the coverage slice treats a call
-  as reading every argument (W110), so the loader drops an unread `default`.
 - (LS4) Image-based light keeps a Distribution extension's smooth lobe, so an `argmax` fold's dominant glint reflects the
   environment's sun smooth in raster and sparkling in path tracing; `M_fold_argmax`'s raster against path traced tolerance
   is 0.07, not 0.05 (W136).
@@ -287,8 +286,7 @@ The custom node is the one that meets the 3% rule; it stays the default and the 
 - (OP9.4) The terrain's overlay source composes the module's evaluation in both forms, so meshes blended into a land-form
   terrain take the custom form's surface (W115).
 - (OP9.4) The land form's RVT bake recovers albedo and metallic from the merged slab by luminance; small metallics on dark
-  layers are lost (W120). It compiles the land program for one row, terrain set 0 (W113), and its bake variant is compiled
-  when a land-form graph is first built, not by the preprocessor (W116). It marks more pages short of a source texture and
+  layers are lost (W120). It compiles the land program for one row, terrain set 0 (W113). It marks more pages short of a source texture and
   re-renders more of them than the custom form's bake (D75, open).
 - (OP9.4) The land form's glint coordinate and footprint come from the world position's gradients through the graph, not
   the custom node's tangent-plane footprint; the glints' filter width differs slightly at grazing angles (W114).

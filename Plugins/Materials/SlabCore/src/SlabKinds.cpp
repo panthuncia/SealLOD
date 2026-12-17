@@ -227,7 +227,7 @@ namespace slab {
 			}
 
 			// The reciprocal lobe (f(l, v) + f(v, l)) / 2 of the LTC lobe f(l, v) = R(mu_v) D_v(l) / mu_l, D_v the LTC density
-			// in v's azimuth frame (Materials_Cutover.md M1: the LTC lobe alone is not reciprocal, 0.22 of the response at
+			// in v's azimuth frame (the LTC lobe alone is not reciprocal, 0.22 of the response at
 			// the worst pair). Its directional albedo is A = (R + X) / 2 (SlabTables.h); its sampler stays the LTC of v.
 			SurfaceResponse EvaluateLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v) const override {
 				SurfaceResponse r;
@@ -781,7 +781,7 @@ namespace slab {
 		const Registry& r = TheRegistry();
 		const std::vector<const ClosureKindModel*> closures = r.closures.Registered();
 		const std::vector<const CoverKindModel*> covers = r.covers.Registered();
-		// One dispatch per interface, each over the registered kinds of that interface (OP9.5b; W77 closed).
+		// One dispatch per interface, each over the registered kinds of that interface (OP9.5b).
 		const std::vector<const ExtensionKindModel*> extensions = r.extensions.Registered();
 		uint32_t recordWords = 4, units = 1;
 		for (const ClosureKindModel* kind : closures) recordWords = (std::max)(recordWords, kind->RecordWords());
@@ -796,7 +796,7 @@ namespace slab {
 			   "// 16-byte unit and a registered kind's record is 16 bytes; registered kinds widen them to what they declare.\n";
 		out += std::format("#define SLAB_REGISTERED_CLOSURE_KIND_COUNT {}u\n", closures.size());
 		// Registered closure kinds with their own cover role (ClosureKindModel::CoverModel): a program's coverage statistics need
-		// the kinds' dispatch only when some exist (materialProgram.hlsli, MaterialsKindLeafTransmittance; Materials_Cutover.md W84).
+		// the kinds' dispatch only when some exist (materialProgram.hlsli, MaterialsKindLeafTransmittance).
 		size_t ownCovers = 0;
 		for (const ClosureKindModel* kind : closures) ownCovers += kind->CoverModel() != nullptr ? 1u : 0u;
 		out += std::format("#define SLAB_REGISTERED_COVER_CLOSURE_KIND_COUNT {}u\n", ownCovers);

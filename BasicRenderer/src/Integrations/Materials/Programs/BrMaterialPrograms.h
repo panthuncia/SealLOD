@@ -28,7 +28,7 @@
 //                    built (stage 7, below); ~0: the fixed hit shade
 //     displacement   uint4: (displacement case, instance row, UV set, bound) while the row's Reyes patches displace through its
 //                    program (stage 4c2, below): the UV set its displacement slice reads and the program's bound over the
-//                    instance's values (asfloat; ProgramRuntime::DisplacementBound, W18), so the dicing reads no material row (OP6.4);
+//                    instance's values (asfloat; ProgramRuntime::DisplacementBound), so the dicing reads no material row (OP6.4);
 //                    (0, 0, 0, 0): the fixed row displaces (terrain) or nothing does
 //     forwardBuckets uint2: its program's raster buckets + 1 for unskinned and skinned geometry, while the row is live on a
 //                    blended program with that forward bucket live (stages 6 and 6c, below) or on a programmable coverage's
@@ -317,7 +317,7 @@ namespace br::render {
 	// Whether a live program stores 4-closure pixels (the specular IBL pass draws them apart, with the 4-closure surface).
 	bool BrMaterialProgramsHaveFourClosures();
 	// Whether a bin had no pixels at the last pixel count readback (the evaluate pass's test switch BR_TEST_SKIP_EMPTY_BINS, which
-	// measures what empty steps cost; Materials_Cutover.md P1). Thread-safe.
+	// measures what empty steps cost). Thread-safe.
 	// BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY: every published family of the materials starts at this capacity instead of its own
 	// (the program table's, and the materials module's classification buffers, in bins), so content grows them (a test of growth
 	// under load). 0: unset.
@@ -382,7 +382,7 @@ namespace br::render {
 		bool RowHasBinding(uint32_t materialRow) const {
 			return m_liveRows.contains(materialRow) || m_rowInstances.contains(materialRow) || m_rowProxies.contains(materialRow);
 		}
-		// Whether a scripted binding (Bind) holds the row. Scripted binds outrank content offers (D64): the host leaves such a row
+		// Whether a scripted binding (Bind) holds the row. Scripted binds outrank content offers: the host leaves such a row
 		// alone when a content compile result or offer for it arrives, whatever the order. UnbindRow releases the row.
 		bool IsScriptedRow(uint32_t materialRow) const { return m_scriptedRows.contains(materialRow); }
 		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
@@ -415,13 +415,13 @@ namespace br::render {
 		void SetFootprintSink(FootprintSink sink) { m_footprintSink = std::move(sink); }
 		// Any thread. Live rows whose textures have not had their first footprint yet: a readback asked for after the row went
 		// live has not shown it, and two such readbacks have not passed without it (a row off screen). Readiness waits for them,
-		// since until then a streamed texture holds only its bootstrap mip (Materials_Cutover.md D12).
+		// since until then a streamed texture holds only its bootstrap mip.
 		uint32_t AwaitingFootprintRows() const { return m_footprintFeedback.AwaitingRows(); }
 		// The per-bin pixel counts the classification writes (Materials::Evaluation::PixelCounts, the materials module's), read back
 		// for coalescing through the family's resolver (the newest published version).
 		void SetPixelCountResolver(std::shared_ptr<org::IResourceResolver> counts) { m_pixelCounts = std::move(counts); }
 		// The hit classification's per-bin counts (the reflection hits'), read back beside the pixel counts: their bins with hits
-		// and their total are logged when they change (a launch's reflection workload, which the gate compares launches by, W40).
+		// and their total are logged when they change (a launch's reflection workload, which the gate compares launches by).
 		void SetHitCountResolver(std::shared_ptr<org::IResourceResolver> counts) { m_hitCounts = std::move(counts); }
 
 		using Stats = BrMaterialProgramTableStats;
@@ -470,7 +470,8 @@ namespace br::render {
 			std::optional<uint32_t> fillAfter = {}) const;
 		// The GPU-modified footprint words' next version, posted only when the feedback grows: every word empty, at its size.
 		void PostFootprints();
-		// D13: a displacing row's height textures asked for at once, at bind and when it goes live, rather than after a readback.
+		// A displacing row's height textures asked for at once, at bind and when it goes live, rather than after a readback: until
+		// a footprint arrives, the surface dices from its height's bootstrap mip.
 		void ReportDisplacementTextures(::materials::InstanceHandle instance);
 		// Rows noted with voxel geometry since the last commit: the programs bound to them want their voxel variant.
 		void TakeVoxelGeometryRows();
@@ -480,10 +481,10 @@ namespace br::render {
 		uint32_t EnsureProgram(const MaterialProgramBinding& binding, std::string& error);
 		// Instances are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
 		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances. The table keeps the
-		// runtime's handles (W8) and writes their rows into the binding words.
+		// runtime's handles and writes their rows into the binding words.
 		::materials::InstanceHandle AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const ::materials::ResolveProgramTexture& resolve);
-		// Gives the runtime the ranges of the renderer's displacement scales (br.displacement_scale, terrain.displacement_scale;
-		// W37), which the displacement bounds follow: the settings now. Called before a program registers and at every commit.
+		// Gives the runtime the ranges of the renderer's displacement scales (br.displacement_scale, terrain.displacement_scale),
+		// which the displacement bounds follow: the settings now. Called before a program registers and at every commit.
 		void UpdateHostValueRanges();
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
 		// variants are live where a child's are.
@@ -505,7 +506,7 @@ namespace br::render {
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
 		std::unordered_map<uint32_t, ::materials::InstanceHandle> m_liveRows;   // material row -> the instance its binding words name
 		std::unordered_map<uint32_t, ::materials::InstanceHandle> m_rowProxies; // material row -> its proxy instance, while it is bound
-		std::unordered_set<uint32_t> m_scriptedRows; // material rows a scripted binding (Bind) holds, until UnbindRow (D64)
+		std::unordered_set<uint32_t> m_scriptedRows; // material rows a scripted binding (Bind) holds, until UnbindRow
 		struct ObjectOverlay {
 			std::string source;         // the source it opts into
 			std::vector<uint32_t> rows; // the material rows it draws

@@ -172,7 +172,7 @@ add_executable(SlabReferenceTool "tools/SlabReferenceTool.cpp")
 target_link_libraries(SlabReferenceTool PRIVATE SlabCore)
 
 # The slab tables the renderer uploads are baked by SlabTablesBake into src/SlabTablesBaked.inc (slab::BakedSlabTables), which
-# SlabCore compiles: its own reference reads the tables the GPU reads (Materials_Cutover.md W82, W85). The bake tool writes the
+# SlabCore compiles: its own reference reads the tables the GPU reads. The bake tool writes the
 # file from BuildSlabTables and never reads it.
 add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
 target_link_libraries(SlabTablesBake PRIVATE SlabCore)

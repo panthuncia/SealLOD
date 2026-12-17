@@ -1,7 +1,7 @@
 // Provider libraries (Materials_Overhaul_Plan.md §11.4, OP8.2; Materials/ProviderLibrary.h): a library read into providers and
 // custom node definitions; a malformed one's diagnostics, and nothing registered from it; a late registration that recompiles
 // exactly the program whose link left the name unbound; the provider resource sets a program records and the store's union of
-// them; the serialized form against the document (W88, OP9.7b). Libraries are the test's own text (TestLibraryText.h, W151); a build
+// them; the serialized form against the document (OP9.7b). Libraries are the test's own text (TestLibraryText.h); a build
 // with MaterialX checks that it reads the same. CPU only: no host, no device.
 
 #include <algorithm>
@@ -191,8 +191,8 @@ namespace {
 
 	void TestMalformed() {
 #if MATERIALS_TESTS_MTLX
-		// What MaterialX does not read (W88: MaterialX reads the document; its message follows), and two definitions of one name:
-		// refused before MaterialX reads the document (which would keep the first, W153).
+		// What MaterialX does not read (MaterialX reads the document; its message follows), and two definitions of one name:
+		// refused before MaterialX reads the document (which would keep the first).
 		for (const auto& [text, message] : { std::pair<std::string, const char*>{ "<materialx><nodedef name=\"a\">", "the provider library does not read" },
 				 { "<materialx>\n<nodedef name=\"a\"></implementation>\n</materialx>", "the provider library does not read" },
 				 { "<document/>", "the provider library does not read" },
@@ -232,7 +232,7 @@ namespace {
 			DiagnosticCode::ProviderInvalid, "surface node ND_s declares no brshape");
 		ExpectRejected(Wrap(R"(<nodedef name="ND_t" node="t"><input name="x" type="float3" /><output name="out" type="float" /></nodedef>
 <implementation name="I" nodedef="ND_t" target="brhlsl" file="f" function="F" />)"),
-			DiagnosticCode::ProviderInvalid, "bad.mtlx: nodedef ND_t/input x: input x has unknown type 'float3'"); // the element's path (W152)
+			DiagnosticCode::ProviderInvalid, "bad.mtlx: nodedef ND_t/input x: input x has unknown type 'float3'"); // the element's path
 		ExpectRejected(Wrap(R"(<br_external name="e" type="float"><input name="default" type="float" value="0" /></br_external>)"),
 			DiagnosticCode::ProviderInvalid, "has no name input");
 		ExpectRejected(Wrap(R"(<br_external name="e" type="float" brdomain="sky"><input name="name" type="string" value="x.y" /></br_external>)"),
@@ -535,7 +535,7 @@ namespace {
 		Require(g.samples.size() == 1u && g.samples[0].data, "the image's sample is from data");
 	}
 
-	// The serialized form (W88, OP9.7b): the elements MaterialX reads, written and read back, give the same library; the module's
+	// The serialized form (OP9.7b): the elements MaterialX reads, written and read back, give the same library; the module's
 	// loader reads it without a reader and the document with one, alike; a changed document warns, another version fails.
 	void TestSerializedForm() {
 		const auto same = [](const materials::ProviderLibrary& a, const materials::ProviderLibrary& b) {

@@ -105,7 +105,7 @@ namespace slab {
 		// at kSurfaceAlbedoTransferPoints weighted by f cos / pdf, of the product over its covers of ((1 - C) + C tau(V) tau(L) g).
 		SurfaceResponse AlbedoThroughput(const SurfaceClosure& closure, Vec3 v) const;
 		// Closure i with its Fresnel and Frame extensions baked by each kind's Bake, in order (a Slab closure; others as they are):
-		// where Evaluate takes such a closure's compensation lobe and diffuse from, and what Sample and Pdf sample (W126).
+		// where Evaluate takes such a closure's compensation lobe and diffuse from, and what Sample and Pdf sample.
 		SurfaceClosure BakedClosure(size_t i) const;
 
 		const EvaluatedSurface& Surface() const { return m_surface; }

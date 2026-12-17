@@ -73,7 +73,7 @@ br::render::ObjectStorageStats Renderer::GetObjectManagerStats() const {
 Renderer::SamplingReadinessSnapshot Renderer::GetSamplingReadinessSnapshot(bool includeExpensiveDiagnostics) const {
     SamplingReadinessSnapshot snapshot;
     const auto sceneStatus = GetSceneOverlapStatus();
-    // Pending scene work is a task the next frame found still running, not the one this frame just scheduled (D41: with a short
+    // Pending scene work is a task the next frame found still running, not the one this frame just scheduled (with a short
     // Render the sampler's after-frame check sees that one in flight nearly every frame).
     snapshot.sceneTaskInFlight = m_sceneTaskBacklogged.load();
     snapshot.sceneTaskQueuedMs = sceneStatus.lastTaskQueuedMs;
@@ -83,7 +83,7 @@ Renderer::SamplingReadinessSnapshot Renderer::GetSamplingReadinessSnapshot(bool 
     snapshot.pendingSceneSnapshotSequence = sceneStatus.pendingSnapshotSequence;
 
     if (m_pMaterialManager && !includeExpensiveDiagnostics) {
-        // Pending texture work: reloads, and demand not yet resident (D12: a streamed texture shows its bootstrap mip until
+        // Pending texture work: reloads, and demand not yet resident (a streamed texture shows its bootstrap mip until
         // the first footprint reaches streaming and its window loads).
         const auto textureStats = m_pMaterialManager->GetMaterialTextureStreamingReadinessStats();
         snapshot.pendingTextureReloads = textureStats.pendingReloadTextureCount + textureStats.pendingDemandTextureCount;

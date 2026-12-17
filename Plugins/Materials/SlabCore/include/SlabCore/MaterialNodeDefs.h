@@ -42,7 +42,7 @@ namespace slab::mg {
 		BrListCount, BrListGet,
 		// brlib folds (OP9.3): the compiler's canonical form of a bounded fold over a record list (MaterialFold.h).
 		BrFoldIndex, BrFoldSum, BrFoldArgmax, BrFoldMix,
-		// brlib image nodes beyond 2D (CS3c, W103): a texture handle from data of type brtexture2darray, brtexture3d or
+		// brlib image nodes beyond 2D (CS3c): a texture handle from data of type brtexture2darray, brtexture3d or
 		// brtexturecube, sampled by the module (materialTextureDims.hlsli). Appended, so no earlier Op's value moves.
 		BrImage2dArray, BrImage3d, BrImageCube,
 		Count,
@@ -56,7 +56,7 @@ namespace slab::mg {
 	inline bool IsBrExternalOp(Op op) { return op == Op::BrExternal || op == Op::BrListCount || op == Op::BrListGet; }
 	// The fold's combining nodes (br_fold_sum, br_fold_argmax, br_fold_mix): read per element, evaluated after the loop.
 	inline bool IsBrFoldCombineOp(Op op) { return op == Op::BrFoldSum || op == Op::BrFoldArgmax || op == Op::BrFoldMix; }
-	// brlib's image nodes of the handle types beyond 2D (W103): they sample a handle from data only, with no streaming feedback.
+	// brlib's image nodes of the handle types beyond 2D: they sample a handle from data only, with no streaming feedback.
 	inline bool IsBrImageDimsOp(Op op) { return op == Op::BrImage2dArray || op == Op::BrImage3d || op == Op::BrImageCube; }
 
 	enum class NodeDefClass : uint8_t {

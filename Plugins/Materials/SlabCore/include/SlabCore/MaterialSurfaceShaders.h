@@ -52,7 +52,7 @@ namespace slab::mg {
 	// The inputs BuildSurfaceShader reads, with their MaterialX definitions' types and defaults (a value, or a default
 	// geometric property such as Nworld), for readers without MaterialX (the network walker). Checked against MaterialX's
 	// definitions by MaterialsMtlxLoadTests. `nodedef` picks a version where defaults differ: standard_surface's 1.0.0
-	// (ND_standard_surface_surfaceshader_100) against 1.0.1 (CS2, W137).
+	// (ND_standard_surface_surfaceshader_100) against 1.0.1 (CS2).
 	struct SurfaceShaderInputDef {
 		std::string_view name;
 		BaseType type;

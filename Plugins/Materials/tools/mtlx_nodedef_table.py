@@ -69,7 +69,7 @@ def main():
             continue
         rows.append((cls, lib, nd))
     for lib, nd in brlib:
-        # brlib's image nodes (br_image2darray, br_image3d, br_imagecube; W103) are texture reads like stdlib's image.
+        # brlib's image nodes (br_image2darray, br_image3d, br_imagecube) are texture reads like stdlib's image.
         rows.append(("ours" if nd.get("nodegroup") in ("texture2d", "texture3d") else "brlib", lib, nd))
 
     inputs = []

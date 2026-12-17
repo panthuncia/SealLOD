@@ -790,7 +790,7 @@ void TextureStreamingManager::ReportTextureFootprints(std::span<const std::pair<
 	std::lock_guard lock(m_textureStreamingFeedbackMutex);
 	m_pendingTextureFootprints.insert(m_pendingTextureFootprints.end(), footprints.begin(), footprints.end());
 	// A report that asks a windowed texture for finer mips than the last tick's demand and its window give is pending work
-	// until the next tick takes it (readiness, D12). Half a mip of slack keeps footprint jitter from counting.
+	// until the next tick takes it (readiness). Half a mip of slack keeps footprint jitter from counting.
 	for (const auto& [id, footprint] : footprints) {
 		const auto found = m_tickDemand.find(id);
 		if (found == m_tickDemand.end()) continue;
@@ -1097,7 +1097,7 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 		}
 	}
 
-	// Readiness (D12): what is on screen and short of its wanted window (an upgrade in flight, or not started), and each windowed
+	// Readiness: what is on screen and short of its wanted window (an upgrade in flight, or not started), and each windowed
 	// texture's demand as this tick saw it, so ReportTextureFootprints can tell a report that asks for more.
 	{
 		uint32_t shortVisible = 0;

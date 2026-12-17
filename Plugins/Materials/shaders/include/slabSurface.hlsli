@@ -392,8 +392,8 @@ SlabSurfaceResponse SlabSurfaceAlbedoThroughput(SlabSurface s, SlabSurfaceClosur
 }
 
 // Closure i with its Fresnel and Frame extensions baked by each kind's Bake, in order (a Slab closure; others as they are):
-// what lighting takes the compensation lobe and the diffuse from, and what sampling samples (Materials_Cutover.md W126;
-// surfaceLighting.hlsli MaterialsLightingImageClosure, surfaceSampling.hlsli MaterialsSamplingClosure).
+// what lighting takes the compensation lobe and the diffuse from, and what sampling samples
+// (surfaceLighting.hlsli MaterialsLightingImageClosure, surfaceSampling.hlsli MaterialsSamplingClosure).
 SlabSurfaceClosure SlabSurfaceBakedClosure(SlabSurface s, uint i)
 {
     SlabSurfaceClosure closure = s.closures[i];
@@ -475,7 +475,7 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
             }
         }
         // A Slab closure with a Fresnel or Frame extension: the factor on its single-scattering lobe, the compensation lobe and the
-        // diffuse from its baked closure (W126); else the factor on its whole specular.
+        // diffuse from its baked closure; else the factor on its whole specular.
         SlabSurfaceResponse r;
         if (typed && closure.kind == SLAB_CLOSURE_KIND_SLAB)
         {

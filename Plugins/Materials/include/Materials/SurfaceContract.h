@@ -132,7 +132,7 @@ inline bool IsFrameTarget(const Target& target) { return target.format != Format
 // A host's resource name for each plane of its primary surface, for the helpers that name host resources rather than the
 // module's exports (TargetNames, WriteInterfaceResources, RegisterShaderInterfaces, DeclareClosureLighting). Each call takes the
 // naming of the host (or pass) it serves; an empty naming names a plane by its primary export name (a host that binds the
-// exports under the module's own names). Materials_Cutover.md W13.
+// exports under the module's own names).
 using HostNaming = std::function<std::string(const Target&)>;
 std::string HostName(const Target& target, const HostNaming& naming);
 

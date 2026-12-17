@@ -137,7 +137,7 @@ namespace slab {
 
 		// la and lb: the average lobe albedos the merge keeps (the area-weighted mean). MergeClosures passes the inputs' own,
 		// before ToSlab, so a merge of any kinds keeps their energy: ToSlab matches the diffuse at normal incidence, not on
-		// average (EXTERNAL_TWO_TONE's average moved 0.067; Materials_Cutover.md D68).
+		// average (EXTERNAL_TWO_TONE's average moved 0.067).
 		SlabParameters MergeSlabParameters(const SlabTables& t, const SlabParameters& a, const SlabParameters& b, double wa, double wb, const LobeValues& la,
 			const LobeValues& lb) {
 			const double s = wa + wb;
@@ -622,7 +622,7 @@ namespace slab {
 
 		// Appends an operation to a plan and applies it to the shape. Before a Merge whose two extension lists would union past
 		// kMaxExtensionsPerClosure, the second closure's kinds that would not fit are dropped first (highest index first), so
-		// the merge never chooses among extensions by weight (Materials_Cutover.md W78).
+		// the merge never chooses among extensions by weight.
 		void Push(FitTree& t, FitPlan& plan, const FitOp& op) {
 			if (op.kind == FitOpKind::Merge) {
 				const ExtensionKindList& a = t.nodes[op.first].closure.extensions;
@@ -776,8 +776,7 @@ namespace slab {
 			p.diffuseAlbedo[i] = std::clamp(normal.diffuse[i] / (std::max)(fon1 * (1.0 - spec1[i]), 1.0e-6), 0.0, 1.0);
 		}
 		// Never more diffuse on average than the kind: a kind whose diffuse rises away from the normal is matched at normal
-		// incidence, one whose diffuse falls is matched on average (EXTERNAL_TWO_TONE gained 0.067 of average albedo;
-		// Materials_Cutover.md D68).
+		// incidence, one whose diffuse falls is matched on average (EXTERNAL_TWO_TONE gained 0.067 of average albedo).
 		{
 			SlabParameters q = p;
 			MatchDiffuse(q, SpecularAverage(tables, p), model.AverageAlbedo(tables, k).diffuse);

@@ -4,7 +4,7 @@
 // include/SARP/RenderModule/Surface.h). The module names a plane by its export name (Materials::Surface::<plane>) and its shaders
 // read it by its slot (Materials::Slot::<plane>, which the module's passes map); these
 // are the host's, bound in MakeBrMaterialsBindings, mapped in the evaluation passes' resourceName and passed to the module's
-// helpers that name host resources (BrSurfaceHostNaming: materials::surface::HostNaming, per call; Materials_Cutover.md W13).
+// helpers that name host resources (BrSurfaceHostNaming: materials::surface::HostNaming, per call).
 #include <cstdint>
 #include <stdexcept>
 #include <string>

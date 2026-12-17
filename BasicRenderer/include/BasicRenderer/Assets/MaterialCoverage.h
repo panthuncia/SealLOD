@@ -52,7 +52,7 @@ namespace br::render {
 	// The description's coverage alone: base colour alpha times opacity alpha, on the description's UV set
 	// (DescriptionCoverageUvSet), at the material's UV transform.
 	MaterialCoverage DescriptionMaterialCoverage(const Material& material);
-	// The UV set a description's coverage reads (CS2, W7): its base colour texture's when the material reads one, else its
+	// The UV set a description's coverage reads: its base colour texture's when the material reads one, else its
 	// opacity texture's; 0 without a description. Both are read on this one set.
 	std::uint32_t DescriptionCoverageUvSet(const MaterialDescription* description, std::uint32_t materialFlags);
 

@@ -116,7 +116,7 @@ void MaterialsFitSetTransmittance(inout MaterialsClosure c, bool medium, float3 
 }
 
 // SlabFit.cpp FresnelAverageRoot: the F_avg u where p - q u = k u^2 / (1 - e u) (k = c E_avg, e = 1 - E_avg), the root that
-// tends to p / q, as 2 p / ((p e + q) + sqrt((p e - q)^2 + 4 k p)), which keeps its digits in float (D66). The denominator is
+// tends to p / q, as 2 p / ((p e + q) + sqrt((p e - q)^2 + 4 k p)), which keeps its digits in float. The denominator is
 // returned so a caller can take `otherwise` where it vanishes.
 float3 MaterialsFitFresnelAverageRoot(float3 p, float q, float k, float e, out float3 denominator)
 {
@@ -173,7 +173,7 @@ void MaterialsFitMatchAverages(inout MaterialsClosure c, float3 diffuse, float3 
 }
 
 // SlabFit.cpp MergeSlabParameters, the roughness widened by `widen` in alpha^2 (two normals' spread; 0 for one normal); la and
-// lb the average lobe albedos kept (the inputs' own before ToSlab, D68).
+// lb the average lobe albedos kept (the inputs' own before ToSlab).
 MaterialsClosure MaterialsFitMergeSlabParameters(MaterialsClosure a, MaterialsClosure b, float wa, float wb, float widen, SlabSurfaceResponse la,
     SlabSurfaceResponse lb)
 {
@@ -266,7 +266,7 @@ MaterialsClosure MaterialsFitToSlab(MaterialsClosure c)
     const float3 spec1 = MaterialsFitSpecularAlbedo(saturate(f0), saturate(f90), SlabLookupGgx(roughness, 1.0f), SlabLookupGgxAverage(roughness));
     const float fon1 = SlabLookupFon(0.0f, 1.0f);
     result.diffuseAlbedo = saturate(normal.diffuse / max(fon1 * (1.0f - spec1), 1.0e-6f));
-    // Never more diffuse on average than the kind (SlabFit.cpp ToSlab, D68).
+    // Never more diffuse on average than the kind (SlabFit.cpp ToSlab).
     MaterialsClosure averaged = result;
     MaterialsFitMatchDiffuse(averaged, MaterialsFitSpecularAverage(result), SlabClosureKindAverageAlbedo(k).diffuse);
     result.diffuseAlbedo = min(result.diffuseAlbedo, averaged.diffuseAlbedo);
@@ -844,7 +844,7 @@ void MaterialsFitApplyOp(inout MaterialsForm f, uint op)
     }
     else if (kind == MATERIALS_FIT_DROP_EXTENSION)
     {
-        // The closure's extension at index second goes; a later one moves down (SlabFit.cpp DropExtension, W78). A Distribution
+        // The closure's extension at index second goes; a later one moves down (SlabFit.cpp DropExtension). A Distribution
         // extension is dropped (the smooth lobe); a Fresnel or Frame one is baked into the closure's F0, F90 and roughness first
         // (its kind's Bake, OP9.5b).
         MaterialsClosure c = f.closures[first];

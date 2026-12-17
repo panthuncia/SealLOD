@@ -15,9 +15,9 @@
 //
 // Environment: GLTF_EXTENSIONS_DIR (default captures/gltf_extensions), GLTF_EXTENSIONS_MODES (comma list of deferred_vsm,
 // stochastic, pathtraced; default deferred_vsm), GLTF_EXTENSIONS_PT_SPP (default 64), GLTF_EXTENSIONS_PT_BOUNCES (default the
-// setting; 1 with sun_only leaves the light the spheres get from the floor out, which raster does not have: D107), GLTF_EXTENSIONS_LIGHTING (sky_sun, the
+// setting; 1 with sun_only leaves the light the spheres get from the floor out, which raster does not have), GLTF_EXTENSIONS_LIGHTING (sky_sun, the
 // default: the sun and the default environment; sun_only: the sun under MaterialBaselines' black environment; sky: the
-// environment alone, no sun: the image-based terms alone in raster, OP9.5d's D80 triage). Per mode and step: <dir>/<mode>/<step>/:
+// environment alone, no sun: the image-based terms alone in raster). Per mode and step: <dir>/<mode>/<step>/:
 // raster surface and hdr at a deterministic frame (renderer.deterministic, aligned to 64); path traced accumulation.dds.
 // <dir>/gltf_extensions.json lists the rows in step order.
 using System.IO;
@@ -156,7 +156,7 @@ public sealed class GltfExtensions : Scenario
         } else {
             var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
             ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
-            // The HDR before the upscaler, which the gate judges against path tracing (D119), is the mean of PreUpscaleFrames()
+            // The HDR before the upscaler, which the gate judges against path tracing, is the mean of PreUpscaleFrames()
             // consecutive frames ending at the same one, all in deterministic mode: the per-frame noise the upscaler's history would
             // hide averages out (CS3d). Ending there keeps the mode's window as it was (a longer one delays the next step's shadows).
             var main = ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },

@@ -44,7 +44,7 @@ namespace {
 		static ProviderRegistry registry = [] {
 			ProviderRegistry r;
 			RegisterHostProviders(r);
-			ProviderRegistration scale; // a host's displacement scale (W37)
+			ProviderRegistration scale; // a host's displacement scale
 			scale.name = "test.displacement_scale";
 			scale.type = { BaseType::Float, Space::None };
 			scale.domain = ProviderDomain::Field;
@@ -198,7 +198,7 @@ namespace {
 		Require(runtime.Instances().FreeRows() == 1u && runtime.Program(a).instances == 1u, "the last release frees the row");
 		const materials::InstanceHandle a2 = Bind(runtime, a);
 		Require(a2.Row() == a1.Row() && a2 != a1, "a freed row is reused by its layout, under a new generation");
-		// Releasing past the last use: the freed instance's handle is stale, so the extra release is refused, not counted (W8).
+		// Releasing past the last use: the freed instance's handle is stale, so the extra release is refused, not counted.
 		Require(runtime.Release(b0) && !runtime.Release(b0) && runtime.Program(b).instances == 0u, "a release past the last is refused");
 
 		// Held in its grace (instanceGraceCommits): live without uses, so a further release is a caller's error and throws.
@@ -216,7 +216,7 @@ namespace {
 		Require(threw, "a live instance released more often than retained throws");
 	}
 
-	// W8: a handle kept past its instance's release is refused by every call, also after another instance took its row, and the
+	// A handle kept past its instance's release is refused by every call, also after another instance took its row, and the
 	// row's new instance is untouched by it.
 	void TestStaleHandles() {
 		materials::ProgramRuntime runtime;
@@ -351,12 +351,12 @@ namespace {
 		Require(store.DisplacementTarget()->id == target->id, "sharing a case keeps the dispatch");
 		Require(plain.source.displacementKey == 0u, "no displacement output, no slice key");
 
-		// A displacing instance reads its height at the finest footprint at once (D13).
+		// A displacing instance reads its height at the finest footprint at once.
 		const materials::InstanceHandle row = runtime.AddInstance(1u, displacing.instance, kStreamed);
 		runtime.Retain(row);
 		const auto heights = runtime.DisplacementTextures(row);
 		Require(!heights.empty() && heights.front().second == materials::kFinestFootprint && heights.front().first >= 100u, "the height's textures at the finest footprint");
-		// Its displacement bound is the program's own (W18): mix(0, 0.25, clamp(h, 0, 1)) over the instance's values, no host's.
+		// Its displacement bound is the program's own: mix(0, 0.25, clamp(h, 0, 1)) over the instance's values, no host's.
 		{
 			const std::optional<float> bound = runtime.DisplacementBound(row);
 			Require(bound && std::abs(*bound - 0.25f) < 1e-6f, "the displacing instance's bound is its slice's range");
@@ -371,7 +371,7 @@ namespace {
 			Require(other.source.key == displacing.source.key, "other range values are the same program");
 			const std::optional<double> otherBound = DisplacementBound(*other.program, other.instance);
 			Require(otherBound && std::abs(*otherBound - 0.5) < 1e-6, "another instance's bound follows its values");
-			// A slice that reads a host value (a renderer's displacement scale, W37) is bounded by the range the host states for it,
+			// A slice that reads a host value (a renderer's displacement scale) is bounded by the range the host states for it,
 			// and a live instance's bound follows a change of the range.
 			library::OpenPBRSurfaceArguments scaled = wider;
 			scaled.name = "runtime_scaled";
@@ -522,7 +522,7 @@ namespace {
 		Require(usage.size() == 1u && unreadable == 0u && usage.front().identity == entry.identity && usage.front().source == "graph", "the usage file");
 		Require(store.TakeUsage().empty(), "usage is taken once");
 
-		// An entry carries its program's link (W148): written and read back, and it picks the registry that binds exactly it.
+		// An entry carries its program's link: written and read back, and it picks the registry that binds exactly it.
 		{
 			materials::ProgramSetEntry linked = entry;
 			linked.bound = { { "time", 1u } };
@@ -547,7 +547,7 @@ namespace {
 			Require(materials::ProgramSetLinkMatches(fromProgram, Host()), "a program's own registry binds its link");
 		}
 
-		// When an unused entry goes (D108): one the content gave after kProgramSetKeepGenerations generations without it; one only
+		// When an unused entry goes: one the content gave after kProgramSetKeepGenerations generations without it; one only
 		// runtimes register after kProgramSetKeepUsageDays besides, however many generations passed.
 		{
 			materials::ProgramSetEntry content;
@@ -586,7 +586,7 @@ namespace {
 					"a version 2 entry is read: " + why);
 		}
 
-		// Register records known usage when the source names its graph (W150), for any host.
+		// Register records known usage when the source names its graph, for any host.
 		{
 			TempDir usageTemp;
 			materials::ProgramSourceStore usageStore(usageTemp.path / "generated", usageTemp.path / "archive");
@@ -605,7 +605,7 @@ namespace {
 			Require(recorded.size() == 1u && recorded.front().identity == withGraph.program->hash.value && recorded.front().options == "content" &&
 						recorded.front().source == SerializeMaterialGraph(graph) && recorded.front().bound == withGraph.program->providerVersions,
 					"Register records the program's usage with its link");
-			// A contributor's entry (RegisterContributorProgram, W155) is the same entry under its own name and options name.
+			// A contributor's entry (RegisterContributorProgram) is the same entry under its own name and options name.
 			const materials::ProgramSetEntry contributor = materials::ProgramSourceStore::MakeUsage(*withGraph.program, withGraph.source, graph,
 				"contributor", "content", false);
 			usageStore.RecordUsage(contributor);

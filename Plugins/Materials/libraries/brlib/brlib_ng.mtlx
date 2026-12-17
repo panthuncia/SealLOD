@@ -828,7 +828,7 @@
   <!-- glTF 2.0's metallic-roughness inputs with KHR_materials_ior, KHR_materials_specular and KHR_materials_emissive_strength as a
        closure's: diffuse = base_color (1 - metallic); F0 = mix(min(F0(ior) specular_color, 1) specular, base_color, metallic) (a
        metal's F0 is its base colour, unscaled by specular); emission = emissive emissive_strength. For a base closure of any kind:
-       br_gltf_pbr_base is br_slab on them, and a registered kind's node takes them the same way (W123). -->
+       br_gltf_pbr_base is br_slab on them, and a registered kind's node takes them the same way. -->
   <nodedef name="ND_br_gltf_base_inputs" node="br_gltf_base_inputs" nodegroup="pbr" doc="glTF's metallic-roughness inputs as diffuse albedo, F0 and emission.">
     <input name="base_color" type="color3" value="1, 1, 1" doc="baseColorFactor.rgb times the texture, linear." />
     <input name="metallic" type="float" value="1" />
@@ -923,7 +923,7 @@
     <output name="out" type="brsurface" nodename="G_base" />
   </nodegraph>
 
-  <!-- UsdPreviewSurface (OP9.6, W122), as MaterialX's ND_UsdPreviewSurface_surfaceshader reads: the metallic workflow's base
+  <!-- UsdPreviewSurface (OP9.6), as MaterialX's ND_UsdPreviewSurface_surfaceshader reads: the metallic workflow's base
        (diffuse = diffuseColor (1 - metallic), F0 = mix(F0(ior), diffuseColor, metallic)), the specular workflow's base
        (diffuse = diffuseColor, F0 = specularColor; useSpecularWorkflow is structure, so the caller picks the function) and the
        clearcoat, an untinted coat of index 1.5 whose thickness and medium distance are 0.1 mm (MaterialsMtlx.h
@@ -1062,7 +1062,7 @@
   </nodegraph>
 
   <!-- KHR_materials_sheen over `base`: a fuzz of roughness sheen_roughness and colour sheen_color (clamped to [0, 1]: the
-       fibres reflect at most what reaches them), weighted by max(sheen_color) with its colour divided by that (OP9.5d, D81):
+       fibres reflect at most what reaches them), weighted by max(sheen_color) with its colour divided by that (OP9.5d):
        the spec's albedo scaling is 1 - max(sheen_color) E, and the fuzz cover passes 1 - E of what crosses it whatever its
        colour, so a whole-surface fuzz dimmed the base as much at sheen colour 1/3 as at 1. -->
   <nodedef name="ND_br_gltf_sheen" node="br_gltf_sheen" nodegroup="pbr" doc="glTF's sheen over a surface.">

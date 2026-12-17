@@ -65,4 +65,3 @@ type 80) shows where reads took their defaults.
 ## Limits
 
 - Only world-planar and UV-set addressing exist; screen and instance-index addressing are not built (Materials_Cutover.md W94).
-- No coverage program reads a view yet (W91).

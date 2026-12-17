@@ -153,8 +153,8 @@ bool MaterialsEvaluateCoverageKernel(MaterialsHostKernelInput input, MaterialsIn
     return MATERIAL_PROGRAM::EvaluateCoverage(s, row) >= MATERIAL_PROGRAM::EvaluateAlphaCutoff(s, row);
 }
 
-// The throughput-only kernel (passes that need only how much light a surface lets through: AVBOIT's occupancy and capture;
-// Materials_Cutover.md A3): the surface slice's root coverage C and occupied transmittance U, as float4(U, C), without the form,
+// The throughput-only kernel (passes that need only how much light a surface lets through: AVBOIT's occupancy and capture):
+// the surface slice's root coverage C and occupied transmittance U, as float4(U, C), without the form,
 // the fit, the emission fold or footprint feedback. They are the fitted tree's C and U: the fit and the fold keep them.
 float4 MaterialsEvaluateThroughputKernel(MaterialsHostKernelInput input, MaterialsInstanceRow row)
 {

@@ -84,7 +84,7 @@ struct MaterialTextureStreamingStats {
 struct MaterialTextureStreamingReadinessStats {
 	uint32_t fullResolutionResidentTextureCount = 0;
 	uint32_t pendingReloadTextureCount = 0;
-	// Demand not yet resident (Materials_Cutover.md D12): textures on screen short of their wanted window, textures a footprint
+	// Demand not yet resident: textures on screen short of their wanted window, textures a footprint
 	// since the last policy tick asks more of, and material program rows still waiting for their first footprint.
 	uint32_t pendingDemandTextureCount = 0;
 };

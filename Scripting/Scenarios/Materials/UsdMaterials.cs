@@ -36,7 +36,7 @@ public sealed class UsdMaterials : Scenario
             if (m is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown USD_MATERIALS_MODES entry '{m}'");
         }
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("USD_MATERIALS_PT_SPP"), out var n) && n > 0 ? n : 64u;
-        // One light alone (D123's split), as GltfExtensions.cs: sky_sun (the default), sun_only (a black environment) or sky.
+        // One light alone (to split a difference by light), as GltfExtensions.cs: sky_sun (the default), sun_only (a black environment) or sky.
         string lighting = Environment.GetEnvironmentVariable("USD_MATERIALS_LIGHTING") is { Length: > 0 } l ? l : "sky_sun";
         if (lighting is not ("sky_sun" or "sun_only" or "sky")) throw new ArgumentException($"unknown USD_MATERIALS_LIGHTING '{lighting}'");
 
@@ -127,7 +127,7 @@ public sealed class UsdMaterials : Scenario
         } else {
             var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = true });
             ulong atFrame = (det.GetProperty("frame").GetUInt64() + 30 + 63) / 64 * 64;
-            // The HDR before the upscaler, which the gate judges against path tracing (D119), is the mean of PreUpscaleFrames()
+            // The HDR before the upscaler, which the gate judges against path tracing, is the mean of PreUpscaleFrames()
             // consecutive frames ending at the same one, all in deterministic mode: the per-frame noise the upscaler's history would
             // hide averages out (CS3d). Ending there keeps the mode's window as it was (a longer one delays the next step's shadows).
             var main = ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "{target}.bin"), targets = new[] { "surface", "hdr" },

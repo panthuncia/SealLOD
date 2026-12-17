@@ -13,7 +13,7 @@
 //
 // The arithmetic: each micro-triangle corner moves along its interpolated normal by the program's value times the distance fade
 // (CLodReyesDisplacementFade). The value is the offset in object units: a program whose displacement a renderer setting scales
-// reads the scale itself (the host inputs br.displacement_scale and terrain.displacement_scale, W37). A vector displacement
+// reads the scale itself (the host inputs br.displacement_scale and terrain.displacement_scale). A vector displacement
 // moves the corner by its normal component alone (MaterialsDisplacementAlongNormal). The program evaluates at the corner as a point (materials_program_host.hlsli, Points): the
 // slice's UV set at the corner, zero gradients, so the base mip. A role with no texture displaces by 0 (the point host flags
 // it). The three corners are evaluated as one point patch (ClodProgramBeginPatch), for host nodes that sample them together.

@@ -16,7 +16,7 @@ struct ClodProgramDisplacement
     uint caseId;      // the dispatch case; 0: the row does not displace
     uint instanceRow; // the program table's instance row
     uint uvSet;       // the UV set the displacement slice reads (GeneratedProgram::displacementUvSet; 0 when it reads none)
-    float bound;      // the largest displacement, object units: the slice's range, a renderer scale it reads included (W37)
+    float bound;      // the largest displacement, object units: the slice's range, a renderer scale it reads included
 };
 
 ClodProgramDisplacement ClodLoadProgramDisplacement(uint materialRow)
