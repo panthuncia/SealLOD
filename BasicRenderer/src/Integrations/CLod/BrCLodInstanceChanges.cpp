@@ -26,6 +26,9 @@ namespace br::render {
 			clod::CLodInstanceChange change;
 			change.instances = std::span<const clod::CLodInstanceHandle>(drawInfo.instanceDrawRecordIndices);
 			change.flags = clod::CLodInstanceShadowCaster | (entity.has<Components::Skinned>() ? clod::CLodInstanceSkinned : 0u);
+			// The convergence frame (RendererFrameUpdate's cleanup of RenderTransformUpdated): the transform did not change
+			// this frame, it changed last frame. CLod rerenders the caster's static shadow pages with it (D116).
+			if (entity.has<Components::RenderTransformNeedsConvergence>()) change.flags |= clod::CLodInstanceSettled;
 			visit(change);
 		});
 	}

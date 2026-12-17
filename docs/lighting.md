@@ -296,7 +296,8 @@ The VSM's page management is its own graph extension, `VirtualShadows`
 right after `CLodShadow`. Both run over one per-build `vsm::Build`, which owns the VSM's resources. `CLodShadow` gathers
 no passes of its own: the CLod shadow variant is the first writer, registered with the build's writers like grass and
 hair, and the VSM extension gathers every writer's passes in registration order. The variant's preparation pass
-invalidates the pages under moved casters; its raster (`vsm::IWriter::GatherRaster`) is CLod's culling and raster chain
+invalidates the pages under moved casters, which draw into the dynamic layer that frame, and once more the frame after
+they stop (`clod::CLodInstanceSettled`), when they draw into the static layer; its raster (`vsm::IWriter::GatherRaster`) is CLod's culling and raster chain
 from `vsm.raster.begin`, which ends by reporting whether all its shadow work ran into the VSM's writers-incomplete flag,
 which keeps unfilled pages dirty. The other writers' raster passes follow, then the VSM's tail (fallback pages, dirty
 bits, compose), which is skipped when no writer drew. The VSM reads the host's frame

@@ -9,7 +9,8 @@
 #include "BasicRenderer/Scene/RendererComponents.h"
 
 // BasicRenderer's side of CLod's per-frame instance changes (CLodInstances.h): its entities tagged
-// Components::RenderTransformUpdated, as virtual shadow invalidation read them before the contract.
+// Components::RenderTransformUpdated, as virtual shadow invalidation read them before the contract. Those in their convergence
+// frame (Components::RenderTransformNeedsConvergence, the frame after the change) are reported settled.
 namespace br::render {
 
 	class BrCLodInstanceChanges final : public clod::ICLodInstanceChanges {
