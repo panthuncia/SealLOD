@@ -147,11 +147,13 @@ explicit renderer source lists are in `BasicRenderer/CMakeLists.txt`. Shared
 first-party dependency discovery is in `cmake/RendererDependencies.cmake`.
 
 **Import cache identity.** NIF payloads (`kPayloadCacheVersion` in `NifLoader.cpp`) and USD material manifests
-(`USDMaterialCache::kManifestVersion`) store a version and a converter fingerprint, `br::generated::kImportConverterFingerprint`.
-The fingerprint is a build-time hash of the import converter's sources (`cmake/SourceFingerprint.cmake`; the file list is
-`BasicRendererImportConverterFingerprint` in `BasicRenderer/CMakeLists.txt`). Bump the version when a layout changes. A
-converter change needs no bump: the fingerprint changes, and the caches are rebuilt. A file added to the conversion belongs
-in that list. A field added to `MaterialDescription` must be written by both serializers (`WriteMaterialDescription` in
+(`USDMaterialCache::kManifestVersion`) store a version and their converter's fingerprint, `br::generated::kNifConverterFingerprint`
+and `kUsdConverterFingerprint`: build-time hashes of the converters' sources (`cmake/SourceFingerprint.cmake`; the lists are
+`_br_import_shared_files`, `_br_import_nif_files` and `_br_import_usd_files` in `BasicRenderer/CMakeLists.txt`). Bump the version
+when a layout changes. A converter change needs no bump: the fingerprint changes, and that converter's caches are rebuilt. A NIF is
+converted through the USD stage conversion, so those files are in the shared list. Code only a USD file reaches (`USDFileImport.cpp`,
+`USDMaterialShaders.cpp`, `USDMaterialNetwork.cpp`) is in the USD list alone: keep it unreachable from a converted NIF. A file added
+under `src/Assets/Import/USD` or `NIF` must join a list (configure fails otherwise); so must a converter file elsewhere. A field added to `MaterialDescription` must be written by both serializers (`WriteMaterialDescription` in
 `NifLoader.cpp`, `WriteMaterial` in `USDMaterialCache.cpp`). The glTF scene cache (`SceneCache.cpp`) stores the material's
 source, the library's `GltfMaterialArguments`, not a description: a field added to those is written there, with
 `kSceneCacheMaterialVersion` bumped.

@@ -3,6 +3,7 @@
 #include <BasicRenderer/Assets/USD/USDLoader.h>
 #include <BasicRenderer/Assets/Import/USDGeometryExtractor.h>
 #include <BasicRenderer/Assets/Import/MeshPreprocessData.h>
+#include <BasicRenderer/Scene/Animation/Animation.h>
 #include <BasicRenderer/Scene/Animation/DynamicWindMetadata.h>
 #include <BasicRenderer/Assets/Texture.h>
 #include <BasicRenderer/Assets/Material.h>

@@ -21,7 +21,7 @@ namespace USDMaterialCache {
 // Version 9 adds MaterialDescription::additionalTextures (a slab program's binding-span textures, P3.3).
 // Version 10: UsdPreviewSurface ior, specular workflow, clearcoat and UsdTransform2d are read (P5.3).
 // Version 11: glints as slab glint parameters (MaterialDescription::glint, P5b.2).
-// Version 12: the import converter's fingerprint (br::generated::kImportConverterFingerprint, cmake/SourceFingerprint.cmake)
+// Version 12: the USD converter's fingerprint (br::generated::kUsdConverterFingerprint, cmake/SourceFingerprint.cmake)
 // after the version, so a manifest written by other conversion code is rebuilt; MaterialDescription::sourceFamily and
 // extensionKind (a registered closure kind, P5b.5).
 // Version 13: the material's source (Materials_Overhaul_Plan.md §11.5 OP9.6, Q2 (b)): an entry whose program is built from a

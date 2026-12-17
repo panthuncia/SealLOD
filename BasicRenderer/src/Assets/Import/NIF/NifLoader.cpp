@@ -48,7 +48,7 @@
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "BasicRenderer/Assets/Texture.h"
 #include <BasicRenderer/Assets/CachePaths.h>
-#include <BasicRenderer/Generated/ImportConverterFingerprint.h>
+#include <BasicRenderer/Generated/NifConverterFingerprint.h>
 #include "Utilities/Utilities.h"
 
 namespace NifLoader {
@@ -770,8 +770,8 @@ fs::path AssetManifestPath()
 // whenever that ownership/serialization contract changes so preprocessing
 // cannot hide a stale inline-skeleton assembly behind an otherwise valid NIF
 // payload cache.
-// The version says when the format changes. A payload also stores the import converter's fingerprint
-// (br::generated::kImportConverterFingerprint, cmake/SourceFingerprint.cmake): a hash of BRNifly, this file, the USD
+// The version says when the format changes. A payload also stores the NIF converter's fingerprint
+// (br::generated::kNifConverterFingerprint, cmake/SourceFingerprint.cmake): a hash of BRNifly, this file, the USD
 // conversion and the serialized types. A payload written by other converter code is rejected and rebuilt, so a change that
 // writes different values into the same format needs no bump here.
 // 56: the import converter's fingerprint; every field of Material::ToCacheDescription (source fields, program textures, UV
@@ -2393,7 +2393,7 @@ bool WritePayloadCache(
 
     const std::uint32_t magic = 0x50524153u; // SARP
     const std::uint32_t version = kPayloadCacheVersion;
-    const std::uint64_t converterFingerprint = br::generated::kImportConverterFingerprint;
+    const std::uint64_t converterFingerprint = br::generated::kNifConverterFingerprint;
     writer.Pod(magic);
     writer.Pod(version);
     writer.Pod(converterFingerprint);
@@ -2549,7 +2549,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     std::uint64_t converterFingerprint = 0;
     if (!reader.Pod(magic) || !reader.Pod(version) ||
         magic != 0x50524153u || version != kPayloadCacheVersion ||
-        !reader.Pod(converterFingerprint) || converterFingerprint != br::generated::kImportConverterFingerprint ||
+        !reader.Pod(converterFingerprint) || converterFingerprint != br::generated::kNifConverterFingerprint ||
         !reader.String(fileKey) || !reader.String(filePathHash) || !reader.String(fileContentHash) ||
         fileKey != normalizedCacheKey || filePathHash != pathHash ||
         (fileContentHash != contentHash && CacheContentFileKey(fileContentHash) != contentHash)) {
@@ -3041,6 +3041,8 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
     }
     return payload;
 }
+
+std::uint64_t ConverterFingerprint() { return br::generated::kNifConverterFingerprint; }
 
 PreprocessResult PreprocessNifWithCacheKey(std::string filePath, std::string cacheKey, const USDLoader::ImportSettings& settings, LoadTimingStats* stats)
 {

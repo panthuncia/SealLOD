@@ -309,7 +309,9 @@ set(SOURCES
     "src/Assets/Import/USD/USDGeometryExtractor.cpp"
     "src/Assets/Import/USD/USDLoader.cpp"
     "src/Assets/Import/USD/USDStageEntryPoints.cpp"
+    "src/Assets/Import/USD/USDFileImport.cpp"
     "src/Assets/Import/USD/USDMaterialConversion.cpp"
+    "src/Assets/Import/USD/USDMaterialShaders.cpp"
     "src/Assets/Import/USD/USDSkeletonConversion.cpp"
     "src/Assets/Import/USD/USDGeometryConversion.cpp"
     "src/Assets/Import/USD/USDAssetAssembly.cpp"
@@ -546,51 +548,71 @@ if(EXISTS "${BASICRENDERER_REPO_ROOT}/geometry-central/CMakeLists.txt" AND NOT T
 endif()
 
 add_library(${PROJECT_NAME} STATIC ${SOURCES})
-# The import converter's fingerprint (cmake/SourceFingerprint.cmake): the code that turns a NIF or USD file into a cached
-# payload or material manifest. The NIF payload cache and the USD material manifest store it and reject a file written by
-# other code, so a converter change rebuilds them without a hand-bumped version. BRNifly writes the stage the NIF path
-# converts, and NiflyDLL (PyNifly, a runtime DLL) parses the NIF for it, so PyNifly's checked-out commit counts too.
+# The import converters' fingerprints (cmake/SourceFingerprint.cmake): the code that turns a NIF into a cached payload, and the
+# code that turns a USD file into a material manifest. Each cache stores its converter's and rejects a file written by other code,
+# so a converter change rebuilds it without a hand-bumped version. BRNifly writes the USD stage the NIF path converts, so the stage
+# conversion is in both lists; what only a USD file reaches (the importer by path, UsdShade networks and the manifest) is in the
+# USD list alone, and an edit to it leaves the NIF payloads warm. NiflyDLL (PyNifly, a runtime DLL) parses the NIF for BRNifly, so
+# PyNifly's checked-out commit counts too.
 include("${BASICRENDERER_REPO_ROOT}/cmake/SourceFingerprint.cmake")
-set(_br_import_fingerprint_header "${CMAKE_CURRENT_BINARY_DIR}/generated/BasicRenderer/Generated/ImportConverterFingerprint.h")
-basicrenderer_add_source_fingerprint(BasicRendererImportConverterFingerprint
-    OUTPUT "${_br_import_fingerprint_header}"
-    SYMBOL kImportConverterFingerprint
+set(_br_import_dir "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import")
+set(_br_import_shared_files
+    "${_br_import_dir}/USD/USDAssetAssembly.cpp"
+    "${_br_import_dir}/USD/USDAssetAssembly.h"
+    "${_br_import_dir}/USD/USDGeometryConversion.cpp"
+    "${_br_import_dir}/USD/USDGeometryConversion.h"
+    "${_br_import_dir}/USD/USDGeometryExtractor.cpp"
+    "${_br_import_dir}/USD/USDImportState.h"
+    "${_br_import_dir}/USD/USDLoader.cpp"
+    "${_br_import_dir}/USD/USDMaterialConversion.cpp"
+    "${_br_import_dir}/USD/USDMaterialConversion.h"
+    "${_br_import_dir}/USD/USDSkeletonConversion.cpp"
+    "${_br_import_dir}/USD/USDSkeletonConversion.h"
+    "${_br_import_dir}/USD/USDStageEntryPoints.cpp"
+    "${_br_import_dir}/USD/USDStageHelpers.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/USDGeometryExtractor.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/USD/USDLoader.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/MaterialDescription.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/MaterialGlint.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Geometry/Mesh.h"
+    # Material::ToCacheDescription is what the payload and manifest writers serialize.
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Integrations/Materials/Store/Material.cpp")
+set(_br_import_nif_files
+    "${BASICRENDERER_REPO_ROOT}/BRNifly/src/main.cpp"
+    "${_br_import_dir}/NIF/NifLoader.cpp"
+    "${_br_import_dir}/NIF/BRNiflyClient.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/NifLoader.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/BRNiflyClient.h")
+set(_br_import_usd_files
+    "${_br_import_dir}/ImageHeader.cpp"
+    "${_br_import_dir}/ImageHeader.h"
+    "${_br_import_dir}/USD/USDFileImport.cpp"
+    "${_br_import_dir}/USD/USDMaterialCache.cpp"
+    "${_br_import_dir}/USD/USDMaterialNetwork.cpp"
+    "${_br_import_dir}/USD/USDMaterialNetwork.h"
+    "${_br_import_dir}/USD/USDMaterialShaders.cpp"
+    "${_br_import_dir}/USD/USDMaterialShaders.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/USDMaterialCache.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/USD/USDPreprocess.h")
+# A converter file missing from the lists would leave stale caches: every file of the two folders must be in one.
+file(GLOB _br_import_present "${_br_import_dir}/USD/*" "${_br_import_dir}/NIF/*")
+foreach(_file IN LISTS _br_import_present)
+    if(NOT _file IN_LIST _br_import_shared_files AND NOT _file IN_LIST _br_import_nif_files AND NOT _file IN_LIST _br_import_usd_files)
+        message(FATAL_ERROR "${_file} is in no import converter fingerprint list: add it to the shared, NIF or USD list above")
+    endif()
+endforeach()
+basicrenderer_add_source_fingerprint(BasicRendererNifConverterFingerprint
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/BasicRenderer/Generated/NifConverterFingerprint.h"
+    SYMBOL kNifConverterFingerprint
     ROOT "${BASICRENDERER_REPO_ROOT}"
-    FILES
-        "${BASICRENDERER_REPO_ROOT}/BRNifly/src/main.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/NIF/NifLoader.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/NIF/BRNiflyClient.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/NifLoader.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/BRNiflyClient.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/ImageHeader.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/ImageHeader.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDAssetAssembly.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDAssetAssembly.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDGeometryConversion.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDGeometryConversion.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDGeometryExtractor.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDImportState.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDLoader.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialCache.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialConversion.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialConversion.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialNetwork.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDMaterialNetwork.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDSkeletonConversion.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDSkeletonConversion.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDStageEntryPoints.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import/USD/USDStageHelpers.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/USDGeometryExtractor.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Import/USDMaterialCache.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/USD/USDLoader.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/MaterialDescription.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/MaterialGlint.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Geometry/Mesh.h"
-        # Material::ToCacheDescription is what the payload writer serializes.
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Integrations/Materials/Store/Material.cpp"
-    GIT_CHECKOUTS
-        "${BASICRENDERER_REPO_ROOT}/PyNifly")
-add_dependencies(${PROJECT_NAME} BasicRendererImportConverterFingerprint)
+    FILES ${_br_import_shared_files} ${_br_import_nif_files}
+    GIT_CHECKOUTS "${BASICRENDERER_REPO_ROOT}/PyNifly")
+basicrenderer_add_source_fingerprint(BasicRendererUsdConverterFingerprint
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/BasicRenderer/Generated/UsdConverterFingerprint.h"
+    SYMBOL kUsdConverterFingerprint
+    ROOT "${BASICRENDERER_REPO_ROOT}"
+    FILES ${_br_import_shared_files} ${_br_import_usd_files})
+add_dependencies(${PROJECT_NAME} BasicRendererNifConverterFingerprint BasicRendererUsdConverterFingerprint)
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # The physical lens's CPU reference (prescriptions, exact tracing, pupil and distortion tables): LensManager builds the
 # path tracer's lens data with it. lenses/ is linked beside the runtime like shaders/ (below); the source directory is the

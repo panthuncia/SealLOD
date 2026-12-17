@@ -3,6 +3,7 @@
 #include "Assets/Import/USD/USDImportState.h"
 #include <BasicRenderer/Assets/Import/CLodCacheLoader.h>
 #include <boost/functional/hash.hpp>
+#include <pxr/base/gf/rotation.h>
 #include <pxr/usd/usdSkel/cache.h>
 
 namespace USDLoader {

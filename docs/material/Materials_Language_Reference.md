@@ -405,7 +405,8 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   another compiled side is rejected: a launch seeds nothing from it, and the next preprocess recompiles its programs from
   their graphs. An entry's material, options and source graph are those of the smallest material (by name, then options,
   then graph bytes) that gives the program, so preprocesses of the same content write byte-comparable archives (D94).
-  Entries unseen for `kProgramSetKeepGenerations` preprocesses are dropped.
+  Entries unseen for `kProgramSetKeepGenerations` preprocesses of the whole content are dropped, those only runtimes
+  register after `kProgramSetKeepUsageDays` days besides (version 3, CS-P, D108).
 - **Known usage.** `ProgramRuntime::Register` records each program it newly registers whose `ProgramSource` names its source
   graph (`graph`, `options`, `hostDebug`) as `MaterialsPrograms/usage/u_<identity>.bin`, with its link, for any host (CS1,
   W150); the next preprocess compiles and deletes them. A contributor program (`RegisterContributorProgram`) records its

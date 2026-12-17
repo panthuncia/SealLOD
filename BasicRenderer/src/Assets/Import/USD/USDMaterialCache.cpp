@@ -18,7 +18,7 @@
 
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/Material.h>
-#include <BasicRenderer/Generated/ImportConverterFingerprint.h>
+#include <BasicRenderer/Generated/UsdConverterFingerprint.h>
 
 #include "Assets/Import/USD/USDMaterialNetwork.h"
 
@@ -308,7 +308,7 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 	const std::string canonicalSourceIdentifier = CanonicalSourceIdentifier(sourceIdentifier);
 	std::error_code ec; std::filesystem::create_directories(path.parent_path(), ec);
 	const auto temp = path.string() + ".tmp";
-	Writer out(temp); out.Pod(kMagic); out.Pod(kManifestVersion); out.Pod(br::generated::kImportConverterFingerprint);
+	Writer out(temp); out.Pod(kMagic); out.Pod(kManifestVersion); out.Pod(br::generated::kUsdConverterFingerprint);
 	out.String(canonicalSourceIdentifier);
 	out.Pod(SourceWriteTime(sourceIdentifier));
 	const std::uint64_t count = entries.size(); out.Pod(count);
@@ -342,7 +342,7 @@ std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(c
 	std::uint32_t magic = 0, version = 0; std::string storedSource; std::uint64_t count = 0, fingerprint = 0;
 	std::int64_t writeTime = 0;
 	if (!in.Pod(magic) || !in.Pod(version) || magic != kMagic || version != kManifestVersion || !in.Pod(fingerprint) ||
-		fingerprint != br::generated::kImportConverterFingerprint || !in.String(storedSource) ||
+		fingerprint != br::generated::kUsdConverterFingerprint || !in.String(storedSource) ||
 		CanonicalSourceIdentifier(std::move(storedSource)) != CanonicalSourceIdentifier(sourceIdentifier) || !in.Pod(writeTime) ||
 		writeTime != SourceWriteTime(sourceIdentifier) || !in.Pod(count) || count > 4096) return std::nullopt;
 	std::vector<AssemblyMaterialEntry> entries(static_cast<std::size_t>(count));

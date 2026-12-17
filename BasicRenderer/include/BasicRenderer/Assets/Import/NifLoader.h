@@ -88,6 +88,9 @@ void SetMemoizeCachedTexturePaths(bool enabled);
 // reopening the file (the offline preprocessor's stages load the same payloads). A write drops the rewritten file's
 // view; disabling releases them all. Off by default.
 void SetRetainCachedPayloadFiles(bool enabled);
+// The NIF converter's fingerprint (kNifConverterFingerprint): a payload another converter wrote is rebuilt, so a tool that relies on
+// earlier payloads' contents records it.
+std::uint64_t ConverterFingerprint();
 PreprocessResult PreprocessNifWithCacheKey(std::string filePath, std::string cacheKey, const br::import::ImportSettings& settings = {}, LoadTimingStats* stats = nullptr);
 bool FinalizeObjectReyesPayloadCache(
 	const std::filesystem::path& cachePath,

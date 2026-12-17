@@ -524,6 +524,45 @@ namespace {
 			Require(materials::ProgramSetLinkMatches(fromProgram, Host()), "a program's own registry binds its link");
 		}
 
+		// When an unused entry goes (D108): one the content gave after kProgramSetKeepGenerations generations without it; one only
+		// runtimes register after kProgramSetKeepUsageDays besides, however many generations passed.
+		{
+			materials::ProgramSetEntry content;
+			content.lastSeen = 5u;
+			content.lastSeenDay = 1000u;
+			content.lastContent = 5u;
+			Require(!materials::ProgramSetEntryExpired(content, 8u, 2000u) && materials::ProgramSetEntryExpired(content, 9u, 1000u),
+					"a content entry goes by generations alone");
+			materials::ProgramSetEntry used = content;
+			used.lastContent = 0u;
+			Require(!materials::ProgramSetEntryExpired(used, 50u, 1029u) && materials::ProgramSetEntryExpired(used, 9u, 1030u),
+					"a runtime's entry stays for kProgramSetKeepUsageDays whatever the generations");
+			Require(!materials::ProgramSetEntryExpired(used, 8u, 5000u), "... and for kProgramSetKeepGenerations whatever the days");
+			used.lastSeenDay = 0u;
+			Require(!materials::ProgramSetEntryExpired(used, 50u, 5000u), "an entry of unknown day stays");
+		}
+
+		// The version 3 fields round-trip, and a version 2 file (without them) is read with both at 0.
+		{
+			materials::ProgramSetEntry dated = entry;
+			dated.lastSeen = 7u;
+			dated.lastSeenDay = 20000u;
+			dated.lastContent = 6u;
+			const std::string bytes = materials::SerializeProgramUsage(dated, materials::CurrentProgramSetIdentity());
+			materials::ProgramSetIdentity identity;
+			std::string why;
+			const auto now = materials::DeserializeProgramUsage(bytes, identity, why);
+			Require(now && now->lastSeen == 7u && now->lastSeenDay == 20000u && now->lastContent == 6u, "the version 3 fields round-trip: " + why);
+			// The entry has no link, so its last 16 bytes are the two new fields and the link's two zero counts.
+			std::string old = bytes;
+			old.erase(old.size() - 16u, 8u);
+			const uint32_t two = 2u;
+			std::memcpy(old.data() + 4u, &two, sizeof(two));
+			const auto before = materials::DeserializeProgramUsage(old, identity, why);
+			Require(before && before->lastSeen == 7u && before->lastSeenDay == 0u && before->lastContent == 0u && before->source == dated.source,
+					"a version 2 entry is read: " + why);
+		}
+
 		// Register records known usage when the source names its graph (W150), for any host.
 		{
 			TempDir usageTemp;

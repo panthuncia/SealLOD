@@ -246,6 +246,14 @@ br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialDescriptions(
 	return result;
 }
 
+std::string br::assets::MaterialProgramArchiveProblem()
+{
+	const auto& store = br::render::BrMaterialProgramSources();
+	const ::materials::ProgramSetRead read = store.ReadArchive();
+	if (read.archive) return {};
+	return "the material program archive " + store.ArchiveFile().string() + (read.rejected.empty() ? " is missing" : " is not readable: " + read.rejected);
+}
+
 br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const MaterialProgramPreprocess& request)
 {
 	ContentMaterialPrograms result;
@@ -277,17 +285,16 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		uint64_t identity = 0;   // known: the identity to reproduce (0: content)
 		std::string source;      // known: the archived graph's bytes
 		::materials::ProgramSetEntry link; // known: the program's link (bound and unbound), which picks its registry (W148)
-		uint32_t lastSeen = 0;
-		bool seen = true;        // content and usage: seen this generation
+		bool seen = true;        // content and usage: seen this generation (an archived entry's last sighting is in `link`)
 	};
 	std::vector<Item> items;
 	for (const MaterialProgramContent& content : request.content) {
-		if (content.graph) items.push_back({ content.name, content.graph, content.options, content.hostDebug, 0u, {}, {}, 0u, true });
+		if (content.graph) items.push_back({ content.name, content.graph, content.options, content.hostDebug, 0u, {}, {}, true });
 	}
 	for (const auto form : { br::materials::TerrainMaterialForm::CustomNode, br::materials::TerrainMaterialForm::Land }) {
 		try {
 			items.push_back({ form == br::materials::TerrainMaterialForm::Land ? "terrain (land)" : "terrain (custom node)",
-				std::make_shared<const slab::mg::MaterialGraph>(br::materials::BuildTerrainMaterialGraph({}, form)), "content", true, 0u, {}, {}, 0u, true });
+				std::make_shared<const slab::mg::MaterialGraph>(br::materials::BuildTerrainMaterialGraph({}, form)), "content", true, 0u, {}, {}, true });
 		} catch (const std::exception&) {
 			result.failed += 1; // BrTerrain.cpp logged the document's diagnostics
 		}
@@ -300,7 +307,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			previousGeneration = archived.archive->generation;
 			for (const ::materials::ProgramSetEntry& entry : archived.archive->programs) {
 				++result.archived;
-				items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, entry.source, entry, entry.lastSeen, false });
+				items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, entry.source, entry, false });
 			}
 		} else if (!archived.rejected.empty()) {
 			result.archiveRejected = archived.rejected; // another format: its programs are lost, the runtimes' usage brings them back
@@ -308,10 +315,13 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		for (::materials::ProgramSetEntry& entry : store.TakeUsage(&result.usageUnreadable)) {
 			++result.usage;
 			std::string source = std::move(entry.source);
-			items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, std::move(source), std::move(entry), 0u, true });
+			items.push_back({ entry.name, nullptr, entry.options, entry.hostDebug, entry.identity, std::move(source), std::move(entry), true });
 		}
 	}
-	const uint32_t generation = previousGeneration + 1u;
+	// A generation is a preprocess of the whole content. One without it (shaders only, a partial selection) says nothing about which
+	// programs the content still gives, so it ages none.
+	const uint32_t generation = request.completeContent ? previousGeneration + 1u : (std::max)(previousGeneration, 1u);
+	const uint32_t today = ::materials::ProgramSetToday();
 	result.generation = generation;
 
 	// Convert (known items) and compile in parallel; keep one generated file per program.
@@ -326,6 +336,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	std::unordered_set<uint64_t> hostDebug;
 	// The archive's entries, by program: the source that made it and when it was last seen (OP9.7).
 	std::map<uint64_t, ::materials::ProgramSetEntry> entries;
+	std::unordered_set<uint64_t> usedByRuntime; // the programs of the usage files taken
 	// The items giving each program (indices into `items`): its entry's name, options and source graph are the smallest item's,
 	// by name, then options, then the graph's bytes, so the archive does not depend on which compile finished first (D94).
 	std::map<uint64_t, std::vector<std::size_t>> givers;
@@ -334,8 +345,8 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Compile", items.size(), [&](std::size_t index) {
 		const Item& item = items[index];
 		const bool known = item.identity != 0u;
-		// An archived entry no runtime has used and no content has given for kProgramSetKeepGenerations preprocesses is dropped.
-		if (known && !item.seen && generation - item.lastSeen >= ::materials::kProgramSetKeepGenerations) {
+		// An archived entry the content stopped giving, or that no runtime has used for long enough (ProgramSetArchive.h).
+		if (known && !item.seen && ::materials::ProgramSetEntryExpired(item.link, generation, today)) {
 			dropped.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
@@ -392,7 +403,10 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			entry.identity = hash;
 			givers[hash].push_back(index);
 			entry.hostDebug = entry.hostDebug || item.hostDebug;
-			entry.lastSeen = (std::max)(entry.lastSeen, item.seen ? generation : item.lastSeen);
+			entry.lastSeen = (std::max)(entry.lastSeen, item.seen ? generation : item.link.lastSeen);
+			entry.lastSeenDay = (std::max)(entry.lastSeenDay, item.seen || item.link.lastSeenDay == 0u ? today : item.link.lastSeenDay);
+			entry.lastContent = (std::max)(entry.lastContent, known ? item.link.lastContent : generation);
+			if (known && item.seen) usedByRuntime.insert(hash);
 			if (item.hostDebug) hostDebug.insert(hash);
 			if (programs.contains(hash)) return;
 		}
@@ -412,6 +426,14 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		entries[hash].ns = source.ns;
 		programs.emplace(hash, std::move(source));
 	});
+	// A program the content stopped giving but runtimes still register is theirs from now on. The first generation without it does not
+	// decide: its usage files can be launches of the content before the change.
+	if (request.completeContent) {
+		for (const uint64_t hash : usedByRuntime) {
+			::materials::ProgramSetEntry& entry = entries[hash];
+			if (entry.lastContent != 0u && entry.lastContent + 2u <= generation) entry.lastContent = 0u;
+		}
+	}
 	// Each entry's source: the smallest giver's (D94). Graphs are serialized only to break a tie on name and options.
 	for (auto& [hash, indices] : givers) {
 		::materials::ProgramSetEntry& entry = entries[hash];

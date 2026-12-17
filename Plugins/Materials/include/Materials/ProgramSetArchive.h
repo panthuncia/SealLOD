@@ -16,8 +16,13 @@
 //
 // Known usage: a runtime records each program it registers as a usage file (MaterialsPrograms/usage/u_<identity>.bin, one entry
 // in the archive's entry format), which the next offline compile folds into the archive and deletes. So programs only a runtime
-// makes (a script's document, an importer's content the offline compile is not given) are compiled offline too. An entry no
-// runtime and no content has refreshed for kProgramSetKeepGenerations offline compiles is dropped.
+// makes (a script's document, an importer's content the offline compile is not given) are compiled offline too.
+//
+// Dropping unused entries (ProgramSetEntryExpired; D108). Two kinds of entry go stale for different reasons. A program the
+// host's content gives is gone once the content stops giving it, so it is dropped after kProgramSetKeepGenerations offline
+// compiles of the whole content without it. A program only a runtime registers says nothing by its absence: the launch that
+// makes it may just not have run lately, however many offline compiles ran since. It is dropped only when, besides, no runtime
+// has used it for kProgramSetKeepUsageDays.
 //
 // CPU-only and free of renderer types.
 
@@ -35,12 +40,16 @@ namespace slab::mg {
 
 namespace materials {
 
-	// 1: OP9.7. 2: CS1 (an entry carries its program's link, ProgramSetEntry::bound and unbound; W148).
-	inline constexpr uint32_t kProgramSetArchiveVersion = 2;
+	// 1: OP9.7. 2: CS1 (an entry carries its program's link, ProgramSetEntry::bound and unbound; W148). 3: CS-P (lastSeenDay and
+	// lastContent; D108). Version 2 archives and usage files are read too, their entries with both at 0.
+	inline constexpr uint32_t kProgramSetArchiveVersion = 3;
+	inline constexpr uint32_t kProgramSetArchiveOldestRead = 2;
 	inline constexpr const char *kProgramSetArchiveFile = "program_set.bin";
 	inline constexpr const char *kProgramUsageDirectory = "usage";
-	// How many offline compiles an entry survives without being seen (in the content given or a runtime's usage).
+	// How many generations an entry survives without being seen (in the content given or a runtime's usage), and how many days
+	// an entry the content does not give survives besides (ProgramSetEntryExpired).
 	inline constexpr uint32_t kProgramSetKeepGenerations = 4;
+	inline constexpr uint32_t kProgramSetKeepUsageDays = 30;
 
 	struct ProgramSetIdentity {
 		uint32_t generator = 0; // slab::mg::kHlslGeneratorVersion
@@ -76,7 +85,10 @@ namespace materials {
 		bool hostDebug = false;  // the host's evaluation debug dimensions (a terrain binding)
 		std::string source;      // the material graph (slab::mg::SerializeMaterialGraph)
 		uint32_t variants = 0;   // ProgramVariantBits
-		uint32_t lastSeen = 0;   // the archive generation that last saw it
+		uint32_t lastSeen = 0;   // the archive generation that last saw it, in the content or a runtime's usage
+		uint32_t lastSeenDay = 0; // the day it did (ProgramSetToday); 0: unknown (a version 2 entry)
+		// The generation whose content last gave it; 0 for a program only runtimes register.
+		uint32_t lastContent = 0;
 		// The program's link (slab::mg::Program::providerVersions and unboundProviders; W148): the providers it bound, with their
 		// versions, and the names it left unbound. An offline compile compiles the source against the registry that binds exactly
 		// these (ProgramSetLinkMatches), not against each registry until one reproduces the identity.
@@ -90,9 +102,14 @@ namespace materials {
 	// registered. The registry an offline compile reproduces the entry's program with (W148).
 	bool ProgramSetLinkMatches(const ProgramSetEntry &entry, const slab::mg::ProviderRegistry &registry);
 
+	// Today as entries record it: whole days since 1970-01-01, UTC.
+	uint32_t ProgramSetToday();
+	// Whether an offline compile at `generation` drops the entry (the header comment).
+	bool ProgramSetEntryExpired(const ProgramSetEntry &entry, uint32_t generation, uint32_t today);
+
 	struct ProgramSetArchive {
 		ProgramSetIdentity identity;
-		uint32_t generation = 0;            // offline compiles that wrote it
+		uint32_t generation = 0;            // the offline compiles of the host's whole content that wrote it
 		std::vector<std::string> providers; // the provider registrations when written: "name@version" (recorded, not checked)
 		std::vector<ProgramSetEntry> programs;
 		std::vector<std::string> resources; // the provider resource sets' union, sorted

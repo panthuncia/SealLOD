@@ -2121,6 +2121,8 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     const auto splats = br::assets::ContentProgramProviderSnapshot();
     br::example_providers::RegisterBrExampleProviders(exampleProvidersShaders);
     request.providers = { br::assets::ContentProgramProviderSnapshot(), base, splats };
+    // Without the documents' directory the run has seen none of the demo's content: it ages no archived program (D108).
+    request.completeContent = FindCommandLinePath(commandLine, "--preprocess-documents").has_value();
     const br::assets::ContentMaterialPrograms programs = br::assets::PreprocessMaterialPrograms(request);
     spdlog::info("Demo preprocess: {} documents ({} with no material); material programs: {}", documents, documentErrors, programs.Describe());
     for (std::size_t i = 0; i < programs.derivedFailures.size() && i < 8u; ++i)

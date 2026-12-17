@@ -74,6 +74,9 @@ LoweredMaterialDescriptions LowerGltfFileMaterials(const std::string& filePath);
 
 struct MaterialProgramPreprocess {
 	std::vector<MaterialProgramContent> content;
+	// Whether `content` is everything the host's content gives. False for a run that did not look at it all (shaders only, a partial
+	// model selection): it then ages and drops no archived program (Materials/ProgramSetArchive.h, D108).
+	bool completeContent = true;
 	bool knownUsage = true; // the archive's programs and the runtimes' usage files
 	// The registries to compile against (empty: ContentProgramProviders()). Content compiles against the first; a known program
 	// against each in turn until one gives its identity (a runtime that registered fewer libraries linked fewer names).
@@ -88,7 +91,7 @@ struct ContentMaterialPrograms {
 	std::size_t usageUnreadable = 0;
 	std::size_t knownCompiled = 0;   // known programs compiled again with their identity
 	std::size_t notReproduced = 0;   // known programs no registry gives the identity of (logged by name; a runtime compiles them)
-	std::size_t dropped = 0;         // archived programs not seen for kProgramSetKeepGenerations preprocesses
+	std::size_t dropped = 0;         // archived programs dropped unused (ProgramSetEntryExpired)
 	// Known programs whose file was another generator's, and the recorded bundles that included an old file compiled again with
 	// the new one (a contributor's pass; Materials_Cutover.md W155).
 	std::size_t renamedPrograms = 0;
@@ -135,6 +138,9 @@ struct ContentMaterialPrograms {
 	std::string Describe() const;
 };
 ContentMaterialPrograms PreprocessMaterialPrograms(const MaterialProgramPreprocess& request);
+// Why this process cannot read the program-set archive's programs (there is none, or it has another format); empty when it can. A
+// preprocess without content checks it first: the archive is all it has.
+std::string MaterialProgramArchiveProblem();
 // The content programs' provider registry as registered now (the renderer's own first): a host snapshots it before and after
 // registering each opt-in provider library, for MaterialProgramPreprocess::providers.
 std::shared_ptr<const slab::mg::ProviderRegistry> ContentProgramProviderSnapshot();

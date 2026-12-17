@@ -1,5 +1,6 @@
 #include "Materials/ProgramSetArchive.h"
 
+#include <chrono>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -94,6 +95,8 @@ namespace materials {
 			w.Str(e.source);
 			w.U32(e.variants);
 			w.U32(e.lastSeen);
+			w.U32(e.lastSeenDay);
+			w.U32(e.lastContent);
 			w.U32(static_cast<uint32_t>(e.bound.size()));
 			for (const auto &[name, version] : e.bound) {
 				w.Str(name);
@@ -102,7 +105,7 @@ namespace materials {
 			w.U32(static_cast<uint32_t>(e.unbound.size()));
 			for (const std::string &name : e.unbound) w.Str(name);
 		}
-		ProgramSetEntry ReadEntry(Reader &r) {
+		ProgramSetEntry ReadEntry(Reader &r, uint32_t version) {
 			ProgramSetEntry e;
 			e.identity = r.U64();
 			e.fileName = r.Str();
@@ -113,6 +116,10 @@ namespace materials {
 			e.source = r.Str();
 			e.variants = r.U32();
 			e.lastSeen = r.U32();
+			if (version >= 3u) {
+				e.lastSeenDay = r.U32();
+				e.lastContent = r.U32();
+			}
 			const uint32_t bound = r.Count();
 			for (uint32_t i = 0; i < bound; ++i) {
 				std::string name = r.Str();
@@ -149,6 +156,16 @@ namespace materials {
 		return true;
 	}
 
+	uint32_t ProgramSetToday() {
+		return static_cast<uint32_t>(std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now()).time_since_epoch().count());
+	}
+
+	bool ProgramSetEntryExpired(const ProgramSetEntry &entry, uint32_t generation, uint32_t today) {
+		if (generation < entry.lastSeen + kProgramSetKeepGenerations) return false;
+		if (entry.lastContent != 0u) return true;
+		return entry.lastSeenDay != 0u && today >= entry.lastSeenDay + kProgramSetKeepUsageDays;
+	}
+
 	ProgramSetIdentity CurrentProgramSetIdentity() {
 		ProgramSetIdentity id;
 		id.generator = slab::mg::kHlslGeneratorVersion;
@@ -183,7 +200,8 @@ namespace materials {
 		try {
 			Reader r(bytes);
 			if (r.U32() != kArchiveMagic) throw std::runtime_error("not a program-set archive");
-			if (const uint32_t version = r.U32(); version != kProgramSetArchiveVersion)
+			const uint32_t version = r.U32();
+			if (version < kProgramSetArchiveOldestRead || version > kProgramSetArchiveVersion)
 				throw std::runtime_error(std::format("archive format version {} (this build reads {})", version, kProgramSetArchiveVersion));
 			ProgramSetArchive archive;
 			archive.identity = ReadIdentity(r);
@@ -191,7 +209,7 @@ namespace materials {
 			archive.providers.resize(r.Count());
 			for (std::string &p : archive.providers) p = r.Str();
 			archive.programs.resize(r.Count());
-			for (ProgramSetEntry &e : archive.programs) e = ReadEntry(r);
+			for (ProgramSetEntry &e : archive.programs) e = ReadEntry(r, version);
 			archive.resources.resize(r.Count());
 			for (std::string &name : archive.resources) name = r.Str();
 			archive.displacementSet = r.Str();
@@ -253,10 +271,11 @@ namespace materials {
 		try {
 			Reader r(bytes);
 			if (r.U32() != kUsageMagic) throw std::runtime_error("not a program usage file");
-			if (const uint32_t version = r.U32(); version != kProgramSetArchiveVersion)
+			const uint32_t version = r.U32();
+			if (version < kProgramSetArchiveOldestRead || version > kProgramSetArchiveVersion)
 				throw std::runtime_error(std::format("usage format version {} (this build reads {})", version, kProgramSetArchiveVersion));
 			identity = ReadIdentity(r);
-			ProgramSetEntry entry = ReadEntry(r);
+			ProgramSetEntry entry = ReadEntry(r, version);
 			if (!r.AtEnd()) throw std::runtime_error("bytes past the entry");
 			return entry;
 		} catch (const std::exception &e) {

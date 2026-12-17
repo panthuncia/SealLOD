@@ -1,10 +1,74 @@
 #pragma once
 
+#include <array>
+#include <filesystem>
+#include <optional>
+
 #include "Assets/Import/USD/USDImportState.h"
 #include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Assets/Import/MeshPreprocessData.h>
 
 namespace USDLoader {
+    struct MaterialTextureBindingEntry {
+        const char* inputName;
+        TextureAndConstant MaterialDescription::*binding;
+    };
+
+    inline constexpr std::array<MaterialTextureBindingEntry, 9> kMaterialTextureBindings = {{
+        { "diffuseColor", &MaterialDescription::baseColor },
+        { "metallic", &MaterialDescription::metallic },
+        { "roughness", &MaterialDescription::roughness },
+        { "opacity", &MaterialDescription::opacity },
+        { "emissiveColor", &MaterialDescription::emissive },
+        { "normal", &MaterialDescription::normal },
+        { "displacement", &MaterialDescription::heightMap },
+        { "ambientOcclusion", &MaterialDescription::aoMap },
+        { "occlusion", &MaterialDescription::aoMap },
+    }};
+
+    struct OpenPBRTextureBindingEntry {
+        const char* inputName;
+        TextureAndConstant OpenPBRTextureBindings::*binding;
+    };
+
+    inline constexpr std::array<OpenPBRTextureBindingEntry, 6> kOpenPBRTextureBindings = {{
+        { "basecoatcolor", &OpenPBRTextureBindings::coatColor },
+        { "basecoatweight", &OpenPBRTextureBindings::coatWeight },
+        { "basecoatroughness", &OpenPBRTextureBindings::coatRoughness },
+        { "fuzzcolor", &OpenPBRTextureBindings::fuzzColor },
+        { "fuzzweight", &OpenPBRTextureBindings::fuzzWeight },
+        { "fuzzroughness", &OpenPBRTextureBindings::fuzzRoughness },
+    }};
+
+    template <typename Fn>
+    void ForEachMaterialTextureBinding(MaterialDescription& desc, Fn&& fn) {
+        for (const auto& entry : kMaterialTextureBindings) {
+            fn(desc.*(entry.binding));
+        }
+        for (const auto& entry : kOpenPBRTextureBindings) {
+            fn(desc.openPBRTextures.*(entry.binding));
+        }
+    }
+
+    template <typename Fn>
+    void ForEachMaterialTextureBinding(const MaterialDescription& desc, Fn&& fn) {
+        for (const auto& entry : kMaterialTextureBindings) {
+            fn(desc.*(entry.binding));
+        }
+        for (const auto& entry : kOpenPBRTextureBindings) {
+            fn(desc.openPBRTextures.*(entry.binding));
+        }
+    }
+
+    bool IsBlack(const DirectX::XMFLOAT4& value);
+    bool NormalTextureNeedsReconstructedZ(rhi::Format format);
+    void MarkDisplacementEnabled(MaterialDescription& result, float displacementScale);
+    bool PromoteParallaxHeightSourceFromBaseColor(MaterialDescription& result, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
+    std::optional<std::filesystem::path> ResolveTexturePathFromSearchRoots(const std::string& texturePath);
+    std::string BuildUsdTextureCacheKey(const std::string& logicalPath, TextureSemantic semantic, bool preferSRGB,
+        NormalMapConvention normalConvention);
+    std::shared_ptr<TextureAsset> LoadUsdTextureAsset(const std::string& logicalPath, const pxr::UsdStageRefPtr& stage,
+        TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention);
     std::string NormalizeObjectReyesWhitelistPath(std::string_view path);
     bool MaterialUsesWhitelistedTexture(const MaterialDescription& desc,
         const std::vector<std::string>& textureWhitelist);
@@ -14,8 +78,6 @@ namespace USDLoader {
     std::string BuildMaterialTextureSignature(const MaterialDescription& desc);
     void ApplyBrniflyMaterialMetadata(MaterialDescription& result, const pxr::UsdPrim& prim);
     void LoadSourcePathTextures(MaterialDescription& result, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
-    // Loads the textures a network or document source reads (OP9.6) into its `textures`, keyed by the source's file names.
-    void LoadMaterialGraphSourceTextures(MaterialGraphSource& source, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
     void ProcessMaterial(const pxr::UsdShadeMaterial& material, const pxr::UsdStageRefPtr& stage,
         const InMemoryStageOptions& stageOptions, bool isUSDZ, const std::string& directory,
         bool loadMaterialTextures);
