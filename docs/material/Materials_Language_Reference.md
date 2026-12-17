@@ -242,7 +242,7 @@ Open:
 - Resolved (OP5 stage 3d): BasicRenderer's `time` is `PerFrameBuffer.materialTimeSeconds`, the sum of frame times since
   start, wrapped at 16384 s (2^14) so float keeps about 1 ms. An animation sees a jump at the wrap, every 4.6 hours;
   periodic animations whose period divides 16384 s do not. Scenarios hold it (`material.time`).
-- Which stream names SARP's NIF path will register (vertex alpha as `color0.a` is assumed) belongs to OP10, SARP's
+- Which stream names SARP's NIF path will register (vertex alpha as `color0.a` is assumed) belongs to OP11, SARP's
   lowering; NIF imports none yet (W93).
 
 ### 1.6 Filenames: prefixes and substitutions
@@ -375,7 +375,7 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `Material::CreateFromGraphSource`: blend draws in the OIT pass, mask is alpha tested, the graph's sides are the raster
   key's, the images are the texture streaming set; there are no fixed texture slots, and until the program binds the
   coverage row tests nothing and no micromap answers for it. Descriptions (NIF content, BRNifly USD content, W139) keep
-  their own row until OP10 lowers them to graph sources, which then take this path.
+  their own row until OP11 lowers them to graph sources, which then take this path.
 
 ### 1.10 Typed extensions (OP9.5b)
 

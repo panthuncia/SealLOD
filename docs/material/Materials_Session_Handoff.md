@@ -23,7 +23,7 @@ once, then work from the plan.
   Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
   decals will be revisited later").
-- **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: plan OP10 (Skyrim content)**, §8
+- **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: OP10 (optical features)**, planned in the plan's §11.7 on 2026-12-17 (owner questions open), §8; Skyrim content is now OP11
   below: a §11.7 with its stage table and owner questions, before any code.
 - **OP9.1, OP9.2 and OP9.3 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
   texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
@@ -69,7 +69,7 @@ once, then work from the plan.
   per-call `HostNaming` (`SetHostNames` gone); hair on the module API and the module's surface write;
   the archive entry's link picks the registry (archive version 2); `ProgramRuntime::Register` records usage;
   slice analysis through calls; the cost step's 0.005 ms floor.
-- **CS1b is done** (2026-12-16, §17 row; plan §11.6 "As built, CS1b"): material rows from programs: a graph-sourced row comes from SlabCore `DeriveMaterialRowTraits` and the program's coverage row, packed by `Material::CreateFromGraphSource` (`GltfRowDescription` deleted); contributor usage through `ContributorOptions::usageOptions` (the preprocess recompiles recorded bundles of renamed programs). NIF and BRNifly content keep descriptions (W139, OP10). Found D101 (a terrain-pt motion capture once; PathTrace spread 10.99-11.90 ms across launches).
+- **CS1b is done** (2026-12-16, §17 row; plan §11.6 "As built, CS1b"): material rows from programs: a graph-sourced row comes from SlabCore `DeriveMaterialRowTraits` and the program's coverage row, packed by `Material::CreateFromGraphSource` (`GltfRowDescription` deleted); contributor usage through `ContributorOptions::usageOptions` (the preprocess recompiles recorded bundles of renamed programs). NIF and BRNifly content keep descriptions (W139, OP11). Found D101 (a terrain-pt motion capture once; PathTrace spread 10.99-11.90 ms across launches).
 - **CS2 is done** (2026-12-16, §17 row; plan §11.6 "As built, CS2"): import correctness: extension factors on the single-scattering lobe (multiple scattering and diffuse from the baked closure); per-slot `KHR_texture_transform`, and anisotropy turns with its texture; the conjugated `UsdTransform2d` fixed; UsdPreviewSurface colour rule from the image header; `standard_surface` in networks; two-channel normals; document streams; repeated library names refused; description coverage UV set; fresh and cached USD descriptions agree (demo-preprocess imports the scenarios' USD files; the USD manifest notices source edits, manifest 15). Also fixed on the way: first-launch compiles after a shader or glTF builder change (the manifest's closest-hit lines name the library whose slots they share, and demo-preprocess builds the scenarios' glTF programs) and raster's image light of a thin film (the anisotropy row has a measured allowance). D109 (a timing-dependent test) open. New: W157-W162. D101's timing part closed by step 0 (launch spread).
 - **CS-P is done** (2026-12-16, §17 row; plan §11.6 "As built, CS-P"): cheap SARP preprocesses. A shaders-only mode, separate NIF and USD converter fingerprints, merged regions reused, and the program-set archive's ageing rule (only a preprocess of all of the host's content counts as a generation; archive version 3). Use `--preprocess-mode shaders` where a stage changes only shaders or generated code (§3).
 - **CS3a is done** (2026-12-16, §17 row; plan §11.6 "As built, CS3"): host displacement scales, `displacementshader`,
@@ -80,7 +80,7 @@ once, then work from the plan.
 - **CS3e is done** (2026-12-17, §17 row; plan §11.6 "As built, CS3e"): Streamline's frame index per viewport (no more duplicated DLSS constants), evaluation buffers read through `Materials::Slot::Evaluation::*`, option A for the path tracer's provider resources (its library names the registered provider interfaces; 64 of 64 root-constant slots with the demo's example providers, so no headroom).
 - **CS4 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS4"): new casters' missing sun shadows after a scene change fixed (CLod's moved and settled casters are reported against the instance transforms the frame's published object buffers hold, `BrCLodInstanceChanges::BeginFrame`; the publication trails the scene by about two frames, so keying on ECS marks left new casters unshadowed). Three workarounds removed; W118 and W119 kept. Opened: D128 (a rebuild of the VSM epoch resets the shadow cache), D129 (the frame placement rebuild after a configuration change, needed by ORG's design).
 - **CS5 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS5"): the upscaler's ahead allocation now succeeds for every configuration (Streamline 2.14.16 reads frame 0's constants slot, empty before a plugin's first evaluation; `PrepareFeature` fills all three slots); single-frame `capture.hdr` no longer stalls the render thread (large readbacks copied on a worker, capture conversions and writes outside the job's lock). D128 attempted and reverted (a continued page cache loses most of `record-list-coverage`'s card shadow; lead: the graph placing the atlas's pages anew; patch kept in the CS5 scratch folder `cs5/vsm_d128/`). W119 attempted again and reverted (+12% census, +18% terrain). W10 kept with new data. Every fixed and closed D/W/C row is removed from the docs.
-- **Next free numbers:** **D131** and **W166** (also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
+- **Next free numbers:** **D132** and **W166** (also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
 - **Deployed state.** CS5 (2026-12-17): the deployed SARP host is CS5's final working tree and the SaveLab store is fully preprocessed for it (run 20261217_172743: 46 programs, 0 gaps; its SaveLab census launch compiled nothing, `EvaluateMaterialGroupsPass` 1.121 ms, +1.7% against the stage start). Before that: the deployed SARP host and the SaveLab shader store were at OP9.5d and preprocessed (OP9.5d's
   preprocess, run 20261216_020700: 39 programs, 0 gaps). SARP's environment cache holds the new
   `sky_prefiltered_hdr_2048_bc6h.dds`, written by OP9.5d's first SaveLab launch (that launch compiled the BC6H compressor
@@ -95,8 +95,8 @@ once, then work from the plan.
 ## 2. Read these, in this order
 
 1. [Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md):
-   - §11's phase table (OP9's and OP10's rows), §11.5 (OP9's stages and their "As built" notes, and "Open rows folded in, and
-     those left out"), §9 (authoring and content: OP10's starting point), §8 (the extension points as built at OP9's close).
+   - §11's phase table (OP9's, OP10's and OP11's rows), §11.7 (OP10's stages and owner questions), §11.5 (OP9's stages and their "As built" notes, and "Open rows folded in, and
+     those left out"), §9 (authoring and content: OP11's starting point), §8 (the extension points as built at OP9's close).
    - §13, the decisions: OD1-OD32, LS1-LS6, the OP7.3 rulings, "Blend approach", the decal review, OP8 Q1-Q4.
    - §17, the status rows, especially OP9.1 to OP9.8 and the OP9 close-out row.
 2. [Materials_Cutover.md](Materials_Cutover.md) §7: defects and workarounds. Next free numbers are in §1 above.
@@ -224,13 +224,15 @@ Materials_Cutover.md §7 has each row's reason and exit. Grouped:
 - **OP9.3's:** D71 (`ModulePublicationTests` failed once under -j16, passes alone).
 - **Gate state and flakes:** D60 (static streaming's "owned groups but no selectable pages", judged run-wide, W87), D62
   (demo launches failing at frame 2 after the first attach), D65 (`program-kinds`' A/A pair above the 1% HDR rule in some launches, surfaces identical). Older flakes, each passing on one retry: `BasicTelemetryTests`
-  0xc0000409 under -j16; "Failed to set DLSS constants"; the GraphHost submission error in `custom-surface-pt` and
+  0xc0000409 under -j16; the GraphHost submission error in `custom-surface-pt` and
   `blend-pt`; D33 in `terrain-pt`; D31's shutdown leak; C1 in `resize`; D20a and D20b; full-build's locked outputs (another process holding an obj or test exe);
   `OpenRenderGraphExternalResourceTests` under -j16 (D53); demo `displacement` on the first launch after a preprocess
   (D54); `custom-surface`'s w1 step a few percent over its history-noise allowance (surface planes identical). SaveLab's
   `upscaled-hdr` is reported, not judged (D48); `terrain-rays` stays bimodal (D50, D51).
-- **OP9.5-OP9.8's, by owner decision:** W146 (accepted open), W147 (deferred, ORG), D83 and W140 (a lighting stage), W133 and W136 (accepted), W134 (deferred), D90 (counts as a range). For OP10: W138, W139, the NIF payload's
+- **OP9.5-OP9.8's, by owner decision:** W146 (accepted open), W147 (deferred, ORG), D83 and W140 (a lighting stage), W133 and W136 (accepted), W134 (deferred), D90 (counts as a range). For OP11: W138, W139, the NIF payload's
   source. Outside materials: D95. OP9.8's: D96, W154. The plan's §11.5 open-rows table has the rest.
+- **OP10's (planning, 2026-12-17):** D131. OP10.1 takes W134 and W157, OP10.2 W140's `openpbr` row, OP10.5 OP9 Q3's
+  `diffuse_transmission` refusal and OP10.9 its `dispersion` one (plan §11.7).
 - **CS2's:** W157 (isotropic sampling of anisotropic lobes; the film's l . h and averaged-F0 diffuse), W158 (proxy row keeps the first transform), W159 (signed and grey-alpha two-channel normals read as authored), W160 (description coverage reads both textures on one set), W161 (unreadable headers keep the rgb-output rule), W162 (the repeated-name scan is a small tokenizer).
 - **From OP7:** W59-W65 and W75 (the path tracer composes nothing; reflection hits not composed), W61, W68, W69, W76
   (compose cost), W70-W74 (the depth push), D42, D43, D46, D49.
@@ -243,11 +245,18 @@ CS1 moved hair's registration onto `materials::RegisterContributorProgram` with 
 `shaders/Include/slab/surfaceContributor.hlsli`. Hair also passes `BrSurfaceHostNaming()` to
 `WriteInterfaceResources` (per-call host naming).
 
-## 8. The next stage: OP10 (Skyrim content), planning first
+## 8. The next stage: OP10 (optical features), then OP11 (Skyrim content)
 
-OP9 is closed (OP9.8, §17's OP9 close-out row). **The first step of OP10 is to plan it**: a §11.7 in the plan, as §11.4 and
-§11.5 were, with its stage table, each stage's gate scope, and owner questions asked before any code. OP10 has no stage
-table yet.
+The owner reordered the plan on 2026-12-17: the optical features come before Skyrim content. Skyrim content was OP10 and is
+now OP11 (every doc renumbered). **OP10 is planned** in the plan's §11.7: a survey of each feature per consumer, the per-feature
+template, the subsurface design (Zhang and d'Eon's SIGGRAPH 2025 hybrid where hardware ray tracing is available, screen-space
+Burley diffusion without it, the path tracer's random walk as the reference for both), nine stages and owner questions OP10
+Q1-Q10. **The first step is to put Q1-Q10 to the owner**; then OP10.1 (anisotropy and thin film completed) and OP10.2 (Fresnel
+and coat corrections), which are independent. OP10.4 (the interior contract) is the risky stage: its gate is an
+identical-image A/B. D131 (USD's description path drops optical inputs silently) is OP10's to fix.
+
+OP11 follows OP10's close-out. Its first step is to plan it, a §11.x in the plan as §11.4, §11.5 and §11.7 were, with its stage
+table, each stage's gate scope, and owner questions asked before any code. OP11 has no stage table yet.
 
 The plan's §11 row: "The Skyrim library and SARP's lowering (§9), SARP's static and protocol materials through library
 graphs and OP9.7's program sets, SARP's cache formats, SARP's grass opting into a coat if its content wants one (OP8 Q1).
@@ -255,7 +264,7 @@ SARP binds its surface names and identity through OP6b.4's host hook (§11.1)." 
 render through library graphs; cache trees verified as `docs/preprocessing.md` describes; SARP's identity readers
 unchanged in output. §9's SARP bullet lists the library's functions (one per lighting-shader type).
 
-What OP10 inherits from OP9 (each row's exit is in Materials_Cutover.md §7):
+What OP11 inherits from OP9 (each row's exit is in Materials_Cutover.md §7):
 - **The NIF payload's source:** NIF payloads store the `MaterialDescription` (Q2 (b) names it as today's source); making it a
   generic source (a Skyrim library call and its arguments) is SARP's lowering, with a payload version bump.
 - **W139:** USD materials under BRNifly metadata keep the description path (Skyrim's shader flags, decals, parallax and
@@ -264,9 +273,9 @@ What OP10 inherits from OP9 (each row's exit is in Materials_Cutover.md §7):
   mesh blending in SARP yet), OP8 Q1 (grass stays one slab unless its content wants a coat), D83 (raster's point sun;
   deferred to a lighting stage, W140's allowances retire with it), W146 accepted open, W147 deferred as ORG work.
 
-Questions OP10's planning will likely need from the owner: the Skyrim library's function list and which lighting-shader
+Questions OP11's planning will likely need from the owner: the Skyrim library's function list and which lighting-shader
 types come first; whether the NIF payload stores a library call (Q2 (b)'s form) or a graph table; whether material rows move
-onto programs in OP10 (as graph-sourced rows did in CS1b) or stay descriptions; how SaveLab judges a change of every static's program (references
+onto programs in OP11 (as graph-sourced rows did in CS1b) or stay descriptions; how SaveLab judges a change of every static's program (references
 retaken once, as OP9.3b did).
 
 ## 9. Traps worth knowing before touching code
