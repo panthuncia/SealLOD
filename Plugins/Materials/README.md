@@ -149,8 +149,11 @@ a library's XML (W88, OP9.7b): the module itself reads no XML and does not link 
 and staged with the document; at run time `LoadProviderLibrary` reads that form, or the document through MaterialX when the
 host links `ORGMaterialsMtlx` and installs its reader (`materials::mtlx::InstallLibraryDocumentReader`). Both forms give the
 same library (`MaterialsProviderLibrariesCheck`, which also fails while a serialized form is stale; rerun the tool without
-`--check` after editing a library). `MaterialsMtlxValidate` checks the document in the host's tests. `ProviderLibraryTests`
-covers parsing (through MaterialX), the serialized form, the stated diagnostics and late registration. The terrain module's
+`--check` after editing a library). `MaterialsMtlxValidate` checks the document in the host's tests. A diagnostic names the
+library and the element by its path (`rain.mtlx: nodedef ND_rain/input depth: ...`; CS3, W152). `ProviderLibraryTests` covers
+parsing, the serialized form, the stated diagnostics and late registration; it and `MaterialFoldTests` state their libraries as
+text in the tests' own small notation (`tests/TestLibraryText.h`), so they run in a build without MaterialX, and with MaterialX
+they also check that it reads the same elements (CS3, W151). The terrain module's
 `terrain_providers.mtlx` is the first user.
 
 The other two shapes (OP8.3; `Plugins/ExampleMaterialProviders` is the example of each): a **resource view** (`brshape="view"`,
@@ -212,7 +215,9 @@ The host keeps its own row format and policies (BasicRenderer: `Material::Create
 
 A displacing program's bound is derived from its displacement slice per instance (`ProgramRuntime::DisplacementBound`,
 interval arithmetic in `slab::mg::DisplacementBound`; CS1, W18); hosts supply none. A slice with no finite bound is no
-Reyes candidate, and `Register` notes a warning for it.
+Reyes candidate, and `Register` notes a warning for it. A slice that reads a host value (a displacement scale, a per-frame
+value) is bounded by the range the host states with `ProgramRuntime::SetHostValueRanges`; a changed range recomputes the live
+instances' bounds (CS3, W37).
 
 The program runtime's instances are named by `InstanceHandle` (row and generation; W8, closed in OP8.4): a handle whose row was
 freed is refused by every call, so a stale handle cannot reach the instance that took its row.

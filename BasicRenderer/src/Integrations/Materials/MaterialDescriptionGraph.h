@@ -46,6 +46,11 @@ namespace br::materials {
 	// step cap, as the fixed path does.
 	inline constexpr const char* kParallaxScaleInput = "br.parallax_scale";
 	inline constexpr const char* kParallaxFadeInput = "br.parallax_fade";
+	// Its displacement scales (W37), renderer settings the frame constants carry: the object scale (objectReyesDisplacementScale),
+	// which a description's displacement is multiplied by, and the terrain's (terrainReyesDisplacementGlobalScale), which the
+	// terrain module's document reads (terrain_material.mtlx). A document's own displacement is in scene units and reads neither.
+	inline constexpr const char* kDisplacementScaleInput = "br.displacement_scale";
+	inline constexpr const char* kTerrainDisplacementScaleInput = "terrain.displacement_scale";
 
 	// The terrain program's custom nodes (Materials_Overhaul_Plan.md OP7.2, OD28): the terrain module declares them
 	// (terrain_providers.mtlx) and BasicRenderer implements them (TerrainHost/terrain_material_nodes.hlsli). Each takes the world

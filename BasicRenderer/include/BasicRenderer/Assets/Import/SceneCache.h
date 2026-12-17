@@ -71,8 +71,8 @@ namespace br::import
 	// P5b.5). 5: the material's source, the library's glTF arguments (Materials_Overhaul_Plan.md OP9.5), not a description.
 	// 6: KHR_materials_iridescence and KHR_materials_anisotropy in those arguments (OP9.5b). 7: KHR_texture_procedurals (OP9.5c):
 	// the material's procedural graphs, and the slots that read them. 8: a KHR_texture_transform per slot (CS2, W124), not one
-	// per material.
-	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 8;
+	// per material. 9: a procedural graph's image files as scene texture keys, with their colour spaces (CS3, W130).
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 9;
 
 	struct SceneCacheMaterial
 	{

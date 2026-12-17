@@ -1202,6 +1202,16 @@ struct GltfSceneDescriber {
                 slab::mg::ProceduralGraph graph;
                 try {
                     graph = br::import::ReadGltfProcedural((*graphs)["procedurals"][index]);
+                    // Its image nodes' files, glTF textures by index, as scene textures read in each node's colour space (W130).
+                    slab::mg::VisitProceduralFiles(graph, [&](slab::mg::ProceduralInput& in, slab::mg::ColorSpace space) {
+                        if (in.value.size() != 1 || in.value[0] < 0.0) {
+                            throw std::runtime_error("input '" + in.name + "' does not name a texture by its index");
+                        }
+                        const bool srgb = space == slab::mg::ColorSpace::SrgbRec709;
+                        in.text = br::import::SceneCacheTextureKey(Texture(static_cast<size_t>(in.value[0]), srgb,
+                            srgb ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, !srgb));
+                        in.value.clear();
+                    });
                 } catch (const std::exception& e) {
                     spdlog::warn("glTF material '{}': KHR_texture_procedurals graph {} does not read ({}); the slot reads its fallback texture",
                         g.name, index, e.what());
@@ -1618,10 +1628,9 @@ struct GltfSceneRealizer {
         // The material's program is built from its source (OP9.5); each texture key binds the scene texture it names.
         MaterialGraphSource source;
         source.gltf = record.source;
-        for (const slab::mg::library::TextureSlot* slot : slab::mg::library::GltfTextureSlots(source.gltf)) {
-            if (!slot->Present() || source.textures.count(slot->file) != 0) continue;
-            const std::int64_t texture = br::import::SceneCacheTextureIndex(slot->file);
-            if (texture >= 0) source.textures.emplace(slot->file, Texture(static_cast<uint32_t>(texture)));
+        for (const std::string& file : slab::mg::library::GltfTextureFiles(source.gltf)) {
+            const std::int64_t texture = br::import::SceneCacheTextureIndex(file);
+            if (texture >= 0) source.textures.emplace(file, Texture(static_cast<uint32_t>(texture)));
         }
         material = Material::CreateFromGraphSource(source, MaterialSourceFamily::GlTF);
         {
@@ -2233,13 +2242,12 @@ std::vector<MaterialGraphSource> MaterialGraphSourcesOfFile(const std::string& f
     for (const auto& record : description.materials) {
         MaterialGraphSource source;
         source.gltf = record.source;
-        for (const slab::mg::library::TextureSlot* slot : slab::mg::library::GltfTextureSlots(source.gltf)) {
-            if (!slot->Present() || source.textures.count(slot->file) != 0) continue;
-            const std::int64_t texture = br::import::SceneCacheTextureIndex(slot->file);
+        for (const std::string& file : slab::mg::library::GltfTextureFiles(source.gltf)) {
+            const std::int64_t texture = br::import::SceneCacheTextureIndex(file);
             if (texture < 0 || static_cast<size_t>(texture) >= textures.size()) continue;
             auto& asset = textures[static_cast<size_t>(texture)];
             if (!asset) asset = br::textures::RequestTexture(realizer.Request(static_cast<uint32_t>(texture)));
-            source.textures.emplace(slot->file, asset);
+            source.textures.emplace(file, asset);
         }
         sources.push_back(std::move(source));
     }

@@ -13,8 +13,6 @@
 
 namespace br::render {
 
-	enum class MaterialDisplacementScale : uint8_t { Object, Terrain };
-
 	// A compiled program and one instance of it, for the materials named `material`. A program with class 2 coverage
 	// (Materials_Overhaul_Plan.md §5.4) carries its coverage baked into a mask by the caller (slab::mg::BakeCoverageMask, with the
 	// texels the caller knows), before the bind: the renderer uploads it and the materials' alpha tests read it as class 1. Without
@@ -25,9 +23,6 @@ namespace br::render {
 		slab::mg::Instance instance;
 		slab::mg::GeneratedProgram source;
 		std::shared_ptr<const slab::mg::CoverageMask> coverageMask;
-		// Which of the renderer's displacement scales multiplies the program's displacement (the frame's object and terrain Reyes
-		// displacement scales): a terrain row's is the terrain one.
-		MaterialDisplacementScale displacementScale = MaterialDisplacementScale::Object;
 		// The program's evaluation has a host node with debug outputs (terrain's views and RVT telemetry): its bins take the
 		// evaluation's debug dimensions (MaterialBinKeys.h kMaterialProgramHostDebugViews, kMaterialProgramHostRvtTelemetry).
 		bool hostEvaluationDebug = false;

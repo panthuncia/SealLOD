@@ -31,8 +31,8 @@
 // coordinate: the normal map's UV set when there is one, else the height's, with the affine map applied to it.
 // Displacement (Materials_Cutover.md stage 4c): with `displacement` set, the height texture drives the function's displacement
 // output instead of parallax: a scalar along the normal in object units, mix(displacement_min, displacement_max, saturate(h)) with
-// h the height texel's channels[0]. The host scales it (renderer settings, distance fades) and decides where it applies (Reyes
-// dicing, say); the function knows no geometry representation. The stage samples at the host's gradients: a host that dices
+// h the height texel's channels[0], times the host value displacementScaleInput names (a renderer's global scale). The host decides
+// where it applies (Reyes dicing, say) and may fade it; the function knows no geometry representation. The stage samples at the host's gradients: a host that dices
 // passes none, so the base mip. With heightUntransformed the height reads its UV set as stored, clamped to [0, 1], not through
 // the material's UV transform: a texture baked in its own UV layout (an atlas).
 //
@@ -66,6 +66,10 @@
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialProcedurals.h"
 #include "SlabCore/MaterialReference.h"
+
+namespace slab::mg {
+	class ProviderRegistry; // MaterialProviders.h
+}
 
 namespace slab::mg::library {
 
@@ -196,6 +200,9 @@ namespace slab::mg::library {
 		bool displacement = false;
 		double displacementMin = 0.0;
 		double displacementMax = 0.0;
+		// Host-named uniform (a br_external declaration, default 1; empty: 1) the displacement is multiplied by: a renderer's
+		// displacement scale, a per-frame value (W37), so the output is the final offset.
+		std::string displacementScaleInput;
 		bool heightUntransformed = false; // the height reads its UV set as stored, clamped to [0, 1] (no UV transform)
 
 		// Object triplanar (stage 4d): every texture but the height (and an object-space normal map) reads by br_object_triplanar
@@ -261,7 +268,8 @@ namespace slab::mg::library {
 	//              tangent frame (tangent, bitangent) of the normal texture's UV set.
 	//   procedurals  KHR_texture_procedurals (OP9.5c): a texture slot bound to a procedural graph's output (TextureSlot::procedural)
 	//              reads that output, built into the body through the node table (MaterialProcedurals.h), as its texel; see
-	//              Body::ProceduralTexel for the channel rule. The graph is structure: its nodes and values are part of the program.
+	//              Body::ProceduralTexel for the channel rule. The graph's nodes are structure; its numbers and files are arguments
+	//              ("procedural<k>_<name>", ProceduralValueSink), so materials whose graphs differ in values alone share a program.
 	// KHR_texture_transform is one affine map per material, as br_openpbr_surface's. Transmission and volume are recorded, not
 	// rendered (no transmission closure yet). What is structure: which functions are called, which of the normal, occlusion,
 	// iridescence and anisotropy textures are bound, every texture's UV set, channels and colour space, the alpha mode, glints,
@@ -271,9 +279,11 @@ namespace slab::mg::library {
 	inline constexpr const char* kGltfMaterialNode = "br_gltf_material";
 	// Bumped with any change to the body BuildGltfMaterial builds (FamilySpec::version, CompileResult::functions).
 	// 2: iridescence and anisotropy (OP9.5b). 3: KHR_texture_procedurals (OP9.5c). 4: a KHR_texture_transform per slot (CS2, W124).
-	inline constexpr uint32_t kGltfMaterialVersion = 4;
+	// 5: the procedural graphs' values are parameters, their images and library functions (CS3, W130, W132).
+	inline constexpr uint32_t kGltfMaterialVersion = 5;
 	// The brlib functions the body calls (brlib_ng.mtlx).
 	inline constexpr const char* kGltfPbrBaseFunction = "ND_br_gltf_pbr_base";
+	inline constexpr const char* kGltfBaseInputsFunction = "ND_br_gltf_base_inputs";
 	inline constexpr const char* kGltfUnlitFunction = "ND_br_gltf_unlit";
 	inline constexpr const char* kGltfClearcoatFunction = "ND_br_gltf_clearcoat";
 	inline constexpr const char* kGltfSheenFunction = "ND_br_gltf_sheen";
@@ -363,6 +373,8 @@ namespace slab::mg::library {
 
 	// Every texture slot of the arguments, for code that rebinds them (the importer's realizer, the scene cache).
 	std::vector<TextureSlot*> GltfTextureSlots(GltfMaterialArguments& arguments);
+	// Every texture the arguments name, once each: the present slots' files, and the files the procedural graphs' nodes read (W130).
+	std::vector<std::string> GltfTextureFiles(const GltfMaterialArguments& arguments);
 
 	// Whether br_gltf_material renders KHR_materials_iridescence and KHR_materials_anisotropy: their extension kinds' nodes are
 	// registered (materials::RegisterGltfExtensionKinds). Without them those arguments build no node and the base renders alone.
@@ -385,7 +397,15 @@ namespace slab::mg::library {
 	UvTransform GltfUvTransform(const GltfTextureTransform& transform);
 
 	// br_openpbr_surface's arguments with the same base, normal, alpha, occlusion, glint and kind as a glTF material (a host's
-	// stand-in program while the material's own compiles; the coat and the sheen as OpenPBR's coat and fuzz).
-	OpenPBRSurfaceArguments GltfProxyArguments(const GltfMaterialArguments& arguments);
+	// stand-in program while the material's own compiles; the coat and the sheen as OpenPBR's coat and fuzz). br_openpbr_surface reads
+	// files only: a slot bound to a KHR_texture_procedurals output is absent in the proxy. With the host's `providers`, its factor is
+	// then the material's evaluated mean (EvaluateProxyArguments; W132); without, the factor alone.
+	OpenPBRSurfaceArguments GltfProxyArguments(const GltfMaterialArguments& arguments, const ProviderRegistry* providers = nullptr);
+
+	// br_openpbr_surface's arguments for a material known by its graph alone (a document's, a network's), as constants: the surface
+	// evaluated by the reference at a few texture coordinates (texture set 0 over the unit square, every texel mid grey, every other
+	// host value its default), its closures averaged by weight into the base, a coat (the medium slabs of covers) and a fuzz, and the
+	// graph's alpha mode, cutoff and sides (W156). The default arguments with those three for a surface that does not evaluate.
+	OpenPBRSurfaceArguments EvaluateProxyArguments(const MaterialGraph& graph, const ProviderRegistry& providers);
 
 } // namespace slab::mg::library

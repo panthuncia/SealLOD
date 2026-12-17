@@ -121,7 +121,8 @@ namespace materials::mtlx {
 
 	// Every definition in the libraries whose node graph implementation names a definition starting with `prefix` (brlib's
 	// "ND_br_"), sorted by definition name.
-	std::vector<LoadedFunction> LoadLibraryFunctions(const Libraries& libraries, std::string_view prefix = "ND_br_");
+	// `valuesOnly` leaves out definitions with a closure, shader or material among their inputs or outputs.
+	std::vector<LoadedFunction> LoadLibraryFunctions(const Libraries& libraries, std::string_view prefix = "ND_br_", bool valuesOnly = false);
 
 	// Provider libraries (ProviderLibrary.h, "Reading"; W88, OP9.7b): a library document's elements as MaterialX reads them (not
 	// upgraded; XIncludes read), for the materials module to interpret or serialize. nullopt with `error` set when it does not read.

@@ -825,28 +825,23 @@
     <output name="out" type="float" nodename="F_f0" />
   </nodegraph>
 
-  <!-- glTF 2.0's metallic-roughness base with KHR_materials_ior, KHR_materials_specular and KHR_materials_emissive_strength:
-       diffuse = base_color (1 - metallic); F0 = mix(min(F0(ior) specular_color, 1) specular, base_color, metallic) (a metal's
-       F0 is its base colour, unscaled by specular); emission = emissive emissive_strength. Glints (BR_materials_glint) are the
-       base slab's Glint variant. -->
-  <nodedef name="ND_br_gltf_pbr_base" node="br_gltf_pbr_base" nodegroup="pbr" doc="glTF's metallic-roughness base slab.">
+  <!-- glTF 2.0's metallic-roughness inputs with KHR_materials_ior, KHR_materials_specular and KHR_materials_emissive_strength as a
+       closure's: diffuse = base_color (1 - metallic); F0 = mix(min(F0(ior) specular_color, 1) specular, base_color, metallic) (a
+       metal's F0 is its base colour, unscaled by specular); emission = emissive emissive_strength. For a base closure of any kind:
+       br_gltf_pbr_base is br_slab on them, and a registered kind's node takes them the same way (W123). -->
+  <nodedef name="ND_br_gltf_base_inputs" node="br_gltf_base_inputs" nodegroup="pbr" doc="glTF's metallic-roughness inputs as diffuse albedo, F0 and emission.">
     <input name="base_color" type="color3" value="1, 1, 1" doc="baseColorFactor.rgb times the texture, linear." />
     <input name="metallic" type="float" value="1" />
-    <input name="roughness" type="float" value="1" />
-    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
     <input name="specular" type="float" value="1" doc="KHR_materials_specular specularFactor." />
     <input name="specular_color" type="color3" value="1, 1, 1" doc="KHR_materials_specular specularColorFactor." />
     <input name="ior" type="float" value="1.5" doc="KHR_materials_ior." />
     <input name="emissive" type="color3" value="0, 0, 0" />
     <input name="emissive_strength" type="float" value="1" doc="KHR_materials_emissive_strength." />
-    <input name="glint" type="boolean" value="false" uniform="true" doc="Structure: BR_materials_glint." />
-    <input name="glint_density" type="float" value="1000000.0" />
-    <input name="glint_micro_roughness" type="float" value="0.02" />
-    <input name="glint_filter_width" type="float" value="1.0" />
-    <input name="glint_texcoord" type="vector2" value="0.0, 0.0" />
-    <output name="out" type="brsurface" />
+    <output name="diffuse_albedo" type="color3" />
+    <output name="f0" type="color3" />
+    <output name="emission" type="color3" />
   </nodedef>
-  <nodegraph name="NG_br_gltf_pbr_base" nodedef="ND_br_gltf_pbr_base">
+  <nodegraph name="NG_br_gltf_base_inputs" nodedef="ND_br_gltf_base_inputs">
     <br_ior_f0 name="G_iorf0" type="float">
       <input name="ior" type="float" interfacename="ior" />
     </br_ior_f0>
@@ -879,11 +874,45 @@
       <input name="in1" type="color3" interfacename="emissive" />
       <input name="in2" type="float" interfacename="emissive_strength" />
     </multiply>
+    <output name="diffuse_albedo" type="color3" nodename="G_diffuse" />
+    <output name="f0" type="color3" nodename="G_f0" />
+    <output name="emission" type="color3" nodename="G_emission" />
+  </nodegraph>
+
+  <!-- glTF 2.0's metallic-roughness base: br_slab on br_gltf_base_inputs. Glints (BR_materials_glint) are the base slab's Glint
+       variant. -->
+  <nodedef name="ND_br_gltf_pbr_base" node="br_gltf_pbr_base" nodegroup="pbr" doc="glTF's metallic-roughness base slab.">
+    <input name="base_color" type="color3" value="1, 1, 1" doc="baseColorFactor.rgb times the texture, linear." />
+    <input name="metallic" type="float" value="1" />
+    <input name="roughness" type="float" value="1" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="specular" type="float" value="1" doc="KHR_materials_specular specularFactor." />
+    <input name="specular_color" type="color3" value="1, 1, 1" doc="KHR_materials_specular specularColorFactor." />
+    <input name="ior" type="float" value="1.5" doc="KHR_materials_ior." />
+    <input name="emissive" type="color3" value="0, 0, 0" />
+    <input name="emissive_strength" type="float" value="1" doc="KHR_materials_emissive_strength." />
+    <input name="glint" type="boolean" value="false" uniform="true" doc="Structure: BR_materials_glint." />
+    <input name="glint_density" type="float" value="1000000.0" />
+    <input name="glint_micro_roughness" type="float" value="0.02" />
+    <input name="glint_filter_width" type="float" value="1.0" />
+    <input name="glint_texcoord" type="vector2" value="0.0, 0.0" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_gltf_pbr_base" nodedef="ND_br_gltf_pbr_base">
+    <br_gltf_base_inputs name="G_inputs" type="multioutput">
+      <input name="base_color" type="color3" interfacename="base_color" />
+      <input name="metallic" type="float" interfacename="metallic" />
+      <input name="specular" type="float" interfacename="specular" />
+      <input name="specular_color" type="color3" interfacename="specular_color" />
+      <input name="ior" type="float" interfacename="ior" />
+      <input name="emissive" type="color3" interfacename="emissive" />
+      <input name="emissive_strength" type="float" interfacename="emissive_strength" />
+    </br_gltf_base_inputs>
     <br_slab name="G_base" type="brsurface">
-      <input name="diffuse_albedo" type="color3" nodename="G_diffuse" />
-      <input name="f0" type="color3" nodename="G_f0" />
+      <input name="diffuse_albedo" type="color3" nodename="G_inputs" output="diffuse_albedo" />
+      <input name="f0" type="color3" nodename="G_inputs" output="f0" />
       <input name="roughness" type="float" interfacename="roughness" />
-      <input name="emission" type="color3" nodename="G_emission" />
+      <input name="emission" type="color3" nodename="G_inputs" output="emission" />
       <input name="glint" type="boolean" interfacename="glint" />
       <input name="glint_density" type="float" interfacename="glint_density" />
       <input name="glint_micro_roughness" type="float" interfacename="glint_micro_roughness" />

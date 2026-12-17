@@ -133,7 +133,8 @@ namespace materials {
 				switchCases += std::format("    case 0x{:08x}u:\n        covered = {}::EvaluateCoverage(s, row) >= {}::EvaluateAlphaCutoff(s, row);\n        return true;\n",
 										   caseId, entry.ns, entry.ns);
 			} else {
-				switchCases += std::format("    case 0x{:08x}u:\n        displacement = {}::EvaluateDisplacement(s, row);\n        return true;\n", caseId, entry.ns);
+				switchCases += std::format("    case 0x{:08x}u:\n        displacement = MaterialsDisplacementAlongNormal({}::EvaluateDisplacement(s, row), {}::kDisplacementComponents);\n        return true;\n",
+										   caseId, entry.ns, entry.ns);
 			}
 		}
 		const std::string body = coverage

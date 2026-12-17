@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -12,6 +13,7 @@
 #include "SlabCore/MaterialLibraryFunctions.h"
 #include "SlabCore/MaterialNodeDefs.h"
 #include "SlabCore/MaterialProviders.h"
+#include "SlabCore/MaterialReference.h"
 #include "SlabCore/SlabKinds.h"
 
 namespace slab::mg::library {
@@ -68,6 +70,7 @@ namespace slab::mg::library {
 
 			B fb;
 			std::vector<std::pair<std::string, Port>> outputs;
+			std::vector<std::pair<std::string, Value>> proceduralArguments; // the call's arguments for the procedural graphs' values
 
 			// br_gltf_material's body (OP9.5). m_a is the material's GltfProxyArguments, which carry its textures, normal, UV
 			// transform, alpha, glint and kind in br_openpbr_surface's form, so the texture reads, the normal decode and the glint
@@ -119,15 +122,10 @@ namespace slab::mg::library {
 						m_glintCoordinate = GlintCoordinate(tBaseColor);
 					}
 					if (!a.kindNode.empty()) {
-						// The kind's Slab-role inputs take what br_gltf_pbr_base computes (brlib_ng.mtlx), stated here with the same nodes.
-						const Port iorClamped = Op2("max", BaseType::Float, ior, fb.Float(1.0));
-						const Port ratio = Op2("divide", BaseType::Float, Op2("subtract", BaseType::Float, iorClamped, fb.Float(1.0)),
-							Add(BaseType::Float, iorClamped, fb.Float(1.0)));
-						const Port iorF0 = Mul(BaseType::Float, ratio, ratio);
-						const Port dielectric = Mul(BaseType::Color3, Op2("min", BaseType::Color3, Mul(BaseType::Color3, specularColor, iorF0), fb.Float(1.0)), specular);
-						const Port f0 = B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", dielectric), Arg("fg", base), Arg("mix", metallic) }));
-						const Port diffuse = Mul(BaseType::Color3, base, Op2("subtract", BaseType::Float, fb.Float(1.0), metallic));
-						surface = KindBase(diffuse, f0, roughness, Mul(BaseType::Color3, emissive, emissiveStrength), normal);
+						// The kind's Slab-role inputs take br_gltf_pbr_base's, from the function it is built on (W123).
+						const NodeId inputs = fb.Call(LibraryFunction(fb, kGltfBaseInputsFunction), { Arg("base_color", base), Arg("metallic", metallic), Arg("specular", specular),
+							Arg("specular_color", specularColor), Arg("ior", ior), Arg("emissive", emissive), Arg("emissive_strength", emissiveStrength) }, "base inputs");
+						surface = KindBase(B::Out(inputs, 0), B::Out(inputs, 1), roughness, B::Out(inputs, 2), normal);
 					} else {
 						std::vector<Arg> args{ Arg("base_color", base), Arg("metallic", metallic), Arg("roughness", roughness), Arg("specular", specular),
 							Arg("specular_color", specularColor), Arg("ior", ior), Arg("emissive", emissive), Arg("emissive_strength", emissiveStrength) };
@@ -488,9 +486,10 @@ namespace slab::mg::library {
 
 			// KHR_texture_procedurals (OP9.5c): a glTF slot bound to a procedural graph's output reads that output as its texel, a
 			// colour 4 as the slot's channels select from: a float splatted to every channel, colour 3 and vector 3 with alpha 1,
-			// vector 2 with blue 0 and alpha 1. The graph's nodes are structure (built in the body once per graph and output; its
-			// values are literals), its texture coordinates its own (texcoord nodes): KHR_texture_transform and the slot's UV set
-			// do not apply, as the extension says.
+			// vector 2 with blue 0 and alpha 1. The graph's nodes are structure (built in the body once per graph and output), its
+			// numbers and files parameters of the function (proceduralArguments, W132), so materials whose graphs differ in values
+			// alone share a program. Its texture coordinates are its own (texcoord nodes): KHR_texture_transform and the slot's UV
+			// set do not apply, as the extension says.
 			Port ProceduralTexel(const TextureSlot& slot) {
 				const std::string key = std::to_string(slot.procedural) + "/" + slot.proceduralOutput;
 				if (const auto it = m_procedurals.find(key); it != m_procedurals.end()) {
@@ -500,7 +499,19 @@ namespace slab::mg::library {
 					throw std::invalid_argument("br_gltf_material: procedural " + std::to_string(slot.procedural) + " is out of range");
 				}
 				const ProceduralGraph& graph = m_g->procedurals[slot.procedural];
-				const ProceduralPort out = BuildProceduralOutput(fb, graph, slot.proceduralOutput, "procedural " + std::to_string(slot.procedural) + "/");
+				const std::string prefix = "procedural" + std::to_string(slot.procedural) + "_";
+				const ProceduralPort out = BuildProceduralOutput(fb, graph, slot.proceduralOutput, "procedural " + std::to_string(slot.procedural) + "/",
+					[&](const std::string& name, const Value& value) {
+						const std::string parameter = prefix + name;
+						if (const auto it = m_proceduralParameters.find(parameter); it != m_proceduralParameters.end()) {
+							return it->second;
+						}
+						const bool file = value.type == BaseType::Filename;
+						const Port port = P(parameter, value.type, file ? Value::Filename("") : Value::Of(value.type), file);
+						m_proceduralParameters.emplace(parameter, port);
+						proceduralArguments.emplace_back(parameter, value);
+						return port;
+					});
 				const auto at = [&](uint32_t i) { return B::Out(fb.Node("extract", BaseType::Float, { Arg("in", out.port), Arg("index", Value::Integer(static_cast<int32_t>(i))) })); };
 				Port r, g, b, a;
 				switch (out.type) {
@@ -601,9 +612,13 @@ namespace slab::mg::library {
 				const Port texel = ImageAt("height_file", h, coordinate, "height");
 				const Port height = B::Out(fb.Node("clamp", BaseType::Float,
 					{ Arg("in", Channel(texel, h.channels[0])), Arg("low", 0.0), Arg("high", 1.0) }));
-				return B::Out(fb.Node("mix", BaseType::Float,
+				const Port range = B::Out(fb.Node("mix", BaseType::Float,
 					{ Arg("bg", P("displacement_min", BaseType::Float, Value::Float(0.0))), Arg("fg", P("displacement_max", BaseType::Float, Value::Float(0.0))),
 						Arg("mix", height) }));
+				if (m_a.displacementScaleInput.empty()) {
+					return range;
+				}
+				return Mul(BaseType::Float, range, B::Out(fb.External(m_a.displacementScaleInput, Plain(BaseType::Float), Value::Float(1.0))));
 			}
 
 			Port File(const std::string& fileParameter) {
@@ -708,6 +723,7 @@ namespace slab::mg::library {
 			std::map<std::pair<uint32_t, uint32_t>, Port> m_coordinates; // by UV set and transform group
 			std::map<std::string, Port> m_files;
 			std::map<std::string, Port> m_procedurals; // procedural texels by "<procedural>/<output>"
+			std::map<std::string, Port> m_proceduralParameters; // the procedural graphs' values by parameter name
 			std::map<std::string, Port> m_triplanar; // object triplanar texels by file parameter
 			std::optional<Port> m_density; // object_texel_density, shared by the triplanar calls
 			std::optional<Port> m_glintCoordinate; // the glint lattice's coordinate (GlintCoordinate), when the base has a glint
@@ -980,6 +996,21 @@ namespace slab::mg::library {
 		return graph;
 	}
 
+	std::vector<std::string> GltfTextureFiles(const GltfMaterialArguments& arguments) {
+		GltfMaterialArguments g = arguments; // the visitors below take the arguments to edit
+		std::vector<std::string> files;
+		const auto add = [&](const std::string& file) {
+			if (!file.empty() && std::find(files.begin(), files.end(), file) == files.end()) files.push_back(file);
+		};
+		for (const TextureSlot* slot : GltfTextureSlots(g)) {
+			if (slot->procedural < 0) add(slot->file);
+		}
+		for (ProceduralGraph& graph : g.procedurals) {
+			VisitProceduralFiles(graph, [&](ProceduralInput& in, ColorSpace) { add(in.text); });
+		}
+		return files;
+	}
+
 	std::vector<TextureSlot*> GltfTextureSlots(GltfMaterialArguments& g) {
 		return { &g.baseColorTexture, &g.metallicTexture, &g.roughnessTexture, &g.normal.texture, &g.occlusionTexture, &g.emissiveTexture,
 			&g.clearcoatTexture, &g.clearcoatRoughnessTexture, &g.sheenColorTexture, &g.sheenRoughnessTexture, &g.iridescenceTexture,
@@ -1034,15 +1065,134 @@ namespace slab::mg::library {
 		OpenPBRSurfaceArguments GltfShapeArguments(const GltfMaterialArguments& g);
 	} // namespace
 
-	OpenPBRSurfaceArguments GltfProxyArguments(const GltfMaterialArguments& g) {
+	OpenPBRSurfaceArguments GltfProxyArguments(const GltfMaterialArguments& g, const ProviderRegistry* providers) {
 		OpenPBRSurfaceArguments a = GltfShapeArguments(g);
-		// br_openpbr_surface reads files only: a slot bound to a KHR_texture_procedurals output is absent in the proxy (its
-		// factor alone), and a procedural normal map leaves the geometric normal.
-		for (TextureSlot* slot : { &a.baseColorTexture, &a.metalnessTexture, &a.roughnessTexture, &a.emissionTexture, &a.occlusionTexture,
-				 &a.coatWeightTexture, &a.coatRoughnessTexture, &a.fuzzColorTexture, &a.fuzzRoughnessTexture, &a.normal.texture }) {
-			if (slot->procedural >= 0) {
-				*slot = {};
+		// A procedural slot goes; the arguments it multiplied take the evaluated material's. A procedural normal map leaves the
+		// geometric normal, a procedural occlusion none.
+		std::optional<OpenPBRSurfaceArguments> evaluated;
+		const auto drop = [&](TextureSlot& slot, const std::function<void(const OpenPBRSurfaceArguments&)>& take) {
+			if (slot.procedural < 0) {
+				return;
 			}
+			slot = {};
+			if (!providers || !take) {
+				return;
+			}
+			if (!evaluated) {
+				evaluated = EvaluateProxyArguments(BuildGltfMaterial(g), *providers);
+			}
+			take(*evaluated);
+		};
+		drop(a.baseColorTexture, [&](const auto& e) { a.baseColor = e.baseColor; });
+		drop(a.metalnessTexture, [&](const auto& e) { a.metalness = e.metalness; });
+		drop(a.roughnessTexture, [&](const auto& e) { a.roughness = e.roughness; });
+		drop(a.emissionTexture, [&](const auto& e) { a.emission = e.emission; });
+		drop(a.coatWeightTexture, [&](const auto& e) { a.coatWeight = e.coatWeight; });
+		drop(a.coatRoughnessTexture, [&](const auto& e) { a.coatRoughness = e.coatRoughness; });
+		drop(a.fuzzColorTexture, [&](const auto& e) { a.fuzzColor = e.fuzzColor; a.fuzzWeight = e.fuzzWeight; });
+		drop(a.fuzzRoughnessTexture, [&](const auto& e) { a.fuzzRoughness = e.fuzzRoughness; });
+		drop(a.occlusionTexture, {});
+		drop(a.normal.texture, {});
+		return a;
+	}
+
+	OpenPBRSurfaceArguments EvaluateProxyArguments(const MaterialGraph& graph, const ProviderRegistry& providers) {
+		OpenPBRSurfaceArguments a;
+		a.name = graph.name;
+		a.vertexColor = false; // the surface's colour holds what it reads of the stream
+		a.alphaMode = graph.outputs.alphaMode;
+		a.twoSided = graph.outputs.twoSided;
+		const LinkResult link = Link(graph, providers);
+		if (link.proxy) {
+			return a;
+		}
+		ReferenceInputs inputs;
+		inputs.texels = [](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
+			// No file: the white texel an unbound texture reads.
+			return q.file.empty() ? std::array<double, 4>{ 1.0, 1.0, 1.0, 1.0 } : std::array<double, 4>{ 0.5, 0.5, 0.5, 1.0 };
+		};
+		// Off any simple tiling's grid lines: the mean over a pattern's cells, not one cell.
+		constexpr std::array<std::array<double, 2>, 8> kPoints{ { { 0.066, 0.139 }, { 0.319, 0.083 }, { 0.571, 0.228 }, { 0.863, 0.172 }, { 0.117, 0.632 },
+			{ 0.414, 0.871 }, { 0.687, 0.583 }, { 0.941, 0.764 } } };
+		// Weighted sums over the points, each part over its own weight.
+		struct Sum {
+			double weight = 0.0, roughness = 0.0;
+			Vec3 diffuse = Splat(0.0), f0 = Splat(0.0), emission = Splat(0.0), transmittance = Splat(0.0);
+			void Add(const SlabParameters& p, double w) {
+				weight += w;
+				roughness += p.roughness * w;
+				diffuse = diffuse + p.diffuseAlbedo * Splat(w);
+				f0 = f0 + p.f0 * Splat(w);
+				emission = emission + p.emission * Splat(w);
+				transmittance = transmittance + p.mediumTransmittance * Splat(w);
+			}
+		};
+		Sum base, coat, fuzz;
+		double coverage = 0.0;
+		size_t evaluated = 0;
+		for (const auto& [u, v] : kPoints) {
+			inputs.sample.values["uv0"] = Value::Vector2(u, v);
+			MaterialReference reference(graph, link, inputs);
+			const ReferenceMaterial m = reference.EvaluateMaterial();
+			if (m.proxy || m.form.closures.empty()) {
+				continue;
+			}
+			++evaluated;
+			coverage += std::clamp(m.coverage, 0.0, 1.0);
+			a.alphaCutoff = m.alphaCutoff;
+			for (const ReferenceClosure& closure : m.closures) {
+				if (closure.glint) {
+					a.glint = true;
+					a.glintDensity = closure.glintDensity;
+					a.glintMicroRoughness = closure.glintMicroRoughness;
+					a.glintFilterWidth = closure.glintFilterWidth;
+				}
+			}
+			for (const NormalFormClosure& closure : m.form.closures) {
+				const bool cover = closure.crossing >= 0.0;
+				(closure.parameters.kind == ClosureKind::Fuzz ? fuzz : cover && closure.parameters.hasMedium ? coat : base).Add(closure.parameters, closure.weight);
+			}
+		}
+		if (evaluated == 0) {
+			return a;
+		}
+		const double points = static_cast<double>(evaluated);
+		const auto rgb = [](const Vec3& c, double scale) { return std::array<double, 3>{ c.x * scale, c.y * scale, c.z * scale }; };
+		if (a.alphaMode != AlphaMode::Opaque) {
+			a.opacity = coverage / points;
+		}
+		if (base.weight > 0.0) {
+			// The metallic workflow back from the mean diffuse albedo and F0: diffuse = c (1 - m), F0 = d (1 - m) + c m with the
+			// dielectric d = 0.04; a low F0 is the dielectric's own.
+			const std::array<double, 3> diffuse = rgb(base.diffuse, 1.0 / base.weight), f0 = rgb(base.f0, 1.0 / base.weight);
+			const double f0Max = (std::max)({ f0[0], f0[1], f0[2] });
+			if (f0Max <= 0.08) {
+				a.baseColor = diffuse;
+				a.dielectricF0 = f0;
+			} else {
+				const double diffuseMax = (std::max)({ diffuse[0], diffuse[1], diffuse[2] });
+				const double dielectric = std::clamp(diffuseMax / (diffuseMax + f0Max), 0.0, 1.0);
+				a.metalness = 1.0 - dielectric;
+				for (size_t c = 0; c < 3; ++c) {
+					a.baseColor[c] = std::clamp(diffuse[c] + f0[c] - 0.04 * dielectric, 0.0, 1.0);
+				}
+			}
+			a.roughness = base.roughness / base.weight;
+			a.emission = rgb(base.emission, 1.0 / points);
+		}
+		if (coat.weight > 0.0) {
+			a.coat = true;
+			a.coatWeight = std::clamp(coat.weight / points, 0.0, 1.0);
+			a.coatColor = rgb(coat.transmittance, 1.0 / coat.weight);
+			a.coatRoughness = coat.roughness / coat.weight;
+			const double root = std::sqrt(std::clamp(coat.f0.x / coat.weight, 0.0, 0.9));
+			a.coatIor = (1.0 + root) / (1.0 - root);
+		}
+		if (fuzz.weight > 0.0) {
+			a.fuzz = true;
+			a.fuzzWeight = std::clamp(fuzz.weight / points, 0.0, 1.0);
+			a.fuzzColor = rgb(fuzz.diffuse, 1.0 / fuzz.weight);
+			a.fuzzRoughness = fuzz.roughness / fuzz.weight;
 		}
 		return a;
 	}
@@ -1124,6 +1274,7 @@ namespace slab::mg::library {
 		Body body(shape, &g);
 		body.BuildGltf();
 		std::vector<std::pair<std::string, Port>> outputs = std::move(body.outputs);
+		const std::vector<std::pair<std::string, Value>> proceduralArguments = std::move(body.proceduralArguments);
 		const auto outputIndex = [&](const char* name) -> std::optional<uint32_t> {
 			for (uint32_t i = 0; i < outputs.size(); ++i) {
 				if (outputs[i].first == name) {
@@ -1244,6 +1395,10 @@ namespace slab::mg::library {
 				}
 				args.emplace_back(kindNames.emplace_back("kind_" + in->name), std::move(v));
 			}
+		}
+
+		for (const auto& [name, value] : proceduralArguments) {
+			args.emplace_back(name, value);
 		}
 
 		const NodeId callNode = b.Call(fn, args, "surface");

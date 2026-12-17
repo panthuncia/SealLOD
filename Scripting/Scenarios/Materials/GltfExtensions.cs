@@ -5,9 +5,10 @@
 //   base               the base material, four times
 //   <row>              each extension's row (clearcoat, sheen, ..., procedurals, dispersion, diffuse_transmission)
 //   procedurals-mtlx   the procedurals row with each sphere's material bound by material.program to its twin in
-//                      gltf_extensions/procedurals.mtlx: the same graph through the MaterialX loader
+//                      gltf_extensions/procedurals.mtlx: the same graph through the MaterialX loader. procedural_images has
+//                      none: material.program binds procedural textures, not files.
 // SARP scripts/materials_gate.py (check_gltf_extensions) judges the steps: raster against path traced per row, an extension
-// at weight 0 equal to the base, the refused and recorded-only rows equal to the base, and procedurals-mtlx equal to procedurals.
+// at weight 0 equal to the base, the refused and recorded-only rows equal to the base, and each twin step equal to its row.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/GltfExtensions.cs --script-exit
@@ -25,12 +26,14 @@ using System.Linq;
 [Scenario("gltf-extensions", TimeoutSeconds = 60, Description = "Materials OP9.5c: glTF extensions through the library, one row per extension.")]
 public sealed class GltfExtensions : Scenario
 {
-    // Step order; "empty" and "procedurals-mtlx" are not files.
+    // Step order; "empty" and the twins' steps ("<row>-mtlx") are not files.
     static readonly string[] Rows =
     {
         "base", "clearcoat", "sheen", "specular", "ior", "emissive_strength", "unlit", "transmission", "volume", "texture_transform",
-        "iridescence", "anisotropy", "procedurals", "dispersion", "diffuse_transmission",
+        "iridescence", "anisotropy", "procedurals", "procedural_images", "dispersion", "diffuse_transmission",
     };
+    // The rows with MaterialX twins: gltf_extensions/<row>.mtlx holds M_<row>_<sphere>.
+    static readonly string[] TwinRows = { "procedurals" };
     const int Spheres = 4;
     static readonly Vec3 Stage = (0.0, 0.5, 0.0);
 
@@ -88,15 +91,19 @@ public sealed class GltfExtensions : Scenario
             }
         }
         // The twins: each procedural sphere's material bound to the same graph loaded from the .mtlx.
-        for (int k = 0; k < Spheres; k++) {
-            ctx.Commands.Invoke("material.program", new { material = $"procedurals_{k}", file = Path.Combine(here, "procedurals.mtlx"), name = $"M_procedurals_{k}" });
+        foreach (string row in TwinRows) {
+            for (int k = 0; k < Spheres; k++) {
+                ctx.Commands.Invoke("material.program", new { material = $"{row}_{k}", file = Path.Combine(here, row + ".mtlx"), name = $"M_{row}_{k}" });
+            }
         }
         await ctx.Frames(10);
-        await WaitForPrograms(ctx, "procedurals.mtlx twins");
-        await Show("procedurals");
+        await WaitForPrograms(ctx, "twins");
         foreach (string mode in modes) {
             SetMode(ctx, mode, spp);
-            await Capture(ctx, Path.Combine(root, mode, "procedurals-mtlx"), $"{mode}: procedurals bound to procedurals.mtlx");
+            foreach (string row in TwinRows) {
+                await Show(row);
+                await Capture(ctx, Path.Combine(root, mode, row + "-mtlx"), $"{mode}: {row} bound to {row}.mtlx");
+            }
         }
         ctx.Log($"gltf-extensions: captured ({string.Join(",", modes)}); programs {ctx.Commands.Invoke("material.programs")}");
     }

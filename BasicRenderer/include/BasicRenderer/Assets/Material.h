@@ -40,9 +40,10 @@ enum class MaterialGraphSourceKind : uint8_t {
 //
 // The row (flags, technique, two-sidedness, the texture streaming set) is derived from the graph the program compiles from
 // (slab::mg::DeriveMaterialRowTraits, Material::CreateFromGraphSource; CS1b, W121, W141), and the alpha test's reads and micromap
-// identity from the bound program's coverage row; a graph-sourced row has no fixed texture slots. A network's or document's `row`
-// is the USD importer's description of the same material: the gprim's sides, the proxy's arguments and the record flags come from
-// it (W156), and the USD manifest stores it.
+// identity from the bound program's coverage row; a graph-sourced row has no fixed texture slots. So are the proxy's arguments and
+// the record flags (EvaluateProxyArguments; W156). `twoSided` is the mesh's: USD states the sides on the gprim, not the material.
+// A network's or document's `row` names the material (name, source identity, semantic family, diagnostics) and is what
+// ToCacheDescription returns; nothing that is drawn comes from it.
 struct MaterialGraphSource {
     MaterialGraphSourceKind kind = MaterialGraphSourceKind::Gltf;
     slab::mg::library::GltfMaterialArguments gltf;
@@ -50,7 +51,8 @@ struct MaterialGraphSource {
     uint32_t shaderNode = 0;
     std::string document;
     std::string documentMaterial;
-    std::shared_ptr<const MaterialDescription> row; // Network and Document: the importer's description (sides, proxy, record flags)
+    bool twoSided = false; // the mesh draws both sides whatever the material says (OR-ed into the graph's)
+    std::shared_ptr<const MaterialDescription> row; // Network and Document: the importer's description (the material's identity)
     std::map<std::string, std::shared_ptr<TextureAsset>> textures;
 };
 

@@ -1078,29 +1078,52 @@ namespace materials::mtlx {
 				o.twoSided = twoSided.kind == Bound::Kind::Literal && twoSided.value.b;
 			}
 
+			// The shader node a material's input connects to, and its scope: in the document, or behind a node graph's output.
+			std::pair<mx::ConstNodePtr, int> ShaderNode(const mx::ConstInputPtr& in) {
+				if (in->hasNodeName()) {
+					return { FindNode(0, in->getNodeName()), 0 };
+				}
+				if (in->hasNodeGraphString()) {
+					const mx::ElementPtr child = m_doc->getChild(in->getNodeGraphString());
+					const mx::ConstNodeGraphPtr graph = child ? child->asA<mx::NodeGraph>() : nullptr;
+					const mx::ConstOutputPtr out = graph ? (in->hasOutputString() ? graph->getOutput(in->getOutputString()) : graph->getOutputs().front()) : nullptr;
+					if (out && out->hasNodeName()) {
+						const int scope = CompoundScope(graph);
+						return { FindNode(scope, out->getNodeName()), scope };
+					}
+				}
+				return { nullptr, 0 };
+			}
+
+			// A surfacematerial's displacementshader (W37): MaterialX's displacement node, displacement times scale in scene units, along
+			// the normal (float) or in the tangent frame (vector3), as br_material's displacement inputs.
+			void LoadDisplacement(const mx::ConstInputPtr& in) {
+				const auto [shader, scope] = ShaderNode(in);
+				const mx::ConstNodeDefPtr nodedef = shader ? shader->getNodeDef(mx::EMPTY_STRING, true) : nullptr;
+				const std::string definition = nodedef ? nodedef->getName() : std::string();
+				if (definition != "ND_displacement_float" && definition != "ND_displacement_vector3") {
+					m_diagnostics.push_back(Make(Severity::Warning, DiagnosticCode::NotImplemented, in->getNamePath(),
+						"the displacementshader connects to " + (definition.empty() ? std::string("no shader node") : definition) +
+							", not a displacement node: the material does not displace"));
+					return;
+				}
+				const BaseType type = definition == "ND_displacement_float" ? BaseType::Float : BaseType::Vector3;
+				const Port value = Materialize(MaterialInput(scope, shader, nodedef, "displacement", type), type, shader->getNamePath() + "/displacement");
+				const Bound scale = MaterialInput(scope, shader, nodedef, "scale", BaseType::Float);
+				const bool unscaled = scale.kind == Bound::Kind::Unset || (scale.kind == Bound::Kind::Literal && scale.value.f[0] == 1.0);
+				m_b.Outputs().displacement = unscaled ? value
+					: MaterialGraphBuilder::Out(m_b.Node("multiply", type, { Arg("in1", value), Arg("in2", Materialize(scale, BaseType::Float, shader->getNamePath() + "/scale")) }));
+			}
+
 			void LoadSurfaceMaterial(const mx::ConstNodePtr& material) {
 				const mx::ConstInputPtr in = material->getInput("surfaceshader");
 				if (!in) {
 					Throw(DiagnosticCode::LoadFailed, material->getNamePath(), "surfacematerial without a surfaceshader");
 				}
-				if (material->getInput("displacementshader")) {
-					m_diagnostics.push_back(Make(Severity::Warning, DiagnosticCode::NotImplemented, material->getNamePath(),
-						"displacementshader is not mapped (OP9's library functions)"));
+				if (const mx::ConstInputPtr displacement = material->getInput("displacementshader")) {
+					LoadDisplacement(displacement);
 				}
-				// The shader node: in the document, or behind a node graph's output.
-				int scope = 0;
-				mx::ConstNodePtr shader;
-				if (in->hasNodeName()) {
-					shader = FindNode(0, in->getNodeName());
-				} else if (in->hasNodeGraphString()) {
-					const mx::ElementPtr child = m_doc->getChild(in->getNodeGraphString());
-					const mx::ConstNodeGraphPtr graph = child ? child->asA<mx::NodeGraph>() : nullptr;
-					const mx::ConstOutputPtr out = graph ? (in->hasOutputString() ? graph->getOutput(in->getOutputString()) : graph->getOutputs().front()) : nullptr;
-					if (out && out->hasNodeName()) {
-						scope = CompoundScope(graph);
-						shader = FindNode(scope, out->getNodeName());
-					}
-				}
+				const auto [shader, scope] = ShaderNode(in);
 				if (!shader) {
 					Throw(DiagnosticCode::InvalidReference, in->getNamePath(), "the surfaceshader connects to no shader node");
 				}
@@ -1268,7 +1291,7 @@ namespace materials::mtlx {
 
 	// --- Library functions ---
 
-	std::vector<LoadedFunction> LoadLibraryFunctions(const Libraries& libraries, std::string_view prefix) {
+	std::vector<LoadedFunction> LoadLibraryFunctions(const Libraries& libraries, std::string_view prefix, bool valuesOnly) {
 		const mx::DocumentPtr& library = libraries.Get().doc;
 		mx::DocumentPtr doc = mx::createDocument();
 		doc->setDataLibrary(library);
@@ -1292,6 +1315,18 @@ namespace materials::mtlx {
 				continue;
 			}
 			f.node = nodedef->getNodeString();
+			if (valuesOnly) {
+				const auto isValue = [](const std::string& name) {
+					const BaseType type = ParseType(name);
+					return type != BaseType::Invalid && type != BaseType::Surface && type != BaseType::Material;
+				};
+				const auto inputs = nodedef->getActiveInputs();
+				const auto outputs = nodedef->getActiveOutputs();
+				if (!std::all_of(inputs.begin(), inputs.end(), [&](const mx::InputPtr& i) { return isValue(i->getType()); }) ||
+					!std::all_of(outputs.begin(), outputs.end(), [&](const mx::OutputPtr& o) { return isValue(o->getType()); })) {
+					continue;
+				}
+			}
 			Loader loader(libraries.Get(), doc, options, f.definition);
 			std::vector<std::pair<std::string, Port>> outputs;
 			const bool ok = Guarded(loader.Diagnostics(), f.definition, [&] { outputs = loader.LoadFunctionBody(nodedef, graph); });

@@ -1,5 +1,6 @@
 #include "SlabCore/MaterialProcedurals.h"
 
+#include <algorithm>
 #include <optional>
 #include <stdexcept>
 
@@ -23,9 +24,12 @@ namespace slab::mg {
 		return kInvalid;
 	}
 
-	NodeDefId ResolveProceduralNode(const ProceduralNode& node) {
+	ProceduralTarget ResolveProceduralNode(const ProceduralNode& node) {
+		ProceduralTarget target;
 		if (!node.nodedef.empty()) {
-			return FindNodeDef(node.nodedef);
+			target.def = FindNodeDef(node.nodedef);
+			target.function = target.def == kInvalid ? library::FindLibraryFunction(node.nodedef) : nullptr;
+			return target;
 		}
 		std::vector<BaseType> outputTypes;
 		if (node.type == "multioutput") {
@@ -39,10 +43,24 @@ namespace slab::mg {
 		for (const ProceduralInput& in : node.inputs) {
 			inputs.push_back({ in.name, ParseType(in.type) });
 		}
-		return ResolveNodeDef(node.nodetype, outputTypes, inputs);
+		target.def = ResolveNodeDef(node.nodetype, outputTypes, inputs);
+		target.function = target.def == kInvalid ? library::ResolveLibraryFunction(node.nodetype, outputTypes, inputs) : nullptr;
+		return target;
 	}
 
 	namespace {
+
+		// The colour space a node whose first output is `output` reads a file stated with `colorspace` in, as the MaterialX loader
+		// takes it: the file's for a colour output (none: the working space), data otherwise. Null for a name no colour space has.
+		std::optional<ColorSpace> FileColorSpaceFor(BaseType output, const std::string& colorspace) {
+			if (output != BaseType::Color3 && output != BaseType::Color4) {
+				return ColorSpace::Data;
+			}
+			if (colorspace.empty()) {
+				return kWorkingColorSpace;
+			}
+			return ParseColorSpace(colorspace);
+		}
 
 		constexpr std::string_view kProceduralContext = "KHR_texture_procedurals graph";
 		constexpr std::string_view kNetworkContext = "material network";
@@ -81,11 +99,11 @@ namespace slab::mg {
 
 		class Walker {
 		public:
-			Walker(MaterialGraphBuilder* b, const ProceduralGraph& g, const std::string& prefix, bool network = false)
-				: m_b(b), m_g(g), m_prefix(prefix), m_network(network), m_context(network ? kNetworkContext : kProceduralContext) {
+			Walker(MaterialGraphBuilder* b, const ProceduralGraph& g, const std::string& prefix, bool network = false, const ProceduralValueSink& values = {})
+				: m_b(b), m_g(g), m_prefix(prefix), m_values(values), m_context(network ? kNetworkContext : kProceduralContext) {
 				m_state.assign(g.nodes.size(), State::Unbuilt);
 				m_ids.assign(g.nodes.size(), 0);
-				m_defs.assign(g.nodes.size(), kInvalid);
+				m_targets.assign(g.nodes.size(), {});
 			}
 
 			ProceduralPort Output(std::string_view name) {
@@ -105,7 +123,11 @@ namespace slab::mg {
 				if (!out.interfaceName.empty()) {
 					const ProceduralInput& in = Interface(out.interfaceName, where);
 					const BaseType type = ParseType(in.type);
-					return { m_b->Constant(LiteralOf(m_context, m_g, where, type, in), m_prefix + out.name), type };
+					const Value value = LiteralOf(m_context, m_g, where, type, in);
+					if (m_values && FloatComponents(type) > 0) {
+						return { m_values("i_" + in.name, value), type };
+					}
+					return { m_b->Constant(value, m_prefix + out.name), type };
 				}
 				Fail(m_context, m_g, where, "connects to nothing");
 			}
@@ -134,15 +156,54 @@ namespace slab::mg {
 					Fail(m_context, m_g, where, "node index " + std::to_string(index) + " is out of range (" + std::to_string(m_g.nodes.size()) + " nodes)");
 				}
 				Build(static_cast<uint32_t>(index));
-				const NodeDef& def = GetNodeDef(m_defs[index]);
-				uint32_t k = 0;
+				const Signature s = SignatureOf(m_targets[index]);
+				size_t k = 0;
 				if (!output.empty()) {
-					k = def.OutputIndex(output);
-					if (k == kInvalid) {
-						Fail(m_context, m_g, where, "node '" + m_g.nodes[index].name + "' (" + def.name + ") has no output '" + output + "'");
+					while (k < s.outputs.size() && s.outputs[k].name != output) {
+						++k;
+					}
+					if (k == s.outputs.size()) {
+						Fail(m_context, m_g, where, "node '" + m_g.nodes[index].name + "' (" + std::string(s.name) + ") has no output '" + output + "'");
 					}
 				}
-				return { MaterialGraphBuilder::Out(m_ids[index], k), def.outputs[k].type };
+				return { MaterialGraphBuilder::Out(m_ids[index], static_cast<uint32_t>(k)), s.outputs[k].type };
+			}
+
+			// A target's ports, a node definition's or a library function's.
+			struct Signature {
+				std::string_view name;
+				std::vector<library::LibraryFunctionPort> inputs, outputs;
+				const library::LibraryFunctionPort* Input(std::string_view input) const {
+					for (const auto& p : inputs) {
+						if (p.name == input) return &p;
+					}
+					return nullptr;
+				}
+			};
+			static Signature SignatureOf(const ProceduralTarget& target) {
+				if (target.function) {
+					return { target.function->definition, target.function->inputs, target.function->outputs };
+				}
+				const NodeDef& def = GetNodeDef(target.def);
+				Signature s{ def.name, {}, {} };
+				for (const NodeDefInput& in : def.inputs) {
+					s.inputs.push_back({ in.name, in.type, in.uniform });
+				}
+				for (const NodeDefOutput& out : def.outputs) {
+					s.outputs.push_back({ out.name, out.type, false });
+				}
+				return s;
+			}
+
+			// A stated value at an input: data through the sink (a float, vector or colour, or a file, at an input that may take a
+			// connection; a file input may although it is uniform, as a function's filename parameter reaches an image), else a literal.
+			void AddValue(std::vector<Arg>& args, std::string_view name, bool uniform, const std::string& valueName, Value value) {
+				const bool data = value.type == BaseType::Filename || (FloatComponents(value.type) > 0 && !uniform);
+				if (m_values && m_b && data) {
+					args.emplace_back(name, m_values(valueName, value));
+				} else {
+					args.emplace_back(name, std::move(value));
+				}
 			}
 
 			void Build(uint32_t index) {
@@ -155,86 +216,94 @@ namespace slab::mg {
 					Fail(m_context, m_g, where, "a cycle through this node");
 				}
 				m_state[index] = State::Building;
-				const NodeDefId id = ResolveProceduralNode(node);
-				if (id == kInvalid) {
+				const ProceduralTarget target = ResolveProceduralNode(node);
+				if (!target) {
 					Fail(m_context, m_g, where,
 						node.nodedef.empty() ? "no definition of " + node.nodetype + " of type " + node.type + " with these inputs" : "no definition " + node.nodedef);
 				}
-				const NodeDef& def = GetNodeDef(id);
-				const bool image = m_network && def.cls == NodeDefClass::Texture;
-				if (def.cls != NodeDefClass::Primitive && def.cls != NodeDefClass::Provider && !image) {
-					Fail(m_context, m_g, where,
-						m_network ? def.name + " is not a value, geometric or image node; brlib's nodes are not mapped in material networks"
-								  : def.name + " is not a value or geometric node; image nodes and brlib's nodes are not mapped from glTF (Materials_Cutover.md W130)");
+				const Signature s = SignatureOf(target);
+				const NodeDef* def = target.function ? nullptr : &GetNodeDef(target.def);
+				if (def ? def->cls == NodeDefClass::Brlib : target.function->surface) {
+					Fail(m_context, m_g, where, std::string(s.name) + " is not a node of values: a texture graph or network has no surface, external or material nodes but its shader");
 				}
-				// An image's colour space, as the MaterialX loader takes it: its file's for a colour output (none: the working
-				// space), data otherwise.
+				const bool image = def ? def->cls == NodeDefClass::Texture : target.function->images;
 				ColorSpace colorSpace = kWorkingColorSpace;
-				if (def.op == Op::Geomcolor || def.op == Op::Geompropvalue || def.op == Op::Geompropvalueuniform) {
+				if (def && (def->op == Op::Geomcolor || def->op == Op::Geompropvalue || def->op == Op::Geompropvalueuniform)) {
 					colorSpace = ColorSpace::Data; // the stream's data as it is, as the loader reads a node without a colour space
 				}
+				std::vector<library::FileColorSpace> files; // a library function's file inputs' colour spaces
 				std::vector<Arg> args;
 				for (const ProceduralInput& in : node.inputs) {
-					const uint32_t k = def.InputIndex(in.name);
-					if (k == kInvalid) {
-						Fail(m_context, m_g, where, def.name + " has no input '" + in.name + "'");
+					const library::LibraryFunctionPort* port = s.Input(in.name);
+					if (!port) {
+						Fail(m_context, m_g, where, std::string(s.name) + " has no input '" + in.name + "'");
 					}
-					const BaseType type = def.inputs[k].type;
+					const BaseType type = port->type;
 					const std::string at = where + " input '" + in.name + "'";
 					if (!in.type.empty() && ParseType(in.type) != type) {
-						Fail(m_context, m_g, at, "declared " + in.type + "; " + def.name + " takes " + TypeName(type));
+						Fail(m_context, m_g, at, "declared " + in.type + "; " + std::string(s.name) + " takes " + TypeName(type));
 					}
-					const std::string_view name = def.inputs[k].name; // the table's storage outlives the call
+					const std::string_view name = port->name; // the signature outlives the call; Arg copies what it needs
 					if (in.node >= 0) {
 						const ProceduralPort p = NodeOutput(in.node, in.output, at);
 						if (p.type != type) {
 							Fail(m_context, m_g, at, std::string("connects a ") + TypeName(p.type) + " to a " + TypeName(type));
 						}
 						args.emplace_back(name, p.port);
-					} else if (!in.interfaceName.empty()) {
-						const ProceduralInput& bound = Interface(in.interfaceName, at);
-						if (ParseType(bound.type) != type) {
-							Fail(m_context, m_g, at, "interface input '" + bound.name + "' is a " + bound.type + "; " + def.name + " takes " + TypeName(type));
-						}
-						args.emplace_back(name, LiteralOf(m_context, m_g, at, type, bound));
-					} else if (in.hasValue) {
-						if (image && type == BaseType::Filename) {
-							const BaseType out = def.outputs.empty() ? BaseType::Invalid : def.outputs[0].type;
-							if (out != BaseType::Color3 && out != BaseType::Color4) {
-								colorSpace = ColorSpace::Data;
-							} else if (!in.colorspace.empty()) {
-								const std::optional<ColorSpace> cs = ParseColorSpace(in.colorspace);
-								if (!cs) {
-									Fail(m_context, m_g, at, "unknown colour space '" + in.colorspace + "'");
-								}
-								colorSpace = *cs;
-							}
-						} else if (def.inputs[k].uniform && IsTextureHandle(type)) {
-							Fail(m_context, m_g, at, "texture inputs are not mapped (W130)");
-						}
-						args.emplace_back(name, LiteralOf(m_context, m_g, at, type, in));
+						continue;
 					}
-					// Unset: the definition's default, as the MaterialX loader leaves it.
+					// A value, the input's own or an interface input's.
+					const ProceduralInput* stated = &in;
+					std::string valueName = "n" + std::to_string(index) + "_" + in.name;
+					if (!in.interfaceName.empty()) {
+						stated = &Interface(in.interfaceName, at);
+						if (ParseType(stated->type) != type) {
+							Fail(m_context, m_g, at, "interface input '" + stated->name + "' is a " + stated->type + "; " + std::string(s.name) + " takes " + TypeName(type));
+						}
+						valueName = "i_" + stated->name;
+					} else if (!in.hasValue) {
+						continue; // unset: the definition's default, as the MaterialX loader leaves it
+					}
+					if (type == BaseType::Filename) {
+						if (!image) {
+							Fail(m_context, m_g, at, "a texture input of a node that samples no image");
+						}
+						if (stated->text.empty() && !stated->value.empty()) {
+							Fail(m_context, m_g, at, "names a texture by an index the importer did not resolve");
+						}
+						const std::optional<ColorSpace> file = FileColorSpaceFor(s.outputs.empty() ? BaseType::Invalid : s.outputs[0].type, stated->colorspace);
+						if (!file) {
+							Fail(m_context, m_g, at, "unknown colour space '" + stated->colorspace + "'");
+						}
+						if (def) {
+							colorSpace = *file;
+						} else {
+							files.push_back({ name, *file });
+						}
+					}
+					AddValue(args, name, port->uniform, valueName, LiteralOf(m_context, m_g, at, type, *stated));
 				}
 				if (m_b) {
 					try {
-						m_ids[index] = m_b->NodeByDef(id, args, m_prefix + (node.name.empty() ? def.node + std::to_string(index) : node.name), colorSpace);
+						const std::string nodeName = m_prefix + (node.name.empty() ? (def ? def->node : std::string(target.function->node)) + std::to_string(index) : node.name);
+						m_ids[index] = def ? m_b->NodeByDef(target.def, args, nodeName, colorSpace)
+							: m_b->Call(library::LibraryFunction(*m_b, target.function->definition, files), args, nodeName);
 					} catch (const std::exception& e) {
 						Fail(m_context, m_g, where, e.what());
 					}
 				}
-				m_defs[index] = id;
+				m_targets[index] = target;
 				m_state[index] = State::Built;
 			}
 
 			MaterialGraphBuilder* m_b;
 			const ProceduralGraph& m_g;
 			std::string m_prefix;
-			bool m_network = false;
+			ProceduralValueSink m_values;
 			std::string_view m_context;
 			std::vector<State> m_state;
 			std::vector<NodeId> m_ids;
-			std::vector<NodeDefId> m_defs;
+			std::vector<ProceduralTarget> m_targets;
 		};
 
 		// The surface shader's inputs from the network (MaterialSurfaceShaders.h): a link, an interface input, a value, else the
@@ -347,8 +416,52 @@ namespace slab::mg {
 
 	} // namespace
 
-	ProceduralPort BuildProceduralOutput(MaterialGraphBuilder& b, const ProceduralGraph& graph, std::string_view output, const std::string& prefix) {
-		return Walker(&b, graph, prefix).Output(output);
+	void VisitProceduralFiles(ProceduralGraph& graph, const std::function<void(ProceduralInput& file, ColorSpace colorSpace)>& visit) {
+		for (ProceduralNode& node : graph.nodes) {
+			const ProceduralTarget target = ResolveProceduralNode(node);
+			if (!target) {
+				continue;
+			}
+			const auto inputType = [&](const std::string& name) {
+				if (target.function) {
+					for (const library::LibraryFunctionPort& port : target.function->inputs) {
+						if (port.name == name) return port.type;
+					}
+					return BaseType::Invalid;
+				}
+				const NodeDef& def = GetNodeDef(target.def);
+				const uint32_t k = def.InputIndex(name);
+				return k == kInvalid ? BaseType::Invalid : def.inputs[k].type;
+			};
+			BaseType output = BaseType::Invalid;
+			if (target.function) {
+				if (!target.function->outputs.empty()) output = target.function->outputs[0].type;
+			} else if (!GetNodeDef(target.def).outputs.empty()) {
+				output = GetNodeDef(target.def).outputs[0].type;
+			}
+			for (ProceduralInput& in : node.inputs) {
+				if (in.node >= 0 || inputType(in.name) != BaseType::Filename) {
+					continue;
+				}
+				if (!in.interfaceName.empty()) {
+					const auto bound = std::find_if(graph.inputs.begin(), graph.inputs.end(), [&](const ProceduralInput& i) { return i.name == in.interfaceName; });
+					if (bound == graph.inputs.end() || !bound->hasValue) continue;
+					in.interfaceName.clear();
+					in.hasValue = true;
+					in.value = bound->value;
+					in.text = bound->text;
+					in.colorspace = bound->colorspace;
+				}
+				if (in.hasValue) {
+					visit(in, FileColorSpaceFor(output, in.colorspace).value_or(ColorSpace::Data));
+				}
+			}
+		}
+	}
+
+	ProceduralPort BuildProceduralOutput(MaterialGraphBuilder& b, const ProceduralGraph& graph, std::string_view output, const std::string& prefix,
+		const ProceduralValueSink& values) {
+		return Walker(&b, graph, prefix, false, values).Output(output);
 	}
 
 	std::string CheckProceduralOutput(const ProceduralGraph& graph, std::string_view output) {

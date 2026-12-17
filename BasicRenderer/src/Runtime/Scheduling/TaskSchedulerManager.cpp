@@ -317,6 +317,7 @@ struct TaskSchedulerManager::RuntimeState {
         std::chrono::steady_clock::time_point due;
         std::uint64_t sequence{};
         PendingTask task;
+        bool blockingIo = false; // To the blocking I/O threads when due, not an arena.
         bool operator>(const DelayedTask& rhs) const {
             return due == rhs.due ? sequence > rhs.sequence : due > rhs.due;
         }
@@ -602,8 +603,13 @@ void TaskSchedulerManager::Initialize(Config config) {
 					TaskTraceEventID::Resubmitted, delayed.task.trace,
 					delayed.task.traceTaskID, 0, 0, 0, 0,
 					delayed.task.domain, delayed.task.lane, 0 });
-				Submit(TaskScope(delayed.task.scope), delayed.task.lane, delayed.task.domain,
-					delayed.task.name, std::move(delayed.task.body), delayed.task.trace);
+				if (delayed.blockingIo) {
+					SubmitBlockingIo(TaskScope(delayed.task.scope), delayed.task.domain, delayed.task.name,
+						std::move(delayed.task.body), delayed.task.lane, {});
+				} else {
+					Submit(TaskScope(delayed.task.scope), delayed.task.lane, delayed.task.domain,
+						delayed.task.name, std::move(delayed.task.body), delayed.task.trace);
+				}
 				CompleteScope(delayed.task.scope);
 			}
             lock.lock();
@@ -1110,6 +1116,19 @@ bool TaskSchedulerManager::ScheduleAfter(const TaskScope& scope, std::chrono::st
         m_runtimeState->timers.push({ std::chrono::steady_clock::now() + delay, ++m_runtimeState->nextTimer,
             { scope.m_state, lane, domain, std::string(name), std::move(body),
                 std::chrono::steady_clock::now(), trace, traceTaskID } });
+    }
+    m_runtimeState->timerCv.notify_one(); return true;
+}
+
+bool TaskSchedulerManager::ScheduleBlockingIoAfter(const TaskScope& scope, std::chrono::steady_clock::duration delay,
+    TaskDomain domain, std::string_view name, std::function<void(const TaskContext&)>&& operation) {
+    if (!m_runtimeState || !scope.m_state || !scope.m_state->accepting.load()) return false;
+    { std::lock_guard lock(scope.m_state->mutex); ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding; }
+    {
+        std::lock_guard lock(m_runtimeState->timerMutex);
+        m_runtimeState->timers.push({ std::chrono::steady_clock::now() + delay, ++m_runtimeState->nextTimer,
+            { scope.m_state, TaskLane::Background, domain, std::string(name), std::move(operation),
+                std::chrono::steady_clock::now(), {}, 0 }, true });
     }
     m_runtimeState->timerCv.notify_one(); return true;
 }

@@ -7,6 +7,7 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace materials {
 
@@ -188,6 +189,7 @@ namespace materials {
 				std::map<std::string, const LibraryElement*, std::less<>> nodedefs;
 				for (const LibraryElement& e : root.children) {
 					if (e.name == "nodedef") {
+						const Element at(*this, PathOf(e));
 						const std::string name = e.Get("name");
 						if (name.empty()) Error(DiagnosticCode::ProviderInvalid, "nodedef", "a node definition without a name");
 						else if (!nodedefs.emplace(name, &e).second) Error(DiagnosticCode::ProviderDuplicate, name, "node definition " + name + " appears twice");
@@ -200,18 +202,34 @@ namespace materials {
 				}
 				for (const auto& [name, element] : nodedefs) {
 					if (!implemented.contains(name)) {
+						const Element at(*this, PathOf(*element));
 						Warning(name, "node definition " + name + " has no brhlsl implementation: it provides nothing");
 					}
 				}
 			}
 
 		  private:
+			// The element being read, as a path in the document ("nodedef ND_x/input p"): diagnostics name it, since an element tree
+			// has no line numbers (W152).
+			static std::string PathOf(const LibraryElement& e) {
+				const std::string name = e.Get("name");
+				return name.empty() ? e.name : e.name + " " + name;
+			}
+			struct Element {
+				LibraryParser& parser;
+				std::string outer;
+				Element(LibraryParser& p, std::string path) : parser(p), outer(std::exchange(p.m_path, std::move(path))) {}
+				~Element() { parser.m_path = std::move(outer); }
+				Element(const Element&) = delete;
+				Element& operator=(const Element&) = delete;
+			};
+
 			void Report(Severity severity, DiagnosticCode code, const std::string& name, const std::string& message) {
 				Diagnostic d;
 				d.severity = severity;
 				d.code = code;
 				d.nodeName = name;
-				d.message = (m_out.origin.empty() ? std::string() : m_out.origin + ": ") + message;
+				d.message = (m_out.origin.empty() ? std::string() : m_out.origin + ": ") + (m_path.empty() ? std::string() : m_path + ": ") + message;
 				m_out.diagnostics.push_back(std::move(d));
 			}
 			void Error(DiagnosticCode code, const std::string& name, const std::string& message) {
@@ -309,6 +327,7 @@ namespace materials {
 			void Implementation(const LibraryElement& impl, const std::map<std::string, const LibraryElement*, std::less<>>& nodedefs,
 				std::map<std::string, bool, std::less<>>& implemented) {
 				if (impl.Get("target") != "brhlsl") return; // another target's implementation: not ours
+				const Element at(*this, PathOf(impl));
 				const std::string nodedefName = impl.Get("nodedef");
 				const auto found = nodedefs.find(nodedefName);
 				if (found == nodedefs.end()) {
@@ -358,6 +377,7 @@ namespace materials {
 					ok = false;
 				}
 				for (const LibraryElement& child : def.children) {
+					const Element atPort(*this, PathOf(def) + "/" + PathOf(child));
 					if (child.name == "input") {
 						slab::mg::FunctionParameter in;
 						in.name = child.Get("name");
@@ -391,6 +411,7 @@ namespace materials {
 						node.outputs.push_back(std::move(out));
 					}
 				}
+				const Element atDef(*this, PathOf(def));
 				if (node.outputs.empty()) {
 					Error(DiagnosticCode::ProviderInvalid, nodedefName, "node definition " + nodedefName + " has no output");
 					ok = false;
@@ -415,6 +436,7 @@ namespace materials {
 			}
 
 			void External(const LibraryElement& e) {
+				const Element at(*this, PathOf(e));
 				std::string name;
 				for (const LibraryElement& child : e.children) {
 					if (child.name == "input" && child.Get("name") == "name") name = child.Get("value");
@@ -500,6 +522,7 @@ namespace materials {
 
 			ProviderLibrary& m_out;
 			std::string m_root;
+			std::string m_path;
 		};
 	} // namespace
 

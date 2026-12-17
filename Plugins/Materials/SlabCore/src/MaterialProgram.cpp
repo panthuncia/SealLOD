@@ -347,7 +347,7 @@ namespace slab::mg {
 
 		class BoundEvaluator {
 		  public:
-			explicit BoundEvaluator(const MaterialGraph &graph) : m_g(graph) {}
+			BoundEvaluator(const MaterialGraph &graph, const HostValueRanges &hostValues) : m_g(graph), m_hostValues(hostValues) {}
 
 			// The range of a node output, per component (unbounded components where it is not known).
 			Range Of(Port port) {
@@ -417,6 +417,13 @@ namespace slab::mg {
 			Range Compute(Port port) {
 				Range out{};
 				const Node &n = m_g.body.nodes[port.node];
+				if (n.cls == NodeClass::External && n.external < m_g.externals.size()) {
+					// A host value whose range the host states (W37); any other external value is unbounded.
+					const ExternalDecl &decl = m_g.externals[n.external];
+					if (decl.read != ExternalRead::Value) return out;
+					if (const auto it = m_hostValues.find(decl.name); it != m_hostValues.end()) out.fill({ it->second.low, it->second.high });
+					return out;
+				}
 				if (n.cls != NodeClass::Value || n.def >= NodeDefs().size()) return out; // externals, custom nodes, folds: unbounded
 				const NodeDef &def = GetNodeDef(n.def);
 				const uint32_t components = (std::max)(Components(port), 1u);
@@ -536,14 +543,15 @@ namespace slab::mg {
 			}
 
 			const MaterialGraph &m_g;
+			const HostValueRanges &m_hostValues;
 			std::map<std::pair<NodeId, uint32_t>, Range> m_memo;
 		};
 	} // namespace
 
-	std::optional<double> DisplacementBound(const MaterialGraph &graph) {
+	std::optional<double> DisplacementBound(const MaterialGraph &graph, const HostValueRanges &hostValues) {
 		const Port port = graph.outputs.displacement;
 		if (!port.Valid() || port.node >= graph.body.nodes.size()) return std::nullopt;
-		BoundEvaluator evaluator(graph);
+		BoundEvaluator evaluator(graph, hostValues);
 		const Range r = evaluator.Of(port);
 		const uint32_t components = (std::max)(evaluator.Components(port), 1u);
 		double squared = 0.0;
@@ -555,9 +563,9 @@ namespace slab::mg {
 		return std::sqrt(squared);
 	}
 
-	std::optional<double> DisplacementBound(const Program &program, const Instance &instance) {
+	std::optional<double> DisplacementBound(const Program &program, const Instance &instance, const HostValueRanges &hostValues) {
 		if (!program.canonical.outputs.displacement.Valid()) return std::nullopt;
-		return DisplacementBound(InstantiateProgram(program, instance, InstanceValues::Block));
+		return DisplacementBound(InstantiateProgram(program, instance, InstanceValues::Block), hostValues);
 	}
 
 } // namespace slab::mg

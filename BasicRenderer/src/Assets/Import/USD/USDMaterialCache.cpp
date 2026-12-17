@@ -157,6 +157,7 @@ void WriteSource(Writer& out, const MaterialGraphSource& source) {
 		for (const auto& [name, type] : node.outputs) { out.String(name); out.String(type); }
 	}
 	out.Pod(source.shaderNode); out.String(source.document); out.String(source.documentMaterial);
+	out.Pod(source.twoSided); // version 16 (W156)
 }
 
 bool ReadSource(Reader& in, MaterialGraphSource& source) {
@@ -183,7 +184,7 @@ bool ReadSource(Reader& in, MaterialGraphSource& source) {
 		node.outputs.resize(n);
 		for (auto& [name, type] : node.outputs) if (!in.String(name) || !in.String(type)) return false;
 	}
-	return in.Pod(source.shaderNode) && in.String(source.document) && in.String(source.documentMaterial);
+	return in.Pod(source.shaderNode) && in.String(source.document) && in.String(source.documentMaterial) && in.Pod(source.twoSided);
 }
 
 // A source's identifier as the manifest keys it: backslashes and lower case, so a path spelled two ways names one manifest (CS2,

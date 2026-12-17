@@ -150,7 +150,7 @@ namespace USDLoader {
 				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures);
 				std::shared_ptr<Material> material;
 				if (entry.source) {
-					// A network or document (OP9.6): the stored source, its row the stored description.
+					// A network or document (OP9.6): the stored source, its sides with it, its row the stored description.
 					MaterialGraphSource source = *entry.source;
 					LoadMaterialGraphSourceTextures(source, {}, importSettings.loadMaterialTextures);
 					source.row = std::make_shared<const MaterialDescription>(entry.material);

@@ -1319,8 +1319,8 @@ namespace {
 
 	// KHR_texture_procedurals (OP9.5c): a slot bound to a procedural graph's output reads it through the node table. The base colour
 	// is the checkerboard as written out, at cells of both parities; a packed metallic-roughness procedural (a vector3 constant) feeds
-	// metallic from blue and roughness from green; a node given by its nodedef builds the same program; the graph is structure (a
-	// value edit is a new program); the proxy drops the procedural (its factor alone); refused graphs report why.
+	// metallic from blue and roughness from green; a node given by its nodedef builds the same program; the graph's nodes are
+	// structure and its values instance data (W132); the proxy drops the procedural (its factor alone); refused graphs report why.
 	void TestGltfProcedurals() {
 		CompileOptions options = Options();
 		options.families.push_back(GltfMaterialFamily());
@@ -1391,26 +1391,43 @@ namespace {
 		GltfMaterialArguments byDef = g;
 		byDef.procedurals = { CheckerProcedural("ND_mix_color3") };
 		Require(CompileMaterial(BuildGltfMaterial(byDef), Host(), options).program->hash == r.program->hash, "a nodedef-named node builds another program");
-		// The graph is structure: a value edit is another program, a factor edit is not.
+		// The nodes are structure, the values are not: an edited tiling keeps the program and shows in the evaluated colour; a
+		// different node is another program, as is an edited integer.
 		GltfMaterialArguments edited = g;
 		edited.procedurals[0].inputs[0].value = { 4.0, 4.0 };
-		Require(CompileMaterial(BuildGltfMaterial(edited), Host(), options).program->hash != r.program->hash, "a procedural value edit keeps the program");
+		const MaterialGraph editedGraph = BuildGltfMaterial(edited);
+		const CompileResult er = CompileMaterial(editedGraph, Host(), options);
+		Require(er.program->hash == r.program->hash, "a procedural value edit changes the program");
+		Require(!(er.instance.values == r.instance.values), "a procedural value edit keeps the instance's values");
+		RequireEquivalent(editedGraph, er, "gltf procedurals, edited tiling");
+		{
+			const Vec3 got = Evaluate(editedGraph, Inputs(0.2, 0.2)).form.closures.at(0).parameters.diffuseAlbedo; // cell (0, 0) at 4, (1, 1) at 8
+			const Vec3 other = Evaluate(editedGraph, Inputs(0.3, 0.2)).form.closures.at(0).parameters.diffuseAlbedo; // (1, 0) at 4, (2, 1) at 8
+			Require(near(got.x, 0.035294) && near(other.x, 1.0), "the edited tiling is not the one evaluated");
+		}
+		GltfMaterialArguments structure = g;
+		structure.procedurals[0].nodes[5].nodetype = "power";
+		Require(CompileMaterial(BuildGltfMaterial(structure), Host(), options).program->hash != r.program->hash, "another node keeps the program");
+		GltfMaterialArguments index = g;
+		index.procedurals[0].nodes[6].inputs[0].value = { 1.0 };
+		Require(CompileMaterial(BuildGltfMaterial(index), Host(), options).program->hash != r.program->hash, "another texcoord index keeps the program");
 		GltfMaterialArguments factor = g;
 		factor.baseColorFactor = { 0.5, 0.6, 0.7, 1.0 };
 		Require(CompileMaterial(BuildGltfMaterial(factor), Host(), options).program->hash == r.program->hash, "a factor edit changes the program");
-		// The proxy reads files only.
+		// The proxy reads files only: its factor, or with the host's providers the evaluated mean over the pattern's cells.
 		Require(!GltfProxyArguments(g).baseColorTexture.Present(), "the proxy keeps the procedural slot");
+		const OpenPBRSurfaceArguments mean = GltfProxyArguments(g, &Host());
+		Require(!mean.baseColorTexture.Present() && mean.baseColor[0] > 0.05 && mean.baseColor[0] < 0.95 && mean.roughness == 0.5,
+			"the proxy's base colour is not the pattern's mean: " + std::to_string(mean.baseColor[0]));
 
 		// Refused graphs, each with its reason.
 		const auto refused = [&](ProceduralGraph bad, const char* what, const char* expect) {
 			const std::string message = CheckProceduralOutput(bad, "");
 			Require(message.find(expect) != std::string::npos, std::string(what) + ": '" + message + "' does not say '" + expect + "'");
 		};
-		ProceduralGraph image = CheckerProcedural();
-		image.nodes[6].nodetype = "image";
-		image.nodes[6].type = "vector2";
-		image.nodes[6].inputs.clear();
-		refused(image, "an image node", "W130");
+		ProceduralGraph surface = CheckerProcedural();
+		surface.nodes[4].nodedef = "ND_br_gltf_pbr_base";
+		refused(surface, "a surface node", "not a node of values");
 		ProceduralGraph unknown = CheckerProcedural();
 		unknown.nodes[4].nodetype = "no_such_node";
 		refused(unknown, "an unknown node", "no definition");
@@ -1426,6 +1443,111 @@ namespace {
 		refused(mismatch, "a value of the wrong size", "takes 1 values");
 		Require(CheckProceduralOutput(CheckerProcedural(), "missing").find("no such output") != std::string::npos, "an unknown output");
 		Require(CheckProceduralOutput(CheckerProcedural(), "out").empty() && CheckProceduralOutput(CheckerProcedural(), "").empty(), "the checker is refused");
+	}
+
+	// A graph's proxy arguments (EvaluateProxyArguments, W156): a surface of constants comes back as it was stated.
+	void TestProxyArguments() {
+		const auto near = [](double x, double y, double tolerance = 1e-3) { return std::abs(x - y) <= tolerance; };
+		OpenPBRSurfaceArguments a;
+		a.name = "proxy";
+		a.vertexColor = false;
+		a.baseColor = { 0.7, 0.2, 0.1 };
+		a.roughness = 0.35;
+		a.emission = { 0.0, 2.0, 0.0 };
+		a.twoSided = true;
+		const OpenPBRSurfaceArguments plain = EvaluateProxyArguments(BuildOpenPBRSurface(a), Host());
+		Require(near(plain.baseColor[0], 0.7) && near(plain.baseColor[2], 0.1) && near(plain.roughness, 0.35) && near(plain.emission[1], 2.0) && plain.metalness == 0.0 &&
+					plain.twoSided && !plain.coat && !plain.fuzz && plain.alphaMode == AlphaMode::Opaque,
+			"a dielectric's proxy: base " + std::to_string(plain.baseColor[0]) + ", " + std::to_string(plain.baseColor[2]) + ", roughness " + std::to_string(plain.roughness) +
+				", emission " + std::to_string(plain.emission[1]) + ", metalness " + std::to_string(plain.metalness));
+		a.metalness = 1.0;
+		const OpenPBRSurfaceArguments metal = EvaluateProxyArguments(BuildOpenPBRSurface(a), Host());
+		Require(near(metal.metalness, 1.0) && near(metal.baseColor[0], 0.7), "a metal's proxy: " + std::to_string(metal.metalness) + ", " + std::to_string(metal.baseColor[0]));
+		a.metalness = 0.5;
+		const OpenPBRSurfaceArguments half = EvaluateProxyArguments(BuildOpenPBRSurface(a), Host());
+		Require(near(half.metalness, 0.5, 0.05) && near(half.baseColor[0], 0.7, 0.05), "a half metal's proxy: " + std::to_string(half.metalness));
+		a.metalness = 0.0;
+		a.coat = true;
+		a.coatWeight = 1.0;
+		a.coatRoughness = 0.1;
+		a.alphaMode = AlphaMode::Mask;
+		a.opacity = 0.75;
+		a.alphaCutoff = 0.3;
+		const OpenPBRSurfaceArguments coated = EvaluateProxyArguments(BuildOpenPBRSurface(a), Host());
+		Require(coated.coat && near(coated.coatWeight, 1.0) && near(coated.coatRoughness, 0.1) && near(coated.coatIor, 1.6, 1e-2) && near(coated.baseColor[0], 0.7, 0.02),
+			"a coated surface's proxy: weight " + std::to_string(coated.coatWeight) + ", IOR " + std::to_string(coated.coatIor) + ", base " + std::to_string(coated.baseColor[0]));
+		Require(coated.alphaMode == AlphaMode::Mask && near(coated.opacity, 0.75) && near(coated.alphaCutoff, 0.3), "the proxy's coverage");
+	}
+
+	// A procedural graph with an image through a stdlib node MaterialX implements as a graph (W130): texcoord -> place2d -> image.
+	// The image is sampled where place2d puts it, its file and place2d's numbers are instance data, its colour space is structure;
+	// tiledimage (a function that samples an image itself) and a texture index nothing resolved.
+	void TestProceduralImages() {
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		const auto input = [](std::string name, std::string type, std::vector<double> value, std::string text = {}, int32_t node = -1) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.type = std::move(type);
+			in.node = node;
+			in.hasValue = node < 0;
+			in.value = std::move(value);
+			in.text = std::move(text);
+			return in;
+		};
+		const auto build = [&](std::string file, double scale, std::string colorspace) {
+			ProceduralGraph p;
+			p.name = "placed";
+			p.type = "color3";
+			ProceduralNode uv{ "uv", "texcoord", "vector2", "", {}, {} };
+			ProceduralNode place{ "place", "place2d", "vector2", "", { input("texcoord", "vector2", {}, {}, 0), input("scale", "vector2", { scale, 0.25 }), input("offset", "vector2", { 0.125, 0.0625 }) }, {} };
+			ProceduralNode image{ "image", "image", "color3", "", { input("file", "filename", {}, std::move(file)), input("texcoord", "vector2", {}, {}, 1) }, {} };
+			image.inputs[0].colorspace = std::move(colorspace);
+			p.nodes = { uv, place, image };
+			ProceduralOutput o;
+			o.name = "out";
+			o.type = "color3";
+			o.node = 2;
+			p.outputs = { o };
+			GltfMaterialArguments g;
+			g.name = "gltf procedural image";
+			g.vertexColor = false;
+			g.metallicFactor = 0.0;
+			g.procedurals = { p };
+			g.baseColorTexture.procedural = 0;
+			return g;
+		};
+		const MaterialGraph graph = BuildGltfMaterial(build("a.png", 0.5, ""));
+		const CompileResult r = CompileMaterial(graph, Host(), options);
+		Require(r.Ok() && !HasErrors(r.diagnostics), "does not compile:\n" + FormatDiagnostics(r.diagnostics) + DumpMaterialGraph(graph));
+		RequireEquivalent(graph, r, "gltf procedural image");
+		Require(GenerateProgramHlsl(*r.program, Host()).ok, "no HLSL");
+		ReferenceInputs in = Inputs(0.2, 0.15);
+		in.texels = [&](const TextureQuery& q) -> std::optional<std::array<double, 4>> { return std::array<double, 4>{ q.uv[0], q.uv[1], 0.0, 1.0 }; };
+		const Vec3 got = Evaluate(graph, in).form.closures.at(0).parameters.diffuseAlbedo;
+		// place2d: uv / scale - offset; the texel is at D3D's v, in single precision.
+		Require(std::abs(got.x - (0.2 / 0.5 - 0.125)) < 1e-7 && std::abs(got.y - (1.0 - (0.15 / 0.25 - 0.0625))) < 1e-7,
+			"the image is sampled at (" + std::to_string(got.x) + ", " + std::to_string(got.y) + ")");
+		Require(CompileMaterial(BuildGltfMaterial(build("b.png", 0.75, "")), Host(), options).program->hash == r.program->hash, "a file or number edit changes the program");
+		Require(CompileMaterial(BuildGltfMaterial(build("a.png", 0.5, "srgb_texture")), Host(), options).program->hash != r.program->hash, "the file's colour space is not structure");
+
+		GltfMaterialArguments tiled = build("a.png", 0.5, "srgb_texture");
+		tiled.procedurals[0].nodes = { { "tiled", "tiledimage", "color3", "", { tiled.procedurals[0].nodes[2].inputs[0], input("uvtiling", "vector2", { 3.0, 2.0 }) }, {} } };
+		tiled.procedurals[0].outputs[0].node = 0;
+		const MaterialGraph tiledGraph = BuildGltfMaterial(tiled);
+		const CompileResult tr = CompileMaterial(tiledGraph, Host(), options);
+		Require(tr.Ok() && !HasErrors(tr.diagnostics), "tiledimage does not compile:\n" + FormatDiagnostics(tr.diagnostics));
+		RequireEquivalent(tiledGraph, tr, "gltf procedural tiledimage");
+		// uv * uvtiling is (0.6, 0.3), the texel at D3D's v (0.6, 0.7), decoded from sRGB.
+		const MaterialRowTraits traits = DeriveMaterialRowTraits(tiledGraph);
+		Require(traits.images.size() == 1 && traits.images[0] == MaterialRowImage{ "a.png", ColorSpace::SrgbRec709 }, "the row's image is not a.png read as sRGB");
+		const Vec3 tiledGot = Evaluate(tiledGraph, in).form.closures.at(0).parameters.diffuseAlbedo;
+		Require(std::abs(tiledGot.x - 0.318546778) < 1e-6 && std::abs(tiledGot.y - 0.447988412) < 1e-6,
+			"tiledimage is sampled at (" + std::to_string(tiledGot.x) + ", " + std::to_string(tiledGot.y) + ")");
+
+		GltfMaterialArguments unresolved = build("", 0.5, "");
+		unresolved.procedurals[0].nodes[2].inputs[0].value = { 3.0 };
+		Require(CheckProceduralOutput(unresolved.procedurals[0], "").find("did not resolve") != std::string::npos, "an unresolved texture index");
 	}
 
 } // namespace
@@ -1448,6 +1570,8 @@ int main() {
 		{ "gltf extensions", TestGltfExtensions },
 		{ "gltf per-slot transforms", TestGltfPerSlotTransforms },
 		{ "gltf procedurals", TestGltfProcedurals },
+		{ "gltf procedural images", TestProceduralImages },
+		{ "proxy arguments", TestProxyArguments },
 		{ "row traits", TestRowTraits },
 		{ "variants", TestVariants },
 		{ "family", TestFamily },

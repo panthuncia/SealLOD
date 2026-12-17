@@ -44,6 +44,11 @@ namespace {
 		static ProviderRegistry registry = [] {
 			ProviderRegistry r;
 			RegisterHostProviders(r);
+			ProviderRegistration scale; // a host's displacement scale (W37)
+			scale.name = "test.displacement_scale";
+			scale.type = { BaseType::Float, Space::None };
+			scale.domain = ProviderDomain::Field;
+			r.Register(std::move(scale));
 			return r;
 		}();
 		return registry;
@@ -366,6 +371,24 @@ namespace {
 			Require(other.source.key == displacing.source.key, "other range values are the same program");
 			const std::optional<double> otherBound = DisplacementBound(*other.program, other.instance);
 			Require(otherBound && std::abs(*otherBound - 0.5) < 1e-6, "another instance's bound follows its values");
+			// A slice that reads a host value (a renderer's displacement scale, W37) is bounded by the range the host states for it,
+			// and a live instance's bound follows a change of the range.
+			library::OpenPBRSurfaceArguments scaled = wider;
+			scaled.name = "runtime_scaled";
+			scaled.displacementScaleInput = "test.displacement_scale";
+			const materials::ProgramSource scaledSource = Make(library::BuildOpenPBRSurface(scaled), "scaled");
+			Require(!DisplacementBound(*scaledSource.program, scaledSource.instance), "an unknown host value has no bound");
+			materials::ProgramRuntime host;
+			Require(!host.SetHostValueRanges({ { "test.displacement_scale", { 2.0, 2.0 } } }), "no instance: no bound changed");
+			const auto registered = host.Register(scaledSource, store);
+			Require(registered.notes.empty(), "a slice of a known host value has a bound");
+			const materials::InstanceHandle scaledRow = host.AddInstance(registered.program, scaledSource.instance, kStreamed);
+			host.Retain(scaledRow);
+			Require(std::abs(host.DisplacementBound(scaledRow).value_or(0.0f) - 1.0f) < 1e-6f, "the bound times the host's scale");
+			Require(host.SetHostValueRanges({ { "test.displacement_scale", { 0.0, 4.0 } } }), "a new range changes the bound");
+			Require(std::abs(host.DisplacementBound(scaledRow).value_or(0.0f) - 2.0f) < 1e-6f, "the bound over the new range");
+			Require(!host.SetHostValueRanges({ { "test.displacement_scale", { 0.0, 4.0 } } }), "the same range changes nothing");
+			host.Release(scaledRow);
 			// An unclamped texel has no bound.
 			MaterialGraphBuilder b("runtime_unbounded");
 			const NodeId image = b.Node("image", BaseType::Float, { Arg("file", Value::Filename("height.png")) }, "h");

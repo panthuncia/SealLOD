@@ -12,6 +12,7 @@
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "BasicRenderer/Assets/Texture.h"
 #include "SlabCore/SlabKinds.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include "SlabCore/MaterialProcedurals.h"
 #include "SlabCore/MaterialRow.h"
@@ -144,13 +145,15 @@ namespace br::materials {
 			// object units, h channel 0 of the height map (SupportsObjectReyesGeometricDisplacement admits no other channel and no
 			// base alpha). The object atlas (AtlasBakedHeight) reads its own UV set as stored, clamped to [0, 1]; otherwise (the
 			// BR_TEST_REYES_ANY_HEIGHT route) through the material's UV transform, as reyesPatchCommon.hlsli samples. The renderer's
-			// scale and fade are the host's (objectReyesDisplacementScale, CLodReyesDisplacementFade).
+			// scale is a host value the output is multiplied by (br.displacement_scale, W37), the fade the host's
+			// (CLodReyesDisplacementFade).
 			void Displacement(library::OpenPBRSurfaceArguments& a) {
 				a.heightTexture = Slot(m_desc.heightMap, false);
 				a.heightTexture.channels[0] = 0;
 				a.displacement = true;
 				a.displacementMin = m_desc.geometricDisplacementMin;
 				a.displacementMax = m_desc.geometricDisplacementMax;
+				a.displacementScaleInput = kDisplacementScaleInput;
 				a.heightUntransformed = m_desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight;
 			}
 
@@ -424,12 +427,14 @@ namespace br::materials {
 
 	namespace {
 
-		// The proxy arguments and two-sidedness of a network or document source: its row's description's.
-		void ApplySourceRow(const MaterialGraphSource& source, MaterialDescriptionGraph& result) {
-			if (!source.row) return;
-			const MaterialDescriptionGraph described = BuildMaterialDescriptionGraph(*source.row);
-			result.arguments = described.arguments;
-			result.graph.outputs.twoSided = PickDescriptionDoubleSided(*source.row);
+		// What a network's or document's graph does not state or states as a program only: the mesh's sides, and the proxy's
+		// arguments, the surface evaluated (W156).
+		void FinishSourceGraph(const MaterialGraphSource& source, MaterialDescriptionGraph& result) {
+			result.graph.outputs.twoSided = result.graph.outputs.twoSided || source.twoSided;
+			if (result.error.empty()) {
+				result.arguments = library::EvaluateProxyArguments(result.graph, *br::render::ContentProgramProviders());
+			}
+			result.arguments.twoSided = result.graph.outputs.twoSided;
 		}
 
 		// A texture's name in the program, as a description's slot names it (MaterialDescriptionGraph.h): the asset's file, else
@@ -441,19 +446,22 @@ namespace br::materials {
 			return name;
 		}
 
+		// The files a network's or procedural graph's nodes read, by the assets the importer loaded for them (any node with a file
+		// input: image, tiledimage, triplanarprojection, ...; W130), in the colour space the asset is read in.
+		void BindProceduralFiles(const MaterialGraphSource& source, slab::mg::ProceduralGraph& graph, MaterialDescriptionGraph& result) {
+			slab::mg::VisitProceduralFiles(graph, [&](slab::mg::ProceduralInput& in, slab::mg::ColorSpace) {
+				const auto found = source.textures.find(in.text);
+				if (found == source.textures.end() || !found->second) return; // not loaded: the binding resolves to nothing
+				in.text = AssetFileName(found->second);
+				in.colorspace = found->second->Meta().preferSRGB ? "srgb_texture" : "";
+				result.textures.emplace(in.text, found->second);
+			});
+		}
+
 		MaterialDescriptionGraph BuildNetworkSourceGraph(const MaterialGraphSource& source) {
 			MaterialDescriptionGraph result;
 			slab::mg::ProceduralGraph network = source.network;
-			for (slab::mg::ProceduralNode& node : network.nodes) {
-				for (slab::mg::ProceduralInput& in : node.inputs) {
-					if (in.name != "file" || !in.hasValue || node.nodedef.rfind("ND_image_", 0) != 0) continue;
-					const auto found = source.textures.find(in.text);
-					if (found == source.textures.end() || !found->second) continue; // not loaded: the binding resolves to nothing
-					in.text = AssetFileName(found->second);
-					in.colorspace = found->second->Meta().preferSRGB ? "srgb_texture" : "";
-					result.textures.emplace(in.text, found->second);
-				}
-			}
+			BindProceduralFiles(source, network, result);
 			try {
 				slab::mg::MaterialGraphBuilder builder(network.name);
 				slab::mg::BuildSurfaceNetwork(builder, network, source.shaderNode);
@@ -546,7 +554,7 @@ namespace br::materials {
 		namespace library = slab::mg::library;
 		if (source.kind == MaterialGraphSourceKind::Network) {
 			MaterialDescriptionGraph result = BuildNetworkSourceGraph(source);
-			ApplySourceRow(source, result);
+			FinishSourceGraph(source, result);
 			return result;
 		}
 		if (source.kind == MaterialGraphSourceKind::Document) {
@@ -554,6 +562,7 @@ namespace br::materials {
 			MaterialDocumentGraph loaded = LoadMaterialDocument(source.document, source.documentMaterial);
 			if (!loaded.graph) {
 				result.error = std::move(loaded.error);
+				FinishSourceGraph(source, result);
 				return result;
 			}
 			result.graph = *loaded.graph;
@@ -563,9 +572,7 @@ namespace br::materials {
 					result.textures.emplace(image.file, found->second);
 				}
 			}
-			const bool twoSided = result.graph.outputs.twoSided;
-			ApplySourceRow(source, result);
-			result.graph.outputs.twoSided = twoSided || result.graph.outputs.twoSided;
+			FinishSourceGraph(source, result);
 			return result;
 		}
 		MaterialDescriptionGraph result;
@@ -580,21 +587,18 @@ namespace br::materials {
 				slot = {};
 				return;
 			}
-			if (!asset->Meta().filePath.empty()) {
-				slot.file = asset->Meta().filePath;
-			} else {
-				char name[32];
-				std::snprintf(name, sizeof(name), "asset:%p", static_cast<const void*>(asset.get()));
-				slot.file = name;
-			}
+			slot.file = AssetFileName(asset);
 			slot.colorSpace = asset->Meta().preferSRGB ? slab::mg::ColorSpace::SrgbRec709 : slab::mg::ColorSpace::Data;
 			result.textures.emplace(slot.file, asset);
 		};
 		for (library::TextureSlot* slot : library::GltfTextureSlots(g)) {
 			bind(*slot);
 		}
+		for (slab::mg::ProceduralGraph& graph : g.procedurals) {
+			BindProceduralFiles(source, graph, result);
+		}
 		result.graph = library::BuildGltfMaterial(g);
-		result.arguments = library::GltfProxyArguments(g);
+		result.arguments = library::GltfProxyArguments(g, br::render::ContentProgramProviders().get());
 		return result;
 	}
 

@@ -218,14 +218,27 @@ namespace USDLoader {
 				if (const auto found = m_built.find(key); found != m_built.end()) return found->second;
 				const std::string where = "node '" + shader.GetPrim().GetName().GetString() + "' (" + nodedef + ")";
 				Visit visit(*this, key, where);
+				// A row of the node table, or a function of the library table (a stdlib node MaterialX implements as a graph, or
+				// brlib's: place2d, tiledimage, ...; W130).
 				const slab::mg::NodeDefId defId = slab::mg::FindNodeDef(nodedef);
-				if (defId == slab::mg::kInvalid) throw Unmapped(where + ": the node table has no " + nodedef);
-				const slab::mg::NodeDef& def = slab::mg::GetNodeDef(defId);
+				const slab::mg::library::LibraryFunctionSignature* function =
+					defId == slab::mg::kInvalid ? slab::mg::library::FindLibraryFunction(nodedef) : nullptr;
+				if (defId == slab::mg::kInvalid && !function) throw Unmapped(where + ": the node and library tables have no " + nodedef);
+				const auto inputType = [&](const std::string& name) {
+					if (function) {
+						for (const slab::mg::library::LibraryFunctionPort& port : function->inputs) {
+							if (port.name == name) return port.type;
+						}
+						return BaseType::Invalid;
+					}
+					const slab::mg::NodeDef& def = slab::mg::GetNodeDef(defId);
+					const uint32_t k = def.InputIndex(name);
+					return k == slab::mg::kInvalid ? BaseType::Invalid : def.inputs[k].type;
+				};
 				ProceduralNode node = Node(shader.GetPrim().GetName().GetString(), nodedef, {});
 				for (const pxr::UsdShadeInput& input : shader.GetInputs()) {
 					const std::string name = input.GetBaseName().GetString();
-					const uint32_t k = def.InputIndex(name);
-					if (std::optional<ProceduralInput> in = Input(input, name, k == slab::mg::kInvalid ? BaseType::Invalid : def.inputs[k].type, where)) {
+					if (std::optional<ProceduralInput> in = Input(input, name, inputType(name), where)) {
 						node.inputs.push_back(std::move(*in));
 					}
 				}
@@ -467,15 +480,13 @@ namespace USDLoader {
 
 	std::vector<MaterialNetworkImage> MaterialNetworkImages(const slab::mg::ProceduralGraph& network) {
 		std::vector<MaterialNetworkImage> images;
-		for (const ProceduralNode& node : network.nodes) {
-			if (node.nodedef.rfind("ND_image_", 0) != 0 && node.nodedef.rfind("ND_tiledimage_", 0) != 0) continue;
-			for (const ProceduralInput& in : node.inputs) {
-				if (in.name != "file" || !in.hasValue || in.text.empty()) continue;
-				const bool srgb = Lower(in.colorspace).find("srgb") != std::string::npos;
-				const auto same = [&](const MaterialNetworkImage& i) { return i.file == in.text && i.srgb == srgb; };
-				if (std::none_of(images.begin(), images.end(), same)) images.push_back({ in.text, srgb });
-			}
-		}
+		ProceduralGraph files = network; // the visitor takes the graph to edit
+		slab::mg::VisitProceduralFiles(files, [&](ProceduralInput& in, slab::mg::ColorSpace) {
+			if (in.text.empty()) return;
+			const bool srgb = Lower(in.colorspace).find("srgb") != std::string::npos;
+			const auto same = [&](const MaterialNetworkImage& i) { return i.file == in.text && i.srgb == srgb; };
+			if (std::none_of(images.begin(), images.end(), same)) images.push_back({ in.text, srgb });
+		});
 		return images;
 	}
 

@@ -277,19 +277,16 @@ void Material::RecordProgramSource(const MaterialDescription& desc) {
 namespace {
     // The record flags a graph-sourced row's pixels store besides its surface flags (MaterialManager::CaptureMaterialData: metallic
     // workflow 8, coat 9, fuzz 10, glint 12). A glTF source's from its arguments, as its factors give them; a network's or
-    // document's from the importer's description of the same material (W156). No shading reads them.
-    uint32_t GraphSourceRecordFlags(const MaterialGraphSource& source) {
+    // document's from its surface, as the proxy's arguments have it (EvaluateProxyArguments, W156). No shading reads them.
+    uint32_t GraphSourceRecordFlags(const MaterialGraphSource& source, const slab::mg::library::OpenPBRSurfaceArguments& surface) {
         if (source.kind == MaterialGraphSourceKind::Gltf) {
             const slab::mg::library::GltfMaterialArguments& g = source.gltf;
             if (g.unlit) return g.glint ? (1u << 12u) : 0u;
             return (g.metallicFactor > 0.0 ? (1u << 8u) : 0u) | (g.clearcoat && g.clearcoatFactor > 0.0 ? (1u << 9u) : 0u) |
                 (g.sheen ? (1u << 10u) : 0u) | (g.glint ? (1u << 12u) : 0u);
         }
-        if (!source.row) return 0u;
-        const MaterialDescription& d = *source.row;
-        const OpenPBRMaterialParameters openPbr = BuildCanonicalOpenPBRMaterial(d);
-        return (d.metallic.factor.Get() > 0.0f ? (1u << 8u) : 0u) | (openPbr.coatWeight > 0.0f ? (1u << 9u) : 0u) |
-            (openPbr.fuzzWeight > 0.0f ? (1u << 10u) : 0u) | (d.glintEnabled ? (1u << 12u) : 0u);
+        return (surface.metalness > 0.0 ? (1u << 8u) : 0u) | (surface.coat ? (1u << 9u) : 0u) | (surface.fuzz ? (1u << 10u) : 0u) |
+            (surface.glint ? (1u << 12u) : 0u);
     }
 
     TechniqueDescriptor TechniqueFromRowTraits(const slab::mg::MaterialRowTraits& traits) {
@@ -357,7 +354,7 @@ std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSou
     data.alphaCutoff = 0.5f;
     data.textureScale = 1.0f;
     data.ommIdentity = 0u;
-    material->m_graphRecordFlags = GraphSourceRecordFlags(*graphSource);
+    material->m_graphRecordFlags = GraphSourceRecordFlags(*graphSource, converted.arguments);
     // The importer's identity of the material (a network's or document's description carries it).
     if (graphSource->row) {
         const MaterialDescription& row = *graphSource->row;

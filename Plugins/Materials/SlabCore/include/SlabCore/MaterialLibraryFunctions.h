@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialNodeDefs.h"
 
 namespace slab::mg::library {
 
@@ -36,8 +37,30 @@ namespace slab::mg::library {
 		ColorSpace colorSpace = ColorSpace::Data;
 	};
 
-	// The names of the functions the table holds, in its order.
+	// The names of the functions the table holds, in its order: brlib's, then MaterialX's stdlib definitions of values that a node
+	// graph implements (ND_place2d_vector2, ND_tiledimage_color3, ND_checkerboard_color3, ...; W130), which the node table
+	// (MaterialNodeDefs.h) has no row for.
 	std::vector<std::string> LibraryFunctionNames();
+
+	// A function's signature, as a node definition states one.
+	struct LibraryFunctionPort {
+		std::string_view name;
+		BaseType type = BaseType::Invalid;
+		bool uniform = false;       // an input that takes a value only
+	};
+	struct LibraryFunctionSignature {
+		std::string_view definition;
+		std::string_view node;      // the MaterialX node's name
+		std::vector<LibraryFunctionPort> inputs;
+		std::vector<LibraryFunctionPort> outputs;
+		bool surface = false;       // an input or output is a surface
+		bool images = false;        // it samples an image
+	};
+	// By definition name; nullptr for a definition the table does not hold.
+	const LibraryFunctionSignature* FindLibraryFunction(std::string_view definition);
+	// By node name, output types and stated inputs, the first definition whose outputs match and that has each input with its type
+	// (ResolveNodeDef's rule); nullptr for none.
+	const LibraryFunctionSignature* ResolveLibraryFunction(std::string_view node, std::span<const BaseType> outputTypes, std::span<const InputTypeQuery> inputs);
 
 	// Adds the definition's function to `builder` (once per definition and colour spaces: a repeated call returns the same index)
 	// and returns its index for Call. Throws std::invalid_argument for a definition the table does not hold.

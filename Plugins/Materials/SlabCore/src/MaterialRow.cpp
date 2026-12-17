@@ -6,6 +6,30 @@
 
 namespace slab::mg {
 
+	namespace {
+
+		// The colour spaces the images of function `index` read its parameter `parameter` (a file) in, through the functions it
+		// passes it on to (a validated graph's calls do not recurse).
+		void ParameterImageSpaces(const MaterialGraph& graph, uint32_t index, uint32_t parameter, std::vector<ColorSpace>& spaces) {
+			if (index >= graph.functions.size()) return;
+			const GraphBody& body = graph.functions[index].body;
+			for (const Node& node : body.nodes) {
+				for (uint32_t i = 0; i < node.inputCount; ++i) {
+					const Input& in = body.inputs[node.firstInput + i];
+					if (in.source != InputSource::Connection || in.port.node >= body.nodes.size()) continue;
+					const Node& source = body.nodes[in.port.node];
+					if (source.cls != NodeClass::Parameter || source.def != parameter) continue;
+					if (node.cls == NodeClass::Call) {
+						if (node.def < index) ParameterImageSpaces(graph, node.def, i, spaces);
+					} else if (std::find(spaces.begin(), spaces.end(), node.colorSpace) == spaces.end()) {
+						spaces.push_back(node.colorSpace);
+					}
+				}
+			}
+		}
+
+	} // namespace
+
 	MaterialRowTraits DeriveMaterialRowTraits(const MaterialGraph& graph) {
 		MaterialRowTraits traits;
 		traits.alphaMode = graph.outputs.alphaMode;
@@ -25,8 +49,13 @@ namespace slab::mg {
 						continue;
 					}
 					if (value.type != BaseType::Filename || value.s.empty()) continue;
-					MaterialRowImage image{ value.s, node.colorSpace };
-					if (std::find(traits.images.begin(), traits.images.end(), image) == traits.images.end()) traits.images.push_back(std::move(image));
+					std::vector<ColorSpace> spaces;
+					if (node.cls == NodeClass::Call) ParameterImageSpaces(graph, node.def, i, spaces);
+					if (spaces.empty()) spaces.push_back(node.colorSpace);
+					for (const ColorSpace space : spaces) {
+						MaterialRowImage image{ value.s, space };
+						if (std::find(traits.images.begin(), traits.images.end(), image) == traits.images.end()) traits.images.push_back(std::move(image));
+					}
 				}
 			}
 		};

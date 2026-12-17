@@ -23,7 +23,7 @@ using System.Linq;
 [Scenario("usd-materials", TimeoutSeconds = 60, Description = "Materials OP9.6b: USD materials through the library, one row per material form.")]
 public sealed class UsdMaterials : Scenario
 {
-    static readonly string[] Rows = { "base", "same", "preview", "openpbr", "network", "network-mtlx" };
+    static readonly string[] Rows = { "base", "same", "preview", "openpbr", "network", "network-mtlx", "library", "library-mtlx" };
     const int Spheres = 4;
     static readonly Vec3 Stage = (0.0, 0.5, 0.0);
 

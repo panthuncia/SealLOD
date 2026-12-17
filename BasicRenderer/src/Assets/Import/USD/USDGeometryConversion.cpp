@@ -504,6 +504,7 @@ namespace USDLoader {
         std::shared_ptr<Material> runtimeMaterial;
         if (templateIt->second.graphSource) {
             MaterialGraphSource source = *templateIt->second.graphSource;
+            source.twoSided = PickDescriptionDoubleSided(resolvedDesc);
             source.row = std::make_shared<const MaterialDescription>(resolvedDesc);
             runtimeMaterial = Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd);
         } else {

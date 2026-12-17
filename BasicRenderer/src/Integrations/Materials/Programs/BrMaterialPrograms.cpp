@@ -36,6 +36,7 @@
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Runtime/Publication/BrModulePublicationService.h"
+#include "Runtime/Settings/SettingsManager.h"
 
 namespace br::render {
 
@@ -480,6 +481,14 @@ namespace br::render {
 				p.requirements.bits = slab::mg::kRequireView | slab::mg::kRequirePosition;
 				host.Register(std::move(p));
 			}
+			// The renderer's displacement scales, settings the frame constants carry (W37): the same value at every sample.
+			for (const char* name : { br::materials::kDisplacementScaleInput, br::materials::kTerrainDisplacementScaleInput }) {
+				slab::mg::ProviderRegistration p;
+				p.name = name;
+				p.type = { slab::mg::BaseType::Float, slab::mg::Space::None };
+				p.domain = slab::mg::ProviderDomain::Field;
+				host.Register(std::move(p));
+			}
 			if (const auto registered = providers.Register(host); !registered.Ok())
 				spdlog::error("Material programs: the host's providers do not register:\n{}", slab::mg::FormatDiagnostics(registered.diagnostics));
 			// The modules' provider libraries (OP8.2): the paths their options name, loaded before anything compiles, here and in
@@ -724,6 +733,7 @@ namespace br::render {
 		// displacement case to the dispatch (stage 4c2); the host's side by the same index.
 		const std::string fileKey = binding.source.fileName;
 		if (const uint32_t found = m_runtime.Find(fileKey); found != ::materials::kNoProgram) return found;
+		UpdateHostValueRanges(); // before the runtime checks that a displacing slice has a bound
 		// Known usage (OP9.7, W150): the runtime records the program's source, so the next preprocess compiles it again.
 		const auto registration = m_runtime.Register({ binding.material, binding.program, binding.instance, binding.source, binding.sourceGraph,
 														 binding.compileOptions, binding.hostEvaluationDebug },
@@ -809,7 +819,6 @@ namespace br::render {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
 				// The runtime refreshes the instance's family data with it.
 				m_runtime.ReplaceInstance(found->second.instance, programIndex, binding.instance, resolve);
-				SetDisplacementBound(found->second.instance, binding);
 				// A row live on a family parent repacks its instance there too (stage 5d).
 				if (m_runtime.HasFamilyData(found->second.instance) && !binding.instance.familyBlock.empty()) {
 					if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
@@ -863,23 +872,22 @@ namespace br::render {
 
 	::materials::InstanceHandle BrMaterialProgramTable::AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding,
 		const ::materials::ResolveProgramTexture& resolve) {
-		const ::materials::InstanceHandle instance = m_runtime.AddInstance(programIndex, binding.instance, resolve);
-		SetDisplacementBound(instance, binding);
-		return instance;
+		return m_runtime.AddInstance(programIndex, binding.instance, resolve);
 	}
 
-	void BrMaterialProgramTable::SetDisplacementBound(::materials::InstanceHandle instance, const MaterialProgramBinding& binding) {
-		if (!m_runtime.IsLive(instance)) return;
-		const uint32_t instanceRow = instance.Row();
-		if (m_displacementBounds.size() <= instanceRow) {
-			m_displacementBounds.resize(instanceRow + 1u, 0.0f);
-			m_displacementTerrainScale.resize(instanceRow + 1u, false);
-		}
-		// The program's own bound over the instance's values (W18); 0 (no Reyes candidate) for a slice with no bound, which the
-		// runtime's registration notes.
-		const float bound = m_runtime.DisplacementBound(instance).value_or(0.0f);
-		m_displacementBounds[instanceRow] = std::isfinite(bound) ? std::abs(bound) : 0.0f;
-		m_displacementTerrainScale[instanceRow] = binding.displacementScale == MaterialDisplacementScale::Terrain;
+	void BrMaterialProgramTable::UpdateHostValueRanges() {
+		// As PerFrameCB carries them (ResourceManager.cpp) and the program host gives them (materials_program_host.hlsli).
+		const auto scale = [](const char* setting) -> slab::mg::HostValueRange {
+			float value = 1.0f;
+			try { value = SettingsManager::GetInstance().cachedSettingValue<float>(setting); }
+			catch (...) {} // a process without the renderer's settings (a tool or a test)
+			const double s = (std::max)(value, 0.0f);
+			return { s, s };
+		};
+		slab::mg::HostValueRanges ranges;
+		ranges.emplace(br::materials::kDisplacementScaleInput, scale("objectReyesDisplacementScale"));
+		ranges.emplace(br::materials::kTerrainDisplacementScaleInput, scale("terrainReyesDisplacementGlobalScale"));
+		if (m_runtime.SetHostValueRanges(std::move(ranges))) m_dirty = true;
 	}
 
 	void BrMaterialProgramTable::AddInstanceUse(::materials::InstanceHandle instance) {
@@ -1050,6 +1058,7 @@ namespace br::render {
 		// closest hit build with the base tables, so no row waits on the fixed path for it, and the path tracer holds its output
 		// until it is in.
 		EnsureProxyProgram();
+		UpdateHostValueRanges();
 		// The compose pass's plans (OP7.6): every program's for each registered Field source, remade when a source registers.
 		if (auto sources = MaterialOverlaySources(); sources != m_composeSourceSet) {
 			std::vector<::materials::ProgramRuntime::ComposeSource> compose;
@@ -1784,17 +1793,16 @@ namespace br::render {
 				// Its displacement is live once the passes run a dispatch with its case and its Reyes fetch variant is live, so the
 				// dicing (clodHostDisplacement.hlsli) and the fetch (materials_program_pixel.hlsli) read the same entry. The entry
 				// carries what the dicing needs beside the case (OP6.4): the UV set the slice reads (program metadata) and the
-				// binding's bound, so no displacing pass reads the material row for a program's displacement. A slice that reads
-				// no UV set names set 0: CLod's patches take a UV set whatever the slice reads (Materials_Cutover.md W33). Bit 31
-				// of the word: the binding's scale is the terrain one (kMaterialDisplacementTerrainScale, OP7.3).
+				// slice's bound over the instance's values and the renderer's scales (W18, W37; 0, no Reyes candidate, for a slice
+				// with none, which the runtime's registration notes), so no displacing pass reads the material row for a program's
+				// displacement. A slice that reads no UV set names set 0: CLod's patches take a UV set whatever the slice reads
+				// (Materials_Cutover.md W33).
 				const uint32_t caseId = m_programs[programIndex]->DisplacementCase();
 				if (caseId != 0u && variants[0].live && std::ranges::binary_search(activeCases, caseId)) {
 					const uint32_t instanceRow = entry.instance - 1u;
 					const uint32_t sliceUvSet = m_programs[programIndex]->rt->source.source.displacementUvSet;
-					const bool terrainScale = instanceRow < m_displacementTerrainScale.size() && m_displacementTerrainScale[instanceRow];
-					displacement[row] = { caseId, instanceRow,
-						(sliceUvSet != slab::mg::kInvalid ? sliceUvSet : 0u) | (terrainScale ? kMaterialDisplacementTerrainScale : 0u),
-						instanceRow < m_displacementBounds.size() ? m_displacementBounds[instanceRow] : 0.0f };
+					const float bound = m_runtime.DisplacementBound(instanceRow).value_or(0.0f);
+					displacement[row] = { caseId, instanceRow, sliceUvSet != slab::mg::kInvalid ? sliceUvSet : 0u, std::isfinite(bound) ? std::abs(bound) : 0.0f };
 					++displacementLive;
 				}
 			}

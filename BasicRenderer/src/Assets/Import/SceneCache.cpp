@@ -181,6 +181,13 @@ namespace br::import
 				}
 				else r.value.push_back(number(value));
 			}
+			// A filename input names a glTF texture by its index, as `texture` or as the value; the importer makes it the scene
+			// texture's key (W130). Its colour space is `colorspace`, as a MaterialX document's (none: the working space).
+			if (in.contains("texture")) {
+				r.hasValue = true;
+				r.value = { static_cast<double>(in["texture"].get<std::uint32_t>()) };
+			}
+			if (in.contains("colorspace") && in["colorspace"].is_string()) r.colorspace = in["colorspace"].get<std::string>();
 			if (in.contains("node")) r.node = in["node"].get<std::int32_t>();
 			if (in.contains("output") && in["output"].is_string()) r.output = in["output"].get<std::string>();
 			if (in.contains("input") && in["input"].is_string()) r.interfaceName = in["input"].get<std::string>();
@@ -191,9 +198,10 @@ namespace br::import
 		{
 			json out = { { "nodetype", "input" }, { "type", in.type } };
 			if (in.hasValue) {
-				if (in.type == "string" || in.type == "filename") out["value"] = in.text;
+				if (in.type == "string" || (in.type == "filename" && in.value.empty())) out["value"] = in.text;
 				else out["value"] = in.value;
 			}
+			if (!in.colorspace.empty()) out["colorspace"] = in.colorspace;
 			if (in.node >= 0) out["node"] = in.node;
 			if (!in.output.empty()) out["output"] = in.output;
 			if (!in.interfaceName.empty()) out["input"] = in.interfaceName;
@@ -406,18 +414,16 @@ namespace br::import
 			for (const auto& row : in.at("materials")) {
 				auto material = ReadMaterial(row);
 				VisitGltfTextures(material.source, [&](const char*, const library::TextureSlot& slot) {
-					if (!slot.Present()) return;
-					if (slot.procedural >= 0) {
-						if (static_cast<size_t>(slot.procedural) >= material.source.procedurals.size()) {
-							throw std::runtime_error("material procedural " + std::to_string(slot.procedural) + " is not one of the material's");
-						}
-						return;
-					}
-					const std::int64_t texture = SceneCacheTextureIndex(slot.file);
-					if (texture < 0 || texture >= static_cast<std::int64_t>(scene.textures.size())) {
-						throw std::runtime_error("material texture '" + slot.file + "' is not a scene texture");
+					if (slot.procedural >= static_cast<std::int64_t>(material.source.procedurals.size())) {
+						throw std::runtime_error("material procedural " + std::to_string(slot.procedural) + " is not one of the material's");
 					}
 				});
+				for (const std::string& file : library::GltfTextureFiles(material.source)) {
+					const std::int64_t texture = SceneCacheTextureIndex(file);
+					if (texture < 0 || texture >= static_cast<std::int64_t>(scene.textures.size())) {
+						throw std::runtime_error("material texture '" + file + "' is not a scene texture");
+					}
+				}
 				scene.materials.push_back(std::move(material));
 			}
 			for (const auto& row : in.at("primitives")) {

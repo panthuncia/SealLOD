@@ -18,6 +18,7 @@
 #include <array>
 #include <optional>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -286,11 +287,21 @@ namespace slab::mg {
 	// The displacement bound (Materials_Cutover.md W18): the largest magnitude the graph's displacement output takes at any
 	// sample (a vector's length), from its slice by interval arithmetic over its nodes: literals exact; clamp, mix, add,
 	// subtract, multiply, divide, min, max, absval, remap, smoothstep, extract, convert, combine and the conditionals by their
-	// ranges; anything else (a texture's texel, a geometric or provider value, a custom node, a fold) unbounded. nullopt when
-	// the graph has no displacement output or its range is unbounded (an unclamped texel). OpenPBR's and the terrain's
-	// displacement, mix(displacement_min, displacement_max, clamp(h, 0, 1)), bound at max(abs(min), abs(max)).
-	std::optional<double> DisplacementBound(const MaterialGraph &graph);
+	// ranges; a host value `hostValues` names by the range the host states for it; anything else (a texture's texel, a geometric
+	// or provider value, a custom node, a fold) unbounded. nullopt when the graph has no displacement output or its range is
+	// unbounded (an unclamped texel). OpenPBR's and the terrain's displacement, mix(displacement_min, displacement_max,
+	// clamp(h, 0, 1)) times a host scale s, bound at max(abs(min), abs(max)) s.
+	//
+	// HostValueRanges: what a host knows of its own named values (br_external declarations, e.g. a renderer's displacement scale,
+	// W37): the range each takes over every sample, per component.
+	struct HostValueRange {
+		double low = 0.0;
+		double high = 0.0;
+		bool operator==(const HostValueRange &) const = default;
+	};
+	using HostValueRanges = std::map<std::string, HostValueRange, std::less<>>;
+	std::optional<double> DisplacementBound(const MaterialGraph &graph, const HostValueRanges &hostValues = {});
 	// A program instance's: its canonical graph with the instance's values as the GPU reads them (InstanceValues::Block).
-	std::optional<double> DisplacementBound(const Program &program, const Instance &instance);
+	std::optional<double> DisplacementBound(const Program &program, const Instance &instance, const HostValueRanges &hostValues = {});
 
 } // namespace slab::mg

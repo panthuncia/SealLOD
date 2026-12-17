@@ -4,16 +4,17 @@
 // Reyes displacement through a material program (docs/material/Materials_Cutover.md stage 4c2). A material row whose program has
 // a displacement output displaces by the program's EvaluateDisplacement once the program table marks it live: the row record's
 // displacement (materialRowRecord.hlsli) holds, per material row, the case, the instance row, the UV set the slice reads, the
-// binding's bound and its scale (ClodProgramDisplacement); case 0: the row does not displace. The table marks a row only while
+// slice's bound (ClodProgramDisplacement); case 0: the row does not displace. The table marks a row only while
 // its program is in the displacement dispatch CLod's displacing passes run with (MATERIALS_DISPLACEMENT_DISPATCH, a host
 // displacement variant) and its Reyes fetch variant is live, so the dicing and the program fetch
 // (MaterialsHost/materials_program_pixel.hlsli) read the same entry and displace alike. Whether a row displaces, by how much at
 // most and through which UV set come from that entry, that is from the program's metadata and its binding, not from the
 // material row (Materials_Overhaul_Plan.md OP6.4). Every displaced row displaces this way, terrain's too (OP7.3).
 //
-// The arithmetic: each micro-triangle corner moves along its interpolated normal by the program's value times the row's
-// renderer scale (the frame's object or terrain Reyes displacement scale, by the binding) and the distance fade
-// (CLodReyesDisplacementFade). The program evaluates at the corner as a point (materials_program_host.hlsli, Points): the
+// The arithmetic: each micro-triangle corner moves along its interpolated normal by the program's value times the distance fade
+// (CLodReyesDisplacementFade). The value is the offset in object units: a program whose displacement a renderer setting scales
+// reads the scale itself (the host inputs br.displacement_scale and terrain.displacement_scale, W37). A vector displacement
+// moves the corner by its normal component alone (MaterialsDisplacementAlongNormal). The program evaluates at the corner as a point (materials_program_host.hlsli, Points): the
 // slice's UV set at the corner, zero gradients, so the base mip. A role with no texture displaces by 0 (the point host flags
 // it). The three corners are evaluated as one point patch (ClodProgramBeginPatch), for host nodes that sample them together.
 //
@@ -22,10 +23,10 @@
 //   bool MaterialsDisplacementDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out float4 displacement)
 // over the programs of the variant. The program fetch includes it after its own program, which it evaluates directly.
 
-// A corner displaced by a program value (before scale and fade), in the fixed path's order of operations.
-float3 ClodProgramDisplaceCorner(float3 positionOS, float3 normalOS, float value, float scale, float fade)
+// A corner displaced by a program value (before the fade), in the fixed path's order of operations.
+float3 ClodProgramDisplaceCorner(float3 positionOS, float3 normalOS, float value, float fade)
 {
-    return positionOS + normalOS * (value * scale) * fade;
+    return positionOS + normalOS * value * fade;
 }
 
 #if defined(MATERIALS_DISPLACEMENT_DISPATCH)

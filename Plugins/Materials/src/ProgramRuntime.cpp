@@ -104,11 +104,19 @@ namespace materials {
 				entry.displacementCase = 0u;
 			}
 		}
+		if (entry.displacementCase != 0u) {
+			const slab::mg::MaterialGraph &graph = entry.source.program->canonical;
+			if (slab::mg::FloatComponents(graph.OutputType(graph.outputs.displacement).base) == 3u) {
+				r.notes.emplace_back(LogLevel::Warn, std::format("Material programs: {}'s displacement is a vector; its rows displace along the normal by the "
+																 "vector's normal component alone",
+																 entry.name));
+			}
+		}
 		// A displacing program whose slice has no bound (an unclamped texel, a provider's value) displaces no row (W18).
 		if (entry.displacementCase != 0u) {
 			std::optional<double> bound;
 			try {
-				bound = slab::mg::DisplacementBound(*entry.source.program, entry.source.instance);
+				bound = slab::mg::DisplacementBound(*entry.source.program, entry.source.instance, m_hostValueRanges);
 			} catch (const std::exception &) {
 			}
 			if (!bound) {
@@ -229,14 +237,9 @@ namespace materials {
 		m_feedbackOffsets[row] = slab::mg::FeedbackOffsets(*entry.source.program, instance, entry.feedback);
 		// The displacement bound (W18): the program's displacement slice over the instance's values.
 		if (row >= m_displacementBounds.size()) m_displacementBounds.resize(row + 1u);
-		m_displacementBounds[row].reset();
-		if (entry.displacementCase != 0u) {
-			try {
-				if (const auto bound = slab::mg::DisplacementBound(*entry.source.program, instance)) m_displacementBounds[row] = static_cast<float>(*bound);
-			} catch (const std::exception &) {
-				// An instance of another layout (a family member's data): no bound; the host's row does not displace.
-			}
-		}
+		m_displacementBounds[row] = BoundOf(program, instance);
+		if (entry.displacementCase != 0u) m_displacingInstances.insert_or_assign(row, instance);
+		else m_displacingInstances.erase(row);
 		// Family data: kept from the instance's family block when it is added; a replacement with a family block refreshes it.
 		if (instance.familyBlock.empty()) {
 			if (!replace) m_family.erase(row);
@@ -247,6 +250,29 @@ namespace materials {
 		family.textures.reserve(family.bindings.size());
 		for (uint32_t r = 0; r < family.bindings.size(); ++r) family.textures.push_back(resolve(r, family.bindings[r]));
 		m_family[row] = std::move(family);
+	}
+
+	std::optional<float> ProgramRuntime::BoundOf(uint32_t program, const slab::mg::Instance &instance) const {
+		const RuntimeProgram &entry = m_programs[program];
+		if (entry.displacementCase == 0u) return std::nullopt;
+		try {
+			if (const auto bound = slab::mg::DisplacementBound(*entry.source.program, instance, m_hostValueRanges)) return static_cast<float>(*bound);
+		} catch (const std::exception &) {
+			// An instance of another layout (a family member's data): no bound; the host's row does not displace.
+		}
+		return std::nullopt;
+	}
+
+	bool ProgramRuntime::SetHostValueRanges(slab::mg::HostValueRanges ranges) {
+		if (ranges == m_hostValueRanges) return false;
+		m_hostValueRanges = std::move(ranges);
+		bool changed = false;
+		for (const auto &[row, instance] : m_displacingInstances) {
+			const std::optional<float> bound = BoundOf(m_instances.Rows()[row].program, instance);
+			changed = changed || bound != m_displacementBounds[row];
+			m_displacementBounds[row] = bound;
+		}
+		return changed;
 	}
 
 	bool ProgramRuntime::ReadsStreamedTextures(uint32_t row) const {
@@ -293,6 +319,12 @@ namespace materials {
 		m_feedbackOffsets[copy] = row < m_feedbackOffsets.size() ? m_feedbackOffsets[row] : std::vector<float>{};
 		if (copy >= m_displacementBounds.size()) m_displacementBounds.resize(copy + 1u);
 		m_displacementBounds[copy] = row < m_displacementBounds.size() && m_programs[program].displacementCase != 0u ? m_displacementBounds[row] : std::nullopt;
+		if (const auto source = m_displacingInstances.find(row); source != m_displacingInstances.end() && m_programs[program].displacementCase != 0u) {
+			slab::mg::Instance instance = source->second;
+			m_displacingInstances.insert_or_assign(copy, std::move(instance));
+		} else {
+			m_displacingInstances.erase(copy);
+		}
 		m_family.erase(copy);
 		return made;
 	}
@@ -327,6 +359,7 @@ namespace materials {
 		if (program < m_programs.size() && m_programs[program].instances != 0u) --m_programs[program].instances;
 		std::erase_if(m_dynamicValues, [row](const auto &entry) { return entry.first == row; });
 		m_family.erase(row);
+		m_displacingInstances.erase(row);
 	}
 
 	uint32_t ProgramRuntime::FindFamilyParent(uint32_t programIndex, const std::function<bool(uint32_t)> &live,

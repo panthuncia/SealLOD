@@ -207,12 +207,18 @@ namespace materials {
 		// The textures a displacing instance's displacement slice reads, each at kFinestFootprint: a dicer reads the top mip of
 		// the height's resident window at once, before any footprint (Materials_Cutover.md D13). Empty for a non-displacing one.
 		std::vector<TextureFootprint> DisplacementTextures(InstanceHandle handle) const;
+		// The host's named values' ranges (slab::mg::HostValueRanges: a renderer's displacement scale, a per-frame value), which the
+		// displacement bounds of slices reading them follow: a change recomputes every live displacing instance's bound. Returns
+		// whether any bound changed (the host republishes its rows). Cheap when the ranges are the ones held: call it per frame.
+		bool SetHostValueRanges(slab::mg::HostValueRanges ranges);
 		// The largest displacement a displacing instance's slice gives, in the slice's units (slab::mg::DisplacementBound of the
-		// program over the instance's values; Materials_Cutover.md W18): what sizes a dicer's bounds and decides its candidacy.
+		// program over the instance's values and the host's ranges; Materials_Cutover.md W18): what sizes a dicer's bounds and decides
+		// its candidacy.
 		// nullopt for a non-displacing instance, a stale handle, or a slice with no bound (Register notes it).
 		std::optional<float> DisplacementBound(InstanceHandle handle) const {
-			return IsLive(handle) && handle.Row() < m_displacementBounds.size() ? m_displacementBounds[handle.Row()] : std::nullopt;
+			return IsLive(handle) ? DisplacementBound(handle.Row()) : std::nullopt;
 		}
+		std::optional<float> DisplacementBound(uint32_t row) const { return row < m_displacementBounds.size() ? m_displacementBounds[row] : std::nullopt; }
 		// By row, for what the GPU reports per row (footprint and pixel readbacks): the row's uses (0: free, or freed after its
 		// grace), its per-role footprint offsets (slab::mg::FeedbackOffsets, set when the instance is added or replaced) and
 		// whether a role of it reads a streamed texture (a streaming texture id in its span).
@@ -297,6 +303,10 @@ namespace materials {
 		std::map<uint64_t, std::vector<std::array<uint32_t, 4>>> m_objectOverlays; // ordered: stable records
 		std::vector<std::vector<float>> m_feedbackOffsets; // per instance row, per role
 		std::vector<std::optional<float>> m_displacementBounds; // per instance row (W18)
+		slab::mg::HostValueRanges m_hostValueRanges;            // SetHostValueRanges
+		// Per live row of a displacing program: its instance, to bound again when the host's ranges change.
+		std::unordered_map<uint32_t, slab::mg::Instance> m_displacingInstances;
+		std::optional<float> BoundOf(uint32_t program, const slab::mg::Instance &instance) const;
 		std::unordered_map<uint32_t, FamilyData> m_family; // per instance row of a family program
 	};
 

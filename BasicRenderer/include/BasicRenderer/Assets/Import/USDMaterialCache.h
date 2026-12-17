@@ -31,7 +31,8 @@ namespace USDMaterialCache {
 // replay decodes as a fresh import; a network's UsdTransform2d without the v flips (W144).
 // Version 15 (CS2, D105): the source file's last write time, so an edited source is imported again (0 when the identifier
 // names no file, which is not checked).
-inline constexpr std::uint32_t kManifestVersion = 15;
+// Version 16 (CS3, W156): a source's own sides (MaterialGraphSource::twoSided).
+inline constexpr std::uint32_t kManifestVersion = 16;
 
 struct AssemblyMaterialEntry {
 	CLodCacheLoader::MeshCacheIdentity identity;

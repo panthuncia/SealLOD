@@ -303,6 +303,7 @@ if(TARGET MaterialXFormat)
         mapping_uv_orientation.mtlx
         mapping_colorspaces.mtlx
         mapping_units.mtlx
+        mapping_displacementshader.mtlx
         mapping_geomprops.mtlx
         mapping_filenames.mtlx
         mapping_versions.mtlx
@@ -363,22 +364,8 @@ if(TARGET MaterialXFormat)
     add_executable(MaterialsProviderLibraries tools/MaterialsProviderLibraries.cpp src/ProviderLibrary.cpp)
     target_link_libraries(MaterialsProviderLibraries PRIVATE ORGMaterialsMtlx)
     set_target_properties(MaterialsProviderLibraries PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
-    # Provider libraries (OP8.2): reading one (through MaterialX, its serialized form against its elements), a malformed one's
-    # diagnostics, a late registration recompiling exactly the programs that left its names unbound, and the store's provider
-    # resource sets.
-    add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
-        src/ProgramSetArchive.cpp src/MaterialProgramSources.cpp)
-    # Folds (OP9.3): each combine against its unrolled expansion, the endpoints, program identity, the gradient through a fold
-    # and the generated loop's shape; over a record list from a provider library.
-    add_executable(MaterialFoldTests tests/MaterialFoldTests.cpp src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
-        src/ProgramSetArchive.cpp src/MaterialProgramSources.cpp)
-    foreach(_test ProviderLibraryTests MaterialFoldTests)
-        target_link_libraries(${_test} PRIVATE ORGMaterialsMtlx)
-        set_target_properties(${_test} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
-        add_test(NAME ${_test} COMMAND ${_test})
-    endforeach()
     foreach(_target ORGMaterialsMtlx MaterialsMtlxLoadTests MaterialCompilerFixtureTests MaterialsCompileReport MaterialsLibraryFunctions
-            MaterialsProviderLibraries ProviderLibraryTests MaterialFoldTests)
+            MaterialsProviderLibraries)
         target_compile_definitions(${_target} PRIVATE NOMINMAX)
         if(MSVC)
             target_compile_options(${_target} PRIVATE /Zc:preprocessor /EHsc)
@@ -406,6 +393,32 @@ if(TARGET MaterialXFormat)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/MaterialsNodeImport.py" --check --libraries "${_materials_mtlx_libraries}")
     endif()
 endif()
+
+# Provider libraries (OP8.2): reading one from its elements and its serialized form, a malformed one's diagnostics, a late
+# registration recompiling exactly the programs that left its names unbound, and the store's provider resource sets.
+add_executable(ProviderLibraryTests tests/ProviderLibraryTests.cpp tests/TestLibraryText.h src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
+    src/ProgramSetArchive.cpp src/MaterialProgramSources.cpp)
+# Folds (OP9.3): each combine against its unrolled expansion, the endpoints, program identity, the gradient through a fold
+# and the generated loop's shape; over a record list from a provider library.
+add_executable(MaterialFoldTests tests/MaterialFoldTests.cpp tests/TestLibraryText.h src/ProviderLibrary.cpp src/ProgramSourceStore.cpp
+    src/ProgramSetArchive.cpp src/MaterialProgramSources.cpp)
+# In every build (W151): the tests read their libraries' text themselves (tests/TestLibraryText.h); with MaterialX they also check
+# that MaterialX reads the same elements, and what it refuses.
+foreach(_test ProviderLibraryTests MaterialFoldTests)
+    target_link_libraries(${_test} PRIVATE SlabCore)
+    if(TARGET ORGMaterialsMtlx)
+        target_link_libraries(${_test} PRIVATE ORGMaterialsMtlx)
+        target_compile_definitions(${_test} PRIVATE MATERIALS_TESTS_MTLX=1)
+    endif()
+    target_include_directories(${_test} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    set_target_properties(${_test} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+    target_compile_definitions(${_test} PRIVATE NOMINMAX)
+    if(MSVC)
+        target_compile_options(${_test} PRIVATE /Zc:preprocessor /EHsc)
+    endif()
+    add_test(NAME ${_test} COMMAND ${_test})
+endforeach()
+
 foreach(_target SlabCore ORGMaterials)
     get_target_property(_links ${_target} LINK_LIBRARIES)
     if(_links MATCHES "MaterialX")

@@ -176,8 +176,18 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
   any op outside constants, `convert`, `extract`, `combine*`, arithmetic, `min`/`max`, `absval`, `clamp`, `mix`, `remap`,
   `smoothstep` and the `if*` ops (a hull of both branches) is unbounded until a `clamp` or `smoothstep` bounds it; a
   missing input takes its node definition's default; a vector's bound is its length. A slice with no finite bound: `ProgramRuntime::Register` notes a
-  warning and the row is no Reyes candidate. The host's scale kind (object or terrain, W37) still applies on top. Neither
-  content nor a script supplies a bound (`material.program`'s `displacement_bound` argument is gone).
+  warning and the row is no Reyes candidate. Neither content nor a script supplies a bound (`material.program`'s
+  `displacement_bound` argument is gone).
+- **Displacement scale (CS3, W37).** The slice returns the final offset, in the mesh's units; a host applies nothing on top.
+  A host's own scale is a value its graphs read: a `br_external` (BasicRenderer's `br.displacement_scale` for objects,
+  `terrain.displacement_scale` for terrain; `OpenPBRSurfaceArguments::displacementScaleInput` in the library), read per
+  frame by the shaders. The host states the value's range to the bound (`ProgramRuntime::SetHostValueRanges`), which
+  recomputes the live instances' bounds when a range changes. A document or script displaces by what it says: it is
+  scaled only if it reads such a value.
+- **`displacementshader` (CS3).** A `surfacematerial`'s `displacementshader` input loads: MaterialX's `displacement` node,
+  its `displacement` times `scale`. A `vector3` displacement is in the tangent frame; the renderers displace along the
+  normal, so its normal (third) component is used and `Register` notes it. Another displacement shader gives a warning and
+  no displacement. Fixture: `mapping_displacementshader.mtlx`.
 
 Fixture (new): `mapping_units.mtlx`: millimeters on a Layer thickness and a medium distance, feet on a constant, a
 centimeter texture, radians into `place2d`, a centimeter geomprop.
@@ -317,15 +327,25 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   texture's rotation; the proxy row keeps the first, Materials_Cutover.md W158), `KHR_materials_iridescence` and
   `KHR_materials_anisotropy` (typed extensions, §1.10) and `KHR_texture_procedurals` (below).
   `KHR_materials_dispersion` and `KHR_materials_diffuse_transmission` are refused with a warning, the base kept;
-  `KHR_materials_variants` is out of scope. A registered kind's base is built in C++ (W123). The material's row comes from
+  `KHR_materials_variants` is out of scope. `br_gltf_base_inputs` turns glTF's metallic-roughness inputs into a closure's
+  (diffuse albedo, F0, emission); `br_gltf_pbr_base` is `br_slab` on it, and a registered kind's base takes the same
+  outputs, in the importer's function and in a document alike (CS3, W123). The material's row comes from
   its graph and program (below, "Rows").
 - **`KHR_texture_procedurals`** (SlabCore `MaterialProcedurals.h`: `ProceduralGraph`, `BuildProceduralOutput`). A texture
   slot may name a procedural graph and output instead of a file; it is sampled as a texel (a float splatted, a `vector2` as
   (x, y, 0, 1), three channels with alpha 1). A node resolves by its `nodedef` or by category and types (`ResolveNodeDef`);
   links are type-checked. Cycles, unknown nodes, out-of-range links and wrong value sizes refuse the graph: the importer
-  warns and keeps the slot's fallback texture. Only primitive and provider nodes (W130). A graph's values are program
-  structure, so graphs that differ in a value are two programs, and the proxy row drops the slot to its factor (W132). No
-  MaterialX at run time.
+  warns and keeps the slot's fallback texture. No MaterialX at run time.
+  - Nodes (CS3, W130): the node table's, images, and the library table's value functions: MaterialX's stdlib nodes that a
+    node graph implements (`place2d`, `tiledimage`, `checkerboard`, `triplanarprojection`, the noise nodes, ...) and
+    brlib's. A node that takes or returns a surface is refused. The table holds every such stdlib definition but
+    `ND_UsdPrimvarReader_*`, whose primvar name is a parameter.
+  - An image's file input names a glTF texture by its index, as `"texture": n` or as an integer `value`, with an optional
+    `"colorspace"` (`srgb_texture`, ...); without one the texel is in the working space, as in a MaterialX document.
+  - Float, vector and colour values and files are arguments of the material's function, not structure, so graphs that
+    differ in them share a program (W132). Integers, booleans, strings, uniform inputs and the nodes are structure.
+  - The proxy row reads files only: a procedural slot becomes the evaluated material's mean (`GltfProxyArguments`,
+    `EvaluateProxyArguments`).
 - **USD** (`BasicRenderer/src/Assets/Import/USD/USDMaterialNetwork.h`, `ReadMaterialNetwork`) reads the surface output of
   the `mtlx` context, else the universal one.
   - A shader with `info:implementationSource = sourceAsset` and `info:mtlx:sourceAsset` names a `.mtlx` document (the
@@ -337,13 +357,15 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
     `ProceduralGraph` node (an `ND_*` id as itself), built by `BuildSurfaceNetwork` (`MaterialProcedurals.h`) with unset
     shader inputs from `SurfaceShaderInputDefs`. USD's own nodes are written as MaterialX's `usd_preview_surface.mtlx`
     implements them: UsdUVTexture as `ND_image_color4`, `UsdPrimvarReader_*` as `geompropvalue`, UsdTransform2d as scale,
-    `rotate2d` and offset on st (§1.2). brlib's nodes are refused.
+    `rotate2d` and offset on st (§1.2). A node of the library table (above) is called as a function, its images loaded with
+    the network's; brlib's surface nodes are refused.
   - Primvars a network reads are streams (§1.5).
   - Kept on the description path, with a warning naming the reason: a displacement (W138), content with BRNifly's
     metadata (W139), an unmapped node, a network `CheckSurfaceNetwork` refuses. A network that does not build or a document
-    that does not load renders as the proxy, on an opaque row. The row comes from the graph and program (below, "Rows");
-    the importer's description of the material (`MaterialGraphSource::row`) still gives the gprim's sides, the proxy's
-    arguments and the record flags (W156).
+    that does not load renders as the proxy, on an opaque row. The row comes from the graph and program (below, "Rows"),
+    with the proxy's arguments and the record flags (`EvaluateProxyArguments`: the surface evaluated at a few texture
+    coordinates with mid-grey texels). `MaterialGraphSource::twoSided` is the gprim's sides, and
+    `MaterialGraphSource::row`, the importer's description, only names the material (CS3, W156).
   - The USD material manifest stores the network or document (`USDMaterialCache`, `kManifestVersion`).
 - **Rows** (SlabCore `MaterialRow.h`; CS1b, W121, W141). A host's material row is derived from the graph the program
   compiles from, not from a description, so the two cannot disagree. `DeriveMaterialRowTraits(graph)` gives the alpha mode,

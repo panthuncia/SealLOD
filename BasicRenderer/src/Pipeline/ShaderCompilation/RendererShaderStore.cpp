@@ -109,7 +109,8 @@ org::services::ShaderStore& OpenStore()
         options.scheduleAfter = [](std::chrono::milliseconds delay, std::function<void()> save) {
             auto& scheduler = TaskSchedulerManager::GetInstance();
             static const TaskScope scope = scheduler.CreateScope("ShaderStoreSave");
-            return scheduler.ScheduleAfter(scope, delay, TaskLane::Background, TaskDomain::ShaderCompile, "ShaderStore::SaveIndex",
+            // A blocking I/O thread: a worker's task would wait for as long as a preprocess compiles on every worker (D114).
+            return scheduler.ScheduleBlockingIoAfter(scope, delay, TaskDomain::ShaderCompile, "ShaderStore::SaveIndex",
                 [save = std::move(save)](const TaskContext&) { save(); });
         };
         auto* created = new org::services::ShaderStore(std::move(options));

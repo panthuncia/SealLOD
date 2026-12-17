@@ -70,7 +70,9 @@ namespace materials {
 		// The node definitions of its Function providers as custom node definitions (no file: they bind by name), for a host that
 		// builds graphs calling them.
 		std::vector<slab::mg::CustomNodeDef> nodes;
-		std::vector<slab::mg::Diagnostic> diagnostics; // reading and parsing (LoadFailed, ProviderInvalid); warnings for skips
+		// Reading and parsing (LoadFailed, ProviderInvalid); warnings for skips. A message names the library and the element by its
+		// path ("rain.mtlx: nodedef ND_rain/input depth: ...").
+		std::vector<slab::mg::Diagnostic> diagnostics;
 		bool HasErrors() const { return slab::mg::HasErrors(diagnostics); }
 		const slab::mg::CustomNodeDef* FindNode(std::string_view name) const;
 	};

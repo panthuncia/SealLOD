@@ -352,6 +352,22 @@ int main() {
         Check(!ran.load(std::memory_order_acquire));
     }
 
+    // Delayed blocking I/O runs while a ParallelFor holds every worker (D114: the shader store's index save).
+    {
+        auto scope = scheduler.CreateScope("delayed-io");
+        std::atomic<bool> ran{false};
+        Check(scheduler.ScheduleBlockingIoAfter(scope, 20ms, TaskDomain::ShaderCompile, "delayed-io",
+            [&ran](const br::TaskContext&) { ran.store(true, std::memory_order_release); }));
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        std::atomic<bool> ranDuring{false};
+        scheduler.ParallelFor("holds-every-worker", 256, [&](std::size_t) {
+            while (!ran.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+            if (ran.load(std::memory_order_acquire)) ranDuring.store(true, std::memory_order_release);
+        });
+        Check(ranDuring.load(std::memory_order_acquire));
+        scope.Wait();
+    }
+
     {
         auto scope = scheduler.CreateScope("cancel-running-and-delayed");
         std::atomic<bool> started{false};

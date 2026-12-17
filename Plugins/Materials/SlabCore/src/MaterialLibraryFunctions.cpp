@@ -1,7 +1,9 @@
 #include "SlabCore/MaterialLibraryFunctions.h"
 
+#include <algorithm>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 #include "SlabCore/MaterialNodeDefs.h"
@@ -41,6 +43,7 @@ namespace slab::mg::library {
 			const char* name;
 			uint32_t node;
 			uint32_t output;
+			BaseType type;
 		};
 		struct TableFunction {
 			const char* definition;
@@ -64,13 +67,43 @@ namespace slab::mg::library {
 			return *v;
 		}
 
-		const TableFunction* Find(std::string_view definition) {
-			for (uint32_t i = 0; i < kLibraryFunctionCount; ++i) {
-				if (definition == kLibraryFunctionTable[i].definition) {
-					return &kLibraryFunctionTable[i];
+		struct Index {
+			std::vector<LibraryFunctionSignature> signatures; // in table order
+			std::unordered_map<std::string_view, uint32_t> byDefinition;
+			std::unordered_map<std::string_view, std::vector<uint32_t>> byNode;
+		};
+		const Index& GetIndex() {
+			static const Index index = [] {
+				Index made;
+				made.signatures.resize(kLibraryFunctionCount);
+				for (uint32_t i = 0; i < kLibraryFunctionCount; ++i) {
+					const TableFunction& f = kLibraryFunctionTable[i];
+					LibraryFunctionSignature& s = made.signatures[i];
+					s.definition = f.definition;
+					s.node = f.node;
+					for (uint32_t p = 0; p < f.parameterCount; ++p) {
+						s.inputs.push_back({ f.parameters[p].name, f.parameters[p].type, f.parameters[p].uniform });
+						s.surface = s.surface || f.parameters[p].type == BaseType::Surface;
+					}
+					for (uint32_t o = 0; o < f.outputCount; ++o) {
+						s.outputs.push_back({ f.outputs[o].name, f.outputs[o].type, false });
+						s.surface = s.surface || f.outputs[o].type == BaseType::Surface;
+					}
+					for (uint32_t n = 0; n < f.nodeCount; ++n) {
+						s.images = s.images || f.nodes[n].colorFrom >= 0;
+					}
+					made.byDefinition.emplace(s.definition, i);
+					made.byNode[s.node].push_back(i);
 				}
-			}
-			return nullptr;
+				return made;
+			}();
+			return index;
+		}
+
+		const TableFunction* Find(std::string_view definition) {
+			const Index& index = GetIndex();
+			const auto it = index.byDefinition.find(definition);
+			return it == index.byDefinition.end() ? nullptr : &kLibraryFunctionTable[it->second];
 		}
 
 	} // namespace
@@ -81,6 +114,34 @@ namespace slab::mg::library {
 			names.emplace_back(kLibraryFunctionTable[i].definition);
 		}
 		return names;
+	}
+
+	const LibraryFunctionSignature* FindLibraryFunction(std::string_view definition) {
+		const Index& index = GetIndex();
+		const auto it = index.byDefinition.find(definition);
+		return it == index.byDefinition.end() ? nullptr : &index.signatures[it->second];
+	}
+
+	const LibraryFunctionSignature* ResolveLibraryFunction(std::string_view node, std::span<const BaseType> outputTypes, std::span<const InputTypeQuery> inputs) {
+		const Index& index = GetIndex();
+		const auto it = index.byNode.find(node);
+		if (it == index.byNode.end()) {
+			return nullptr;
+		}
+		for (const uint32_t i : it->second) {
+			const LibraryFunctionSignature& s = index.signatures[i];
+			bool match = outputTypes.empty() || outputTypes.size() == s.outputs.size();
+			for (size_t k = 0; match && k < outputTypes.size(); ++k) {
+				match = s.outputs[k].type == outputTypes[k];
+			}
+			for (const InputTypeQuery& q : inputs) {
+				match = match && std::any_of(s.inputs.begin(), s.inputs.end(), [&](const LibraryFunctionPort& p) { return p.name == q.name && p.type == q.type; });
+			}
+			if (match) {
+				return &s;
+			}
+		}
+		return nullptr;
 	}
 
 	uint32_t LibraryFunction(MaterialGraphBuilder& builder, std::string_view definition, std::span<const FileColorSpace> colorSpaces) {

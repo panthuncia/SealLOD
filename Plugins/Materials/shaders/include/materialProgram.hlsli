@@ -82,6 +82,14 @@
 #include "MaterialsShaders/include/mxStdlib.hlsli"
 #include "MaterialsShaders/include/materialFootprint.hlsli"
 
+// The offset along the shading normal a host displaces by, from EvaluateDisplacement and the program's kDisplacementComponents: the
+// scalar, or a vector displacement's normal component (x and y lie along the tangent frame, which a host that dices patches does
+// not have per corner; ProgramRuntime::Register notes such a program).
+float MaterialsDisplacementAlongNormal(float4 displacement, uint components)
+{
+    return components == 3u ? displacement.z : displacement.x;
+}
+
 // Requirement bits (SlabCore MaterialProviders.h RequirementBits).
 #define MATERIALS_REQUIRE_POSITION 0x1u
 #define MATERIALS_REQUIRE_NORMAL 0x2u

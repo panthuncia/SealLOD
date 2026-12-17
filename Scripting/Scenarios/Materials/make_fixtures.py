@@ -78,6 +78,9 @@ parameter over the base material (BASE_ROW: (0.6, 0.45, 0.3), roughness 0.35). T
     procedurals.glb          KHR_texture_procedurals: the extension's checkerboard on the base colour at tiling 2, 4, 8, 16
                              (a 2 x 2 grey fallback texture); procedurals.mtlx is the same four graphs as MaterialX documents
                              (M_procedurals_0 to _3, gltf_pbr), bound to the spheres by name for the twin check
+    procedural_images.glb    KHR_texture_procedurals with images (CS3): the file's grey checker through place2d at three sets of
+                             values (one program) and through tiledimage. No twin: material.program binds procedural
+                             textures, not files (MaterialsMtlxLoadTests ProceduralImageTwin compares the two builds)
     dispersion.glb           KHR_materials_dispersion 0, 1/3, 2/3, 1 (refused, Q3 (a): the base at every value)
     diffuse_transmission.glb KHR_materials_diffuse_transmission 0, 1/3, 2/3, 1 (refused: the base at every value)
 
@@ -373,6 +376,68 @@ def checker_mtlx(names_tilings):
     return "\n".join(out) + "\n"
 
 
+# The procedural_images row (CS3, W130): the sphere's place2d scale, its rotation in degrees and the tint over the image. Spheres 0
+# to 2 are one graph (texcoord -> place2d -> image -> multiply) at three sets of values: one program. Sphere 3 is the graph's
+# tiledimage form, a node that samples its image itself.
+PLACED_IMAGES = (((1.0, 1.0), 0.0, (1.0, 1.0, 1.0)), ((0.5, 0.25), 0.0, (1.0, 0.6, 0.4)), ((0.5, 0.5), 30.0, (0.5, 0.8, 1.0)),
+                 ((2.0, 4.0), None, (0.8, 1.0, 0.6)))
+PLACED_IMAGE_FILE = "procedural_checker.png"  # the name the graphs give the file (the .glb's texture 0)
+
+
+def placed_image_nodes(scale, rotate, tint):
+    """The graph as (name, node, type, [(input, type, value, ("node", name), or ("file", path))]), its result first."""
+    image = ("N_image", "image", "color3", [("file", "filename", ("file", PLACED_IMAGE_FILE)), ("texcoord", "vector2", ("node", "N_place"))])
+    nodes = [("N_tint", "multiply", "color3", [("in1", "color3", ("node", "N_image")), ("in2", "color3", tint)])]
+    if rotate is None:
+        return nodes + [("N_image", "tiledimage", "color3", [("file", "filename", ("file", PLACED_IMAGE_FILE)), ("texcoord", "vector2", ("node", "N_uv")),
+                                                             ("uvtiling", "vector2", scale)]),
+                        ("N_uv", "texcoord", "vector2", [("index", "integer", 0)])]
+    return nodes + [image, ("N_place", "place2d", "vector2", [("texcoord", "vector2", ("node", "N_uv")), ("scale", "vector2", scale),
+                                                             ("rotate", "float", rotate), ("offset", "vector2", (0.125, 0.0))]),
+                    ("N_uv", "texcoord", "vector2", [("index", "integer", 0)])]
+
+
+def placed_image_procedural(k):
+    nodes = placed_image_nodes(*PLACED_IMAGES[k])
+    index = {name: i for i, (name, _, _, _) in enumerate(nodes)}
+
+    def port(kind, value):
+        out = {"nodetype": "input", "type": kind}
+        if isinstance(value, tuple) and value and value[0] == "node":
+            out["node"] = index[value[1]]
+        elif isinstance(value, tuple) and value and value[0] == "file":
+            out.update({"texture": 0, "colorspace": "srgb_texture"})
+        else:
+            out["value"] = list(value) if isinstance(value, tuple) else [value]
+        return out
+
+    return {"name": f"NG_procedural_images_{k}", "nodetype": "nodegraph", "type": "color3",
+            "outputs": {"out": {"nodetype": "output", "type": "color3", "node": 0}},
+            "nodes": [{"name": name, "nodetype": node, "type": kind, "inputs": {n: port(t, v) for n, t, v in inputs},
+                       "outputs": {"out": {"nodetype": "output", "type": kind}}} for name, node, kind, inputs in nodes]}
+
+
+def mtlx_nodes(nodes, indent="    "):
+    """Nodes of the (name, node, type, inputs) form as MaterialX elements."""
+    def text(kind, value):
+        if kind in ("string", "integer"):
+            return str(value)
+        return ", ".join(f"{v:g}" for v in value) if isinstance(value, tuple) else f"{value:g}"
+
+    out = []
+    for name, node, kind, inputs in nodes:
+        out.append(f'{indent}<{node} name="{name}" type="{kind}">')
+        for input_name, input_kind, value in inputs:
+            if isinstance(value, tuple) and value and value[0] == "node":
+                out.append(f'{indent}  <input name="{input_name}" type="{input_kind}" nodename="{value[1]}" />')
+            elif isinstance(value, tuple) and value and value[0] == "file":
+                out.append(f'{indent}  <input name="{input_name}" type="{input_kind}" value="{value[1]}" colorspace="srgb_texture" />')
+            else:
+                out.append(f'{indent}  <input name="{input_name}" type="{input_kind}" value="{text(input_kind, value)}" />')
+        out.append(f'{indent}</{node}>')
+    return out
+
+
 def extension_rows():
     """The OP9.5c rows: name -> (materials, extensions used, image, root extensions)."""
     def base(name):
@@ -446,6 +511,9 @@ def extension_rows():
     materials, _, _, _ = sweep("procedurals", range(len(tilings)), None, procedural)
     rows["procedurals"] = (materials, ("KHR_texture_procedurals",), grey_checker_png(size=2, cells=2),
                            {"KHR_texture_procedurals": {"procedurals": [checker_procedural(t) for t in tilings]}})
+    materials, _, _, _ = sweep("procedural_images", range(len(PLACED_IMAGES)), None, procedural)
+    rows["procedural_images"] = (materials, ("KHR_texture_procedurals",), grey_checker_png(),
+                                 {"KHR_texture_procedurals": {"procedurals": [placed_image_procedural(k) for k in range(len(PLACED_IMAGES))]}})
     return rows, [(f"procedurals_{k}", t) for k, t in enumerate(tilings)]
 
 
@@ -642,6 +710,7 @@ def bumps_height_png(size=128, cells=4):
 #                 the float primvar "mask" (geompropvalue; every sphere carries it: 0 below the equator, 1 above, a ramp between)
 #   network-mtlx  the same four materials, each shader's sourceAsset naming its material in usd_materials.mtlx (the equivalent
 #                 document, written from the same node lists)
+#   library, library-mtlx  (CS3, W130) nodes MaterialX implements as graphs (tiledimage, place2d, checkerboard), in both forms
 USD_ROW_SPACING = 1.2
 USD_GREY = (0.5, 0.5, 0.5)
 USD_RED = (0.7, 0.08, 0.05)
@@ -650,8 +719,32 @@ USD_SDF_TYPES = {"float": "float", "vector2": "float2", "vector3": "float3", "co
                  "integer": "int", "string": "string", "filename": "asset", "boolean": "bool"}
 
 
+def usd_library_nodes(k):
+    """The library row's material k (CS3): nodes MaterialX implements as graphs. tiledimage through place2d, at two sets of values;
+    checkerboard; checkerboard through place2d."""
+    uv = ("N_uv", "texcoord", "vector2", [("index", "integer", 0)])
+
+    def place(scale, rotate):
+        return ("N_place", "place2d", "vector2", [("texcoord", "vector2", ("node", "N_uv")), ("scale", "vector2", scale), ("rotate", "float", rotate)])
+
+    def surface(node):
+        return ("S", "open_pbr_surface", "surfaceshader", [("base_color", "color3", ("node", node)), ("specular_roughness", "float", 0.45)])
+
+    def checker(texcoord):
+        return ("N_checker", "checkerboard", "color3", [("color1", "color3", USD_CHECKER_COLORS[0]), ("color2", "color3", USD_CHECKER_COLORS[1]),
+                                                        ("uvtiling", "vector2", (6.0, 4.0)), ("texcoord", "vector2", ("node", texcoord))])
+
+    if k < 2:
+        scale, rotate = (((1.0, 1.0), 0.0), ((0.5, 0.5), 30.0))[k]
+        return [surface("N_image"), ("N_image", "tiledimage", "color3", [("file", "filename", ("file", "../coat_checker.png")),
+                                                                        ("texcoord", "vector2", ("node", "N_place")), ("uvtiling", "vector2", (2.0, 1.0))]),
+                place(scale, rotate), uv]
+    return [surface("N_checker"), checker("N_uv"), uv] if k == 2 else [surface("N_checker"), checker("N_place"), place((1.0, 1.0), 45.0), uv]
+
+
 def usd_network_nodes(k):
-    """Network material k as MaterialX nodes: (name, category, type, [(input, type, value or ("node", name))]); node 0 the shader."""
+    """Network material k as MaterialX nodes: (name, category, type, [(input, type, value, ("node", name), or ("file", path))]);
+    node 0 the shader."""
     if k < 3:
         t = float(2 ** (k + 1))
         return [
@@ -699,15 +792,17 @@ def usd_material_text(row, k, body):
         }}'''
 
 
-def usd_network_material(row, k):
+def usd_network_material(row, k, nodes):
     path = f"/{row}/Looks/M{k}"
     prims = [f'            token outputs:mtlx:surface.connect = <{path}/S.outputs:surface>']
-    for name, category, kind, inputs in usd_network_nodes(k):
+    for name, category, kind, inputs in nodes:
         lines = [f'                uniform token info:id = "{usd_nodedef(category, kind, inputs)}"']
         for input_name, input_kind, value in inputs:
             sdf = USD_SDF_TYPES[input_kind]
             if isinstance(value, tuple) and value and value[0] == "node":
                 lines.append(f'                {sdf} inputs:{input_name}.connect = <{path}/{value[1]}.outputs:out>')
+            elif isinstance(value, tuple) and value and value[0] == "file":
+                lines.append(f'                {sdf} inputs:{input_name} = @{value[1]}@ (colorSpace = "srgb_texture")')
             else:
                 lines.append(f'                {sdf} inputs:{input_name} = {usd_literal(input_kind, value)}')
         lines.append("                token outputs:surface" if kind == "surfaceshader" else f"                {USD_SDF_TYPES[kind]} outputs:out")
@@ -718,14 +813,14 @@ def usd_network_material(row, k):
     return usd_material_text(row, k, "\n".join(prims))
 
 
-def usd_document_material(row, k, document):
+def usd_document_material(row, k, document, material):
     path = f"/{row}/Looks/M{k}"
     return usd_material_text(row, k, f'''            token outputs:mtlx:surface.connect = <{path}/S.outputs:surface>
             def Shader "S"
             {{
                 uniform token info:implementationSource = "sourceAsset"
                 uniform asset info:mtlx:sourceAsset = @{document}@
-                uniform token info:mtlx:sourceAsset:subIdentifier = "M_network_{k}"
+                uniform token info:mtlx:sourceAsset:subIdentifier = "M_{material}_{k}"
                 token outputs:surface
             }}''')
 
@@ -830,41 +925,34 @@ def Xform "{row}"
 
 
 def usd_materials_mtlx():
-    """usd_materials.mtlx: the network row's materials as a MaterialX document (M_network_<k>), from the same node lists."""
+    """usd_materials.mtlx: the network and library rows' materials as a MaterialX document (M_network_<k>, M_library_<k>), from the
+    same node lists."""
     out = ['<?xml version="1.0"?>', '<materialx version="1.39">',
-           "  <!-- Generated by make_fixtures.py (OP9.6): network.usda's materials as MaterialX, which network-mtlx.usda's shaders",
-           "       name by their sourceAsset (the same graphs through the MaterialX loader). -->"]
+           "  <!-- Generated by make_fixtures.py (OP9.6): network.usda's and library.usda's materials as MaterialX, which the",
+           "       -mtlx rows' shaders name by their sourceAsset (the same graphs through the MaterialX loader). -->"]
 
     def literal(kind, value):
         if kind in ("string", "integer"):
             return str(int(value)) if kind == "integer" else value
         return ", ".join(f"{v:g}" for v in value) if isinstance(value, tuple) else f"{value:g}"
 
-    for k in range(4):
-        nodes = usd_network_nodes(k)
-        out.append(f'  <nodegraph name="NG_network_{k}">')
-        for name, category, kind, inputs in nodes[1:]:
-            out.append(f'    <{category} name="{name}" type="{kind}">')
-            for input_name, input_kind, value in inputs:
-                if isinstance(value, tuple) and value and value[0] == "node":
-                    out.append(f'      <input name="{input_name}" type="{input_kind}" nodename="{value[1]}" />')
-                else:
-                    out.append(f'      <input name="{input_name}" type="{input_kind}" value="{literal(input_kind, value)}" />')
-            out.append(f'    </{category}>')
+    for material, nodes in [(f"network_{k}", usd_network_nodes(k)) for k in range(4)] + [(f"library_{k}", usd_library_nodes(k)) for k in range(4)]:
+        out.append(f'  <nodegraph name="NG_{material}">')
+        out += mtlx_nodes(nodes[1:])
         for name, category, kind, inputs in nodes[1:]:
             if any(isinstance(v, tuple) and v and v[0] == "node" and v[1] == name for _, _, v in nodes[0][3]):
                 out.append(f'    <output name="{name}_out" type="{kind}" nodename="{name}" />')
         out.append('  </nodegraph>')
         name, category, kind, inputs = nodes[0]
-        out.append(f'  <{category} name="S_network_{k}" type="{kind}">')
+        out.append(f'  <{category} name="S_{material}" type="{kind}">')
         for input_name, input_kind, value in inputs:
             if isinstance(value, tuple) and value and value[0] == "node":
-                out.append(f'    <input name="{input_name}" type="{input_kind}" nodegraph="NG_network_{k}" output="{value[1]}_out" />')
+                out.append(f'    <input name="{input_name}" type="{input_kind}" nodegraph="NG_{material}" output="{value[1]}_out" />')
             else:
                 out.append(f'    <input name="{input_name}" type="{input_kind}" value="{literal(input_kind, value)}" />')
         out.append(f'  </{category}>')
-        out.append(f'  <surfacematerial name="M_network_{k}" type="material">'
-                   f'<input name="surfaceshader" type="surfaceshader" nodename="S_network_{k}" /></surfacematerial>')
+        out.append(f'  <surfacematerial name="M_{material}" type="material">'
+                   f'<input name="surfaceshader" type="surfaceshader" nodename="S_{material}" /></surfacematerial>')
     out.append("</materialx>")
     return "\n".join(out) + "\n"
 
@@ -887,8 +975,10 @@ def usd_material_rows(here):
             usd_openpbr_material("openpbr", 3, {"base_color": USD_RED, "specular_roughness": 0.5, "fuzz_weight": 1.0,
                                                 "fuzz_color": (0.9, 0.9, 0.9), "fuzz_roughness": 0.5}),
         ],
-        "network": [usd_network_material("network", k) for k in range(4)],
-        "network-mtlx": [usd_document_material("network-mtlx", k, "usd_materials.mtlx") for k in range(4)],
+        "network": [usd_network_material("network", k, usd_network_nodes(k)) for k in range(4)],
+        "network-mtlx": [usd_document_material("network-mtlx", k, "usd_materials.mtlx", "network") for k in range(4)],
+        "library": [usd_network_material("library", k, usd_library_nodes(k)) for k in range(4)],
+        "library-mtlx": [usd_document_material("library-mtlx", k, "usd_materials.mtlx", "library") for k in range(4)],
     }
     written = []
     (here / "usd_materials").mkdir(exist_ok=True)

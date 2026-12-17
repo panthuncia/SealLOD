@@ -4,7 +4,7 @@
 // BasicRenderer's implementation of the CLod displacement interface (CLodHost/clod_material_displacement.hlsli). A row displaces
 // only through its material program's displacement output, once the program table marks it live (clodProgramDisplacement.hlsli;
 // only in passes compiled with the host's displacement variant, MATERIALS_DISPLACEMENT_DISPATCH). Until then it is not displaced
-// (stage 14b). A live row's switch, bound, scale and UV set come from its program displacement entry
+// (stage 14b). A live row's switch, bound and UV set come from its program displacement entry
 // (clodProgramDisplacementEntry.hlsli; OP6.4): no displacing pass reads the material row. The fixed terrain displacement went
 // in OP7.3 (terrain displaces through its program's slice), the fixed object height atlas path in 14d.
 
@@ -21,8 +21,7 @@ struct ClodHostDisplacementMaterial
     uint programCase;        // the displacement dispatch's case of the row's program; 0: not displaced
     uint programInstanceRow; // the program table's instance row
     uint programUvSet;       // the UV set the program's displacement slice reads
-    float programBound;      // the largest program displacement, object units, before the renderer's scale
-    float programScale;      // the renderer's scale for the row
+    float programBound;      // the largest program displacement, object units
 };
 
 // Distances from the camera over which displacement fades out (start: full, end: none): BR's frame settings.
@@ -48,7 +47,6 @@ ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMateria
     material.programInstanceRow = program.instanceRow;
     material.programUvSet = program.uvSet;
     material.programBound = program.bound;
-    material.programScale = program.scale;
     return material;
 }
 
@@ -60,7 +58,7 @@ bool ClodHostDisplacementEnabled(ClodHostDisplacementMaterial material)
 // The largest object-space offset the material can displace a point by.
 float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial material)
 {
-    return material.programCase != 0u ? material.programBound * material.programScale : 0.0f;
+    return material.programCase != 0u ? material.programBound : 0.0f;
 }
 
 // The UV set displacement samples. A patch whose page has fewer sets is not displaced.
@@ -144,7 +142,6 @@ void ClodHostProgramDisplacePatchTriangle(
 
     const MaterialsInstanceRow row = ClodProgramDisplacementRow(material.programInstanceRow);
     const uint uvSet = material.programUvSet;
-    const float scale = material.programScale;
     ClodProgramBeginPatch(fadeOut, camera, patchPosition0WS, patchPosition1WS, patchPosition2WS);
     const float value0 = ClodProgramDisplacementValue(material.programCase, MaterialsHostMakePoint(material.programInstanceRow, row.program,
         patchPosition0, patchNormal0, patchPosition0WS, objectModelMatrix, uvSet, patchUv0), row);
@@ -158,9 +155,9 @@ void ClodHostProgramDisplacePatchTriangle(
     const float fade0 = fadeOut ? CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition0WS) : 1.0f;
     const float fade1 = fadeOut ? CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition1WS) : 1.0f;
     const float fade2 = fadeOut ? CLodReyesDisplacementFade(reyesFadeStartDistance, reyesFadeEndDistance, camera, patchPosition2WS) : 1.0f;
-    patchPosition0 = ClodProgramDisplaceCorner(patchPosition0, patchNormal0, value0, scale, fade0);
-    patchPosition1 = ClodProgramDisplaceCorner(patchPosition1, patchNormal1, value1, scale, fade1);
-    patchPosition2 = ClodProgramDisplaceCorner(patchPosition2, patchNormal2, value2, scale, fade2);
+    patchPosition0 = ClodProgramDisplaceCorner(patchPosition0, patchNormal0, value0, fade0);
+    patchPosition1 = ClodProgramDisplaceCorner(patchPosition1, patchNormal1, value1, fade1);
+    patchPosition2 = ClodProgramDisplaceCorner(patchPosition2, patchNormal2, value2, fade2);
 }
 #endif
 

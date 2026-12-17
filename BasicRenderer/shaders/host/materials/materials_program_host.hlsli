@@ -21,7 +21,8 @@
 // viewdirection) is from the main camera (PerFrameBuffer.mainCameraIndex in the camera buffer) to the sample. Host-named
 // renderer values (BrMaterialPrograms.cpp ContentProgramProviders): br.parallax_scale is PerFrameBuffer's object parallax height
 // scale times the height fade at the sample's distance, 0 when parallax is off or past the fade's end; br.parallax_fade is the
-// fade (the march's step cap follows it), as the fixed path's parallax computed them. Time is PerFrameBuffer.materialTimeSeconds (seconds since
+// fade (the march's step cap follows it), as the fixed path's parallax computed them; br.displacement_scale and
+// terrain.displacement_scale are PerFrameBuffer's object and terrain Reyes displacement scales (W37). Time is PerFrameBuffer.materialTimeSeconds (seconds since
 // start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table
 // by instance row; per-instance (instance.*) records by the object's stable scene id (its instance transform row's) and the program.
 // A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
@@ -447,6 +448,8 @@ bool MaterialsProgramCotangentFrame(MaterialsHostSample s, uint uvSet, out float
 // name, SlabCore HlslInputId).
 #define MATERIALS_PROGRAM_INPUT_BR_PARALLAX_SCALE 0x360cacebu
 #define MATERIALS_PROGRAM_INPUT_BR_PARALLAX_FADE 0xbd80251du
+#define MATERIALS_PROGRAM_INPUT_BR_DISPLACEMENT_SCALE 0xeb19c8efu
+#define MATERIALS_PROGRAM_INPUT_TERRAIN_DISPLACEMENT_SCALE 0x9dd8612eu
 
 float3 MaterialsProgramCameraPosition()
 {
@@ -609,6 +612,15 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         const float fade = MaterialsProgramParallaxFade(s);
         ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
         value = (id == MATERIALS_PROGRAM_INPUT_BR_PARALLAX_SCALE ? perFrame.objectParallaxHeightScale * fade : fade).xxxx;
+        return true;
+    }
+    case MATERIALS_PROGRAM_INPUT_BR_DISPLACEMENT_SCALE:
+    case MATERIALS_PROGRAM_INPUT_TERRAIN_DISPLACEMENT_SCALE:
+    {
+        // The renderer's displacement scales (W37), whose ranges the program table's bounds take (BrMaterialPrograms.cpp).
+        ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+        value = max(id == MATERIALS_PROGRAM_INPUT_BR_DISPLACEMENT_SCALE ? perFrame.objectReyesDisplacementScale
+            : perFrame.terrainReyesDisplacementScale, 0.0f).xxxx;
         return true;
     }
     case MATERIALS_PROGRAM_INPUT_TIME:

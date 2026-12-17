@@ -304,7 +304,7 @@ namespace {
 	// --- Every fixture ---
 
 	void TestAllFixtures() {
-		Require(g_args.fixtures.size() == 32, "expected the 32 fixtures, got " + std::to_string(g_args.fixtures.size()));
+		Require(g_args.fixtures.size() == 33, "expected the 33 fixtures, got " + std::to_string(g_args.fixtures.size()));
 		for (const std::string& path : g_args.fixtures) {
 			mtlx::LoadOptions options;
 			options.hostAttributes["texturesRoot"] = "C:/textures";
@@ -468,6 +468,20 @@ namespace {
 		const ReferenceMaterial m = Evaluate(g, std::move(in));
 		Require(m.displacement.has_value(), "no displacement");
 		RequireNear(m.displacement->f[0], 0.5 * 0.01 * 0.6096 + 10.0 * 0.01, 1e-12, "displacement in meters");
+	}
+
+	// A surfacematerial's displacementshader (W37): displacement times scale, in scene units, bounded by its clamp.
+	void TestDisplacementShader() {
+		const mtlx::LoadResult r = Load("mapping_displacementshader.mtlx");
+		const MaterialGraph& g = Material(r, "M_displacementshader").graph;
+		const ReferenceMaterial m = Evaluate(g, Inputs(nullptr, { 0.5, 0.5, 0.5, 1.0 }));
+		Require(m.displacement.has_value(), "no displacement");
+		RequireNear(m.displacement->f[0], 0.125, 1e-12, "displacement times scale");
+		const std::optional<double> bound = DisplacementBound(g);
+		Require(bound && std::abs(*bound - 0.25) < 1e-12, "the bound is the scale");
+		const ReferenceMaterial v = Evaluate(Material(r, "M_displacementshader_vector").graph, Inputs(nullptr, { 0.5, 0.5, 0.5, 1.0 }));
+		Require(v.displacement && FloatComponents(v.displacement->type) == 3u, "a vector displacement");
+		RequireNear(v.displacement->f[2], 0.03, 1e-12, "the vector's normal component");
 	}
 
 	void TestGeomprops() {
@@ -718,6 +732,93 @@ namespace {
 	// give the closures of the C++ library built from the same values: BuildGltfMaterial (which calls the same glTF functions,
 	// through the generated table) and br_openpbr_surface (its own C++ body, with OpenPBR's F0 rule stated in C++). Constants
 	// only, so both evaluate the same numbers.
+	// A KHR_texture_procedurals graph that reads an image (W130) and its MaterialX twin (the gltf-extensions scenario's
+	// procedural_images row) evaluate alike: place2d's values, the image's colour space and the tint.
+	void TestProceduralImageTwin() {
+		const auto input = [](std::string name, std::string type, std::vector<double> value, int32_t node = -1) {
+			ProceduralInput in;
+			in.name = std::move(name);
+			in.type = std::move(type);
+			in.node = node;
+			in.hasValue = node < 0;
+			in.value = std::move(value);
+			return in;
+		};
+		for (const auto& [scale, rotate, tint] : { std::tuple{ std::array{ 1.0, 1.0 }, 0.0, std::array{ 1.0, 1.0, 1.0 } },
+				 std::tuple{ std::array{ 0.5, 0.25 }, 0.0, std::array{ 1.0, 0.6, 0.4 } }, std::tuple{ std::array{ 0.5, 0.5 }, 30.0, std::array{ 0.5, 0.8, 1.0 } } }) {
+			const auto text = [](auto... v) {
+				std::string s;
+				((s += (s.empty() ? "" : ", ") + std::to_string(v)), ...);
+				return s;
+			};
+			const std::string xml = R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodegraph name="NG">
+    <texcoord name="N_uv" type="vector2"><input name="index" type="integer" value="0" /></texcoord>
+    <place2d name="N_place" type="vector2">
+      <input name="texcoord" type="vector2" nodename="N_uv" />
+      <input name="scale" type="vector2" value=")" + text(scale[0], scale[1]) + R"(" />
+      <input name="rotate" type="float" value=")" + text(rotate) + R"(" />
+      <input name="offset" type="vector2" value="0.125, 0" />
+    </place2d>
+    <image name="N_image" type="color3">
+      <input name="file" type="filename" value="checker.png" colorspace="srgb_texture" />
+      <input name="texcoord" type="vector2" nodename="N_place" />
+    </image>
+    <multiply name="N_tint" type="color3">
+      <input name="in1" type="color3" nodename="N_image" />
+      <input name="in2" type="color3" value=")" + text(tint[0], tint[1], tint[2]) + R"(" />
+    </multiply>
+    <output name="out" type="color3" nodename="N_tint" />
+  </nodegraph>
+  <gltf_pbr name="S" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG" output="out" />
+    <input name="metallic" type="float" value="0" />
+    <input name="roughness" type="float" value="0.35" />
+  </gltf_pbr>
+  <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S" /></surfacematerial>
+</materialx>
+)";
+			ProceduralGraph p;
+			p.name = "NG";
+			p.type = "color3";
+			ProceduralNode tintNode{ "N_tint", "multiply", "color3", "", { input("in1", "color3", {}, 1), input("in2", "color3", { tint[0], tint[1], tint[2] }) }, {} };
+			ProceduralNode image{ "N_image", "image", "color3", "", { input("file", "filename", {}), input("texcoord", "vector2", {}, 2) }, {} };
+			image.inputs[0].text = "checker.png";
+			image.inputs[0].colorspace = "srgb_texture";
+			ProceduralNode place{ "N_place", "place2d", "vector2", "", { input("texcoord", "vector2", {}, 3), input("scale", "vector2", { scale[0], scale[1] }),
+				input("rotate", "float", { rotate }), input("offset", "vector2", { 0.125, 0.0 }) }, {} };
+			ProceduralNode uv{ "N_uv", "texcoord", "vector2", "", { input("index", "integer", { 0.0 }) }, {} };
+			p.nodes = { tintNode, image, place, uv };
+			ProceduralOutput o;
+			o.name = "out";
+			o.type = "color3";
+			o.node = 0;
+			p.outputs = { o };
+			library::GltfMaterialArguments g;
+			g.name = "gltf";
+			g.vertexColor = false;
+			g.metallicFactor = 0.0;
+			g.roughnessFactor = 0.35;
+			g.procedurals = { p };
+			g.baseColorTexture.procedural = 0;
+			const mtlx::LoadResult r = mtlx::LoadString(Libs(), xml);
+			const MaterialGraph fromGltf = library::BuildGltfMaterial(g);
+			for (const auto& [u, v] : { std::pair{ 0.25, 0.8 }, std::pair{ 0.7, 0.1 }, std::pair{ 0.45, 0.55 } }) {
+				ReferenceInputs in = Inputs();
+				in.sample.values["uv0"] = Value::Vector2(u, v);
+				in.texels = [](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
+					return std::array<double, 4>{ q.uv[0] - std::floor(q.uv[0]), q.uv[1] - std::floor(q.uv[1]), 0.5, 1.0 };
+				};
+				const slab::Vec3 a = Evaluate(Material(r, "M").graph, in).form.closures.at(0).parameters.diffuseAlbedo;
+				const slab::Vec3 b = Evaluate(fromGltf, in).form.closures.at(0).parameters.diffuseAlbedo;
+				const std::string what = "rotate " + text(rotate) + " at (" + text(u, v) + "): MaterialX (" + text(a.x, a.y, a.z) + "), glTF (" + text(b.x, b.y, b.z) + ")";
+				Require(std::abs(a.x - b.x) < 1e-6 && std::abs(a.y - b.y) < 1e-6 && std::abs(a.z - b.z) < 1e-6, what);
+				std::printf("    %s\n", what.c_str());
+			}
+		}
+	}
+
 	void TestSurfaceFunctions() {
 		// Closures in a canonical order (the normal form's order follows node order, which the two builds need not share).
 		const auto sorted = [](ReferenceMaterial m) {
@@ -1314,6 +1415,7 @@ int main(int argc, char** argv) {
 		{ "UvOrientation", TestUvOrientation },
 		{ "ColorSpaces", TestColorSpaces },
 		{ "Units", TestUnits },
+		{ "DisplacementShader", TestDisplacementShader },
 		{ "Geomprops", TestGeomprops },
 		{ "Filenames", TestFilenames },
 		{ "Versions", TestVersions },
@@ -1321,6 +1423,7 @@ int main(int argc, char** argv) {
 		{ "KindsAndCustomNodes", TestKindsAndCustomNodes },
 		{ "StandardSurfaces", TestStandardSurfaces },
 		{ "SurfaceFunctions", TestSurfaceFunctions },
+		{ "ProceduralImageTwin", TestProceduralImageTwin },
 		{ "Networks", TestNetworks },
 		{ "Invalid", TestInvalid },
 	};

@@ -24,8 +24,8 @@
 namespace slab::mg {
 
 	// An image a graph samples: a Filename literal read by a node (the root body's and every function body's), with that node's
-	// colour space: the decode when the literal is an image node's own file (a document's, a network's), the working colour space
-	// when a call passes the file to a function's image (a library function's, br_gltf_material's).
+	// colour space: the decode of the image node that reads it, also when a call passes the file to a function's image (tiledimage,
+	// br_gltf_material); one entry per colour space it is read in.
 	struct MaterialRowImage {
 		std::string file;
 		ColorSpace colorSpace = ColorSpace::Data;

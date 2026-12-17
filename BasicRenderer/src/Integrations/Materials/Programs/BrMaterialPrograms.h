@@ -217,9 +217,6 @@ namespace br::render {
 	// MATERIALS_DISPLACEMENT_DISPATCH's.
 	using BrMaterialDisplacementDispatch = ::materials::ProgramDispatch;
 	inline constexpr const wchar_t* kMaterialDisplacementDispatchDefine = L"MATERIALS_DISPLACEMENT_DISPATCH";
-	// The row record's displacement entry, UV set word: the binding's displacement scale is the terrain one
-	// (MaterialProgramBinding::displacementScale; clodProgramDisplacementEntry.hlsli CLOD_PROGRAM_DISPLACEMENT_TERRAIN_SCALE).
-	inline constexpr uint32_t kMaterialDisplacementTerrainScale = 0x80000000u;
 	// The process's program sources: files under <shader source root>/generated/MaterialsPrograms (the MaterialsPrograms/ include
 	// prefix, BrModuleShaderRoots.cpp), archived beside the compile manifest (<cache root>/shaders/MaterialsPrograms).
 	::materials::ProgramSourceStore& BrMaterialProgramSources();
@@ -485,8 +482,9 @@ namespace br::render {
 		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances. The table keeps the
 		// runtime's handles (W8) and writes their rows into the binding words.
 		::materials::InstanceHandle AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const ::materials::ResolveProgramTexture& resolve);
-		// The displacement bound of an instance row's binding (OP6.4), for the row records' displacement entries.
-		void SetDisplacementBound(::materials::InstanceHandle instance, const MaterialProgramBinding& binding);
+		// Gives the runtime the ranges of the renderer's displacement scales (br.displacement_scale, terrain.displacement_scale;
+		// W37), which the displacement bounds follow: the settings now. Called before a program registers and at every commit.
+		void UpdateHostValueRanges();
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry
 		// variants are live where a child's are.
 		bool ProgramLive(uint32_t programIndex) const;
@@ -519,8 +517,6 @@ namespace br::render {
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
-		std::vector<float> m_displacementBounds; // per instance row: its program's displacement bound over its values (OP6.4, W18)
-		std::vector<bool> m_displacementTerrainScale; // per instance row: its binding's scale is the terrain one (OP7.3)
 		std::vector<uint32_t> m_binRecordWords; // per bin (the bin buffers' capacity), from the runtime's BinRecordWords
 		bool m_dirty = false;
 

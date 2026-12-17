@@ -152,6 +152,10 @@ public:
         TaskTraceMetadata trace = {});
     bool ScheduleAfter(const TaskScope&, std::chrono::steady_clock::duration, TaskLane, TaskDomain,
         std::string_view, std::function<void(const TaskContext&)>&& task);
+    // After the delay, on a blocking I/O thread. It needs no worker: a ParallelFor that holds every worker for minutes (an
+    // offline compile) keeps arena tasks of the lower lanes from starting, ScheduleAfter's included.
+    bool ScheduleBlockingIoAfter(const TaskScope&, std::chrono::steady_clock::duration, TaskDomain,
+        std::string_view, std::function<void(const TaskContext&)>&& blockingOperation);
     bool SubmitBlockingIo(const TaskScope&, TaskDomain, std::string_view,
         std::function<void(const TaskContext&)>&& blockingOperation, TaskLane continuationLane,
         std::function<void(const TaskContext&)>&& continuation);

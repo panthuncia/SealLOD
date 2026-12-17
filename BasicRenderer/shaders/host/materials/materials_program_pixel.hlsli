@@ -20,14 +20,14 @@
 
 // A micro-triangle corner displaced by this program (clodProgramDisplacement.hlsli), as the dicing
 // (clodHostDisplacement.hlsli ClodHostProgramDisplacePatchTriangle) displaced it.
-float3 MaterialsProgramDisplaceCorner(ClodGeometrySample geo, MaterialsInstanceRow row, uint instanceRow, uint uvSet, float scale,
+float3 MaterialsProgramDisplaceCorner(ClodGeometrySample geo, MaterialsInstanceRow row, uint instanceRow, uint uvSet,
     ClodCullingCamera camera, PerFrameBuffer perFrame, float3 position, float3 normal, float3 positionWS, float2 uv)
 {
     g_materialsHostPointMissingTexture = false;
     const MaterialsHostSample s = MaterialsHostMakePoint(geo, instanceRow, row.program, position, normal, positionWS, uvSet, uv);
-    const float value = MATERIAL_PROGRAM::EvaluateDisplacement(s, row).x;
+    const float value = MaterialsDisplacementAlongNormal(MATERIAL_PROGRAM::EvaluateDisplacement(s, row), MATERIAL_PROGRAM::kDisplacementComponents);
     const float fade = CLodReyesDisplacementFade(perFrame.heightFadeStartDistance, perFrame.heightFadeEndDistance, camera, positionWS);
-    return ClodProgramDisplaceCorner(position, normal, g_materialsHostPointMissingTexture ? 0.0f : value, scale, fade);
+    return ClodProgramDisplaceCorner(position, normal, g_materialsHostPointMissingTexture ? 0.0f : value, fade);
 }
 
 // As the dicing (clodHostDisplacement.hlsli): the row's program displacement entry names the UV set and the instance; the
@@ -39,14 +39,13 @@ void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFr
     const ClodCullingCamera camera = ClodReyesCullingCamera(cam);
     const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, program.uvSet);
     const MaterialsInstanceRow row = ClodProgramDisplacementRow(instanceRow);
-    const float scale = program.scale;
     const uint uvSet = program.uvSet;
     ClodProgramBeginPatch(true, camera, corners.position0WS, corners.position1WS, corners.position2WS);
-    p0 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p0, corners.normal0OS, corners.position0WS, corners.uv0);
+    p0 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, p0, corners.normal0OS, corners.position0WS, corners.uv0);
     ClodProgramPatchCorner(1u);
-    p1 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p1, corners.normal1OS, corners.position1WS, corners.uv1);
+    p1 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, p1, corners.normal1OS, corners.position1WS, corners.uv1);
     ClodProgramPatchCorner(2u);
-    p2 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, scale, camera, perFrame, p2, corners.normal2OS, corners.position2WS, corners.uv2);
+    p2 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, p2, corners.normal2OS, corners.position2WS, corners.uv2);
     ClodProgramEndPatch();
 }
 #endif
