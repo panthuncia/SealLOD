@@ -296,7 +296,7 @@ namespace slab::mg {
 						return r;
 					}
 				}
-				const SurfaceShaderInputDef* def = FindSurfaceShaderInput(kind, name);
+				const SurfaceShaderInputDef* def = FindSurfaceShaderInput(kind, name, node.nodedef);
 				if (!def) {
 					return r;
 				}
@@ -326,13 +326,12 @@ namespace slab::mg {
 			const ProceduralNode& node = m_g.nodes[index];
 			const std::string where = "shader '" + node.name + "'";
 			const SurfaceShader kind = RecogniseSurfaceShader(node.nodedef);
-			if (kind == SurfaceShader::None || kind == SurfaceShader::StandardSurface) {
+			if (kind == SurfaceShader::None) {
 				Fail(m_context, m_g, where,
-					kind == SurfaceShader::StandardSurface ? "standard_surface is not mapped in material networks (Materials_Cutover.md W137)"
-														   : "'" + node.nodedef + "' is not a standard surface shader (open_pbr_surface, gltf_pbr, UsdPreviewSurface)");
+					"'" + node.nodedef + "' is not a standard surface shader (open_pbr_surface, standard_surface, gltf_pbr, UsdPreviewSurface)");
 			}
 			for (const ProceduralInput& in : node.inputs) {
-				if (!FindSurfaceShaderInput(kind, in.name)) {
+				if (!FindSurfaceShaderInput(kind, in.name, node.nodedef)) {
 					Fail(m_context, m_g, where, "input '" + in.name + "' is not one the mapping reads from " + node.nodedef);
 				}
 			}

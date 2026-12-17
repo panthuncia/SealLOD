@@ -61,7 +61,9 @@ namespace br::materials {
 					std::snprintf(name, sizeof(name), "asset:%p", static_cast<const void*>(asset));
 					s.file = name;
 				}
-				const bool srgb = asset ? asset->Meta().preferSRGB : defaultSrgb;
+				const bool srgb = slot.sourceColorSpace != TextureSourceColorSpace::Default ? slot.sourceColorSpace == TextureSourceColorSpace::Srgb
+					: asset ? asset->Meta().preferSRGB
+							: defaultSrgb;
 				s.colorSpace = srgb ? ColorSpace::SrgbRec709 : ColorSpace::Data;
 				s.uvSet = slot.uvSetIndex;
 				m_result.textures.emplace(s.file, slot.texture);
@@ -533,6 +535,11 @@ namespace br::materials {
 			}
 		}
 		return images;
+	}
+
+	std::vector<std::string> MaterialDocumentStreams(const std::string& document, const std::string& material) {
+		const MaterialDocumentGraph loaded = LoadMaterialDocument(document, material);
+		return loaded.graph ? slab::mg::DeriveMaterialRowTraits(*loaded.graph).streams : std::vector<std::string>{};
 	}
 
 	MaterialDescriptionGraph BuildMaterialGraphSourceGraph(const MaterialGraphSource& source) {

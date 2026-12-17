@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -849,6 +850,20 @@ namespace {
 			out << kNetworkDocument;
 		}
 		std::string documentPath = document.generic_string();
+		// A BC5 normal map's header (W142): DDS with a DX10 header, DXGI_FORMAT_BC5_UNORM (83), no pixels (only the header is read).
+		const std::filesystem::path rgNormal = dir / "rg_normal.dds";
+		{
+			std::array<std::uint8_t, 148> dds{};
+			std::memcpy(dds.data(), "DDS ", 4);
+			dds[4] = 124;
+			dds[76] = 32;
+			dds[80] = 0x4; // DDPF_FOURCC
+			std::memcpy(dds.data() + 84, "DX10", 4);
+			dds[128] = 83;
+			std::ofstream out(rgNormal, std::ios::binary | std::ios::trunc);
+			out.write(reinterpret_cast<const char*>(dds.data()), std::streamsize(dds.size()));
+		}
+		const std::string rgNormalPath = rgNormal.generic_string();
 		const std::string usda = std::string(R"(#usda 1.0
 def Xform "W"
 {
@@ -896,6 +911,7 @@ def Xform "W"
             float2 inputs:in.connect = </W/Preview/P.outputs:result>
             float inputs:rotation = 30
             float2 inputs:scale = (2, 2)
+            float2 inputs:translation = (0.1, 0.2)
             float2 outputs:result
         }
         def Shader "P"
@@ -903,6 +919,25 @@ def Xform "W"
             uniform token info:id = "UsdPrimvarReader_float2"
             string inputs:varname = "st"
             float2 outputs:result
+        }
+    }
+    def Material "Rg"
+    {
+        token outputs:surface.connect = </W/Rg/S.outputs:surface>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            normal3f inputs:normal.connect = </W/Rg/N.outputs:rgb>
+            token outputs:surface
+        }
+        def Shader "N"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @)" + rgNormalPath + R"(@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (2, 2, 2, 1)
+            float4 inputs:bias = (-1, -1, -1, 0)
+            float3 outputs:rgb
         }
     }
     def Material "Displaced"
@@ -968,12 +1003,67 @@ def Xform "W"
 		Require(previewGraph.error.empty() && previewGraph.graph.outputs.alphaMode == slab::mg::AlphaMode::Mask, "the preview builds a cutout: " + previewGraph.error);
 		const slab::mg::CompileResult pc = slab::mg::CompileMaterial(previewGraph.graph, Host(), Options());
 		Require(pc.Ok() && pc.program, "the preview compiles:\n" + slab::mg::FormatDiagnostics(pc.diagnostics));
+		// UsdTransform2d acts on st as USD states it (W144): texcoord is st (the host's (u, 1 - v) of the stored (s, 1 - t)), so
+		// st' = R(30 degrees, counterclockwise) (2 st) + (0.1, 0.2), and the image reads st' at D3D's (s', 1 - t').
+		{
+			slab::mg::ReferenceInputs in = NewInputs();
+			std::array<double, 2> read{ -1.0, -1.0 };
+			in.sample.values["uv0"] = slab::mg::Value::Vector2(0.3, 0.1); // inside the clamp after the transform
+			in.texels = [&read](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
+				read = q.uv;
+				return std::array<double, 4>{ 0.5, 0.5, 0.5, 1.0 };
+			};
+			const slab::mg::LinkResult link = slab::mg::Link(previewGraph.graph, Host());
+			slab::mg::MaterialReference reference(previewGraph.graph, link, in, &slab::BakedSlabTables());
+			const slab::mg::ReferenceMaterial m = reference.EvaluateMaterial();
+			Require(!slab::mg::HasErrors(m.diagnostics), "the preview evaluates:\n" + slab::mg::FormatDiagnostics(m.diagnostics));
+			const double s0 = 0.3, t0 = 0.1, c = std::cos(30.0 * 3.14159265358979323846 / 180.0), sn = std::sin(30.0 * 3.14159265358979323846 / 180.0);
+			const double s1 = c * 2.0 * s0 - sn * 2.0 * t0 + 0.1, t1 = sn * 2.0 * s0 + c * 2.0 * t0 + 0.2;
+			Compare(read[0], s1, "UsdTransform2d's s");
+			Compare(read[1], 1.0 - t1, "UsdTransform2d's t (D3D)");
+		}
+
+		// A two-channel normal (W142): blue is reconstructed from red and green before the scale and bias.
+		{
+			const std::optional<MaterialGraphSource> rg = USDLoader::ReadMaterialNetwork(material("/W/Rg"), &why);
+			Require(rg && rg->kind == MaterialGraphSourceKind::Network, "the two-channel normal network reads: " + why);
+			Require(std::any_of(rg->network.nodes.begin(), rg->network.nodes.end(), [](const slab::mg::ProceduralNode& n) { return n.name == "N_rgz"; }),
+				"a BC5 normal's blue is reconstructed");
+			MaterialGraphSource rgSource = *rg;
+			rgSource.row = netSource.row;
+			const MaterialDescriptionGraph rgGraph = br::materials::BuildMaterialGraphSourceGraph(rgSource);
+			Require(rgGraph.error.empty(), "the two-channel normal builds: " + rgGraph.error);
+			Require(slab::mg::CompileMaterial(rgGraph.graph, Host(), Options()).Ok(), "the two-channel normal compiles");
+		}
+		// The colour space rule's headers (W145): 8-bit RGB is sRGB, 8-bit grey raw, 16-bit raw, a gAMA of 1 raw, an sRGB chunk
+		// sRGB whatever the depth.
+		{
+			const auto png = [](uint8_t depth, uint8_t type, const char* chunk, uint32_t value) {
+				std::vector<std::uint8_t> b = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 4, 0, 0, 0, 4, depth, type, 0, 0, 0, 0, 0, 0, 0 };
+				if (chunk) {
+					const uint32_t length = std::string_view(chunk) == "gAMA" ? 4u : 1u;
+					for (int i = 3; i >= 0; --i) b.push_back(std::uint8_t(length >> (8 * i)));
+					b.insert(b.end(), chunk, chunk + 4);
+					for (uint32_t i = 0; i < length; ++i) b.push_back(std::uint8_t(length == 4 ? value >> (8 * (3 - i)) : value));
+					b.insert(b.end(), { 0, 0, 0, 0 });
+				}
+				b.insert(b.end(), { 0, 0, 0, 0, 'I', 'D', 'A', 'T' });
+				const auto header = br::import::ReadImageHeader(b);
+				Require(header.has_value(), "a PNG header reads");
+				return *br::import::AutoColorSpaceIsSrgb(*header);
+			};
+			Require(png(8, 2, nullptr, 0) && png(8, 6, nullptr, 0) && png(8, 3, nullptr, 0), "8-bit RGB, RGBA and palette PNGs are sRGB");
+			Require(!png(8, 0, nullptr, 0) && !png(16, 2, nullptr, 0), "grey and 16-bit PNGs are raw");
+			Require(!png(8, 2, "gAMA", 100000) && png(16, 2, "sRGB", 0) && png(8, 0, "gAMA", 45455), "a PNG's own colour space wins");
+			const auto bc5 = br::import::ReadImageHeader(rgNormal);
+			Require(bc5 && bc5->twoChannelUnorm && !*br::import::AutoColorSpaceIsSrgb(*bc5), "a BC5 file is two-channel and raw");
+		}
 
 		// Displacement (W138) and BRNifly's content (W139) keep their descriptions.
 		Require(!USDLoader::ReadMaterialNetwork(material("/W/Displaced"), &why) && why.find("W138") != std::string::npos, "a displacement keeps the description");
 		Require(!USDLoader::ReadMaterialNetwork(material("/W/Nifly"), &why), "BRNifly's content keeps the description");
 
-		// The manifest stores the source (version 13) and rejects a manifest of another version.
+		// The manifest stores the source (version 14) and rejects a manifest of another version.
 		_putenv_s("SARP_CACHE_ROOT", (dir / "cache").string().c_str());
 		const std::string id = (dir / "manifest_test.usda").string();
 		USDMaterialCache::AssemblyMaterialEntry entry;
@@ -987,6 +1077,7 @@ def Xform "W"
 			"the manifest round-trips the network");
 		std::string canonical = id;
 		std::replace(canonical.begin(), canonical.end(), '/', '\\');
+		std::transform(canonical.begin(), canonical.end(), canonical.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 		const std::filesystem::path file = CLodCache::GetCacheFilePathForSource(L"usd_assembly_materials_v1.bin", canonical);
 		{
 			std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
@@ -995,7 +1086,7 @@ def Xform "W"
 			f.seekp(4);
 			f.write(reinterpret_cast<const char*>(&stale), sizeof(stale));
 		}
-		Require(!USDMaterialCache::LoadAssemblyMaterialManifest(id), "a manifest of version 12 is rejected");
+		Require(!USDMaterialCache::LoadAssemblyMaterialManifest(id), "a manifest of the previous version is rejected");
 		std::printf("[pass] usd networks: network = document (program %016llx), preview %zu nodes, manifest version %u round-trips, version %u rejected\n",
 			static_cast<unsigned long long>(slab::mg::CompileMaterial(netGraph.graph, Host(), Options()).program->hash.value), preview->network.nodes.size(),
 			USDMaterialCache::kManifestVersion, USDMaterialCache::kManifestVersion - 1u);

@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <stdexcept>
 #include <span>
 #include <string>
@@ -932,6 +933,16 @@ namespace {
 
 	// --- glTF through the library (OP9.5) ---
 
+	// One KHR_texture_transform on every present slot: one coordinate group, as a material with a single transform (W124).
+	void ShareTransform(GltfMaterialArguments& g) {
+		GltfTextureTransform t;
+		t.scale = { 0.8, 1.2 };
+		t.rotation = 0.3;
+		t.offset = { 0.25, -0.1 };
+		for (TextureSlot* slot : GltfTextureSlots(g))
+			if (slot->Present()) slot->transform = t;
+	}
+
 	GltfMaterialArguments GltfTextured() {
 		GltfMaterialArguments g;
 		g.name = "gltf textured";
@@ -953,9 +964,7 @@ namespace {
 		g.ior = 1.8;
 		g.specularFactor = 0.7;
 		g.specularColorFactor = { 1.4, 0.9, 0.6 };
-		g.textureTransform.scale = { 0.8, 1.2 };
-		g.textureTransform.rotation = 0.3;
-		g.textureTransform.offset = { 0.25, -0.1 };
+		ShareTransform(g);
 		return g;
 	}
 
@@ -1006,6 +1015,8 @@ namespace {
 		glint.glint = true;
 		glint.glintDensity = 2.0e5;
 		v.emplace_back("glint", glint);
+		for (auto& [what, g] : v)
+			if (what != "plain") ShareTransform(g);
 		return v;
 	}
 
@@ -1176,6 +1187,71 @@ namespace {
 		Require(f.x == 1.0 && f.y == 1.0 && f.z == 1.0, "a thin film at factor 0 changes the Fresnel");
 		const Vec3 l = Normalized({ 0.3, 0.2, 0.9 }), v = Normalized({ -0.4, 0.1, 0.8 });
 		Require(AnisotropyExtension().FrameModulation(z.closures[0].extensions[1], 0.2, l, v) == 1.0, "anisotropy at strength 0 changes the lobe");
+	}
+
+	// KHR_texture_transform per slot (W124): each slot reads its own transform. Base colour under A and metallic under B read where
+	// a material with every slot under A reads the base colour and one with every slot under B reads the metallic; the two differ.
+	// The anisotropy texture's rotation turns its direction (W129): rotation 0.4 over a texture turned 0.3 is rotation 0.1 over an
+	// unturned one, with a texel that does not depend on where it is read.
+	void TestGltfPerSlotTransforms() {
+		GltfTextureTransform a, b;
+		a.scale = { 0.8, 1.2 };
+		a.rotation = 0.3;
+		a.offset = { 0.25, -0.1 };
+		b.scale = { 2.0, 0.5 };
+		b.rotation = -0.7;
+		b.offset = { -0.4, 0.15 };
+		const auto build = [](const GltfTextureTransform& base, const GltfTextureTransform& metal) {
+			GltfMaterialArguments g;
+			g.name = "gltf per-slot";
+			g.baseColorTexture = Slot("albedo.png", ColorSpace::SrgbRec709);
+			g.baseColorTexture.transform = base;
+			g.metallicTexture = Slot("metal.png");
+			g.metallicTexture.transform = metal;
+			return g;
+		};
+		const auto reads = [](const GltfMaterialArguments& g) {
+			std::map<std::string, std::array<double, 2>> where;
+			ReferenceInputs in = Inputs(0.31, 0.72);
+			in.texels = [&where](const TextureQuery& q) -> std::optional<std::array<double, 4>> {
+				where[q.file] = q.uv;
+				return std::array<double, 4>{ 0.5, 0.5, 0.5, 1.0 };
+			};
+			Evaluate(BuildGltfMaterial(g), in);
+			return where;
+		};
+		const auto same = [](const std::array<double, 2>& x, const std::array<double, 2>& y) {
+			return std::abs(x[0] - y[0]) < 1e-12 && std::abs(x[1] - y[1]) < 1e-12;
+		};
+		auto mixed = reads(build(a, b)), allA = reads(build(a, a)), allB = reads(build(b, b));
+		Require(mixed.count("albedo.png") && mixed.count("metal.png"), "a slot is not read");
+		Require(same(mixed["albedo.png"], allA["albedo.png"]), "the base colour does not read under its own transform");
+		Require(same(mixed["metal.png"], allB["metal.png"]), "the metallic does not read under its own transform");
+		Require(!same(mixed["albedo.png"], mixed["metal.png"]), "two transforms read at one place");
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		const MaterialGraph graph = BuildGltfMaterial(build(a, b));
+		const CompileResult r = CompileMaterial(graph, Host(), options);
+		Require(r.Ok() && !HasErrors(r.diagnostics), "per-slot transforms do not compile:\n" + FormatDiagnostics(r.diagnostics));
+		RequireEquivalent(graph, r, "gltf per-slot");
+		// W129.
+		const auto direction = [](double rotation, double textureRotation) {
+			GltfMaterialArguments g;
+			g.name = "gltf anisotropy rotation";
+			g.anisotropy = true;
+			g.anisotropyStrength = 0.6;
+			g.anisotropyRotation = rotation;
+			g.anisotropyTexture = Slot("aniso.png");
+			g.anisotropyTexture.transform.rotation = textureRotation;
+			ReferenceInputs in = Inputs();
+			in.texels = [](const TextureQuery&) -> std::optional<std::array<double, 4>> { return std::array<double, 4>{ 0.9, 0.6, 1.0, 1.0 }; };
+			const ReferenceMaterial m = Evaluate(BuildGltfMaterial(g), in);
+			Require(!m.closures.empty() && m.closures[0].extensions.size() == 1, "the anisotropy is not carried");
+			return m.closures[0].extensions[0].payload;
+		};
+		const auto turned = direction(0.4, 0.3), plain = direction(0.1, 0.0), unturned = direction(0.4, 0.0);
+		Require(std::abs(turned[1] - plain[1]) < 1e-9 && std::abs(turned[2] - plain[2]) < 1e-9, "the texture's rotation does not turn the anisotropy");
+		Require(std::abs(turned[1] - unturned[1]) > 1e-3, "the texture's rotation is ignored by the anisotropy");
 	}
 
 	// KHR_texture_procedurals' checkerboard (the extension's example graph): mix(color1, color2, mod(dot(floor(uv tiling - 0), 1), 2))
@@ -1370,6 +1446,7 @@ int main() {
 	const TestCase tests[] = {
 		{ "gltf", TestGltf },
 		{ "gltf extensions", TestGltfExtensions },
+		{ "gltf per-slot transforms", TestGltfPerSlotTransforms },
 		{ "gltf procedurals", TestGltfProcedurals },
 		{ "row traits", TestRowTraits },
 		{ "variants", TestVariants },

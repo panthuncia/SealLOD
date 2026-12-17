@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <format>
 #include <map>
 #include <mutex>
@@ -11,6 +12,7 @@
 #include <tuple>
 #include <unordered_set>
 
+#include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Assets/MaterialDescription.h>
 #include <Materials/ProgramSetArchive.h>
 #include <SlabCore/MaterialGraphSerial.h>
@@ -18,6 +20,7 @@
 #include <SlabCore/MaterialProviders.h>
 #include <SlabCore/SlabTables.h>
 
+#include "Assets/Import/GlTF/GlTFLoader.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include <BasicRenderer/Pipeline/PSOFlags.h>
@@ -176,6 +179,25 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 		});
 	result.switchableVariants = list.size();
 	result.switchableFailed = failed.load();
+	return result;
+}
+
+br::assets::LoweredMaterialDescriptions br::assets::LowerGltfFileMaterials(const std::string& filePath)
+{
+	LoweredMaterialDescriptions result;
+	const std::string file = std::filesystem::path(filePath).filename().string();
+	for (const MaterialGraphSource& source : GlTFLoader::MaterialGraphSourcesOfFile(filePath)) {
+		++result.descriptions;
+		br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(source);
+		if (!converted.Covered()) {
+			++result.gaps;
+			continue;
+		}
+		MaterialProgramContent content;
+		content.name = file + "#" + source.gltf.name;
+		content.graph = std::make_shared<const slab::mg::MaterialGraph>(std::move(converted.graph));
+		result.content.push_back(std::move(content));
+	}
 	return result;
 }
 

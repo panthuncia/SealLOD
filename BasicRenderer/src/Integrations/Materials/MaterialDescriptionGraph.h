@@ -122,6 +122,9 @@ namespace br::materials {
 		bool srgb = false;
 	};
 	std::vector<MaterialGraphImage> MaterialGraphImages(const slab::mg::MaterialGraph& graph);
+	// The named streams a MaterialX document's material reads (its geompropvalue nodes, slab::mg::DeriveMaterialRowTraits), for
+	// an importer to extract from the mesh (CS2, W143); empty when the document does not load.
+	std::vector<std::string> MaterialDocumentStreams(const std::string& document, const std::string& material);
 
 	// "height object_triplanar ..." for the set bits, in bit order.
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps);

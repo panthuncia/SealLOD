@@ -1488,6 +1488,7 @@ std::vector<DxcDefine> PSOManager::GetShaderDefines(UINT psoFlags) {
 
 namespace {
 void RecordShaderLibrary(const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines);
+std::string SerializeLibrarySource(const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines);
 }
 
 ShaderLibraryBundle PSOManager::CompileShaderLibrary(const ShaderLibraryInfo& libraryInfo, const std::vector<DxcDefine>& defines) {
@@ -1534,7 +1535,8 @@ ShaderLibraryBundle PSOManager::CompileShaderLibraryForBackend(const ShaderLibra
 	for (const std::string& id : artifact.optionalIds) {
 		bundle.resourceDescriptorSlots.optionalResourceDescriptorSlots.push_back(ResolveRuntimeResourceIdentifier(id));
 	}
-	bundle.slotNames = std::make_shared<const ShaderLibrarySlots>(ShaderLibrarySlots{ artifact.mandatoryIds, artifact.optionalIds });
+	bundle.slotNames = libraryInfo.fixedSlots ? libraryInfo.fixedSlots : std::make_shared<const ShaderLibrarySlots>(
+		ShaderLibrarySlots{ artifact.mandatoryIds, artifact.optionalIds, SerializeLibrarySource(libraryInfo, defines) });
 	bundle.resourceIDsHash = artifact.resourceIdsHash;
 	bundle.storeKeyHigh = stored.storedKey.high;
 	bundle.storeKeyLow = stored.storedKey.low;
@@ -1584,12 +1586,27 @@ std::string SerializeDefines(const std::vector<DxcDefine>& defines)
     return text;
 }
 
-// A ray tracing library's line: "lib", its file, its target and its defines.
+// A ray tracing library's line: "lib", its file, its target and its defines. A library on another's slots
+// (ShaderLibraryInfo::fixedSlots: a material program's path tracer closest hit) adds that library's file, target and defines
+// (ShaderLibrarySlots::source) and its own roots. The slot names and roots are part of its store key (BR_LIBRARY_FIXED_SLOTS):
+// a line without them replayed a key no launch asks for, so the launch's own went stale when a file it reads changed (CS2,
+// D106). The replay takes the slots from the other library compiled again, so they follow an edit to that library too.
 constexpr char kManifestLibrary[] = "lib";
+
+// A library's file, target and defines, as its line holds them.
+std::string SerializeLibrarySource(const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines)
+{
+    return ws2s(info.filename) + kManifestField + ws2s(info.target) + kManifestField + SerializeDefines(defines);
+}
 
 std::string SerializeShaderLibrary(const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines)
 {
-    return std::string(kManifestLibrary) + kManifestField + ws2s(info.filename) + kManifestField + ws2s(info.target) + kManifestField + SerializeDefines(defines);
+    std::string line = std::string(kManifestLibrary) + kManifestField + SerializeLibrarySource(info, defines);
+    if (info.fixedSlots) {
+        line += kManifestField + info.fixedSlots->source + kManifestField;
+        for (const auto& root : info.roots) line += root + kManifestPart;
+    }
+    return line;
 }
 
 std::vector<std::string> SplitManifest(const std::string& text, char separator)
@@ -1636,10 +1653,22 @@ bool ParseManifestDefines(const std::string& field, RecordedShaderBundle& record
 std::unique_ptr<RecordedShaderBundle> ParseShaderBundle(const std::string& line)
 {
     const auto fields = SplitManifest(line, kManifestField);
-    if (fields.size() == 4 && fields[0] == kManifestLibrary) {
+    if ((fields.size() == 4 || fields.size() == 8) && fields[0] == kManifestLibrary) {
         auto recorded = std::make_unique<RecordedShaderBundle>();
         recorded->library.emplace(s2ws(fields[1]), s2ws(fields[2]));
-        return ParseManifestDefines(fields[3], *recorded) ? std::move(recorded) : nullptr;
+        if (!ParseManifestDefines(fields[3], *recorded)) return nullptr;
+        if (fields.size() == 8) {
+            // Its slots by their library only: CompileRecordedLibrary fills in the names.
+            ShaderLibrarySlots slots;
+            slots.source = fields[4] + kManifestField + fields[5] + kManifestField + fields[6];
+            if (!ParseShaderBundle(std::string(kManifestLibrary) + kManifestField + slots.source)) return nullptr;
+            recorded->library->fixedSlots = std::make_shared<const ShaderLibrarySlots>(std::move(slots));
+            for (auto& root : SplitManifest(fields[7], kManifestPart)) if (!root.empty()) recorded->library->roots.push_back(std::move(root));
+        } else if (std::ranges::any_of(recorded->bundle.defines, [](const DxcDefine& define) {
+            return define.Name && std::wstring_view(define.Name) == L"PATH_TRACE_PROGRAM"; })) {
+            return nullptr; // a closest hit's line from before lines held its slots' library: not a key any launch asks for
+        }
+        return recorded;
     }
     if (fields.size() != 8) return nullptr;
     auto recorded = std::make_unique<RecordedShaderBundle>();
@@ -1732,6 +1761,25 @@ std::string MissingGeneratedInclude(const RecordedShaderBundle& recorded)
     return {};
 }
 
+// The library whose slots a recorded library is on; null when it is on its own.
+std::unique_ptr<RecordedShaderBundle> RecordedSlotsLibrary(const RecordedShaderBundle& recorded)
+{
+    if (!recorded.library || !recorded.library->fixedSlots) return nullptr;
+    auto source = ParseShaderBundle(std::string(kManifestLibrary) + kManifestField + recorded.library->fixedSlots->source);
+    if (!source || !source->library) throw std::runtime_error("a recorded library's slots name no library: " + recorded.library->fixedSlots->source);
+    return source;
+}
+
+// A recorded library compiled as a launch compiles it: one on another library's slots takes them from that library, compiled
+// (or read from the store) first. `compile` is PSOManager::CompileShaderLibraryForBackend.
+template<typename Compile>
+void CompileRecordedLibrary(const RecordedShaderBundle& recorded, const Compile& compile)
+{
+    ShaderLibraryInfo info = *recorded.library;
+    if (const auto source = RecordedSlotsLibrary(recorded)) info.fixedSlots = compile(*source->library, source->bundle.defines).slotNames;
+    compile(info, recorded.bundle.defines);
+}
+
 } // namespace
 
 PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress)
@@ -1750,10 +1798,32 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
     std::atomic<std::size_t> failed{ 0 };
     std::atomic<std::size_t> sourceMissing{ 0 };
     std::vector<uint8_t> keep(lines.size(), 0);
+    const auto compileLibrary = [this](const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines) {
+        return CompileShaderLibraryForBackend(info, defines, rhi::Backend::D3D12);
+    };
+    // The libraries others take their slots from, each once and first: the workers below then read them from the store.
+    {
+        std::unordered_set<std::string> sources;
+        for (const std::string& line : lines) {
+            const auto recorded = ParseShaderBundle(line);
+            if (!recorded || !recorded->library || !recorded->library->fixedSlots || !sources.insert(recorded->library->fixedSlots->source).second) continue;
+            try {
+                const auto source = RecordedSlotsLibrary(*recorded);
+                if (MissingGeneratedInclude(*source).empty()) compileLibrary(*source->library, source->bundle.defines);
+            }
+            catch (const std::exception&) {
+                // The lines on its slots fail with it below, and are dropped.
+            }
+        }
+    }
     TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundles", lines.size(), [&](std::size_t index) {
         const auto recorded = ParseShaderBundle(lines[index]);
         if (recorded) {
-            if (const std::string missing = MissingGeneratedInclude(*recorded); !missing.empty()) {
+            std::string missing = MissingGeneratedInclude(*recorded);
+            if (missing.empty()) {
+                if (const auto source = RecordedSlotsLibrary(*recorded)) missing = MissingGeneratedInclude(*source);
+            }
+            if (!missing.empty()) {
                 // Generated by a runtime that did not leave its source here (a material program bound by an older build, before
                 // program sources were archived beside the manifest). Dropped; the runtime records the line again when it
                 // generates the file again.
@@ -1762,7 +1832,7 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
             }
             else {
                 try {
-                    if (recorded->library) CompileShaderLibraryForBackend(*recorded->library, recorded->bundle.defines, rhi::Backend::D3D12);
+                    if (recorded->library) CompileRecordedLibrary(*recorded, compileLibrary);
                     else CompileShadersForBackend(recorded->bundle, rhi::Backend::D3D12);
                     keep[index] = 1;
                     resolved.fetch_add(1, std::memory_order_relaxed);
@@ -1817,10 +1887,13 @@ std::size_t PSOManager::PrecompileRecordedShaderBundlesWithDefine(const std::wst
         }
     }
     std::atomic<std::size_t> compiled{ 0 };
+    const auto compileLibrary = [this](const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines) {
+        return CompileShaderLibraryForBackend(info, defines, rhi::Backend::D3D12);
+    };
     TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundlesWithDefine", bundles.size(), [&](std::size_t index) {
         const auto& recorded = *bundles[index];
         try {
-            if (recorded.library) CompileShaderLibraryForBackend(*recorded.library, recorded.bundle.defines, rhi::Backend::D3D12);
+            if (recorded.library) CompileRecordedLibrary(recorded, compileLibrary);
             else CompileShadersForBackend(recorded.bundle, rhi::Backend::D3D12);
             compiled.fetch_add(1, std::memory_order_relaxed);
         }
@@ -1861,10 +1934,13 @@ std::size_t PSOManager::PrecompileRecordedShaderBundlesRenamingDefines(
         }
     }
     std::atomic<std::size_t> compiled{ 0 };
+    const auto compileLibrary = [this](const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines) {
+        return CompileShaderLibraryForBackend(info, defines, rhi::Backend::D3D12);
+    };
     TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundlesRenamingDefines", bundles.size(), [&](std::size_t index) {
         const auto& recorded = *bundles[index];
         try {
-            if (recorded.library) CompileShaderLibraryForBackend(*recorded.library, recorded.bundle.defines, rhi::Backend::D3D12);
+            if (recorded.library) CompileRecordedLibrary(recorded, compileLibrary);
             else CompileShadersForBackend(recorded.bundle, rhi::Backend::D3D12);
             compiled.fetch_add(1, std::memory_order_relaxed);
         }

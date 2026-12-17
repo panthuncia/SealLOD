@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -16,6 +17,7 @@
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/Import/CLodCache.h>
+#include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Generated/ImportConverterFingerprint.h>
 
 #include "Assets/Import/USD/USDMaterialNetwork.h"
@@ -64,12 +66,12 @@ private:
 };
 
 void WriteBinding(Writer& out, const TextureAndConstant& value) {
-	out.Pod(value.factor); out.Vector(value.channels); out.Pod(value.uvSetIndex); out.String(value.uvSetName); out.String(value.sourcePath);
+	out.Pod(value.factor); out.Vector(value.channels); out.Pod(value.uvSetIndex); out.String(value.uvSetName); out.String(value.sourcePath); out.Pod(value.sourceColorSpace);
 }
 
 bool ReadBinding(Reader& in, TextureAndConstant& value) {
 	value.texture.reset();
-	return in.Pod(value.factor) && in.Vector(value.channels) && in.Pod(value.uvSetIndex) && in.String(value.uvSetName) && in.String(value.sourcePath);
+	return in.Pod(value.factor) && in.Vector(value.channels) && in.Pod(value.uvSetIndex) && in.String(value.uvSetName) && in.String(value.sourcePath) && in.Pod(value.sourceColorSpace);
 }
 
 template <typename Fn> void ForBindings(MaterialDescription& value, Fn&& fn) {
@@ -184,15 +186,31 @@ bool ReadSource(Reader& in, MaterialGraphSource& source) {
 	return in.Pod(source.shaderNode) && in.String(source.document) && in.String(source.documentMaterial);
 }
 
-std::filesystem::path ManifestPath(const std::string& sourceIdentifier) {
-	std::string canonicalSourceIdentifier = sourceIdentifier;
-	std::replace(canonicalSourceIdentifier.begin(), canonicalSourceIdentifier.end(), '/', '\\');
-	return CLodCache::GetCacheFilePathForSource(std::wstring(kManifestFileName), canonicalSourceIdentifier);
-}
-
+// A source's identifier as the manifest keys it: backslashes and lower case, so a path spelled two ways names one manifest (CS2,
+// D104: demo-preprocess imports by ImportedAssetLibrary::MakeAssetKey, lower case with slashes; the demo by the path as given).
+// SARP's keys are MakeAssetKey's already, so their manifests do not move.
 std::string CanonicalSourceIdentifier(std::string sourceIdentifier) {
 	std::replace(sourceIdentifier.begin(), sourceIdentifier.end(), '/', '\\');
+	std::transform(sourceIdentifier.begin(), sourceIdentifier.end(), sourceIdentifier.begin(),
+		[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 	return sourceIdentifier;
+}
+
+// BR_TEST_REYES_ANY_HEIGHT changes what an import resolves (Material.h): a launch with it keeps its own manifest, as its CLod
+// identities do, so demo-preprocess's (without it) is not read by the displacement scenarios (CS2, D104).
+std::filesystem::path ManifestPath(const std::string& sourceIdentifier) {
+	return CLodCache::GetCacheFilePathForSource(std::wstring(kManifestFileName),
+		CanonicalSourceIdentifier(sourceIdentifier) + TestReyesAnyHeightIdentitySuffix());
+}
+
+// The source file's last write time (version 15, D105): an edited source must be imported again, as its texture's colour space
+// or its network may have changed. The identifier up to its first '#' (a key's suffixes); 0 when that names no file.
+std::int64_t SourceWriteTime(const std::string& sourceIdentifier) {
+	const std::filesystem::path file(sourceIdentifier.substr(0, sourceIdentifier.find('#')));
+	std::error_code ec;
+	if (file.empty() || !std::filesystem::is_regular_file(file, ec)) return 0;
+	const auto time = std::filesystem::last_write_time(file, ec);
+	return ec ? 0 : static_cast<std::int64_t>(time.time_since_epoch().count());
 }
 
 pxr::UsdShadeShader ResolveShader(const pxr::UsdShadeConnectableAPI& source, const pxr::TfToken& output, unsigned depth = 0) {
@@ -261,6 +279,9 @@ MaterialDescription ExtractMaterialDescription(const pxr::UsdShadeMaterial& mate
 		if (!binding) continue;
 		pxr::SdfAssetPath asset; producer.GetInput(pxr::TfToken("file")).Get(&asset);
 		binding->sourcePath = asset.GetAssetPath().empty() ? asset.GetResolvedPath() : asset.GetAssetPath();
+		// The colour space as the importer resolves it (W145), so the cached load decodes as the fresh one (D100, D104).
+		binding->sourceColorSpace = USDLoader::UsdTextureReadsSrgb(producer, binding->sourcePath, producer.GetPrim().GetStage())
+			? TextureSourceColorSpace::Srgb : TextureSourceColorSpace::Raw;
 		binding->channels = Swizzle(connected.front().sourceName.GetString());
 		if ((name == "diffuseColor" || name == "base_color") && binding->channels.size() == 3) binding->channels.push_back(3);
 		const auto st = producer.GetInput(pxr::TfToken("st"));
@@ -289,6 +310,7 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 	const auto temp = path.string() + ".tmp";
 	Writer out(temp); out.Pod(kMagic); out.Pod(kManifestVersion); out.Pod(br::generated::kImportConverterFingerprint);
 	out.String(canonicalSourceIdentifier);
+	out.Pod(SourceWriteTime(sourceIdentifier));
 	const std::uint64_t count = entries.size(); out.Pod(count);
 	for (const auto& entry : entries) {
 		spdlog::info(
@@ -318,9 +340,11 @@ void RemoveAssemblyMaterialManifest(const std::string& sourceIdentifier) {
 std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(const std::string& sourceIdentifier) {
 	Reader in(ManifestPath(sourceIdentifier)); if (!in) return std::nullopt;
 	std::uint32_t magic = 0, version = 0; std::string storedSource; std::uint64_t count = 0, fingerprint = 0;
+	std::int64_t writeTime = 0;
 	if (!in.Pod(magic) || !in.Pod(version) || magic != kMagic || version != kManifestVersion || !in.Pod(fingerprint) ||
 		fingerprint != br::generated::kImportConverterFingerprint || !in.String(storedSource) ||
-		CanonicalSourceIdentifier(std::move(storedSource)) != CanonicalSourceIdentifier(sourceIdentifier) || !in.Pod(count) || count > 4096) return std::nullopt;
+		CanonicalSourceIdentifier(std::move(storedSource)) != CanonicalSourceIdentifier(sourceIdentifier) || !in.Pod(writeTime) ||
+		writeTime != SourceWriteTime(sourceIdentifier) || !in.Pod(count) || count > 4096) return std::nullopt;
 	std::vector<AssemblyMaterialEntry> entries(static_cast<std::size_t>(count));
 	for (auto& entry : entries) {
 		if (!in.String(entry.identity.sourceIdentifier) || !in.String(entry.identity.primPath) || !in.String(entry.identity.subsetName) ||

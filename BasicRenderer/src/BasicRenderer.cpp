@@ -92,6 +92,7 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/Settings/SettingsManager.h"
+#include <BasicRenderer/Assets/USD/USDPreprocess.h>
 #include <BasicRenderer/StaticImport/ImportedAssetLibrary.h>
 #include <BasicRenderer/Assets/Import/SceneManifest.h>
 #include <BasicRenderer/StaticImport/StaticImportRuntime.h>
@@ -2061,6 +2062,57 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
 #else
     (void)commandLine;
 #endif
+    // The scenarios' USD files, imported as a launch imports them (USDLoader::LoadImportedAssetFromFile under the runtime's
+    // asset key, as CLodCacheTool does, device-free): their material manifests are written, so the first launch after a
+    // converter fingerprint move reads the cache instead of importing fresh (CS2, D100).
+    std::size_t usdFiles = 0, usdFailures = 0;
+    if (const auto directory = FindCommandLinePath(commandLine, "--preprocess-documents")) {
+        std::error_code error;
+        std::vector<std::filesystem::path> files;
+        for (std::filesystem::recursive_directory_iterator it(*directory, error), end; !error && it != end; it.increment(error)) {
+            std::string extension = it->path().extension().string();
+            std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (it->is_regular_file() && (extension == ".usd" || extension == ".usda" || extension == ".usdc" || extension == ".usdz"))
+                files.push_back(it->path());
+        }
+        std::ranges::sort(files);
+        for (const auto& file : files) {
+            ++usdFiles;
+            std::string why;
+            if (!USDLoader::PreprocessImportUsdFile(file.string(), why)) {
+                ++usdFailures;
+                spdlog::error("Demo preprocess: USD import of {} failed: {}", file.string(), why);
+            }
+        }
+        spdlog::info("Demo preprocess: {} USD files imported ({} failed)", usdFiles, usdFailures);
+    }
+    // The scenarios' glTF files: each material's program as a launch builds it from its arguments (LowerGltfFileMaterials,
+    // the current glTF builder). Known usage alone holds the graphs older builds made, so a change
+    // to the builder (BuildGltfMaterial) left the first launch compiling the new programs (CS2, D106).
+    std::size_t gltfFiles = 0, gltfFailures = 0, gltfMaterials = 0, gltfGaps = 0;
+    if (const auto directory = FindCommandLinePath(commandLine, "--preprocess-documents")) {
+        std::error_code error;
+        std::vector<std::filesystem::path> files;
+        for (std::filesystem::recursive_directory_iterator it(*directory, error), end; !error && it != end; it.increment(error)) {
+            std::string extension = it->path().extension().string();
+            std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (it->is_regular_file() && (extension == ".glb" || extension == ".gltf")) files.push_back(it->path());
+        }
+        std::ranges::sort(files);
+        for (const auto& file : files) {
+            ++gltfFiles;
+            try {
+                br::assets::LoweredMaterialDescriptions lowered = br::assets::LowerGltfFileMaterials(file.string());
+                gltfMaterials += lowered.descriptions;
+                gltfGaps += lowered.gaps;
+                std::ranges::move(lowered.content, std::back_inserter(request.content));
+            } catch (const std::exception& e) {
+                ++gltfFailures;
+                spdlog::error("Demo preprocess: glTF materials of {} failed: {}", file.string(), e.what());
+            }
+        }
+        spdlog::info("Demo preprocess: {} glTF files, {} materials ({} not covered; {} files failed)", gltfFiles, gltfMaterials, gltfGaps, gltfFailures);
+    }
     // The registries a launch may compile against: the base, with the demo splats (BR_DEMO_SPLATS), with the example providers
     // too (BR_DEMO_EXAMPLE_PROVIDERS). Content compiles against the fullest; a known program against the one that binds exactly
     // its link (its archive entry's bound providers and unbound names, W148).

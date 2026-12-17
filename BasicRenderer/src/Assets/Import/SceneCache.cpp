@@ -35,11 +35,16 @@ namespace br::import
 
 		namespace library = slab::mg::library;
 
-		// One texture slot: the scene texture key ("#<index>"), colour space, channels and UV set; absent when the slot is.
+		// One texture slot: the scene texture key ("#<index>"), colour space, channels, UV set and KHR_texture_transform (offset,
+		// scale, rotation; W124); absent when the slot is.
 		json TextureSlot(const library::TextureSlot& slot)
 		{
 			json out = { { "file", slot.file }, { "colorSpace", static_cast<std::uint32_t>(slot.colorSpace) }, { "channels", slot.channels },
 				{ "uvSet", slot.uvSet } };
+			if (!slot.transform.IsIdentity()) {
+				out["transform"] = { slot.transform.offset[0], slot.transform.offset[1], slot.transform.scale[0], slot.transform.scale[1],
+					slot.transform.rotation };
+			}
 			if (slot.procedural >= 0) {
 				out["procedural"] = slot.procedural;
 				out["proceduralOutput"] = slot.proceduralOutput;
@@ -56,6 +61,13 @@ namespace br::import
 			slot.uvSet = in.at("uvSet").get<std::uint32_t>();
 			slot.procedural = in.value("procedural", -1);
 			slot.proceduralOutput = in.value("proceduralOutput", std::string());
+			if (in.contains("transform")) {
+				const json& transform = in.at("transform");
+				if (!transform.is_array() || transform.size() != 5) throw std::runtime_error("scene cache: a slot's 'transform' has the wrong size");
+				slot.transform.offset = { transform[0].get<double>(), transform[1].get<double>() };
+				slot.transform.scale = { transform[2].get<double>(), transform[3].get<double>() };
+				slot.transform.rotation = transform[4].get<double>();
+			}
 			return slot;
 		}
 
@@ -97,8 +109,6 @@ namespace br::import
 			out["name"] = g.name;
 			VisitGltf(g, [&](const char* name, const auto& value) { out[name] = value; });
 			out["alphaMode"] = static_cast<std::uint32_t>(g.alphaMode);
-			out["textureTransform"] = { g.textureTransform.offset[0], g.textureTransform.offset[1], g.textureTransform.scale[0],
-				g.textureTransform.scale[1], g.textureTransform.rotation };
 			out["normal"] = { { "objectSpace", g.normal.objectSpace }, { "reconstructZ", g.normal.reconstructZ },
 				{ "invertGreen", g.normal.invertGreen }, { "negate", g.normal.negate }, { "scale", g.normal.scale } };
 			json textures = json::object();
@@ -120,11 +130,6 @@ namespace br::import
 			g.name = in.value("name", std::string());
 			VisitGltf(g, [&](const char* name, auto& value) { in.at(name).get_to(value); });
 			g.alphaMode = static_cast<slab::mg::AlphaMode>(in.at("alphaMode").get<std::uint32_t>());
-			const json& transform = in.at("textureTransform");
-			if (!transform.is_array() || transform.size() != 5) throw std::runtime_error("scene cache: 'textureTransform' has the wrong size");
-			g.textureTransform.offset = { transform[0].get<double>(), transform[1].get<double>() };
-			g.textureTransform.scale = { transform[2].get<double>(), transform[3].get<double>() };
-			g.textureTransform.rotation = transform[4].get<double>();
 			const json& normal = in.at("normal");
 			g.normal.objectSpace = normal.at("objectSpace").get<bool>();
 			g.normal.reconstructZ = normal.at("reconstructZ").get<bool>();

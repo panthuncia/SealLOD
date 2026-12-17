@@ -55,6 +55,22 @@ namespace slab::mg {
 			SurfaceShaderInputDef{ "fuzz_roughness", BaseType::Float, "0.5", "" },
 			SurfaceShaderInputDef{ "geometry_opacity", BaseType::Float, "1", "" },
 		};
+		// ND_standard_surface_surfaceshader (version 1.0.1); the 1.0.0 definition (_100) differs in base and base_color only.
+#define BR_STANDARD_SURFACE_INPUTS(BASE, BASE_COLOR)                                                                                         \
+	SurfaceShaderInputDef{ "base", BaseType::Float, BASE, "" }, SurfaceShaderInputDef{ "base_color", BaseType::Color3, BASE_COLOR, "" },     \
+		SurfaceShaderInputDef{ "diffuse_roughness", BaseType::Float, "0", "" }, SurfaceShaderInputDef{ "metalness", BaseType::Float, "0", "" }, \
+		SurfaceShaderInputDef{ "specular", BaseType::Float, "1", "" }, SurfaceShaderInputDef{ "specular_color", BaseType::Color3, "1, 1, 1", "" }, \
+		SurfaceShaderInputDef{ "specular_roughness", BaseType::Float, "0.2", "" },                                                         \
+		SurfaceShaderInputDef{ "specular_IOR", BaseType::Float, "1.5", "" }, SurfaceShaderInputDef{ "emission", BaseType::Float, "0", "" },    \
+		SurfaceShaderInputDef{ "emission_color", BaseType::Color3, "1, 1, 1", "" }, SurfaceShaderInputDef{ "normal", BaseType::Vector3, "", "Nworld" }, \
+		SurfaceShaderInputDef{ "coat", BaseType::Float, "0", "" }, SurfaceShaderInputDef{ "coat_color", BaseType::Color3, "1, 1, 1", "" },      \
+		SurfaceShaderInputDef{ "coat_roughness", BaseType::Float, "0.1", "" }, SurfaceShaderInputDef{ "coat_IOR", BaseType::Float, "1.5", "" }, \
+		SurfaceShaderInputDef{ "coat_normal", BaseType::Vector3, "", "Nworld" }, SurfaceShaderInputDef{ "sheen", BaseType::Float, "0", "" },  \
+		SurfaceShaderInputDef{ "sheen_color", BaseType::Color3, "1, 1, 1", "" },                                                           \
+		SurfaceShaderInputDef{ "sheen_roughness", BaseType::Float, "0.3", "" }, SurfaceShaderInputDef{ "opacity", BaseType::Color3, "1, 1, 1", "" }
+		constexpr std::array kStandardSurfaceInputs{ BR_STANDARD_SURFACE_INPUTS("1", "0.8, 0.8, 0.8") };
+		constexpr std::array kStandardSurface100Inputs{ BR_STANDARD_SURFACE_INPUTS("0.8", "1, 1, 1") };
+#undef BR_STANDARD_SURFACE_INPUTS
 		constexpr std::array kGltfPbrInputs{
 			SurfaceShaderInputDef{ "base_color", BaseType::Color3, "1, 1, 1", "" },
 			SurfaceShaderInputDef{ "metallic", BaseType::Float, "1", "" },
@@ -297,17 +313,20 @@ namespace slab::mg {
 		}
 	}
 
-	std::span<const SurfaceShaderInputDef> SurfaceShaderInputDefs(SurfaceShader kind) {
+	std::span<const SurfaceShaderInputDef> SurfaceShaderInputDefs(SurfaceShader kind, std::string_view nodedef) {
 		switch (kind) {
 		case SurfaceShader::OpenPbr: return kOpenPbrInputs;
+		case SurfaceShader::StandardSurface:
+			if (nodedef == "ND_standard_surface_surfaceshader_100") return kStandardSurface100Inputs;
+			return kStandardSurfaceInputs;
 		case SurfaceShader::GltfPbr: return kGltfPbrInputs;
 		case SurfaceShader::UsdPreviewSurface: return kUsdPreviewSurfaceInputs;
 		default: return {};
 		}
 	}
 
-	const SurfaceShaderInputDef* FindSurfaceShaderInput(SurfaceShader kind, std::string_view name) {
-		for (const SurfaceShaderInputDef& def : SurfaceShaderInputDefs(kind)) {
+	const SurfaceShaderInputDef* FindSurfaceShaderInput(SurfaceShader kind, std::string_view name, std::string_view nodedef) {
+		for (const SurfaceShaderInputDef& def : SurfaceShaderInputDefs(kind, nodedef)) {
 			if (def.name == name) {
 				return &def;
 			}

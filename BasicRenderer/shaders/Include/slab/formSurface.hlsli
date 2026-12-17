@@ -227,13 +227,13 @@ float3 LightingSurfaceEmission(FormSurface s, float3 v)
 }
 
 // One closure's split sum (Karis 2013): the environment's radiance over the lobe times the lobe's directional albedo
-// (SlabClosureKindAlbedo) and its transfer. The split sum treats the radiance as constant over the lobe, so a constant
+// (`albedo`, at the view) and its transfer. The split sum treats the radiance as constant over the lobe, so a constant
 // environment returns exactly the albedo. Diffuse: the order-2 SH irradiance at the closure's normal (bent toward the
 // screen-space bent normal for closures in no top) over pi. Specular: the prefiltered environment at the closure's dominant
 // direction and roughness, or the sheen's filtered importance samples (SlabSheenPrefilteredRadiance); the traced closure takes
 // the screen-space or ray traced reflection sample instead when the caller has one. AO: the diffuse AO with Jimenez's
 // multi-bounce on the diffuse, Lagarde's specular occlusion with multi-bounce on F0.
-void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse through, bool bend, bool traced, float3 v, float3 bentNormal,
+void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albedo, SlabSurfaceResponse through, bool bend, bool traced, float3 v, float3 bentNormal,
     float diffuseAO, uint environmentIndex, bool diffuse, bool specular, bool hasTracedSample, float3 tracedSample, inout SlabLightingResponse result)
 {
     const float muV = dot(closure.normal, v);
@@ -242,7 +242,6 @@ void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse throu
         return;
     }
     StructuredBuffer<EnvironmentInfo> environments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Environment::InfoBuffer)];
-    const SlabSurfaceResponse albedo = SlabClosureKindAlbedo(closure, muV);
     const SlabClosureShape shape = SlabClosureKindShape(closure);
     if (diffuse && SlabClosureKindLobeEligible(closure, SLAB_LOBE_DIFFUSE))
     {
@@ -292,13 +291,14 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
         [loop]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            // Its Fresnel and Frame extensions baked in (MaterialsLightingImageClosure, W127).
+            // Its Fresnel and Frame extensions baked in (MaterialsLightingImageClosure, W127); a Fresnel extension's
+            // albedo at the view (MaterialsLightingImageAlbedo, D107).
             const SlabSurfaceClosure closure = MaterialsLightingImageClosure(s.lit, i);
             if (!(closure.weight > 0.0f))
             {
                 continue;
             }
-            FormSurfaceClosureIBL(closure, FormSurfaceImageTransfer(s.lit, i, v, tauMean), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
+            FormSurfaceClosureIBL(closure, MaterialsLightingImageAlbedo(s.lit, i, closure, dot(closure.normal, v)), FormSurfaceImageTransfer(s.lit, i, v, tauMean), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
                 bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, result);
         }
         return result;
@@ -307,7 +307,7 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     SlabSurfaceResponse one;
     one.diffuse = 1.0f.xxx;
     one.specular = 1.0f.xxx;
-    FormSurfaceClosureIBL(s.simple, one, true, true, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample,
+    FormSurfaceClosureIBL(s.simple, SlabClosureKindAlbedo(s.simple, dot(s.simple.normal, v)), one, true, true, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample,
         result);
     return result;
 }

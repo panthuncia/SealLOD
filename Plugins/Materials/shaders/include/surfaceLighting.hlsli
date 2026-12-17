@@ -870,6 +870,102 @@ SlabSurfaceClosure MaterialsLightingImageClosure(MaterialsLightingSurface s, uin
     return closure;
 }
 
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+// Whether closure i carries a Fresnel or Frame extension (W126: its factor then scales the single-scattering lobe alone).
+bool MaterialsLightingClosureTyped(MaterialsLightingSurface s, uint i)
+{
+    uint list = s.extensionList[0];
+    [unroll]
+    for (uint c = 1; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+    {
+        list = i == c ? s.extensionList[c] : list;
+    }
+    bool typed = false;
+    [unroll]
+    for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+    {
+        typed = typed || (k < MaterialsExtensionListCount(list) &&
+            SlabExtensionKindInterface(MaterialsExtensionListKind(list, k)) != SLAB_EXTENSION_INTERFACE_DISTRIBUTION);
+    }
+    return typed;
+}
+
+// Closure i's f cos under its extensions' factor (a Slab closure with a Fresnel or Frame extension; W126): the factor on the
+// single-scattering lobe, the compensation lobe and the diffuse of the baked closure (MaterialsLightingImageClosure).
+SlabSurfaceResponse MaterialsLightingClosureExtended(MaterialsLightingSurface s, uint i, float3 l, float3 v, float3 factor)
+{
+    SlabSurfaceResponse r = (SlabSurfaceResponse)0;
+    const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s, i);
+    const SlabFrame frame = SlabMakeFrame(closure.normal);
+    const float3 ll = SlabToLocal(frame, l);
+    const float3 vl = SlabToLocal(frame, v);
+    if (closure.weight <= 0.0f || ll.z <= 0.0f || vl.z <= 0.0f)
+    {
+        return r;
+    }
+    r = SlabClosureSlabEvaluateExtended(closure, MaterialsLightingImageClosure(s, i), ll, vl, factor);
+    r.diffuse *= ll.z;
+    r.specular *= ll.z;
+    return r;
+}
+#endif
+
+// Closure i's directional albedo at muV for the image-based light's split sum; `image` is its MaterialsLightingImageClosure. A
+// Fresnel kind's Bake matches the cosine-weighted average of its reflectance alone, so its directional albedo is wrong at a given
+// view (a 400 nm film of ior 1.3 over F0 0.04, alpha 0.12: 0.0149 against 0.0266 at mu 0.97, 0.045 against 0.035 at 0.5;
+// Materials_Cutover.md D107). A Slab closure with Fresnel extensions takes its single-scattering albedo from its own F0 and F90,
+// times their factors at the mirror direction, where l . h = muV (as the covers' transmission is taken), and its compensation lobe
+// and diffuse from `image`, the split SlabClosureSlabEvaluateExtended evaluates. The roughness is `image`'s (Frame kinds).
+SlabSurfaceResponse MaterialsLightingImageAlbedo(MaterialsLightingSurface s, uint i, SlabSurfaceClosure image, float muV)
+{
+    SlabSurfaceResponse albedo = SlabClosureKindAlbedo(image, muV);
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+    [branch]
+    if (image.kind == SLAB_CLOSURE_KIND_SLAB && muV > 0.0f)
+    {
+        const SlabClosure own = SlabClosureSlabParameters(MaterialsLightingClosureAt(s, i));
+        uint list = s.extensionList[0];
+        [unroll]
+        for (uint c = 1; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+        {
+            list = i == c ? s.extensionList[c] : list;
+        }
+        float3 factor = 1.0f.xxx;
+        bool fresnel = false;
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            const uint kind = MaterialsExtensionListKind(list, k);
+            [branch]
+            if (k < MaterialsExtensionListCount(list) && SlabExtensionKindInterface(kind) == SLAB_EXTENSION_INTERFACE_FRESNEL)
+            {
+                uint4 words0;
+                uint4 words1;
+                float strength;
+                uint slotKind;
+                MaterialsLightingExtensionSlot(s, i, k, words0, words1, strength, slotKind);
+                SlabSurfaceExtension e = SlabExtensionKindPayloadOf(kind, words0, words1);
+                e.kind = kind;
+                e.closure = i;
+                e.strength = strength;
+                factor *= 1.0f + strength * (SlabExtensionKindFresnelFactor(e, own.f0, own.f90, muV) - 1.0f);
+                fresnel = true;
+            }
+        }
+        [branch]
+        if (fresnel)
+        {
+            const SlabClosure baked = SlabClosureSlabParameters(image);
+            const float roughness = SlabClosureSlabRoughness(image);
+            const SlabGgxAlbedo ggx = SlabLookupGgx(roughness, muV);
+            const float3 multiple = SlabMultipleScatteringFresnel(baked.f0, baked.f90, SlabLookupGgxAverage(roughness)) * max(ggx.complement, 0.0f);
+            albedo.specular = (own.f0 * ggx.a + own.f90 * ggx.b) * factor + multiple;
+        }
+    }
+#endif
+    return albedo;
+}
+
 // Extension `bit`'s factor on its closure's specular (bit: closure i = bit / MATERIALS_EXTENSION_SLOTS, slot k the rest), by its
 // kind's interface (slabKinds.hlsli): Distribution 1 + strength (S(h) - 1), S the kind's Modulation; Fresnel (per channel)
 // 1 + strength (F - 1), F its FresnelFactor at l . h over the closure's F0 (Shape's specular colour) and F90 (the Slab payload's,
@@ -1019,6 +1115,19 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
     [unroll]
     for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
     {
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+        // A Slab closure with a Fresnel or Frame extension (W126): the factor on its single-scattering lobe only, the compensation
+        // lobe and the diffuse from the closure with those extensions baked (slabClosureSlab.hlsli SlabClosureSlabEvaluateExtended).
+        [branch]
+        if (s.closures[i].kind == SLAB_CLOSURE_KIND_SLAB && MaterialsLightingClosureTyped(s, i))
+        {
+            const SlabSurfaceResponse f = MaterialsLightingClosureExtended(s, i, l, v, modulation[i]);
+            const SlabSurfaceResponse a = MaterialsLightingTransfer(s, i, tauL);
+            sum.diffuse += f.diffuse * a.diffuse;
+            sum.specular += f.specular * a.specular;
+            continue;
+        }
+#endif
         const SlabSurfaceResponse f = MaterialsLightingClosure(s.closures[i], l, v);
         const SlabSurfaceResponse a = MaterialsLightingTransfer(s, i, tauL);
         sum.diffuse += f.diffuse * a.diffuse;

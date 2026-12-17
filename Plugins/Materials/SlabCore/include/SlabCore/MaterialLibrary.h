@@ -96,6 +96,16 @@ namespace slab::mg::library {
 	// Registers the CPU twins of the library's custom nodes (br_parallax_uv) in a reference's inputs.
 	void AddLibraryCustomTwins(ReferenceInputs& inputs);
 
+	// KHR_texture_transform as glTF states it: u' = cos(r) sx u + sin(r) sy v + offset.u, v' = -sin(r) sx u + cos(r) sy v +
+	// offset.v in glTF's texture space (D3D's, v down).
+	struct GltfTextureTransform {
+		std::array<double, 2> offset{ 0.0, 0.0 };
+		std::array<double, 2> scale{ 1.0, 1.0 };
+		double rotation = 0.0; // radians
+		bool operator==(const GltfTextureTransform&) const = default;
+		bool IsIdentity() const { return *this == GltfTextureTransform{}; }
+	};
+
 	// One texture read. An empty file is an absent texture, unless the slot reads a procedural.
 	struct TextureSlot {
 		std::string file;
@@ -107,6 +117,9 @@ namespace slab::mg::library {
 		// GltfMaterialArguments::procedurals[procedural] instead of a file; -1 for none. The file is then empty.
 		int32_t procedural = -1;
 		std::string proceduralOutput;
+		// KHR_texture_transform on this read (br_gltf_material, W124: one per slot; a procedural slot takes none, as the extension
+		// says). br_openpbr_surface ignores it: OpenPBRSurfaceArguments::uvTransform applies to every read there.
+		GltfTextureTransform transform;
 		bool Present() const { return !file.empty() || procedural >= 0; }
 	};
 
@@ -257,21 +270,13 @@ namespace slab::mg::library {
 	inline constexpr const char* kGltfMaterialFunction = "ND_br_gltf_material";
 	inline constexpr const char* kGltfMaterialNode = "br_gltf_material";
 	// Bumped with any change to the body BuildGltfMaterial builds (FamilySpec::version, CompileResult::functions).
-	// 2: iridescence and anisotropy (OP9.5b). 3: KHR_texture_procedurals (OP9.5c).
-	inline constexpr uint32_t kGltfMaterialVersion = 3;
+	// 2: iridescence and anisotropy (OP9.5b). 3: KHR_texture_procedurals (OP9.5c). 4: a KHR_texture_transform per slot (CS2, W124).
+	inline constexpr uint32_t kGltfMaterialVersion = 4;
 	// The brlib functions the body calls (brlib_ng.mtlx).
 	inline constexpr const char* kGltfPbrBaseFunction = "ND_br_gltf_pbr_base";
 	inline constexpr const char* kGltfUnlitFunction = "ND_br_gltf_unlit";
 	inline constexpr const char* kGltfClearcoatFunction = "ND_br_gltf_clearcoat";
 	inline constexpr const char* kGltfSheenFunction = "ND_br_gltf_sheen";
-
-	// KHR_texture_transform as glTF states it: u' = cos(r) sx u + sin(r) sy v + offset.u, v' = -sin(r) sx u + cos(r) sy v +
-	// offset.v in glTF's texture space (D3D's, v down).
-	struct GltfTextureTransform {
-		std::array<double, 2> offset{ 0.0, 0.0 };
-		std::array<double, 2> scale{ 1.0, 1.0 };
-		double rotation = 0.0; // radians
-	};
 
 	struct GltfMaterialArguments {
 		std::string name;
@@ -291,7 +296,8 @@ namespace slab::mg::library {
 		AlphaMode alphaMode = AlphaMode::Opaque;
 		double alphaCutoff = 0.5;
 		bool twoSided = false; // doubleSided, or the host's rule (BasicRenderer: also a base colour texture with alpha)
-		GltfTextureTransform textureTransform; // KHR_texture_transform, one for every texture
+		// KHR_texture_transform is per slot (TextureSlot::transform, W124): the graph reads each slot under its own; the proxy row,
+		// which carries one affine map, takes the first present slot's (GltfProxyArguments).
 
 		double emissiveStrength = 1.0; // KHR_materials_emissive_strength
 		bool unlit = false;            // KHR_materials_unlit
@@ -326,7 +332,8 @@ namespace slab::mg::library {
 		// KHR_materials_anisotropy (OP9.5b): the base's specular stretched along a tangent direction, br_ext_anisotropy (the
 		// ANISOTROPY Frame extension): strength anisotropyStrength x anisotropyTexture.b; direction (cos r, sin r) of the rotation r
 		// (radians, counter-clockwise from the tangent) turning the texture's direction (rg in [-1, 1]; (1, 0) without the texture),
-		// in the tangent frame of the normal texture's UV set (the anisotropy texture's without one). Rendered when the kind is
+		// in the tangent frame of the normal texture's UV set (the anisotropy texture's without one). The texture's direction is in its
+		// own space: its KHR_texture_transform's rotation r turns it back into the frame (the direction's angle less r, W129). Rendered when the kind is
 		// registered (GltfAnisotropyAvailable); otherwise the base alone.
 		bool anisotropy = false;
 		double anisotropyStrength = 0.0;

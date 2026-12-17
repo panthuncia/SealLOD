@@ -54,6 +54,7 @@
 #include <BasicRenderer/Scene/VertexFlags.h>
 #include <BasicRenderer/Assets/DefaultCLodSettings.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/ReyesTessellationTable.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
 
 using namespace pxr;
 
@@ -2723,9 +2724,13 @@ StageExtractionResult ExtractAllFromStage(
 	// "st", then the streams a material network reads (W93's USD half: its float primvars as named streams).
 	const auto requiredUvSetNamesFor = [](const UsdShadeMaterial& material) {
 		std::vector<std::string> names = { "st" };
-		if (const std::optional<MaterialGraphSource> source = USDMaterialCache::ExtractMaterialGraphSource(material);
-			source && source->kind == MaterialGraphSourceKind::Network) {
-			for (const std::string& stream : USDLoader::MaterialNetworkStreams(source->network)) {
+		if (const std::optional<MaterialGraphSource> source = USDMaterialCache::ExtractMaterialGraphSource(material)) {
+			// A document's geompropvalue reads too (CS2, W143).
+			const std::vector<std::string> streams = source->kind == MaterialGraphSourceKind::Network
+				? USDLoader::MaterialNetworkStreams(source->network)
+				: source->kind == MaterialGraphSourceKind::Document ? br::materials::MaterialDocumentStreams(source->document, source->documentMaterial)
+																	: std::vector<std::string>{};
+			for (const std::string& stream : streams) {
 				if (std::find(names.begin(), names.end(), stream) == names.end()) names.push_back(stream);
 			}
 		}

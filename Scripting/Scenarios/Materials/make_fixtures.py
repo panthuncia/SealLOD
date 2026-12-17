@@ -527,6 +527,9 @@ def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_op
     st_source = "Transform" if transform else "Uv"
     texture_prims = []
     for i, (input_name, (file, channel)) in enumerate((textured or {}).items()):
+        # A colour input reads its texture as sRGB, a scalar or a displacement raw (UsdPreviewSurface's sourceColorSpace; the
+        # importer honours it since CS2, W145).
+        color_space = "sRGB" if kinds.get(input_name) == "color3f" else "raw"
         shader_inputs.append(f'                {kinds.get(input_name, "float")} inputs:{input_name}.connect = '
                              f'</{name}/Material/Texture{i}.outputs:{channel}>')
         texture_prims.append(f'''
@@ -534,7 +537,7 @@ def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_op
             {{
                 uniform token info:id = "UsdUVTexture"
                 asset inputs:file = @{file}@
-                token inputs:sourceColorSpace = "raw"
+                token inputs:sourceColorSpace = "{color_space}"
                 float2 inputs:st.connect = </{name}/Material/{st_source}.outputs:result>
                 {"float3" if channel == "rgb" else "float"} outputs:{channel}
             }}''')

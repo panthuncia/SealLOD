@@ -28,6 +28,30 @@ struct MaterialsSamplingLobes
     float p[MATERIALS_SAMPLING_LOBES]; // closure i's specular at 2 i, its diffuse at 2 i + 1; they sum to 1, or all 0
 };
 
+// Closure i as the sampler sees it: with registered Fresnel or Frame kinds, the closure with those extensions baked
+// (MaterialsLightingImageClosure; Materials_Cutover.md W126), so a lobe's probability follows the modified lobe's albedo and the
+// specular lobe samples the visible normals of its matched roughness (a Frame extension's RMS roughness). The kinds' sampling is
+// isotropic: an anisotropic lobe is sampled through its isotropic match, an unbiased estimate (the pdf is the one sampled) whose
+// variance grows with the anisotropy. Without such kinds, the closure.
+SlabSurfaceClosure MaterialsSamplingClosure(MaterialsLightingSurface s, uint i)
+{
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+    return MaterialsLightingImageClosure(s, i);
+#else
+    return s.closures[i];
+#endif
+}
+
+// The same for a run-time i.
+SlabSurfaceClosure MaterialsSamplingClosureAt(MaterialsLightingSurface s, uint i)
+{
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+    return MaterialsLightingImageClosure(s, i);
+#else
+    return MaterialsLightingClosureAt(s, i);
+#endif
+}
+
 float MaterialsSamplingLuminance(float3 c)
 {
     return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
@@ -47,7 +71,7 @@ MaterialsSamplingLobes MaterialsSamplingPrepare(MaterialsLightingSurface s, floa
         lobes.p[diffuse] = 0.0f;
         eligible[specular] = false;
         eligible[diffuse] = false;
-        const SlabSurfaceClosure closure = s.closures[i];
+        const SlabSurfaceClosure closure = MaterialsSamplingClosure(s, i);
         const float muV = dot(closure.normal, v);
         if (closure.weight <= 0.0f || muV <= 0.0f)
         {
@@ -104,7 +128,7 @@ float MaterialsSamplingPdf(MaterialsLightingSurface s, MaterialsSamplingLobes lo
         {
             continue;
         }
-        const SlabSurfaceClosure closure = s.closures[i];
+        const SlabSurfaceClosure closure = MaterialsSamplingClosure(s, i);
         const SlabFrame frame = SlabMakeFrame(closure.normal);
         const float3 ll = SlabToLocal(frame, l);
         const float3 vl = SlabToLocal(frame, v);
@@ -146,7 +170,7 @@ bool MaterialsSamplingSample(MaterialsLightingSurface s, MaterialsSamplingLobes 
     {
         return false;
     }
-    const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s, lobe / 2u);
+    const SlabSurfaceClosure closure = MaterialsSamplingClosureAt(s, lobe / 2u);
     const SlabFrame frame = SlabMakeFrame(closure.normal);
     const float3 ll = SlabClosureKindSampleLocal(closure, SlabToLocal(frame, v), u.xy, lobe % 2u);
     l = normalize(SlabToWorld(frame, ll));

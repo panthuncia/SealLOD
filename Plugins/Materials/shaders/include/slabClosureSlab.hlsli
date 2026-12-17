@@ -38,6 +38,30 @@ SlabClosure SlabClosureSlabParameters(SlabSurfaceClosure c)
     return closure;
 }
 
+// A Slab closure under Fresnel or Frame extensions (Materials_Cutover.md W126, CS2), not multiplied by the cosine. `factor`, the
+// product of the extensions' factors (surfaceLighting.hlsli MaterialsLightingExtension), scales the single-scattering lobe of `c`
+// alone. The compensation lobe and the diffuse are those of `baked`, `c` with its Fresnel and Frame extensions baked into F0,
+// F90 and roughness by each kind's Bake (the film's average F, the anisotropic lobe's RMS roughness), so the multiple scattering
+// and the diffuse's energy complement follow the modified lobe's albedo, as the image-based light's split sum does
+// (MaterialsLightingImageClosure). At strength 0 the bake is the closure and this is EvaluateLocal. CPU twin: SlabCore
+// SlabSurfaceModel::Evaluate.
+SlabSurfaceResponse SlabClosureSlabEvaluateExtended(SlabSurfaceClosure c, SlabSurfaceClosure baked, float3 l, float3 v, float3 factor)
+{
+    SlabSurfaceResponse r;
+    r.diffuse = 0.0f.xxx;
+    r.specular = 0.0f.xxx;
+    if (l.z <= 0.0f || v.z <= 0.0f)
+    {
+        return r;
+    }
+    const SlabClosure lobe = SlabClosureSlabParameters(c);
+    const SlabClosure closure = SlabClosureSlabParameters(baked);
+    const SlabClosureTerms terms = SlabLookupTerms(closure, SlabClosureSlabRoughness(baked), l.z, v.z);
+    r.specular = SlabEvaluateSpecularSingle(lobe, l, v) * factor + SlabEvaluateSpecularMultiple(closure, terms);
+    r.diffuse = SlabEvaluateDiffuse(closure, terms, l, v);
+    return r;
+}
+
 struct SlabClosureSlab : ISlabClosureKind
 {
     SlabSurfaceResponse EvaluateLocal(SlabSurfaceClosure c, float3 l, float3 v)

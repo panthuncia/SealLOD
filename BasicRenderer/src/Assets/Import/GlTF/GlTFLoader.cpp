@@ -1071,43 +1071,15 @@ uint32_t ReadTextureUvSetIndex(const json& textureInfoNode) {
     return textureInfoNode.value<uint32_t>("texCoord", 0u);
 }
 
-// The texture infos of a material, base colour first: the slot whose KHR_texture_transform the material uses.
-std::vector<const json*> MaterialTextureInfos(const json& materialNode) {
-    std::vector<const json*> infos;
-    if (materialNode.contains("pbrMetallicRoughness")) {
-        const auto& pbr = materialNode["pbrMetallicRoughness"];
-        for (const char* slot : { "baseColorTexture", "metallicRoughnessTexture" }) {
-            if (pbr.contains(slot)) infos.push_back(&pbr[slot]);
-        }
-    }
-    for (const char* slot : { "normalTexture", "occlusionTexture", "emissiveTexture" }) {
-        if (materialNode.contains(slot)) infos.push_back(&materialNode[slot]);
-    }
-    return infos;
-}
-
-// One transform per material: the renderer applies it to every texture slot. glTF allows one per slot; a material
-// whose slots differ keeps the first slot's and is reported.
-MaterialUvTransform ReadMaterialUvTransform(const json& materialNode, const std::string& materialName) {
-    std::vector<json> transforms;
-    for (const json* info : MaterialTextureInfos(materialNode)) {
-        const bool has = info->contains("extensions") && (*info)["extensions"].contains("KHR_texture_transform");
-        json transform = has ? (*info)["extensions"]["KHR_texture_transform"] : json::object();
-        transform.erase("texCoord");
-        transforms.push_back(std::move(transform));
-    }
-    MaterialUvTransform result;
-    if (transforms.empty()) return result;
-    for (size_t i = 1; i < transforms.size(); ++i) {
-        if (transforms[i] != transforms.front()) {
-            spdlog::warn("glTF material '{}': texture slots use different KHR_texture_transforms; all use the first slot's", materialName);
-            break;
-        }
-    }
-    const json& transform = transforms.front();
-    if (transform.contains("offset")) result.offset = { transform["offset"][0].get<float>(), transform["offset"][1].get<float>() };
-    if (transform.contains("scale")) result.scale = { transform["scale"][0].get<float>(), transform["scale"][1].get<float>() };
-    result.rotation = transform.value("rotation", 0.0f);
+// A texture info's KHR_texture_transform: offset, rotation and scale (texCoord is read by ReadTextureUvSetIndex). Each slot
+// carries its own (W124).
+slab::mg::library::GltfTextureTransform ReadTextureTransform(const json& textureInfoNode) {
+    slab::mg::library::GltfTextureTransform result;
+    if (!textureInfoNode.contains("extensions") || !textureInfoNode["extensions"].contains("KHR_texture_transform")) return result;
+    const json& transform = textureInfoNode["extensions"]["KHR_texture_transform"];
+    if (transform.contains("offset")) result.offset = { transform["offset"][0].get<double>(), transform["offset"][1].get<double>() };
+    if (transform.contains("scale")) result.scale = { transform["scale"][0].get<double>(), transform["scale"][1].get<double>() };
+    result.rotation = transform.value("rotation", 0.0);
     return result;
 }
 
@@ -1254,6 +1226,7 @@ struct GltfSceneDescriber {
             slot.colorSpace = space;
             slot.channels = channels;
             slot.uvSet = ReadTextureUvSetIndex(info);
+            slot.transform = ReadTextureTransform(info);
             procedural(slot, info);
         };
         const auto f3 = [](const DirectX::XMFLOAT3& v) { return std::array<double, 3>{ v.x, v.y, v.z }; };
@@ -1333,12 +1306,6 @@ struct GltfSceneDescriber {
         }
 
         g.twoSided = materialNode.value("doubleSided", false);
-        {
-            const MaterialUvTransform transform = ReadMaterialUvTransform(materialNode, g.name);
-            g.textureTransform.offset = { transform.offset.x, transform.offset.y };
-            g.textureTransform.scale = { transform.scale.x, transform.scale.y };
-            g.textureTransform.rotation = transform.rotation;
-        }
 
         // KHR_materials_* (Slab_Implementation_Plan.md P5.2), per the Khronos definitions; anything not read is reported, never
         // silently dropped.
@@ -2244,6 +2211,39 @@ br::import::SceneCacheDescription DescribeScene(
         }
     }
     return scene;
+}
+
+std::vector<MaterialGraphSource> MaterialGraphSourcesOfFile(const std::string& filePath, const br::import::ImportSettings& settings)
+{
+    GlTFGeometryExtractor::ExtractOptions extractOptions;
+    extractOptions.expectedSourceIdentifier = settings.expectedSourceIdentifier;
+    const auto extraction = GlTFGeometryExtractor::ExtractAll(filePath, extractOptions);
+    const std::filesystem::path sourcePath(filePath);
+    GlTFMaterialCache cache = MakeGltfMaterialCache(extraction.gltf, sourcePath, settings);
+    br::import::SceneCacheDescription description;
+    GltfSceneDescriber describer{ extraction.gltf, sourcePath, cache, description };
+    GltfSceneRealizer realizer{ description, sourcePath, cache.sourceKey, &extraction.gltf, &cache };
+    if (extraction.gltf.contains("materials")) {
+        for (size_t material = 0; material < extraction.gltf["materials"].size(); ++material) (void)describer.Material(material);
+    }
+    // As GltfSceneRealizer::GetMaterial makes each source, its textures requested without samplers (which need a device).
+    std::vector<std::shared_ptr<TextureAsset>> textures(description.textures.size());
+    std::vector<MaterialGraphSource> sources;
+    sources.reserve(description.materials.size());
+    for (const auto& record : description.materials) {
+        MaterialGraphSource source;
+        source.gltf = record.source;
+        for (const slab::mg::library::TextureSlot* slot : slab::mg::library::GltfTextureSlots(source.gltf)) {
+            if (!slot->Present() || source.textures.count(slot->file) != 0) continue;
+            const std::int64_t texture = br::import::SceneCacheTextureIndex(slot->file);
+            if (texture < 0 || static_cast<size_t>(texture) >= textures.size()) continue;
+            auto& asset = textures[static_cast<size_t>(texture)];
+            if (!asset) asset = br::textures::RequestTexture(realizer.Request(static_cast<uint32_t>(texture)));
+            source.textures.emplace(slot->file, asset);
+        }
+        sources.push_back(std::move(source));
+    }
+    return sources;
 }
 
 std::vector<br::textures::TextureRequest> SceneTextureRequests(

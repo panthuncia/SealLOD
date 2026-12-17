@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "SlabCore/MaterialNodeDefs.h"
+
 namespace slab::mg {
 
 	MaterialRowTraits DeriveMaterialRowTraits(const MaterialGraph& graph) {
@@ -11,10 +13,17 @@ namespace slab::mg {
 		traits.displacement = graph.outputs.displacement.Valid();
 		const auto scan = [&](const GraphBody& body) {
 			for (const Node& node : body.nodes) {
+				const bool geomprop =
+					node.cls == NodeClass::External && node.def != kInvalid && node.def < NodeDefs().size() &&
+					(GetNodeDef(node.def).node == "geompropvalue" || GetNodeDef(node.def).node == "geompropvalueuniform");
 				for (uint32_t i = 0; i < node.inputCount; ++i) {
 					const Input& in = body.inputs[node.firstInput + i];
 					if (in.source != InputSource::Literal || in.literal >= graph.literals.size()) continue;
 					const Value& value = graph.literals[in.literal];
+					if (geomprop && value.type == BaseType::String && !value.s.empty()) {
+						if (std::find(traits.streams.begin(), traits.streams.end(), value.s) == traits.streams.end()) traits.streams.push_back(value.s);
+						continue;
+					}
 					if (value.type != BaseType::Filename || value.s.empty()) continue;
 					MaterialRowImage image{ value.s, node.colorSpace };
 					if (std::find(traits.images.begin(), traits.images.end(), image) == traits.images.end()) traits.images.push_back(std::move(image));

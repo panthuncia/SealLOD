@@ -68,6 +68,9 @@ struct LoweredMaterialDescriptions {
 	std::size_t gaps = 0;         // not covered by the library function (they keep their variant at runtime too)
 };
 LoweredMaterialDescriptions LowerMaterialDescriptions(std::span<const std::shared_ptr<const MaterialDescription>> descriptions);
+// Each material of a glTF file as a bind lowers it from its glTF arguments (GlTFLoader::MaterialGraphSourcesOfFile), so a
+// preprocess knows the programs of the current glTF builder (Materials_Cutover.md D106). Throws when the file does not load.
+LoweredMaterialDescriptions LowerGltfFileMaterials(const std::string& filePath);
 
 struct MaterialProgramPreprocess {
 	std::vector<MaterialProgramContent> content;

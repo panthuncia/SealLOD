@@ -14,6 +14,8 @@
 #include <BasicRenderer/Assets/ImportedAsset.h>
 #include <BasicRenderer/Assets/Import/SceneCache.h>
 
+struct MaterialGraphSource;
+
 namespace GlTFLoader {
 	// The file's default scene as a payload: one part per mesh node, placed by the node's global matrix within the file.
 	// Skinned parts carry base skeletons built from their joint nodes (no scene entities), with the file's animations.
@@ -24,6 +26,10 @@ namespace GlTFLoader {
 		const nlohmann::json& gltf,
 		const std::string& filePath,
 		const br::import::ImportSettings& settings = {});
+
+	// The file's materials as a live import makes their program sources (GltfSceneRealizer::GetMaterial), their textures requested
+	// without samplers: device-free, for the demo preprocess to compile the programs the current glTF builder makes (CS2, D106).
+	std::vector<MaterialGraphSource> MaterialGraphSourcesOfFile(const std::string& filePath, const br::import::ImportSettings& settings = {});
 
 	// The file as a scene cache holds it, for CLodCacheTool to write into its scene manifest: the parts of the meshes
 	// includeMesh keeps (all when unset), their primitives' CLod identities and formats, and their materials. GPU-free.

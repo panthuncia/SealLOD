@@ -47,10 +47,17 @@ namespace br::render {
 		// MaterialData's form: the linear part minus identity and the offset (BuildMaterialUvTransformGpu).
 		coverage.transform = { 1.0f + data.uvTransformLinearDelta.x, data.uvTransformLinearDelta.y, data.uvTransformOffset.x,
 			data.uvTransformLinearDelta.z, 1.0f + data.uvTransformLinearDelta.w, data.uvTransformOffset.y };
-		// The description's row stays on UV set 0 (Materials_Cutover.md §7, W7).
+		coverage.uvSet = DescriptionCoverageUvSet(material.GetProgramSource().get(), data.materialFlags);
 		if ((data.materialFlags & MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE) != 0u) coverage.reads.push_back({ material.GetBaseColorTexture(), 3u });
 		if ((data.materialFlags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u) coverage.reads.push_back({ material.GetOpacityTexture(), 3u });
 		return coverage;
+	}
+
+	std::uint32_t DescriptionCoverageUvSet(const MaterialDescription* description, std::uint32_t materialFlags) {
+		if (!description) return 0u;
+		if ((materialFlags & MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE) != 0u) return description->baseColor.uvSetIndex;
+		if ((materialFlags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u) return description->opacity.uvSetIndex;
+		return 0u;
 	}
 
 	std::optional<MaterialCoverage> ProgramMaterialCoverage(const slab::mg::Program& program, const slab::mg::CoverageRow& row,

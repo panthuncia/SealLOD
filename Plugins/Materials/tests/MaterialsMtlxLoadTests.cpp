@@ -1028,14 +1028,39 @@ namespace {
 			return b.Build();
 		};
 
-		// Each shader with no inputs set: every default the table holds against MaterialX's definition.
-		for (const auto& [nodedef, category] : { std::pair{ "ND_open_pbr_surface_surfaceshader", "open_pbr_surface" },
-				 std::pair{ "ND_gltf_pbr_surfaceshader", "gltf_pbr" }, std::pair{ "ND_UsdPreviewSurface_surfaceshader", "UsdPreviewSurface" } }) {
+		// Each shader with no inputs set: every default the table holds against MaterialX's definition (standard_surface in both
+		// versions, CS2 W137).
+		for (const auto& [nodedef, category, version] : { std::tuple{ "ND_open_pbr_surface_surfaceshader", "open_pbr_surface", "" },
+				 std::tuple{ "ND_gltf_pbr_surfaceshader", "gltf_pbr", "" }, std::tuple{ "ND_UsdPreviewSurface_surfaceshader", "UsdPreviewSurface", "" },
+				 std::tuple{ "ND_standard_surface_surfaceshader", "standard_surface", "" },
+				 std::tuple{ "ND_standard_surface_surfaceshader_100", "standard_surface", " nodedef=\"ND_standard_surface_surfaceshader_100\"" } }) {
 			ProceduralGraph network;
 			network.name = category;
 			network.nodes = { node("S", nodedef, {}) };
-			RequireSameMaterial(walk(network, 0), document(std::string("  <") + category + " name=\"S\" type=\"surfaceshader\" />\n"),
-				std::string(category) + " defaults");
+			RequireSameMaterial(walk(network, 0), document(std::string("  <") + category + " name=\"S\" type=\"surfaceshader\"" + version + " />\n"),
+				std::string(nodedef) + " defaults");
+		}
+		// standard_surface with a coat and a sheen (W137): the network as its document.
+		{
+			ProceduralGraph network;
+			network.name = "standard";
+			network.nodes = { node("S", "ND_standard_surface_surfaceshader",
+				{ value("base_color", "color3", { 0.6, 0.3, 0.2 }), value("metalness", "float", { 0.25 }), value("specular_roughness", "float", { 0.4 }),
+					value("coat", "float", { 0.7 }), value("coat_roughness", "float", { 0.05 }), value("sheen", "float", { 0.5 }),
+					value("sheen_color", "color3", { 0.9, 0.8, 0.7 }) }) };
+			const MaterialGraph a = walk(network, 0);
+			const MaterialGraph b = document(R"(  <standard_surface name="S" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.6, 0.3, 0.2" />
+    <input name="metalness" type="float" value="0.25" />
+    <input name="specular_roughness" type="float" value="0.4" />
+    <input name="coat" type="float" value="0.7" />
+    <input name="coat_roughness" type="float" value="0.05" />
+    <input name="sheen" type="float" value="0.5" />
+    <input name="sheen_color" type="color3" value="0.9, 0.8, 0.7" />
+  </standard_surface>
+)");
+			RequireSameMaterial(a, b, "standard_surface network");
+			Require(Evaluate(a).form.closures.size() == 3, "standard_surface network: base, coat, sheen");
 		}
 		// UsdPreviewSurface (brlib's br_usd_preview_surface_*, W122): a textured diffuse colour through a primvar's UV, a
 		// connected normal, the specular workflow, the clearcoat, an opacity threshold.
@@ -1106,12 +1131,10 @@ namespace {
 			RequireSameMaterial(a, b, "OpenPBR network");
 			Require(a.functions.size() == b.functions.size() && a.functions.size() >= 2, "OpenPBR network: the base and coat functions");
 		}
-		// Refusals: standard_surface (W137), an unknown shader input, a brlib node, a shader that is not one.
+		// Refusals: an unknown shader input, a brlib node, a shader that is not one.
 		{
 			ProceduralGraph network;
 			network.name = "refused";
-			network.nodes = { node("S", "ND_standard_surface_surfaceshader", {}) };
-			Require(mg::CheckSurfaceNetwork(network, 0).find("W137") != std::string::npos, "standard_surface refused");
 			network.nodes = { node("S", "ND_open_pbr_surface_surfaceshader", { value("no_such_input", "float", { 1.0 }) }) };
 			Require(mg::CheckSurfaceNetwork(network, 0).find("no_such_input") != std::string::npos, "unknown input refused");
 			network.nodes = { node("S", "ND_mix_color3", {}) };

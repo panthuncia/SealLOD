@@ -51,15 +51,16 @@ namespace slab::mg {
 
 	// The inputs BuildSurfaceShader reads, with their MaterialX definitions' types and defaults (a value, or a default
 	// geometric property such as Nworld), for readers without MaterialX (the network walker). Checked against MaterialX's
-	// definitions by MaterialsMtlxLoadTests. standard_surface has no table: networks do not map it (Materials_Cutover.md W137).
+	// definitions by MaterialsMtlxLoadTests. `nodedef` picks a version where defaults differ: standard_surface's 1.0.0
+	// (ND_standard_surface_surfaceshader_100) against 1.0.1 (CS2, W137).
 	struct SurfaceShaderInputDef {
 		std::string_view name;
 		BaseType type;
 		std::string_view value;       // MaterialX's value string ("0.8, 0.8, 0.8"), or empty
 		std::string_view defaultGeomprop; // "Nworld", or empty
 	};
-	std::span<const SurfaceShaderInputDef> SurfaceShaderInputDefs(SurfaceShader kind);
-	const SurfaceShaderInputDef* FindSurfaceShaderInput(SurfaceShader kind, std::string_view name);
+	std::span<const SurfaceShaderInputDef> SurfaceShaderInputDefs(SurfaceShader kind, std::string_view nodedef = {});
+	const SurfaceShaderInputDef* FindSurfaceShaderInput(SurfaceShader kind, std::string_view name, std::string_view nodedef = {});
 	// The node definition of `kind` the tables follow ("ND_open_pbr_surface_surfaceshader").
 	std::string_view SurfaceShaderNodeDef(SurfaceShader kind);
 

@@ -545,6 +545,16 @@ MaterialDescription Material::ToCacheDescription() const
     desc.brniflyModelSpaceNormals = m_brniflyModelSpaceNormals;
     desc.materialModel = m_materialModel;
     desc.sourceFamily = m_sourceFamily;
+    // Each texture's colour space as it was loaded, so a cache that reloads the texture by path decodes it the same way (the USD
+    // manifest, CS2 D104: a raw-authored colour texture otherwise reloads as sRGB by its slot's default).
+    for (TextureAndConstant* slot : { &desc.baseColor, &desc.normal, &desc.aoMap, &desc.heightMap, &desc.metallic, &desc.roughness,
+             &desc.emissive, &desc.opacity, &desc.openPBRTextures.coatColor, &desc.openPBRTextures.coatWeight,
+             &desc.openPBRTextures.coatRoughness, &desc.openPBRTextures.fuzzColor, &desc.openPBRTextures.fuzzWeight,
+             &desc.openPBRTextures.fuzzRoughness }) {
+        if (slot->texture && slot->sourceColorSpace == TextureSourceColorSpace::Default) {
+            slot->sourceColorSpace = slot->texture->Meta().preferSRGB ? TextureSourceColorSpace::Srgb : TextureSourceColorSpace::Raw;
+        }
+    }
     return desc;
 }
 

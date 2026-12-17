@@ -13,7 +13,8 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/GltfExtensions.cs --script-exit
 //
 // Environment: GLTF_EXTENSIONS_DIR (default captures/gltf_extensions), GLTF_EXTENSIONS_MODES (comma list of deferred_vsm,
-// stochastic, pathtraced; default deferred_vsm), GLTF_EXTENSIONS_PT_SPP (default 64), GLTF_EXTENSIONS_LIGHTING (sky_sun, the
+// stochastic, pathtraced; default deferred_vsm), GLTF_EXTENSIONS_PT_SPP (default 64), GLTF_EXTENSIONS_PT_BOUNCES (default the
+// setting; 1 with sun_only leaves the light the spheres get from the floor out, which raster does not have: D107), GLTF_EXTENSIONS_LIGHTING (sky_sun, the
 // default: the sun and the default environment; sun_only: the sun under MaterialBaselines' black environment; sky: the
 // environment alone, no sun: the image-based terms alone in raster, OP9.5d's D80 triage). Per mode and step: <dir>/<mode>/<step>/:
 // raster surface and hdr at a deterministic frame (renderer.deterministic, aligned to 64); path traced accumulation.dds.
@@ -111,6 +112,8 @@ public sealed class GltfExtensions : Scenario
         ctx.Settings.Set("pathTracingAccumulate", mode == "pathtraced");
         ctx.Settings.Set("pathTracingSampleLimit", mode == "pathtraced" ? spp : 0u);
         ctx.Settings.Set("enableStochasticLighting", mode == "stochastic");
+        if (mode == "pathtraced" && uint.TryParse(Environment.GetEnvironmentVariable("GLTF_EXTENSIONS_PT_BOUNCES"), out var bounces) && bounces > 0)
+            ctx.Settings.Set("pathTracingMaxBounces", bounces);
         s_pathTracedSpp = mode == "pathtraced" ? spp : 0u;
     }
 

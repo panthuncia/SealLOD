@@ -118,7 +118,8 @@ namespace slab {
 			}
 			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
 			if (ll.z <= 0.0 || vl.z <= 0.0) continue;
-			SurfaceResponse r = KindOf(closure).EvaluateLocal(m_tables, closure, ll, vl);
+			Vec3 factor = Splat(1.0);
+			bool typed = false;
 			for (const SurfaceExtension& e : m_surface.extensions) {
 				if (e.closure != i) continue;
 				// Each interface's factor on the specular, 1 + strength (S - 1) (slabSurface.hlsli, surfaceLighting.hlsli).
@@ -135,13 +136,50 @@ namespace slab {
 				case ExtensionInterface::Frame: m = Splat(KindOf(e).FrameModulation(e, alpha, ll, vl)); break;
 				default: m = Splat(KindOf(e).Modulation(e, alpha, h, frame)); break;
 				}
-				r.specular = r.specular * (Splat(1.0) + (m - Splat(1.0)) * e.strength);
+				factor = factor * (Splat(1.0) + (m - Splat(1.0)) * e.strength);
+				typed = typed || KindOf(e).Interface() != ExtensionInterface::Distribution;
+			}
+			SurfaceResponse r;
+			if (typed && closure.kind == ClosureKind::Slab) {
+				// A Fresnel or Frame extension (W126, slabClosureSlab.hlsli SlabClosureSlabEvaluateExtended): the factor on the
+				// single-scattering lobe only; the compensation lobe and the diffuse are the baked closure's, so they follow the
+				// modified lobe's albedo.
+				const SlabParameters lobe = SlabClosureParameters(closure);
+				const SlabParameters p = SlabClosureParameters(BakedClosure(i));
+				const double alpha = Alpha(m_tables, lobe.roughness);
+				const Vec3 h = Normalize(ll + vl);
+				const double g2 = 1.0 / (1.0 + Lambda(alpha, ll.z) + Lambda(alpha, vl.z));
+				const Vec3 single = Schlick(Clamp01(lobe.f0), Clamp01(lobe.f90), Dot(ll, h)) * (GgxDLocal(alpha, h) * g2 / (4.0 * ll.z * vl.z));
+				const GgxAlbedoTerms ggxL = LookupGgx(m_tables, p.roughness, ll.z), ggxV = LookupGgx(m_tables, p.roughness, vl.z);
+				const GgxAlbedoTerms ggxAverage = LookupGgxAverage(m_tables, p.roughness);
+				const Vec3 multiple = MultipleScatteringFresnel(Clamp01(p.f0), Clamp01(p.f90), ggxAverage) * MultipleScatteringShape(ggxL, ggxV, ggxAverage);
+				r.specular = single * factor + multiple;
+				r.diffuse = KindOf(closure).EvaluateLocal(m_tables, BakedClosure(i), ll, vl).diffuse;
+			} else {
+				r = KindOf(closure).EvaluateLocal(m_tables, closure, ll, vl);
+				r.specular = r.specular * factor;
 			}
 			const SurfaceResponse transfer = ClosureTransfer(closure, l, v);
 			sum.diffuse += r.diffuse * transfer.diffuse * ll.z;
 			sum.specular += r.specular * transfer.specular * ll.z;
 		}
 		return sum;
+	}
+
+	SurfaceClosure SlabSurfaceModel::BakedClosure(size_t i) const {
+		const SurfaceClosure& closure = m_surface.closures[i];
+		if (closure.kind != ClosureKind::Slab) return closure;
+		SlabParameters p = SlabClosureParameters(closure);
+		bool baked = false;
+		for (const SurfaceExtension& e : m_surface.extensions) {
+			if (e.closure != i || KindOf(e).Interface() == ExtensionInterface::Distribution) continue;
+			p = KindOf(e).Bake(e, e.strength, p);
+			baked = true;
+		}
+		if (!baked) return closure;
+		SurfaceClosure result = closure;
+		result.payload = MakeSlabClosure(p, closure.normal, closure.weight, closure.cover).payload;
+		return result;
 	}
 
 	SurfaceResponse SlabSurfaceModel::DirectionalAlbedo(Vec3 v) const {
@@ -162,7 +200,7 @@ namespace slab {
 		std::vector<bool> eligible(p.size(), false);
 		double largest = 0.0;
 		for (size_t i = 0; i < m_surface.closures.size(); ++i) {
-			const SurfaceClosure& closure = m_surface.closures[i];
+			const SurfaceClosure closure = BakedClosure(i);
 			const double muV = Dot(closure.normal, v);
 			if (muV <= 0.0 || closure.weight <= 0.0) continue;
 			const ClosureKindModel& kind = KindOf(closure);
@@ -188,7 +226,7 @@ namespace slab {
 		const std::vector<double> p = LobeProbabilities(v);
 		double pdf = 0.0;
 		for (size_t i = 0; i < m_surface.closures.size(); ++i) {
-			const SurfaceClosure& closure = m_surface.closures[i];
+			const SurfaceClosure closure = BakedClosure(i);
 			const ClosureKindModel& kind = KindOf(closure);
 			const LocalFrame frame = MakeLocalFrame(closure.normal);
 			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
@@ -214,7 +252,7 @@ namespace slab {
 			for (size_t k = p.size(); k-- > 0;) if (p[k] > 0.0) { lobe = k; break; }
 			if (lobe == p.size()) return s;
 		}
-		const SurfaceClosure& closure = m_surface.closures[lobe / kLobesPerClosure];
+		const SurfaceClosure closure = BakedClosure(lobe / kLobesPerClosure);
 		const LocalFrame frame = MakeLocalFrame(closure.normal);
 		const Vec3 ll = KindOf(closure).SampleLocal(m_tables, closure, frame.ToLocal(v), u.x, u.y, uint32_t(lobe % kLobesPerClosure));
 		s.l = Normalize(frame.ToWorld(ll));

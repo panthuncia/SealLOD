@@ -38,6 +38,9 @@ namespace slab::mg {
 		bool displacement = false;               // the graph has a displacement output
 		// Each image once per colour space, in the order the graph first reads it (the root body, then the functions in order).
 		std::vector<MaterialRowImage> images;
+		// The named streams the graph's geompropvalue nodes read (their geomprop literals), once each, in the same order (CS2,
+		// W143: what a host extracts from the mesh for a document it did not walk).
+		std::vector<std::string> streams;
 	};
 
 	// The row traits of `graph` (no compile; the graph is not validated).

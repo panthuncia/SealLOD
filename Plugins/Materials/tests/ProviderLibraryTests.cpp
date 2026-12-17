@@ -196,11 +196,16 @@ namespace {
 		ExpectRejected("<document/>", DiagnosticCode::LoadFailed, "the provider library does not read");
 		ExpectRejected(Wrap(std::string(kRippleDef) + R"(<implementation name="I" nodedef="ND_missing" target="brhlsl" file="f" function="F" />)"),
 			DiagnosticCode::ProviderInvalid, "names node definition 'ND_missing'");
-		// Two definitions of one name: MaterialX keeps the first; elements a host builds in code are checked.
+		// Two definitions of one name: refused before MaterialX reads the document (which would keep the first, W153); a
+		// nodegraph's children are their own siblings; elements a host builds in code are checked.
+		ExpectRejected(Wrap(std::string(kRippleDef) + kRippleDef), DiagnosticCode::LoadFailed, "appears twice among the children of <materialx>");
 		{
 			std::string error;
-			const auto twice = materials::mtlx::ReadLibraryDocumentString(Wrap(std::string(kRippleDef) + kRippleDef), error);
-			Require(twice && twice->children.size() == 1u, "MaterialX keeps one of two same-named elements: " + error);
+			const auto once = materials::mtlx::ReadLibraryDocumentString(Wrap(std::string(kRippleDef) +
+				R"(<nodegraph name="NG_a"><add name="ND_r" type="float" /></nodegraph><nodegraph name="NG_b"><add name="ND_r" type="float" /></nodegraph>)"), error);
+			Require(once.has_value(), "one name in two scopes reads: " + error);
+			const auto twice = materials::mtlx::ReadLibraryDocumentString(Wrap(kRippleDef), error);
+			Require(twice && twice->children.size() == 1u, "one definition reads: " + error);
 			materials::LibraryElement root = *twice;
 			root.children.push_back(root.children.front());
 			const materials::ProviderLibrary library = materials::BuildProviderLibrary(root, "", "twice");

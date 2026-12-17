@@ -1,5 +1,8 @@
 #include <spdlog/spdlog.h>
 #include <DirectXMath.h>
+#include <BasicRenderer/Assets/USD/USDPreprocess.h>
+#include <BasicRenderer/StaticImport/ImportedAssetLibrary.h>
+
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -595,6 +598,25 @@ namespace USDLoader {
 			if (br::textures::ConditionTextureOnCpu(texture) == br::textures::TextureConditionResult::Built) ++stats.built;
 		}
 		return stats;
+	}
+
+	bool PreprocessImportUsdFile(const std::string& file, std::string& error) {
+		// As CLodCacheTool imports a USD file: the runtime's key, options spelled as the runtime spells them.
+		const std::string runtimeKey = br::staticimport::ImportedAssetLibrary::MakeAssetKey(file);
+		InMemoryStageOptions options{};
+		options.sourceIdentifier = runtimeKey;
+		options.sourceDirectory = std::filesystem::path(runtimeKey).parent_path().string();
+		options.layerIdentifierHint = std::filesystem::path(file).filename().string();
+		std::string extension = std::filesystem::path(file).extension().string();
+		std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		options.isUsdPackage = extension == ".usdz";
+		try {
+			if (LoadImportedAssetFromFile(runtimeKey, options, ImportSettings{})) return true;
+			error = "the import returned nothing";
+		} catch (const std::exception& e) {
+			error = e.what();
+		}
+		return false;
 	}
 
 	std::optional<ImportedAssetPayload> LoadImportedAssetFromFile(

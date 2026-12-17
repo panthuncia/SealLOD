@@ -120,6 +120,26 @@ float3 SlabEvaluateSpecular(SlabClosure closure, SlabClosureTerms terms, float3 
     return f * (d * g2 / (4.0f * l.z * v.z)) + SlabMultipleScatteringFresnel(closure.f0, closure.f90, terms.ggxAverage) * shape;
 }
 
+// SlabEvaluateSpecular's two lobes apart (Materials_Cutover.md W126): the single-scattering GGX lobe D G2 F / (4 mu_l mu_v), and
+// the compensation lobe F_ms f_ms(l, v). Their sum is SlabEvaluateSpecular.
+float3 SlabEvaluateSpecularSingle(SlabClosure closure, float3 l, float3 v)
+{
+    if (l.z <= 0.0f || v.z <= 0.0f)
+    {
+        return 0.0f.xxx;
+    }
+    const float3 h = normalize(l + v);
+    const float d = SlabGgxD(closure.alpha, h);
+    const float g2 = SlabSmithG2(closure.alpha, l.z, v.z);
+    return SlabSchlickFresnel(closure.f0, closure.f90, dot(l, h)) * (d * g2 / (4.0f * l.z * v.z));
+}
+
+float3 SlabEvaluateSpecularMultiple(SlabClosure closure, SlabClosureTerms terms)
+{
+    const float shape = max(terms.ggxL.complement, 0.0f) * max(terms.ggxV.complement, 0.0f) * SLAB_INV_PI / max(terms.ggxAverage.complement, 1.0e-6f);
+    return SlabMultipleScatteringFresnel(closure.f0, closure.f90, terms.ggxAverage) * shape;
+}
+
 // Energy-preserving Oren-Nayar (OpenPBR's EON): Fujii's single scattering plus a multiple-scattering term.
 float3 SlabEonDiffuse(SlabClosure closure, SlabClosureTerms terms, float3 l, float3 v)
 {

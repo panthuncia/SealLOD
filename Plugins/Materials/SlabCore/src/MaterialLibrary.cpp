@@ -43,6 +43,23 @@ namespace slab::mg::library {
 		}
 		TextureSlot S(const TextureSlot& slot, const TextureSlot& canonical) { return slot.Present() ? slot : canonical; }
 
+		// br_gltf_material's transform groups (W124): the distinct KHR_texture_transforms of its present file slots, in
+		// GltfTextureSlots order; group 0 is the first (identity when no slot is present). Every slot reads under its group's
+		// parameters (uv_affine_* for group 0, uv<k>_affine_* for group k), an absent or procedural slot under group 0, so a material
+		// whose slots share one transform builds the body it built before per-slot transforms.
+		std::vector<GltfTextureTransform> GltfTransformGroups(const GltfMaterialArguments& g) {
+			std::vector<GltfTextureTransform> groups;
+			for (TextureSlot* slot : GltfTextureSlots(const_cast<GltfMaterialArguments&>(g))) {
+				if (!slot->Present() || slot->procedural >= 0) continue;
+				if (std::find(groups.begin(), groups.end(), slot->transform) == groups.end()) groups.push_back(slot->transform);
+			}
+			if (groups.empty()) groups.emplace_back();
+			return groups;
+		}
+		std::string AffineName(size_t group, const char* suffix) {
+			return (group == 0 ? std::string("uv_affine_") : "uv" + std::to_string(group) + "_affine_") + suffix;
+		}
+
 		// Builds the function body. Every texture slot that is a family argument is read whether or not it is bound, so the body
 		// has one structure across the family; the normal and occlusion textures and the closures are structure.
 		class Body {
@@ -66,9 +83,10 @@ namespace slab::mg::library {
 				const TextureSlot tClearcoatRoughness = S(g.clearcoatRoughnessTexture, Canonical(ColorSpace::Data, 1));
 				const TextureSlot tSheenColor = S(g.sheenColorTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
 				const TextureSlot tSheenRoughness = S(g.sheenRoughnessTexture, Canonical(ColorSpace::Data, 3));
-				m_affine = { P("uv_affine_u", BaseType::Float, Value::Float(1.0)), P("uv_affine_v", BaseType::Float, Value::Float(0.0)),
-					P("uv_affine_offset_u", BaseType::Float, Value::Float(0.0)), P("uv_affine_x", BaseType::Float, Value::Float(0.0)),
-					P("uv_affine_y", BaseType::Float, Value::Float(1.0)), P("uv_affine_offset_v", BaseType::Float, Value::Float(0.0)) };
+				m_groups = GltfTransformGroups(g);
+				for (size_t k = 0; k < m_groups.size(); ++k) {
+					m_affines.push_back(Affine(k));
+				}
 				const auto call = [&](const char* definition, std::vector<Arg> args, const char* name) {
 					return B::Out(fb.Call(LibraryFunction(fb, definition), args, name));
 				};
@@ -221,9 +239,7 @@ namespace slab::mg::library {
 				const TextureSlot tFuzzRoughness = S(a.fuzzRoughnessTexture, Canonical(ColorSpace::Data, 3));
 				const TextureSlot tFuzzWeight = S(a.fuzzWeightTexture, Canonical(ColorSpace::Data, 0));
 				const TextureSlot tOpacity = S(a.opacityTexture, Canonical(ColorSpace::Data, 0));
-				m_affine = { P("uv_affine_u", BaseType::Float, Value::Float(1.0)), P("uv_affine_v", BaseType::Float, Value::Float(0.0)),
-					P("uv_affine_offset_u", BaseType::Float, Value::Float(0.0)), P("uv_affine_x", BaseType::Float, Value::Float(0.0)),
-					P("uv_affine_y", BaseType::Float, Value::Float(1.0)), P("uv_affine_offset_v", BaseType::Float, Value::Float(0.0)) };
+				m_affines = { Affine(0) };
 				if (a.heightTexture.Present() && !a.displacement && !a.objectTriplanar) {
 					Parallax();
 				}
@@ -420,21 +436,38 @@ namespace slab::mg::library {
 			// The transformed coordinate of a UV set, built once per set: x' = a0 x + a1 y + a2, y' = a3 x + a4 y + a5 in MaterialX
 			// space, from parameters, so it is affine in one UV set with uniform coefficients (coverage class 1). The height's UV set
 			// reads the marched coordinate unless `marched` is false.
-			Port Coordinate(uint32_t uvSet, bool marched = true) {
+			// (br_gltf_material: under transform group `group`, W124.)
+			Port Coordinate(uint32_t uvSet, bool marched = true, uint32_t group = 0) {
 				if (marched && m_parallax && uvSet == m_parallaxSet) {
 					return *m_parallax;
 				}
-				if (const auto it = m_coordinates.find(uvSet); it != m_coordinates.end()) {
+				if (const auto it = m_coordinates.find({ uvSet, group }); it != m_coordinates.end()) {
 					return it->second;
 				}
+				const std::array<Port, 6>& m_affine = m_affines[group];
 				const Port uv = B::Out(fb.Node("texcoord", BaseType::Vector2, { Arg("index", Value::Integer(static_cast<int32_t>(uvSet))) }));
 				const Port x = B::Out(fb.Node("extract", BaseType::Float, { Arg("in", uv), Arg("index", Value::Integer(0)) }));
 				const Port y = B::Out(fb.Node("extract", BaseType::Float, { Arg("in", uv), Arg("index", Value::Integer(1)) }));
 				const Port u = Add(BaseType::Float, Add(BaseType::Float, Mul(BaseType::Float, x, m_affine[0]), Mul(BaseType::Float, y, m_affine[1])), m_affine[2]);
 				const Port v = Add(BaseType::Float, Add(BaseType::Float, Mul(BaseType::Float, x, m_affine[3]), Mul(BaseType::Float, y, m_affine[4])), m_affine[5]);
 				const Port c = B::Out(fb.Node("combine2", BaseType::Vector2, { Arg("in1", u), Arg("in2", v) }));
-				m_coordinates.emplace(uvSet, c);
+				m_coordinates.emplace(std::pair{ uvSet, group }, c);
 				return c;
+			}
+
+			// Transform group `group`'s parameters, x' = a0 x + a1 y + a2, y' = a3 x + a4 y + a5 (identity defaults).
+			std::array<Port, 6> Affine(size_t group) {
+				return { P(AffineName(group, "u"), BaseType::Float, Value::Float(1.0)), P(AffineName(group, "v"), BaseType::Float, Value::Float(0.0)),
+					P(AffineName(group, "offset_u"), BaseType::Float, Value::Float(0.0)), P(AffineName(group, "x"), BaseType::Float, Value::Float(0.0)),
+					P(AffineName(group, "y"), BaseType::Float, Value::Float(1.0)), P(AffineName(group, "offset_v"), BaseType::Float, Value::Float(0.0)) };
+			}
+
+			// A slot's transform group: its KHR_texture_transform's (br_gltf_material); group 0 for an absent or procedural slot
+			// and for br_openpbr_surface's reads.
+			uint32_t GroupOf(const TextureSlot& slot) const {
+				if (!m_g || !slot.Present() || slot.procedural >= 0) return 0;
+				const auto it = std::find(m_groups.begin(), m_groups.end(), slot.transform);
+				return it == m_groups.end() ? 0u : static_cast<uint32_t>(it - m_groups.begin());
 			}
 
 			// A colour-4 sample of the slot's file parameter (an absent slot arrives as its canonical slot). A parameter is declared
@@ -450,7 +483,7 @@ namespace slab::mg::library {
 				if (!marched && m_parallax && slot.uvSet == m_parallaxSet) {
 					name += " unmarched";
 				}
-				return ImageAt(fileParameter, slot, Coordinate(slot.uvSet, marched), std::move(name));
+				return ImageAt(fileParameter, slot, Coordinate(slot.uvSet, marched, GroupOf(slot)), std::move(name));
 			}
 
 			// KHR_texture_procedurals (OP9.5c): a glTF slot bound to a procedural graph's output reads that output as its texel, a
@@ -511,7 +544,7 @@ namespace slab::mg::library {
 			// (z, x) where |n.y| >= |n.z|, else (x, y)), in D3D texture space, so stated here in MaterialX space as (u, 1 - v).
 			Port GlintCoordinate(const TextureSlot& base) {
 				if (!m_a.objectTriplanar) {
-					return Coordinate(base.uvSet, false);
+					return Coordinate(base.uvSet, false, GroupOf(base));
 				}
 				const Port p = Mul(BaseType::Vector3, fb.Geomprop("Pobject"), Density());
 				const Port n = B::Out(fb.Node("absval", BaseType::Vector3, { Arg("in", fb.Geomprop("Nobject")) }));
@@ -600,6 +633,7 @@ namespace slab::mg::library {
 				const int32_t frameSet = static_cast<int32_t>(a.normal.texture.Present() ? a.normal.texture.uvSet : h.uvSet);
 				const Port t = Geometric("tangent", frameSet);
 				const Port b = Geometric("bitangent", frameSet);
+				const std::array<Port, 6>& m_affine = m_affines[0];
 				const Port tangent = Add(BaseType::Vector3, Mul(BaseType::Vector3, t, m_affine[0]), Mul(BaseType::Vector3, b, m_affine[1]));
 				const Port bitangent = Add(BaseType::Vector3, Mul(BaseType::Vector3, t, m_affine[3]), Mul(BaseType::Vector3, b, m_affine[4]));
 				const Port normal = Geometric("normal", -1);
@@ -632,7 +666,7 @@ namespace slab::mg::library {
 					return TriplanarNormal();
 				}
 				// An object-space map reads its UV set under object triplanar too, as the fixed path does.
-				const Port texel = m_a.objectTriplanar ? ImageAt("normal_file", n.texture, Coordinate(n.texture.uvSet), "normal")
+				const Port texel = m_a.objectTriplanar ? ImageAt("normal_file", n.texture, Coordinate(n.texture.uvSet, true, GroupOf(n.texture)), "normal")
 													   : Image("normal_file", n.texture);
 				Port x = Channel(texel, n.texture.channels[0]);
 				Port y = Channel(texel, n.texture.channels[1]);
@@ -669,8 +703,9 @@ namespace slab::mg::library {
 
 			const OpenPBRSurfaceArguments& m_a;
 			const GltfMaterialArguments* m_g = nullptr; // br_gltf_material (BuildGltf)
-			std::array<Port, 6> m_affine{};
-			std::map<uint32_t, Port> m_coordinates;
+			std::vector<std::array<Port, 6>> m_affines;    // per transform group (one for br_openpbr_surface)
+			std::vector<GltfTextureTransform> m_groups;    // br_gltf_material's (GltfTransformGroups)
+			std::map<std::pair<uint32_t, uint32_t>, Port> m_coordinates; // by UV set and transform group
 			std::map<std::string, Port> m_files;
 			std::map<std::string, Port> m_procedurals; // procedural texels by "<procedural>/<output>"
 			std::map<std::string, Port> m_triplanar; // object triplanar texels by file parameter
@@ -1063,7 +1098,8 @@ namespace slab::mg::library {
 		a.coverageFromBaseAlpha = g.alphaMode != AlphaMode::Opaque;
 		a.alphaCutoff = g.alphaCutoff;
 		a.twoSided = g.twoSided;
-		a.uvTransform = GltfUvTransform(g.textureTransform);
+		// The proxy row carries one transform: the first present slot's (GltfTextureSlots order), as before W124.
+		a.uvTransform = GltfUvTransform(GltfTransformGroups(g).front());
 		if (g.unlit) {
 			// The base colour is emission, lit by nothing: no diffuse, no specular, no normal map, no occlusion.
 			a.emission = a.baseColor;
@@ -1101,12 +1137,17 @@ namespace slab::mg::library {
 
 		B b(g.name.empty() ? std::string("material") : g.name);
 		const uint32_t fn = b.AddFunction(kGltfMaterialFunction, kGltfMaterialNode, std::move(body.fb), std::move(outputs));
-		const std::array<double, 6> uv = MaterialXSpaceUvTransform(GltfUvTransform(g.textureTransform));
-		std::vector<Arg> args{
-			Arg("uv_affine_u", uv[0]), Arg("uv_affine_v", uv[1]), Arg("uv_affine_offset_u", uv[2]),
-			Arg("uv_affine_x", uv[3]), Arg("uv_affine_y", uv[4]), Arg("uv_affine_offset_v", uv[5]),
-			Arg("base_color", Value::Color3(g.baseColorFactor[0], g.baseColorFactor[1], g.baseColorFactor[2])),
-		};
+		std::vector<Arg> args;
+		const std::vector<GltfTextureTransform> groups = GltfTransformGroups(g);
+		std::deque<std::string> affineNames;
+		for (size_t k = 0; k < groups.size(); ++k) {
+			const std::array<double, 6> uv = MaterialXSpaceUvTransform(GltfUvTransform(groups[k]));
+			const char* suffixes[6] = { "u", "v", "offset_u", "x", "y", "offset_v" };
+			for (size_t c = 0; c < 6; ++c) {
+				args.emplace_back(affineNames.emplace_back(AffineName(k, suffixes[c])), uv[c]);
+			}
+		}
+		args.emplace_back("base_color", Value::Color3(g.baseColorFactor[0], g.baseColorFactor[1], g.baseColorFactor[2]));
 		// A slot bound to a procedural reads no file: the body declares no file parameter for it (ProceduralTexel).
 		const auto file = [&](const char* parameter, const TextureSlot& slot) {
 			if (slot.procedural < 0) {
@@ -1156,8 +1197,10 @@ namespace slab::mg::library {
 			}
 			if (g.anisotropy && GltfAnisotropyAvailable()) {
 				args.emplace_back("anisotropy_strength", g.anisotropyStrength);
-				args.emplace_back("anisotropy_cos", std::cos(g.anisotropyRotation));
-				args.emplace_back("anisotropy_sin", std::sin(g.anisotropyRotation));
+				// The texture's direction is in its own space: its transform's rotation turns it back into the frame (W129).
+				const double rotation = g.anisotropyRotation - (g.anisotropyTexture.Present() && g.anisotropyTexture.procedural < 0 ? g.anisotropyTexture.transform.rotation : 0.0);
+				args.emplace_back("anisotropy_cos", std::cos(rotation));
+				args.emplace_back("anisotropy_sin", std::sin(rotation));
 				if (g.anisotropyTexture.Present()) {
 					file("anisotropy_file", g.anisotropyTexture);
 				}

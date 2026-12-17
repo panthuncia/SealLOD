@@ -26,6 +26,9 @@ struct ShaderInfo {
 struct ShaderLibrarySlots {
     std::vector<std::string> mandatory;
     std::vector<std::string> optional;
+    // The library these are the slots of, as the compile manifest writes it (its file, target and defines; PSOManager.cpp), so
+    // a replay of a library on these slots takes them from that library as it is then. Not part of any store key.
+    std::string source;
 };
 
 struct ShaderLibraryInfo {

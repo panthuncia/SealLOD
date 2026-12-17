@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
+#include <mutex>
 #include <cmath>
 #include <chrono>
 #include <queue>
@@ -23,6 +24,7 @@
 #include <limits>
 
 #include <nlohmann/json.hpp>
+#include "Assets/Import/ImageHeader.h"
 #include "Assets/Import/USD/USDMaterialNetwork.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include <tracy/Tracy.hpp>
@@ -1165,6 +1167,67 @@ namespace USDLoader {
 		return asset.GetResolvedPath();
 	}
 
+	// The header of the image a texture's logical path resolves to (a file, or bytes inside a package), once per resolved path.
+	std::optional<br::import::ImageHeaderInfo> ReadUsdImageHeader(const std::string& logicalPath, const UsdStageRefPtr& stage)
+	{
+		if (logicalPath.empty()) {
+			return std::nullopt;
+		}
+		auto& resolver = ArGetResolver();
+		ArResolverContextBinder binder(stage ? stage->GetPathResolverContext() : ArResolverContext{});
+		ArResolvedPath resolved = resolver.Resolve(logicalPath);
+		std::string resolvedPath = resolved.GetPathString();
+		if (resolvedPath.empty()) {
+			if (auto fallback = ResolveTexturePathFromSearchRoots(logicalPath)) {
+				resolvedPath = fallback->string();
+				resolved = ArResolvedPath(resolvedPath);
+			}
+		}
+		if (resolvedPath.empty()) {
+			return std::nullopt;
+		}
+		static std::mutex mutex;
+		static std::unordered_map<std::string, std::optional<br::import::ImageHeaderInfo>> headers;
+		{
+			std::lock_guard lock(mutex);
+			if (const auto found = headers.find(resolvedPath); found != headers.end()) return found->second;
+		}
+		std::optional<br::import::ImageHeaderInfo> header;
+		if (std::error_code ec; std::filesystem::is_regular_file(resolvedPath, ec)) {
+			header = br::import::ReadImageHeader(std::filesystem::path(resolvedPath));
+		}
+		else if (std::shared_ptr<ArAsset> asset = resolver.OpenAsset(resolved)) {
+			const auto* first = reinterpret_cast<const std::uint8_t*>(asset->GetBuffer().get());
+			if (first) {
+				header = br::import::ReadImageHeader(std::span<const std::uint8_t>(first, (std::min<size_t>)(asset->GetSize(), 256 * 1024)),
+					std::filesystem::path(resolvedPath).extension().string());
+			}
+		}
+		std::lock_guard lock(mutex);
+		headers.emplace(resolvedPath, header);
+		return header;
+	}
+
+	bool UsdTextureReadsSrgb(const UsdShadeShader& uvTexture, const std::string& logicalPath, const UsdStageRefPtr& stage)
+	{
+		std::string space = "auto";
+		if (UsdShadeInput in = uvTexture.GetInput(TfToken("sourceColorSpace"))) {
+			VtValue value;
+			if (in.Get(&value)) {
+				if (value.IsHolding<TfToken>() && !value.UncheckedGet<TfToken>().IsEmpty()) space = value.UncheckedGet<TfToken>().GetString();
+				else if (value.IsHolding<std::string>() && !value.UncheckedGet<std::string>().empty()) space = value.UncheckedGet<std::string>();
+			}
+		}
+		std::transform(space.begin(), space.end(), space.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		if (space == "srgb") return true;
+		if (space == "raw") return false;
+		if (const std::optional<br::import::ImageHeaderInfo> header = ReadUsdImageHeader(logicalPath, stage)) {
+			if (const std::optional<bool> srgb = br::import::AutoColorSpaceIsSrgb(*header)) return *srgb;
+		}
+		// An unreadable header: the texture's declared output, rgb as colour (the rule before CS2).
+		return uvTexture.GetPrim().HasAttribute(TfToken("outputs:rgb"));
+	}
+
 	std::shared_ptr<TextureAsset> LoadUsdTextureAsset(
 		const std::string& logicalPath,
 		const UsdStageRefPtr& stage,
@@ -1247,16 +1310,8 @@ namespace USDLoader {
 				// Resolve asset path
 				std::string logicalPath = GetUsdAssetLogicalPath(asset);
 
-				UsdShadeInput csInput = srcShader.GetInput(TfToken("sourceColorSpace"));
-				TfToken colorSpaceToken;
-				std::string colorSpace = "linear";
-				if (csInput && csInput.Get(&colorSpaceToken)) {
-					colorSpace = colorSpaceToken.GetString();
-				} // TODO: Use this to set texture color space instead of correcting in shader
-				std::string csLower = colorSpace;
-				std::transform(csLower.begin(), csLower.end(), csLower.begin(),
-					[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-				const bool preferSRGB = (csLower == "srgb");
+				// sourceColorSpace as UsdPreviewSurface states it (CS2, W145, D100): sRGB, raw, or auto from the file.
+				const bool preferSRGB = UsdTextureReadsSrgb(srcShader, logicalPath, stage);
 				const TextureSemantic semantic = GetTextureSemanticForUsdInput(name);
 				const NormalMapConvention normalConvention = semantic == TextureSemantic::Normal
 					? NormalMapConvention::OpenGL
@@ -1333,15 +1388,7 @@ namespace USDLoader {
 			srcShader.GetInput(TfToken("file")).Get(&asset);
 			// Resolve asset path
 			std::string logicalPath = GetUsdAssetLogicalPath(asset);
-			UsdShadeInput csInput = srcShader.GetInput(TfToken("sourceColorSpace"));
-			TfToken colorSpaceToken;
-			std::string colorSpace = "linear";
-			if (csInput && csInput.Get(&colorSpaceToken)) {
-				colorSpace = colorSpaceToken.GetString();
-			}
-			std::transform(colorSpace.begin(), colorSpace.end(), colorSpace.begin(),
-				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-			const bool preferSRGB = (colorSpace == "srgb");
+			const bool preferSRGB = UsdTextureReadsSrgb(srcShader, logicalPath, stage);
 			const TextureSemantic semantic = GetTextureSemanticForUsdInput(name);
 			const NormalMapConvention normalConvention = semantic == TextureSemantic::Normal
 				? NormalMapConvention::OpenGL
@@ -1362,6 +1409,8 @@ namespace USDLoader {
 
 			textureBinding->texture = tex;
 			textureBinding->sourcePath = logicalPath;
+			// The resolved colour space travels with the description (the USD manifest), so a cached load reads as this one.
+			textureBinding->sourceColorSpace = preferSRGB ? TextureSourceColorSpace::Srgb : TextureSourceColorSpace::Raw;
 			if (tex) {
 				tex->Meta().filePath = logicalPath;
 				tex->Meta().preferSRGB = preferSRGB;
@@ -1414,6 +1463,9 @@ namespace USDLoader {
 			return;
 		}
 
+		if (binding.sourceColorSpace != TextureSourceColorSpace::Default) {
+			preferSRGB = binding.sourceColorSpace == TextureSourceColorSpace::Srgb;
+		}
 		binding.texture = LoadUsdTextureAsset(binding.sourcePath, stage, semantic, preferSRGB, normalConvention);
 	}
 
@@ -1944,6 +1996,15 @@ namespace USDLoader {
 			if (std::optional<MaterialGraphSource> network = ReadMaterialNetwork(material, &why)) {
 				auto source = std::make_shared<MaterialGraphSource>(std::move(*network));
 				LoadMaterialGraphSourceTextures(*source, stage, loadMaterialTextures);
+				if (source->kind == MaterialGraphSourceKind::Document) {
+					// A document's geompropvalue reads become streams as a network's do (CS2, W143).
+					for (std::string& stream : br::materials::MaterialDocumentStreams(source->document, source->documentMaterial)) {
+						if (std::find(record.referencedUvSetNames.begin(), record.referencedUvSetNames.end(), stream) == record.referencedUvSetNames.end() &&
+							std::find(record.referencedStreamNames.begin(), record.referencedStreamNames.end(), stream) == record.referencedStreamNames.end()) {
+							record.referencedStreamNames.push_back(std::move(stream));
+						}
+					}
+				}
 				if (source->kind == MaterialGraphSourceKind::Network) {
 					// The mesh's texture sets, in BuildMaterialUvSetDescriptors' order.
 					std::vector<std::string> uvSets = record.referencedUvSetNames;

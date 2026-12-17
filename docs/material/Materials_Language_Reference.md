@@ -115,9 +115,11 @@ standard shaders.
 
 USD meshes (resolved, OP9.6b): `st` is lower-left by USD convention, and the importer stores it as (s, 1 − t)
 (`USDGeometryExtractor`), top-left like every other stream, so the provider's flip applies. A UsdShade network's
-`texcoord` and its primvar read of `st` see those coordinates, so a procedural on texture coordinates is mirrored in v
-against a USD renderer's; images read as the description path reads them, and `UsdTransform2d` is conjugated by the flip
-(Materials_Cutover.md W144).
+`texcoord` and its primvar read of `st` see st itself (the provider's (u, 1 − v) of the stored (s, 1 − t)), so a
+procedural on texture coordinates reads as a USD renderer's, and `UsdTransform2d` acts on st as USD defines it, with no
+flip (CS2; Materials_Cutover.md W144, D102). `UsdUVTexture`'s `sourceColorSpace` `auto` follows UsdPreviewSurface: the
+file's own colour space, else sRGB for an 8-bit image of three or four channels, raw otherwise (W145); a two-channel
+unsigned normal map (BC5, R8G8) gets its blue reconstructed (W142).
 
 Open:
 - The sign derivation of the stored bitangent for glTF tangents (`tangent.w`) must be checked against today's renderer
@@ -216,7 +218,7 @@ a canonical name. Canonical names:
   (OP9.6b): in a network, a two-component read of a texture set (`st`, or a set the description names) is that set's
   `texcoord`; every other primvar the network reads is a named stream, the mesh's float primvar of that name as a
   one-component set, not flipped (`BindNetworkUvSets`, `BuildMaterialUvSetDescriptors`). A `sourceAsset` document's
-  `geompropvalue` reads are not streams and take their defaults (W143). NIF imports no named streams (Materials_Cutover.md
+  `geompropvalue` reads are streams too: the importer loads the document to name them (CS2, W143). NIF imports no named streams (Materials_Cutover.md
   W93).
 - **Finding.** `geomcolor` has no `default` input; MaterialX says a missing colour is zero. `vertex_color_routing.mtlx`'s
   README line says "missing streams take the defaults": for its `geomcolor` that default is black, not white. The fixture
@@ -311,7 +313,8 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
 - **glTF** builds graphs. The importer writes `GltfMaterialArguments` (SlabCore `MaterialLibrary.h`), not a
   `MaterialDescription`, and the scene cache stores them (`kSceneCacheMaterialVersion`). `br_gltf_material`
   (`BuildGltfMaterial`) calls the brlib functions with numeric arguments. It reads the eight extensions it read before,
-  `KHR_texture_transform` (one per material, the first slot's: Materials_Cutover.md W124), `KHR_materials_iridescence` and
+  `KHR_texture_transform` (per slot, CS2: each slot reads under its own transform; the anisotropy direction turns with its
+  texture's rotation; the proxy row keeps the first, Materials_Cutover.md W158), `KHR_materials_iridescence` and
   `KHR_materials_anisotropy` (typed extensions, §1.10) and `KHR_texture_procedurals` (below).
   `KHR_materials_dispersion` and `KHR_materials_diffuse_transmission` are refused with a warning, the base kept;
   `KHR_materials_variants` is out of scope. A registered kind's base is built in C++ (W123). The material's row comes from
@@ -328,12 +331,13 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   - A shader with `info:implementationSource = sourceAsset` and `info:mtlx:sourceAsset` names a `.mtlx` document (the
     material by `subIdentifier`), loaded through `ORGMaterialsMtlx`: BasicRenderer links MaterialX only through the
     Materials module.
-  - A shader whose id is `ND_open_pbr_surface_surfaceshader`, `ND_gltf_pbr_surfaceshader`,
-    `ND_UsdPreviewSurface_surfaceshader` or `UsdPreviewSurface` is a network: every upstream node becomes a
+  - A shader whose id is `ND_open_pbr_surface_surfaceshader`, `ND_standard_surface_surfaceshader` (or `_100`, with that
+    version's defaults), `ND_gltf_pbr_surfaceshader`, `ND_UsdPreviewSurface_surfaceshader` or `UsdPreviewSurface` is a
+    network: every upstream node becomes a
     `ProceduralGraph` node (an `ND_*` id as itself), built by `BuildSurfaceNetwork` (`MaterialProcedurals.h`) with unset
     shader inputs from `SurfaceShaderInputDefs`. USD's own nodes are written as MaterialX's `usd_preview_surface.mtlx`
     implements them: UsdUVTexture as `ND_image_color4`, `UsdPrimvarReader_*` as `geompropvalue`, UsdTransform2d as scale,
-    `rotate2d` and offset (§1.2 for the v flip). `standard_surface` (W137) and brlib's nodes are refused.
+    `rotate2d` and offset on st (§1.2). brlib's nodes are refused.
   - Primvars a network reads are streams (§1.5).
   - Kept on the description path, with a warning naming the reason: a displacement (W138), content with BRNifly's
     metadata (W139), an unmapped node, a network `CheckSurfaceNetwork` refuses. A network that does not build or a document
@@ -363,9 +367,10 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
 - **Lighting**, in every path (`surfaceLighting.hlsli`: deferred, stochastic, forward/AVBOIT and the path tracer): a Frame
   extension turns the closure's frame before anything reads directions in it. Each extension's factor on the specular is
   per channel: Fresnel `F_ext / Schlick(F0, F90)` at l · h, Frame its anisotropic D G2 over the isotropic one. The factor
-  scales the whole specular, the multiple-scattering lobe included; the albedo and the sampler stay the closure's (W126).
-  Image-based light lights the closure with each Fresnel and Frame extension baked in by `Bake` (W127, closed in OP9.5d); a
-  Frame extension's stretched reflection is not modelled (W134). With no Fresnel or Frame kind registered, these paths
+  scales the single-scattering lobe; the multiple-scattering lobe, the diffuse and the sampler take the closure with each
+  Fresnel and Frame extension baked in by `Bake` (W126, closed in CS2). Image-based light lights the baked closure too (W127),
+  except that a Fresnel extension's single-scattering albedo is the closure's own times the factor at the mirror direction
+  (`MaterialsLightingImageAlbedo`, D107); a Frame extension's stretched reflection is not modelled (W134). With no Fresnel or Frame kind registered, these paths
   compile out.
 - **Fit.** `MATERIALS_FIT_DROP_EXTENSION` bakes a Fresnel or Frame extension into F0, F90 and roughness (`Bake`) before
   it drops it. A Fuzz closure takes no extension of any interface.
@@ -387,7 +392,8 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `example_providers.mtlx.bin`); `MaterialsProviderLibrariesCheck` fails while one differs from the tool's output. At run
   time `LoadProviderLibrary` reads the serialized form (a warning when the document beside it changed since), or the
   document through MaterialX where the host installed the reader (`InstallLibraryDocumentReader`). Diagnostics name the
-  document but no line (W152); MaterialX keeps the first of two siblings with one name, without a diagnostic (W153).
+  document but no line (W152); a name repeated among one element's children is refused before MaterialX reads the document
+(which would keep the first without a word; CS2, W153).
 - **Graph serialization** (SlabCore `MaterialGraphSerial.h`, `kMaterialGraphSerialVersion`): a `MaterialGraph` to bytes
   and back, definitions by name, so a read graph compiles to the same program. Another version fails the read.
 - **The program-set archive** (`Materials/ProgramSetArchive.h`, `MaterialsPrograms/program_set.bin`,
@@ -809,6 +815,4 @@ Fixture: `fold.mtlx` (a sum, an argmax, a parameter fold with and without a defa
 - Half precision for colour-only subgraphs (§2.1); `isfinite` cost on float textures (§2.4); numeric tolerances (§2.5).
 - Analytic noise gradients (§3.3).
 - Handle types beyond 2D (§3.8, W103).
-- From OP9.5-OP9.7: `standard_surface` in USD networks (W137); USD displacement and Skyrim content through networks
-  (W138, W139); stream reads in `sourceAsset` documents (W143); procedurals on USD texture coordinates mirrored in v
-  (W144).
+- From OP9.5-OP9.7: USD displacement and Skyrim content through networks (W138, W139).

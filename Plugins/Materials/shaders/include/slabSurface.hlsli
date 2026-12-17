@@ -391,6 +391,28 @@ SlabSurfaceResponse SlabSurfaceAlbedoThroughput(SlabSurface s, SlabSurfaceClosur
     return through;
 }
 
+// Closure i with its Fresnel and Frame extensions baked by each kind's Bake, in order (a Slab closure; others as they are):
+// what lighting takes the compensation lobe and the diffuse from, and what sampling samples (Materials_Cutover.md W126;
+// surfaceLighting.hlsli MaterialsLightingImageClosure, surfaceSampling.hlsli MaterialsSamplingClosure).
+SlabSurfaceClosure SlabSurfaceBakedClosure(SlabSurface s, uint i)
+{
+    SlabSurfaceClosure closure = s.closures[i];
+    if (closure.kind != SLAB_CLOSURE_KIND_SLAB)
+    {
+        return closure;
+    }
+    [unroll]
+    for (uint e = 0; e < SLAB_SURFACE_MAX_EXTENSIONS; ++e)
+    {
+        [branch]
+        if (e < s.extensionCount && s.extensions[e].closure == i && SlabExtensionKindInterface(s.extensions[e].kind) != SLAB_EXTENSION_INTERFACE_DISTRIBUTION)
+        {
+            closure = SlabExtensionKindBake(s.extensions[e], s.extensions[e].strength, closure);
+        }
+    }
+    return closure;
+}
+
 SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
 {
     SlabSurfaceResponse sum;
@@ -421,7 +443,8 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
         {
             continue;
         }
-        SlabSurfaceResponse r = SlabClosureKindEvaluateLocal(closure, ll, vl);
+        float3 factor = 1.0f.xxx;
+        bool typed = false;
         [unroll]
         for (uint e = 0; e < SLAB_SURFACE_MAX_EXTENSIONS; ++e)
         {
@@ -447,8 +470,21 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
                 {
                     m = SlabExtensionKindModulation(s.extensions[e], alpha, h, frame).xxx;
                 }
-                r.specular *= 1.0f + s.extensions[e].strength * (m - 1.0f);
+                factor *= 1.0f + s.extensions[e].strength * (m - 1.0f);
+                typed = typed || face != SLAB_EXTENSION_INTERFACE_DISTRIBUTION;
             }
+        }
+        // A Slab closure with a Fresnel or Frame extension: the factor on its single-scattering lobe, the compensation lobe and the
+        // diffuse from its baked closure (W126); else the factor on its whole specular.
+        SlabSurfaceResponse r;
+        if (typed && closure.kind == SLAB_CLOSURE_KIND_SLAB)
+        {
+            r = SlabClosureSlabEvaluateExtended(closure, SlabSurfaceBakedClosure(s, i), ll, vl, factor);
+        }
+        else
+        {
+            r = SlabClosureKindEvaluateLocal(closure, ll, vl);
+            r.specular *= factor;
         }
         const SlabSurfaceResponse transfer = SlabSurfaceClosureTransfer(s, closure, l, v);
         sum.diffuse += r.diffuse * transfer.diffuse * ll.z;
@@ -503,7 +539,7 @@ SlabSurfaceLobes SlabSurfaceLobeProbabilities(SlabSurface s, float3 v)
         {
             continue;
         }
-        const SlabSurfaceClosure closure = s.closures[i];
+        const SlabSurfaceClosure closure = SlabSurfaceBakedClosure(s, i);
         const float muV = dot(closure.normal, v);
         if (muV <= 0.0f || closure.weight <= 0.0f)
         {
@@ -545,7 +581,7 @@ float SlabSurfacePdfWithLobes(SlabSurface s, SlabSurfaceLobes lobes, float3 l, f
         {
             break;
         }
-        const SlabSurfaceClosure closure = s.closures[i];
+        const SlabSurfaceClosure closure = SlabSurfaceBakedClosure(s, i);
         const SlabFrame frame = SlabMakeFrame(closure.normal);
         const float3 ll = SlabToLocal(frame, l);
         const float3 vl = SlabToLocal(frame, v);
@@ -599,7 +635,7 @@ SlabSurfaceSampleResult SlabSurfaceSample(SlabSurface s, float3 v, float3 u)
     {
         return result;
     }
-    const SlabSurfaceClosure closure = s.closures[lobe / SLAB_SURFACE_LOBES_PER_CLOSURE];
+    const SlabSurfaceClosure closure = SlabSurfaceBakedClosure(s, lobe / SLAB_SURFACE_LOBES_PER_CLOSURE);
     const SlabFrame frame = SlabMakeFrame(closure.normal);
     const float3 ll = SlabClosureKindSampleLocal(closure, SlabToLocal(frame, v), u.xy, lobe % SLAB_SURFACE_LOBES_PER_CLOSURE);
     result.l = normalize(SlabToWorld(frame, ll));

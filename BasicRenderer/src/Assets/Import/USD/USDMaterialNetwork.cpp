@@ -140,7 +140,7 @@ namespace USDLoader {
 				node.nodedef = nodedef;
 				for (const pxr::UsdShadeInput& input : shader.GetInputs()) {
 					const std::string name = input.GetBaseName().GetString();
-					const slab::mg::SurfaceShaderInputDef* def = slab::mg::FindSurfaceShaderInput(kind, name);
+					const slab::mg::SurfaceShaderInputDef* def = slab::mg::FindSurfaceShaderInput(kind, name, nodedef);
 					if (std::optional<ProceduralInput> in = Input(input, name, def ? def->type : BaseType::Invalid, node.name)) {
 						node.inputs.push_back(std::move(*in));
 					}
@@ -236,8 +236,8 @@ namespace USDLoader {
 
 			// UsdUVTexture as MaterialX's IMP_UsdUVTexture_23: image (colour4: file, fallback, st, wrap modes), times scale, plus bias,
 			// then the output: r, g, b, a extracted; rgb combined from r, g and b as the consumer's colour3 or vector3 (a normal
-			// takes a vector3), rgba the colour4. sourceColorSpace sRGB reads the file as srgb_texture, raw as data; auto reads it
-			// as sRGB when the texture declares an rgb output (its colour), as data otherwise.
+			// takes a vector3), rgba the colour4. sourceColorSpace sRGB reads the file as srgb_texture, raw as data; auto by
+			// UsdPreviewSurface's rule from the file's header (UsdTextureReadsSrgb, CS2 W145).
 			int32_t TextureOutput(const pxr::UsdShadeShader& shader, const std::string& output, BaseType wanted, const std::string& where) {
 				const std::string path = shader.GetPath().GetString();
 				const std::string base = shader.GetPrim().GetName().GetString();
@@ -273,12 +273,7 @@ namespace USDLoader {
 					if (std::optional<ProceduralInput> f = Input(in, "file", BaseType::Filename, where); f && f->hasValue) file = f->text;
 					else if (f) throw Unmapped(where + ": a connected file is not mapped");
 				}
-				std::string space = "auto";
-				if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken("sourceColorSpace"))) {
-					pxr::VtValue v;
-					if (in.Get(&v)) space = Lower(Text(v).value_or("auto"));
-				}
-				const bool srgb = space == "srgb" || (space == "auto" && shader.GetPrim().HasAttribute(pxr::TfToken("outputs:rgb")));
+				const bool srgb = UsdTextureReadsSrgb(shader, file, shader.GetPrim().GetStage());
 				std::vector<ProceduralInput> inputs{ TextInput("file", file, srgb ? "srgb_texture" : "") };
 				std::vector<double> fallback{ 0.0, 0.0, 0.0, 1.0 };
 				if (const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken("fallback"))) {
@@ -301,6 +296,25 @@ namespace USDLoader {
 					}
 				}
 				int32_t tail = Add(Node(base, "ND_image_color4", std::move(inputs)));
+				// A two-channel unsigned texture (BC5, R8G8) has no blue: blue is the unit normal's z from red and green,
+				// 0.5 + 0.5 sqrt(max(1 - x^2 - y^2, 0)) with x = 2r - 1, y = 2g - 1, before scale and bias (CS2, W142; as the
+				// description path reconstructs such a normal).
+				if (const auto header = ReadUsdImageHeader(file, shader.GetPrim().GetStage()); header && header->twoChannelUnorm) {
+					const auto extract = [&](int c) { return Add(Node(base + "_texel_" + "rgba"[c], "ND_extract_color4", { LinkInput("in", tail), ValueInput("index", { double(c) }) })); };
+					const auto signedOf = [&](int32_t channel, const char* name) {
+						const int32_t twice = Add(Node(base + "_" + name + "2", "ND_multiply_float", { LinkInput("in1", channel), ValueInput("in2", { 2.0 }) }));
+						return Add(Node(base + "_" + name + "s", "ND_subtract_float", { LinkInput("in1", twice), ValueInput("in2", { 1.0 }) }));
+					};
+					const int32_t r = extract(0), g = extract(1), a = extract(3);
+					const int32_t xy = Add(Node(base + "_xy", "ND_combine2_vector2", { LinkInput("in1", signedOf(r, "x")), LinkInput("in2", signedOf(g, "y")) }));
+					const int32_t d = Add(Node(base + "_xy2", "ND_dotproduct_vector2", { LinkInput("in1", xy), LinkInput("in2", xy) }));
+					const int32_t rest = Add(Node(base + "_z2", "ND_subtract_float", { ValueInput("in1", { 1.0 }), LinkInput("in2", d) }));
+					const int32_t clamped = Add(Node(base + "_z2c", "ND_max_float", { LinkInput("in1", rest), ValueInput("in2", { 0.0 }) }));
+					const int32_t z = Add(Node(base + "_z", "ND_sqrt_float", { LinkInput("in", clamped) }));
+					const int32_t half = Add(Node(base + "_zh", "ND_multiply_float", { LinkInput("in1", z), ValueInput("in2", { 0.5 }) }));
+					const int32_t b = Add(Node(base + "_zb", "ND_add_float", { LinkInput("in1", half), ValueInput("in2", { 0.5 }) }));
+					tail = Add(Node(base + "_rgz", "ND_combine4_color4", { LinkInput("in1", r), LinkInput("in2", g), LinkInput("in3", b), LinkInput("in4", a) }));
+				}
 				for (const auto& [usd, nodedef, identity] : { std::tuple{ "scale", "ND_multiply_color4", 1.0 }, std::tuple{ "bias", "ND_add_color4", 0.0 } }) {
 					const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken(usd));
 					if (!in) continue;
@@ -349,9 +363,9 @@ namespace USDLoader {
 				return index;
 			}
 
-			// UsdTransform2d as MaterialX's IMP_UsdTransform2d (in * scale, rotate2d by -rotation, + translation), between two flips
-			// of v: the importer stores a USD primvar's texture coordinate as (s, 1 - t) (USDGeometryExtractor), and the transform
-			// acts on (s, t).
+			// UsdTransform2d as MaterialX's IMP_UsdTransform2d (in * scale, rotate2d by -rotation, + translation), on st as USD
+			// states it: the importer stores a primvar's texture coordinate as (s, 1 - t) (USDGeometryExtractor) and the host's
+			// texcoord returns (u, 1 - v), so a network's texcoord is st already (CS2, W144: no flip around the transform).
 			int32_t Transform2d(const pxr::UsdShadeShader& shader, const std::string& where) {
 				const std::string key = shader.GetPath().GetString();
 				if (const auto found = m_built.find(key); found != m_built.end()) return found->second;
@@ -363,18 +377,13 @@ namespace USDLoader {
 					}
 					return ValueInput(name, std::move(fallback));
 				};
-				const auto flip = [&](ProceduralInput in, const std::string& name) {
-					const int32_t m = Add(Node(name + "_flip", "ND_multiply_vector2", { std::move(in), ValueInput("in2", { 1.0, -1.0 }) }));
-					return Add(Node(name + "_unflip", "ND_add_vector2", { LinkInput("in1", m), ValueInput("in2", { 0.0, 1.0 }) }));
-				};
-				const int32_t st = flip(input("in", "in1", BaseType::Vector2, { 0.0, 0.0 }), base + "_in");
-				const int32_t scaled = Add(Node(base + "_applyscale", "ND_multiply_vector2", { LinkInput("in1", st), input("scale", "in2", BaseType::Vector2, { 1.0, 1.0 }) }));
+				const int32_t scaled = Add(Node(base + "_applyscale", "ND_multiply_vector2", { input("in", "in1", BaseType::Vector2, { 0.0, 0.0 }),
+					input("scale", "in2", BaseType::Vector2, { 1.0, 1.0 }) }));
 				const int32_t amount = Add(Node(base + "_invrot", "ND_multiply_float", { ValueInput("in1", { -1.0 }), input("rotation", "in2", BaseType::Float, { 0.0 }) }));
 				const int32_t rotated = Add(Node(base + "_applyrot", "ND_rotate2d_vector2", { LinkInput("in", scaled), LinkInput("amount", amount) }));
 				const int32_t offset = Add(Node(base + "_applyoffset", "ND_add_vector2", { LinkInput("in1", rotated), input("translation", "in2", BaseType::Vector2, { 0.0, 0.0 }) }));
-				const int32_t index = flip(LinkInput("in1", offset), base + "_out");
-				m_built.emplace(key, index);
-				return index;
+				m_built.emplace(key, offset);
+				return offset;
 			}
 
 			ProceduralGraph m_g;

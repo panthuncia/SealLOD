@@ -324,6 +324,7 @@ private:
 		// The material's technique (OP6.5): its raster flags and whether it blends, for the program key (UpdateRowRasterKeys).
 		uint32_t techniqueRasterFlags = 0;
 		bool techniqueBlend = false;
+		uint32_t descriptionCoverageUvSet = 0; // DescriptionCoverageUvSet of the row's description (CS2, W7)
 	};
 	std::vector<MaterialGpuUploadSignature> m_materialUploadSignatures;
 	void JournalMaterialRow(unsigned int materialSlot);

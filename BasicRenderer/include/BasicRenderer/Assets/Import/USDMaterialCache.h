@@ -27,7 +27,11 @@ namespace USDMaterialCache {
 // Version 13: the material's source (Materials_Overhaul_Plan.md §11.5 OP9.6, Q2 (b)): an entry whose program is built from a
 // UsdShade network or a MaterialX document stores that source (its kind, the network's nodes, the shader node, the document and
 // material) after its row's description, so a replay binds the same program as a fresh import.
-inline constexpr std::uint32_t kManifestVersion = 13;
+// Version 14 (CS2): a texture binding's resolved colour space (TextureAndConstant::sourceColorSpace, W145 and D100), so a
+// replay decodes as a fresh import; a network's UsdTransform2d without the v flips (W144).
+// Version 15 (CS2, D105): the source file's last write time, so an edited source is imported again (0 when the identifier
+// names no file, which is not checked).
+inline constexpr std::uint32_t kManifestVersion = 15;
 
 struct AssemblyMaterialEntry {
 	CLodCacheLoader::MeshCacheIdentity identity;

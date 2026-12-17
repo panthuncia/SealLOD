@@ -749,6 +749,103 @@ namespace {
 				1.0e-2, "max |a - b| / max(|b|, 1e-3) over 210 pairs");
 			++cases;
 		}
+		// W126 (CS2): a Fresnel or Frame factor scales the single-scattering lobe only; the compensation lobe and the diffuse come
+		// from the closure with the extension baked. A white furnace (F0 = F90 = 1, no diffuse) under a strong anisotropy keeps
+		// its energy near 1, and a white dielectric (diffuse albedo 1) under a film reflects no more than it receives.
+		{
+			const auto albedo = [&](const SlabSurfaceModel& m, Vec3 v) {
+				// Cosine-weighted stratified directions: E = pi / N sum f cos / cos = mean of pi f.
+				constexpr int kSide = 96;
+				double sum = 0.0;
+				for (int a = 0; a < kSide; ++a) {
+					for (int b = 0; b < kSide; ++b) {
+						const double u0 = (a + 0.5) / kSide, u1 = (b + 0.5) / kSide;
+						const double r = std::sqrt(u0), phi = 2.0 * kPi * u1;
+						const Vec3 l{ r * std::cos(phi), r * std::sin(phi), std::sqrt((std::max)(1.0 - u0, 0.0)) };
+						if (l.z <= 1.0e-6) continue;
+						sum += m.Evaluate(l, v).Total().x / l.z;
+					}
+				}
+				return kPi * sum / (kSide * kSide);
+			};
+			SlabParameters white;
+			white.diffuseAlbedo = Splat(0.0);
+			white.f0 = Splat(1.0);
+			white.f90 = Splat(1.0);
+			white.roughness = 0.6;
+			const Vec3 n{ 0.0, 0.0, 1.0 };
+			const SlabSurfaceModel plain = surfaceOf(white, n, {});
+			const SlabSurfaceModel stretched = surfaceOf(white, n, { words(AnisotropyExtension(), { 0.9, 1.0, 0.0, 0.0 }, 1.0) });
+			// Before W126: the anisotropic factor on the base's whole specular, compensation lobe included.
+			const RecordExtension stretchWords = words(AnisotropyExtension(), { 0.9, 1.0, 0.0, 0.0 }, 1.0);
+			SurfaceExtension stretch;
+			stretch.kind = stretchWords.kind;
+			stretch.payload = KindOf(stretchWords.kind).PayloadOf(stretchWords.words);
+			stretch.strength = 1.0;
+			const LocalFrame turned = AnisotropyExtension().TangentFrame(stretch, MakeLocalFrame(n));
+			const auto stretchedBefore = [&](Vec3 v) {
+				constexpr int kSide = 96;
+				double sum = 0.0;
+				for (int a = 0; a < kSide; ++a) {
+					for (int b = 0; b < kSide; ++b) {
+						const double u0 = (a + 0.5) / kSide, u1 = (b + 0.5) / kSide;
+						const double r = std::sqrt(u0), phi = 2.0 * kPi * u1;
+						const Vec3 l{ r * std::cos(phi), r * std::sin(phi), std::sqrt((std::max)(1.0 - u0, 0.0)) };
+						if (l.z <= 1.0e-6) continue;
+						const double m = AnisotropyExtension().FrameModulation(stretch, white.roughness * white.roughness, turned.ToLocal(l), turned.ToLocal(v));
+						sum += plain.Evaluate(l, v).specular.x * m / l.z;
+					}
+				}
+				return kPi * sum / (kSide * kSide);
+			};
+			double worstPlain = 0.0, worstStretched = 0.0, worstBefore = 0.0;
+			for (const double mu : { 0.3, 0.6, 0.95 }) {
+				const Vec3 v{ std::sqrt(1.0 - mu * mu), 0.0, mu };
+				worstPlain = (std::max)(worstPlain, std::abs(albedo(plain, v) - 1.0));
+				worstStretched = (std::max)(worstStretched, std::abs(albedo(stretched, v) - 1.0));
+				worstBefore = (std::max)(worstBefore, std::abs(stretchedBefore(v) - 1.0));
+			}
+			std::printf("W126 furnace: |E - 1| isotropic %.4f, anisotropy 0.9 %.4f (before W126 %.4f)\n", worstPlain, worstStretched, worstBefore);
+			Within("W126: a white furnace under anisotropy keeps its energy", worstStretched, 0.06, "the RMS bake's compensation");
+			SlabParameters dielectric1;
+			dielectric1.diffuseAlbedo = Splat(1.0);
+			dielectric1.f0 = Splat(0.04);
+			dielectric1.roughness = 0.4;
+			const SlabSurfaceModel film = surfaceOf(dielectric1, n, { words(ThinFilmExtension(), { 1.0, 380.0, 1.6 }, 1.0) });
+			// Before W126 the factor scaled the base's whole specular and the diffuse kept the base's complement.
+			const SlabSurfaceModel bare = surfaceOf(dielectric1, n, {});
+			const RecordExtension filmWords = words(ThinFilmExtension(), { 1.0, 380.0, 1.6 }, 1.0);
+			SurfaceExtension filmExtension;
+			filmExtension.kind = filmWords.kind;
+			filmExtension.payload = KindOf(filmWords.kind).PayloadOf(filmWords.words);
+			filmExtension.strength = 1.0;
+			const auto before = [&](Vec3 v) {
+				constexpr int kSide = 96;
+				double sum = 0.0;
+				for (int a = 0; a < kSide; ++a) {
+					for (int b = 0; b < kSide; ++b) {
+						const double u0 = (a + 0.5) / kSide, u1 = (b + 0.5) / kSide;
+						const double r = std::sqrt(u0), phi = 2.0 * kPi * u1;
+						const Vec3 l{ r * std::cos(phi), r * std::sin(phi), std::sqrt((std::max)(1.0 - u0, 0.0)) };
+						if (l.z <= 1.0e-6) continue;
+						const SurfaceResponse f = bare.Evaluate(l, v);
+						const Vec3 h = Normalize(l + v);
+						const Vec3 x = ThinFilmExtension().FresnelFactor(filmExtension, Splat(0.04), Splat(1.0), std::clamp(Dot(l, h), 0.0, 1.0));
+						sum += (f.specular.x * x.x + f.diffuse.x) / l.z;
+					}
+				}
+				return kPi * sum / (kSide * kSide);
+			};
+			double most = 0.0, mostBefore = 0.0;
+			for (const double mu : { 0.2, 0.5, 0.9 }) {
+				const Vec3 v{ std::sqrt(1.0 - mu * mu), 0.0, mu };
+				most = (std::max)(most, albedo(film, v));
+				mostBefore = (std::max)(mostBefore, before(v));
+			}
+			std::printf("W126 film over a white dielectric: largest E %.4f (before W126 %.4f)\n", most, mostBefore);
+			Within("W126: a film over a white dielectric reflects about what it receives", (std::max)(most - 1.0, 0.0), 0.03,
+				"3%: the diffuse's complement is the baked closure's (Schlick at the film's average F), not the film's own albedo per direction");
+		}
 		// A Fresnel or Frame extension on a Fuzz closure is refused, as a Distribution one is.
 		{
 			RecordSurface s;
