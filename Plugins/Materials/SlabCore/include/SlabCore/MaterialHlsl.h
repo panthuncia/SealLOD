@@ -25,7 +25,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "SlabCore/MaterialFeedback.h"
@@ -210,6 +212,10 @@ namespace slab::mg {
 	// "MaterialsPrograms/" and "p_<key>.hlsli".
 	inline constexpr const char *kProgramsIncludePrefix = "MaterialsPrograms/";
 	std::string ProgramSourceFileName(const ProgramHash &program);
+	// The generator version a program file names in its first line (GenerateProgramHlsl's header); nullopt for text that does not
+	// start with that header (a dispatch, another generator's file). A file naming another version than kHlslGeneratorVersion was
+	// written by another build: its name hashes the version (ProgramSourceKey), so this build never names it.
+	std::optional<uint32_t> ProgramSourceGeneratorVersion(std::string_view text);
 
 	// FNV-1a 32 of an input name: the id MaterialsHostInput switches on.
 	uint32_t HlslInputId(std::string_view name);

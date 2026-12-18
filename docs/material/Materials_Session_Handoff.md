@@ -325,6 +325,13 @@ retaken once, as OP9.3b did).
   when a library registers it; the preprocess registers the same libraries first, so a warm run compiles nothing.
 - **Generator bumps make the preprocess cold.** OP8.1-OP8.4's generator changes (12 to 15) each cost a cold preprocess
   (669-939 s). A comment-only shader edit recompiles nothing.
+- **A full demo recompile is about 13.5 minutes** (D137, D138; 2026-12-18): an edit that changes a header every material includes
+  recompiles 783 shaders in the demo preprocess (813 s: manifest replay 376 s at 24 in flight, program phase 436 s, bound by the path
+  tracer's slowest closest hits). It was 33-35 minutes while the replay compiled every earlier generator's programs; those lines are now
+  skipped ("Compile manifest replay: N of M recorded lines skipped" in the log). A comment-only edit, or going back to a state the
+  store holds, costs about a minute. Pass `SARP_SHADER_CACHE_DIAGNOSTICS=1` to the gate to log each compile with its time. A probe
+  that compiles the tree twice over can push the store past its 4096 MB limit, and the next start then evicts the state you return to:
+  raise `SARP_SHADER_STORE_MAX_MB` for such runs (launches take it through `--post-env`).
 - **Usage reservations.** A first use through a usage reservation applies the material row before the material is in
   `m_activeMaterialsByID`. Read per-material state from the row or entry.
 - **New buckets need preprocess pipelines.** A new raster bucket or program kind needs its pipelines in the preprocess

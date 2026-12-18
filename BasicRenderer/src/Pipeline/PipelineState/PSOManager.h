@@ -113,6 +113,9 @@ public:
         // prefix, such as a material program's file) is not in this process's folder: not a compile failure.
         std::size_t sourceMissing = 0;
         std::size_t failed = 0; // lines dropped because they no longer compile
+        // Lines skipped, not compiled, because a generated include they name is one this build no longer makes
+        // (br::RegisterRetiredSourceCheck): kept in the manifest.
+        std::size_t retired = 0;
     };
     RecordedShaderReplay PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {});
     // Compiles again, with `value`, every recorded bundle that has the define `name`: a generated include the host replaces

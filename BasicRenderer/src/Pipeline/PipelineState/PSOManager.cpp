@@ -7,6 +7,8 @@
 #include <ORGModuleServices/CompileFlightRegistry.h>
 
 #include <algorithm>
+#include <numeric>
+#include <thread>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -829,6 +831,33 @@ void br::RegisterShaderIncludePrefix(std::string_view prefix, const std::filesys
 void br::UnregisterShaderIncludePrefix(std::string_view prefix)
 {
     org::services::UnregisterShaderIncludePrefix(prefix);
+}
+
+namespace {
+
+struct RetiredSourceChecks {
+    std::mutex mutex;
+    std::vector<std::pair<std::string, std::function<bool(const std::filesystem::path&)>>> checks;
+};
+
+RetiredSourceChecks& GetRetiredSourceChecks()
+{
+    static RetiredSourceChecks checks;
+    return checks;
+}
+
+} // namespace
+
+void br::RegisterRetiredSourceCheck(std::string_view prefix, std::function<bool(const std::filesystem::path&)> retired)
+{
+    auto& registry = GetRetiredSourceChecks();
+    std::scoped_lock lock(registry.mutex);
+    for (auto& [existing, check] : registry.checks) {
+        if (existing != prefix) continue;
+        check = std::move(retired);
+        return;
+    }
+    registry.checks.emplace_back(std::string(prefix), std::move(retired));
 }
 
 // A device rejected bytecode the store returned: drop that artifact, so the next request builds it from source.
@@ -1821,6 +1850,55 @@ std::string MissingGeneratedInclude(const RecordedShaderBundle& recorded)
     return {};
 }
 
+// A generated include a recorded line names that this build no longer makes (br::RegisterRetiredSourceCheck): a define whose value
+// is a quoted path under a prefix with a check that says so. Empty when there is none. Each file is checked once per replay.
+class RetiredGeneratedIncludes {
+public:
+    RetiredGeneratedIncludes()
+    {
+        auto& registry = GetRetiredSourceChecks();
+        std::scoped_lock lock(registry.mutex);
+        m_checks = registry.checks;
+    }
+
+    std::string Find(const RecordedShaderBundle& recorded)
+    {
+        if (m_checks.empty()) return {};
+        const auto prefixes = org::services::ShaderIncludePrefixes();
+        for (const auto& define : recorded.bundle.defines) {
+            if (!define.Value) continue;
+            std::string value = ws2s(define.Value);
+            if (value.size() < 3 || value.front() != '"' || value.back() != '"') continue;
+            value = value.substr(1, value.size() - 2);
+            for (const auto& [prefix, check] : m_checks) {
+                if (!value.starts_with(prefix)) continue;
+                for (const auto& entry : prefixes) {
+                    if (entry.prefix != prefix) continue;
+                    if (Retired(value, entry.directory / value.substr(prefix.size()), check)) return value;
+                }
+            }
+        }
+        return {};
+    }
+
+private:
+    bool Retired(const std::string& value, const std::filesystem::path& file, const std::function<bool(const std::filesystem::path&)>& check)
+    {
+        {
+            std::scoped_lock lock(m_mutex);
+            if (const auto found = m_known.find(value); found != m_known.end()) return found->second;
+        }
+        const bool retired = check(file);
+        std::scoped_lock lock(m_mutex);
+        m_known.emplace(value, retired);
+        return retired;
+    }
+
+    std::vector<std::pair<std::string, std::function<bool(const std::filesystem::path&)>>> m_checks;
+    std::mutex m_mutex;
+    std::unordered_map<std::string, bool> m_known;
+};
+
 // The library whose slots a recorded library is on; null when it is on its own.
 std::unique_ptr<RecordedShaderBundle> RecordedSlotsLibrary(const RecordedShaderBundle& recorded)
 {
@@ -1857,6 +1935,10 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
     std::atomic<std::size_t> resolved{ 0 };
     std::atomic<std::size_t> failed{ 0 };
     std::atomic<std::size_t> sourceMissing{ 0 };
+    std::atomic<std::size_t> retired{ 0 };
+    std::string firstRetired;
+    std::mutex firstRetiredMutex;
+    RetiredGeneratedIncludes retiredIncludes;
     std::vector<uint8_t> keep(lines.size(), 0);
     const auto compileLibrary = [this](const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines) {
         return CompileShaderLibraryForBackend(info, defines, rhi::Backend::D3D12);
@@ -1869,16 +1951,41 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
             if (!recorded || !recorded->library || !recorded->library->fixedSlots || !sources.insert(recorded->library->fixedSlots->source).second) continue;
             try {
                 const auto source = RecordedSlotsLibrary(*recorded);
-                if (MissingGeneratedInclude(*source).empty()) compileLibrary(*source->library, source->bundle.defines);
+                // A retired line's slot library is not compiled either: only the lines on its slots would read it.
+                if (MissingGeneratedInclude(*source).empty() && retiredIncludes.Find(*recorded).empty() && retiredIncludes.Find(*source).empty())
+                    compileLibrary(*source->library, source->bundle.defines);
             }
             catch (const std::exception&) {
                 // The lines on its slots fail with it below, and are dropped.
             }
         }
     }
-    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundles", lines.size(), [&](std::size_t index) {
+    // Ray tracing libraries first: a closest hit with its material program inlined is the longest compile here (one to three
+    // minutes under load), and started last it ran alone after every other line was done. Each lane takes the next line in that
+    // order until none is left, so a lane that drew a long compile holds no other line back.
+    std::vector<std::size_t> order(lines.size());
+    std::iota(order.begin(), order.end(), std::size_t{ 0 });
+    const std::string libraryLine = std::string(kManifestLibrary) + kManifestField;
+    std::ranges::stable_partition(order, [&](std::size_t index) { return lines[index].starts_with(libraryLine); });
+    const auto replayLine = [&](std::size_t index) {
         const auto recorded = ParseShaderBundle(lines[index]);
+        std::string retiredInclude;
         if (recorded) {
+            retiredInclude = retiredIncludes.Find(*recorded);
+            if (retiredInclude.empty()) {
+                if (const auto source = RecordedSlotsLibrary(*recorded)) retiredInclude = retiredIncludes.Find(*source);
+            }
+        }
+        if (!retiredInclude.empty()) {
+            // Recorded by a build whose generated files this one never names (another generator version's program, or a dispatch
+            // over one): no launch of this build requests it. Kept in the manifest, as a line this build did not record.
+            keep[index] = 1;
+            if (retired.fetch_add(1, std::memory_order_relaxed) == 0u) {
+                std::scoped_lock lock(firstRetiredMutex);
+                firstRetired = retiredInclude;
+            }
+        }
+        else if (recorded) {
             std::string missing = MissingGeneratedInclude(*recorded);
             if (missing.empty()) {
                 if (const auto source = RecordedSlotsLibrary(*recorded)) missing = MissingGeneratedInclude(*source);
@@ -1906,6 +2013,12 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
         }
         const auto done = completed.fetch_add(1, std::memory_order_relaxed) + 1;
         if (progress) progress(done, lines.size());
+    };
+    std::atomic<std::size_t> next{ 0 };
+    const std::size_t lanes = (std::min)(lines.size(), std::size_t{ 4 } * (std::max)(1u, std::thread::hardware_concurrency()));
+    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundles", lanes, [&](std::size_t) {
+        for (std::size_t taken = next.fetch_add(1, std::memory_order_relaxed); taken < order.size(); taken = next.fetch_add(1, std::memory_order_relaxed))
+            replayLine(order[taken]);
     });
     // Keeps what compiled, and whatever the runtime recorded meanwhile.
     auto& manifest = GetShaderBundleManifest();
@@ -1918,7 +2031,11 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
         out << lines[index] << '\n';
         manifest.lines.insert(lines[index]);
     }
-    return { resolved.load(), sourceMissing.load(), failed.load() };
+    if (retired.load() != 0u) {
+        spdlog::info("Compile manifest replay: {} of {} recorded lines skipped: they name generated files this build no longer makes (such as '{}')",
+            retired.load(), lines.size(), firstRetired);
+    }
+    return { resolved.load(), sourceMissing.load(), failed.load(), retired.load() };
 }
 
 std::size_t PSOManager::PrecompileRecordedShaderBundlesWithDefine(const std::wstring& name, const std::wstring& value)

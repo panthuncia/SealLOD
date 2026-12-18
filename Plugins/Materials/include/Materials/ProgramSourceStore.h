@@ -85,6 +85,11 @@ namespace materials {
 		Written Ensure(const slab::mg::GeneratedProgram &source);
 		// Copies archived program and dispatch files missing from the generated folder; returns the files copied.
 		size_t RestoreArchived();
+		// Whether this build can no longer make a generated file (a file of the generated folder or the archive): a program file
+		// another generator version wrote (its name hashes the version, so this build never names it), or a dispatch that includes
+		// one. No launch of this build includes such a file, so a recorded pipeline that names one is never requested again: the
+		// compile manifest's replay skips it. False for a file it cannot read.
+		static bool Retired(const std::filesystem::path &file);
 
 		// Adds a displacement case (`key`: the slice's displacementKey) and, when it is new, makes the dispatch over the set the
 		// target. A program whose slice has the same key shares the case. False when a program with another slice already holds

@@ -24,6 +24,7 @@
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProviders.h>
 
+#include "BasicRenderer/Extensions/ShaderCompilationTypes.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
 #include "BasicRenderer/Pipeline/PSOFlags.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
@@ -285,6 +286,13 @@ namespace br::render {
 			return true;
 		}();
 		(void)filtered;
+		// Program files and dispatches another generator version wrote: the compile manifest's replay skips the pipelines that name
+		// them (they are never requested again), which after a shader edit were most of a full recompile's work.
+		static const bool retiredCheck = [] {
+			br::RegisterRetiredSourceCheck(slab::mg::kProgramsIncludePrefix, &::materials::ProgramSourceStore::Retired);
+			return true;
+		}();
+		(void)retiredCheck;
 		return store;
 	}
 

@@ -80,6 +80,27 @@ namespace materials {
 		return result;
 	}
 
+	bool ProgramSourceStore::Retired(const std::filesystem::path &file) {
+		std::string text;
+		if (!ReadFileBytes(file, text)) return false;
+		if (const auto version = slab::mg::ProgramSourceGeneratorVersion(text)) return *version != slab::mg::kHlslGeneratorVersion;
+		// A dispatch (d_, c_, r_): it includes the programs it is over, each from the same folder.
+		const std::string_view include = "#include \"";
+		const std::string_view programs = slab::mg::kProgramsIncludePrefix;
+		for (size_t at = text.find(include); at != std::string::npos; at = text.find(include, at + include.size())) {
+			const size_t start = at + include.size();
+			const size_t end = text.find('"', start);
+			if (end == std::string::npos) break;
+			const std::string_view path = std::string_view(text).substr(start, end - start);
+			if (!path.starts_with(programs) || !path.substr(programs.size()).starts_with("p_")) continue;
+			std::string program;
+			const std::filesystem::path included = file.parent_path() / std::string(path.substr(programs.size()));
+			if (!ReadFileBytes(included, program)) continue;
+			if (const auto version = slab::mg::ProgramSourceGeneratorVersion(program); version && *version != slab::mg::kHlslGeneratorVersion) return true;
+		}
+		return false;
+	}
+
 	size_t ProgramSourceStore::RestoreArchived() {
 		const std::filesystem::path from = m_archive.Directory();
 		const std::filesystem::path to = m_generated.Directory();

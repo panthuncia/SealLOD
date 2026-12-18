@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <exception>
 #include <format>
+#include <thread>
 #include <unordered_set>
 
 #include <spdlog/spdlog.h>
@@ -126,23 +127,43 @@ namespace br::render {
 				result.failed.push_back(std::format("the path tracer's library ({} defines)", mains[m].size()));
 			}
 		}
+		// A closest hit's store key holds its main library's slot lists, not the main's defines: mains whose lists are equal (a lens
+		// that adds no slot) give the same closest hits. Each program compiles once per distinct list and counts for every main
+		// with it; before, the workers on the other mains waited for that compile in flight, holding their share of the loop.
+		std::vector<std::vector<size_t>> sharing; // per distinct slot list: the mains with it, the first compiling
+		for (size_t m = 0; m < mains.size(); ++m) {
+			const auto& slots = libraries[m].slotNames;
+			if (!slots) continue;
+			const auto same = std::ranges::find_if(sharing, [&](const std::vector<size_t>& group) {
+				const auto& other = *libraries[group.front()].slotNames;
+				return other.mandatory == slots->mandatory && other.optional == slots->optional;
+			});
+			if (same != sharing.end()) same->push_back(m);
+			else sharing.push_back({ m });
+		}
 		std::atomic<size_t> compiled{ 0 };
 		std::mutex failedMutex;
-		const size_t count = binDefines.size() * mains.size();
-		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries", count, [&](std::size_t work) {
-			const size_t index = work % binDefines.size();
-			const ShaderLibraryBundle& main = libraries[work / binDefines.size()];
-			if (!main.slotNames) return;
-			const PathTraceProgramLibrary library = MakePathTraceProgramLibrary(binDefines[index], index < proxy.size() && proxy[index]);
-			if (library.library.path.empty()) return;
-			try {
-				CompileProgramLibrary(kPathTraceLibrary, kPathTraceTarget, {}, main.slotNames.get(), library.library);
-				compiled.fetch_add(1, std::memory_order_relaxed);
-			} catch (const std::exception& error) {
-				spdlog::error("Path tracer program closest hits: {} did not compile: {}", library.hitGroup, error.what());
-				std::scoped_lock lock(failedMutex);
-				const size_t lensSet = work / binDefines.size();
-				result.failed.push_back(library.hitGroup + (lensSet == 0 ? std::string() : std::format(" (lens set {})", lensSet)));
+		const size_t count = binDefines.size() * sharing.size();
+		// Each lane takes the next closest hit until none is left: their compiles take from seconds to minutes, so a lane that
+		// drew a long one holds no other back.
+		std::atomic<size_t> next{ 0 };
+		const size_t lanes = (std::min)(count, size_t{ 4 } * (std::max)(1u, std::thread::hardware_concurrency()));
+		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries", lanes, [&](std::size_t) {
+			for (size_t work = next.fetch_add(1, std::memory_order_relaxed); work < count; work = next.fetch_add(1, std::memory_order_relaxed)) {
+				const size_t index = work % binDefines.size();
+				const std::vector<size_t>& group = sharing[work / binDefines.size()];
+				const ShaderLibraryBundle& main = libraries[group.front()];
+				const PathTraceProgramLibrary library = MakePathTraceProgramLibrary(binDefines[index], index < proxy.size() && proxy[index]);
+				if (library.library.path.empty()) continue;
+				try {
+					CompileProgramLibrary(kPathTraceLibrary, kPathTraceTarget, {}, main.slotNames.get(), library.library);
+					compiled.fetch_add(group.size(), std::memory_order_relaxed);
+				} catch (const std::exception& error) {
+					spdlog::error("Path tracer program closest hits: {} did not compile: {}", library.hitGroup, error.what());
+					std::scoped_lock lock(failedMutex);
+					for (const size_t lensSet : group)
+						result.failed.push_back(library.hitGroup + (lensSet == 0 ? std::string() : std::format(" (lens set {})", lensSet)));
+				}
 			}
 		});
 		result.compiled = compiled.load();

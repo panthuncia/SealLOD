@@ -3,6 +3,7 @@
 #include <directx/d3d12.h>
 #include <wrl.h>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -92,6 +93,11 @@ namespace br {
 // records the files actually read, so an edit under directory rebuilds what used it.
 void RegisterShaderIncludePrefix(std::string_view prefix, const std::filesystem::path& directory);
 void UnregisterShaderIncludePrefix(std::string_view prefix);
+// A check for files under a registered prefix that this build can no longer make: generated files whose name hashes their
+// generator's version (the materials module's programs, and the dispatches that include them). The compile manifest's replay
+// (PSOManager::PrecompileRecordedShaderBundles) skips a recorded pipeline whose defines name such a file, since no launch of
+// this build requests it again; the line stays in the manifest. One check per prefix; registering again replaces it.
+void RegisterRetiredSourceCheck(std::string_view prefix, std::function<bool(const std::filesystem::path&)> retired);
 
 // The renderer's own prefixes (src/Integrations/BrModuleShaderRoots.cpp): the shader roots of the modules it links (CLod, the
 // VSM, transparency, terrain, stochastic lighting, CORTAO, the depth pyramid), each module's prefix for the renderer's
