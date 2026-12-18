@@ -8,7 +8,8 @@
 // listed in Builtin::SlabTiles::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Builtin::SlabTiles::PixelList
 // from GetRootDeferredTileListBase() (the small class's list, then the general class's).
 // DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
-// skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures. Undefined, any pixel (the grid and complex-tile
+// skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures, 6 a complex pixel of one closure (small or
+// general, D133). Undefined, any pixel (the grid and complex-tile
 // dispatches; the complex tiles skip 4-closure pixels, which the general4 pixel list shades in the tiles mode too).
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
@@ -18,6 +19,11 @@
 // for the format's 4 closures.
 #define FORM_SURFACE_CLASS 4
 #define MATERIALS_FORM_MAX_CLOSURES 4
+#elif defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 6
+// The complex pixels of one closure (slabTileClassify.hlsl's single list; D133): the general surface sized for one closure. Sized
+// for 3, an anisotropic or F82 metal's deferred shading cost 3.4x (stochastic mode) on a full-screen card.
+#define FORM_SURFACE_CLASS 4
+#define MATERIALS_FORM_MAX_CLOSURES 1
 #elif defined(DEFERRED_FORM_CLASS)
 #define FORM_SURFACE_CLASS DEFERRED_FORM_CLASS
 #if DEFERRED_FORM_CLASS == 2

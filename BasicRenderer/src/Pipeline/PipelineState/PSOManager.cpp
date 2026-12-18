@@ -917,10 +917,11 @@ br::ComputePipelineDesc PSOManager::DeferredPipelineDesc(UINT psoFlags, uint32_t
     // Dispatch classification (P4.2): where the pixel comes from, and the lighting class compiled (storage layout 7, plan
     // §6.3: 2 simple, 3 small, 4 general; none: any pixel). Variants: 0 grid, 1 tile list, 2 tile list simple, 3 pixel list
     // small, 4 grid simple, 5 pixel list general, 6 pixel list general4 (deferred.hlsl's class 5: the general class with 4
-    // closures, for compiled programs; docs/material/Materials_Program_Bins.md).
-    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2", L"2" };
-    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4", L"5" };
-    const uint32_t clamped = std::min<uint32_t>(variant, 6u);
+    // closures, for compiled programs; docs/material/Materials_Program_Bins.md), 7 pixel list single (class 6: the general
+    // class sized for one closure, for the complex pixels of one closure; D133).
+    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2", L"2", L"2" };
+    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4", L"5", L"6" };
+    const uint32_t clamped = std::min<uint32_t>(variant, 7u);
     defines.push_back({ L"DEFERRED_DISPATCH", dispatchValues[clamped] });
     if (classValues[clamped]) {
         defines.push_back({ L"DEFERRED_FORM_CLASS", classValues[clamped] });

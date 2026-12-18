@@ -84,9 +84,13 @@ Deferred dispatches (`DeferredShadingPass.h`, `SlabTileClassificationPasses.h`):
 | 3 | small pixel list | small |
 | 4 | screen grid | simple |
 | 5 | general pixel list | general |
+| 6 | general4 pixel list | general, 4 closures |
+| 7 | single pixel list | small or general, 1 closure (the general surface sized for one closure; D133) |
 
-The tile args hold 14 uints: small pixels at word 6, general pixels at word 10 (byte 40). The pixel list is twice
-`GeneralPixelListBase(tiles)`: the small list, then the general list.
+The tile args hold 22 uints: small pixels at word 6, general pixels at word 10 (byte 40), general4 at word 14 (byte 56),
+single at word 18 (byte 72). The pixel list is four times `GeneralPixelListBase(tiles)`: the small, general, general4 and
+single lists. A complex pixel of one closure (an extension, a lone glint or fuzz) goes to the single list in the pixels modes
+whatever its class: sized for 3 closures, such a pixel cost 3.4x in stochastic mode's deferred shading (D133, OP10.3).
 
 **Closure cap.** The general class and the any-class surface hold 3 closures, not the format's 4. The transitional writer
 stores at most 3. A pixel with more closures than the surface holds is lit by its simple projection. The writer's form

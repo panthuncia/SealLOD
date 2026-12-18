@@ -4,8 +4,10 @@
 // (MaterialsClassifyHeader, plan §6.3): small and general pixels are complex; every other pixel, sky and domain pixels
 // included, is simple. The pixels modes split the general class by closure count: up to 3 closures (general) and 4 (general4,
 // compiled programs only: docs/material/Materials_Program_Bins.md), so the common general permutation keeps its 3-closure size.
+// They also list the complex pixels of one closure (single: a closure with extensions, a lone glint or fuzz, whatever its class)
+// apart, for the general permutation sized for one closure: sized for 3, such a pixel cost 3.4x (D133, OP10.3).
 //
-// Builtin::SlabTiles::TileArgs (uint[18]):
+// Builtin::SlabTiles::TileArgs (uint[22]):
 //   [0..2]   complex tiles: groups, 1, 1
 //   [3..5]   simple tiles: groups, 1, 1
 //   [6..8]   small pixels: groups of 64, 1, 1
@@ -14,15 +16,19 @@
 //   [13]     general pixel count
 //   [14..16] general4 pixels: groups of 64, 1, 1
 //   [17]     general4 pixel count
+//   [18..20] single pixels: groups of 64, 1, 1
+//   [21]     single pixel count
 // Builtin::SlabTiles::TileList: complex tiles from 0, simple tiles from the tile count (root constant 1), each x | y << 16.
 // Builtin::SlabTiles::PixelList: small pixels from 0, general pixels from the general base (root constant 2 here, 0 in finalize),
-// general4 pixels from twice it, x | y << 16, each list padded with SLAB_TILE_LIST_END to a multiple of 64.
+// general4 pixels from twice it, single pixels from three times it, x | y << 16, each list padded with SLAB_TILE_LIST_END to a
+// multiple of 64.
 //
 // Modes (root constant 0): SLAB_TILE_MODE_TILES, a tile with any complex pixel goes to the complex list whole, every other
 // tile to the simple list; SLAB_TILE_MODE_PIXELS, complex pixels go to their class's pixel list one by one and every tile
 // with any other pixel goes to the simple list (whose shader skips the complex ones), so complex work is fully packed at the
 // cost of spatial locality. In both modes the general class's 4-closure pixels go to the general4 pixel list (OP5 stage 3f/3g):
-// the tiles mode's tile shaders skip them, and a tile whose only complex pixels have 4 closures goes to the simple list.
+// the tiles mode's tile shaders skip them, and a tile whose only complex pixels have 4 closures goes to the simple list. The
+// single list is the pixels modes' only (the tiles mode's any-class surface holds one closure as well as three).
 
 #include "include/cbuffers.hlsli"
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
@@ -31,9 +37,11 @@
 #define SLAB_TILE_MODE_PIXELS 2u
 #define SLAB_TILE_LIST_END 0xFFFFFFFFu
 
-#define SLAB_TILE_ARGS_UINTS 18u
+#define SLAB_TILE_ARGS_UINTS 22u
 #define SLAB_TILE_GENERAL_CLOSURES 3u
 
+groupshared uint g_singleCount;
+groupshared uint g_singleBase;
 groupshared uint g_smallCount;
 groupshared uint g_generalCount;
 groupshared uint g_simpleCount;
@@ -48,8 +56,9 @@ void SlabTileResetCS(uint3 id : SV_DispatchThreadID)
     RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileArgs)];
     if (id.x < SLAB_TILE_ARGS_UINTS)
     {
-        // Counts (0, 3, 6, 9, 10, 13, 14, 17) zero; the dispatches' y and z one.
-        const bool count = id.x == 0u || id.x == 3u || id.x == 6u || id.x == 9u || id.x == 10u || id.x == 13u || id.x == 14u || id.x == 17u;
+        // Counts (0, 3, 6, 9, 10, 13, 14, 17, 18, 21) zero; the dispatches' y and z one.
+        const bool count = id.x == 0u || id.x == 3u || id.x == 6u || id.x == 9u || id.x == 10u || id.x == 13u || id.x == 14u || id.x == 17u
+            || id.x == 18u || id.x == 21u;
         args[id.x] = count ? 0u : 1u;
     }
 }
@@ -67,6 +76,7 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
         g_generalCount = 0u;
         g_simpleCount = 0u;
         g_general4Count = 0u;
+        g_singleCount = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -75,12 +85,19 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     Texture2D<uint> headers = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
     const uint header = inside ? headers[pixel] : 0u;
     const uint pixelClass = inside ? MaterialsClassifyHeader(header) : MATERIALS_LIGHTING_BACKGROUND;
-    const bool small = pixelClass == MATERIALS_LIGHTING_SMALL;
+    const bool complexPixel = pixelClass == MATERIALS_LIGHTING_SMALL || pixelClass == MATERIALS_LIGHTING_GENERAL;
+    // A complex pixel of one closure (D133): counted apart in both modes, listed apart only in the pixels modes.
+    const bool single = complexPixel && MaterialsHeaderClosures(header) == 1u;
+    const bool small = pixelClass == MATERIALS_LIGHTING_SMALL && !single;
     // Listed in both modes: the tiles mode's any-class tile surface holds 3 closures, so it skips these pixels.
     const bool general4 = pixelClass == MATERIALS_LIGHTING_GENERAL && MaterialsHeaderClosures(header) > SLAB_TILE_GENERAL_CLOSURES;
-    const bool general = pixelClass == MATERIALS_LIGHTING_GENERAL && !general4;
+    const bool general = pixelClass == MATERIALS_LIGHTING_GENERAL && !general4 && !single;
     uint slot = 0u;
-    if (small)
+    if (single)
+    {
+        InterlockedAdd(g_singleCount, 1u, slot);
+    }
+    else if (small)
     {
         InterlockedAdd(g_smallCount, 1u, slot);
     }
@@ -98,7 +115,7 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     }
     GroupMemoryBarrierWithGroupSync();
     // The tile shaders' complex classes: the general4 pixels are the pixel list's in both modes.
-    const uint complexCount = g_smallCount + g_generalCount;
+    const uint complexCount = g_smallCount + g_generalCount + g_singleCount;
 
     RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileArgs)];
     RWStructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileList)];
@@ -110,6 +127,11 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
             uint smallBase = 0u;
             uint generalSlot = 0u;
             uint general4Slot = 0u;
+            uint singleSlot = 0u;
+            if (g_singleCount > 0u)
+            {
+                InterlockedAdd(args[21], g_singleCount, singleSlot);
+            }
             if (g_smallCount > 0u)
             {
                 InterlockedAdd(args[9], g_smallCount, smallBase);
@@ -125,6 +147,7 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
             g_smallBase = smallBase;
             g_generalBase = generalBase + generalSlot;
             g_general4Base = 2u * generalBase + general4Slot;
+            g_singleBase = 3u * generalBase + singleSlot;
             if (g_simpleCount > 0u)
             {
                 uint tile;
@@ -133,10 +156,10 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
             }
         }
         GroupMemoryBarrierWithGroupSync();
-        if (small || general || general4)
+        if (single || small || general || general4)
         {
             RWStructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
-            const uint base = small ? g_smallBase : general ? g_generalBase : g_general4Base;
+            const uint base = single ? g_singleBase : small ? g_smallBase : general ? g_generalBase : g_general4Base;
             pixels[base + slot] = pixel.x | (pixel.y << 16u);
         }
         return;
@@ -187,11 +210,14 @@ void SlabTileFinalizeCS(uint3 id : SV_DispatchThreadID)
     const uint generalGroups = (generalCount + 63u) / 64u;
     const uint general4Count = args[17];
     const uint general4Groups = (general4Count + 63u) / 64u;
+    const uint singleCount = args[21];
+    const uint singleGroups = (singleCount + 63u) / 64u;
     if (id.x == 0u)
     {
         args[6] = smallGroups;
         args[10] = generalGroups;
         args[14] = general4Groups;
+        args[18] = singleGroups;
     }
     if (smallCount + id.x < smallGroups * 64u)
     {
@@ -204,5 +230,9 @@ void SlabTileFinalizeCS(uint3 id : SV_DispatchThreadID)
     if (general4Count + id.x < general4Groups * 64u)
     {
         pixels[2u * generalBase + general4Count + id.x] = SLAB_TILE_LIST_END;
+    }
+    if (singleCount + id.x < singleGroups * 64u)
+    {
+        pixels[3u * generalBase + singleCount + id.x] = SLAB_TILE_LIST_END;
     }
 }

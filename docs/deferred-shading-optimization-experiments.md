@@ -35,3 +35,24 @@ The remaining lever is bytes a pixel. Two candidates were found and left for a d
   lose its emission. An inverted "no emission" bit avoids that. Expected gain ~0.05 ms.
 - **Stochastic diffuse and specular** (16 bytes) are read only to be added. They stay separate for `capture.hdr`'s
   `stochastic_diffuse` and `stochastic_specular` targets, which the stochastic lighting benchmarks use.
+
+## One-closure complex pixels: their own pixel list (kept, 2026-12-18, D133)
+
+A different setup: the demo's `optical-*` profiler cases (`scripts/materials_gate.py cost`; the coverage close-up card bound to
+`Scripting/Scenarios/Materials/optical_cost/*.mtlx`, filling the screen), statistical profiler and NVPerf, RTX 5070 Laptop. An
+anisotropic or F82 metal is one closure with an extension: the extension table makes it a general-class pixel, and the general
+permutation is sized for 3 closures.
+
+| Stochastic mode, `DeferredShadingPass` | Registers | Occupancy | GPU time |
+|---|---:|---:|---:|
+| Plain metal (simple class) | 72 | 55% | 0.42 ms |
+| Anisotropic metal, general permutation (3 closures) | 249 | 17% | 5.12 ms |
+| The same, general permutation sized for 2 closures (probe) | | | 2.68 ms |
+| The same, sized for 1 closure: the single pixel list (kept) | 95 | 41% | 1.57 ms |
+| The single list with the extensions ignored (probe) | | | 0.87 ms |
+
+deferred_vsm sits at about 256 registers in every class; there the 3-closure size cost 3.3 ms (6.39 to 3.20 ms), with
+local-memory spills (LSU instructions 72x the metal's, 2.7x after). Shading the anisotropic card through the any-class grid
+dispatch was 0.25 ms faster than through the general pixel list: the list loses the grid's locality. The pixels modes now list
+every complex pixel of one closure apart (`slabTileClassify.hlsl`, deferred variant 7). Glints (small class, sized for 2)
+gained too: 4.07 to 2.94 ms deferred_vsm.

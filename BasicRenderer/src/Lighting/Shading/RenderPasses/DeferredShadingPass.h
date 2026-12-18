@@ -40,6 +40,7 @@ struct DeferredShadingFrame {
 	br::PipelineState simplePipeline;
 	br::PipelineState generalPipeline;
 	br::PipelineState general4Pipeline; // the general class's 4-closure pixels (compiled programs; Materials_Program_Bins.md)
+	br::PipelineState singlePipeline;   // the complex pixels of one closure, pixels modes (D133)
 	uint32_t tileCount = 0;
 	ShadowingMode shadowingMode = ShadowingMode::None;
 	bool punctualLights = true;
@@ -54,7 +55,9 @@ struct DeferredShadingFrame {
 			&& generalPipeline.PeekPayload() == other.generalPipeline.PeekPayload()
 			&& generalPipeline.GetGeneration() == other.generalPipeline.GetGeneration()
 			&& general4Pipeline.PeekPayload() == other.general4Pipeline.PeekPayload()
-			&& general4Pipeline.GetGeneration() == other.general4Pipeline.GetGeneration() && tileCount == other.tileCount
+			&& general4Pipeline.GetGeneration() == other.general4Pipeline.GetGeneration()
+			&& singlePipeline.PeekPayload() == other.singlePipeline.PeekPayload()
+			&& singlePipeline.GetGeneration() == other.singlePipeline.GetGeneration() && tileCount == other.tileCount
 			&& shadowingMode == other.shadowingMode && punctualLights == other.punctualLights && screenSpaceAO == other.screenSpaceAO
 			&& skybox == other.skybox && groupsX == other.groupsX && groupsY == other.groupsY
 			&& rayTracedSunShadow == other.rayTracedSunShadow;
@@ -167,6 +170,7 @@ public:
 			br::render::AppendPipelineRevision(out, m_frame.simplePipeline);
 			if (m_dispatch != br::render::slab_tiles::DeferredDispatch::Tiles) {
 				br::render::AppendPipelineRevision(out, m_frame.generalPipeline);
+				br::render::AppendPipelineRevision(out, m_frame.singlePipeline);
 			}
 			br::render::AppendPipelineRevision(out, m_frame.general4Pipeline);
 		}
@@ -191,6 +195,7 @@ private:
 		frame.simplePipeline = m_pipelines[1];
 		frame.generalPipeline = m_pipelines[2];
 		frame.general4Pipeline = m_pipelines[3];
+		frame.singlePipeline = m_pipelines[4];
 		frame.punctualLights = lighting.punctualLightingEnabled;
 		// Until the graph is rebuilt for a changed setting, only what was declared is read.
 		frame.screenSpaceAO = lighting.screenSpaceAOMode == m_screenSpaceAOMode ? m_screenSpaceAOMode : ScreenSpaceAOMode::Off;
@@ -223,6 +228,9 @@ public:
 			constants[MiscDeferredTileListBase] = GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.generalPipeline, constants, bindings.signature, bindings.tileArgs,
 				kGeneralPixelsArgsOffset);
+			constants[MiscDeferredTileListBase] = 3u * GeneralPixelListBase(frame.tileCount);
+			br::render::DispatchComputeIndirect(context, frame.singlePipeline, constants, bindings.signature, bindings.tileArgs,
+				kSinglePixelsArgsOffset);
 		}
 		constants[MiscDeferredTileListBase] = 0u;
 		br::render::DispatchComputeIndirect(context, frame.pipeline, constants, bindings.signature, bindings.tileArgs,
@@ -238,15 +246,17 @@ public:
 
 private:
 	static constexpr uint32_t kNoVariant = UINT32_MAX;
-	// The variants the dispatch runs, in DeferredShadingFrame's order (pipeline, simple, general, general4). Variants
+	// The variants the dispatch runs, in DeferredShadingFrame's order (pipeline, simple, general, general4, single). Variants
 	// (PSOManager::DeferredPipelineDesc): 0 grid, 1 tile list, 2 tile list simple, 3 pixel list small, 4 grid simple, 5 pixel
-	// list general, 6 pixel list general4. Every classified mode lists the 4-closure pixels (the tiles mode too, OP5 stage 3g).
-	std::array<uint32_t, 4> Variants() const {
+	// list general, 6 pixel list general4, 7 pixel list single. Every classified mode lists the 4-closure pixels (the tiles mode
+	// too, OP5 stage 3g); the pixels modes list the one-closure complex pixels (D133).
+	std::array<uint32_t, 5> Variants() const {
 		using br::render::slab_tiles::DeferredDispatch;
 		const bool grid = m_dispatch == DeferredDispatch::Grid;
 		const bool pixels = m_dispatch == DeferredDispatch::Pixels || m_dispatch == DeferredDispatch::PixelsGrid;
 		return { m_dispatch == DeferredDispatch::Tiles ? 1u : grid ? 0u : 3u,
-			grid ? kNoVariant : m_dispatch == DeferredDispatch::PixelsGrid ? 4u : 2u, pixels ? 5u : kNoVariant, grid ? kNoVariant : 6u };
+			grid ? kNoVariant : m_dispatch == DeferredDispatch::PixelsGrid ? 4u : 2u, pixels ? 5u : kNoVariant, grid ? kNoVariant : 6u,
+			pixels ? 7u : kNoVariant };
 	}
 	// The mode the graph was built for: what Declare declared resources for.
 	ShadowingMode BuiltShadowingMode() const {
@@ -265,7 +275,7 @@ private:
 			flags |= PSOFlags::PSO_SCREENSPACE_REFLECTIONS;
 		return flags;
 	}
-	std::array<br::PipelineState, 4> m_pipelines; // the declared variants, in Variants()' order
+	std::array<br::PipelineState, 5> m_pipelines; // the declared variants, in Variants()' order
 	br::render::slab_tiles::DeferredDispatch m_dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
 
 	bool m_imageBasedLightingEnabled = true;
