@@ -43,6 +43,7 @@ struct SlabClosureExternalDiffuse : ISlabClosureKind
         SlabSurfaceResponse r;
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
+        r.transmission = 0.0f.xxx;
         if (l.z <= 0.0f || v.z <= 0.0f)
         {
             return r;
@@ -59,6 +60,7 @@ struct SlabClosureExternalDiffuse : ISlabClosureKind
         SlabSurfaceResponse r;
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
+        r.transmission = 0.0f.xxx;
         if (muV <= 0.0f)
         {
             return r;
@@ -75,6 +77,7 @@ struct SlabClosureExternalDiffuse : ISlabClosureKind
         SlabSurfaceResponse a;
         a.diffuse = saturate(c.p0.rgb) * (ExternalDiffuseEnergyScale(sigma) * (1.0f + EXTERNAL_DIFFUSE_C2 * sigma));
         a.specular = 0.0f.xxx;
+        a.transmission = 0.0f.xxx;
         return a;
     }
 

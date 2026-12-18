@@ -249,8 +249,8 @@ MaterialsForm MaterialsKernelForm(MaterialsHostKernelInput input, MATERIAL_PROGR
             }
             uint4 words0;
             uint4 words1;
-            const float4 parameters1 = MATERIALS_EXTENSION_SLOT_UNITS > 1 ? c.extensionParameters[min(k * MATERIALS_EXTENSION_SLOT_UNITS + 1u, 2u * MATERIALS_EXTENSION_SLOT_UNITS - 1u)] : 0.0f.xxxx;
-            SlabRegisteredExtensionKindEncode((c.extensions >> (2u + 5u * k)) & 31u, c.extensionParameters[k * MATERIALS_EXTENSION_SLOT_UNITS], parameters1,
+            const float4 parameters1 = c.extensionParameters[k * MATERIALS_EXTENSION_PARAMETER_VECTORS + 1u];
+            SlabRegisteredExtensionKindEncode((c.extensions >> (2u + 5u * k)) & 31u, c.extensionParameters[k * MATERIALS_EXTENSION_PARAMETER_VECTORS], parameters1,
                 MATERIAL_PROGRAM::kClosureExtensionComponents[i * 2u + k], words0, words1);
             [unroll]
             for (uint m = 0; m < MATERIALS_EXTENSION_SLOTS; ++m)

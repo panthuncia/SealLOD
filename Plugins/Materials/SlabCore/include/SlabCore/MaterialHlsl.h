@@ -54,8 +54,9 @@ namespace slab::mg {
 	// OP9.3 (folds: a fold is a [loop] over its list, materialFold.hlsli; a record list is opened once per function and
 	// coordinate and before a fold's loop). 18: CS1 (coverage statistics read the kind-aware leaf transmittance,
 	// MaterialsKindLeafTransmittance); 17 is skipped: an uncommitted build of 2026-12-16 wrote generator 17 files
-	// with other bytes, and a generated file is never rewritten.
-	inline constexpr uint32_t kHlslGeneratorVersion = 18;
+	// with other bytes, and a generated file is never rewritten. 19: OP10.4 (an extension's parameters are two float4 per slot,
+	// MATERIALS_EXTENSION_PARAMETER_VECTORS, whatever its stored size: eight floats for a one-unit kind, the interior's).
+	inline constexpr uint32_t kHlslGeneratorVersion = 19;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {

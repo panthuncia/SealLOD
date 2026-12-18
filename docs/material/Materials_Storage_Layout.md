@@ -1,4 +1,4 @@
-# Storage layout 8: guide targets, header and record
+# Storage layout 9: guide targets, header and record
 
 Status: normative for OP4, 2026-12-09. It settles [overhaul plan](Materials_Overhaul_Plan.md) §16 items 7 and 17 and
 gives OD5 its byte numbers (section 7). Section 9 lists the plan changes. It stores the
@@ -25,6 +25,10 @@ the table and the general extension path compile out, and a closure holds the gl
 OP9 (to OP9.8, 2026-12-16) changed no storage layout: `kRecordLayoutVersion` is still 8. The typed Fresnel and Frame
 extensions of OP9.5b (`THIN_FILM`, `ANISOTROPY`) are registered extension kinds stored as section 5.6 says, and the
 anisotropy direction is in its payload, not the basis table (Materials_Cutover.md W125).
+
+Layout 9 (OP10.4, 2026-12-18) adds one header bit to layout 8: bit 24, set when some closure carries an Interior extension
+(`INTERIOR`, id 29, section 5.6), so the interior passes can find those pixels without decoding records. Nothing else moved:
+a pixel without an interior has layout 8's bytes and bits, only the version field differs.
 
 ## 1. What a covered pixel stores
 
@@ -109,7 +113,7 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 
 | Bits | Field | Notes |
 |---|---|---|
-| 0-3 | layout version | 8. 0 with all other bits 0 is background. |
+| 0-3 | layout version | 9. 0 with all other bits 0 is background. |
 | 4-6 | closure count `n` | 0-4 (0 only for domain pixels). Layout 8 stores at most 4 closures. |
 | 7-9 | cover count | Closures that lie in some `Layer`'s top (OD5's "covers"). |
 | 10-11 | extra bases | Bases stored in the record beyond basis 0, 0-3. |
@@ -125,7 +129,8 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 | 21 | cover: fuzz | A Fuzz closure lies in a top. |
 | 22 | cover: opaque | An opaque closure lies in a top (it transmits nothing). |
 | 23 | extension table | The record lists its extensions in a table word (section 4.4): some extension is not a glint, or a closure carries two. |
-| 24-30 | reserved | 0. |
+| 24 | interior | Some closure carries an Interior extension (section 5.6; layout 9, OP10.4). Both encoders set it from the extension table. |
+| 25-30 | reserved | 0. |
 | 31 | written | As today. |
 
 A simple slab's header is `0x80011018`.
@@ -216,7 +221,8 @@ two. Without it, the record is layout 7's.
 Entries are in closure order, and within a closure in its extension order: the glint first, then the extension nodes over
 it, inner first (MaterialGraph.h `ClosureExtensions`). A closure carries at most `kMaxExtensionsPerClosure` = 2, of
 distinct kinds; a record at most 4. No extension sits on a Fuzz closure: it has no specular lobe, and every interface
-(Distribution, Fresnel, Frame) modulates that lobe (OP9.5b). The encoder
+(Distribution, Fresnel, Frame) modulates that lobe (OP9.5b), and an Interior extension (OP10.4) is the medium beneath a Slab
+closure's transmission. The encoder
 rejects anything else; the fit reduces it first.
 
 ## 5. Payloads
@@ -278,6 +284,15 @@ as a 6-bit unorm in word 0 bits 26-31, which `Encode` must leave 0. The GPU deco
 `PayloadOf`, after clearing those bits. A material program encodes the words with the kind's HLSL `Encode`
 (`SlabRegisteredExtensionKindEncode`, in the kernel), bit for bit as the CPU's; the form holds them in its extension slots
 (`extensionWords`, `extensionStrength`), slot k the closure's k-th extension in storage order.
+
+**INTERIOR (id 29, 1 unit, OP10.4).** The medium beneath its closure (`SlabCore` `SurfaceInterior`,
+`slabExtensionInterior.hlsli`). Eight parameters in four words: word 0 bit 0 thin-walled, bits 1-16 the anisotropy g as
+`round(32767 g) + 32767`, bits 17-25 0 (26-31 the strength); words 1-3 six 16-bit coefficient codes, low half first:
+σ_a r, σ_a g | σ_a b, σ_s r | σ_s g, σ_s b (1/m). A code is bits 15-30 of the coefficient's float, rounded
+(`(bits + 0x4000) >> 15`), so CPU and GPU write the same words in integer arithmetic; decoding is `asfloat(code << 15)`,
+0.2% relative, up to 1e12. The strength scales both coefficients (`ScaledInterior`). One unit, not two: an extension slot is
+the widest registered kind's units, so a 32-byte interior would double every closure's extension words in lighting
+(Materials_Cutover.md W177).
 
 ## 6. Precision bounds
 

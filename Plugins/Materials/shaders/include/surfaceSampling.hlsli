@@ -4,7 +4,8 @@
 // Sampling the normal form's lighting (Materials_Cutover.md C7, OP5 stage 8): directions for a path tracer, over the surface
 // MaterialsLightingPrepare builds (surfaceLighting.hlsli), for any number of closures.
 //
-// Each closure has two lobes, specular and diffuse. A lobe's probability is the luminance of the closure's directional albedo
+// Each closure has two lobes, specular and diffuse, and a third, transmission, when some registered kind transmits
+// (SLAB_SURFACE_TRANSMISSION, OP10.4; its probability the transmission albedo times the view side's attenuation). A lobe's probability is the luminance of the closure's directional albedo
 // for that lobe at V times its transfer A_i (its chain's transmission and its weight). The specular transfer is taken at the
 // reflection about the closure's normal, the diffuse one at the normal, as the split sum takes them. Probabilities are floored
 // at MATERIALS_SAMPLING_LOBE_FLOOR of the largest, so a lobe the estimate misses is still sampled. A lobe the kind calls
@@ -20,12 +21,13 @@
 
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
 
-#define MATERIALS_SAMPLING_LOBES (2 * MATERIALS_LIGHTING_MAX_CLOSURES)
+#define MATERIALS_SAMPLING_LOBES_PER_CLOSURE SLAB_SURFACE_LOBES_PER_CLOSURE
+#define MATERIALS_SAMPLING_LOBES (MATERIALS_SAMPLING_LOBES_PER_CLOSURE * MATERIALS_LIGHTING_MAX_CLOSURES)
 #define MATERIALS_SAMPLING_LOBE_FLOOR 0.02f
 
 struct MaterialsSamplingLobes
 {
-    float p[MATERIALS_SAMPLING_LOBES]; // closure i's specular at 2 i, its diffuse at 2 i + 1; they sum to 1, or all 0
+    float p[MATERIALS_SAMPLING_LOBES]; // closure i's lobe j at MATERIALS_SAMPLING_LOBES_PER_CLOSURE i + j; they sum to 1, or all 0
 };
 
 // Closure i as the sampler sees it: with registered Fresnel or Frame kinds, the closure with those extensions baked
@@ -66,12 +68,17 @@ MaterialsSamplingLobes MaterialsSamplingPrepare(MaterialsLightingSurface s, floa
     [unroll]
     for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
     {
-        const uint specular = 2u * i + SLAB_LOBE_SPECULAR;
-        const uint diffuse = 2u * i + SLAB_LOBE_DIFFUSE;
+        const uint specular = MATERIALS_SAMPLING_LOBES_PER_CLOSURE * i + SLAB_LOBE_SPECULAR;
+        const uint diffuse = MATERIALS_SAMPLING_LOBES_PER_CLOSURE * i + SLAB_LOBE_DIFFUSE;
         lobes.p[specular] = 0.0f;
         lobes.p[diffuse] = 0.0f;
         eligible[specular] = false;
         eligible[diffuse] = false;
+#if SLAB_SURFACE_TRANSMISSION
+        const uint transmission = MATERIALS_SAMPLING_LOBES_PER_CLOSURE * i + SLAB_LOBE_TRANSMISSION;
+        lobes.p[transmission] = 0.0f;
+        eligible[transmission] = false;
+#endif
         const SlabSurfaceClosure closure = MaterialsSamplingClosure(s, i);
         const float muV = dot(closure.normal, v);
         if (closure.weight <= 0.0f || muV <= 0.0f)
@@ -93,6 +100,12 @@ MaterialsSamplingLobes MaterialsSamplingPrepare(MaterialsLightingSurface s, floa
         lobes.p[specular] = eligible[specular] ? max(MaterialsSamplingLuminance(albedo.specular * specularTransfer), 0.0f) : 0.0f;
         lobes.p[diffuse] = eligible[diffuse] ? max(MaterialsSamplingLuminance(albedo.diffuse * diffuseTransfer), 0.0f) : 0.0f;
         largest = max(largest, max(lobes.p[specular], lobes.p[diffuse]));
+#if SLAB_SURFACE_TRANSMISSION
+        eligible[transmission] = SlabClosureKindLobeEligible(closure, SLAB_LOBE_TRANSMISSION);
+        lobes.p[transmission] = eligible[transmission] ?
+            max(MaterialsSamplingLuminance(albedo.transmission * MaterialsLightingTransmissionTransfer(s, i)), 0.0f) : 0.0f;
+        largest = max(largest, lobes.p[transmission]);
+#endif
     }
     float total = 0.0f;
     [unroll]
@@ -154,9 +167,14 @@ float MaterialsSamplingPdf(MaterialsLightingSurface s, MaterialsSamplingLobes lo
     [unroll]
     for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
     {
-        const float ps = lobes.p[2u * i + SLAB_LOBE_SPECULAR];
-        const float pd = lobes.p[2u * i + SLAB_LOBE_DIFFUSE];
-        if (ps + pd <= 0.0f)
+        const float ps = lobes.p[MATERIALS_SAMPLING_LOBES_PER_CLOSURE * i + SLAB_LOBE_SPECULAR];
+        const float pd = lobes.p[MATERIALS_SAMPLING_LOBES_PER_CLOSURE * i + SLAB_LOBE_DIFFUSE];
+#if SLAB_SURFACE_TRANSMISSION
+        const float pt = lobes.p[MATERIALS_SAMPLING_LOBES_PER_CLOSURE * i + SLAB_LOBE_TRANSMISSION];
+#else
+        const float pt = 0.0f;
+#endif
+        if (ps + pd + pt <= 0.0f)
         {
             continue;
         }
@@ -183,6 +201,12 @@ float MaterialsSamplingPdf(MaterialsLightingSurface s, MaterialsSamplingLobes lo
         {
             pdf += pd * SlabClosureKindPdfLocal(closure, ll, vl, SLAB_LOBE_DIFFUSE);
         }
+#if SLAB_SURFACE_TRANSMISSION
+        if (pt > 0.0f)
+        {
+            pdf += pt * SlabClosureKindPdfLocal(closure, ll, vl, SLAB_LOBE_TRANSMISSION);
+        }
+#endif
     }
     return pdf;
 }
@@ -215,9 +239,11 @@ bool MaterialsSamplingSample(MaterialsLightingSurface s, MaterialsSamplingLobes 
     }
     SlabFrame lobeFrame;
     float2 alphas;
-    const bool shaped = MaterialsLightingClosureLobe(s, lobe / 2u, lobeFrame, alphas);
+    const uint owner = lobe / MATERIALS_SAMPLING_LOBES_PER_CLOSURE;
+    const uint part = lobe % MATERIALS_SAMPLING_LOBES_PER_CLOSURE;
+    const bool shaped = MaterialsLightingClosureLobe(s, owner, lobeFrame, alphas);
     [branch]
-    if (lobe % 2u == SLAB_LOBE_SPECULAR && MaterialsLightingClosureAt(s, lobe / 2u).kind == SLAB_CLOSURE_KIND_SLAB)
+    if (part == SLAB_LOBE_SPECULAR && MaterialsLightingClosureAt(s, owner).kind == SLAB_CLOSURE_KIND_SLAB)
     {
         // Where u.z falls inside the lobe's interval picks the Frame mixture's part.
         float before = 0.0f;
@@ -228,7 +254,7 @@ bool MaterialsSamplingSample(MaterialsLightingSurface s, MaterialsSamplingLobes 
             before += j < lobe ? lobes.p[j] : 0.0f;
             width = j == lobe ? lobes.p[j] : width;
         }
-        const SlabSurfaceClosure baked = MaterialsSamplingClosureAt(s, lobe / 2u);
+        const SlabSurfaceClosure baked = MaterialsSamplingClosureAt(s, owner);
         if (saturate((u.z - before) / max(width, 1.0e-30f)) < MaterialsSamplingSpecularMixture(baked, shaped, v))
         {
             lobeFrame = SlabMakeFrame(baked.normal);
@@ -241,9 +267,9 @@ bool MaterialsSamplingSample(MaterialsLightingSurface s, MaterialsSamplingLobes 
         l = normalize(SlabToWorld(lobeFrame, h * (2.0f * dot(vl, h)) - vl));
         return all(isfinite(l));
     }
-    const SlabSurfaceClosure closure = MaterialsSamplingClosureAt(s, lobe / 2u);
+    const SlabSurfaceClosure closure = MaterialsSamplingClosureAt(s, owner);
     const SlabFrame frame = SlabMakeFrame(closure.normal);
-    const float3 ll = SlabClosureKindSampleLocal(closure, SlabToLocal(frame, v), u.xy, lobe % 2u);
+    const float3 ll = SlabClosureKindSampleLocal(closure, SlabToLocal(frame, v), u.xy, part);
     l = normalize(SlabToWorld(frame, ll));
     return all(isfinite(l));
 }

@@ -1,8 +1,9 @@
 #include "SlabCore/SlabKinds.h"
 
-// The materials module's own extension kinds (OP9.5b; SlabKinds.h): THIN_FILM (Fresnel) and ANISOTROPY (Frame) for glTF, and F82
-// (Fresnel, OP10.2). Their HLSL twins are the module's shaders/include/slabExtensionThinFilm.hlsli, slabExtensionAnisotropy.hlsli
-// and slabExtensionF82.hlsli; Encode is in float arithmetic so both write the same bits.
+// The materials module's own extension kinds (OP9.5b; SlabKinds.h): THIN_FILM (Fresnel) and ANISOTROPY (Frame) for glTF, F82
+// (Fresnel, OP10.2) and INTERIOR (Interior, OP10.4). Their HLSL twins are the module's shaders/include/slabExtensionThinFilm.hlsli,
+// slabExtensionAnisotropy.hlsli, slabExtensionF82.hlsli and slabExtensionInterior.hlsli; Encode is in float or integer arithmetic
+// so both write the same bits.
 
 #include <algorithm>
 #include <bit>
@@ -337,9 +338,77 @@ namespace slab {
 			}
 		};
 
+		// ---- INTERIOR (OP10.4) ----
+
+		inline constexpr float kInteriorMaxCoefficient = 1.0e12f;
+
+		// A non-negative coefficient in 16 bits: its float's bits 15-30, rounded (slabExtensionInterior.hlsli SlabInteriorEncodeCoefficient).
+		uint32_t EncodeCoefficient(float x) {
+			const float c = x > 0.0f ? (std::min)(x, kInteriorMaxCoefficient) : 0.0f; // NaN goes to 0, as HLSL's max(x, 0)
+			return ((std::bit_cast<uint32_t>(c) + 0x4000u) >> 15) & 0xffffu;
+		}
+		double DecodeCoefficient(uint32_t code) { return double(std::bit_cast<float>((code & 0xffffu) << 15)); }
+
+		class InteriorExtensionModel final : public ExtensionKindModel {
+		public:
+			ExtensionKind Id() const override { return static_cast<ExtensionKind>(kInteriorExtensionId); }
+			std::string_view Name() const override { return "INTERIOR"; }
+			std::string_view HlslType() const override { return "SlabExtensionInterior"; }
+			std::string_view HlslInclude() const override { return "MaterialsShaders/include/slabExtensionInterior.hlsli"; }
+			ExtensionInterface Interface() const override { return ExtensionInterface::Interior; }
+			uint32_t Units() const override { return 1; }
+
+			SurfaceInterior Interior(const SurfaceExtension& e) const override {
+				SurfaceInterior m;
+				m.sigmaA = { e.payload[0], e.payload[1], e.payload[2] };
+				m.g = e.payload[3];
+				m.sigmaS = { e.payload[4], e.payload[5], e.payload[6] };
+				m.thinWalled = e.payload[7] > 0.5;
+				return m;
+			}
+
+			std::vector<KindRecordInput> ParameterInputs() const override {
+				return { { "absorption", 3, true, { 0.0, 0.0, 0.0, 0.0 } }, { "scattering", 3, true, { 0.0, 0.0, 0.0, 0.0 } },
+					{ "anisotropy", 1, false, { 0.0, 0.0, 0.0, 0.0 } }, { "thin_walled", 1, false, { 0.0, 0.0, 0.0, 0.0 } } };
+			}
+
+			// parameters: sigma_a (3), sigma_s (3), g (clamped to [-1, 1]), thin-walled (set above 0.5).
+			KindWords Encode(std::span<const double> p) const override {
+				const auto at = [&](size_t i, float fallback) { return i < p.size() ? float(p[i]) : fallback; };
+				const float g = (std::min)((std::max)(at(6, 0.0f), -1.0f), 1.0f);
+				const uint32_t gCode = uint32_t(int32_t(std::floor(g * 32767.0f + 0.5f)) + 32767) & 0xffffu;
+				const uint32_t thin = at(7, 0.0f) > 0.5f ? 1u : 0u;
+				uint32_t c[6];
+				for (size_t k = 0; k < 6; ++k) c[k] = EncodeCoefficient(at(k, 0.0f));
+				return { thin | (gCode << 1), c[0] | (c[1] << 16), c[2] | (c[3] << 16), c[4] | (c[5] << 16), 0u, 0u, 0u, 0u };
+			}
+
+			KindPayload PayloadOf(const KindWords& w) const override {
+				const double g = (double(int32_t((w[0] >> 1) & 0xffffu)) - 32767.0) / 32767.0;
+				return { DecodeCoefficient(w[1]), DecodeCoefficient(w[1] >> 16), DecodeCoefficient(w[2]), g, DecodeCoefficient(w[2] >> 16),
+					DecodeCoefficient(w[3]), DecodeCoefficient(w[3] >> 16), double(w[0] & 1u), 0, 0, 0, 0 };
+			}
+
+			std::vector<SurfaceExtension> ExampleExtensions() const override {
+				SurfaceInterior skin;
+				skin.sigmaA = { 30.0, 80.0, 150.0 };
+				skin.sigmaS = { 900.0, 700.0, 500.0 };
+				skin.g = 0.8;
+				SurfaceInterior glass;
+				glass.sigmaA = { 0.5, 0.1, 0.05 };
+				SurfaceInterior leaf;
+				leaf.sigmaA = { 400.0, 60.0, 500.0 };
+				leaf.sigmaS = { 2000.0, 2000.0, 2000.0 };
+				leaf.g = -0.2;
+				leaf.thinWalled = true;
+				return { MakeInteriorExtension(skin), MakeInteriorExtension(glass), MakeInteriorExtension(leaf, 0, 0.5) };
+			}
+		};
+
 		const ThinFilmExtensionModel kThinFilm;
 		const AnisotropyExtensionModel kAnisotropy;
 		const F82ExtensionModel kF82;
+		const InteriorExtensionModel kInterior;
 
 	} // namespace
 
@@ -393,6 +462,25 @@ namespace slab {
 	const ExtensionKindModel& ThinFilmExtension() { return kThinFilm; }
 	const ExtensionKindModel& AnisotropyExtension() { return kAnisotropy; }
 	const ExtensionKindModel& F82Extension() { return kF82; }
+	const ExtensionKindModel& InteriorExtension() { return kInterior; }
+
+	SurfaceExtension MakeInteriorExtension(const SurfaceInterior& interior, uint32_t closure, double strength) {
+		SurfaceExtension e;
+		e.kind = kInterior.Id();
+		e.payload = kInterior.PayloadOf(kInterior.Encode(std::vector<double>{ interior.sigmaA.x, interior.sigmaA.y, interior.sigmaA.z,
+			interior.sigmaS.x, interior.sigmaS.y, interior.sigmaS.z, interior.g, interior.thinWalled ? 1.0 : 0.0 }));
+		e.closure = closure;
+		e.strength = strength;
+		return e;
+	}
+
+	SurfaceInterior ScaledInterior(const SurfaceExtension& e) {
+		SurfaceInterior m = KindOf(e).Interior(e);
+		const double s = std::clamp(e.strength, 0.0, 1.0);
+		m.sigmaA = m.sigmaA * s;
+		m.sigmaS = m.sigmaS * s;
+		return m;
+	}
 
 	Vec3 F82Fresnel(Vec3 f0, Vec3 f90, Vec3 tint, double exponent, double mu) {
 		const double x = std::clamp(mu, 0.0, 1.0);

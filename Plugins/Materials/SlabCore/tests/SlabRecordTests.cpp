@@ -1,4 +1,4 @@
-// Storage layout 8 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
+// Storage layout 9 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
 // the guide targets, the record and the pool addressing, encoded and decoded on the CPU. Checks every precision bound the doc
 // states, that a simple pixel's texels are today's, and that a decoded record lights within tolerance of the normal form it
 // came from (NormalFormModel), with registered closure kinds of both record sizes and extensions of both sizes (test-only
@@ -105,6 +105,7 @@ namespace {
 		RegisterExtensionKind(ThinFilmExtension());
 		RegisterExtensionKind(AnisotropyExtension());
 		RegisterExtensionKind(F82Extension());
+		RegisterExtensionKind(InteriorExtension());
 	}
 
 	// The bounds the doc states (Materials_Storage_Layout.md §6). Each check records the worst value seen.
@@ -328,19 +329,22 @@ namespace {
 			h.fuzzCover = b();
 			h.opaqueCover = b();
 			h.written = b();
+			h.interior = b();
 			const RecordHeader d = DecodeRecordHeader(EncodeRecordHeader(h));
 			Require(EncodeRecordHeader(d) == EncodeRecordHeader(h) && d.closureCount == h.closureCount && d.coverCount == h.coverCount
 					&& d.extraBases == h.extraBases && d.simple == h.simple && d.domain == h.domain && d.overlay == h.overlay && d.stateSum == h.stateSum
-					&& d.extensions == h.extensions && d.extensionTable == h.extensionTable && d.registeredClosure == h.registeredClosure && d.written == h.written,
+					&& d.extensions == h.extensions && d.extensionTable == h.extensionTable && d.registeredClosure == h.registeredClosure && d.written == h.written
+					&& d.interior == h.interior,
 				"header round trip");
-			Require((EncodeRecordHeader(h) & 0x7f000000u) == 0u, "reserved header bits 24-30 must be 0");
+			Require((EncodeRecordHeader(h) & 0x7e000000u) == 0u, "reserved header bits 25-30 must be 0");
+			Require(((EncodeRecordHeader(h) >> 24) & 1u) == (h.interior ? 1u : 0u), "the interior bit is bit 24 (layout 9)");
 		}
 		// Bit positions, as the doc's table states them.
 		RecordHeader simple;
 		simple.closureCount = 1;
 		simple.simple = true;
 		simple.slabClosure = true;
-		Require(EncodeRecordHeader(simple) == 0x80011018u, Fmt("simple header 0x%08x", EncodeRecordHeader(simple)));
+		Require(EncodeRecordHeader(simple) == 0x80011019u, Fmt("simple header 0x%08x", EncodeRecordHeader(simple)));
 		Require(ClassifyHeader(0u) == LightingClass::Background, "0 is background");
 		Require(ClassifyHeader(EncodeRecordHeader(simple)) == LightingClass::Simple, "simple class");
 		RecordHeader domain;
@@ -361,7 +365,7 @@ namespace {
 		small.registeredClosure = false;
 		small.closureCount = 3;
 		Require(ClassifyHeader(EncodeRecordHeader(small)) == LightingClass::General, "three closures are general");
-		// Layout 6 headers carry version 6: a layout 8 reader rejects them.
+		// Layout 6 headers carry version 6: a layout 9 reader rejects them.
 		Require(DecodeRecordHeader(EncodeSlabHeader(SlabHeader{ 6, 1 })).layoutVersion == 6u, "layout 6 header version");
 	}
 
@@ -1005,6 +1009,63 @@ namespace {
 			Within("F82's tint is F at 1/7 over Schlick's", worstDefinition, 1.0e-12, "exact");
 			Within("F82's average and Bake match OpenPBR eq. 67", worstAverage, 1.0e-4, "quadrature");
 			Within("F82's image factor matches the lobe's quadrature", worstImage, 2.0e-3, "the table's bilinear error");
+		}
+		// INTERIOR (OP10.4): the interior header bit exactly when a closure carries one, the words back as stored, the payload
+		// within the codes' 0.2%, and the lighting unchanged by it (an Interior extension shapes no reflection), beside a Fresnel one
+		// or alone, on either base.
+		{
+			int interiors = 0;
+			const SurfaceInterior medium{ { 0.5, 2.0, 8.0 }, { 30.0, 25.0, 12.0 }, 0.8, false };
+			for (const SlabParameters& p : { metal, dielectric }) {
+				for (int variant = 0; variant < 3; ++variant) {
+					std::vector<RecordExtension> extensions;
+					if (variant != 0) extensions.push_back(words(F82Extension(), { 0.6, 0.8, 0.9 }, 1.0));
+					if (variant != 2) {
+						extensions.push_back(words(InteriorExtension(), { medium.sigmaA.x, medium.sigmaA.y, medium.sigmaA.z, medium.sigmaS.x,
+																		  medium.sigmaS.y, medium.sigmaS.z, medium.g, 0.0 },
+							variant == 1 ? 0.5 : 1.0));
+					}
+					RecordSurface s;
+					NormalFormClosure c;
+					c.parameters = p;
+					c.weight = 1.0;
+					s.form.closures = { c };
+					s.extras.resize(1);
+					s.extras[0].normal = normal;
+					s.extras[0].extensions = extensions;
+					const EncodedSurface e = EncodeSurface(s);
+					Require(DecodeRecordHeader(e.header).interior == (variant != 2), "the interior bit exactly when a closure carries an interior");
+					Require(DecodeRecordHeader(e.header).layoutVersion == kRecordLayoutVersion && kRecordLayoutVersion == 9u, "interior: layout 9");
+					const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+					Require(d.extras.size() == 1 && d.extras[0].extensions.size() == extensions.size(), "interior: count round trip");
+					for (size_t x = 0; x < extensions.size(); ++x) {
+						KindWords expected = extensions[x].words;
+						expected[0] &= 0x03ffffffu;
+						Require(d.extras[0].extensions[x].kind == extensions[x].kind && d.extras[0].extensions[x].words == expected, "interior: words round trip");
+						if (extensions[x].kind != InteriorExtension().Id()) continue;
+						SurfaceExtension se;
+						se.kind = extensions[x].kind;
+						se.payload = InteriorExtension().PayloadOf(d.extras[0].extensions[x].words);
+						se.strength = d.extras[0].extensions[x].strength;
+						const SurfaceInterior m = InteriorExtension().Interior(se);
+						for (int ch = 0; ch < 3; ++ch) {
+							Within("interior: absorption", std::abs(m.sigmaA[ch] - medium.sigmaA[ch]) / medium.sigmaA[ch], 2.0e-3, "16-bit codes: 0.2%");
+							Within("interior: scattering", std::abs(m.sigmaS[ch] - medium.sigmaS[ch]) / medium.sigmaS[ch], 2.0e-3, "16-bit codes: 0.2%");
+						}
+						Within("interior: anisotropy", std::abs(m.g - medium.g), 1.0 / 32767.0, "16 bits");
+						const SurfaceInterior scaled = ScaledInterior(se);
+						Within("interior: strength scales the coefficients", std::abs(scaled.sigmaS.x - se.strength * m.sigmaS.x), 1.0e-9, "exact");
+					}
+					std::vector<RecordExtension> without;
+					for (const RecordExtension& r : extensions) {
+						if (r.kind != InteriorExtension().Id()) without.push_back(r);
+					}
+					Within("interior: the lighting is the surface's without it", worst(surfaceOf(p, normal, extensions), surfaceOf(p, normal, without)), 1.0e-12,
+						"exact");
+					++interiors;
+				}
+			}
+			std::printf("interior: %d cases (alone, with F82, at strength 0.5; F82 alone has no interior bit)\n", interiors);
 		}
 		std::printf("typed extensions: %d cases (thin film, anisotropy, both, with a glint)\n", cases);
 	}

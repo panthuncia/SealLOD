@@ -19,23 +19,32 @@
 #define SLAB_EXTENSION_INTERFACE_DISTRIBUTION 0u
 #define SLAB_EXTENSION_INTERFACE_FRESNEL 1u
 #define SLAB_EXTENSION_INTERFACE_FRAME 2u
+#define SLAB_EXTENSION_INTERFACE_INTERIOR 3u
+// Closure kinds among these whose transmission lobe can scatter (ClosureKindModel::Transmits); slabSurface.hlsli adds the
+// registered ones' (SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT) and compiles the lobe only when some exist.
+#define SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT 0u
 
-// A closure kind: a BSDF with two lobes, SLAB_LOBE_SPECULAR answering in the specular channel and SLAB_LOBE_DIFFUSE in the diffuse.
+// A closure kind: a BSDF with three lobes, SLAB_LOBE_SPECULAR answering in the specular channel, SLAB_LOBE_DIFFUSE in the diffuse
+// and SLAB_LOBE_TRANSMISSION (l below the horizon, OP10.4) in the transmission channel.
 interface ISlabClosureKind
 {
-    // The BSDF per channel, no cosine, local frame (normal on +z); zero when either direction is below the horizon.
+    // The BSDF per channel, no cosine, local frame (normal on +z), over the sphere of l (OP10.4): l above the horizon answers in
+    // the diffuse and specular channels, l below it in the transmission channel; zero when v is below the horizon.
     SlabSurfaceResponse EvaluateLocal(SlabSurfaceClosure c, float3 l, float3 v);
 
-    // The directional albedo of each channel at mu_v (closed form).
+    // The directional albedo of each channel at mu_v (closed form): the reflection in diffuse and specular, the transmission
+    // (over the lower hemisphere) in transmission.
     SlabSurfaceResponse Albedo(SlabSurfaceClosure c, float muV);
 
     // The albedo averaged over the views, cosine weighted: what a cover above sees bounce back.
     SlabSurfaceResponse AverageAlbedo(SlabSurfaceClosure c);
 
-    // Whether the lobe (SLAB_LOBE_SPECULAR, SLAB_LOBE_DIFFUSE) can scatter at all; a lobe that cannot gets no samples.
+    // Whether the lobe (SLAB_LOBE_SPECULAR, SLAB_LOBE_DIFFUSE, SLAB_LOBE_TRANSMISSION) can scatter at all; a lobe that cannot gets
+    // no samples.
     bool LobeEligible(SlabSurfaceClosure c, uint lobe);
 
-    // A direction from the lobe's sampler for view v (local frame), u in [0, 1)^2.
+    // A direction from the lobe's sampler for view v (local frame), u in [0, 1)^2; the transmission lobe's lie below the horizon
+    // (asked only when eligible).
     float3 SampleLocal(SlabSurfaceClosure c, float3 v, float2 u, uint lobe);
 
     // That sampler's density at l (local frame).
@@ -116,6 +125,18 @@ interface ISlabFrameExtension
     // The fit's last resort (DropExtension): c, a Slab closure, with the extension at `strength` folded into its F0, F90 and
     // roughness (ExtensionKindModel::Bake).
     SlabSurfaceClosure Bake(SlabSurfaceExtension e, float strength, SlabSurfaceClosure c);
+
+    // The payload (p0..p2; kind, closure and strength are the caller's) of its stored words, Units() x 4 of them in words0 then
+    // words1, the strength bits clear (ExtensionKindModel::PayloadOf).
+    SlabSurfaceExtension PayloadOf(uint4 words0, uint4 words1);
+};
+
+// An Interior extension (OP10.4): the medium beneath one closure, which its transmission enters; lighting does not read it.
+interface ISlabInteriorExtension
+{
+    // The medium beneath the closure (SlabCore SurfaceInterior): absorption and scattering per channel (1/m), the phase
+    // function's anisotropy g, thin-walled. The caller applies the strength (it scales the coefficients).
+    SlabSurfaceInterior Interior(SlabSurfaceExtension e);
 
     // The payload (p0..p2; kind, closure and strength are the caller's) of its stored words, Units() x 4 of them in words0 then
     // words1, the strength bits clear (ExtensionKindModel::PayloadOf).
@@ -428,6 +449,15 @@ SlabSurfaceClosure SlabExtensionKindBake(SlabSurfaceExtension e, float strength,
     }
 }
 
+SlabSurfaceInterior SlabExtensionKindInterior(SlabSurfaceExtension e)
+{
+    switch (e.kind)
+    {
+    default:
+        return SlabRegisteredExtensionKindInterior(e);
+    }
+}
+
 SlabSurfaceExtension SlabExtensionKindPayloadOf(uint kind, uint4 words0, uint4 words1)
 {
     switch (kind)
@@ -442,7 +472,7 @@ SlabSurfaceExtension SlabExtensionKindPayloadOf(uint kind, uint4 words0, uint4 w
     }
 }
 
-// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL or _FRAME.
+// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL, _FRAME or _INTERIOR.
 uint SlabExtensionKindInterface(uint kind)
 {
     switch (kind)

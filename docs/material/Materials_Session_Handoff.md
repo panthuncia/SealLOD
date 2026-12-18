@@ -23,7 +23,7 @@ once, then work from the plan.
   Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
   decals will be revisited later").
-- **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: OP10 (optical features)**, planned in the plan's §11.7 on 2026-12-17 (owner questions answered as recommended); **OP10.1, OP10.2 and OP10.3 are done** (2026-12-17/18, §11.7 "As built, OP10.1", "OP10.2" and "OP10.3"; OP10.3 also fixed D133, the one-closure complex pixels' cost, with a fourth deferred pixel list), next OP10.4, §8; Skyrim content is now OP11
+- **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: OP10 (optical features)**, planned in the plan's §11.7 on 2026-12-17 (owner questions answered as recommended); **OP10.1 to OP10.4 are done** (2026-12-17/18, §11.7 "As built, OP10.1" to "OP10.4"; OP10.3 also fixed D133, the one-closure complex pixels' cost, with a fourth deferred pixel list; OP10.4 left D136 open, the path tracer 2-4% slower on unused content), next OP10.5, §8; Skyrim content is now OP11
   below: a §11.7 with its stage table and owner questions, before any code.
 - **OP9.1, OP9.2 and OP9.3 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
   texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
@@ -80,7 +80,7 @@ once, then work from the plan.
 - **CS3e is done** (2026-12-17, §17 row; plan §11.6 "As built, CS3e"): Streamline's frame index per viewport (no more duplicated DLSS constants), evaluation buffers read through `Materials::Slot::Evaluation::*`, option A for the path tracer's provider resources (its library names the registered provider interfaces; 64 of 64 root-constant slots with the demo's example providers, so no headroom).
 - **CS4 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS4"): new casters' missing sun shadows after a scene change fixed (CLod's moved and settled casters are reported against the instance transforms the frame's published object buffers hold, `BrCLodInstanceChanges::BeginFrame`; the publication trails the scene by about two frames, so keying on ECS marks left new casters unshadowed). Three workarounds removed; W118 and W119 kept. Opened: D128 (a rebuild of the VSM epoch resets the shadow cache), D129 (the frame placement rebuild after a configuration change, needed by ORG's design).
 - **CS5 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS5"): the upscaler's ahead allocation now succeeds for every configuration (Streamline 2.14.16 reads frame 0's constants slot, empty before a plugin's first evaluation; `PrepareFeature` fills all three slots); single-frame `capture.hdr` no longer stalls the render thread (large readbacks copied on a worker, capture conversions and writes outside the job's lock). D128 attempted and reverted (a continued page cache loses most of `record-list-coverage`'s card shadow; lead: the graph placing the atlas's pages anew; patch kept in the CS5 scratch folder `cs5/vsm_d128/`). W119 attempted again and reverted (+12% census, +18% terrain). W10 kept with new data. Every fixed and closed D/W/C row is removed from the docs.
-- **Next free numbers:** **D135** and **W177** (also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
+- **Next free numbers:** **D137** and **W187** (also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
 - **Deployed state.** CS5 (2026-12-17): the deployed SARP host is CS5's final working tree and the SaveLab store is fully preprocessed for it (run 20261217_172743: 46 programs, 0 gaps; its SaveLab census launch compiled nothing, `EvaluateMaterialGroupsPass` 1.121 ms, +1.7% against the stage start). Before that: the deployed SARP host and the SaveLab shader store were at OP9.5d and preprocessed (OP9.5d's
   preprocess, run 20261216_020700: 39 programs, 0 gaps). SARP's environment cache holds the new
   `sky_prefiltered_hdr_2048_bc6h.dds`, written by OP9.5d's first SaveLab launch (that launch compiled the BC6H compressor
@@ -118,6 +118,15 @@ commits and talks to the owner.
   workaround rule, and the previous agent's handover. OP8.5's brief is a good template for a close-out.
 - **Batching (owner rule, 2026-12-12).** Large batches of code work within a stage; between substeps, a targeted build plus
   one test of the changed behaviour; the full gate once per phase.
+- **Each stage writes its own gate profile (owner, 2026-12-18).** At the stage's start the step agent writes
+  `scripts/gates/<stage>.json` (e.g. `op10_5.json`; `op10_4.json` is the worked example) and gates with
+  `python scripts/materials_gate.py --profile <stage> --keep-runs 40`. The profile names the steps, the demo scenarios, the cost
+  cases, the SaveLab sides and poses, the ctest regex and the preprocess mode, and its `description` says what the stage touches
+  and why each skipped part is skipped (format: the harness docstring, "Profiles"). Command-line options override it. The close-
+  out gate is `--profile full`. A stage brief says "write your stage's gate profile". Every run's `summary.json` has `phases`
+  (where the gate's time went); `--rejudge RUN_DIR` re-judges a run's kept captures without launching. Profiles set
+  `fast_exit` (W186: launches are stopped after "Cleanup complete"; `--no-fast-exit` reverts), and demo judging overlaps the
+  later launches (W185; `--judge-workers 0` reverts).
 - **Gate scope per stage (owner, 2026-12-15).** A stage runs only the gate parts that could catch a regression in what it
   touches. The agent writes down what the stage touches first, picks the checks, and says why each skipped one is skipped.
   - Always: build, ctest, and the demo scenarios that exercise changed code, plus a quick smoke of the remaining demo set
@@ -130,9 +139,9 @@ commits and talks to the owner.
     pack, and a launch after it still compiles nothing. It fails in seconds, naming the reason, when only a full run can
     tell what a launch needs. `full` (the default, 39 s with nothing changed) is for close-outs and for a stage that
     changes how Skyrim content becomes materials: the NIF converter, SARP's asset bridge, the lowering, recipes.
-  - The full gate at a phase's close-out: `pre-snapshot --git-head` first; then deploy, preprocess, full-build, ctest, the
-    demo set, SaveLab `--sides pre,post,pre,post` on every pose (`terrain-grass` included), cost, hdr-noise; always
-    `--keep-runs 20` or more.
+  - The full gate at a phase's close-out (`--profile full`): `pre-snapshot --git-head` first; then deploy, preprocess,
+    full-build, ctest, the demo set, SaveLab `--sides pre,post,pre,post` on every pose (`terrain-grass` included), cost,
+    hdr-noise; always `--keep-runs 20` or more.
 - **Known non-materials errors are judged run-wide (owner, 2026-12-15; W87).** A post launch's error counts as pre-existing
   only if the same normalised message appears on a pre launch of the same run and it is a known non-materials error: D60's
   static-streaming messages (`RUN_WIDE_KNOWN_ERRORS`). Post-only, or a post rate above 2x pre's, fails. Every occurrence is
@@ -179,6 +188,9 @@ commits and talks to the owner.
   specular sampling stayed pure VNDF (the plan's cosine-share mixture measured worse, §17 OP9.3b).
 - **Blend approach (2026-12-14):** both looks are policies and CS's is the target; opt-in default kept for now (W74); raster
   only (W59, W75); CS-1's depth push a global setting, off by default (W72).
+- **Rough lobes in raster (2026-12-18):** the gap between raster and path tracing on rough and hazy lobes (raster's
+  image-based light has no floor, so their spheres go dark on the lower side; W174, `haze-mtlx`'s 0.12 allowance; run
+  20261217_232835) is deferred by the owner to the later lighting stage, with D83 and W140.
 - **Open owner questions from OP7.6b**, unanswered, conservative options in place: the opt-out default (W74), the push as a
   per-source parameter (W72), D46's bound split (W67).
 
@@ -258,8 +270,7 @@ glint paper and the subsurface talk) and changed the stages accordingly: spheric
 major-axis IBL for anisotropy, OpenPBR's formulas for F82 and the coat, OpenPBR's planned haze inputs, glints and sheen in IBL
 added to OP10.3, a table (not a closed form) for the thin medium, Xie et al. 2020's adaptive sampling for screen-space SSS,
 OpenPBR's subsurface conversion. Each stage reads its rows there first. **The owner answered Q1-Q12 on 2026-12-17, all as recommended** (plan §13); OP10.1 (anisotropy and thin film completed) and OP10.2 (Fresnel
-and coat corrections) are done (2026-12-17). OP10.3 is done (plan §11.7 "As built, OP10.3": W171's cause, haze as `br_haze`, glint image-based light, off by default for its cost; sheen's single lookup rejected; D133 fixed: one-closure complex pixels have their own pixel list and a permutation sized for one closure, 2-3x cheaper; W176 records Q5's budget still missed on full-screen extensions; Q3 (b) estimated at half of (a)'s cost, (a) kept; D132 closed as launch noise, `growth-pt` judged by tile_share; D134 open: demo `terrain`'s layers step differs from its reference on the pre side too). OP10.4 (the interior contract) is the risky stage: its gate is an
-identical-image A/B. D131 (USD's description path drops optical inputs silently) is OP10's to fix.
+and coat corrections) are done (2026-12-17). OP10.3 is done (plan §11.7 "As built, OP10.3": W171's cause, haze as `br_haze`, glint image-based light, off by default for its cost; sheen's single lookup rejected; D133 fixed: one-closure complex pixels have their own pixel list and a permutation sized for one closure, 2-3x cheaper; W176 records Q5's budget still missed on full-screen extensions; Q3 (b) estimated at half of (a)'s cost, (a) kept; D132 closed as launch noise, `growth-pt` judged by tile_share; D134 open: demo `terrain`'s layers step differs from its reference on the pre side too). OP10.4 (the interior contract) is done (plan §11.7 "As built, OP10.4": the transmission lobe and the path tracer's continuation compile out until a kind transmits; `INTERIOR` and layout 9; identical images; D136 open: the path tracer 2-4% slower on unused content, cause not found; D134 confirmed not OP10.4's). Next: OP10.5 (thin-walled, diffuse transmission, the thin medium), the first stage whose content uses the lobe; its gate profile starts from `scripts/gates/op10_4.json`. D131 (USD's description path drops optical inputs silently) is OP10's to fix.
 
 OP11 follows OP10's close-out. Its first step is to plan it, a §11.x in the plan as §11.4, §11.5 and §11.7 were, with its stage
 table, each stage's gate scope, and owner questions asked before any code. OP11 has no stage table yet.

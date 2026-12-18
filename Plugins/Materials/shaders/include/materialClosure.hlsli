@@ -19,6 +19,9 @@
 #define MATERIALS_EXTENSION_SLOTS SLAB_EXTENSION_SLOTS
 #define MATERIALS_EXTENSION_SLOT_UNITS SLAB_EXTENSION_SLOT_UNITS
 #define MATERIALS_EXTENSION_UNITS (SLAB_EXTENSION_SLOTS * SLAB_EXTENSION_SLOT_UNITS)
+// An extension's parameters before the kernel encodes them: two float4 per slot (SlabCore kExtensionParameterFloats, eight floats),
+// whatever its stored size (OP10.4: the one-unit interior takes eight).
+#define MATERIALS_EXTENSION_PARAMETER_VECTORS 2
 // Registered extension kinds exist: closures carry an extension list, and storage, the fit and lighting take the general path.
 #if SLAB_REGISTERED_EXTENSION_KIND_COUNT > 0
 #define MATERIALS_REGISTERED_EXTENSIONS 1
@@ -70,9 +73,9 @@ struct MaterialsClosure
 #if MATERIALS_REGISTERED_EXTENSIONS
     // Its registered extensions (the glint is MATERIALS_CLOSURE_GLINT): the count in bits 0-1, extension k's kind in the 5 bits at
     // 2 + 5k, and MATERIALS_EXTENSIONS_GLINT_LAST. Before the kernel's form, extensionParameters holds registered extension k's
-    // parameters at [k * SLAB_EXTENSION_SLOT_UNITS + u], in parameter order; the form holds their stored words.
+    // parameters at [k * MATERIALS_EXTENSION_PARAMETER_VECTORS + u], in parameter order; the form holds their stored words.
     uint extensions;
-    float4 extensionParameters[2 * SLAB_EXTENSION_SLOT_UNITS];
+    float4 extensionParameters[2 * MATERIALS_EXTENSION_PARAMETER_VECTORS];
 #endif
 };
 
@@ -107,7 +110,7 @@ MaterialsClosure MaterialsDefaultClosure()
 #if MATERIALS_REGISTERED_EXTENSIONS
     c.extensions = 0u;
     [unroll]
-    for (uint k = 0; k < 2u * SLAB_EXTENSION_SLOT_UNITS; ++k)
+    for (uint k = 0; k < 2u * MATERIALS_EXTENSION_PARAMETER_VECTORS; ++k)
     {
         c.extensionParameters[k] = 0.0f.xxxx;
     }
@@ -204,6 +207,8 @@ uint MaterialsExtensionListAppend(uint list, uint kind)
 
 // An extension kind's stored size in 16-byte units (ExtensionKindModel::Units): the glint's 1, a registered kind's own.
 uint MaterialsExtensionUnits(uint kind) { return kind == 0u ? 1u : SlabRegisteredExtensionKindUnits(kind); }
+// Whether an extension kind is of the Interior interface (OP10.4): the medium beneath its closure, which lighting skips.
+bool MaterialsExtensionIsInterior(uint kind) { return kind != 0u && SlabRegisteredExtensionKindIsInterior(kind); }
 
 // The form's structural rules for a closure slot (SlabNormalForm.cpp Emit): a medium slab has no diffuse lobe, a fuzz no
 // emission.

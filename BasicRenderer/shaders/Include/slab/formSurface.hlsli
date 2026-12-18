@@ -172,6 +172,7 @@ SlabSurfaceResponse FormSurfaceAlbedoTransfer(MaterialsLightingSurface s, uint i
     r.specular = MaterialsLightingTransfer(s, i, tauL).specular;
     MaterialsLightingCoverTransmission(s, n, tauL);
     r.diffuse = MaterialsLightingTransfer(s, i, tauL).diffuse;
+    r.transmission = 0.0f.xxx;
     return r;
 }
 
@@ -186,6 +187,7 @@ SlabSurfaceResponse FormSurfaceImageTransfer(MaterialsLightingSurface s, uint i,
     MaterialsLightingCoverTransmission(s, reflect(-v, n), tauL);
     r.specular = MaterialsLightingTransfer(s, i, tauL).specular;
     r.diffuse = MaterialsLightingTransfer(s, i, tauMean).diffuse;
+    r.transmission = 0.0f.xxx;
     return r;
 }
 #endif
@@ -371,6 +373,7 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     SlabSurfaceResponse one;
     one.diffuse = 1.0f.xxx;
     one.specular = 1.0f.xxx;
+    one.transmission = 1.0f.xxx;
     FormSurfaceClosureIBL(s.simple, SlabClosureKindAlbedo(s.simple, dot(s.simple.normal, v)), one, true, true, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, false, SlabMakeFrame(s.simple.normal), 0.0f.xx,
         1.0f.xxx, result);
     return result;
@@ -430,6 +433,7 @@ FormSurfaceGuide FormSurfaceMakeGuide(FormSurface s, float3 v)
     SlabSurfaceResponse one;
     one.diffuse = 1.0f.xxx;
     one.specular = 1.0f.xxx;
+    one.transmission = 1.0f.xxx;
     guide.closureCount = 1u;
     guide.closures[0] = FormSurfaceGuideClosure(s.simple, one, v);
     return guide;

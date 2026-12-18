@@ -19,6 +19,11 @@
 // Registered extensions of the Fresnel and Frame interfaces: lighting compiles their dispatch only when some exist.
 #define SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT 0u
 #define SLAB_REGISTERED_FRAME_EXTENSION_COUNT 0u
+// Registered extensions of the Interior interface (OP10.4): lighting skips them, so it tests for them only when some exist.
+#define SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT 0u
+// Registered closure kinds whose transmission lobe can scatter (ClosureKindModel::Transmits, OP10.4): with none here or
+// among the built-in kinds, the surface compiles two lobes per closure (slabSurface.hlsli SLAB_SURFACE_TRANSMISSION).
+#define SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT 0u
 
 // A registered closure kind's record in words (ClosureKindModel::RecordWords: 4 or 8); 4 for an unknown kind.
 uint SlabRegisteredClosureKindRecordWords(uint kind)
@@ -37,6 +42,17 @@ uint SlabRegisteredExtensionKindUnits(uint kind)
     {
     default:
         return 1u;
+    }
+}
+
+// Whether a registered extension kind is of the Interior interface (OP10.4): storage's interior header bit, and the kinds
+// lighting skips, without the dispatch.
+bool SlabRegisteredExtensionKindIsInterior(uint kind)
+{
+    switch (kind)
+    {
+    default:
+        return false;
     }
 }
 
@@ -217,6 +233,15 @@ SlabSurfaceClosure SlabRegisteredExtensionKindBake(SlabSurfaceExtension e, float
     }
 }
 
+SlabSurfaceInterior SlabRegisteredExtensionKindInterior(SlabSurfaceExtension e)
+{
+    switch (e.kind)
+    {
+    default:
+        return SlabSurfaceInteriorNone();
+    }
+}
+
 SlabSurfaceExtension SlabRegisteredExtensionKindPayloadOf(uint kind, uint4 words0, uint4 words1)
 {
     switch (kind)
@@ -226,7 +251,7 @@ SlabSurfaceExtension SlabRegisteredExtensionKindPayloadOf(uint kind, uint4 words
     }
 }
 
-// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL or _FRAME.
+// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL, _FRAME or _INTERIOR.
 uint SlabRegisteredExtensionKindInterface(uint kind)
 {
     switch (kind)

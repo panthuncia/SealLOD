@@ -2648,7 +2648,7 @@ namespace slab::mg {
 								break;
 							}
 							const string scalar = FloatComponents(ty) > 1 ? "(" + value + ")." + kSwizzle[comp] : Bcast(value, ty, BaseType::Float);
-							Line(std::format("{}.extensionParameters[{}u * MATERIALS_EXTENSION_SLOT_UNITS + {}u].{} = {};", v, k, components / 4,
+							Line(std::format("{}.extensionParameters[{}u * MATERIALS_EXTENSION_PARAMETER_VECTORS + {}u].{} = {};", v, k, components / 4,
 											 kSwizzle[components % 4], scalar));
 							++components;
 						}
@@ -2723,7 +2723,7 @@ namespace slab::mg {
 					Line(std::format("{}.flags |= {}.flags & MATERIALS_CLOSURE_GLINT_COORD;", t.var, y.var));
 					if (!x.extensions.empty()) {
 						// The registered extensions' parameters, as the glint's (the kernel encodes the blend).
-						Line(std::format("[unroll] for (uint j{0} = 0; j{0} < 2u * MATERIALS_EXTENSION_SLOT_UNITS; ++j{0}) {1}.extensionParameters[j{0}] = "
+						Line(std::format("[unroll] for (uint j{0} = 0; j{0} < 2u * MATERIALS_EXTENSION_PARAMETER_VECTORS; ++j{0}) {1}.extensionParameters[j{0}] = "
 										 "lerp({2}.extensionParameters[j{0}], {3}.extensionParameters[j{0}], {4});",
 										 n, t.var, x.var, y.var, m));
 					}

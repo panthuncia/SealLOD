@@ -26,8 +26,8 @@ void MaterialsFoldMerge(inout MaterialsClosure acc, MaterialsClosure e, float m)
     const float4 glintGrad = lerp(acc.glintGrad, e.glintGrad, m);
     const uint coordinate = (acc.flags | e.flags) & MATERIALS_CLOSURE_GLINT_COORD;
 #if MATERIALS_REGISTERED_EXTENSIONS
-    float4 extensionParameters[2 * MATERIALS_EXTENSION_SLOT_UNITS];
-    [unroll] for (uint j = 0; j < 2u * MATERIALS_EXTENSION_SLOT_UNITS; ++j)
+    float4 extensionParameters[2 * MATERIALS_EXTENSION_PARAMETER_VECTORS];
+    [unroll] for (uint j = 0; j < 2u * MATERIALS_EXTENSION_PARAMETER_VECTORS; ++j)
     {
         extensionParameters[j] = lerp(acc.extensionParameters[j], e.extensionParameters[j], m);
     }
@@ -55,7 +55,7 @@ void MaterialsFoldMerge(inout MaterialsClosure acc, MaterialsClosure e, float m)
     acc.glintGrad = glintGrad;
     acc.flags = (acc.flags & ~MATERIALS_CLOSURE_GLINT_COORD) | coordinate;
 #if MATERIALS_REGISTERED_EXTENSIONS
-    [unroll] for (uint k = 0; k < 2u * MATERIALS_EXTENSION_SLOT_UNITS; ++k)
+    [unroll] for (uint k = 0; k < 2u * MATERIALS_EXTENSION_PARAMETER_VECTORS; ++k)
     {
         acc.extensionParameters[k] = extensionParameters[k];
     }

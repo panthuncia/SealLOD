@@ -571,8 +571,8 @@ namespace slab::mg {
 			floats += r.components;
 			schema.inputs.push_back(std::move(in));
 		}
-		if (floats > 4 * kind.Units()) {
-			Fail("extension " + std::string(kind.Name()) + ": more than 4 parameter floats per unit");
+		if (floats > kExtensionParameterFloats) {
+			Fail("extension " + std::string(kind.Name()) + ": more than " + std::to_string(kExtensionParameterFloats) + " parameter floats");
 		}
 		return schema;
 	}

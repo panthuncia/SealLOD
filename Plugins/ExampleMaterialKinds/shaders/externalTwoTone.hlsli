@@ -28,6 +28,7 @@ struct SlabClosureExternalTwoTone : ISlabClosureKind
         SlabSurfaceResponse r;
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
+        r.transmission = 0.0f.xxx;
         if (l.z <= 0.0f || v.z <= 0.0f)
         {
             return r;
@@ -42,6 +43,7 @@ struct SlabClosureExternalTwoTone : ISlabClosureKind
         SlabSurfaceResponse r;
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
+        r.transmission = 0.0f.xxx;
         if (muV <= 0.0f)
         {
             return r;
@@ -55,6 +57,7 @@ struct SlabClosureExternalTwoTone : ISlabClosureKind
         SlabSurfaceResponse a;
         a.diffuse = lerp(saturate(c.p0.rgb), saturate(c.p1.rgb), 1.0f / 9.0f);
         a.specular = 0.0f.xxx;
+        a.transmission = 0.0f.xxx;
         return a;
     }
 

@@ -66,6 +66,7 @@ struct SlabClosureFuzz : ISlabClosureKind
         SlabSurfaceResponse r;
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
+        r.transmission = 0.0f.xxx;
         if (l.z <= 0.0f || v.z <= 0.0f)
         {
             return r;
@@ -80,6 +81,7 @@ struct SlabClosureFuzz : ISlabClosureKind
         SlabSurfaceResponse r;
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
+        r.transmission = 0.0f.xxx;
         if (muV <= 0.0f)
         {
             return r;
@@ -93,6 +95,7 @@ struct SlabClosureFuzz : ISlabClosureKind
         SlabSurfaceResponse a;
         a.diffuse = 0.0f.xxx;
         a.specular = saturate(c.p0.rgb) * SlabFuzzAverage(saturate(c.p0.w));
+        a.transmission = 0.0f.xxx;
         return a;
     }
 

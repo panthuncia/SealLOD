@@ -1,7 +1,7 @@
 #ifndef MATERIALS_SURFACE_RECORD_HLSLI
 #define MATERIALS_SURFACE_RECORD_HLSLI
 
-// Storage layout 8 on the GPU (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Surface_Gpu.md §3):
+// Storage layout 9 on the GPU (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Surface_Gpu.md §3):
 // the twin of SlabCore's SlabRecord.cpp, bit for bit. A covered pixel is:
 //   - the guide targets: BaseColorOpacity (unorm8: diffuse, coverage), NormalRoughness (half: basis 0, roughness), SpecularAo
 //     (unorm8: sqrt F0, occlusion), Emissive (half: emission, EON sigma). The encoder returns them as floats; the targets
@@ -27,7 +27,7 @@
 #define MATERIALS_RECORD_FUZZ_WORDS 2u
 #define MATERIALS_RECORD_GLINT_WORDS 4u
 #define MATERIALS_RECORD_MAX_EXTENSIONS 4u
-// A decoded tree holds MATERIALS_TREE_CLOSURES closures (surfaceForm.hlsli): layout 8's 4, or fewer where the includer sizes
+// A decoded tree holds MATERIALS_TREE_CLOSURES closures (surfaceForm.hlsli): layout 9's 4, or fewer where the includer sizes
 // the form for a lighting class.
 
 // The header's bits and classes are surfaceHeader.hlsli's.
@@ -482,6 +482,9 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
             }
             ++entries;
             const uint kind = MaterialsExtensionListKind(list, k);
+#if SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+            header |= MaterialsExtensionIsInterior(kind) ? MATERIALS_HEADER_INTERIOR : 0u;
+#endif
             const uint strengthWord = kind == 0u ? 1u : 0u;
             const uint strength = MaterialsUnorm(t.extensionStrength[i][k], 6u) << 26;
             const uint units = MaterialsExtensionUnits(kind);

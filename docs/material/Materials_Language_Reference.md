@@ -404,11 +404,22 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   probe, `prefilteredRadianceAnisotropic`) and sampled from its visible normals in path tracing (bounded spherical caps mixed
   with the baked isotropic lobe, OP10.1). With no Fresnel or Frame kind registered, these paths compile out.
 - **Fit.** `MATERIALS_FIT_DROP_EXTENSION` bakes a Fresnel or Frame extension into F0, F90 and roughness (`Bake`) before
-  it drops it. A Fuzz closure takes no extension of any interface.
+  it drops it. A Fuzz closure takes no extension of any interface. The CPU fit keeps interiors apart (OP10.4): a merge that
+  touches an Interior extension costs 3 more, so merges that keep interiors apart come first; the byte cap's last resort never
+  drops one; a merge makes room for one (Materials_Fit.md). Where a plan still merges two closures with interiors, the
+  values merge as any extension's (`MergeExtensions`: the first's medium, the strengths area-weighted; Materials_Cutover.md
+  W178).
+- **Interior (OP10.4).** The fourth interface: the medium beneath a closure, which its transmission lobe enters. Lighting
+  never reads it (no reflection changes); the path tracer's interior (OP10.5, OP10.6, OP10.9) will. The closure contract has
+  a third lobe for it, `SLAB_LOBE_TRANSMISSION` (`EvaluateLocal` over the sphere of l, `Albedo` with a transmission
+  channel, `ClosureKindModel::Transmits`); no shipped kind transmits yet, so the lobe compiles out
+  (`SLAB_SURFACE_TRANSMISSION`) and every image is as before.
 - **Kinds.** `THIN_FILM` (Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`), `ANISOTROPY` (Frame,
   `KHR_materials_anisotropy`, node `br_ext_anisotropy`; its direction is in its payload, W125) and `F82` (Fresnel, node
   `br_ext_f82`: OpenPBR's F82-tint with Hoffman 2023's exponent, inputs `color82` and `exponent`, as MaterialX's
-  `generalized_schlick_bsdf` states them; OP10.2). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
+  `generalized_schlick_bsdf` states them; OP10.2) and `INTERIOR` (Interior, node `br_ext_interior`, OP10.4: inputs
+  `absorption` and `scattering` (color3, 1/m), `anisotropy` (Henyey-Greenstein g) and `thin_walled`; 16 B, Storage
+  Layout §5.6). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
   registers them for every host (`materials::RegisterBuiltInExtensionKinds()`, `Materials/MaterialKinds.h`).
   `br_gltf_material` puts the glTF ones over the base, before the coat and sheen.
 - **Surface shaders (OP10.1, OP10.2).** OpenPBR `specular_roughness_anisotropy` (along `geometry_tangent`) and standard_surface

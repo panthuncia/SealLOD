@@ -1,6 +1,6 @@
 #pragma once
 
-// Storage layout 8 (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Overhaul_Plan.md §6.2, §16
+// Storage layout 9 (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Overhaul_Plan.md §6.2, §16
 // items 7 and 17): the CPU encoder and decoder of a normal-form surface (SlabNormalForm.h) as deferred storage holds it.
 //
 // A covered pixel has three parts:
@@ -30,7 +30,7 @@
 
 namespace slab {
 
-	inline constexpr uint32_t kRecordLayoutVersion = 8;
+	inline constexpr uint32_t kRecordLayoutVersion = 9;
 	inline constexpr uint32_t kRecordMaxClosures = 4;   // one shape word holds at most 4 closures
 	inline constexpr uint32_t kRecordMaxExtraBases = 3; // basis 0 is the guide normal; 1-3 are stored in the record
 	inline constexpr uint32_t kRecordBlockRecords = 32; // records per block; bin bases are aligned to it
@@ -65,6 +65,7 @@ namespace slab {
 		bool registeredClosure = false;
 		bool extensions = false;      // some closure carries an extension (bit 19; layout 7's glint bit)
 		bool extensionTable = false;  // the extensions are listed in a table word (bit 23): one is not a glint, or a closure has two
+		bool interior = false;        // some closure carries an Interior extension (bit 24, layout 9: the interior passes' pixels)
 		bool dielectricCover = false; // a medium closure in a top
 		bool fuzzCover = false;       // a Fuzz closure in a top
 		bool opaqueCover = false;     // an opaque closure in a top

@@ -5,7 +5,7 @@
 // OP8.4): a contributor's full surface. A contributor whose program may give a complex pixel (several closures, a coat, a fuzz,
 // extensions: ContributorProgram::recordWords, compiled with ContributorOptions::records) stores the fitted form its kernel
 // returns, with a record from the pool's tail, as material evaluation stores a bin's pixel: the guide targets, the header, the
-// record offset and the record (storage layout 8, surfaceRecord.hlsli), then the host's identity hook on the material path.
+// record offset and the record (storage layout 9, surfaceRecord.hlsli), then the host's identity hook on the material path.
 //
 // Include order: materialSurfaceWrite.hlsli (the contributor inputs and the guide write), the program's file and
 // materialKernel.hlsli (they size the form, surfaceForm.hlsli), then this file. It defines MATERIALS_RECORD_POOL_STORE and includes

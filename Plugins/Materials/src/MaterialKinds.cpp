@@ -86,8 +86,10 @@ void RegisterGltfExtensionKinds()
 void RegisterBuiltInExtensionKinds()
 {
     RegisterGltfExtensionKinds();
-    if (slab::FindExtensionKind(slab::F82Extension().Name()) == nullptr) {
-        RegisterExtensionKind(slab::F82Extension(), {});
+    for (const slab::ExtensionKindModel* kind : { &slab::F82Extension(), &slab::InteriorExtension() }) {
+        if (slab::FindExtensionKind(kind->Name()) == nullptr) {
+            RegisterExtensionKind(*kind, {});
+        }
     }
 }
 

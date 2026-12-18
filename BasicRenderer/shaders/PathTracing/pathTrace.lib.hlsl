@@ -124,7 +124,24 @@ struct PathTracePayload
     float alphaConeSpread; // Unused while alpha tests take a fixed mip (CLOD_RT_FIXED_ALPHA_MIP), kept for the cone-mip test.
     uint bounce;
     float bsdfPdf; // In: the density the ray was sampled with (0 for a camera ray), for a miss's MIS weights. Out: the next ray's.
+#if SLAB_SURFACE_TRANSMISSION
+    // Only when some registered kind transmits (OP10.4): every library of the state object compiles against the same registered
+    // kinds, so they agree on the layout.
+    float3 throughOrigin; // Out: the spawn point across the surface, for a next or shadow ray that crosses it.
+    uint interiorEvent;   // Out: PATH_TRACE_INTERIOR_* bits.
+#endif
 };
+
+#if SLAB_SURFACE_TRANSMISSION
+// A hit's interior events (OP10.4). The next ray crosses the surface into the object (ENTER) or out of it (EXIT), or the
+// shadow ray starts across it (SHADOW_THROUGH). Ray generation keeps the interior depth: a ray inside sees back faces (no
+// culling), and the depth is capped at PATH_TRACE_INTERIOR_MAX_DEPTH. The media (absorption on the way, OP10.9) and the
+// random walk (OP10.6) join later; the depth is the stack until then.
+#define PATH_TRACE_INTERIOR_ENTER 0x1u
+#define PATH_TRACE_INTERIOR_EXIT 0x2u
+#define PATH_TRACE_INTERIOR_SHADOW_THROUGH 0x4u
+#define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
+#endif
 
 struct PathTraceShadowPayload
 {
@@ -410,6 +427,9 @@ void PathTraceRayGen()
     float watchTopThroughput = 0.0f;
     bool watchHitSomething = false;
     float bsdfPdf = 0.0f;
+#if SLAB_SURFACE_TRANSMISSION
+    uint interiorDepth = 0u;
+#endif
     for (uint bounce = 0u; bounce < maxBounces; ++bounce) {
         PathTracePayload payload = (PathTracePayload)0;
         payload.rngState = rng.state;
@@ -422,7 +442,13 @@ void PathTraceRayGen()
 
         const uint twoStateFlag = bounce == 0u ? CLOD_RT_PT_FLAG_OMM_2_STATE_PRIMARY : CLOD_RT_PT_FLAG_OMM_2_STATE_SECONDARY;
         const uint ommFlags = (CLOD_RT_PT_FLAGS & twoStateFlag) != 0u ? RAY_FLAG_FORCE_OMM_2_STATE : 0u;
-        dx::HitObject hit = dx::HitObject::TraceRay(scene, RAY_FLAG_CULL_BACK_FACING_TRIANGLES | ommFlags, 0xFFu, 0u, 1u, 0u, ray, payload);
+#if SLAB_SURFACE_TRANSMISSION
+        // Inside an object the ray leaves through a back face.
+        const uint cullFlags = interiorDepth > 0u ? 0u : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+#else
+        const uint cullFlags = RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+#endif
+        dx::HitObject hit = dx::HitObject::TraceRay(scene, cullFlags | ommFlags, 0xFFu, 0u, 1u, 0u, ray, payload);
         // A hit on a material that renders through a program shades in the program's hit group.
         if (hit.IsHit() && hit.GetShaderTableIndex() == 0u) {
             const uint programGroup = PathTraceProgramGroup(hit.GetInstanceID(), hit.GetInstanceIndex(), hit.GetClusterID());
@@ -447,6 +473,9 @@ void PathTraceRayGen()
         if (payload.shadowTMax > 0.0f && PATH_TRACE_EXPERIMENT != 2 && !guidesOnly) {
             RayDesc shadowRay;
             shadowRay.Origin = payload.nextOrigin;
+#if SLAB_SURFACE_TRANSMISSION
+            shadowRay.Origin = (payload.interiorEvent & PATH_TRACE_INTERIOR_SHADOW_THROUGH) != 0u ? payload.throughOrigin : shadowRay.Origin;
+#endif
             shadowRay.Direction = PathTraceUnpackDirection(payload.shadowDirection);
             shadowRay.TMin = 0.0f;
             shadowRay.TMax = payload.shadowTMax;
@@ -509,6 +538,13 @@ void PathTraceRayGen()
             throughput /= survival;
         }
         ray.Origin = payload.nextOrigin;
+#if SLAB_SURFACE_TRANSMISSION
+        if ((payload.interiorEvent & (PATH_TRACE_INTERIOR_ENTER | PATH_TRACE_INTERIOR_EXIT)) != 0u) {
+            ray.Origin = payload.throughOrigin;
+            interiorDepth = (payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u ? min(interiorDepth + 1u, PATH_TRACE_INTERIOR_MAX_DEPTH)
+                                                                                     : (interiorDepth > 0u ? interiorDepth - 1u : 0u);
+        }
+#endif
         ray.Direction = PathTraceUnpackDirection(payload.nextDirection);
         ray.TMin = 0.0f;
         ray.TMax = 1e20f;
@@ -648,6 +684,11 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     const float3 facingNormal = dot(geometricNormalWS, -rayDirection) >= 0.0f ? geometricNormalWS : -geometricNormalWS;
     const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
     payload.nextOrigin = position + facingNormal * max(0.02f, magnitude * 3e-7f);
+#if SLAB_SURFACE_TRANSMISSION
+    // A ray that crosses the surface (a transmission lobe's) spawns on the far side (OP10.4).
+    payload.throughOrigin = position - facingNormal * max(0.02f, magnitude * 3e-7f);
+    payload.interiorEvent = 0u;
+#endif
 
     const bool environmentLit = (CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) == 0u;
     PathLightSample light = PathSampleOneLight(position, environmentLit, rng);
@@ -666,6 +707,9 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
             payload.unoccluded = unoccluded;
             payload.shadowDirection = PathTracePackDirection(light.direction);
             payload.shadowTMax = light.distance;
+#if SLAB_SURFACE_TRANSMISSION
+            payload.interiorEvent |= dot(facingNormal, light.direction) < 0.0f ? PATH_TRACE_INTERIOR_SHADOW_THROUGH : 0u;
+#endif
         }
     }
 
@@ -677,6 +721,12 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
         payload.bsdfPdf = pdf;
         payload.weight = weight;
         payload.nextDirection = PathTracePackDirection(nextDirection);
+#if SLAB_SURFACE_TRANSMISSION
+        if (dot(facingNormal, nextDirection) < 0.0f) {
+            // Through the surface: into the object from its front side, out of it from its back.
+            payload.interiorEvent |= dot(geometricNormalWS, -rayDirection) >= 0.0f ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT;
+        }
+#endif
         payload.coneWidth = coneWidth;
         // The lobe's own spread on top of the ray's. A rough enough lobe has no use for a sharp texture sample.
         payload.coneSpread += lobeSpread;

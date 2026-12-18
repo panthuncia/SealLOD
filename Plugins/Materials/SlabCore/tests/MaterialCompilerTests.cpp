@@ -978,6 +978,29 @@ namespace {
 		return b.Build();
 	}
 
+	// The built-in INTERIOR extension (OP10.4): br_ext_interior over a Slab compiles to one one-unit extension in the table, the
+	// fit's shape carries it, and the program evaluates as the source.
+	void TestInterior() {
+		static const bool once = [] {
+			RegisterExtensionKind(InteriorExtension());
+			RegisterExtensionSchema(RegisteredExtensionSchema(InteriorExtension()));
+			return true;
+		}();
+		(void)once;
+		B b("interior");
+		const NodeId slab = b.Closure("br_slab", {Arg("diffuse_albedo", Value::Color3(0.5, 0.4, 0.3)), Arg("roughness", 0.4)}, "slab");
+		b.Outputs().surface = B::Out(b.Extension("br_ext_interior", B::Out(slab),
+			{Arg("absorption", Value::Color3(0.5, 2.0, 8.0)), Arg("scattering", Value::Color3(30.0, 25.0, 12.0)), Arg("anisotropy", 0.8)}, "medium"));
+		const MaterialGraph g = b.Build();
+		const CompileResult r = Compile(g);
+		const SurfaceShape &s = r.program->surface;
+		Require(s.closures == 1 && s.extensions == 1 && s.extensionUnits == 1 && s.extensionTable,
+				"an interior is one one-unit extension in the table\n" + DescribeProgram(*r.program));
+		Require(r.program->fitShape.closures.size() == 1 && r.program->fitShape.closures[0].extensions.Has(static_cast<ExtensionKind>(kInteriorExtensionId)),
+				"the fit's shape carries the interior");
+		RequireEquivalent(g, r, "interior over a slab");
+	}
+
 	// Extension nodes (OP8.1): pushed to the closures, counted in the record, part of identity, evaluated as the source.
 	void TestExtensions() {
 		RegisterTestExtensions();
@@ -1028,7 +1051,7 @@ namespace {
 		Require(hlsl.source.find(hlsl.ns + "_EXTENSIONS 1") != std::string::npos, "the program defines <ns>_EXTENSIONS");
 		Require(hlsl.source.find("kClosureExtensionComponents[4] = { 1u, 0u, 1u, 0u }") != std::string::npos,
 				"one parameter float per closure's extension\n" + hlsl.source);
-		Require(hlsl.source.find("(24u << 2u) | 1u") != std::string::npos && hlsl.source.find("extensionParameters[0u * MATERIALS_EXTENSION_SLOT_UNITS + 0u].x") != std::string::npos,
+		Require(hlsl.source.find("(24u << 2u) | 1u") != std::string::npos && hlsl.source.find("extensionParameters[0u * MATERIALS_EXTENSION_PARAMETER_VECTORS + 0u].x") != std::string::npos,
 				"each closure carries the kind and its parameter\n" + hlsl.source);
 		const GeneratedProgram plain = GenerateProgramHlsl(*Compile(ExtendedMix("br_ext_test_amount", 0.25, false)).program, Host());
 		Require(plain.source == hlsl.source, "generation is deterministic");
@@ -1053,6 +1076,7 @@ int main() {
 		{"invalid", TestInvalid},
 		{"custom surfaces", TestCustomSurfaces},
 		{"extensions", TestExtensions},
+		{"interior", TestInterior},
 		{"input ids current", TestInputIdsCurrent},
 	};
 	int failed = 0;

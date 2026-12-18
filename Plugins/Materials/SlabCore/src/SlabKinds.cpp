@@ -114,7 +114,7 @@ namespace slab {
 			}
 
 			bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const override {
-				return lobe == kSpecularLobe || MaxComponent(PayloadVec3(c.payload, 0)) > 0.0;
+				return lobe == kSpecularLobe || (lobe == kDiffuseLobe && MaxComponent(PayloadVec3(c.payload, 0)) > 0.0);
 			}
 
 			// The specular: a visible-normal GGX reflection (Heitz 2018: AlbedoThroughput's fixed points are this mapping's; the surface's
@@ -487,15 +487,19 @@ namespace slab {
 		};
 
 		constexpr KindMethod kClosureMethods[] = {
-			{ "The BSDF per channel, no cosine, local frame (normal on +z); zero when either direction is below the horizon.",
+			{ "The BSDF per channel, no cosine, local frame (normal on +z), over the sphere of l (OP10.4): l above the horizon answers in\n"
+			  "    // the diffuse and specular channels, l below it in the transmission channel; zero when v is below the horizon.",
 				"SlabSurfaceResponse", "EvaluateLocal", "SlabSurfaceClosure c, float3 l, float3 v", "c, l, v", "(SlabSurfaceResponse)0" },
-			{ "The directional albedo of each channel at mu_v (closed form).", "SlabSurfaceResponse", "Albedo", "SlabSurfaceClosure c, float muV", "c, muV",
+			{ "The directional albedo of each channel at mu_v (closed form): the reflection in diffuse and specular, the transmission\n"
+			  "    // (over the lower hemisphere) in transmission.", "SlabSurfaceResponse", "Albedo", "SlabSurfaceClosure c, float muV", "c, muV",
 				"(SlabSurfaceResponse)0" },
 			{ "The albedo averaged over the views, cosine weighted: what a cover above sees bounce back.", "SlabSurfaceResponse", "AverageAlbedo",
 				"SlabSurfaceClosure c", "c", "(SlabSurfaceResponse)0" },
-			{ "Whether the lobe (SLAB_LOBE_SPECULAR, SLAB_LOBE_DIFFUSE) can scatter at all; a lobe that cannot gets no samples.", "bool", "LobeEligible",
+			{ "Whether the lobe (SLAB_LOBE_SPECULAR, SLAB_LOBE_DIFFUSE, SLAB_LOBE_TRANSMISSION) can scatter at all; a lobe that cannot gets\n"
+			  "    // no samples.", "bool", "LobeEligible",
 				"SlabSurfaceClosure c, uint lobe", "c, lobe", "false" },
-			{ "A direction from the lobe's sampler for view v (local frame), u in [0, 1)^2.", "float3", "SampleLocal",
+			{ "A direction from the lobe's sampler for view v (local frame), u in [0, 1)^2; the transmission lobe's lie below the horizon\n"
+			  "    // (asked only when eligible).", "float3", "SampleLocal",
 				"SlabSurfaceClosure c, float3 v, float2 u, uint lobe", "c, v, u, lobe", "float3(0.0f, 0.0f, 1.0f)" },
 			{ "That sampler's density at l (local frame).", "float", "PdfLocal", "SlabSurfaceClosure c, float3 l, float3 v, uint lobe", "c, l, v, lobe",
 				"0.0f" },
@@ -563,6 +567,13 @@ namespace slab {
 				"float2", "LobeAlphas", "SlabSurfaceExtension e, float alpha", "e, alpha", "alpha.xx" },
 		};
 		constexpr KindMethod kFrameInterface[] = { kExtensionFrame[0], kExtensionFrame[1], kExtensionFrame[2], kExtensionBake[0], kExtensionPayloadMethod };
+		// The Interior interface (ISlabInteriorExtension, OP10.4): the medium beneath the closure. No Bake: the fit never drops it.
+		constexpr KindMethod kExtensionInterior[] = {
+			{ "The medium beneath the closure (SlabCore SurfaceInterior): absorption and scattering per channel (1/m), the phase\n"
+			  "    // function's anisotropy g, thin-walled. The caller applies the strength (it scales the coefficients).",
+				"SlabSurfaceInterior", "Interior", "SlabSurfaceExtension e", "e", "SlabSurfaceInteriorNone()" },
+		};
+		constexpr KindMethod kInteriorInterface[] = { kExtensionInterior[0], kExtensionPayloadMethod };
 
 		// The kinds of one interface, or of two.
 		std::vector<const ExtensionKindModel*> OfInterface(std::span<const ExtensionKindModel* const> kinds, ExtensionInterface a,
@@ -624,19 +635,22 @@ namespace slab {
 			const std::vector<const ExtensionKindModel*> distribution = OfInterface(kinds, ExtensionInterface::Distribution);
 			const std::vector<const ExtensionKindModel*> fresnel = OfInterface(kinds, ExtensionInterface::Fresnel);
 			const std::vector<const ExtensionKindModel*> frame = OfInterface(kinds, ExtensionInterface::Frame);
+			const std::vector<const ExtensionKindModel*> interior = OfInterface(kinds, ExtensionInterface::Interior);
 			const std::vector<const ExtensionKindModel*> baked = OfInterface(kinds, ExtensionInterface::Fresnel, ExtensionInterface::Frame);
 			const auto span = [](const std::vector<const ExtensionKindModel*>& v) { return std::span<const ExtensionKindModel* const>(v); };
 			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(distribution), kExtensionModulation, next);
 			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(fresnel), kExtensionFresnel, next);
 			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(frame), kExtensionFrame, next);
 			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(baked), kExtensionBake, next);
+			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "e.kind", span(interior), kExtensionInterior, next);
 			WriteDispatch<ExtensionKindModel>(out, prefix, "SLAB_EXTENSION_KIND_", "kind", kinds, kExtensionPayload, next, registered ? "kind, words0, words1" : "");
 			WriteSwitch<ExtensionKindModel>(out, std::format("uint {}Interface(uint kind)", prefix),
-				"// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL or _FRAME.\n", "kind",
+				"// The kind's interface (ExtensionKindModel::Interface): SLAB_EXTENSION_INTERFACE_DISTRIBUTION, _FRESNEL, _FRAME or _INTERIOR.\n", "kind",
 				"SLAB_EXTENSION_KIND_", kinds,
 				[](const ExtensionKindModel& kind) {
 					const char* name = kind.Interface() == ExtensionInterface::Fresnel ? "FRESNEL"
 						: kind.Interface() == ExtensionInterface::Frame                 ? "FRAME"
+						: kind.Interface() == ExtensionInterface::Interior              ? "INTERIOR"
 																						: "DISTRIBUTION";
 					return std::format("        return SLAB_EXTENSION_INTERFACE_{};\n", name);
 				},
@@ -701,7 +715,7 @@ namespace slab {
 		Registry& r = TheRegistry();
 		CheckRegistration(r.extensions, kind, "extension");
 		if (kind.Interface() != ExtensionInterface::Distribution && kind.Interface() != ExtensionInterface::Fresnel
-			&& kind.Interface() != ExtensionInterface::Frame) {
+			&& kind.Interface() != ExtensionInterface::Frame && kind.Interface() != ExtensionInterface::Interior) {
 			throw std::invalid_argument(std::format("slab extension kind '{}': unknown interface {}", kind.Name(), uint32_t(kind.Interface())));
 		}
 		const uint32_t units = kind.Units();
@@ -709,9 +723,9 @@ namespace slab {
 			throw std::invalid_argument(std::format("slab extension kind '{}': Units() is {}; an extension is 1 or 2 units of 16 bytes", kind.Name(), units));
 		}
 		const std::vector<KindRecordInput> inputs = kind.ParameterInputs();
-		if (InputFloats(inputs) > 4 * units) {
-			throw std::invalid_argument(std::format("slab extension kind '{}': its parameters take {} floats, past its {} words", kind.Name(),
-				InputFloats(inputs), 4 * units));
+		if (InputFloats(inputs) > kExtensionParameterFloats) {
+			throw std::invalid_argument(std::format("slab extension kind '{}': its parameters take {} floats, past {}", kind.Name(),
+				InputFloats(inputs), kExtensionParameterFloats));
 		}
 		r.extensions.all.push_back(&kind);
 	}
@@ -750,10 +764,19 @@ namespace slab {
 		for (const CoverKindModel* kind : kCoverKinds) out += std::format("#define SLAB_COVER_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
 		for (const ExtensionKindModel* kind : kExtensionKinds) out += std::format("#define SLAB_EXTENSION_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));
 		out += "// An extension kind's interface (SlabKindIds.h ExtensionInterface).\n"
-			   "#define SLAB_EXTENSION_INTERFACE_DISTRIBUTION 0u\n#define SLAB_EXTENSION_INTERFACE_FRESNEL 1u\n#define SLAB_EXTENSION_INTERFACE_FRAME 2u\n";
+			   "#define SLAB_EXTENSION_INTERFACE_DISTRIBUTION 0u\n#define SLAB_EXTENSION_INTERFACE_FRESNEL 1u\n#define SLAB_EXTENSION_INTERFACE_FRAME 2u\n"
+			   "#define SLAB_EXTENSION_INTERFACE_INTERIOR 3u\n"
+			   "// Closure kinds among these whose transmission lobe can scatter (ClosureKindModel::Transmits); slabSurface.hlsli adds the\n"
+			   "// registered ones' (SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT) and compiles the lobe only when some exist.\n";
+		{
+			size_t transmitting = 0;
+			for (const ClosureKindModel* kind : kClosureKinds) transmitting += kind->Transmits() ? 1u : 0u;
+			out += std::format("#define SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT {}u\n", transmitting);
+		}
 		out += "\n";
 		WriteInterface(out, "ISlabClosureKind",
-			"A closure kind: a BSDF with two lobes, SLAB_LOBE_SPECULAR answering in the specular channel and SLAB_LOBE_DIFFUSE in the diffuse.",
+			"A closure kind: a BSDF with three lobes, SLAB_LOBE_SPECULAR answering in the specular channel, SLAB_LOBE_DIFFUSE in the diffuse\n"
+			"// and SLAB_LOBE_TRANSMISSION (l below the horizon, OP10.4) in the transmission channel.",
 			kClosureMethods);
 		WriteInterface(out, "ISlabCoverKind", "A cover kind: an interface over closures, summarised by its transmission and interreflection.",
 			kCoverMethods);
@@ -766,6 +789,9 @@ namespace slab {
 		WriteInterface(out, "ISlabFrameExtension",
 			"A Frame extension: the closure's tangent frame, applied before its local frame, and a factor on its specular in that frame.",
 			kFrameInterface);
+		WriteInterface(out, "ISlabInteriorExtension",
+			"An Interior extension (OP10.4): the medium beneath one closure, which its transmission enters; lighting does not read it.",
+			kInteriorInterface);
 		// Through the module's shader prefix: the kinds live in the materials module's shaders/include/ (MaterialsShaders/include/).
 		for (const ClosureKindModel* kind : kClosureKinds) out += std::format("#include \"MaterialsShaders/include/{}\"\n", kind->HlslInclude());
 		for (const CoverKindModel* kind : kCoverKinds) out += std::format("#include \"MaterialsShaders/include/{}\"\n", kind->HlslInclude());
@@ -819,7 +845,16 @@ namespace slab {
 		out += std::format("#define SLAB_EXTENSION_SLOT_UNITS {}\n", units);
 		out += "// Registered extensions of the Fresnel and Frame interfaces: lighting compiles their dispatch only when some exist.\n";
 		out += std::format("#define SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT {}u\n", OfInterface(extensions, ExtensionInterface::Fresnel).size());
-		out += std::format("#define SLAB_REGISTERED_FRAME_EXTENSION_COUNT {}u\n\n", OfInterface(extensions, ExtensionInterface::Frame).size());
+		out += std::format("#define SLAB_REGISTERED_FRAME_EXTENSION_COUNT {}u\n", OfInterface(extensions, ExtensionInterface::Frame).size());
+		out += "// Registered extensions of the Interior interface (OP10.4): lighting skips them, so it tests for them only when some exist.\n";
+		out += std::format("#define SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT {}u\n", OfInterface(extensions, ExtensionInterface::Interior).size());
+		{
+			size_t transmitting = 0;
+			for (const ClosureKindModel* kind : closures) transmitting += kind->Transmits() ? 1u : 0u;
+			out += "// Registered closure kinds whose transmission lobe can scatter (ClosureKindModel::Transmits, OP10.4): with none here or\n"
+				   "// among the built-in kinds, the surface compiles two lobes per closure (slabSurface.hlsli SLAB_SURFACE_TRANSMISSION).\n";
+			out += std::format("#define SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT {}u\n\n", transmitting);
+		}
 		// The per-kind sizes, by numeric id: the limits part names no kind (its ids and types are the dispatch part's).
 		const auto sizeSwitch = [&](std::string_view signature, std::string_view doc, const auto& kinds, auto size, uint32_t fallback) {
 			out += std::format("{}{}\n{{\n    switch (kind)\n    {{\n", doc, signature);
@@ -832,6 +867,12 @@ namespace slab {
 		sizeSwitch("uint SlabRegisteredExtensionKindUnits(uint kind)",
 			"// A registered extension's payload in 16-byte units (ExtensionKindModel::Units); 1 for an unknown kind.\n", extensions,
 			[](const ExtensionKindModel& kind) { return kind.Units(); }, 1u);
+		out += "// Whether a registered extension kind is of the Interior interface (OP10.4): storage's interior header bit, and the kinds\n"
+			   "// lighting skips, without the dispatch.\nbool SlabRegisteredExtensionKindIsInterior(uint kind)\n{\n    switch (kind)\n    {\n";
+		for (const ExtensionKindModel* kind : OfInterface(extensions, ExtensionInterface::Interior)) {
+			out += std::format("    case {}u: // {}\n        return true;\n", uint32_t(kind->Id()), kind->Name());
+		}
+		out += "    default:\n        return false;\n    }\n}\n\n";
 		out += "#endif // SLAB_REGISTERED_KIND_LIMITS_HLSLI\n\n";
 		out += "#if !defined(SLAB_REGISTERED_KIND_LIMITS_ONLY) && !defined(SLAB_REGISTERED_KINDS_HLSLI)\n#define SLAB_REGISTERED_KINDS_HLSLI\n\n";
 		for (const ClosureKindModel* kind : closures) out += std::format("#define SLAB_CLOSURE_KIND_{} {}u\n", kind->Name(), uint32_t(kind->Id()));

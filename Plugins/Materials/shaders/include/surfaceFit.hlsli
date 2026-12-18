@@ -846,7 +846,7 @@ void MaterialsFitApplyOp(inout MaterialsForm f, uint op)
     {
         // The closure's extension at index second goes; a later one moves down (SlabFit.cpp DropExtension). A Distribution
         // extension is dropped (the smooth lobe); a Fresnel or Frame one is baked into the closure's F0, F90 and roughness first
-        // (its kind's Bake, OP9.5b).
+        // (its kind's Bake, OP9.5b). An Interior extension is dropped as it is (OP10.4).
         MaterialsClosure c = f.closures[first];
         const uint list = MaterialsClosureExtensionList(c);
         const uint count = MaterialsExtensionListCount(list);
@@ -854,7 +854,7 @@ void MaterialsFitApplyOp(inout MaterialsForm f, uint op)
         {
             const uint dropped = MaterialsExtensionListKind(list, second);
             [branch]
-            if (second < count && SlabExtensionKindInterface(dropped) != SLAB_EXTENSION_INTERFACE_DISTRIBUTION)
+            if (second < count && SlabExtensionInterfaceShapesSpecular(SlabExtensionKindInterface(dropped)))
             {
                 const uint unit = second * MATERIALS_EXTENSION_SLOT_UNITS;
                 const uint4 words0 = f.extensionWords[first][unit];

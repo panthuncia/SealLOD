@@ -60,6 +60,14 @@ the closure tables for it.
 **The transitional form.** Base, then a coat (a medium slab, T = sqrt(coat_color)), then a fuzz layer, as
 `Layer(Weight(fuzz), Layer(Weight(coat), base))`. Glints and registered kinds are on closure 0.
 
+**Layout 9 (OP10.4, 2026-12-18).** The header's bit 24 (`MATERIALS_HEADER_INTERIOR`, `surfaceHeader.hlsli`) marks a pixel
+some of whose closures carry an Interior extension; the writer (`surfaceRecord.hlsli` `MaterialsEncodeSurface`) sets it
+from the extension table, compiled only when some registered extension kind is an Interior one (the built-in `INTERIOR` is
+registered in every host). Classification and lighting ignore the bit, and the record pool's sizes do not change: an
+interior is one 16-byte extension unit, as every registered extension is today, so a pixel without one stores the same
+words (only the version nibble moves to 9). Lighting skips Interior extensions (`surfaceLighting.hlsli`'s extension
+bitmask leaves them out), so a pixel with one lights as without it. The interior passes (OP10.5, OP10.6) will read it.
+
 ## 3. Lighting classes and permutations
 
 `shaders/Include/slab/formSurface.hlsli` defines `FormSurface`. `FormSurfaceLoad` takes the header and the fragment:

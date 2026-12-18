@@ -2451,7 +2451,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
     example_kinds::RegisterExampleKinds(std::filesystem::current_path() / "ExampleKindsShaders");
     spdlog::info("registered the example material kinds");
-    // The materials module's extension kinds (THIN_FILM, ANISOTROPY, F82) are built in since OP10.1 (materials::RegisterShaderRoots
+    // The materials module's extension kinds (THIN_FILM, ANISOTROPY, F82, INTERIOR) are built in since OP10.1 (materials::RegisterShaderRoots
     // registers them for every host); registering them here as well makes them visible to anything the demo imports first.
     ::materials::RegisterBuiltInExtensionKinds();
     // The example module's material providers (Plugins/ExampleMaterialProviders, OP8.3: a function, a world-planar view its own pass

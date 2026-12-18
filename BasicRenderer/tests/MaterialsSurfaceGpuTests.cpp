@@ -16,7 +16,7 @@
 // --registered registers the example kind (EXTERNAL_DIFFUSE, a 16-byte record) and the test kinds (TestKinds.h: TEST_VEIL, a
 // 32-byte record and its own cover role; TEST_RIPPLE, a two-unit extension), writes the generated dispatch
 // (GenerateRegisteredKindsHlsl) and their HLSL ahead of the runtime directory, and runs the parts on random forms holding them:
-// storage layout 8 with the extension table, two extensions on a closure and registered kinds in tops (record), the fit's
+// storage layout 9 with the extension table, two extensions on a closure and registered kinds in tops (record), the fit's
 // extension merges (fit) and the cover roles in lighting (lighting). Without it every compile takes the checked-in stub.
 //
 //   MaterialsSurfaceGpuTests [--registered] --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>...

@@ -148,7 +148,7 @@ namespace slab::mg {
 		uint32_t constantClasses = 0;
 	};
 
-	// The surface's shape and storage (Materials_Storage_Layout.md §7, layout 8: 4n + 16 per Slab + 8 per Fuzz + 16 + 16 or 32
+	// The surface's shape and storage (Materials_Storage_Layout.md §7, layout 9: 4n + 16 per Slab + 8 per Fuzz + 16 + 16 or 32
 	// per registered kind + 4 per extra basis + 16 per extension unit + 4 for the extension table). Counts are of instances: a
 	// closure reached through two parents counts twice.
 	struct SurfaceShape {

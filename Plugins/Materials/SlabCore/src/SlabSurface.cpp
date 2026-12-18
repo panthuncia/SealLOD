@@ -63,6 +63,15 @@ namespace slab {
 		return transfer;
 	}
 
+	Vec3 SlabSurfaceModel::TransmissionThroughput(const SurfaceClosure& closure, Vec3 v) const {
+		Vec3 through = Splat(closure.weight);
+		for (int k = closure.cover; k != kSurfaceNoCover; k = m_surface.covers[size_t(k)].parent) {
+			const SurfaceCover& c = m_surface.covers[size_t(k)];
+			through = through * (Splat(1.0 - c.coverage) + CoverTransmission(c, Dot(c.normal, v)) * c.coverage);
+		}
+		return through;
+	}
+
 	SurfaceResponse SlabSurfaceModel::AlbedoThroughput(const SurfaceClosure& closure, Vec3 v) const {
 		SurfaceResponse through{ Splat(closure.weight), Splat(closure.weight) };
 		if (closure.cover == kSurfaceNoCover) return through;
@@ -117,11 +126,21 @@ namespace slab {
 				if (e.closure == i && KindOf(e).Interface() == ExtensionInterface::Frame) frame = KindOf(e).TangentFrame(e, frame);
 			}
 			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
-			if (ll.z <= 0.0 || vl.z <= 0.0) continue;
+			if (vl.z <= 0.0) continue;
+			if (ll.z <= 0.0) {
+				// Below the closure's horizon: its transmission lobe (OP10.4), the light leaving through the covers above it toward V.
+				// No extension modulates it.
+				if (ll.z < 0.0 && KindOf(closure).Transmits()) {
+					const SurfaceResponse r = KindOf(closure).EvaluateLocal(m_tables, closure, ll, vl);
+					sum.transmission += r.transmission * TransmissionThroughput(closure, v) * (-ll.z);
+				}
+				continue;
+			}
 			Vec3 factor = Splat(1.0);
 			bool typed = false;
 			for (const SurfaceExtension& e : m_surface.extensions) {
-				if (e.closure != i) continue;
+				// An Interior extension describes the medium beneath, not the reflection (OP10.4).
+				if (e.closure != i || KindOf(e).Interface() == ExtensionInterface::Interior) continue;
 				// Each interface's factor on the specular, 1 + strength (S - 1) (slabSurface.hlsli, surfaceLighting.hlsli).
 				const ClosureShape shape = KindOf(closure).Shape(m_tables, closure);
 				const double alpha = shape.roughness * shape.roughness;
@@ -172,7 +191,8 @@ namespace slab {
 		SlabParameters p = SlabClosureParameters(closure);
 		bool baked = false;
 		for (const SurfaceExtension& e : m_surface.extensions) {
-			if (e.closure != i || KindOf(e).Interface() == ExtensionInterface::Distribution) continue;
+			const ExtensionInterface face = KindOf(e).Interface();
+			if (e.closure != i || face == ExtensionInterface::Distribution || face == ExtensionInterface::Interior) continue;
 			p = KindOf(e).Bake(e, e.strength, p);
 			baked = true;
 		}
@@ -272,6 +292,7 @@ namespace slab {
 			const SurfaceResponse through = AlbedoThroughput(closure, v);
 			sum.diffuse += a.diffuse * through.diffuse;
 			sum.specular += a.specular * through.specular;
+			if (KindOf(closure).Transmits()) sum.transmission += a.transmission * TransmissionThroughput(closure, v);
 		}
 		return sum;
 	}
@@ -287,11 +308,14 @@ namespace slab {
 			const ClosureKindModel& kind = KindOf(closure);
 			const SurfaceResponse a = LobeAlbedo(i, muV);
 			const size_t specular = kLobesPerClosure * i + kSpecularLobe, diffuse = kLobesPerClosure * i + kDiffuseLobe;
+			const size_t transmission = kLobesPerClosure * i + kTransmissionLobe;
 			eligible[specular] = kind.LobeEligible(closure, kSpecularLobe);
 			eligible[diffuse] = kind.LobeEligible(closure, kDiffuseLobe);
+			eligible[transmission] = kind.Transmits() && kind.LobeEligible(closure, kTransmissionLobe);
 			p[specular] = eligible[specular] ? closure.weight * Luminance(a.specular) : 0.0;
 			p[diffuse] = eligible[diffuse] ? closure.weight * Luminance(a.diffuse) : 0.0;
-			largest = (std::max)({ largest, p[specular], p[diffuse] });
+			p[transmission] = eligible[transmission] ? closure.weight * Luminance(a.transmission) : 0.0;
+			largest = (std::max)({ largest, p[specular], p[diffuse], p[transmission] });
 		}
 		double total = 0.0;
 		for (size_t k = 0; k < p.size(); ++k) {

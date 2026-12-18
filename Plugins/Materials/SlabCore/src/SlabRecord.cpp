@@ -29,6 +29,7 @@ namespace slab {
 		constexpr uint32_t kFuzzCoverBit = 21;
 		constexpr uint32_t kOpaqueCoverBit = 22;
 		constexpr uint32_t kExtensionTableBit = 23;
+		constexpr uint32_t kInteriorBit = 24; // layout 9 (OP10.4)
 		constexpr uint32_t kWrittenBit = 31;
 
 		// --- Record fields (§4, §5) ---------------------------------------------------------------------------------------
@@ -108,7 +109,7 @@ namespace slab {
 					return kRecordSlabWords + model->RecordWords();
 				}
 			}
-			throw std::invalid_argument("storage layout 8 has no payload for closure kind " + std::to_string(kind));
+			throw std::invalid_argument("storage layout 9 has no payload for closure kind " + std::to_string(kind));
 		}
 
 		uint32_t ExtensionWords(uint32_t kind) {
@@ -119,7 +120,7 @@ namespace slab {
 				model = nullptr;
 			}
 			if (model == nullptr) {
-				throw std::invalid_argument("storage layout 8 has no payload for extension kind " + std::to_string(kind));
+				throw std::invalid_argument("storage layout 9 has no payload for extension kind " + std::to_string(kind));
 			}
 			return 4u * model->Units();
 		}
@@ -343,7 +344,7 @@ namespace slab {
 			| Bit(h.domain, kDomainBit) | Bit(h.overlay, kOverlayBit) | Bit(h.stateSum, kStateSumBit) | Bit(h.slabClosure, kSlabClosureBit)
 			| Bit(h.fuzzClosure, kFuzzClosureBit) | Bit(h.registeredClosure, kRegisteredClosureBit) | Bit(h.extensions, kExtensionsBit)
 			| Bit(h.dielectricCover, kDielectricCoverBit) | Bit(h.fuzzCover, kFuzzCoverBit) | Bit(h.opaqueCover, kOpaqueCoverBit)
-			| Bit(h.extensionTable, kExtensionTableBit) | Bit(h.written, kWrittenBit);
+			| Bit(h.extensionTable, kExtensionTableBit) | Bit(h.interior, kInteriorBit) | Bit(h.written, kWrittenBit);
 	}
 
 	RecordHeader DecodeRecordHeader(uint32_t bits) {
@@ -364,6 +365,7 @@ namespace slab {
 		h.dielectricCover = Field(bits, kDielectricCoverBit, 1) != 0;
 		h.fuzzCover = Field(bits, kFuzzCoverBit, 1) != 0;
 		h.opaqueCover = Field(bits, kOpaqueCoverBit, 1) != 0;
+		h.interior = Field(bits, kInteriorBit, 1) != 0;
 		h.written = Field(bits, kWrittenBit, 1) != 0;
 		return h;
 	}
@@ -605,6 +607,7 @@ namespace slab {
 					throw std::invalid_argument("EncodeSurface: a Fuzz closure has no specular lobe for an extension");
 				}
 				table = table || e.kind != ExtensionKind::Glint;
+				h.interior = h.interior || KindOf(e.kind).Interface() == ExtensionInterface::Interior;
 				entries.push_back({ static_cast<uint32_t>(i), &e });
 			}
 		}
@@ -661,7 +664,7 @@ namespace slab {
 	RecordSurface DecodeSurface(uint32_t header, const GuideTexels& g, std::span<const uint32_t> record) {
 		const RecordHeader h = DecodeRecordHeader(header);
 		if (h.layoutVersion != kRecordLayoutVersion) {
-			throw std::invalid_argument("DecodeSurface: not a layout 8 header");
+			throw std::invalid_argument("DecodeSurface: not a layout 9 header");
 		}
 		RecordSurface s;
 		s.emission = { FromHalf(g.emissive[0]), FromHalf(g.emissive[1]), FromHalf(g.emissive[2]) };

@@ -153,6 +153,7 @@ int main() {
 		RegisterExtensionKind(ThinFilmExtension());
 		RegisterExtensionKind(AnisotropyExtension());
 		RegisterExtensionKind(F82Extension());
+		RegisterExtensionKind(InteriorExtension());
 		CloseKindRegistration();
 		// The registered kinds' dispatch and the example kind's HLSL under the prefixes the generated file includes them by.
 		const std::filesystem::path generated = std::filesystem::temp_directory_path() / ("SlabKindGenericGpuTests-" + std::to_string(GetCurrentProcessId()));
@@ -338,6 +339,22 @@ int main() {
 			for (size_t e = 0; e < examples.size(); ++e) {
 				SurfaceExtension d = examples[e];
 				d.payload = AsFloat(d.payload);
+				if (kind->Interface() == ExtensionInterface::Interior) {
+					// An Interior extension (OP10.4): its medium from the payload.
+					Expected x;
+					x.category = 6;
+					x.extension = kind;
+					x.d = d;
+					KindCase k{};
+					k.header[0] = 6;
+					k.header[1] = uint32_t(kind->Id());
+					k.header[2] = 3u;
+					PutPayload(k, d.payload);
+					cases.push_back(k);
+					expected.push_back(x);
+					labels.push_back(std::string(kind->Name()) + " example " + std::to_string(e));
+					continue;
+				}
 				if (kind->Interface() != ExtensionInterface::Distribution) {
 					// A Fresnel or Frame extension: its factor or turned frame and modulation over views, then Bake of a Slab base.
 					const bool fresnel = kind->Interface() == ExtensionInterface::Fresnel;
@@ -429,7 +446,7 @@ int main() {
 			}
 		}
 		Require(registeredClosureKinds == 3, "the example kinds (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE) and TEST_VEIL are registered");
-		Require(registeredExtensionKinds == 5, "EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY and F82 are registered");
+		Require(registeredExtensionKinds == 6, "EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82 and INTERIOR are registered");
 
 		const std::vector<std::wstring> includes = { generated.wstring(), SLAB_GPU_TEST_INCLUDE_DIR };
 		const auto shader = CompileComputeShader(SLAB_KIND_GENERIC_TEST_SHADER, includes, {});
@@ -449,6 +466,7 @@ int main() {
 		Metric roundTrip{ "mean round trip", 2.0e-5 }, modulation{ "modulation", 2.0e-3 }, fromBase{ "from base", 1.0e-6 };
 		Metric encodeRecord{ "encode record", 0.0 }; // bit for bit
 		Metric payloadOf{ "payload of", 1.0e-6 }, encode{ "encode", 0.0 }, coverRole{ "cover role", 1.0e-6 };
+		Metric interior{ "interior", 1.0e-6 };
 		Metric fresnelFactor{ "fresnel factor", 2.0e-5 }, tangentFrame{ "tangent frame", 1.0e-6 }, frameModulation{ "frame modulation", 2.0e-5 };
 		Metric bake{ "bake", 2.0e-5 }; // fresnel, frame, bake: measured 2026-12-15 (2e-6, 6e-8, 5e-7, 5e-7)
 		for (size_t i = 0; i < cases.size(); ++i) {
@@ -489,6 +507,13 @@ int main() {
 				modulation.Add(ScalarError(out[0], x.extension->Modulation(x.d, x.alpha, x.l, MakeLocalFrame({ 0.0, 0.0, 1.0 })), 1.0e-2), at);
 			} else if (x.category == 6) {
 				const ExtensionKindModel& kind = *x.extension;
+				if (kind.Interface() == ExtensionInterface::Interior) {
+					const SurfaceInterior m = kind.Interior(x.d);
+					interior.Add((std::max)({ TripleError(out + 0, m.sigmaA, 1.0e-3), ScalarError(out[3], m.g, 1.0e-3), TripleError(out + 4, m.sigmaS, 1.0e-3),
+									 ScalarError(out[7], m.thinWalled ? 1.0 : 0.0, 1.0) }),
+						at);
+					continue;
+				}
 				if (kind.Interface() == ExtensionInterface::Fresnel) {
 					fresnelFactor.Add(TripleError(out + 0, kind.FresnelFactor(x.d, x.u, x.belowDiffuse, x.mu), 1.0e-3), at);
 				} else {
@@ -531,7 +556,7 @@ int main() {
 		size_t failures = 0;
 		for (const Metric* m : { &evaluate, &eligible, &albedo, &guide, &shape, &average, &pdf, &sampleDirection, &samplePdf, &transmission, &interreflection,
 				 &roundTrip, &modulation, &fromBase, &encodeRecord, &payloadOf, &encode, &coverRole, &fresnelFactor,
-				 &tangentFrame, &frameModulation, &bake }) {
+				 &tangentFrame, &frameModulation, &bake, &interior }) {
 			std::printf("  %-18s worst %.3g (tolerance %.3g) at %s\n", m->name, m->worst, m->tolerance, m->where.c_str());
 			failures += m->failures;
 		}

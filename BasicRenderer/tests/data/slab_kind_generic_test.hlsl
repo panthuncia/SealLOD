@@ -15,7 +15,7 @@ StructuredBuffer<float4> fuzzTable : register(t4);
 struct KindCase
 {
     uint4 header;        // category (0 closure, 1 cover, 2 extension modulation, 3 registered closure from a Slab base,
-                         // 4 extension words, 5 a closure's cover role, 6 a Fresnel or Frame extension), kind, lobe; 3, 4: parameter count; 4: registered (z)
+                         // 4 extension words, 5 a closure's cover role, 6 a Fresnel, Frame or Interior extension), kind, lobe; 3, 4: parameter count; 4: registered (z)
     float4 p0;
     float4 p1;
     float4 p2;
@@ -159,6 +159,16 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         e.p1 = k.p1;
         e.p2 = k.p2;
         e.strength = 1.0f;
+#if SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+        if (k.header.z == SLAB_EXTENSION_INTERFACE_INTERIOR)
+        {
+            // An Interior extension (OP10.4): its medium.
+            const SlabSurfaceInterior m = SlabExtensionKindInterior(e);
+            results[base + 0] = float4(m.sigmaA, m.g);
+            results[base + 1] = float4(m.sigmaS, m.thinWalled ? 1.0f : 0.0f);
+            return;
+        }
+#endif
         if (k.header.z == SLAB_EXTENSION_INTERFACE_FRESNEL)
         {
             results[base + 0] = float4(SlabExtensionKindFresnelFactor(e, k.u.xyz, k.u1.xyz, k.v.w), 0.0f);

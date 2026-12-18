@@ -259,7 +259,7 @@ namespace slab::mg {
 	uint32_t ExtensionSchemaCount();
 	// br_ext_<name in lower case> for a kind name (RIPPLE: br_ext_ripple); the loader's inverse.
 	std::string RegisteredExtensionNodeName(std::string_view kindName);
-	// The kind's node definition, from its ParameterInputs (at most 4 Units() floats in all; throws otherwise).
+	// The kind's node definition, from its ParameterInputs (at most kExtensionParameterFloats floats in all; throws otherwise).
 	ExtensionSchema RegisteredExtensionSchema(const ExtensionKindModel& kind);
 	// Equal node, kind, names, types, record indices and defaults.
 	bool SameExtensionSchema(const ExtensionSchema& a, const ExtensionSchema& b);

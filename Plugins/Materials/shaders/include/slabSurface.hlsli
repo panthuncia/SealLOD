@@ -28,6 +28,10 @@
 // a closure names its innermost cover, a cover the one above it (parent), and a closure sees the product of their transfers.
 
 #include "MaterialsShaders/include/slabTables.hlsli"
+// The registry's limits alone (no kinds yet): whether some registered closure kind transmits.
+#define SLAB_REGISTERED_KIND_LIMITS_ONLY
+#include "MaterialsKinds/slabRegisteredKinds.hlsli"
+#undef SLAB_REGISTERED_KIND_LIMITS_ONLY
 
 #ifndef SLAB_SURFACE_MAX_CLOSURES
 #define SLAB_SURFACE_MAX_CLOSURES 3
@@ -38,10 +42,29 @@
 #ifndef SLAB_SURFACE_MAX_EXTENSIONS
 #define SLAB_SURFACE_MAX_EXTENSIONS 1
 #endif
-// Every closure kind has two lobes: the specular answers in the specular channel, the diffuse in the diffuse one.
+// Every closure kind has three lobes (OP10.4): the specular answers in the specular channel, the diffuse in the diffuse one, the
+// transmission (l below the closure's horizon) in the transmission channel. The surface compiles the transmission lobe only when
+// some kind can transmit (ClosureKindModel::Transmits: SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT in slabKinds.hlsli, which is
+// generated, plus the registered ones); without one it has two lobes per closure and its code is what it was before OP10.4. A
+// sample's lobe index is numbered three per closure either way (SlabCore kLobesPerClosure).
 #define SLAB_LOBE_SPECULAR 0u
 #define SLAB_LOBE_DIFFUSE 1u
+#define SLAB_LOBE_TRANSMISSION 2u
+#define SLAB_LOBES_PER_CLOSURE_NUMBERED 3u
+// No built-in kind transmits before OP10.5: slabKinds.hlsli's SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT is 0 (SlabSurfaceTests
+// checks the generated file).
+#ifndef SLAB_SURFACE_TRANSMISSION
+#if SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT > 0
+#define SLAB_SURFACE_TRANSMISSION 1
+#else
+#define SLAB_SURFACE_TRANSMISSION 0
+#endif
+#endif
+#if SLAB_SURFACE_TRANSMISSION
+#define SLAB_SURFACE_LOBES_PER_CLOSURE 3u
+#else
 #define SLAB_SURFACE_LOBES_PER_CLOSURE 2u
+#endif
 #define SLAB_SURFACE_MAX_LOBES (SLAB_SURFACE_LOBES_PER_CLOSURE * SLAB_SURFACE_MAX_CLOSURES)
 #define SLAB_SURFACE_NO_COVER (-1)
 // The lobe-selection floor: a lobe's probability is at least this fraction of the largest lobe's.
@@ -103,7 +126,28 @@ struct SlabSurfaceResponse
 {
     float3 diffuse;
     float3 specular;
+    float3 transmission; // OP10.4: l below the closure's horizon; every kind writes it (0 when it does not transmit)
 };
+
+// The medium beneath a closure (OP10.4, an Interior extension's; SlabCore SurfaceInterior): absorption and scattering per channel
+// (1/m), the Henyey-Greenstein anisotropy g, thin-walled.
+struct SlabSurfaceInterior
+{
+    float3 sigmaA;
+    float3 sigmaS;
+    float g;
+    bool thinWalled;
+};
+
+SlabSurfaceInterior SlabSurfaceInteriorNone()
+{
+    SlabSurfaceInterior m;
+    m.sigmaA = 0.0f.xxx;
+    m.sigmaS = 0.0f.xxx;
+    m.g = 0.0f;
+    m.thinWalled = false;
+    return m;
+}
 
 // What lighting asks of a closure beyond its BSDF (ISlabClosureKind.Shape).
 struct SlabClosureShape
@@ -144,7 +188,7 @@ struct SlabSurfaceSampleResult
     float3 l;
     float pdf;    // the mixture marginal at l
     float3 value; // Evaluate(l, V) total / pdf; zero when invalid
-    uint lobe;    // 2 i + SLAB_LOBE_SPECULAR: closure i's specular, 2 i + SLAB_LOBE_DIFFUSE: its diffuse
+    uint lobe;    // 3 i + SLAB_LOBE_SPECULAR, _DIFFUSE or _TRANSMISSION: closure i's lobe (SLAB_LOBES_PER_CLOSURE_NUMBERED)
     bool valid;
 };
 
@@ -318,6 +362,13 @@ float SlabF0ToIorCapped(float f0)
 
 #include "MaterialsShaders/include/slabKinds.hlsli"
 
+// Whether an extension interface shapes its closure's specular lobe (Fresnel, Frame): what a closure bakes and what makes it
+// typed. Distribution keeps the smooth lobe; Interior (OP10.4) describes the medium beneath and lighting skips it.
+bool SlabExtensionInterfaceShapesSpecular(uint face)
+{
+    return face == SLAB_EXTENSION_INTERFACE_FRESNEL || face == SLAB_EXTENSION_INTERFACE_FRAME;
+}
+
 // Each cover's interreflection g from the closures beneath it, by its kind (SlabCore SlabCompose.h CoverInterreflection
 // for the Dielectric kind, which derives it). A cover sees each closure beneath it by its area within the cover's Layer,
 // through the mean round trip of the covers between them, without their interreflection (SlabCore
@@ -397,6 +448,7 @@ SlabSurfaceResponse SlabSurfaceClosureTransfer(SlabSurface s, SlabSurfaceClosure
     SlabSurfaceResponse transfer;
     transfer.diffuse = closure.weight.xxx;
     transfer.specular = closure.weight.xxx;
+    transfer.transmission = 0.0f.xxx;
     if (closure.cover != SLAB_SURFACE_NO_COVER)
     {
         transfer.diffuse *= SlabSurfaceCoverChain(s, closure.cover, l, v, true);
@@ -435,11 +487,32 @@ float3 SlabSurfaceLobeThroughput(SlabSurface s, SlabSurfaceClosure closure, Slab
 }
 
 // The transfer DirectionalAlbedo and MakeGuide apply to each lobe.
+// The transfer of a closure's transmission (OP10.4; SlabCore TransmissionThroughput): its weight times, over its covers,
+// (1 - C) + C tau(V).
+float3 SlabSurfaceTransmissionThroughput(SlabSurface s, SlabSurfaceClosure closure, float3 v)
+{
+    float3 through = closure.weight.xxx;
+    int k = closure.cover;
+    [unroll]
+    for (uint depth = 0; depth < SLAB_SURFACE_MAX_COVERS; ++depth)
+    {
+        if (k == SLAB_SURFACE_NO_COVER)
+        {
+            break;
+        }
+        const SlabSurfaceCover c = s.covers[k];
+        through *= (1.0f - c.coverage) + SlabCoverKindTransmission(c, dot(c.normal, v)) * c.coverage;
+        k = c.parent;
+    }
+    return through;
+}
+
 SlabSurfaceResponse SlabSurfaceAlbedoThroughput(SlabSurface s, SlabSurfaceClosure closure, float3 v)
 {
     SlabSurfaceResponse through;
     through.diffuse = closure.weight.xxx;
     through.specular = closure.weight.xxx;
+    through.transmission = closure.weight.xxx;
     if (closure.cover == SLAB_SURFACE_NO_COVER)
     {
         return through;
@@ -480,7 +553,7 @@ SlabSurfaceClosure SlabSurfaceBakedClosure(SlabSurface s, uint i)
     for (uint e = 0; e < SLAB_SURFACE_MAX_EXTENSIONS; ++e)
     {
         [branch]
-        if (e < s.extensionCount && s.extensions[e].closure == i && SlabExtensionKindInterface(s.extensions[e].kind) != SLAB_EXTENSION_INTERFACE_DISTRIBUTION)
+        if (e < s.extensionCount && s.extensions[e].closure == i && SlabExtensionInterfaceShapesSpecular(SlabExtensionKindInterface(s.extensions[e].kind)))
         {
             closure = SlabExtensionKindBake(s.extensions[e], s.extensions[e].strength, closure);
         }
@@ -590,6 +663,7 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
     SlabSurfaceResponse sum;
     sum.diffuse = 0.0f.xxx;
     sum.specular = 0.0f.xxx;
+    sum.transmission = 0.0f.xxx;
     [unroll]
     for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
     {
@@ -611,6 +685,16 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
         }
         const float3 ll = SlabToLocal(frame, l);
         const float3 vl = SlabToLocal(frame, v);
+#if SLAB_SURFACE_TRANSMISSION
+        // Below the closure's horizon: its transmission lobe (OP10.4; SlabCore Evaluate), leaving through its covers toward V.
+        [branch]
+        if (ll.z < 0.0f && vl.z > 0.0f)
+        {
+            const SlabSurfaceResponse t = SlabClosureKindEvaluateLocal(closure, ll, vl);
+            sum.transmission += t.transmission * SlabSurfaceTransmissionThroughput(s, closure, v) * (-ll.z);
+            continue;
+        }
+#endif
         if (ll.z <= 0.0f || vl.z <= 0.0f)
         {
             continue;
@@ -620,8 +704,9 @@ SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
         [unroll]
         for (uint e = 0; e < SLAB_SURFACE_MAX_EXTENSIONS; ++e)
         {
+            // An Interior extension describes the medium beneath, not the reflection (OP10.4).
             [branch]
-            if (e < s.extensionCount && s.extensions[e].closure == i)
+            if (e < s.extensionCount && s.extensions[e].closure == i && SlabExtensionKindInterface(s.extensions[e].kind) != SLAB_EXTENSION_INTERFACE_INTERIOR)
             {
                 // Each interface's factor on the specular (surfaceLighting.hlsli MaterialsLightingExtension's rule).
                 const SlabClosureShape shape = SlabClosureKindShape(closure);
@@ -670,6 +755,7 @@ SlabSurfaceResponse SlabSurfaceDirectionalAlbedo(SlabSurface s, float3 v)
     SlabSurfaceResponse sum;
     sum.diffuse = 0.0f.xxx;
     sum.specular = 0.0f.xxx;
+    sum.transmission = 0.0f.xxx;
     [unroll]
     for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
     {
@@ -687,6 +773,9 @@ SlabSurfaceResponse SlabSurfaceDirectionalAlbedo(SlabSurface s, float3 v)
         const SlabSurfaceResponse through = SlabSurfaceAlbedoThroughput(s, closure, v);
         sum.diffuse += a.diffuse * through.diffuse;
         sum.specular += a.specular * through.specular;
+#if SLAB_SURFACE_TRANSMISSION
+        sum.transmission += a.transmission * SlabSurfaceTransmissionThroughput(s, closure, v);
+#endif
     }
     return sum;
 }
@@ -707,6 +796,11 @@ SlabSurfaceLobes SlabSurfaceLobeProbabilities(SlabSurface s, float3 v)
         lobes.p[diffuse] = 0.0f;
         eligible[specular] = false;
         eligible[diffuse] = false;
+#if SLAB_SURFACE_TRANSMISSION
+        const uint transmission = SLAB_SURFACE_LOBES_PER_CLOSURE * i + SLAB_LOBE_TRANSMISSION;
+        lobes.p[transmission] = 0.0f;
+        eligible[transmission] = false;
+#endif
         if (i >= s.closureCount)
         {
             continue;
@@ -723,6 +817,11 @@ SlabSurfaceLobes SlabSurfaceLobeProbabilities(SlabSurface s, float3 v)
         lobes.p[specular] = eligible[specular] ? closure.weight * SlabLuminance(a.specular) : 0.0f;
         lobes.p[diffuse] = eligible[diffuse] ? closure.weight * SlabLuminance(a.diffuse) : 0.0f;
         largest = max(largest, max(lobes.p[specular], lobes.p[diffuse]));
+#if SLAB_SURFACE_TRANSMISSION
+        eligible[transmission] = SlabClosureKindLobeEligible(closure, SLAB_LOBE_TRANSMISSION);
+        lobes.p[transmission] = eligible[transmission] ? closure.weight * SlabLuminance(a.transmission) : 0.0f;
+        largest = max(largest, lobes.p[transmission]);
+#endif
     }
     float total = 0.0f;
     [unroll]
@@ -841,13 +940,17 @@ SlabSurfaceSampleResult SlabSurfaceSample(SlabSurface s, float3 v, float3 u)
         const float3 ll = SlabClosureKindSampleLocal(closure, SlabToLocal(frame, v), u.xy, lobe % SLAB_SURFACE_LOBES_PER_CLOSURE);
         result.l = normalize(SlabToWorld(frame, ll));
     }
-    result.lobe = lobe;
+    result.lobe = (lobe / SLAB_SURFACE_LOBES_PER_CLOSURE) * SLAB_LOBES_PER_CLOSURE_NUMBERED + lobe % SLAB_SURFACE_LOBES_PER_CLOSURE;
     result.pdf = SlabSurfacePdfWithLobes(s, lobes, result.l, v);
     result.valid = result.pdf > 0.0f;
     if (result.valid)
     {
         const SlabSurfaceResponse f = SlabSurfaceEvaluate(s, result.l, v);
+#if SLAB_SURFACE_TRANSMISSION
+        result.value = (f.diffuse + f.specular + f.transmission) / result.pdf;
+#else
         result.value = (f.diffuse + f.specular) / result.pdf;
+#endif
     }
     return result;
 }

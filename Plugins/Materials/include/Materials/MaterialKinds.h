@@ -7,7 +7,7 @@
 // closes registration and points kKindsShaderPrefix at the registered kinds' dispatch (WriteRegisteredKindsHlsl), so every
 // slab consumer (deferred, stochastic, path tracing, forward) dispatches to them without being edited.
 //
-// Storage (layout 8, SlabCore/SlabRecord.h): a registered closure kind is a base Slab payload and its record (16 or 32 bytes);
+// Storage (layout 9, SlabCore/SlabRecord.h): a registered closure kind is a base Slab payload and its record (16 or 32 bytes);
 // a registered extension is its kind id in the record's extension table and its payload (16 or 32 bytes). A cover is a
 // closure kind's role (ClosureKindModel::CoverModel), registered with its closure kind; there is no standalone cover kind.
 
@@ -50,9 +50,9 @@ void RegisterExtensionKind(const slab::ExtensionKindModel& kind, KindShaderRoot 
 // (and a second extension slot), one that does not keeps its shaders as they were and the glTF importer keeps those
 // materials' base. Idempotent; before the host closes registration.
 void RegisterGltfExtensionKinds();
-// The module's built-in extension kinds (OP10 Q2): the two glTF ones and F82 (Fresnel, OP10.2: OpenPBR's F82-tint with Hoffman
-// 2023's exponent, node br_ext_f82). materials::RegisterShaderRoots registers them for every host. Idempotent; before the host
-// closes registration.
+// The module's built-in extension kinds (OP10 Q2): the two glTF ones, F82 (Fresnel, OP10.2: OpenPBR's F82-tint with Hoffman
+// 2023's exponent, node br_ext_f82) and INTERIOR (Interior, OP10.4: the medium beneath a closure, node br_ext_interior).
+// materials::RegisterShaderRoots registers them for every host. Idempotent; before the host closes registration.
 void RegisterBuiltInExtensionKinds();
 // Whether THIN_FILM and ANISOTROPY are registered.
 bool GltfExtensionKindsRegistered();

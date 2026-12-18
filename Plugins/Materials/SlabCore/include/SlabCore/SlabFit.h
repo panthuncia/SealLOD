@@ -88,7 +88,7 @@ namespace slab {
 
 	// --- Shapes, budgets and plans ---------------------------------------------------------------------------------------
 
-	// The record size is storage layout 8's (Materials_Storage_Layout.md §7): 4n (the shape word and n - 1 fraction words) + 16 per
+	// The record size is storage layout 9's (Materials_Storage_Layout.md §7): 4n (the shape word and n - 1 fraction words) + 16 per
 	// Slab + 8 per Fuzz + 16 + 16 or 32 per registered kind (its RecordWords) + 4 per extra basis (distinct NormalFormClosure::basis
 	// beyond the first) + 16 per extension unit + 4 for the extension table (used when an extension is not a glint or a closure
 	// has two). One Slab closure without an extension counts as the simple pixel: no record (the fit cannot see whether F90 is

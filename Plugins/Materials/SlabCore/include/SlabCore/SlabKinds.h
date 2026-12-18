@@ -31,7 +31,7 @@
 // HlslInclude is a full include path under a prefix its module registers ("MyModule/myKind.hlsli").
 //
 // A registered closure kind is stored in deferred storage as a base Slab payload and the kind's record of RecordWords() words
-// (4 or 8; layout 8, SlabRecord.h): the closure is built as a Slab closure and turned into the registered kind by FromBase
+// (4 or 8; layout 9, SlabRecord.h): the closure is built as a Slab closure and turned into the registered kind by FromBase
 // with that record (EncodeRecord, from the material's parameters; constant per material). A registered extension is stored
 // as its Encode words (Units() x 4), in the record's extension part.
 
@@ -52,9 +52,13 @@
 namespace slab {
 
 	inline constexpr int kSurfaceNoCover = -1;
-	inline constexpr uint32_t kLobesPerClosure = 2;
+	// Every closure kind has three lobes (OP10.4): the specular and the diffuse reflect, the transmission lobe crosses the surface
+	// (l below the closure's horizon). A kind whose transmission lobe can scatter says so (ClosureKindModel::Transmits); no
+	// built-in kind does yet (OP10.5 gives the Slab kind diffuse transmission).
+	inline constexpr uint32_t kLobesPerClosure = 3;
 	inline constexpr uint32_t kSpecularLobe = 0;
 	inline constexpr uint32_t kDiffuseLobe = 1;
+	inline constexpr uint32_t kTransmissionLobe = 2;
 
 	// Three float4, as the GPU holds them (p0, p1, p2).
 	using KindPayload = std::array<double, 12>;
@@ -92,10 +96,24 @@ namespace slab {
 	};
 
 
+	// Per channel: the diffuse and specular reflection, and the transmission (OP10.4: light that crosses the surface, l below the
+	// closure's horizon and v above it; zero for every built-in kind until OP10.5).
 	struct SurfaceResponse {
 		Vec3 diffuse;
 		Vec3 specular;
-		Vec3 Total() const { return diffuse + specular; }
+		Vec3 transmission;
+		Vec3 Total() const { return diffuse + specular + transmission; }
+	};
+
+	// The medium beneath a closure (OP10.4, the INTERIOR extension; Materials_Overhaul_Plan.md §11.7): homogeneous, with absorption
+	// and scattering coefficients per channel (1/m), a Henyey-Greenstein anisotropy g, and whether the closure is thin-walled (the
+	// medium has no depth: light crossing the surface leaves through the same surface's other side, OpenPBR §7). Its mean free path
+	// is 1 / (sigmaA + sigmaS) per channel. A closure without one has no interior: transmission into it is not continued.
+	struct SurfaceInterior {
+		Vec3 sigmaA;
+		Vec3 sigmaS;
+		double g = 0.0;
+		bool thinWalled = false;
 	};
 
 	// What lighting asks of a closure beyond its BSDF: the perceptual roughness of its specular lobe (the guide's shape, the
@@ -127,17 +145,24 @@ namespace slab {
 		virtual std::string_view HlslType() const = 0;    // the struct implementing ISlabClosureKind
 		virtual std::string_view HlslInclude() const = 0; // its file, beside slabKinds.hlsli
 
-		// The BSDF per channel, no cosine, local frame (normal on +z); zero when either direction is below the horizon.
+		// The BSDF per channel, no cosine, local frame (normal on +z), over the sphere of l (OP10.4): l above the horizon answers
+		// in the diffuse and specular channels, l below it in the transmission channel; zero when v is below the horizon.
 		virtual SurfaceResponse EvaluateLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v) const = 0;
-		// The directional albedo of each channel at mu_v (closed form; SlabSurfaceTests bounds it against quadrature).
+		// The directional albedo of each channel at mu_v (closed form; SlabSurfaceTests bounds it against quadrature): the
+		// reflection in diffuse and specular, the transmission (over the lower hemisphere) in transmission.
 		virtual SurfaceResponse Albedo(const SlabTables& t, const SurfaceClosure& c, double muV) const = 0;
 		// The albedo averaged over the views, cosine weighted: what a cover above sees bounce back.
 		virtual SurfaceResponse AverageAlbedo(const SlabTables& t, const SurfaceClosure& c) const = 0;
-		// Whether the lobe can scatter at all (a lobe that cannot gets no samples).
+		// Whether the lobe (kSpecularLobe, kDiffuseLobe, kTransmissionLobe) can scatter at all (a lobe that cannot gets no samples).
 		virtual bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const = 0;
-		// A direction from the lobe's sampler for view v (local frame), u in [0, 1)^2, and that sampler's density at l.
+		// A direction from the lobe's sampler for view v (local frame), u in [0, 1)^2, and that sampler's density at l. The
+		// transmission lobe's directions lie below the horizon; it is asked only when eligible.
 		virtual Vec3 SampleLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 v, double u0, double u1, uint32_t lobe) const = 0;
 		virtual double PdfLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v, uint32_t lobe) const = 0;
+		// Whether any closure of this kind can transmit (LobeEligible can be true for kTransmissionLobe). The registry's count of
+		// such kinds decides whether lighting compiles the transmission lobe at all (SLAB_TRANSMITTING_CLOSURE_KIND_COUNT): with
+		// none, the GPU surface has two lobes per closure and its code is what it was before OP10.4.
+		virtual bool Transmits() const { return false; }
 		virtual ClosureShape Shape(const SlabTables& t, const SurfaceClosure& c) const = 0;
 		// 1 / Ess(mu_v) of the guide's GGX proxy at Shape's roughness: normalizes D G2 / (4 mu_v) to integrate to 1.
 		virtual double GuideInverseEss(const SlabTables& t, const SurfaceClosure& c, double muV) const = 0;
@@ -251,9 +276,16 @@ namespace slab {
 			(void)e, (void)strength;
 			return p;
 		}
+		// Interior (OP10.4): the medium beneath the closure, at full strength. The surface applies the strength, which scales its
+		// coefficients (ScaledInterior: a merged interior's density is its area-weighted mean, the fit's rule); the fit never drops an
+		// Interior extension (DropExtension takes another, or none).
+		virtual SurfaceInterior Interior(const SurfaceExtension& e) const {
+			(void)e;
+			return {};
+		}
 
 		// The extension's own parameters, as its node definition publishes them (MaterialGraph.h RegisteredExtensionSchema): at
-		// most 4 x Units() floats, consecutive Encode parameters in declaration order.
+		// most kExtensionParameterFloats (8) floats, consecutive Encode parameters in declaration order.
 		virtual std::vector<KindRecordInput> ParameterInputs() const { return {}; }
 		// The stored words of a material's parameters (missing ones take the defaults): the first 4 x Units() words; the rest
 		// zero. Word 0 bits 26-31 are reserved for the strength (the encoder writes it; Encode leaves them 0), except the Glint's,
@@ -285,7 +317,7 @@ namespace slab {
 
 	// Registration (ids 16-31). The registry keeps the reference: a kind must outlive every use. Throws std::invalid_argument for
 	// an id outside 16-31, an id or name already taken, a closure kind's RecordWords() other than 4 or 8 or RecordInputs() past
-	// it, an extension's Units() other than 1 or 2 or ParameterInputs() past 4 x Units(), and std::logic_error once
+	// it, an extension's Units() other than 1 or 2 or ParameterInputs() past kExtensionParameterFloats, and std::logic_error once
 	// registration is closed. RegisterClosureKind also registers kind.CoverModel() when it is not null (ids 16-31, the same
 	// checks).
 	void RegisterClosureKind(const ClosureKindModel& kind);
@@ -377,10 +409,22 @@ namespace slab {
 	// generalisation, F = mix(f0, f90, (1 - mu)^p) - a mu (1 - mu)^6, a = mix(f0, f90, (6/7)^p) (1 - tint) / ((1/7) (6/7)^6), over the
 	// closure's Schlick F. Parameters (node br_ext_f82): color82 (the tint at mu = 1/7, [0, 1]), exponent (p, 5). Stored words:
 	// 1 the tint (three 10-bit unorms, red low), 2 asfloat(exponent, clamped to [1, 20]). Payload p0 = (tint, exponent).
+	//
+	// INTERIOR (OP10.4), a one-unit Interior extension: the medium beneath its closure (SurfaceInterior). Parameters (node
+	// br_ext_interior): absorption (sigma_a per channel, 1/m), scattering (sigma_s per channel, 1/m), anisotropy (g, [-1, 1]),
+	// thin_walled (0 or 1). Stored words: 0 bit 0 thin-walled, bits 1-16 g (offset 16-bit: round(32767 g) + 32767); 1 sigma_a red
+	// and green, 2 sigma_a blue and sigma_s red, 3 sigma_s green and blue, each coefficient 16 bits, low first: its float's bits
+	// 15-30 rounded (the exponent and 8 mantissa bits, 0.2% relative; (asuint(x) + 0x4000) >> 15 of x clamped to [0, 1e12], exact
+	// in integer arithmetic on both sides). Payload p0 = (sigma_a, g), p1 = (sigma_s, thin-walled). 16 bytes, not §11.7's 32: one unit keeps every closure's extension slots at one unit
+	// (SLAB_EXTENSION_SLOT_UNITS), and the coefficients and g are all the interior needs (the mean free path is 1 / sigma_t).
 	const ExtensionKindModel& ThinFilmExtension();
 	const ExtensionKindModel& AnisotropyExtension();
 	const ExtensionKindModel& F82Extension();
+	const ExtensionKindModel& InteriorExtension();
 	SurfaceExtension MakeF82Extension(Vec3 tint, double exponent = 5.0, uint32_t closure = 0, double strength = 1.0);
+	SurfaceExtension MakeInteriorExtension(const SurfaceInterior& interior, uint32_t closure = 0, double strength = 1.0);
+	// An Interior extension's medium at its strength: the coefficients times the strength, g and thin-walled as they are.
+	SurfaceInterior ScaledInterior(const SurfaceExtension& e);
 	// The F82 model's F at mu (unclamped below: an extreme tint can take it slightly under zero, which the factor clamps).
 	Vec3 F82Fresnel(Vec3 f0, Vec3 f90, Vec3 tint, double exponent, double mu);
 	SurfaceExtension MakeThinFilmExtension(double factor, double thicknessNm, double ior, uint32_t closure = 0, double strength = 1.0);

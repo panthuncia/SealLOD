@@ -11,7 +11,7 @@ namespace slab {
 
 	// Ids 0-15 are the built-in kinds (SlabKinds.cpp); 16-31 are kinds a module registers (RegisterClosureKind,
 	// RegisterExtensionKind; a registered closure kind's cover role registers its cover kind), which deferred storage names in
-	// 5-bit kind fields (SlabRecord.h, layout 8).
+	// 5-bit kind fields (SlabRecord.h, layout 9).
 	inline constexpr uint32_t kFirstRegisteredKindId = 16;
 	inline constexpr uint32_t kLastRegisteredKindId = 31;
 
@@ -23,8 +23,10 @@ namespace slab {
 	// the built-in Distribution extension.
 	enum class ExtensionKind : uint32_t { Glint = 0 };
 	// What an extension modulates: the specular D (mean-1 factor), the Fresnel term, or the tangent frame (OP9.5b: each has a
-	// lighting dispatch, SlabKinds.h ExtensionKindModel).
-	enum class ExtensionInterface : uint8_t { Distribution = 0, Fresnel = 1, Frame = 2 };
+	// lighting dispatch, SlabKinds.h ExtensionKindModel). Interior (OP10.4) modulates nothing a light sees: it describes the medium
+	// beneath its closure (absorption, scattering, phase anisotropy, thin-walled), which transmission enters (SlabKinds.h
+	// SurfaceInterior); lighting skips it, and only the path tracer and the interior passes read it.
+	enum class ExtensionInterface : uint8_t { Distribution = 0, Fresnel = 1, Frame = 2, Interior = 3 };
 
 	// The materials module's own registered extension kinds (OP9.5b), registered by a host that wants them
 	// (RegisterGltfExtensionKinds, SlabKinds.h): THIN_FILM, a Fresnel extension (KHR_materials_iridescence), and ANISOTROPY,
@@ -35,12 +37,19 @@ namespace slab {
 	// F82 (OP10.2): OpenPBR's F82-tint Fresnel with Hoffman 2023's F90 and exponent (a metal's specular_color; MaterialX
 	// generalized_schlick's color82 and exponent). Registered with the two above (materials::RegisterBuiltInExtensionKinds).
 	inline constexpr uint32_t kF82ExtensionId = 28;
+	// INTERIOR (OP10.4): the interior extension, the medium beneath a closure (ExtensionInterface::Interior). Registered with the
+	// three above.
+	inline constexpr uint32_t kInteriorExtensionId = 29;
+
+	// An extension's parameters as its node passes them to Encode: at most this many floats (two float4 per extension in a material
+	// program, MATERIALS_EXTENSION_PARAMETER_VECTORS), whatever its stored size (Units()).
+	inline constexpr uint32_t kExtensionParameterFloats = 8;
 
 	// A registered kind's or extension's stored words: a closure kind's record (RecordWords() of them, 4 or 8) or an
 	// extension's payload (Units() x 4 of them). Words past the declared size are zero.
 	using KindWords = std::array<uint32_t, 8>;
 
-	// A closure carries at most this many extensions (storage layout 8's extension table, the fit's byte model).
+	// A closure carries at most this many extensions (storage layout 9's extension table, the fit's byte model).
 	inline constexpr uint32_t kMaxExtensionsPerClosure = 2;
 
 	// A closure's extension kinds in order: the shape annotation the normal form, the fit and storage's size read.

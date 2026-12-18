@@ -5,7 +5,7 @@ The slab material system as an OpenRenderGraph module, extracted from BasicRende
 
 | Path | Contents |
 |---|---|
-| `SlabCore/` | The slab material language's CPU side: graph, validation, compiler, closure kinds (each with its cover role) and closure extension kinds with their CPU twins, the f64 reference, the storage encoding (layout 8) and the lookup tables. Targets `SlabCore`, `SlabTablesBaked`, its tests and tools. Needs openpbr-bsdf's LTC data (`SLABCORE_OPENPBR_BSDF_DIR`). |
+| `SlabCore/` | The slab material language's CPU side: graph, validation, compiler, closure kinds (each with its cover role) and closure extension kinds with their CPU twins, the f64 reference, the storage encoding (layout 9) and the lookup tables. Targets `SlabCore`, `SlabTablesBaked`, its tests and tools. Needs openpbr-bsdf's LTC data (`SLABCORE_OPENPBR_BSDF_DIR`). |
 | `include/Materials/Materials.h` | Target `ORGMaterials::Materials`: the shader prefix `MaterialsShaders/`, the host prefix `MaterialsHost/`, the resource names (`materials::res::*`, `materials::evaluation::res::*`, scan prefix `Materials::`) and the closure lookup tables a host uploads (`LookupTables()`). |
 | `include/Materials/MaterialEvaluation.h` | Material classification and evaluation (`materials::evaluation`): the seven passes (`Pass`, one per `Stage`, in order), their pipelines through the host's `IModulePipelineService`, the evaluation programs (`ProgramPipelineDesc`, `ProgramCache`) and the command layout. The host supplies `Options`: its resource declarations, per-frame bins and programs, and each program's defines. |
 | `shaders/materialClassify.hlsl`, `shaders/materialEvaluate.hlsl` | The passes' entry points (staged at the `MaterialsShaders/` root). Classification sorts the visibility buffer's pixels by bin (`materialClassification.hlsli`, `materialPrefixScan.hlsli`); evaluation runs a bin's compiled program over each pixel the host resolves and writes the surface (`materialProgramEvaluation.hlsli`, `materialSurfaceWrite.hlsli`). |
@@ -113,7 +113,7 @@ extensions: a SlabCore model (`ClosureKindModel` or `ExtensionKindModel`, ids 16
 under the module's own shader prefix. `materials::RegisterClosureKind` and `materials::RegisterExtensionKind` register the
 model, its node definition (`RegisteredKindSchema`, `RegisteredExtensionSchema`) and its shader root, before the host's first
 compile; the host then closes registration and writes the dispatch (`WriteRegisteredKindsHlsl`, under `MaterialsKinds/`), so
-every slab consumer reaches the kinds without being edited. Storage is layout 8 (SlabCore `SlabRecord.h`;
+every slab consumer reaches the kinds without being edited. Storage is layout 9 (SlabCore `SlabRecord.h`;
 [Materials_Storage_Layout.md](../../docs/material/Materials_Storage_Layout.md)): a registered closure is a base Slab payload
 plus its record of 16 or 32 bytes; a closure carries up to two extensions, each a kind id in the record's extension table and
 16-byte units (glint is the first Distribution extension). A cover is a closure kind's role (`CoverModel`, `MakeCover`):

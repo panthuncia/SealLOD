@@ -2546,6 +2546,48 @@ SaveLab's references are retaken only if its programs change; they are not expec
   it by tile_share as `terrain-pt` (`HIGHLIGHT`); two launches then passed. `kind-mix-pt`'s within-launch steps measured
   0.0020-0.0067 in three launches (runs 20261218_015513, 022759, 022845) and keep the 1% rule.
 
+#### As built, OP10.4 (the interior contract)
+
+- **The closure contract's third lobe.** Every closure kind has three lobes (`kLobesPerClosure`, `SLAB_LOBE_TRANSMISSION`):
+  `EvaluateLocal` answers over the sphere of l (l below the horizon in the response's new `transmission` channel), `Albedo`
+  has a transmission channel, `LobeEligible`, `SampleLocal` and `PdfLocal` take the transmission lobe, and
+  `ClosureKindModel::Transmits()` says whether a kind can scatter through. No shipped kind transmits, so the GPU compiles the
+  lobe only when the registry has a transmitting kind (`SLAB_SURFACE_TRANSMISSION`, from
+  `SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT`); without one a closure has two lobes and the code is HEAD's. The lighting
+  form (`MaterialsLightingEvaluate`, `MaterialsLightingTransmissionTransfer`), the sampler (`surfaceSampling.hlsli`) and the
+  path tracer's BSDF (`pathTracingBsdf.hlsli`) carry the lobe; the view side's covers alone attenuate it (W180). CPU twin:
+  SlabCore's `SlabSurface` (`TransmissionThroughput`, three lobe probabilities per closure). `TEST_TRANSLUCENT` (CPU tests
+  only) is a Lambertian reflection and transmission that exercises the lobe (`SlabKindGenericTests`).
+- **The interior extension.** The fourth extension interface, `Interior`, and the built-in kind `INTERIOR` (id 29, node
+  `br_ext_interior`: `absorption`, `scattering` (1/m), `anisotropy` g, `thin_walled`), registered in every host with
+  `THIN_FILM`, `ANISOTROPY` and `F82`. One 16-byte unit, not 32 (W177: σ_a and σ_s as 16-bit float codes, 0.2%; the mean free
+  path derived). CPU twin `SurfaceInterior`/`ScaledInterior`, HLSL `slabExtensionInterior.hlsli`; lighting skips Interior
+  extensions (`MaterialsLightingPrepare`'s bitmask), so a pixel with one lights as without it. An extension passes up to eight
+  parameter floats to its encoder (`kExtensionParameterFloats`, `MATERIALS_EXTENSION_PARAMETER_VECTORS` 2). The fit keeps
+  interiors apart (a merge touching one costs 3 more; never dropped; W178 for the merge that still happens). `SlabDesc` has
+  no interior (W182): it lives in the MaterialGraph, as every extension does.
+- **Storage layout 9.** Header bit 24, `MATERIALS_HEADER_INTERIOR`: some closure carries an interior. A pixel without one
+  stores layout 8's bytes and bits (only the version nibble moves). `kRecordLayoutVersion` 9 and the HLSL generator's
+  version 19 (`kHlslGeneratorVersion`) invalidate stored records and programs; SARP's preprocess ran cold once (1098 s, 1599
+  shader compiles). Materials_Storage_Layout.md §5.6, Materials_Renderer_Storage.md "Layout 9".
+- **The path tracer through surfaces.** Compiled only with a transmitting kind: the payload gains the far side's spawn point
+  and the interior events (enter, exit, shadow through); ray generation keeps an interior depth (at most 4) and stops culling
+  back faces inside; a shadow ray toward a light below the surface starts across it (W179: no medium yet). Blend coverage in
+  the path tracer stays the deterministic cutoff alpha test (W181).
+- **The A/B (no content uses the lobe or an interior).** Run 20261218_052833 (`--profile op10_4`): `baselines` (25 of 38
+  captures identical, surfaces identical except identity; raster tile_max 0.77-0.93, the established noise; path traced
+  0.0026), `kind-mix`(-pt), `contributor-coat`, `record-list`(-pt), `gltf-extensions`(-pt), `usd-materials`(-pt): all pass, 0
+  compiles. The gate-speed run 20261218_050213 ran the whole demo set on this tree: all pass but `terrain`'s layers step,
+  which is D134 (the pre bundle and this tree write byte-identical captures there; runs 20261218_052026 and 052113). ctest
+  (`Slab|Material`) 52 of 52, with the storage round trip at layout 9 and the WARP GPU-against-CPU interior check. SaveLab
+  census pre, post, pre, post after a full preprocess: counts, programs, rows and the four picks match; one post launch logged
+  D60's static-streaming message (a static scene cut with no selectable pages), which the stage does not reach.
+- **Cost.** Deferred and stochastic shading, material evaluation and pixel classification are unchanged against the pre side
+  within 1% on the optical slab, metal and anisotropic cards and the coverage card's two programs (run 20261218_052833), and
+  the deferred permutations' registers are identical (NVPerf: deferred_vsm 252, stochastic simple class 73, the one-closure
+  list 95, stochastic shade 48; runs 20261218_052630 and 052709). The path tracer is 2-4% slower on all five cases (D136,
+  open: the extension parameters' size is ruled out; without `INTERIOR` registered the metal card's share went away but the slab's did not; its cause is not found).
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and
@@ -2862,7 +2904,8 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10 staging (optical features) | Planned 2026-12-17; references researched 2026-12-17 (§11.7 "References"); owner questions OP10 Q1-Q12 answered 2026-12-17, all as recommended (§13) | Ordered ahead of Skyrim content by the owner (2026-12-17). Nine stages in §11.7: OP10.1 anisotropy and thin film completed; OP10.2 Fresnel and coat corrections (F82, the coat's effect on the base); OP10.3 specular haze, glints and sheen in IBL; OP10.4 the interior contract (transmission lobe, interior extension, layout 9, the path tracer through surfaces; identical-image A/B); OP10.5 thin-walled, diffuse transmission, thin scattering medium; OP10.6 subsurface parameters, local fallback and the path-traced random-walk reference; OP10.7 subsurface on hardware ray tracing (Zhang and d'Eon 2025); OP10.8 screen-space subsurface without it; OP10.9 specular transmission, volume, dispersion and the close-out. The survey found §11's claim that optical extensions need no storage or compiler work wrong for transmission, thin-walled translucency and subsurface (§11.7). Opened D131 (USD description path drops optical inputs silently). |
 | OP10.1 (anisotropy and thin film completed) | Done 2026-12-17, uncommitted | §11.7 "As built, OP10.1". **Built:** anisotropic VNDF sampling by bounded spherical caps mixed with the baked isotropic lobe; Cocco 2024 anisotropic image-based light and guide; the thin film filtered over the lobe (`ImageFactor`); OpenPBR and standard_surface anisotropy and thin film; `THIN_FILM`, `ANISOTROPY` built in; D131's report bit. **Retired:** W128, W134, W157's sampling part, D131. **Opened:** W166, W167, W171, D132. **Retakes:** the demo's 14 path traced references (sampler noise, unbiased); SaveLab's `terrain-pt` awaits the owner. |
 | OP10.2 (Fresnel and coat corrections) | Done 2026-12-17, uncommitted | §11.7 "As built, OP10.2". **Built:** kind `F82` (OpenPBR/Hoffman, `color82`, `exponent`) with the GGX table's third channel for image-based light; OpenPBR's metal `specular_color` as an F82 edge tint; OpenPBR coat F0 and roughening; standard_surface `coat_affect_*`; the demo's `optical` USD row. **Opened:** W168, W169, W170. D131's lowering is OP10.9's (the description path's dropped inputs, not this stage's importer code). |
-| OP10.3 (haze; glints and sheen in IBL) | Done 2026-12-18, uncommitted | §11.7 "As built, OP10.3". **Built:** W171's cause (the four taps; `IBL_ANISOTROPIC_REFERENCE`), `br_haze` and `br_haze_gloss`, glint image-based light (Q12 (b), off by default for its cost), the `haze-mtlx` and `glint-ibl` checks, the optical cost cases. **D133 fixed:** one-closure complex pixels get their own pixel list and a permutation sized for one closure (deferred variant 7): anisotropy and F82 2.0x cheaper in deferred_vsm, 2.9-3.3x in stochastic on a full-screen card; Q5's budget still missed there (W176); Q3 (b) estimated at about half of (a)'s cost, (a) kept. **Not adopted:** single-lookup sheen (W133). **Corrected:** the glint image term does not move `fold`'s `M_fold_argmax` (0.0523-0.0525 on and off); `haze-mtlx`'s allowance is 0.12 under the gate's final logic (W174). **Gate:** demo (22 scenarios, `baselines` exact), optical cost, full build, ctest 195/195, deploy, full preprocess, SaveLab pre/post (runs 20261218_002536, 015513, 021057, 004611, 022338): all pass but `terrain-pt`'s capture (OP10.1's sampler noise, the owner's retake decision) and `terrain`'s layers step (D134, on the pre side too). Rows: W172-W176 and D134 opened, D133 fixed, D132 closed (growth-pt judged by tile_share); W136, W133, W171, W174, W175 updated. |
+| OP10.3 (haze; glints and sheen in IBL) | Done 2026-12-18, uncommitted | §11.7 "As built, OP10.3". **Built:** W171's cause (the four taps; `IBL_ANISOTROPIC_REFERENCE`), `br_haze` and `br_haze_gloss`, glint image-based light (Q12 (b), off by default for its cost), the `haze-mtlx` and `glint-ibl` checks, the optical cost cases. **D133 fixed:** one-closure complex pixels get their own pixel list and a permutation sized for one closure (deferred variant 7): anisotropy and F82 2.0x cheaper in deferred_vsm, 2.9-3.3x in stochastic on a full-screen card; Q5's budget still missed there (W176); Q3 (b) estimated at about half of (a)'s cost, (a) kept. **Not adopted:** single-lookup sheen (W133). **Corrected:** the glint image term does not move `fold`'s `M_fold_argmax` (0.0523-0.0525 on and off); `haze-mtlx`'s allowance is 0.12 under the gate's final logic (W174). **Gate:** demo (22 scenarios, `baselines` exact), optical cost, full build, ctest 195/195, deploy, full preprocess, SaveLab pre/post (runs 20261218_002536, 015513, 021057, 004611, 022338): all pass but `terrain-pt`'s capture (OP10.1's sampler noise, the owner's retake decision) and `terrain`'s layers step (D134, on the pre side too). Rows: W172-W176 and D134 opened, D133 fixed, D132 closed (growth-pt judged by tile_share); W136, W133, W171, W174, W175 updated. **Owner, 2026-12-18:** the raster against path traced gap on rough and hazy lobes (W174, run 20261217_232835 `haze-mtlx`) is deferred to the later lighting stage, with D83 and W140. |
+| OP10.4 (the interior contract) | Done 2026-12-18, uncommitted; D136 open | §11.7 "As built, OP10.4". **Built:** the closure contract's transmission lobe (compiled only with a transmitting kind; none ships), the Interior interface and built-in `INTERIOR` extension (16 B, W177), header bit 24 and storage layout 9 (generator version 19), the fit's interior rules, the path tracer's continuation through surfaces (compiled out until a kind transmits). **A/B:** every judged demo image identical or within its noise (run 20261218_052833; the whole set in 20261218_050213), SaveLab census matched pre, ctest 52/52; `terrain`'s layers step is D134's (byte-identical pre and post). **Cost:** shading, evaluation and registers unchanged; the path tracer 2-4% slower on unused content, cause not found (D136). **Rows:** W177-W183 opened (OP10.4), D136 opened, D134 updated. Gate: `scripts/gates/op10_4.json`; the optical cost cases now run on both sides and are judged. |
 | OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
 
 Open issues (not blocking a gate):

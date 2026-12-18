@@ -671,7 +671,12 @@ MaterialsLightingSurface MaterialsLightingPrepare(MaterialsTree t, float3 v)
         [unroll]
         for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
         {
-            s.extensions |= k < MaterialsExtensionListCount(list) ? 1u << (c * MATERIALS_EXTENSION_SLOTS + k) : 0u;
+            bool lit = k < MaterialsExtensionListCount(list);
+#if SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+            // An Interior extension describes the medium beneath the closure; it shapes no reflection (OP10.4).
+            lit = lit && !MaterialsExtensionIsInterior(MaterialsExtensionListKind(list, k));
+#endif
+            s.extensions |= lit ? 1u << (c * MATERIALS_EXTENSION_SLOTS + k) : 0u;
         }
         tauV[c] = SlabCoverKindTransmission(s.covers[c], dot(s.covers[c].normal, v));
     }
@@ -746,6 +751,14 @@ SlabSurfaceResponse MaterialsLightingClosure(SlabSurfaceClosure closure, float3 
     const SlabFrame frame = SlabMakeFrame(closure.normal);
     const float3 ll = SlabToLocal(frame, l);
     const float3 vl = SlabToLocal(frame, v);
+#if SLAB_SURFACE_TRANSMISSION
+    // A transmitting kind's lobe below the horizon (OP10.4): its transmission term times |cos|, the reflection terms 0.
+    if (closure.weight > 0.0f && ll.z < 0.0f && vl.z > 0.0f)
+    {
+        r.transmission = SlabClosureKindEvaluateLocal(closure, ll, vl).transmission * -ll.z;
+        return r;
+    }
+#endif
     if (closure.weight <= 0.0f || ll.z <= 0.0f || vl.z <= 0.0f)
     {
         return r;
@@ -753,13 +766,14 @@ SlabSurfaceResponse MaterialsLightingClosure(SlabSurfaceClosure closure, float3 
     r = SlabClosureKindEvaluateLocal(closure, ll, vl);
     r.diffuse *= ll.z;
     r.specular *= ll.z;
+    r.transmission = 0.0f.xxx;
     return r;
 }
 
-// Registered Fresnel or Frame extension kinds exist (OP9.5b): lighting dispatches on each extension's interface, the factor on a
+// Registered Fresnel, Frame or Interior extension kinds exist (OP9.5b, OP10.4): lighting dispatches on each extension's interface, the factor on a
 // closure's specular is per channel and a Frame extension turns its closure's frame. Without them the code below is the
 // Distribution path alone, as before.
-#if SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT > 0 || SLAB_REGISTERED_FRAME_EXTENSION_COUNT > 0
+#if SLAB_REGISTERED_FRESNEL_EXTENSION_COUNT > 0 || SLAB_REGISTERED_FRAME_EXTENSION_COUNT > 0 || SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
 #define MATERIALS_LIGHTING_TYPED_EXTENSIONS 1
 #define MATERIALS_LIGHTING_FACTOR float3
 #else
@@ -898,7 +912,7 @@ SlabSurfaceClosure MaterialsLightingImageClosure(MaterialsLightingSurface s, uin
         {
             const uint kind = MaterialsExtensionListKind(list, k);
             [branch]
-            if (k < MaterialsExtensionListCount(list) && SlabExtensionKindInterface(kind) != SLAB_EXTENSION_INTERFACE_DISTRIBUTION)
+            if (k < MaterialsExtensionListCount(list) && SlabExtensionInterfaceShapesSpecular(SlabExtensionKindInterface(kind)))
             {
                 uint4 words0;
                 uint4 words1;
@@ -932,7 +946,7 @@ bool MaterialsLightingClosureTyped(MaterialsLightingSurface s, uint i)
     for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
     {
         typed = typed || (k < MaterialsExtensionListCount(list) &&
-            SlabExtensionKindInterface(MaterialsExtensionListKind(list, k)) != SLAB_EXTENSION_INTERFACE_DISTRIBUTION);
+            SlabExtensionInterfaceShapesSpecular(SlabExtensionKindInterface(MaterialsExtensionListKind(list, k))));
     }
     return typed;
 }
@@ -1161,6 +1175,21 @@ SlabSurfaceResponse MaterialsLightingTransfer(MaterialsLightingSurface s, uint i
     return r;
 }
 
+#if SLAB_SURFACE_TRANSMISSION
+// Closure i's attenuation for its transmission lobe (OP10.4): the specular terms with every cover's tau(l) at 1 (light from
+// below crosses none of the covers above), times its weight. SlabCore's TransmissionThroughput takes the same view-side chain.
+float3 MaterialsLightingTransmissionTransfer(MaterialsLightingSurface s, uint i)
+{
+    float3 ones[MATERIALS_LIGHTING_MAX_CLOSURES];
+    [unroll]
+    for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+    {
+        ones[c] = 1.0f.xxx;
+    }
+    return MaterialsLightingTransfer(s, i, ones).specular;
+}
+#endif
+
 // f cos for one light, per lobe, every closure's attenuation A_i applied (N4).
 SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3 l, float3 v)
 {
@@ -1211,6 +1240,11 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
         const SlabSurfaceResponse a = MaterialsLightingTransfer(s, i, tauL);
         sum.diffuse += f.diffuse * a.diffuse;
         sum.specular += f.specular * modulation[i] * a.specular;
+#if SLAB_SURFACE_TRANSMISSION
+        // Transmission (OP10.4): light below the surface crosses no cover on its side, so only the view side's attenuation
+        // and the weight apply (MaterialsLightingTransmissionTransfer).
+        sum.transmission += f.transmission * MaterialsLightingTransmissionTransfer(s, i);
+#endif
     }
     return sum;
 }

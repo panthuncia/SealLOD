@@ -554,6 +554,23 @@ namespace slab {
 			return a.hasMedium == b.hasMedium ? 0u : 1u;
 		}
 
+		// Whether a closure carries an Interior extension (OP10.4).
+		bool HasInterior(const ExtensionKindList& list) {
+			for (ExtensionKind kind : list) {
+				if (KindOf(kind).Interface() == ExtensionInterface::Interior) return true;
+			}
+			return false;
+		}
+
+		// The merge's cost with the interiors' rule (OP10.4): a merge that touches an interior (one side's interior spread over the
+		// other's area, or two interiors joined by MergeExtensions: the first's medium, the strengths area-weighted) costs 3 more,
+		// so every merge that keeps interiors apart is tried first. An interior is never merged away: it survives a merge
+		// (UnionExtensionKinds keeps it, Push makes room).
+		uint32_t MergeCost(const NormalFormClosure& a, const NormalFormClosure& b) {
+			const uint32_t cost = MergeCost(a.parameters, b.parameters);
+			return HasInterior(a.extensions) || HasInterior(b.extensions) ? cost + 3u : cost;
+		}
+
 		// The generic heuristic (Materials_Fit.md §4): the operation that reduces the most over-budget dimensions, then the
 		// cheapest class, then the deepest, then the nearest pair, then the lowest ids. Only operations that reduce a dimension
 		// that is over budget.
@@ -582,7 +599,7 @@ namespace slab {
 							}
 							Candidate k;
 							k.op = { FitOpKind::Merge, static_cast<uint32_t>(a), static_cast<uint32_t>(b),
-								MergeCost(t.nodes[a].closure.parameters, t.nodes[b].closure.parameters) };
+								MergeCost(t.nodes[a].closure, t.nodes[b].closure) };
 							k.reduces = closuresOver + bytesOver + (coversOver && t.IsCover(a) ? 1 : 0);
 							k.depth = t.Depth(r);
 							k.distance = Distance(t, a, b);
@@ -607,8 +624,16 @@ namespace slab {
 					const NormalFormClosure& closure = t.nodes[n].closure;
 					Candidate k;
 					k.reduces = 1;
-					if (!closure.extensions.Empty()) {
-						k.op = { FitOpKind::DropExtension, static_cast<uint32_t>(n), closure.extensions.Size() - 1, 4 };
+					// The closure's last extension that is not an interior: an interior is never dropped (OP10.4).
+					uint32_t last = closure.extensions.Size();
+					for (uint32_t e = closure.extensions.Size(); e-- > 0;) {
+						if (KindOf(closure.extensions[e]).Interface() != ExtensionInterface::Interior) {
+							last = e;
+							break;
+						}
+					}
+					if (last < closure.extensions.Size()) {
+						k.op = { FitOpKind::DropExtension, static_cast<uint32_t>(n), last, 4 };
 						out.push_back(k);
 					} else if (IsRegisteredKindId(static_cast<uint32_t>(closure.parameters.kind))) {
 						k.op = { FitOpKind::ToSlab, static_cast<uint32_t>(n), 0, 5 };
@@ -625,6 +650,36 @@ namespace slab {
 		// the merge never chooses among extensions by weight.
 		void Push(FitTree& t, FitPlan& plan, const FitOp& op) {
 			if (op.kind == FitOpKind::Merge) {
+				// An interior of the second that would not fit takes the place of the first's last extension that is not one
+				// (OP10.4: an interior is never merged away).
+				if (HasInterior(t.nodes[op.second].closure.extensions) && !HasInterior(t.nodes[op.first].closure.extensions)
+					&& t.nodes[op.first].closure.extensions.Size() >= kMaxExtensionsPerClosure) {
+					const ExtensionKindList& first = t.nodes[op.first].closure.extensions;
+					for (uint32_t e = first.Size(); e-- > 0;) {
+						if (KindOf(first[e]).Interface() != ExtensionInterface::Interior) {
+							const FitOp drop{ FitOpKind::DropExtension, op.first, e, 4 };
+							plan.ops.push_back(drop);
+							t.Apply(drop);
+							break;
+						}
+					}
+				}
+				// The union takes the second's kinds in order: its extensions before an interior that would not fit go first.
+				while (HasInterior(t.nodes[op.second].closure.extensions)
+					&& !HasInterior(UnionExtensionKinds(t.nodes[op.first].closure.extensions, t.nodes[op.second].closure.extensions))) {
+					const ExtensionKindList& second = t.nodes[op.second].closure.extensions;
+					uint32_t e = second.Size();
+					for (uint32_t k = 0; k < second.Size(); ++k) {
+						if (KindOf(second[k]).Interface() != ExtensionInterface::Interior) {
+							e = k;
+							break;
+						}
+					}
+					if (e == second.Size()) break;
+					const FitOp drop{ FitOpKind::DropExtension, op.second, e, 4 };
+					plan.ops.push_back(drop);
+					t.Apply(drop);
+				}
 				const ExtensionKindList& a = t.nodes[op.first].closure.extensions;
 				const ExtensionKindList& b = t.nodes[op.second].closure.extensions;
 				const ExtensionKindList kept = UnionExtensionKinds(a, b);
@@ -1072,7 +1127,7 @@ namespace slab {
 						}
 						Candidate c;
 						c.op = { FitOpKind::Merge, static_cast<uint32_t>(k), static_cast<uint32_t>(src),
-							MergeCost(t.nodes[k].closure.parameters, t.nodes[src].closure.parameters) };
+							MergeCost(t.nodes[k].closure, t.nodes[src].closure) };
 						c.distance = Distance(t, k, src);
 						candidates.push_back(c);
 					}

@@ -18,7 +18,8 @@
 // legacy surface (P4.1 builds it from FragmentInfo).
 //
 // The API (world-space unit directions, L and V pointing away from the surface):
-//   Evaluate(L, V)          f(L, V) cos: each closure's BSDF times its own n . L, split diffuse/specular for denoisers.
+//   Evaluate(L, V)          f(L, V) cos: each closure's BSDF times its own n . L, split diffuse/specular for denoisers; for L below
+//                           a closure's horizon its transmission lobe times abs(n . L) in the transmission channel (OP10.4).
 //   DirectionalAlbedo(V)    the cosine-weighted hemispherical integral of Evaluate, approximated in closed form for guides
 //                           and DLSS-RR's albedos (the approximations are listed at the function; SlabSurfaceTests bounds them).
 //   Sample(V, u)            a direction from the lobe mixture: lobe k chosen with probability p_k (its albedo's luminance,
@@ -56,7 +57,7 @@ namespace slab {
 		Vec3 l;
 		double pdf = 0.0;  // the mixture marginal at l
 		Vec3 value;        // Evaluate(l, V).Total() / pdf; zero when the sample is invalid
-		uint32_t lobe = 0; // 2 i + kSpecularLobe: closure i's specular, 2 i + kDiffuseLobe: its diffuse
+		uint32_t lobe = 0; // kLobesPerClosure i + kSpecularLobe, kDiffuseLobe or kTransmissionLobe: closure i's lobe
 		bool valid = false;
 	};
 
@@ -98,7 +99,8 @@ namespace slab {
 		SurfaceGuide MakeGuide(Vec3 v) const;
 		static double GuideImportance(const SurfaceGuide& guide, Vec3 l, Vec3 v);
 
-		// The lobe probabilities Sample and Pdf use, 2 per closure (specular, diffuse); zero for a closure V cannot see.
+		// The lobe probabilities Sample and Pdf use, kLobesPerClosure per closure (specular, diffuse, transmission); zero for a closure
+		// V cannot see and for a lobe its kind calls ineligible (transmission only for a kind that Transmits()).
 		std::vector<double> LobeProbabilities(Vec3 v) const;
 		// tau(mu) of a cover, its interreflection g, and the transfer a closure sees per lobe.
 		Vec3 CoverTransmission(const SurfaceCover& cover, double mu) const;
@@ -107,6 +109,9 @@ namespace slab {
 		// The transfer DirectionalAlbedo and MakeGuide apply to each lobe: weight times the mean, over the lobe's four directions
 		// at kSurfaceAlbedoTransferPoints weighted by f cos / pdf, of the product over its covers of ((1 - C) + C tau(V) tau(L) g).
 		SurfaceResponse AlbedoThroughput(const SurfaceClosure& closure, Vec3 v) const;
+		// The transfer of a closure's transmission (OP10.4): its weight times, over its covers, (1 - C) + C tau(V): light from beneath
+		// leaves through the covers above it once.
+		Vec3 TransmissionThroughput(const SurfaceClosure& closure, Vec3 v) const;
 		// Closure i with its Fresnel and Frame extensions baked by each kind's Bake, in order (a Slab closure; others as they are):
 		// where Evaluate takes such a closure's compensation lobe and diffuse from, and what Sample and Pdf sample.
 		SurfaceClosure BakedClosure(size_t i) const;

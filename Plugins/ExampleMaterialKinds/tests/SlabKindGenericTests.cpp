@@ -28,7 +28,11 @@
 // Besides the example kind, this test registers two test-only kinds (ids 30 and 31; TestKinds.h, shared with BasicRenderer's
 // GPU tests): TEST_RIPPLE, a two-unit Distribution extension (S = 1 + a cos(k phi_h), mean 1 under any isotropic D), and
 // TEST_VEIL, a closure kind with a 32-byte record and its own cover role (a grey veil transmitting T one way), so the
-// registered paths of both are checked here.
+// registered paths of both are checked here. A third, TEST_TRANSLUCENT (id 25, this file only: no HLSL), transmits (OP10.4): a
+// Lambertian reflection and a Lambertian transmission, half the Slab base's diffuse albedo each. It exercises the transmission
+// lobe of the closure contract (sphere-wide EvaluateLocal, SampleLocal and PdfLocal, the albedo's transmission) and of
+// SlabSurfaceModel (its third lobe per closure), which the checks below take for a kind whose Transmits() is true: the albedo
+// and the histogram of its transmission lobe below the horizon, and nothing but transmission below the light's horizon.
 
 #include <ExampleMaterialKinds/ExampleKinds.h>
 #include <SlabCore/SlabFit.h>
@@ -70,6 +74,64 @@ namespace {
 		const double s = std::sqrt((std::max)(0.0, 1.0 - mu * mu));
 		return { s * std::cos(phi), s * std::sin(phi), mu };
 	}
+
+	// TEST_TRANSLUCENT (OP10.4): R = T = half the base's diffuse albedo, both Lambertian, the reflection above the horizon and
+	// the transmission below it.
+	class TestTranslucentClosure final : public ClosureKindModel {
+	public:
+		ClosureKind Id() const override { return static_cast<ClosureKind>(25); }
+		std::string_view Name() const override { return "TEST_TRANSLUCENT"; }
+		std::string_view HlslType() const override { return "SlabClosureTestTranslucent"; }
+		std::string_view HlslInclude() const override { return "TestKinds/testTranslucent.hlsli"; }
+		static Vec3 Half(const SurfaceClosure& c) {
+			return Vec3{ std::clamp(c.payload[0], 0.0, 1.0), std::clamp(c.payload[1], 0.0, 1.0), std::clamp(c.payload[2], 0.0, 1.0) } * 0.5;
+		}
+		bool Transmits() const override { return true; }
+		SurfaceResponse EvaluateLocal(const SlabTables&, const SurfaceClosure& c, Vec3 l, Vec3 v) const override {
+			SurfaceResponse r;
+			if (v.z <= 0.0 || l.z == 0.0) return r;
+			if (l.z > 0.0) {
+				r.diffuse = Half(c) * kInvPi;
+			} else {
+				r.transmission = Half(c) * kInvPi;
+			}
+			return r;
+		}
+		SurfaceResponse Albedo(const SlabTables&, const SurfaceClosure& c, double muV) const override {
+			SurfaceResponse r;
+			if (muV <= 0.0) return r;
+			r.diffuse = Half(c);
+			r.transmission = Half(c);
+			return r;
+		}
+		SurfaceResponse AverageAlbedo(const SlabTables& t, const SurfaceClosure& c) const override { return Albedo(t, c, 1.0); }
+		bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const override {
+			return (lobe == kDiffuseLobe || lobe == kTransmissionLobe) && MaxComponent(Half(c)) > 0.0;
+		}
+		Vec3 SampleLocal(const SlabTables&, const SurfaceClosure&, Vec3, double u0, double u1, uint32_t lobe) const override {
+			const Vec3 l = SampleCosine(u0, u1);
+			return lobe == kTransmissionLobe ? Vec3{ l.x, l.y, -l.z } : l;
+		}
+		double PdfLocal(const SlabTables&, const SurfaceClosure&, Vec3 l, Vec3, uint32_t lobe) const override {
+			if (lobe == kTransmissionLobe) return l.z < 0.0 ? -l.z * kInvPi : 0.0;
+			return lobe == kDiffuseLobe && l.z > 0.0 ? l.z * kInvPi : 0.0;
+		}
+		ClosureShape Shape(const SlabTables& t, const SurfaceClosure& c) const override { return KindOf(ClosureKind::Slab).Shape(t, c); }
+		double GuideInverseEss(const SlabTables&, const SurfaceClosure&, double) const override { return 1.0; }
+		SurfaceClosure FromBase(const SurfaceClosure& base, const KindWords&) const override {
+			SurfaceClosure c = base;
+			c.kind = Id();
+			return c;
+		}
+		std::vector<SurfaceClosure> ExampleClosures() const override {
+			SlabParameters p;
+			p.diffuseAlbedo = { 0.9, 0.6, 0.3 };
+			SurfaceClosure c = MakeSlabClosure(p);
+			c.kind = Id();
+			return { c };
+		}
+	};
+	const TestTranslucentClosure kTestTranslucent;
 
 	// Gauss-Legendre nodes and weights on [0, 1].
 	void GaussLegendre(int n, std::vector<double>& x, std::vector<double>& w) {
@@ -287,23 +349,29 @@ namespace {
 						for (uint32_t b = 0; b < n; ++b) {
 							const Vec3 l = kind.SampleLocal(t, c, v, (a + 0.5) / n, (b + 0.5) / n, lobe);
 							const double pdf = kind.PdfLocal(t, c, l, v, lobe);
-							if (l.z > 0.0) Check(pdf > 0.0, name + ": a sampled direction above the horizon has pdf 0");
-							if (l.z <= 0.0 || !(pdf > 0.0)) continue;
+							// The transmission lobe's directions are below the horizon (OP10.4).
+							const double mu = lobe == kTransmissionLobe ? -l.z : l.z;
+							if (mu > 0.0) Check(pdf > 0.0, name + ": a sampled direction on its lobe's side has pdf 0");
+							if (mu <= 0.0 || !(pdf > 0.0)) continue;
 							const SurfaceResponse f = kind.EvaluateLocal(t, c, l, v);
-							estimate[lobe] += (lobe == kSpecularLobe ? f.specular : f.diffuse) * (l.z / pdf);
+							estimate[lobe] += (lobe == kSpecularLobe ? f.specular : lobe == kDiffuseLobe ? f.diffuse : f.transmission) * (mu / pdf);
 						}
 					}
 					estimate[lobe] = estimate[lobe] * (1.0 / (double(n) * n));
 				}
 				const std::string at = name + " mu_v " + std::to_string(muV);
-				const double albedoError = (std::max)(MaxAbs(estimate[kSpecularLobe] - closed.specular), MaxAbs(estimate[kDiffuseLobe] - closed.diffuse));
+				const double albedoError = (std::max)({ MaxAbs(estimate[kSpecularLobe] - closed.specular), MaxAbs(estimate[kDiffuseLobe] - closed.diffuse),
+					MaxAbs(estimate[kTransmissionLobe] - closed.transmission) });
+				Check(kind.Transmits() || (MaxAbs(closed.transmission) == 0.0 && !kind.LobeEligible(c, kTransmissionLobe)),
+					at + ": a kind that does not transmit has a transmission albedo or lobe");
 				kindAlbedo = (std::max)(kindAlbedo, albedoError);
 				g_albedo.Add(albedoError, at);
 				Check(MaxComponent(closed.Total()) <= 1.0 + 1.0e-3 && MinComponent(closed.diffuse) >= 0.0 && MinComponent(closed.specular) >= 0.0,
 					at + ": albedo outside [0, 1]");
-				// Zero below either horizon.
+				// Zero below either horizon; a transmitting kind's transmission alone below the light's.
 				const SurfaceResponse below = kind.EvaluateLocal(t, c, Direction(-0.4, 1.0), v);
-				Check(MaxAbs(below.Total()) == 0.0, at + ": a response below the light's horizon");
+				Check(MaxAbs(kind.Transmits() ? below.diffuse + below.specular : below.Total()) == 0.0, at + ": a reflection below the light's horizon");
+				Check(MaxAbs(kind.EvaluateLocal(t, c, Direction(0.4, 1.0), v).transmission) == 0.0, at + ": a transmission above the light's horizon");
 				Check(MaxAbs(kind.EvaluateLocal(t, c, Direction(0.5, 2.0), Direction(-0.3, 0.7)).Total()) == 0.0, at + ": a response below the view's horizon");
 				Check(kind.GuideInverseEss(t, c, muV) >= 1.0 - 1.0e-9 && std::isfinite(kind.GuideInverseEss(t, c, muV)), at + ": 1 / Ess below 1");
 			}
@@ -320,9 +388,10 @@ namespace {
 					uint32_t inside = 0;
 					for (uint32_t i = 0; i < kSamples; ++i) {
 						const Vec3 l = kind.SampleLocal(t, c, v, uniform(rng), uniform(rng), lobe);
-						if (l.z <= 0.0) continue;
+						const double side = lobe == kTransmissionLobe ? -1.0 : 1.0; // the transmission lobe's bins are below
+						if (side * l.z <= 0.0) continue;
 						++inside;
-						const int mb = (std::min)(kMuBins - 1, int(l.z * kMuBins));
+						const int mb = (std::min)(kMuBins - 1, int(side * l.z * kMuBins));
 						double phi = std::atan2(l.y, l.x);
 						if (phi < 0.0) phi += 2.0 * kPi;
 						const int pb = (std::min)(kPhiBins - 1, int(phi / (2.0 * kPi) * kPhiBins));
@@ -338,7 +407,7 @@ namespace {
 								for (int j = 0; j < kSub; ++j) {
 									const double mu = (mb + (i + 0.5) / kSub) / kMuBins;
 									const double phi = (pb + (j + 0.5) / kSub) / kPhiBins * 2.0 * kPi;
-									p += kind.PdfLocal(t, c, Direction(mu, phi), v, lobe);
+									p += kind.PdfLocal(t, c, Direction(lobe == kTransmissionLobe ? -mu : mu, phi), v, lobe);
 								}
 							}
 							p *= (1.0 / kMuBins) * (2.0 * kPi / kPhiBins) / (kSub * kSub);
@@ -484,7 +553,8 @@ namespace {
 		for (const KindRecordInput& input : kind.ParameterInputs()) {
 			for (uint32_t c = 0; c < input.components; ++c) defaults.push_back(input.defaultValue[c]);
 		}
-		Check(defaults.size() <= 4 * kind.Units(), std::string(kind.Name()) + ": parameters past its words");
+		// Up to kExtensionParameterFloats (OP10.4: INTERIOR packs eight into one unit).
+		Check(defaults.size() <= kExtensionParameterFloats, std::string(kind.Name()) + ": more parameters than an extension carries");
 		const KindWords words = kind.Encode(defaults);
 		for (uint32_t k = 4 * kind.Units(); k < words.size(); ++k) Check(words[k] == 0u, std::string(kind.Name()) + ": Encode writes past its units");
 		Check((words[kind.Id() == ExtensionKind::Glint ? 1 : 0] >> 26) == 0u, std::string(kind.Name()) + ": Encode writes the strength bits");
@@ -537,6 +607,28 @@ namespace {
 				}
 				continue;
 			}
+			// Interior (OP10.4): the medium finite, non-negative, g in [-1, 1]; Encode of its parameters back through PayloadOf
+			// within the 16-bit codes' 0.2%; and lighting never reads it (no Distribution, Fresnel or Frame role).
+			if (kind.Interface() == ExtensionInterface::Interior) {
+				const SurfaceInterior m = kind.Interior(d);
+				for (int c = 0; c < 3; ++c) {
+					Check(std::isfinite(m.sigmaA[c]) && m.sigmaA[c] >= 0.0 && std::isfinite(m.sigmaS[c]) && m.sigmaS[c] >= 0.0,
+						name + ": interior coefficients not finite and non-negative");
+				}
+				Check(std::isfinite(m.g) && m.g >= -1.0 && m.g <= 1.0, name + ": interior anisotropy outside [-1, 1]");
+				std::vector<double> parameters = { m.sigmaA[0], m.sigmaA[1], m.sigmaA[2], m.sigmaS[0], m.sigmaS[1], m.sigmaS[2], m.g,
+					m.thinWalled ? 1.0 : 0.0 };
+				parameters.resize(defaults.size(), 0.0);
+				SurfaceExtension back = d;
+				back.payload = kind.PayloadOf(kind.Encode(parameters));
+				const SurfaceInterior r = kind.Interior(back);
+				for (int c = 0; c < 3; ++c) {
+					Check(std::abs(r.sigmaA[c] - m.sigmaA[c]) <= 2.0e-3 * m.sigmaA[c] + 1.0e-30 && std::abs(r.sigmaS[c] - m.sigmaS[c]) <= 2.0e-3 * m.sigmaS[c] + 1.0e-30,
+						name + ": interior coefficients do not round-trip within 0.2%");
+				}
+				Check(std::abs(r.g - m.g) <= 1.0 / 32767.0 && r.thinWalled == m.thinWalled, name + ": interior anisotropy or thin-walled does not round-trip");
+				continue;
+			}
 			if (kind.Interface() != ExtensionInterface::Distribution) continue;
 			for (double alpha : { 0.05, 0.3, 0.8 }) {
 				for (int i = 0; i < 64; ++i) {
@@ -571,10 +663,12 @@ int main() {
 	try {
 		example_kinds::RegisterExampleKinds({});
 		RegisterClosureKind(kTestVeil);
+		RegisterClosureKind(kTestTranslucent);
 		RegisterExtensionKind(kTestRipple);
 		RegisterExtensionKind(ThinFilmExtension());
 		RegisterExtensionKind(AnisotropyExtension());
 		RegisterExtensionKind(F82Extension());
+		RegisterExtensionKind(InteriorExtension());
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
@@ -613,8 +707,8 @@ int main() {
 			CheckExtensionKind(*kind);
 			++extensions;
 		}
-		Check(closures == 5, "the built-in closure kinds, the example kinds and TEST_VEIL");
-		Check(extensions == 6, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY and F82");
+		Check(closures == 6, "the built-in closure kinds, the example kinds, TEST_VEIL and TEST_TRANSLUCENT");
+		Check(extensions == 7, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82 and INTERIOR");
 		{
 			// THIN_FILM against the glTF sample renderer's evalIridescence (an independent float64 transcription), at fixture values:
 			// (ior, thickness nm, f0, cos theta) -> I.

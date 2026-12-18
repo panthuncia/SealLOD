@@ -10,10 +10,11 @@
 // in registers through the module's state sum
 // (MaterialsLightingPrepare, MaterialsLightingEvaluate), as deferred lights a stored pixel. f cos is
 // MaterialsLightingEvaluate. A sample picks a lobe by its directional albedo times its chain's transfer and the pdf is the
-// whole mixture's (MaterialsSamplingPrepare, surfaceSampling.hlsli). There are no delta or transmission lobes yet: every
-// closure reflects.
+// whole mixture's (MaterialsSamplingPrepare, surfaceSampling.hlsli). There are no delta lobes. A transmission lobe exists only
+// when some registered kind transmits (SLAB_SURFACE_TRANSMISSION, OP10.4): then a direction under the geometric horizon takes
+// the transmission term and its density, and the caller continues the path through the surface (pathTrace.lib.hlsl).
 //
-// A direction under the geometric horizon is not resampled. It is a sample with zero contribution, because the evaluation is
+// Without it, a direction under the geometric horizon is not resampled. It is a sample with zero contribution, because the evaluation is
 // zero there, so rejecting it stays unbiased. That is why the PDF is zero below the horizon and integrates to at most 1 over
 // directions, rather than to 1.
 
@@ -83,6 +84,9 @@ SlabSurfaceResponse PathBsdfDirectionalAlbedo(PathBsdfContext context)
         sum.specular += albedo.specular * MaterialsLightingTransfer(context.lit, i, tauL).specular;
         MaterialsLightingCoverTransmission(context.lit, closure.normal, tauL);
         sum.diffuse += albedo.diffuse * MaterialsLightingTransfer(context.lit, i, tauL).diffuse;
+#if SLAB_SURFACE_TRANSMISSION
+        sum.transmission += albedo.transmission * MaterialsLightingTransmissionTransfer(context.lit, i);
+#endif
     }
     return sum;
 }
@@ -90,18 +94,29 @@ SlabSurfaceResponse PathBsdfDirectionalAlbedo(PathBsdfContext context)
 // Returns f(V, L) * NdotL, zero under the geometric horizon (each closure applies its own shading horizon).
 float3 PathBsdfEval(PathBsdfContext context, float3 lightDir)
 {
+#if SLAB_SURFACE_TRANSMISSION
+    // Under the geometric horizon: the transmission term alone; above it, the reflection terms alone.
+    const bool below = dot(context.geometricNormal, lightDir) <= 0.0f;
+    const SlabSurfaceResponse response = MaterialsLightingEvaluate(context.lit, lightDir, context.viewDir);
+    return below ? response.transmission : response.diffuse + response.specular;
+#else
     if (dot(context.geometricNormal, lightDir) <= 0.0f)
     {
         return 0.0f.xxx;
     }
     const SlabSurfaceResponse response = MaterialsLightingEvaluate(context.lit, lightDir, context.viewDir);
     return response.diffuse + response.specular;
+#endif
 }
 
 // Solid-angle density of PathBsdfSample returning lightDir.
 float PathBsdfPdf(PathBsdfContext context, float3 lightDir)
 {
+#if SLAB_SURFACE_TRANSMISSION
+    return MaterialsSamplingPdf(context.lit, context.lobes, lightDir, context.viewDir);
+#else
     return dot(context.geometricNormal, lightDir) <= 0.0f ? 0.0f : MaterialsSamplingPdf(context.lit, context.lobes, lightDir, context.viewDir);
+#endif
 }
 
 // Returns false when the path should end: nothing reflects, or the sample fell under a horizon,

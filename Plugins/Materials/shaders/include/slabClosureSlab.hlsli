@@ -50,6 +50,7 @@ SlabSurfaceResponse SlabClosureSlabEvaluateExtended(SlabSurfaceClosure c, SlabSu
     SlabSurfaceResponse r;
     r.diffuse = 0.0f.xxx;
     r.specular = 0.0f.xxx;
+    r.transmission = 0.0f.xxx;
     if (l.z <= 0.0f || v.z <= 0.0f)
     {
         return r;
@@ -69,6 +70,7 @@ struct SlabClosureSlab : ISlabClosureKind
         SlabSurfaceResponse r;
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
+        r.transmission = 0.0f.xxx;
         if (l.z <= 0.0f || v.z <= 0.0f)
         {
             return r;
@@ -87,6 +89,7 @@ struct SlabClosureSlab : ISlabClosureKind
         SlabSurfaceResponse r;
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
+        r.transmission = 0.0f.xxx;
         if (muV <= 0.0f)
         {
             return r;
@@ -118,12 +121,13 @@ struct SlabClosureSlab : ISlabClosureKind
         SlabSurfaceResponse a;
         a.specular = saturate(SlabSpecularAverage(closure.f0, closure.f90, SlabClosureSlabRoughness(c)));
         a.diffuse = (rho * fonAverage + multiple * (1.0f - fonAverage)) * (1.0f - a.specular);
+        a.transmission = 0.0f.xxx;
         return a;
     }
 
     bool LobeEligible(SlabSurfaceClosure c, uint lobe)
     {
-        return lobe == SLAB_LOBE_SPECULAR || max(c.p0.x, max(c.p0.y, c.p0.z)) > 0.0f;
+        return lobe == SLAB_LOBE_SPECULAR || (lobe == SLAB_LOBE_DIFFUSE && max(c.p0.x, max(c.p0.y, c.p0.z)) > 0.0f);
     }
 
     // The specular: a visible-normal GGX reflection (Heitz 2018; the surfaces' samplers draw a Slab closure's specular by bounded

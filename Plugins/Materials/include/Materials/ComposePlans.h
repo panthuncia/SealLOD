@@ -9,7 +9,7 @@
 // holds, per program, the plans for its stored shape under each operator. A composed form within the high budget needs no
 // plan: a pixel whose shape has none composes only when the composed form is within it (the pass checks; Stage::ComposeForm).
 //
-// The key of a stored surface, from its encoding (storage layout 8, Materials_Storage_Layout.md) and decoding:
+// The key of a stored surface, from its encoding (storage layout 9, Materials_Storage_Layout.md) and decoding:
 //   shape: the record's word 0 (its tree code and closure kinds); a simple pixel has no key (it never needs a plan)
 //   flags: closures (3 bits) | extra bases << 3 (2 bits) | operator << 5 | per closure i < 4, 4 bits at 6 + 4 i: medium | glint << 1
 //          | basis label << 2, where a closure's basis label is the rank of its normal among the surface's distinct normals in
