@@ -235,7 +235,7 @@ float3 LightingSurfaceEmission(FormSurface s, float3 v)
 // multi-bounce on the diffuse, Lagarde's specular occlusion with multi-bounce on F0.
 void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albedo, SlabSurfaceResponse through, bool bend, bool traced, float3 v, float3 bentNormal,
     float diffuseAO, uint environmentIndex, bool diffuse, bool specular, bool hasTracedSample, float3 tracedSample, bool shaped, SlabFrame lobeFrame, float2 lobeAlphas,
-    inout SlabLightingResponse result)
+    float3 glint, inout SlabLightingResponse result)
 {
     const float muV = dot(closure.normal, v);
     if (muV <= 0.0f)
@@ -266,7 +266,7 @@ void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albed
         }
         else if (shaped)
         {
-            // A Frame extension's anisotropic lobe (OP10.1, W134 retired): taps along its major axis (IBL.hlsli).
+            // A Frame extension's anisotropic lobe (OP10.1): taps along its major axis (IBL.hlsli).
             radiance = prefilteredRadianceAnisotropic(lobeFrame.t, lobeFrame.b, lobeFrame.n, v, lobeAlphas,
                 environments[environmentIndex].prefilteredCubemapDescriptorIndex);
         }
@@ -275,11 +275,55 @@ void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albed
             const float3 r = getReflectedVector(reflect(-v, closure.normal), closure.normal, alpha);
             radiance = prefilteredRadiance(r, perceptualRoughness, environments[environmentIndex].prefilteredCubemapDescriptorIndex);
         }
-        float3 reflected = radiance * albedo.specular * through.specular;
+        float3 reflected = radiance * glint * albedo.specular * through.specular;
         multiBounceSpecularAO(computeSpecularAO(muV, diffuseAO, alpha), shape.specularColor, reflected);
         result.specular += reflected;
     }
 }
+
+// A glint's image-based light (OP10.3, W136; owner OP10 Q12 (b)), off by default: on the optical-glint profiler case (a glinty
+// card filling the screen) it raises deferred shading from 4.1 to 14.7 ms and stochastic's from 2.5 to 14.0 ms (run
+// 20261217_235433), for glint-ibl's sparse sphere sparkling 0.163 against path tracing's 0.310 (0.001 off); fold's M_fold_argmax
+// does not move (W136, W175). Define it to 1 to measure or use it.
+#ifndef FORM_SURFACE_GLINT_IBL
+#define FORM_SURFACE_GLINT_IBL 0
+#endif
+#if FORM_SURFACE_COMPLEX && FORM_SURFACE_GLINT_IBL
+// The factor on its closure's split sum, the ratio of
+// sum_k S(h_k) L(l_k) to sum_k L(l_k) over FORM_SURFACE_GLINT_IBL_TAPS stratified samples of the closure's smooth specular lobe
+// (its visible normals, as the path tracer samples it), each L a lookup of the prefiltered environment at the footprint of its
+// sample's share of the lobe (filtered importance sampling, as the sheen's). S is the Distribution extension's factor
+// (MaterialsLightingExtension: 1 + strength (S - 1)). Where S is 1 the factor is exactly 1, so the smooth split sum is kept; the
+// glints follow the environment's bright directions through L. Deterministic per pixel: the glint's lattice varies S between
+// pixels, the taps do not move between frames. Kneiphof and Klein 2025 (Q12 (a)) needs the facet count over a solid angle,
+// which this NDF does not give in constant time (plan §11.7, As built OP10.3).
+#define FORM_SURFACE_GLINT_IBL_TAPS 4u
+
+float3 FormSurfaceGlintImageFactor(MaterialsLightingSurface lit, uint bit, SlabSurfaceClosure closure, float3 v, uint cubemap)
+{
+    const SlabFrame frame = SlabMakeFrame(closure.normal);
+    const float3 vl = SlabToLocal(frame, v);
+    float3 weighted = 0.0f.xxx;
+    float3 plain = 0.0f.xxx;
+    [loop]
+    for (uint k = 0; k < FORM_SURFACE_GLINT_IBL_TAPS; ++k)
+    {
+        const float2 u = float2((float(k) + 0.5f) / float(FORM_SURFACE_GLINT_IBL_TAPS), frac(0.5f + float(k) * 0.6180339887f));
+        const float3 l = SlabClosureKindSampleLocal(closure, vl, u, SLAB_LOBE_SPECULAR);
+        if (l.z <= 0.0f)
+        {
+            continue;
+        }
+        const float pdf = SlabClosureKindPdfLocal(closure, l, vl, SLAB_LOBE_SPECULAR);
+        const float alpha = clamp(sqrt(1.0f / (float(FORM_SURFACE_GLINT_IBL_TAPS) * max(pdf, 1.0e-6f) * PI)), 0.02f, 1.0f);
+        const float3 world = SlabToWorld(frame, l);
+        const float3 radiance = prefilteredRadiance(world, sqrt(alpha), cubemap);
+        weighted += MaterialsLightingExtension(lit, bit, world, v) * radiance;
+        plain += radiance;
+    }
+    return (weighted + 1.0e-6f) / (plain + 1.0e-6f);
+}
+#endif
 
 SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNormal, float diffuseAO, uint environmentIndex, bool diffuse,
     bool specular, bool hasTracedSample, float3 tracedSample)
@@ -308,8 +352,18 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
             SlabFrame lobeFrame;
             float2 lobeAlphas;
             const bool shaped = MaterialsLightingClosureLobe(s.lit, i, lobeFrame, lobeAlphas);
+            float3 glint = 1.0f.xxx;
+#if FORM_SURFACE_GLINT_IBL
+            const uint glintBit = MaterialsLightingDistributionBit(s.lit, i);
+            [branch]
+            if (specular && glintBit != MATERIALS_LIGHTING_NO_EXTENSION && closure.kind == SLAB_CLOSURE_KIND_SLAB && !(hasTracedSample && i == s.traced))
+            {
+                StructuredBuffer<EnvironmentInfo> environments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Environment::InfoBuffer)];
+                glint = FormSurfaceGlintImageFactor(s.lit, glintBit, closure, v, environments[environmentIndex].prefilteredCubemapDescriptorIndex);
+            }
+#endif
             FormSurfaceClosureIBL(closure, MaterialsLightingImageAlbedo(s.lit, i, closure, dot(closure.normal, v)), FormSurfaceImageTransfer(s.lit, i, v, tauMean), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
-                bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, shaped, lobeFrame, lobeAlphas, result);
+                bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, shaped, lobeFrame, lobeAlphas, glint, result);
         }
         return result;
     }
@@ -318,7 +372,7 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     one.diffuse = 1.0f.xxx;
     one.specular = 1.0f.xxx;
     FormSurfaceClosureIBL(s.simple, SlabClosureKindAlbedo(s.simple, dot(s.simple.normal, v)), one, true, true, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, false, SlabMakeFrame(s.simple.normal), 0.0f.xx,
-        result);
+        1.0f.xxx, result);
     return result;
 }
 

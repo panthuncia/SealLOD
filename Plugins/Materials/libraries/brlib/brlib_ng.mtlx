@@ -1346,4 +1346,314 @@
     </br_open_pbr_fuzz>
     <output name="out" type="brsurface" nodename="H_sheen" />
   </nodegraph>
+  <!-- Hazy specular (OP10.3, plan §11.7): a second GGX lobe beside the core, as OpenPBR's planned specular_haze (weight w) and
+       specular_haze_spread (xi): the haze roughness r_h = (1 - xi) r + xi, the lobe (1 - w) f_core + w f_haze (Portsmouth, Kutz
+       and Hill 2025, §3.4.1). Both lobes share F0, F90, the diffuse and the normal, so it is br_mix (exact) of two br_slab closures
+       at r and r_h: the diffuse sums to itself, and each lobe keeps its own energy compensation and its diffuse coupling. One
+       more closure per hazy pixel and no storage (owner OP10 Q3 (a)). br_haze_gloss is Barla et al. 2018's perceptual front end. -->
+  <nodedef name="ND_br_haze" node="br_haze" nodegroup="pbr" doc="A Slab with a hazy specular: a second, wider GGX lobe (OpenPBR specular_haze, specular_haze_spread).">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" doc="Diffuse albedo, linear RGB." />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" doc="Reflectance at normal incidence, shared by both lobes." />
+    <input name="f90" type="color3" value="1, 1, 1" doc="Reflectance at grazing incidence, shared by both lobes." />
+    <input name="roughness" type="float" value="0.5" doc="Perceptual roughness of the core lobe." />
+    <input name="diffuse_roughness" type="float" value="0" doc="EON diffuse roughness (sigma)." />
+    <input name="emission" type="color3" value="0, 0, 0" doc="Emitted radiance, linear RGB." />
+    <input name="specular_haze" type="float" value="0" uimin="0.0" uimax="1.0" doc="w: the haze lobe's share of the specular." />
+    <input name="specular_haze_spread" type="float" value="0" uimin="0.0" uimax="1.0" doc="xi: the haze roughness, (1 - xi) roughness + xi." />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" doc="Shading normal (world space)." />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_haze" nodedef="ND_br_haze">
+    <mix name="Z_rough" type="float">
+      <input name="fg" type="float" value="1.0" />
+      <input name="bg" type="float" interfacename="roughness" />
+      <input name="mix" type="float" interfacename="specular_haze_spread" />
+    </mix>
+    <br_slab name="Z_core" type="brsurface">
+      <input name="diffuse_albedo" type="color3" interfacename="diffuse_albedo" />
+      <input name="f0" type="color3" interfacename="f0" />
+      <input name="f90" type="color3" interfacename="f90" />
+      <input name="roughness" type="float" interfacename="roughness" />
+      <input name="diffuse_roughness" type="float" interfacename="diffuse_roughness" />
+      <input name="emission" type="color3" interfacename="emission" />
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_slab>
+    <br_slab name="Z_haze" type="brsurface">
+      <input name="diffuse_albedo" type="color3" interfacename="diffuse_albedo" />
+      <input name="f0" type="color3" interfacename="f0" />
+      <input name="f90" type="color3" interfacename="f90" />
+      <input name="roughness" type="float" nodename="Z_rough" />
+      <input name="diffuse_roughness" type="float" interfacename="diffuse_roughness" />
+      <input name="emission" type="color3" interfacename="emission" />
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_slab>
+    <br_mix name="Z_mix" type="brsurface">
+      <input name="fg" type="brsurface" nodename="Z_haze" />
+      <input name="bg" type="brsurface" nodename="Z_core" />
+      <input name="mix" type="float" interfacename="specular_haze" />
+    </br_mix>
+    <output name="out" type="brsurface" nodename="Z_mix" />
+  </nodegraph>
+
+  <!-- Barla, Pacanowski and Vangorp, "A Composite BRDF Model for Hazy Gloss", EGSR 2018, as Unity HDRP StackLit's
+       HazeMapping (isotropic): haziness beta_h in [0, 1] and haze_extent lambda_h >= 0 over a core lobe of roughness r and
+       reflectance f0 (r_c, its largest channel r_c_max). alpha_n = r^2, alpha_w = min(alpha_n (1 + lambda_h), 1), the peak ratio
+       p = (alpha_n / alpha_w)^2. The haze's reflectance k_h follows a rational Bezier curve of weight 10 in beta_h (the curve keeps
+       the core's peak from rising: k_h <= r_c_max / p and the total at most 1): b = 2 (r_c_max (1 - 10) + 10 p), u = (b - sqrt(b^2 -
+       4 (b - 1) r_c_max)) / (2 (b - 1)), k_h = 20 (1 - u) u beta_h / ((1 - u)^2 + 20 (1 - u) u + u^2). Then r_max = r_c_max +
+       (1 - p) k_h, both lobes' F0 = min(r_max r_c / r_c_max, 1) and the haze weight w = k_h / r_max, the haze roughness
+       sqrt(alpha_w) as br_haze's spread. b = 1 (a removable singularity) is nudged off by 1e-4. -->
+  <nodedef name="ND_br_haze_gloss" node="br_haze_gloss" nodegroup="pbr" doc="Barla et al. 2018's hazy gloss (haziness, haze extent) over br_haze.">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" doc="Diffuse albedo, linear RGB." />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" doc="Reflectance at normal incidence, of the core lobe." />
+    <input name="f90" type="color3" value="1, 1, 1" doc="Reflectance at grazing incidence, of the core lobe." />
+    <input name="roughness" type="float" value="0.5" doc="Perceptual roughness of the core lobe." />
+    <input name="diffuse_roughness" type="float" value="0" doc="EON diffuse roughness (sigma)." />
+    <input name="emission" type="color3" value="0, 0, 0" doc="Emitted radiance, linear RGB." />
+    <input name="haziness" type="float" value="0" uimin="0.0" uimax="1.0" doc="beta_h: how much of the reachable haze is present." />
+    <input name="haze_extent" type="float" value="1" uimin="0.0" uimax="10.0" doc="lambda_h: the haze lobe's width over the core's, alpha_w = alpha (1 + lambda_h)." />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" doc="Shading normal (world space)." />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <nodegraph name="NG_br_haze_gloss" nodedef="ND_br_haze_gloss">
+    <extract name="G_c0" type="float">
+      <input name="in" type="color3" interfacename="f0" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="G_c1" type="float">
+      <input name="in" type="color3" interfacename="f0" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="G_c2" type="float">
+      <input name="in" type="color3" interfacename="f0" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <max name="G_c01" type="float">
+      <input name="in1" type="float" nodename="G_c0" />
+      <input name="in2" type="float" nodename="G_c1" />
+    </max>
+    <max name="G_rc" type="float">
+      <input name="in1" type="float" nodename="G_c01" />
+      <input name="in2" type="float" nodename="G_c2" />
+    </max>
+    <max name="G_rcs" type="float">
+      <input name="in1" type="float" nodename="G_rc" />
+      <input name="in2" type="float" value="1.0e-6" />
+    </max>
+    <clamp name="G_r" type="float">
+      <input name="in" type="float" interfacename="roughness" />
+      <input name="low" type="float" value="0.02" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <multiply name="G_an" type="float">
+      <input name="in1" type="float" nodename="G_r" />
+      <input name="in2" type="float" nodename="G_r" />
+    </multiply>
+    <max name="G_ext" type="float">
+      <input name="in1" type="float" interfacename="haze_extent" />
+      <input name="in2" type="float" value="0.0" />
+    </max>
+    <add name="G_ext1" type="float">
+      <input name="in1" type="float" nodename="G_ext" />
+      <input name="in2" type="float" value="1.0" />
+    </add>
+    <multiply name="G_aw0" type="float">
+      <input name="in1" type="float" nodename="G_an" />
+      <input name="in2" type="float" nodename="G_ext1" />
+    </multiply>
+    <min name="G_aw" type="float">
+      <input name="in1" type="float" nodename="G_aw0" />
+      <input name="in2" type="float" value="1.0" />
+    </min>
+    <divide name="G_pr" type="float">
+      <input name="in1" type="float" nodename="G_an" />
+      <input name="in2" type="float" nodename="G_aw" />
+    </divide>
+    <multiply name="G_p" type="float">
+      <input name="in1" type="float" nodename="G_pr" />
+      <input name="in2" type="float" nodename="G_pr" />
+    </multiply>
+    <multiply name="G_10p" type="float">
+      <input name="in1" type="float" nodename="G_p" />
+      <input name="in2" type="float" value="10.0" />
+    </multiply>
+    <multiply name="G_9rc" type="float">
+      <input name="in1" type="float" nodename="G_rcs" />
+      <input name="in2" type="float" value="9.0" />
+    </multiply>
+    <subtract name="G_bh" type="float">
+      <input name="in1" type="float" nodename="G_10p" />
+      <input name="in2" type="float" nodename="G_9rc" />
+    </subtract>
+    <multiply name="G_b0" type="float">
+      <input name="in1" type="float" nodename="G_bh" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <subtract name="G_b1raw" type="float">
+      <input name="in1" type="float" nodename="G_b0" />
+      <input name="in2" type="float" value="1.0" />
+    </subtract>
+    <absval name="G_b1abs" type="float">
+      <input name="in" type="float" nodename="G_b1raw" />
+    </absval>
+    <ifgreater name="G_b1" type="float">
+      <input name="value1" type="float" nodename="G_b1abs" />
+      <input name="value2" type="float" value="1.0e-4" />
+      <input name="in1" type="float" nodename="G_b1raw" />
+      <input name="in2" type="float" value="1.0e-4" />
+    </ifgreater>
+    <add name="G_b" type="float">
+      <input name="in1" type="float" nodename="G_b1" />
+      <input name="in2" type="float" value="1.0" />
+    </add>
+    <multiply name="G_bb" type="float">
+      <input name="in1" type="float" nodename="G_b" />
+      <input name="in2" type="float" nodename="G_b" />
+    </multiply>
+    <multiply name="G_4b1" type="float">
+      <input name="in1" type="float" nodename="G_b1" />
+      <input name="in2" type="float" value="4.0" />
+    </multiply>
+    <multiply name="G_4b1rc" type="float">
+      <input name="in1" type="float" nodename="G_4b1" />
+      <input name="in2" type="float" nodename="G_rcs" />
+    </multiply>
+    <subtract name="G_d0" type="float">
+      <input name="in1" type="float" nodename="G_bb" />
+      <input name="in2" type="float" nodename="G_4b1rc" />
+    </subtract>
+    <max name="G_d" type="float">
+      <input name="in1" type="float" nodename="G_d0" />
+      <input name="in2" type="float" value="0.0" />
+    </max>
+    <sqrt name="G_sd" type="float">
+      <input name="in" type="float" nodename="G_d" />
+    </sqrt>
+    <subtract name="G_un" type="float">
+      <input name="in1" type="float" nodename="G_b" />
+      <input name="in2" type="float" nodename="G_sd" />
+    </subtract>
+    <multiply name="G_ud" type="float">
+      <input name="in1" type="float" nodename="G_b1" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <divide name="G_u0" type="float">
+      <input name="in1" type="float" nodename="G_un" />
+      <input name="in2" type="float" nodename="G_ud" />
+    </divide>
+    <clamp name="G_u" type="float">
+      <input name="in" type="float" nodename="G_u0" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <subtract name="G_1u" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="G_u" />
+    </subtract>
+    <multiply name="G_uu1" type="float">
+      <input name="in1" type="float" nodename="G_1u" />
+      <input name="in2" type="float" nodename="G_u" />
+    </multiply>
+    <multiply name="G_20uu1" type="float">
+      <input name="in1" type="float" nodename="G_uu1" />
+      <input name="in2" type="float" value="20.0" />
+    </multiply>
+    <multiply name="G_1u2" type="float">
+      <input name="in1" type="float" nodename="G_1u" />
+      <input name="in2" type="float" nodename="G_1u" />
+    </multiply>
+    <multiply name="G_u2" type="float">
+      <input name="in1" type="float" nodename="G_u" />
+      <input name="in2" type="float" nodename="G_u" />
+    </multiply>
+    <add name="G_den0" type="float">
+      <input name="in1" type="float" nodename="G_1u2" />
+      <input name="in2" type="float" nodename="G_20uu1" />
+    </add>
+    <add name="G_den1" type="float">
+      <input name="in1" type="float" nodename="G_den0" />
+      <input name="in2" type="float" nodename="G_u2" />
+    </add>
+    <max name="G_den" type="float">
+      <input name="in1" type="float" nodename="G_den1" />
+      <input name="in2" type="float" value="1.0e-6" />
+    </max>
+    <clamp name="G_beta" type="float">
+      <input name="in" type="float" interfacename="haziness" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <multiply name="G_khn" type="float">
+      <input name="in1" type="float" nodename="G_20uu1" />
+      <input name="in2" type="float" nodename="G_beta" />
+    </multiply>
+    <divide name="G_kh" type="float">
+      <input name="in1" type="float" nodename="G_khn" />
+      <input name="in2" type="float" nodename="G_den" />
+    </divide>
+    <subtract name="G_1p" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="G_p" />
+    </subtract>
+    <multiply name="G_1pkh" type="float">
+      <input name="in1" type="float" nodename="G_1p" />
+      <input name="in2" type="float" nodename="G_kh" />
+    </multiply>
+    <add name="G_rmax" type="float">
+      <input name="in1" type="float" nodename="G_rcs" />
+      <input name="in2" type="float" nodename="G_1pkh" />
+    </add>
+    <divide name="G_w" type="float">
+      <input name="in1" type="float" nodename="G_kh" />
+      <input name="in2" type="float" nodename="G_rmax" />
+    </divide>
+    <divide name="G_scale" type="float">
+      <input name="in1" type="float" nodename="G_rmax" />
+      <input name="in2" type="float" nodename="G_rcs" />
+    </divide>
+    <multiply name="G_f0s" type="color3">
+      <input name="in1" type="color3" interfacename="f0" />
+      <input name="in2" type="float" nodename="G_scale" />
+    </multiply>
+    <min name="G_f0" type="color3">
+      <input name="in1" type="color3" nodename="G_f0s" />
+      <input name="in2" type="float" value="1.0" />
+    </min>
+    <sqrt name="G_rw" type="float">
+      <input name="in" type="float" nodename="G_aw" />
+    </sqrt>
+    <subtract name="G_xn" type="float">
+      <input name="in1" type="float" nodename="G_rw" />
+      <input name="in2" type="float" nodename="G_r" />
+    </subtract>
+    <subtract name="G_xd0" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="G_r" />
+    </subtract>
+    <max name="G_xd" type="float">
+      <input name="in1" type="float" nodename="G_xd0" />
+      <input name="in2" type="float" value="1.0e-4" />
+    </max>
+    <divide name="G_x0" type="float">
+      <input name="in1" type="float" nodename="G_xn" />
+      <input name="in2" type="float" nodename="G_xd" />
+    </divide>
+    <clamp name="G_xi" type="float">
+      <input name="in" type="float" nodename="G_x0" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <br_haze name="G_haze" type="brsurface">
+      <input name="diffuse_albedo" type="color3" interfacename="diffuse_albedo" />
+      <input name="f0" type="color3" nodename="G_f0" />
+      <input name="f90" type="color3" interfacename="f90" />
+      <input name="roughness" type="float" interfacename="roughness" />
+      <input name="diffuse_roughness" type="float" interfacename="diffuse_roughness" />
+      <input name="emission" type="color3" interfacename="emission" />
+      <input name="specular_haze" type="float" nodename="G_w" />
+      <input name="specular_haze_spread" type="float" nodename="G_xi" />
+      <input name="normal" type="vector3" interfacename="normal" />
+    </br_haze>
+    <output name="out" type="brsurface" nodename="G_haze" />
+  </nodegraph>
 </materialx>

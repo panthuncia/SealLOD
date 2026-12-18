@@ -101,9 +101,49 @@ float3 prefilteredRadiance(float3 reflection, float roughness, unsigned int pref
 // the major axis read the existing prefiltered probe at a roughness from the minor width and the taps' spacing. The authors map
 // that width to a mip by sqrt; here it becomes the probe's perceptual roughness, scaled so an isotropic lobe at normal
 // incidence reads its own roughness. t, b, n: the lobe's turned frame; v the view (world); alphas along t and b.
+// W171 (OP10.3): against IBL_ANISOTROPIC_REFERENCE (below), the four taps lose 0.5-1.4% of the gltf-extensions anisotropy
+// spheres' luminance under the sky at strengths 1/3 to 1, so raster's sweep there turns the other way from path tracing's.
 float3 prefilteredRadianceAnisotropic(float3 t, float3 b, float3 n, float3 v, float2 alphas, unsigned int prefilteredEnvironmentDescriptorIndex)
 {
     const float3 wo = float3(dot(v, t), dot(v, b), dot(v, n));
+#ifdef IBL_ANISOTROPIC_REFERENCE
+    // A brute-force reference for the taps (W171), off by default: 1024 stratified samples of the lobe's visible normals
+    // (Heitz 2018), each a lookup of the probe's roughness-1/11 mip, weighted by G1(l) (the lobe's l-density over the VNDF's
+    // h-density; F is left to the albedo, as the split sum leaves it). Define it for every lighting shader, then preprocess.
+    {
+        float3 acc = 0.0f.xxx;
+        float wsum = 0.0f;
+        const float3 vh = normalize(float3(alphas.x * wo.x, alphas.y * wo.y, max(wo.z, 1.0e-4f)));
+        const float lensq = vh.x * vh.x + vh.y * vh.y;
+        const float3 T1 = lensq > 0.0f ? float3(-vh.y, vh.x, 0.0f) * rsqrt(lensq) : float3(1.0f, 0.0f, 0.0f);
+        const float3 T2 = cross(vh, T1);
+        [loop]
+        for (uint i = 0; i < 1024u; ++i)
+        {
+            const float u1 = (float(i) + 0.5f) / 1024.0f;
+            const float u2 = float(reversebits(i)) * 2.3283064365386963e-10f;
+            const float r = sqrt(u1);
+            const float phi = 2.0f * PI * u2;
+            const float p1 = r * cos(phi);
+            float p2 = r * sin(phi);
+            const float s = 0.5f * (1.0f + vh.z);
+            p2 = (1.0f - s) * sqrt(max(1.0f - p1 * p1, 0.0f)) + s * p2;
+            const float3 nh = p1 * T1 + p2 * T2 + sqrt(max(0.0f, 1.0f - p1 * p1 - p2 * p2)) * vh;
+            const float3 h = normalize(float3(alphas.x * nh.x, alphas.y * nh.y, max(0.0f, nh.z)));
+            const float3 wi = reflect(-wo, h);
+            if (wi.z <= 0.0f)
+            {
+                continue;
+            }
+            const float z2 = wi.z * wi.z;
+            const float lam = 0.5f * (-1.0f + sqrt(1.0f + (alphas.x * alphas.x * wi.x * wi.x + alphas.y * alphas.y * wi.y * wi.y) / z2));
+            const float w = 1.0f / (1.0f + lam);
+            acc += w * prefilteredRadiance(normalize(t * wi.x + b * wi.y + n * wi.z), 1.0f / 11.0f, prefilteredEnvironmentDescriptorIndex);
+            wsum += w;
+        }
+        return wsum > 0.0f ? acc / wsum : 0.0f.xxx;
+    }
+#endif
     const float2 elp = max(alphas, 1.0e-4f) * 0.70710678f;
     // The major axis' angle on the ellipse: the roots of the distance to the reflection's centre.
     const float r2x = elp.x * elp.x;

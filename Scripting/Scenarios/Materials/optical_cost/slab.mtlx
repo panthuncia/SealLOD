@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- OP10.3: the optical cost case's card material (SARP scripts/materials_gate.py COST_CASES "optical-*"; MaterialBaselines.cs
+       binds it to the close-up coverage card). A br_slab dielectric (the gltf-extensions base row's): the haze and glint materials' baseline. -->
+  <br_slab name="S" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.6, 0.45, 0.3" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.35" />
+  </br_slab>
+  <br_material name="M_optical_cost_slab" type="material">
+    <input name="surface" type="brsurface" nodename="S" />
+  </br_material>
+</materialx>

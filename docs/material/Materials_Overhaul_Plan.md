@@ -2486,6 +2486,66 @@ SaveLab's references are retaken only if its programs change; they are not expec
   row's gold from 1.56 to 1.29 of the base against path tracing's 1.39 (err 0.103 to 0.080). Cost: as OP10.1's (SaveLab
   has no F82 material; no per-feature profiler case).
 
+#### As built, OP10.3 (haze; glints and sheen in image-based light)
+
+- **W171 (anisotropic image-based light).** Cause found: Cocco 2024's four taps. An off-by-default brute-force reference
+  (`IBL_ANISOTROPIC_REFERENCE`, `IBL.hlsli`: 1024 visible-normal samples of the top mip, masking-weighted) turns raster's
+  sky-only `anisotropy` sweep to path tracing's and the sky and sun's err to 0.12, inside the old 0.07 allowance (runs
+  20261217_225345, 231041). The port matches the authors'; no offline variant improved the sphere means, so the 0.13
+  allowance stays as the method's measured cost and the reference mode is kept to measure candidates.
+- **Haze (Q3 (a)).** `brlib`'s `br_haze` (OpenPBR's planned `specular_haze`, `specular_haze_spread`: a second slab at
+  roughness mix(r, 1, spread) sharing F0, F90 and the diffuse, under an exact `br_mix`) and `br_haze_gloss`, Barla et al.
+  2018's hazy-gloss front end as Unity HDRP's StackLit maps it (`haziness`, `haze_extent`: the core's F0 raised to keep the
+  peak, the haze weight k_h/r_max). No storage and no importer mapping (W172); `MaterialsMtlxLoadTests`' `Haze` checks both
+  against double-precision formulas. Proof: `gltf-extensions`' `haze-mtlx` step (`haze.mtlx`, the base row's slab at haze 0
+  to 1, spread 0.6), raster against path traced err 0.181-0.193 judged against the haze row's own spheres (allowance 0.12,
+  W174: the sweep changes the sphere by only 0.02, and rough lobes miss the floor's bounce in raster; runs 20261217_232835
+  re-judged, 20261218_002536); with plain slabs bound, haze 1 equals a slab at the haze roughness within 0.03 raster and 0.005 path traced (run
+  20261217_234317). Deferred and path traced only (W173).
+- **Glints in image-based light (Q12, W136).** (a) does not fit: our NDF (Kemppinen 2025) has explicit facets only in a 4x4
+  cell neighbourhood of a query, so a facet count over a solid angle is not constant time. (b) built, **off by default**
+  (`FORM_SURFACE_GLINT_IBL`, W175): `FormSurfaceGlintImageFactor` (`formSurface.hlsli`) scales a Distribution extension's
+  specular image-based light by four stratified visible-normal taps' ratio, each tap's probe read at its pdf's footprint,
+  weighted by the extension's factor (`MaterialsLightingDistributionBit`, `surfaceLighting.hlsli`); complex tiles only, not the
+  traced closure. `glint-ibl` (disc environment alone): with it on, the sparse sphere's sparkle 0.163 against path tracing's
+  0.310, coated 0.151 against 0.174; off, 0.001 and 0.022 (`check_glint_ibl`, judged with `--judge-glint-ibl`; runs
+  20261217_232835, 20261218_002536). `fold`'s `M_fold_argmax` does not move: 0.0525 on, 0.0523-0.0524 off (0.056-0.057 is
+  its upscaled measure, reported). Its cost decided the default: deferred shading 4.1 to 14.7 ms on the `optical-glint` case (run
+  20261217_235433). So (c) in effect: W136 stays at 0.07.
+- **Sheen in image-based light (W133).** One LTC-guided lookup erred 0.178 against the 8 taps' 0.071 (`TestIblSplitSum`);
+  not adopted, W133 stays.
+- **Cost (Q5).** Profiler cases `optical-{metal,anisotropy,f82,slab,haze,glint}` (the coverage close-up card filling the
+  screen, bound to `Scripting/Scenarios/Materials/optical_cost/*.mtlx`; deferred, stochastic and path traced; recorded, not
+  judged), run 20261217_235154: deferred shading 1.41 ms for a metal, 6.39 with anisotropy, 6.51 with F82; 1.51 for a slab,
+  5.23 with haze; the path tracer adds 2-3% for anisotropy and F82, 25% for haze.
+- **D133 (the complex path's cost), profiled and fixed.** An extension makes a one-closure pixel complex (an extension table:
+  the general class; a glint: the small class), and the general permutation is sized for 3 closures (7 term slots, three
+  closures' extension words, every unrolled select over them). NVPerf on the anisotropic card, stochastic mode's deferred
+  shading: 249 registers (occupancy 17%, the metal's 72 and 55%), 8x the metal's instructions, LSU traffic 9x (spills; in
+  deferred_vsm 70x). Probes (the general permutation re-sized, then extensions ignored) split stochastic mode's +4.5 ms
+  (anisotropy over metal): sizing for 3 closures 3.4 ms; the complex path's own decode, prepare and generic lighting 0.45 ms;
+  the extension's dispatch and evaluation 0.70 ms (F82 0.77); the pixel list's lost locality about 0.25 ms (the grid
+  dispatch of the same shader was faster). deferred_vsm alike: 3.3, 1.0 and 0.8 ms (that variant sits at 256 registers in
+  every class). The 4 anisotropic taps cost nothing measurable (anisotropy and F82 within 5%). **Fix:** the pixels modes list
+  every complex pixel of one closure apart (the single list, `slabTileClassify.hlsl`), shaded by the general permutation sized
+  for one closure (deferred variant 7, `DEFERRED_FORM_CLASS` 6): 95 registers, occupancy 41%, no spills. Run 20261218_015513
+  (deferred_vsm / stochastic, ms): anisotropy 6.39/5.12 to 3.20/1.57, F82 6.51/4.82 to 3.19/1.64, glint (image term off)
+  4.07/2.5 to 2.94/1.42; metal 1.41/0.42, slab 1.52/0.55 and haze 4.94/2.98 unchanged; every demo image judged identical or
+  within its bound (`terrain`'s layers step differs from its reference on the pre side too: D134). Q5's budget (under 1% of
+  lighting) is still not met where every pixel carries an extension: +1.1 ms stochastic and +1.8 ms deferred_vsm on a
+  full-screen card (W176).
+- **Q3 (b), haze as a Slab feature.** Haze as two closures (a) costs +2.4 ms stochastic and +3.4 ms deferred_vsm over a slab on
+  the full-screen card. As one closure with a haze payload (b), a hazy pixel takes the single list like an anisotropic one:
+  about 1.6 ms stochastic and 3.2 ms deferred_vsm (an extension's cost here, plus one more prefiltered lookup, which the
+  anisotropic taps show is in the noise), so +1.1 and +1.7 ms over a slab, about half of (a)'s. (b) needs a payload
+  `float4` (an extension kind: a Distribution extension whose factor is the mixed NDF over the core's would need no new
+  interface, but image-based light ignores Distribution factors, W136, so it needs its own image term) and the path tracer's
+  sampling of the mixture; (a) stays exact and needs none of that. Recommendation: keep (a) until content uses haze widely.
+- **D132 closed.** `growth-pt` against its reference measured tile_max 0.0122 and 0.0288 on the pre side (OP10.2) and 0.0159
+  and 0.0288 on the post, mean_rel 0.00000 each (runs 20261218_022746 to 022845): launch noise on both sides, so the gate judges
+  it by tile_share as `terrain-pt` (`HIGHLIGHT`); two launches then passed. `kind-mix-pt`'s within-launch steps measured
+  0.0020-0.0067 in three launches (runs 20261218_015513, 022759, 022845) and keep the 1% rule.
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and
@@ -2802,6 +2862,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10 staging (optical features) | Planned 2026-12-17; references researched 2026-12-17 (§11.7 "References"); owner questions OP10 Q1-Q12 answered 2026-12-17, all as recommended (§13) | Ordered ahead of Skyrim content by the owner (2026-12-17). Nine stages in §11.7: OP10.1 anisotropy and thin film completed; OP10.2 Fresnel and coat corrections (F82, the coat's effect on the base); OP10.3 specular haze, glints and sheen in IBL; OP10.4 the interior contract (transmission lobe, interior extension, layout 9, the path tracer through surfaces; identical-image A/B); OP10.5 thin-walled, diffuse transmission, thin scattering medium; OP10.6 subsurface parameters, local fallback and the path-traced random-walk reference; OP10.7 subsurface on hardware ray tracing (Zhang and d'Eon 2025); OP10.8 screen-space subsurface without it; OP10.9 specular transmission, volume, dispersion and the close-out. The survey found §11's claim that optical extensions need no storage or compiler work wrong for transmission, thin-walled translucency and subsurface (§11.7). Opened D131 (USD description path drops optical inputs silently). |
 | OP10.1 (anisotropy and thin film completed) | Done 2026-12-17, uncommitted | §11.7 "As built, OP10.1". **Built:** anisotropic VNDF sampling by bounded spherical caps mixed with the baked isotropic lobe; Cocco 2024 anisotropic image-based light and guide; the thin film filtered over the lobe (`ImageFactor`); OpenPBR and standard_surface anisotropy and thin film; `THIN_FILM`, `ANISOTROPY` built in; D131's report bit. **Retired:** W128, W134, W157's sampling part, D131. **Opened:** W166, W167, W171, D132. **Retakes:** the demo's 14 path traced references (sampler noise, unbiased); SaveLab's `terrain-pt` awaits the owner. |
 | OP10.2 (Fresnel and coat corrections) | Done 2026-12-17, uncommitted | §11.7 "As built, OP10.2". **Built:** kind `F82` (OpenPBR/Hoffman, `color82`, `exponent`) with the GGX table's third channel for image-based light; OpenPBR's metal `specular_color` as an F82 edge tint; OpenPBR coat F0 and roughening; standard_surface `coat_affect_*`; the demo's `optical` USD row. **Opened:** W168, W169, W170. D131's lowering is OP10.9's (the description path's dropped inputs, not this stage's importer code). |
+| OP10.3 (haze; glints and sheen in IBL) | Done 2026-12-18, uncommitted | §11.7 "As built, OP10.3". **Built:** W171's cause (the four taps; `IBL_ANISOTROPIC_REFERENCE`), `br_haze` and `br_haze_gloss`, glint image-based light (Q12 (b), off by default for its cost), the `haze-mtlx` and `glint-ibl` checks, the optical cost cases. **D133 fixed:** one-closure complex pixels get their own pixel list and a permutation sized for one closure (deferred variant 7): anisotropy and F82 2.0x cheaper in deferred_vsm, 2.9-3.3x in stochastic on a full-screen card; Q5's budget still missed there (W176); Q3 (b) estimated at about half of (a)'s cost, (a) kept. **Not adopted:** single-lookup sheen (W133). **Corrected:** the glint image term does not move `fold`'s `M_fold_argmax` (0.0523-0.0525 on and off); `haze-mtlx`'s allowance is 0.12 under the gate's final logic (W174). **Gate:** demo (22 scenarios, `baselines` exact), optical cost, full build, ctest 195/195, deploy, full preprocess, SaveLab pre/post (runs 20261218_002536, 015513, 021057, 004611, 022338): all pass but `terrain-pt`'s capture (OP10.1's sampler noise, the owner's retake decision) and `terrain`'s layers step (D134, on the pre side too). Rows: W172-W176 and D134 opened, D133 fixed, D132 closed (growth-pt judged by tile_share); W136, W133, W171, W174, W175 updated. |
 | OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
 
 Open issues (not blocking a gate):

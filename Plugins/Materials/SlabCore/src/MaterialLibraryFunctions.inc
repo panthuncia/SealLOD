@@ -291,11 +291,322 @@
 		{ "out", 2, 0, BaseType::Surface },
 	};
 
-	// ND_br_ior_f0_float (br_ior_f0)
+	// ND_br_haze (br_haze)
 	inline constexpr TableParameter kParameters5[] = {
-		{ "ior", BaseType::Float, Space::None, "1.5", false, "" },
+		{ "diffuse_albedo", BaseType::Color3, Space::None, "0.8, 0.8, 0.8", false, "" },
+		{ "f0", BaseType::Color3, Space::None, "0.04, 0.04, 0.04", false, "" },
+		{ "f90", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "roughness", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "diffuse_roughness", BaseType::Float, Space::None, "0", false, "" },
+		{ "emission", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "specular_haze", BaseType::Float, Space::None, "0", false, "" },
+		{ "specular_haze_spread", BaseType::Float, Space::None, "0", false, "" },
+		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
 	inline constexpr TableNode kNodes5[] = {
+		{ 0, "", "diffuse_albedo", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "f0", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "f90", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "diffuse_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "emission", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "specular_haze", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "specular_haze_spread", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_mix_float", "Z_rough", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_br_slab", "Z_haze", static_cast<ColorSpace>(1), -1, 3, 15 },
+		{ -1, "ND_br_slab", "Z_core", static_cast<ColorSpace>(1), -1, 18, 15 },
+		{ -1, "ND_br_mix", "Z_mix", static_cast<ColorSpace>(1), -1, 33, 4 },
+	};
+	inline constexpr TableInput kInputs5[] = {
+		{ "fg", -1, 0, BaseType::Float, "1" },
+		{ "bg", 3, 0, BaseType::Invalid, "" },
+		{ "mix", 7, 0, BaseType::Invalid, "" },
+		{ "diffuse_albedo", 0, 0, BaseType::Invalid, "" },
+		{ "f0", 1, 0, BaseType::Invalid, "" },
+		{ "f90", 2, 0, BaseType::Invalid, "" },
+		{ "roughness", 9, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", 4, 0, BaseType::Invalid, "" },
+		{ "emission", 5, 0, BaseType::Invalid, "" },
+		{ "medium", -1, 0, BaseType::Boolean, "false" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 8, 0, BaseType::Invalid, "" },
+		{ "diffuse_albedo", 0, 0, BaseType::Invalid, "" },
+		{ "f0", 1, 0, BaseType::Invalid, "" },
+		{ "f90", 2, 0, BaseType::Invalid, "" },
+		{ "roughness", 3, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", 4, 0, BaseType::Invalid, "" },
+		{ "emission", 5, 0, BaseType::Invalid, "" },
+		{ "medium", -1, 0, BaseType::Boolean, "false" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 8, 0, BaseType::Invalid, "" },
+		{ "fg", 10, 0, BaseType::Invalid, "" },
+		{ "bg", 11, 0, BaseType::Invalid, "" },
+		{ "mix", 6, 0, BaseType::Invalid, "" },
+		{ "mode", -1, 0, BaseType::String, "exact" },
+	};
+	inline constexpr TableOutput kOutputs5[] = {
+		{ "out", 12, 0, BaseType::Surface },
+	};
+
+	// ND_br_haze_gloss (br_haze_gloss)
+	inline constexpr TableParameter kParameters6[] = {
+		{ "diffuse_albedo", BaseType::Color3, Space::None, "0.8, 0.8, 0.8", false, "" },
+		{ "f0", BaseType::Color3, Space::None, "0.04, 0.04, 0.04", false, "" },
+		{ "f90", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
+		{ "roughness", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "diffuse_roughness", BaseType::Float, Space::None, "0", false, "" },
+		{ "emission", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "haziness", BaseType::Float, Space::None, "0", false, "" },
+		{ "haze_extent", BaseType::Float, Space::None, "1", false, "" },
+		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
+	};
+	inline constexpr TableNode kNodes6[] = {
+		{ 0, "", "diffuse_albedo", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "f0", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "f90", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "diffuse_roughness", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "emission", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "haziness", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "haze_extent", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "normal", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_color3", "G_c0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color3", "G_c1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_max_float", "G_c01", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_color3", "G_c2", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_max_float", "G_rc", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_max_float", "G_rcs", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_clamp_float", "G_r", static_cast<ColorSpace>(1), -1, 12, 3 },
+		{ -1, "ND_multiply_float", "G_an", static_cast<ColorSpace>(1), -1, 15, 2 },
+		{ -1, "ND_max_float", "G_ext", static_cast<ColorSpace>(1), -1, 17, 2 },
+		{ -1, "ND_add_float", "G_ext1", static_cast<ColorSpace>(1), -1, 19, 2 },
+		{ -1, "ND_multiply_float", "G_aw0", static_cast<ColorSpace>(1), -1, 21, 2 },
+		{ -1, "ND_min_float", "G_aw", static_cast<ColorSpace>(1), -1, 23, 2 },
+		{ -1, "ND_divide_float", "G_pr", static_cast<ColorSpace>(1), -1, 25, 2 },
+		{ -1, "ND_multiply_float", "G_p", static_cast<ColorSpace>(1), -1, 27, 2 },
+		{ -1, "ND_subtract_float", "G_1p", static_cast<ColorSpace>(1), -1, 29, 2 },
+		{ -1, "ND_multiply_float", "G_10p", static_cast<ColorSpace>(1), -1, 31, 2 },
+		{ -1, "ND_multiply_float", "G_9rc", static_cast<ColorSpace>(1), -1, 33, 2 },
+		{ -1, "ND_subtract_float", "G_bh", static_cast<ColorSpace>(1), -1, 35, 2 },
+		{ -1, "ND_multiply_float", "G_b0", static_cast<ColorSpace>(1), -1, 37, 2 },
+		{ -1, "ND_subtract_float", "G_b1raw", static_cast<ColorSpace>(1), -1, 39, 2 },
+		{ -1, "ND_absval_float", "G_b1abs", static_cast<ColorSpace>(1), -1, 41, 1 },
+		{ -1, "ND_ifgreater_float", "G_b1", static_cast<ColorSpace>(1), -1, 42, 4 },
+		{ -1, "ND_add_float", "G_b", static_cast<ColorSpace>(1), -1, 46, 2 },
+		{ -1, "ND_multiply_float", "G_bb", static_cast<ColorSpace>(1), -1, 48, 2 },
+		{ -1, "ND_multiply_float", "G_4b1", static_cast<ColorSpace>(1), -1, 50, 2 },
+		{ -1, "ND_multiply_float", "G_4b1rc", static_cast<ColorSpace>(1), -1, 52, 2 },
+		{ -1, "ND_subtract_float", "G_d0", static_cast<ColorSpace>(1), -1, 54, 2 },
+		{ -1, "ND_max_float", "G_d", static_cast<ColorSpace>(1), -1, 56, 2 },
+		{ -1, "ND_sqrt_float", "G_sd", static_cast<ColorSpace>(1), -1, 58, 1 },
+		{ -1, "ND_subtract_float", "G_un", static_cast<ColorSpace>(1), -1, 59, 2 },
+		{ -1, "ND_multiply_float", "G_ud", static_cast<ColorSpace>(1), -1, 61, 2 },
+		{ -1, "ND_divide_float", "G_u0", static_cast<ColorSpace>(1), -1, 63, 2 },
+		{ -1, "ND_clamp_float", "G_u", static_cast<ColorSpace>(1), -1, 65, 3 },
+		{ -1, "ND_subtract_float", "G_1u", static_cast<ColorSpace>(1), -1, 68, 2 },
+		{ -1, "ND_multiply_float", "G_uu1", static_cast<ColorSpace>(1), -1, 70, 2 },
+		{ -1, "ND_multiply_float", "G_20uu1", static_cast<ColorSpace>(1), -1, 72, 2 },
+		{ -1, "ND_clamp_float", "G_beta", static_cast<ColorSpace>(1), -1, 74, 3 },
+		{ -1, "ND_multiply_float", "G_khn", static_cast<ColorSpace>(1), -1, 77, 2 },
+		{ -1, "ND_multiply_float", "G_1u2", static_cast<ColorSpace>(1), -1, 79, 2 },
+		{ -1, "ND_add_float", "G_den0", static_cast<ColorSpace>(1), -1, 81, 2 },
+		{ -1, "ND_multiply_float", "G_u2", static_cast<ColorSpace>(1), -1, 83, 2 },
+		{ -1, "ND_add_float", "G_den1", static_cast<ColorSpace>(1), -1, 85, 2 },
+		{ -1, "ND_max_float", "G_den", static_cast<ColorSpace>(1), -1, 87, 2 },
+		{ -1, "ND_divide_float", "G_kh", static_cast<ColorSpace>(1), -1, 89, 2 },
+		{ -1, "ND_multiply_float", "G_1pkh", static_cast<ColorSpace>(1), -1, 91, 2 },
+		{ -1, "ND_add_float", "G_rmax", static_cast<ColorSpace>(1), -1, 93, 2 },
+		{ -1, "ND_divide_float", "G_scale", static_cast<ColorSpace>(1), -1, 95, 2 },
+		{ -1, "ND_multiply_color3FA", "G_f0s", static_cast<ColorSpace>(1), -1, 97, 2 },
+		{ -1, "ND_min_color3FA", "G_f0", static_cast<ColorSpace>(1), -1, 99, 2 },
+		{ -1, "ND_sqrt_float", "G_rw", static_cast<ColorSpace>(1), -1, 101, 1 },
+		{ -1, "ND_subtract_float", "G_xn", static_cast<ColorSpace>(1), -1, 102, 2 },
+		{ -1, "ND_subtract_float", "G_xd0", static_cast<ColorSpace>(1), -1, 104, 2 },
+		{ -1, "ND_max_float", "G_xd", static_cast<ColorSpace>(1), -1, 106, 2 },
+		{ -1, "ND_divide_float", "G_x0", static_cast<ColorSpace>(1), -1, 108, 2 },
+		{ -1, "ND_clamp_float", "G_xi", static_cast<ColorSpace>(1), -1, 110, 3 },
+		{ -1, "ND_mix_float", "G_haze/Z_rough", static_cast<ColorSpace>(1), -1, 113, 3 },
+		{ -1, "ND_br_slab", "G_haze/Z_haze", static_cast<ColorSpace>(1), -1, 116, 15 },
+		{ -1, "ND_br_slab", "G_haze/Z_core", static_cast<ColorSpace>(1), -1, 131, 15 },
+		{ -1, "ND_divide_float", "G_w", static_cast<ColorSpace>(1), -1, 146, 2 },
+		{ -1, "ND_br_mix", "G_haze/Z_mix", static_cast<ColorSpace>(1), -1, 148, 4 },
+	};
+	inline constexpr TableInput kInputs6[] = {
+		{ "in", 1, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 1, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", 10, 0, BaseType::Invalid, "" },
+		{ "in", 1, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 11, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "in1", 13, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1e-06" },
+		{ "in", 3, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0.02" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "in1", 15, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "0" },
+		{ "in1", 17, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "in1", 19, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 20, 0, BaseType::Invalid, "" },
+		{ "in1", 21, 0, BaseType::Invalid, "" },
+		{ "in2", 21, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 22, 0, BaseType::Invalid, "" },
+		{ "in1", 22, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "10" },
+		{ "in1", 14, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "9" },
+		{ "in1", 24, 0, BaseType::Invalid, "" },
+		{ "in2", 25, 0, BaseType::Invalid, "" },
+		{ "in1", 26, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "2" },
+		{ "in1", 27, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in", 28, 0, BaseType::Invalid, "" },
+		{ "value1", 29, 0, BaseType::Invalid, "" },
+		{ "value2", -1, 0, BaseType::Float, "1e-04" },
+		{ "in1", 28, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1e-04" },
+		{ "in1", 30, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in1", 31, 0, BaseType::Invalid, "" },
+		{ "in2", 31, 0, BaseType::Invalid, "" },
+		{ "in1", 30, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "4" },
+		{ "in1", 33, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "in1", 32, 0, BaseType::Invalid, "" },
+		{ "in2", 34, 0, BaseType::Invalid, "" },
+		{ "in1", 35, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "0" },
+		{ "in", 36, 0, BaseType::Invalid, "" },
+		{ "in1", 31, 0, BaseType::Invalid, "" },
+		{ "in2", 37, 0, BaseType::Invalid, "" },
+		{ "in1", 30, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "2" },
+		{ "in1", 38, 0, BaseType::Invalid, "" },
+		{ "in2", 39, 0, BaseType::Invalid, "" },
+		{ "in", 40, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 41, 0, BaseType::Invalid, "" },
+		{ "in1", 42, 0, BaseType::Invalid, "" },
+		{ "in2", 41, 0, BaseType::Invalid, "" },
+		{ "in1", 43, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "20" },
+		{ "in", 6, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "in1", 44, 0, BaseType::Invalid, "" },
+		{ "in2", 45, 0, BaseType::Invalid, "" },
+		{ "in1", 42, 0, BaseType::Invalid, "" },
+		{ "in2", 42, 0, BaseType::Invalid, "" },
+		{ "in1", 47, 0, BaseType::Invalid, "" },
+		{ "in2", 44, 0, BaseType::Invalid, "" },
+		{ "in1", 41, 0, BaseType::Invalid, "" },
+		{ "in2", 41, 0, BaseType::Invalid, "" },
+		{ "in1", 48, 0, BaseType::Invalid, "" },
+		{ "in2", 49, 0, BaseType::Invalid, "" },
+		{ "in1", 50, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1e-06" },
+		{ "in1", 46, 0, BaseType::Invalid, "" },
+		{ "in2", 51, 0, BaseType::Invalid, "" },
+		{ "in1", 23, 0, BaseType::Invalid, "" },
+		{ "in2", 52, 0, BaseType::Invalid, "" },
+		{ "in1", 14, 0, BaseType::Invalid, "" },
+		{ "in2", 53, 0, BaseType::Invalid, "" },
+		{ "in1", 54, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 55, 0, BaseType::Invalid, "" },
+		{ "in1", 56, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1" },
+		{ "in", 20, 0, BaseType::Invalid, "" },
+		{ "in1", 58, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "in1", 60, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "1e-04" },
+		{ "in1", 59, 0, BaseType::Invalid, "" },
+		{ "in2", 61, 0, BaseType::Invalid, "" },
+		{ "in", 62, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "fg", -1, 0, BaseType::Float, "1" },
+		{ "bg", 3, 0, BaseType::Invalid, "" },
+		{ "mix", 63, 0, BaseType::Invalid, "" },
+		{ "diffuse_albedo", 0, 0, BaseType::Invalid, "" },
+		{ "f0", 57, 0, BaseType::Invalid, "" },
+		{ "f90", 2, 0, BaseType::Invalid, "" },
+		{ "roughness", 64, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", 4, 0, BaseType::Invalid, "" },
+		{ "emission", 5, 0, BaseType::Invalid, "" },
+		{ "medium", -1, 0, BaseType::Boolean, "false" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 8, 0, BaseType::Invalid, "" },
+		{ "diffuse_albedo", 0, 0, BaseType::Invalid, "" },
+		{ "f0", 57, 0, BaseType::Invalid, "" },
+		{ "f90", 2, 0, BaseType::Invalid, "" },
+		{ "roughness", 3, 0, BaseType::Invalid, "" },
+		{ "diffuse_roughness", 4, 0, BaseType::Invalid, "" },
+		{ "emission", 5, 0, BaseType::Invalid, "" },
+		{ "medium", -1, 0, BaseType::Boolean, "false" },
+		{ "medium_transmittance", -1, 0, BaseType::Color3, "1, 1, 1" },
+		{ "medium_distance", -1, 0, BaseType::Float, "0.001" },
+		{ "glint", -1, 0, BaseType::Boolean, "false" },
+		{ "glint_density", -1, 0, BaseType::Float, "1e+06" },
+		{ "glint_micro_roughness", -1, 0, BaseType::Float, "0.02" },
+		{ "glint_filter_width", -1, 0, BaseType::Float, "1" },
+		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "normal", 8, 0, BaseType::Invalid, "" },
+		{ "in1", 52, 0, BaseType::Invalid, "" },
+		{ "in2", 54, 0, BaseType::Invalid, "" },
+		{ "fg", 65, 0, BaseType::Invalid, "" },
+		{ "bg", 66, 0, BaseType::Invalid, "" },
+		{ "mix", 67, 0, BaseType::Invalid, "" },
+		{ "mode", -1, 0, BaseType::String, "exact" },
+	};
+	inline constexpr TableOutput kOutputs6[] = {
+		{ "out", 68, 0, BaseType::Surface },
+	};
+
+	// ND_br_ior_f0_float (br_ior_f0)
+	inline constexpr TableParameter kParameters7[] = {
+		{ "ior", BaseType::Float, Space::None, "1.5", false, "" },
+	};
+	inline constexpr TableNode kNodes7[] = {
 		{ 0, "", "ior", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_max_float", "F_ior", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_subtract_float", "F_num", static_cast<ColorSpace>(1), -1, 2, 2 },
@@ -303,7 +614,7 @@
 		{ -1, "ND_divide_float", "F_ratio", static_cast<ColorSpace>(1), -1, 6, 2 },
 		{ -1, "ND_multiply_float", "F_f0", static_cast<ColorSpace>(1), -1, 8, 2 },
 	};
-	inline constexpr TableInput kInputs5[] = {
+	inline constexpr TableInput kInputs7[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "1" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
@@ -315,12 +626,12 @@
 		{ "in1", 4, 0, BaseType::Invalid, "" },
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs5[] = {
+	inline constexpr TableOutput kOutputs7[] = {
 		{ "out", 5, 0, BaseType::Float },
 	};
 
 	// ND_br_normal_decode_vector3 (br_normal_decode)
-	inline constexpr TableParameter kParameters6[] = {
+	inline constexpr TableParameter kParameters8[] = {
 		{ "in", BaseType::Color4, Space::None, "0.5, 0.5, 1, 1", false, "" },
 		{ "channel_x", BaseType::Integer, Space::None, "0", true, "" },
 		{ "channel_y", BaseType::Integer, Space::None, "1", true, "" },
@@ -328,7 +639,7 @@
 		{ "reconstruct_z", BaseType::Boolean, Space::None, "false", true, "" },
 		{ "sign", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes6[] = {
+	inline constexpr TableNode kNodes8[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "channel_x", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "channel_y", ColorSpace::Data, -1, 0, 0 },
@@ -353,7 +664,7 @@
 		{ -1, "ND_normalize_vector3", "N_unit", static_cast<ColorSpace>(1), -1, 34, 1 },
 		{ -1, "ND_multiply_vector3", "N_signed", static_cast<ColorSpace>(1), -1, 35, 2 },
 	};
-	inline constexpr TableInput kInputs6[] = {
+	inline constexpr TableInput kInputs8[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", 1, 0, BaseType::Invalid, "" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -392,19 +703,19 @@
 		{ "in1", 21, 0, BaseType::Invalid, "" },
 		{ "in2", 5, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs6[] = {
+	inline constexpr TableOutput kOutputs8[] = {
 		{ "out", 22, 0, BaseType::Vector3 },
 	};
 
 	// ND_br_object_triplanar_color4 (br_object_triplanar)
-	inline constexpr TableParameter kParameters7[] = {
+	inline constexpr TableParameter kParameters9[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
 		{ "density", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes7[] = {
+	inline constexpr TableNode kNodes9[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
@@ -609,7 +920,7 @@
 		{ -1, "ND_ifgreater_color4", "N_gatedz", static_cast<ColorSpace>(1), -1, 478, 4 },
 		{ -1, "ND_add_color4", "N_sum", static_cast<ColorSpace>(1), -1, 482, 2 },
 	};
-	inline constexpr TableInput kInputs7[] = {
+	inline constexpr TableInput kInputs9[] = {
 		{ "in", 3, 0, BaseType::Invalid, "" },
 		{ "in", 5, 0, BaseType::Invalid, "" },
 		{ "in1", 6, 0, BaseType::Invalid, "" },
@@ -1095,12 +1406,12 @@
 		{ "in1", 141, 0, BaseType::Invalid, "" },
 		{ "in2", 201, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs7[] = {
+	inline constexpr TableOutput kOutputs9[] = {
 		{ "out", 202, 0, BaseType::Color4 },
 	};
 
 	// ND_br_object_triplanar_normal_vector3 (br_object_triplanar_normal)
-	inline constexpr TableParameter kParameters8[] = {
+	inline constexpr TableParameter kParameters10[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
@@ -1111,7 +1422,7 @@
 		{ "reconstruct_z", BaseType::Boolean, Space::None, "false", true, "" },
 		{ "sign", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes8[] = {
+	inline constexpr TableNode kNodes10[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "position", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "normal", ColorSpace::Data, -1, 0, 0 },
@@ -1397,7 +1708,7 @@
 		{ -1, "ND_normalize_vector3", "N_blended", static_cast<ColorSpace>(1), -1, 649, 1 },
 		{ -1, "ND_transformnormal_vector3", "N_world", static_cast<ColorSpace>(1), -1, 650, 3 },
 	};
-	inline constexpr TableInput kInputs8[] = {
+	inline constexpr TableInput kInputs10[] = {
 		{ "in", 2, 0, BaseType::Invalid, "" },
 		{ "in", 9, 0, BaseType::Invalid, "" },
 		{ "in1", 10, 0, BaseType::Invalid, "" },
@@ -2052,12 +2363,12 @@
 		{ "fromspace", -1, 0, BaseType::String, "object" },
 		{ "tospace", -1, 0, BaseType::String, "world" },
 	};
-	inline constexpr TableOutput kOutputs8[] = {
+	inline constexpr TableOutput kOutputs10[] = {
 		{ "out", 283, 0, BaseType::Vector3 },
 	};
 
 	// ND_br_open_pbr_base (br_open_pbr_base)
-	inline constexpr TableParameter kParameters9[] = {
+	inline constexpr TableParameter kParameters11[] = {
 		{ "base_weight", BaseType::Float, Space::None, "1", false, "" },
 		{ "base_color", BaseType::Color3, Space::None, "0.8, 0.8, 0.8", false, "" },
 		{ "base_metalness", BaseType::Float, Space::None, "0", false, "" },
@@ -2070,7 +2381,7 @@
 		{ "emission_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "geometry_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes9[] = {
+	inline constexpr TableNode kNodes11[] = {
 		{ 0, "", "base_weight", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "base_color", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "base_metalness", ColorSpace::Data, -1, 0, 0 },
@@ -2098,7 +2409,7 @@
 		{ -1, "ND_multiply_color3FA", "O_emission", static_cast<ColorSpace>(1), -1, 27, 2 },
 		{ -1, "ND_br_slab", "O_slab", static_cast<ColorSpace>(1), -1, 29, 15 },
 	};
-	inline constexpr TableInput kInputs9[] = {
+	inline constexpr TableInput kInputs11[] = {
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Float, "1" },
@@ -2144,12 +2455,12 @@
 		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
 		{ "normal", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs9[] = {
+	inline constexpr TableOutput kOutputs11[] = {
 		{ "out", 25, 0, BaseType::Surface },
 	};
 
 	// ND_br_open_pbr_coat (br_open_pbr_coat)
-	inline constexpr TableParameter kParameters10[] = {
+	inline constexpr TableParameter kParameters12[] = {
 		{ "base", BaseType::Surface, Space::None, "", false, "" },
 		{ "coat_weight", BaseType::Float, Space::None, "0", false, "" },
 		{ "coat_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
@@ -2158,7 +2469,7 @@
 		{ "coat_darkening", BaseType::Float, Space::None, "1", false, "" },
 		{ "geometry_coat_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes10[] = {
+	inline constexpr TableNode kNodes12[] = {
 		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "coat_weight", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "coat_color", ColorSpace::Data, -1, 0, 0 },
@@ -2177,7 +2488,7 @@
 		{ -1, "ND_br_weight", "P_top", static_cast<ColorSpace>(1), -1, 30, 2 },
 		{ -1, "ND_br_layer", "P_layer", static_cast<ColorSpace>(1), -1, 32, 4 },
 	};
-	inline constexpr TableInput kInputs10[] = {
+	inline constexpr TableInput kInputs12[] = {
 		{ "in1", 4, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "1" },
 		{ "in1", 7, 0, BaseType::Invalid, "" },
@@ -2215,19 +2526,19 @@
 		{ "thickness", -1, 0, BaseType::Float, "0.001" },
 		{ "darkening", 5, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs10[] = {
+	inline constexpr TableOutput kOutputs12[] = {
 		{ "out", 16, 0, BaseType::Surface },
 	};
 
 	// ND_br_open_pbr_fuzz (br_open_pbr_fuzz)
-	inline constexpr TableParameter kParameters11[] = {
+	inline constexpr TableParameter kParameters13[] = {
 		{ "base", BaseType::Surface, Space::None, "", false, "" },
 		{ "fuzz_weight", BaseType::Float, Space::None, "0", false, "" },
 		{ "fuzz_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "fuzz_roughness", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "geometry_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes11[] = {
+	inline constexpr TableNode kNodes13[] = {
 		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "fuzz_weight", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "fuzz_color", ColorSpace::Data, -1, 0, 0 },
@@ -2238,7 +2549,7 @@
 		{ -1, "ND_br_weight", "Z_top", static_cast<ColorSpace>(1), -1, 6, 2 },
 		{ -1, "ND_br_layer", "Z_layer", static_cast<ColorSpace>(1), -1, 8, 4 },
 	};
-	inline constexpr TableInput kInputs11[] = {
+	inline constexpr TableInput kInputs13[] = {
 		{ "in", 2, 0, BaseType::Invalid, "" },
 		{ "low", -1, 0, BaseType::Float, "0" },
 		{ "high", -1, 0, BaseType::Float, "1" },
@@ -2252,12 +2563,12 @@
 		{ "thickness", -1, 0, BaseType::Float, "0" },
 		{ "darkening", -1, 0, BaseType::Float, "1" },
 	};
-	inline constexpr TableOutput kOutputs11[] = {
+	inline constexpr TableOutput kOutputs13[] = {
 		{ "out", 8, 0, BaseType::Surface },
 	};
 
 	// ND_br_standard_surface_base (br_standard_surface_base)
-	inline constexpr TableParameter kParameters12[] = {
+	inline constexpr TableParameter kParameters14[] = {
 		{ "base", BaseType::Float, Space::None, "0.8", false, "" },
 		{ "base_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "diffuse_roughness", BaseType::Float, Space::None, "0", false, "" },
@@ -2270,7 +2581,7 @@
 		{ "emission_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes12[] = {
+	inline constexpr TableNode kNodes14[] = {
 		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "base_color", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "diffuse_roughness", ColorSpace::Data, -1, 0, 0 },
@@ -2298,7 +2609,7 @@
 		{ -1, "ND_multiply_color3FA", "A_base/O_emission", static_cast<ColorSpace>(1), -1, 27, 2 },
 		{ -1, "ND_br_slab", "A_base/O_slab", static_cast<ColorSpace>(1), -1, 29, 15 },
 	};
-	inline constexpr TableInput kInputs12[] = {
+	inline constexpr TableInput kInputs14[] = {
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Float, "1" },
@@ -2344,12 +2655,12 @@
 		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
 		{ "normal", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs12[] = {
+	inline constexpr TableOutput kOutputs14[] = {
 		{ "out", 25, 0, BaseType::Surface },
 	};
 
 	// ND_br_standard_surface_coat (br_standard_surface_coat)
-	inline constexpr TableParameter kParameters13[] = {
+	inline constexpr TableParameter kParameters15[] = {
 		{ "base", BaseType::Surface, Space::None, "", false, "" },
 		{ "coat", BaseType::Float, Space::None, "0", false, "" },
 		{ "coat_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
@@ -2357,7 +2668,7 @@
 		{ "coat_IOR", BaseType::Float, Space::None, "1.5", false, "" },
 		{ "coat_normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes13[] = {
+	inline constexpr TableNode kNodes15[] = {
 		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "coat", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "coat_color", ColorSpace::Data, -1, 0, 0 },
@@ -2375,7 +2686,7 @@
 		{ -1, "ND_br_weight", "K_coat/P_top", static_cast<ColorSpace>(1), -1, 30, 2 },
 		{ -1, "ND_br_layer", "K_coat/P_layer", static_cast<ColorSpace>(1), -1, 32, 4 },
 	};
-	inline constexpr TableInput kInputs13[] = {
+	inline constexpr TableInput kInputs15[] = {
 		{ "in1", 4, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "1" },
 		{ "in1", 6, 0, BaseType::Invalid, "" },
@@ -2413,19 +2724,19 @@
 		{ "thickness", -1, 0, BaseType::Float, "0.001" },
 		{ "darkening", -1, 0, BaseType::Float, "1" },
 	};
-	inline constexpr TableOutput kOutputs13[] = {
+	inline constexpr TableOutput kOutputs15[] = {
 		{ "out", 15, 0, BaseType::Surface },
 	};
 
 	// ND_br_standard_surface_sheen (br_standard_surface_sheen)
-	inline constexpr TableParameter kParameters14[] = {
+	inline constexpr TableParameter kParameters16[] = {
 		{ "base", BaseType::Surface, Space::None, "", false, "" },
 		{ "sheen", BaseType::Float, Space::None, "0", false, "" },
 		{ "sheen_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "sheen_roughness", BaseType::Float, Space::None, "0.3", false, "" },
 		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes14[] = {
+	inline constexpr TableNode kNodes16[] = {
 		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "sheen", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "sheen_color", ColorSpace::Data, -1, 0, 0 },
@@ -2436,7 +2747,7 @@
 		{ -1, "ND_br_weight", "H_sheen/Z_top", static_cast<ColorSpace>(1), -1, 6, 2 },
 		{ -1, "ND_br_layer", "H_sheen/Z_layer", static_cast<ColorSpace>(1), -1, 8, 4 },
 	};
-	inline constexpr TableInput kInputs14[] = {
+	inline constexpr TableInput kInputs16[] = {
 		{ "in", 2, 0, BaseType::Invalid, "" },
 		{ "low", -1, 0, BaseType::Float, "0" },
 		{ "high", -1, 0, BaseType::Float, "1" },
@@ -2450,17 +2761,17 @@
 		{ "thickness", -1, 0, BaseType::Float, "0" },
 		{ "darkening", -1, 0, BaseType::Float, "1" },
 	};
-	inline constexpr TableOutput kOutputs14[] = {
+	inline constexpr TableOutput kOutputs16[] = {
 		{ "out", 8, 0, BaseType::Surface },
 	};
 
 	// ND_br_stochastic_image_color4 (br_stochastic_image)
-	inline constexpr TableParameter kParameters15[] = {
+	inline constexpr TableParameter kParameters17[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
-	inline constexpr TableNode kNodes15[] = {
+	inline constexpr TableNode kNodes17[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -2522,7 +2833,7 @@
 		{ -1, "ND_ifgreater_color4", "N_gated2", static_cast<ColorSpace>(1), -1, 136, 4 },
 		{ -1, "ND_add_color4", "N_sum", static_cast<ColorSpace>(1), -1, 140, 2 },
 	};
-	inline constexpr TableInput kInputs15[] = {
+	inline constexpr TableInput kInputs17[] = {
 		{ "in", 2, 0, BaseType::Invalid, "" },
 		{ "in", 3, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
@@ -2666,16 +2977,16 @@
 		{ "in1", 43, 0, BaseType::Invalid, "" },
 		{ "in2", 58, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs15[] = {
+	inline constexpr TableOutput kOutputs17[] = {
 		{ "out", 59, 0, BaseType::Color4 },
 	};
 
 	// ND_br_triplanar_coordinates_vector2 (br_triplanar_coordinates)
-	inline constexpr TableParameter kParameters16[] = {
+	inline constexpr TableParameter kParameters18[] = {
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "density", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes16[] = {
+	inline constexpr TableNode kNodes18[] = {
 		{ 0, "", "position", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "density", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_multiply_vector3FA", "N_scaled", static_cast<ColorSpace>(1), -1, 0, 2 },
@@ -2689,7 +3000,7 @@
 		{ -1, "ND_subtract_float", "N_negy", static_cast<ColorSpace>(1), -1, 16, 2 },
 		{ -1, "ND_combine2_vector2", "N_xy", static_cast<ColorSpace>(1), -1, 18, 2 },
 	};
-	inline constexpr TableInput kInputs16[] = {
+	inline constexpr TableInput kInputs18[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in", 2, 0, BaseType::Invalid, "" },
@@ -2711,18 +3022,18 @@
 		{ "in1", 7, 0, BaseType::Invalid, "" },
 		{ "in2", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs16[] = {
+	inline constexpr TableOutput kOutputs18[] = {
 		{ "yz", 6, 0, BaseType::Vector2 },
 		{ "zx", 9, 0, BaseType::Vector2 },
 		{ "xy", 11, 0, BaseType::Vector2 },
 	};
 
 	// ND_br_triplanar_weights_vector3 (br_triplanar_weights)
-	inline constexpr TableParameter kParameters17[] = {
+	inline constexpr TableParameter kParameters19[] = {
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
 		{ "exponent", BaseType::Float, Space::None, "4", false, "" },
 	};
-	inline constexpr TableNode kNodes17[] = {
+	inline constexpr TableNode kNodes19[] = {
 		{ 0, "", "normal", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "exponent", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_normalize_vector3", "N_unit", static_cast<ColorSpace>(1), -1, 0, 1 },
@@ -2732,7 +3043,7 @@
 		{ -1, "ND_max_float", "N_safe", static_cast<ColorSpace>(1), -1, 6, 2 },
 		{ -1, "ND_divide_vector3FA", "N_weights", static_cast<ColorSpace>(1), -1, 8, 2 },
 	};
-	inline constexpr TableInput kInputs17[] = {
+	inline constexpr TableInput kInputs19[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in", 2, 0, BaseType::Invalid, "" },
 		{ "in1", 3, 0, BaseType::Invalid, "" },
@@ -2744,12 +3055,12 @@
 		{ "in1", 4, 0, BaseType::Invalid, "" },
 		{ "in2", 6, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs17[] = {
+	inline constexpr TableOutput kOutputs19[] = {
 		{ "out", 7, 0, BaseType::Vector3 },
 	};
 
 	// ND_br_usd_preview_surface_base (br_usd_preview_surface_base)
-	inline constexpr TableParameter kParameters18[] = {
+	inline constexpr TableParameter kParameters20[] = {
 		{ "diffuseColor", BaseType::Color3, Space::None, "0.18, 0.18, 0.18", false, "" },
 		{ "metallic", BaseType::Float, Space::None, "0", false, "" },
 		{ "ior", BaseType::Float, Space::None, "1.5", false, "" },
@@ -2757,7 +3068,7 @@
 		{ "emissiveColor", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes18[] = {
+	inline constexpr TableNode kNodes20[] = {
 		{ 0, "", "diffuseColor", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "metallic", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "ior", ColorSpace::Data, -1, 0, 0 },
@@ -2775,7 +3086,7 @@
 		{ -1, "ND_mix_color3", "P_f0", static_cast<ColorSpace>(1), -1, 16, 3 },
 		{ -1, "ND_br_slab", "P_base", static_cast<ColorSpace>(1), -1, 19, 15 },
 	};
-	inline constexpr TableInput kInputs18[] = {
+	inline constexpr TableInput kInputs20[] = {
 		{ "in1", -1, 0, BaseType::Float, "1" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -2811,17 +3122,17 @@
 		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
 		{ "normal", 5, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs18[] = {
+	inline constexpr TableOutput kOutputs20[] = {
 		{ "out", 15, 0, BaseType::Surface },
 	};
 
 	// ND_br_usd_preview_surface_clearcoat (br_usd_preview_surface_clearcoat)
-	inline constexpr TableParameter kParameters19[] = {
+	inline constexpr TableParameter kParameters21[] = {
 		{ "base", BaseType::Surface, Space::None, "", false, "" },
 		{ "clearcoat", BaseType::Float, Space::None, "0", false, "" },
 		{ "clearcoatRoughness", BaseType::Float, Space::None, "0.01", false, "" },
 	};
-	inline constexpr TableNode kNodes19[] = {
+	inline constexpr TableNode kNodes21[] = {
 		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "clearcoat", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "clearcoatRoughness", ColorSpace::Data, -1, 0, 0 },
@@ -2830,7 +3141,7 @@
 		{ -1, "ND_br_weight", "Q_top", static_cast<ColorSpace>(1), -1, 16, 2 },
 		{ -1, "ND_br_layer", "Q_layer", static_cast<ColorSpace>(1), -1, 18, 4 },
 	};
-	inline constexpr TableInput kInputs19[] = {
+	inline constexpr TableInput kInputs21[] = {
 		{ "space", -1, 0, BaseType::String, "world" },
 		{ "diffuse_albedo", -1, 0, BaseType::Color3, "0, 0, 0" },
 		{ "f0", -1, 0, BaseType::Color3, "0.04, 0.04, 0.04" },
@@ -2854,19 +3165,19 @@
 		{ "thickness", -1, 0, BaseType::Float, "1e-04" },
 		{ "darkening", -1, 0, BaseType::Float, "1" },
 	};
-	inline constexpr TableOutput kOutputs19[] = {
+	inline constexpr TableOutput kOutputs21[] = {
 		{ "out", 6, 0, BaseType::Surface },
 	};
 
 	// ND_br_usd_preview_surface_specular_base (br_usd_preview_surface_specular_base)
-	inline constexpr TableParameter kParameters20[] = {
+	inline constexpr TableParameter kParameters22[] = {
 		{ "diffuseColor", BaseType::Color3, Space::None, "0.18, 0.18, 0.18", false, "" },
 		{ "specularColor", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "roughness", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "emissiveColor", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes20[] = {
+	inline constexpr TableNode kNodes22[] = {
 		{ 0, "", "diffuseColor", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "specularColor", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "roughness", ColorSpace::Data, -1, 0, 0 },
@@ -2874,7 +3185,7 @@
 		{ 4, "", "normal", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_br_slab", "S_base", static_cast<ColorSpace>(1), -1, 0, 15 },
 	};
-	inline constexpr TableInput kInputs20[] = {
+	inline constexpr TableInput kInputs22[] = {
 		{ "diffuse_albedo", 0, 0, BaseType::Invalid, "" },
 		{ "f0", 1, 0, BaseType::Invalid, "" },
 		{ "f90", -1, 0, BaseType::Color3, "1, 1, 1" },
@@ -2891,18 +3202,18 @@
 		{ "glint_texcoord", -1, 0, BaseType::Vector2, "0, 0" },
 		{ "normal", 4, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs20[] = {
+	inline constexpr TableOutput kOutputs22[] = {
 		{ "out", 5, 0, BaseType::Surface },
 	};
 
 	// ND_UsdTransform2d (UsdTransform2d)
-	inline constexpr TableParameter kParameters21[] = {
+	inline constexpr TableParameter kParameters23[] = {
 		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "rotation", BaseType::Float, Space::None, "0", false, "" },
 		{ "scale", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "translation", BaseType::Vector2, Space::None, "0, 0", false, "" },
 	};
-	inline constexpr TableNode kNodes21[] = {
+	inline constexpr TableNode kNodes23[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "rotation", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "scale", ColorSpace::Data, -1, 0, 0 },
@@ -2912,7 +3223,7 @@
 		{ -1, "ND_rotate2d_vector2", "N_applyrot", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_add_vector2", "N_applyoffset", static_cast<ColorSpace>(1), -1, 6, 2 },
 	};
-	inline constexpr TableInput kInputs21[] = {
+	inline constexpr TableInput kInputs23[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Float, "-1" },
@@ -2922,12 +3233,12 @@
 		{ "in1", 6, 0, BaseType::Invalid, "" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs21[] = {
+	inline constexpr TableOutput kOutputs23[] = {
 		{ "out", 7, 0, BaseType::Vector2 },
 	};
 
 	// ND_UsdUVTexture (UsdUVTexture)
-	inline constexpr TableParameter kParameters22[] = {
+	inline constexpr TableParameter kParameters24[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "st", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "wrapS", BaseType::String, Space::None, "periodic", true, "" },
@@ -2936,7 +3247,7 @@
 		{ "scale", BaseType::Color4, Space::None, "1, 1, 1, 1", true, "" },
 		{ "bias", BaseType::Color4, Space::None, "0, 0, 0, 0", true, "" },
 	};
-	inline constexpr TableNode kNodes22[] = {
+	inline constexpr TableNode kNodes24[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "st", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "wrapS", ColorSpace::Data, -1, 0, 0 },
@@ -2957,7 +3268,7 @@
 		{ -1, "ND_extract_color4", "image_bias_color3/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 28, 2 },
 		{ -1, "ND_combine3_color3", "image_bias_color3/combine", static_cast<ColorSpace>(1), -1, 30, 3 },
 	};
-	inline constexpr TableInput kInputs22[] = {
+	inline constexpr TableInput kInputs24[] = {
 		{ "file", 0, 0, BaseType::Invalid, "" },
 		{ "layer", -1, 0, BaseType::String, "" },
 		{ "default", 4, 0, BaseType::Invalid, "" },
@@ -2992,7 +3303,7 @@
 		{ "in2", 15, 0, BaseType::Invalid, "" },
 		{ "in3", 16, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs22[] = {
+	inline constexpr TableOutput kOutputs24[] = {
 		{ "r", 10, 0, BaseType::Float },
 		{ "g", 11, 0, BaseType::Float },
 		{ "b", 12, 0, BaseType::Float },
@@ -3002,7 +3313,7 @@
 	};
 
 	// ND_UsdUVTexture_23 (UsdUVTexture)
-	inline constexpr TableParameter kParameters23[] = {
+	inline constexpr TableParameter kParameters25[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "st", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "wrapS", BaseType::String, Space::None, "periodic", true, "" },
@@ -3011,7 +3322,7 @@
 		{ "scale", BaseType::Color4, Space::None, "1, 1, 1, 1", true, "" },
 		{ "bias", BaseType::Color4, Space::None, "0, 0, 0, 0", true, "" },
 	};
-	inline constexpr TableNode kNodes23[] = {
+	inline constexpr TableNode kNodes25[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "st", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "wrapS", ColorSpace::Data, -1, 0, 0 },
@@ -3032,7 +3343,7 @@
 		{ -1, "ND_extract_color4", "image_bias_color3/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 28, 2 },
 		{ -1, "ND_combine3_color3", "image_bias_color3/combine", static_cast<ColorSpace>(1), -1, 30, 3 },
 	};
-	inline constexpr TableInput kInputs23[] = {
+	inline constexpr TableInput kInputs25[] = {
 		{ "file", 0, 0, BaseType::Invalid, "" },
 		{ "layer", -1, 0, BaseType::String, "" },
 		{ "default", 4, 0, BaseType::Invalid, "" },
@@ -3067,7 +3378,7 @@
 		{ "in2", 15, 0, BaseType::Invalid, "" },
 		{ "in3", 16, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs23[] = {
+	inline constexpr TableOutput kOutputs25[] = {
 		{ "r", 10, 0, BaseType::Float },
 		{ "g", 11, 0, BaseType::Float },
 		{ "b", 12, 0, BaseType::Float },
@@ -3076,46 +3387,8 @@
 	};
 
 	// ND_blur_color3 (blur)
-	inline constexpr TableParameter kParameters24[] = {
-		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "size", BaseType::Float, Space::None, "0", false, "" },
-		{ "filtertype", BaseType::String, Space::None, "box", true, "" },
-	};
-	inline constexpr TableNode kNodes24[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "size", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_constant_color3", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
-	};
-	inline constexpr TableInput kInputs24[] = {
-		{ "value", 0, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs24[] = {
-		{ "out", 3, 0, BaseType::Color3 },
-	};
-
-	// ND_blur_color4 (blur)
-	inline constexpr TableParameter kParameters25[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "size", BaseType::Float, Space::None, "0", false, "" },
-		{ "filtertype", BaseType::String, Space::None, "box", true, "" },
-	};
-	inline constexpr TableNode kNodes25[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "size", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_constant_color4", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
-	};
-	inline constexpr TableInput kInputs25[] = {
-		{ "value", 0, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs25[] = {
-		{ "out", 3, 0, BaseType::Color4 },
-	};
-
-	// ND_blur_float (blur)
 	inline constexpr TableParameter kParameters26[] = {
-		{ "in", BaseType::Float, Space::None, "0", false, "" },
+		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "size", BaseType::Float, Space::None, "0", false, "" },
 		{ "filtertype", BaseType::String, Space::None, "box", true, "" },
 	};
@@ -3123,18 +3396,18 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "size", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_constant_float", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_constant_color3", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
 	};
 	inline constexpr TableInput kInputs26[] = {
 		{ "value", 0, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs26[] = {
-		{ "out", 3, 0, BaseType::Float },
+		{ "out", 3, 0, BaseType::Color3 },
 	};
 
-	// ND_blur_vector2 (blur)
+	// ND_blur_color4 (blur)
 	inline constexpr TableParameter kParameters27[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "size", BaseType::Float, Space::None, "0", false, "" },
 		{ "filtertype", BaseType::String, Space::None, "box", true, "" },
 	};
@@ -3142,18 +3415,18 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "size", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_constant_vector2", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_constant_color4", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
 	};
 	inline constexpr TableInput kInputs27[] = {
 		{ "value", 0, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs27[] = {
-		{ "out", 3, 0, BaseType::Vector2 },
+		{ "out", 3, 0, BaseType::Color4 },
 	};
 
-	// ND_blur_vector3 (blur)
+	// ND_blur_float (blur)
 	inline constexpr TableParameter kParameters28[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in", BaseType::Float, Space::None, "0", false, "" },
 		{ "size", BaseType::Float, Space::None, "0", false, "" },
 		{ "filtertype", BaseType::String, Space::None, "box", true, "" },
 	};
@@ -3161,18 +3434,18 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "size", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_constant_vector3", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_constant_float", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
 	};
 	inline constexpr TableInput kInputs28[] = {
 		{ "value", 0, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs28[] = {
-		{ "out", 3, 0, BaseType::Vector3 },
+		{ "out", 3, 0, BaseType::Float },
 	};
 
-	// ND_blur_vector4 (blur)
+	// ND_blur_vector2 (blur)
 	inline constexpr TableParameter kParameters29[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "size", BaseType::Float, Space::None, "0", false, "" },
 		{ "filtertype", BaseType::String, Space::None, "box", true, "" },
 	};
@@ -3180,24 +3453,62 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "size", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_constant_vector4", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_constant_vector2", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
 	};
 	inline constexpr TableInput kInputs29[] = {
 		{ "value", 0, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs29[] = {
+		{ "out", 3, 0, BaseType::Vector2 },
+	};
+
+	// ND_blur_vector3 (blur)
+	inline constexpr TableParameter kParameters30[] = {
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "size", BaseType::Float, Space::None, "0", false, "" },
+		{ "filtertype", BaseType::String, Space::None, "box", true, "" },
+	};
+	inline constexpr TableNode kNodes30[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "size", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_constant_vector3", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
+	};
+	inline constexpr TableInput kInputs30[] = {
+		{ "value", 0, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs30[] = {
+		{ "out", 3, 0, BaseType::Vector3 },
+	};
+
+	// ND_blur_vector4 (blur)
+	inline constexpr TableParameter kParameters31[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "size", BaseType::Float, Space::None, "0", false, "" },
+		{ "filtertype", BaseType::String, Space::None, "box", true, "" },
+	};
+	inline constexpr TableNode kNodes31[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "size", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_constant_vector4", "const", static_cast<ColorSpace>(1), -1, 0, 1 },
+	};
+	inline constexpr TableInput kInputs31[] = {
+		{ "value", 0, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs31[] = {
 		{ "out", 3, 0, BaseType::Vector4 },
 	};
 
 	// ND_bump_vector3 (bump)
-	inline constexpr TableParameter kParameters30[] = {
+	inline constexpr TableParameter kParameters32[] = {
 		{ "height", BaseType::Float, Space::None, "0", false, "" },
 		{ "scale", BaseType::Float, Space::None, "1", false, "" },
 		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 		{ "tangent", BaseType::Vector3, Space::World, "0, 0, 0", false, "Tworld" },
 		{ "bitangent", BaseType::Vector3, Space::World, "0, 0, 0", false, "Bworld" },
 	};
-	inline constexpr TableNode kNodes30[] = {
+	inline constexpr TableNode kNodes32[] = {
 		{ 0, "", "height", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "scale", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "normal", ColorSpace::Data, -1, 0, 0 },
@@ -3207,7 +3518,7 @@
 		{ -1, "ND_heighttonormal_vector3", "N_heighttonormal", static_cast<ColorSpace>(1), -1, 1, 3 },
 		{ -1, "ND_normalmap_float", "N_normalmap", static_cast<ColorSpace>(1), -1, 4, 5 },
 	};
-	inline constexpr TableInput kInputs30[] = {
+	inline constexpr TableInput kInputs32[] = {
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "scale", -1, 0, BaseType::Float, "1" },
@@ -3218,19 +3529,19 @@
 		{ "tangent", 3, 0, BaseType::Invalid, "" },
 		{ "bitangent", 4, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs30[] = {
+	inline constexpr TableOutput kOutputs32[] = {
 		{ "out", 7, 0, BaseType::Vector3 },
 	};
 
 	// ND_checkerboard_color3 (checkerboard)
-	inline constexpr TableParameter kParameters31[] = {
+	inline constexpr TableParameter kParameters33[] = {
 		{ "color1", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "color2", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "8, 8", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
-	inline constexpr TableNode kNodes31[] = {
+	inline constexpr TableNode kNodes33[] = {
 		{ 0, "", "color1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "color2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
@@ -3243,7 +3554,7 @@
 		{ -1, "ND_modulo_float", "N_modulo", static_cast<ColorSpace>(1), -1, 7, 2 },
 		{ -1, "ND_mix_color3", "N_mtlxmix", static_cast<ColorSpace>(1), -1, 9, 3 },
 	};
-	inline constexpr TableInput kInputs31[] = {
+	inline constexpr TableInput kInputs33[] = {
 		{ "in1", 4, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 		{ "in1", 5, 0, BaseType::Invalid, "" },
@@ -3257,17 +3568,17 @@
 		{ "bg", 1, 0, BaseType::Invalid, "" },
 		{ "mix", 9, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs31[] = {
+	inline constexpr TableOutput kOutputs33[] = {
 		{ "out", 10, 0, BaseType::Color3 },
 	};
 
 	// ND_circle_float (circle)
-	inline constexpr TableParameter kParameters32[] = {
+	inline constexpr TableParameter kParameters34[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "center", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "radius", BaseType::Float, Space::None, "0.5", false, "" },
 	};
-	inline constexpr TableNode kNodes32[] = {
+	inline constexpr TableNode kNodes34[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "center", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "radius", ColorSpace::Data, -1, 0, 0 },
@@ -3276,7 +3587,7 @@
 		{ -1, "ND_multiply_float", "rad_square", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_ifgreater_float", "dist_comp", static_cast<ColorSpace>(1), -1, 6, 4 },
 	};
-	inline constexpr TableInput kInputs32[] = {
+	inline constexpr TableInput kInputs34[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 3, 0, BaseType::Invalid, "" },
@@ -3288,17 +3599,17 @@
 		{ "in1", -1, 0, BaseType::Float, "0" },
 		{ "in2", -1, 0, BaseType::Float, "1" },
 	};
-	inline constexpr TableOutput kOutputs32[] = {
+	inline constexpr TableOutput kOutputs34[] = {
 		{ "out", 6, 0, BaseType::Float },
 	};
 
 	// ND_cloverleaf_float (cloverleaf)
-	inline constexpr TableParameter kParameters33[] = {
+	inline constexpr TableParameter kParameters35[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "center", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "radius", BaseType::Float, Space::None, "0.5", false, "" },
 	};
-	inline constexpr TableNode kNodes33[] = {
+	inline constexpr TableNode kNodes35[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "center", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "radius", ColorSpace::Data, -1, 0, 0 },
@@ -3336,7 +3647,7 @@
 		{ -1, "ND_max_float", "max2", static_cast<ColorSpace>(1), -1, 70, 2 },
 		{ -1, "ND_max_float", "max", static_cast<ColorSpace>(1), -1, 72, 2 },
 	};
-	inline constexpr TableInput kInputs33[] = {
+	inline constexpr TableInput kInputs35[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 3, 0, BaseType::Invalid, "" },
@@ -3412,12 +3723,12 @@
 		{ "in1", 23, 0, BaseType::Invalid, "" },
 		{ "in2", 34, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs33[] = {
+	inline constexpr TableOutput kOutputs35[] = {
 		{ "out", 35, 0, BaseType::Float },
 	};
 
 	// ND_colorcorrect_color3 (colorcorrect)
-	inline constexpr TableParameter kParameters34[] = {
+	inline constexpr TableParameter kParameters36[] = {
 		{ "in", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "hue", BaseType::Float, Space::None, "0", false, "" },
 		{ "saturation", BaseType::Float, Space::None, "1", false, "" },
@@ -3428,7 +3739,7 @@
 		{ "contrastpivot", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "exposure", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes34[] = {
+	inline constexpr TableNode kNodes36[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "hue", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "saturation", ColorSpace::Data, -1, 0, 0 },
@@ -3473,7 +3784,7 @@
 		{ -1, "ND_power_float", "N_exposurepwr", static_cast<ColorSpace>(1), -1, 72, 2 },
 		{ -1, "ND_multiply_color3FA", "N_exposure", static_cast<ColorSpace>(1), -1, 74, 2 },
 	};
-	inline constexpr TableInput kInputs34[] = {
+	inline constexpr TableInput kInputs36[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "1" },
@@ -3551,12 +3862,12 @@
 		{ "in1", 40, 0, BaseType::Invalid, "" },
 		{ "in2", 41, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs34[] = {
+	inline constexpr TableOutput kOutputs36[] = {
 		{ "out", 42, 0, BaseType::Color3 },
 	};
 
 	// ND_colorcorrect_color4 (colorcorrect)
-	inline constexpr TableParameter kParameters35[] = {
+	inline constexpr TableParameter kParameters37[] = {
 		{ "in", BaseType::Color4, Space::None, "1, 1, 1, 0", false, "" },
 		{ "hue", BaseType::Float, Space::None, "0", false, "" },
 		{ "saturation", BaseType::Float, Space::None, "1", false, "" },
@@ -3567,7 +3878,7 @@
 		{ "contrastpivot", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "exposure", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes35[] = {
+	inline constexpr TableNode kNodes37[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "hue", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "saturation", ColorSpace::Data, -1, 0, 0 },
@@ -3621,7 +3932,7 @@
 		{ -1, "ND_extract_color3", "N_split_color/N_extract_2", static_cast<ColorSpace>(1), -1, 91, 2 },
 		{ -1, "ND_combine4_color4", "N_combine_with_alpha", static_cast<ColorSpace>(1), -1, 93, 4 },
 	};
-	inline constexpr TableInput kInputs35[] = {
+	inline constexpr TableInput kInputs37[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -3720,75 +4031,23 @@
 		{ "in3", 50, 0, BaseType::Invalid, "" },
 		{ "in4", 12, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs35[] = {
+	inline constexpr TableOutput kOutputs37[] = {
 		{ "out", 51, 0, BaseType::Color4 },
 	};
 
 	// ND_contrast_color3 (contrast)
-	inline constexpr TableParameter kParameters36[] = {
+	inline constexpr TableParameter kParameters38[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "amount", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "pivot", BaseType::Color3, Space::None, "0.5, 0.5, 0.5", false, "" },
 	};
-	inline constexpr TableNode kNodes36[] = {
+	inline constexpr TableNode kNodes38[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_subtract_color3", "N_sub_color3", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_multiply_color3", "N_mul_color3", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_add_color3", "N_add_color3", static_cast<ColorSpace>(1), -1, 4, 2 },
-	};
-	inline constexpr TableInput kInputs36[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs36[] = {
-		{ "out", 5, 0, BaseType::Color3 },
-	};
-
-	// ND_contrast_color3FA (contrast)
-	inline constexpr TableParameter kParameters37[] = {
-		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "amount", BaseType::Float, Space::None, "1", false, "" },
-		{ "pivot", BaseType::Float, Space::None, "0.5", false, "" },
-	};
-	inline constexpr TableNode kNodes37[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_color3FA", "N_sub_color3FA", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_color3FA", "N_mul_color3FA", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_color3FA", "N_add_color3FA", static_cast<ColorSpace>(1), -1, 4, 2 },
-	};
-	inline constexpr TableInput kInputs37[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs37[] = {
-		{ "out", 5, 0, BaseType::Color3 },
-	};
-
-	// ND_contrast_color4 (contrast)
-	inline constexpr TableParameter kParameters38[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "amount", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "pivot", BaseType::Color4, Space::None, "0.5, 0.5, 0.5, 0.5", false, "" },
-	};
-	inline constexpr TableNode kNodes38[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_color4", "N_sub_color4", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_color4", "N_mul_color4", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_color4", "N_add_color4", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs38[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -3799,12 +4058,12 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs38[] = {
-		{ "out", 5, 0, BaseType::Color4 },
+		{ "out", 5, 0, BaseType::Color3 },
 	};
 
-	// ND_contrast_color4FA (contrast)
+	// ND_contrast_color3FA (contrast)
 	inline constexpr TableParameter kParameters39[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "amount", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0.5", false, "" },
 	};
@@ -3812,9 +4071,9 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_color4FA", "N_sub_color4FA", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_color4FA", "N_mul_color4FA", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_color4FA", "N_add_color4FA", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_color3FA", "N_sub_color3FA", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_color3FA", "N_mul_color3FA", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_color3FA", "N_add_color3FA", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs39[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -3825,22 +4084,22 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs39[] = {
-		{ "out", 5, 0, BaseType::Color4 },
+		{ "out", 5, 0, BaseType::Color3 },
 	};
 
-	// ND_contrast_float (contrast)
+	// ND_contrast_color4 (contrast)
 	inline constexpr TableParameter kParameters40[] = {
-		{ "in", BaseType::Float, Space::None, "0", false, "" },
-		{ "amount", BaseType::Float, Space::None, "1", false, "" },
-		{ "pivot", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "amount", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "pivot", BaseType::Color4, Space::None, "0.5, 0.5, 0.5, 0.5", false, "" },
 	};
 	inline constexpr TableNode kNodes40[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_float", "N_sub_float", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_float", "N_mul_float", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_float", "N_add_float", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_color4", "N_sub_color4", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_color4", "N_mul_color4", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_color4", "N_add_color4", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs40[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -3851,22 +4110,22 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs40[] = {
-		{ "out", 5, 0, BaseType::Float },
+		{ "out", 5, 0, BaseType::Color4 },
 	};
 
-	// ND_contrast_vector2 (contrast)
+	// ND_contrast_color4FA (contrast)
 	inline constexpr TableParameter kParameters41[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "amount", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "pivot", BaseType::Vector2, Space::None, "0.5, 0.5", false, "" },
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "amount", BaseType::Float, Space::None, "1", false, "" },
+		{ "pivot", BaseType::Float, Space::None, "0.5", false, "" },
 	};
 	inline constexpr TableNode kNodes41[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector2", "N_sub_vector2", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_vector2", "N_mul_vector2", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_vector2", "N_add_vector2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_color4FA", "N_sub_color4FA", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_color4FA", "N_mul_color4FA", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_color4FA", "N_add_color4FA", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs41[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -3877,12 +4136,12 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs41[] = {
-		{ "out", 5, 0, BaseType::Vector2 },
+		{ "out", 5, 0, BaseType::Color4 },
 	};
 
-	// ND_contrast_vector2FA (contrast)
+	// ND_contrast_float (contrast)
 	inline constexpr TableParameter kParameters42[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in", BaseType::Float, Space::None, "0", false, "" },
 		{ "amount", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0.5", false, "" },
 	};
@@ -3890,9 +4149,9 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector2FA", "N_sub_vector2FA", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_vector2FA", "N_mul_vector2FA", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_vector2FA", "N_add_vector2FA", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_float", "N_sub_float", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_float", "N_mul_float", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_float", "N_add_float", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs42[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -3903,22 +4162,22 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs42[] = {
-		{ "out", 5, 0, BaseType::Vector2 },
+		{ "out", 5, 0, BaseType::Float },
 	};
 
-	// ND_contrast_vector3 (contrast)
+	// ND_contrast_vector2 (contrast)
 	inline constexpr TableParameter kParameters43[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "amount", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
-		{ "pivot", BaseType::Vector3, Space::None, "0.5, 0.5, 0.5", false, "" },
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "amount", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "pivot", BaseType::Vector2, Space::None, "0.5, 0.5", false, "" },
 	};
 	inline constexpr TableNode kNodes43[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector3", "N_sub_vector3", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_vector3", "N_mul_vector3", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_vector3", "N_add_vector3", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_vector2", "N_sub_vector2", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_vector2", "N_mul_vector2", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_vector2", "N_add_vector2", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs43[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -3929,12 +4188,12 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs43[] = {
-		{ "out", 5, 0, BaseType::Vector3 },
+		{ "out", 5, 0, BaseType::Vector2 },
 	};
 
-	// ND_contrast_vector3FA (contrast)
+	// ND_contrast_vector2FA (contrast)
 	inline constexpr TableParameter kParameters44[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "amount", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0.5", false, "" },
 	};
@@ -3942,9 +4201,9 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector3FA", "N_sub_vector3FA", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_vector3FA", "N_mul_vector3FA", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_vector3FA", "N_add_vector3FA", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_vector2FA", "N_sub_vector2FA", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_vector2FA", "N_mul_vector2FA", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_vector2FA", "N_add_vector2FA", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs44[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -3955,22 +4214,22 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs44[] = {
-		{ "out", 5, 0, BaseType::Vector3 },
+		{ "out", 5, 0, BaseType::Vector2 },
 	};
 
-	// ND_contrast_vector4 (contrast)
+	// ND_contrast_vector3 (contrast)
 	inline constexpr TableParameter kParameters45[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "amount", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "pivot", BaseType::Vector4, Space::None, "0.5, 0.5, 0.5, 0.5", false, "" },
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "amount", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
+		{ "pivot", BaseType::Vector3, Space::None, "0.5, 0.5, 0.5", false, "" },
 	};
 	inline constexpr TableNode kNodes45[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector4", "N_sub_vector4", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_vector4", "N_mul_vector4", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_vector4", "N_add_vector4", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_vector3", "N_sub_vector3", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_vector3", "N_mul_vector3", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_vector3", "N_add_vector3", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs45[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -3981,12 +4240,12 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs45[] = {
-		{ "out", 5, 0, BaseType::Vector4 },
+		{ "out", 5, 0, BaseType::Vector3 },
 	};
 
-	// ND_contrast_vector4FA (contrast)
+	// ND_contrast_vector3FA (contrast)
 	inline constexpr TableParameter kParameters46[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "amount", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0.5", false, "" },
 	};
@@ -3994,9 +4253,9 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector4FA", "N_sub_vector4FA", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_multiply_vector4FA", "N_mul_vector4FA", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_add_vector4FA", "N_add_vector4FA", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_subtract_vector3FA", "N_sub_vector3FA", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_vector3FA", "N_mul_vector3FA", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_vector3FA", "N_add_vector3FA", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs46[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -4007,176 +4266,176 @@
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs46[] = {
+		{ "out", 5, 0, BaseType::Vector3 },
+	};
+
+	// ND_contrast_vector4 (contrast)
+	inline constexpr TableParameter kParameters47[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "amount", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "pivot", BaseType::Vector4, Space::None, "0.5, 0.5, 0.5, 0.5", false, "" },
+	};
+	inline constexpr TableNode kNodes47[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_subtract_vector4", "N_sub_vector4", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_vector4", "N_mul_vector4", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_vector4", "N_add_vector4", static_cast<ColorSpace>(1), -1, 4, 2 },
+	};
+	inline constexpr TableInput kInputs47[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs47[] = {
+		{ "out", 5, 0, BaseType::Vector4 },
+	};
+
+	// ND_contrast_vector4FA (contrast)
+	inline constexpr TableParameter kParameters48[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "amount", BaseType::Float, Space::None, "1", false, "" },
+		{ "pivot", BaseType::Float, Space::None, "0.5", false, "" },
+	};
+	inline constexpr TableNode kNodes48[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_subtract_vector4FA", "N_sub_vector4FA", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_multiply_vector4FA", "N_mul_vector4FA", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_add_vector4FA", "N_add_vector4FA", static_cast<ColorSpace>(1), -1, 4, 2 },
+	};
+	inline constexpr TableInput kInputs48[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs48[] = {
 		{ "out", 5, 0, BaseType::Vector4 },
 	};
 
 	// ND_convert_boolean_color3 (convert)
-	inline constexpr TableParameter kParameters47[] = {
-		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
-	};
-	inline constexpr TableNode kNodes47[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine3_color3", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 3 },
-	};
-	inline constexpr TableInput kInputs47[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in3", 1, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs47[] = {
-		{ "out", 2, 0, BaseType::Color3 },
-	};
-
-	// ND_convert_boolean_color4 (convert)
-	inline constexpr TableParameter kParameters48[] = {
-		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
-	};
-	inline constexpr TableNode kNodes48[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine4_color4", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 4 },
-	};
-	inline constexpr TableInput kInputs48[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in3", 1, 0, BaseType::Invalid, "" },
-		{ "in4", 1, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs48[] = {
-		{ "out", 2, 0, BaseType::Color4 },
-	};
-
-	// ND_convert_boolean_integer (convert)
 	inline constexpr TableParameter kParameters49[] = {
 		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
 	};
 	inline constexpr TableNode kNodes49[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifequal_integerB", "ifequal", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_combine3_color3", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 3 },
 	};
 	inline constexpr TableInput kInputs49[] = {
-		{ "value1", 0, 0, BaseType::Invalid, "" },
-		{ "value2", -1, 0, BaseType::Boolean, "true" },
-		{ "in1", -1, 0, BaseType::Integer, "1" },
-		{ "in2", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in3", 1, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs49[] = {
-		{ "out", 1, 0, BaseType::Integer },
+		{ "out", 2, 0, BaseType::Color3 },
 	};
 
-	// ND_convert_boolean_vector2 (convert)
+	// ND_convert_boolean_color4 (convert)
 	inline constexpr TableParameter kParameters50[] = {
 		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
 	};
 	inline constexpr TableNode kNodes50[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine2_vector2", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 2 },
+		{ -1, "ND_combine4_color4", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 4 },
 	};
 	inline constexpr TableInput kInputs50[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs50[] = {
-		{ "out", 2, 0, BaseType::Vector2 },
-	};
-
-	// ND_convert_boolean_vector3 (convert)
-	inline constexpr TableParameter kParameters51[] = {
-		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
-	};
-	inline constexpr TableNode kNodes51[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine3_vector3", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 3 },
-	};
-	inline constexpr TableInput kInputs51[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in3", 1, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs51[] = {
-		{ "out", 2, 0, BaseType::Vector3 },
-	};
-
-	// ND_convert_boolean_vector4 (convert)
-	inline constexpr TableParameter kParameters52[] = {
-		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
-	};
-	inline constexpr TableNode kNodes52[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine4_vector4", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 4 },
-	};
-	inline constexpr TableInput kInputs52[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in3", 1, 0, BaseType::Invalid, "" },
 		{ "in4", 1, 0, BaseType::Invalid, "" },
 	};
+	inline constexpr TableOutput kOutputs50[] = {
+		{ "out", 2, 0, BaseType::Color4 },
+	};
+
+	// ND_convert_boolean_integer (convert)
+	inline constexpr TableParameter kParameters51[] = {
+		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
+	};
+	inline constexpr TableNode kNodes51[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifequal_integerB", "ifequal", static_cast<ColorSpace>(1), -1, 0, 4 },
+	};
+	inline constexpr TableInput kInputs51[] = {
+		{ "value1", 0, 0, BaseType::Invalid, "" },
+		{ "value2", -1, 0, BaseType::Boolean, "true" },
+		{ "in1", -1, 0, BaseType::Integer, "1" },
+		{ "in2", -1, 0, BaseType::Integer, "0" },
+	};
+	inline constexpr TableOutput kOutputs51[] = {
+		{ "out", 1, 0, BaseType::Integer },
+	};
+
+	// ND_convert_boolean_vector2 (convert)
+	inline constexpr TableParameter kParameters52[] = {
+		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
+	};
+	inline constexpr TableNode kNodes52[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_combine2_vector2", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 2 },
+	};
+	inline constexpr TableInput kInputs52[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+	};
 	inline constexpr TableOutput kOutputs52[] = {
+		{ "out", 2, 0, BaseType::Vector2 },
+	};
+
+	// ND_convert_boolean_vector3 (convert)
+	inline constexpr TableParameter kParameters53[] = {
+		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
+	};
+	inline constexpr TableNode kNodes53[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_combine3_vector3", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 3 },
+	};
+	inline constexpr TableInput kInputs53[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in3", 1, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs53[] = {
+		{ "out", 2, 0, BaseType::Vector3 },
+	};
+
+	// ND_convert_boolean_vector4 (convert)
+	inline constexpr TableParameter kParameters54[] = {
+		{ "in", BaseType::Boolean, Space::None, "false", false, "" },
+	};
+	inline constexpr TableNode kNodes54[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_convert_boolean_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_combine4_vector4", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 4 },
+	};
+	inline constexpr TableInput kInputs54[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in3", 1, 0, BaseType::Invalid, "" },
+		{ "in4", 1, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs54[] = {
 		{ "out", 2, 0, BaseType::Vector4 },
 	};
 
 	// ND_convert_color3_color4 (convert)
-	inline constexpr TableParameter kParameters53[] = {
-		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes53[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_color3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_color3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_color3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 6, 4 },
-	};
-	inline constexpr TableInput kInputs53[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in3", 3, 0, BaseType::Invalid, "" },
-		{ "in4", -1, 0, BaseType::Float, "1" },
-	};
-	inline constexpr TableOutput kOutputs53[] = {
-		{ "out", 4, 0, BaseType::Color4 },
-	};
-
-	// ND_convert_color3_vector2 (convert)
-	inline constexpr TableParameter kParameters54[] = {
-		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes54[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_color3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_color3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_color3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 6, 2 },
-	};
-	inline constexpr TableInput kInputs54[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs54[] = {
-		{ "out", 4, 0, BaseType::Vector2 },
-	};
-
-	// ND_convert_color3_vector3 (convert)
 	inline constexpr TableParameter kParameters55[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 	};
@@ -4185,7 +4444,7 @@
 		{ -1, "ND_extract_color3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_extract_color3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_extract_color3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 6, 3 },
+		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 6, 4 },
 	};
 	inline constexpr TableInput kInputs55[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4197,12 +4456,13 @@
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 		{ "in3", 3, 0, BaseType::Invalid, "" },
+		{ "in4", -1, 0, BaseType::Float, "1" },
 	};
 	inline constexpr TableOutput kOutputs55[] = {
-		{ "out", 4, 0, BaseType::Vector3 },
+		{ "out", 4, 0, BaseType::Color4 },
 	};
 
-	// ND_convert_color3_vector4 (convert)
+	// ND_convert_color3_vector2 (convert)
 	inline constexpr TableParameter kParameters56[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 	};
@@ -4211,9 +4471,60 @@
 		{ -1, "ND_extract_color3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_extract_color3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_extract_color3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 6, 4 },
+		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 6, 2 },
 	};
 	inline constexpr TableInput kInputs56[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs56[] = {
+		{ "out", 4, 0, BaseType::Vector2 },
+	};
+
+	// ND_convert_color3_vector3 (convert)
+	inline constexpr TableParameter kParameters57[] = {
+		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes57[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_color3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_color3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 6, 3 },
+	};
+	inline constexpr TableInput kInputs57[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in3", 3, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs57[] = {
+		{ "out", 4, 0, BaseType::Vector3 },
+	};
+
+	// ND_convert_color3_vector4 (convert)
+	inline constexpr TableParameter kParameters58[] = {
+		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes58[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_color3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_color3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 6, 4 },
+	};
+	inline constexpr TableInput kInputs58[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4225,68 +4536,11 @@
 		{ "in3", 3, 0, BaseType::Invalid, "" },
 		{ "in4", -1, 0, BaseType::Float, "1" },
 	};
-	inline constexpr TableOutput kOutputs56[] = {
+	inline constexpr TableOutput kOutputs58[] = {
 		{ "out", 4, 0, BaseType::Vector4 },
 	};
 
 	// ND_convert_color4_color3 (convert)
-	inline constexpr TableParameter kParameters57[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes57[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_color4", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_color4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_color4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_color4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 8, 3 },
-	};
-	inline constexpr TableInput kInputs57[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "3" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in3", 3, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs57[] = {
-		{ "out", 5, 0, BaseType::Color3 },
-	};
-
-	// ND_convert_color4_vector2 (convert)
-	inline constexpr TableParameter kParameters58[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes58[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_color4", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_color4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_color4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_color4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 8, 2 },
-	};
-	inline constexpr TableInput kInputs58[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "3" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs58[] = {
-		{ "out", 5, 0, BaseType::Vector2 },
-	};
-
-	// ND_convert_color4_vector3 (convert)
 	inline constexpr TableParameter kParameters59[] = {
 		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 	};
@@ -4296,7 +4550,7 @@
 		{ -1, "ND_extract_color4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_extract_color4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_extract_color4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 8, 3 },
+		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 8, 3 },
 	};
 	inline constexpr TableInput kInputs59[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4312,10 +4566,10 @@
 		{ "in3", 3, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs59[] = {
-		{ "out", 5, 0, BaseType::Vector3 },
+		{ "out", 5, 0, BaseType::Color3 },
 	};
 
-	// ND_convert_color4_vector4 (convert)
+	// ND_convert_color4_vector2 (convert)
 	inline constexpr TableParameter kParameters60[] = {
 		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 	};
@@ -4325,9 +4579,66 @@
 		{ -1, "ND_extract_color4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_extract_color4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_extract_color4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 8, 2 },
 	};
 	inline constexpr TableInput kInputs60[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "3" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs60[] = {
+		{ "out", 5, 0, BaseType::Vector2 },
+	};
+
+	// ND_convert_color4_vector3 (convert)
+	inline constexpr TableParameter kParameters61[] = {
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes61[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_color4", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_color4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_color4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 8, 3 },
+	};
+	inline constexpr TableInput kInputs61[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "3" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in3", 3, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs61[] = {
+		{ "out", 5, 0, BaseType::Vector3 },
+	};
+
+	// ND_convert_color4_vector4 (convert)
+	inline constexpr TableParameter kParameters62[] = {
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes62[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_color4", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_color4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_color4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 8, 4 },
+	};
+	inline constexpr TableInput kInputs62[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4341,258 +4652,211 @@
 		{ "in3", 3, 0, BaseType::Invalid, "" },
 		{ "in4", 4, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs60[] = {
+	inline constexpr TableOutput kOutputs62[] = {
 		{ "out", 5, 0, BaseType::Vector4 },
 	};
 
 	// ND_convert_float_color3 (convert)
-	inline constexpr TableParameter kParameters61[] = {
-		{ "in", BaseType::Float, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes61[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 0, 3 },
-	};
-	inline constexpr TableInput kInputs61[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "in3", 0, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs61[] = {
-		{ "out", 1, 0, BaseType::Color3 },
-	};
-
-	// ND_convert_float_color4 (convert)
-	inline constexpr TableParameter kParameters62[] = {
-		{ "in", BaseType::Float, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes62[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 0, 4 },
-	};
-	inline constexpr TableInput kInputs62[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "in3", 0, 0, BaseType::Invalid, "" },
-		{ "in4", 0, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs62[] = {
-		{ "out", 1, 0, BaseType::Color4 },
-	};
-
-	// ND_convert_float_vector2 (convert)
 	inline constexpr TableParameter kParameters63[] = {
 		{ "in", BaseType::Float, Space::None, "0", false, "" },
 	};
 	inline constexpr TableNode kNodes63[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 0, 3 },
 	};
 	inline constexpr TableInput kInputs63[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in3", 0, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs63[] = {
-		{ "out", 1, 0, BaseType::Vector2 },
+		{ "out", 1, 0, BaseType::Color3 },
 	};
 
-	// ND_convert_float_vector3 (convert)
+	// ND_convert_float_color4 (convert)
 	inline constexpr TableParameter kParameters64[] = {
 		{ "in", BaseType::Float, Space::None, "0", false, "" },
 	};
 	inline constexpr TableNode kNodes64[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 0, 4 },
 	};
 	inline constexpr TableInput kInputs64[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
+		{ "in4", 0, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs64[] = {
-		{ "out", 1, 0, BaseType::Vector3 },
+		{ "out", 1, 0, BaseType::Color4 },
 	};
 
-	// ND_convert_float_vector4 (convert)
+	// ND_convert_float_vector2 (convert)
 	inline constexpr TableParameter kParameters65[] = {
 		{ "in", BaseType::Float, Space::None, "0", false, "" },
 	};
 	inline constexpr TableNode kNodes65[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 0, 2 },
 	};
 	inline constexpr TableInput kInputs65[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs65[] = {
+		{ "out", 1, 0, BaseType::Vector2 },
+	};
+
+	// ND_convert_float_vector3 (convert)
+	inline constexpr TableParameter kParameters66[] = {
+		{ "in", BaseType::Float, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes66[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 0, 3 },
+	};
+	inline constexpr TableInput kInputs66[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in3", 0, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs66[] = {
+		{ "out", 1, 0, BaseType::Vector3 },
+	};
+
+	// ND_convert_float_vector4 (convert)
+	inline constexpr TableParameter kParameters67[] = {
+		{ "in", BaseType::Float, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes67[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 0, 4 },
+	};
+	inline constexpr TableInput kInputs67[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
 		{ "in4", 0, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs65[] = {
+	inline constexpr TableOutput kOutputs67[] = {
 		{ "out", 1, 0, BaseType::Vector4 },
 	};
 
 	// ND_convert_integer_boolean (convert)
-	inline constexpr TableParameter kParameters66[] = {
-		{ "in", BaseType::Integer, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes66[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifequal_booleanI", "ifequal", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_logical_not", "not", static_cast<ColorSpace>(1), -1, 2, 1 },
-	};
-	inline constexpr TableInput kInputs66[] = {
-		{ "value1", 0, 0, BaseType::Invalid, "" },
-		{ "value2", -1, 0, BaseType::Integer, "0" },
-		{ "in", 1, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs66[] = {
-		{ "out", 2, 0, BaseType::Boolean },
-	};
-
-	// ND_convert_integer_color3 (convert)
-	inline constexpr TableParameter kParameters67[] = {
-		{ "in", BaseType::Integer, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes67[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_convert_integer_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine3_color3", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 3 },
-	};
-	inline constexpr TableInput kInputs67[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in3", 1, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs67[] = {
-		{ "out", 2, 0, BaseType::Color3 },
-	};
-
-	// ND_convert_integer_color4 (convert)
 	inline constexpr TableParameter kParameters68[] = {
 		{ "in", BaseType::Integer, Space::None, "0", false, "" },
 	};
 	inline constexpr TableNode kNodes68[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_convert_integer_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine4_color4", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 4 },
+		{ -1, "ND_ifequal_booleanI", "ifequal", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_logical_not", "not", static_cast<ColorSpace>(1), -1, 2, 1 },
 	};
 	inline constexpr TableInput kInputs68[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in3", 1, 0, BaseType::Invalid, "" },
-		{ "in4", 1, 0, BaseType::Invalid, "" },
+		{ "value1", 0, 0, BaseType::Invalid, "" },
+		{ "value2", -1, 0, BaseType::Integer, "0" },
+		{ "in", 1, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs68[] = {
-		{ "out", 2, 0, BaseType::Color4 },
+		{ "out", 2, 0, BaseType::Boolean },
 	};
 
-	// ND_convert_integer_vector2 (convert)
+	// ND_convert_integer_color3 (convert)
 	inline constexpr TableParameter kParameters69[] = {
 		{ "in", BaseType::Integer, Space::None, "0", false, "" },
 	};
 	inline constexpr TableNode kNodes69[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_convert_integer_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine2_vector2", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 2 },
+		{ -1, "ND_combine3_color3", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 3 },
 	};
 	inline constexpr TableInput kInputs69[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in3", 1, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs69[] = {
-		{ "out", 2, 0, BaseType::Vector2 },
+		{ "out", 2, 0, BaseType::Color3 },
 	};
 
-	// ND_convert_integer_vector3 (convert)
+	// ND_convert_integer_color4 (convert)
 	inline constexpr TableParameter kParameters70[] = {
 		{ "in", BaseType::Integer, Space::None, "0", false, "" },
 	};
 	inline constexpr TableNode kNodes70[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_convert_integer_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine3_vector3", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 3 },
+		{ -1, "ND_combine4_color4", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 4 },
 	};
 	inline constexpr TableInput kInputs70[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in3", 1, 0, BaseType::Invalid, "" },
+		{ "in4", 1, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs70[] = {
-		{ "out", 2, 0, BaseType::Vector3 },
+		{ "out", 2, 0, BaseType::Color4 },
 	};
 
-	// ND_convert_integer_vector4 (convert)
+	// ND_convert_integer_vector2 (convert)
 	inline constexpr TableParameter kParameters71[] = {
 		{ "in", BaseType::Integer, Space::None, "0", false, "" },
 	};
 	inline constexpr TableNode kNodes71[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_convert_integer_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_combine4_vector4", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 4 },
+		{ -1, "ND_combine2_vector2", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 2 },
 	};
 	inline constexpr TableInput kInputs71[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs71[] = {
+		{ "out", 2, 0, BaseType::Vector2 },
+	};
+
+	// ND_convert_integer_vector3 (convert)
+	inline constexpr TableParameter kParameters72[] = {
+		{ "in", BaseType::Integer, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes72[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_convert_integer_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_combine3_vector3", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 3 },
+	};
+	inline constexpr TableInput kInputs72[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in3", 1, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs72[] = {
+		{ "out", 2, 0, BaseType::Vector3 },
+	};
+
+	// ND_convert_integer_vector4 (convert)
+	inline constexpr TableParameter kParameters73[] = {
+		{ "in", BaseType::Integer, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes73[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_convert_integer_float", "convert_to_float", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_combine4_vector4", "convert/combine", static_cast<ColorSpace>(1), -1, 1, 4 },
+	};
+	inline constexpr TableInput kInputs73[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in3", 1, 0, BaseType::Invalid, "" },
 		{ "in4", 1, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs71[] = {
+	inline constexpr TableOutput kOutputs73[] = {
 		{ "out", 2, 0, BaseType::Vector4 },
 	};
 
 	// ND_convert_vector2_color3 (convert)
-	inline constexpr TableParameter kParameters72[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes72[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector2", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector2", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 4, 3 },
-	};
-	inline constexpr TableInput kInputs72[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in3", -1, 0, BaseType::Float, "0" },
-	};
-	inline constexpr TableOutput kOutputs72[] = {
-		{ "out", 3, 0, BaseType::Color3 },
-	};
-
-	// ND_convert_vector2_color4 (convert)
-	inline constexpr TableParameter kParameters73[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes73[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector2", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector2", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 4, 4 },
-	};
-	inline constexpr TableInput kInputs73[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in3", -1, 0, BaseType::Float, "0" },
-		{ "in4", -1, 0, BaseType::Float, "1" },
-	};
-	inline constexpr TableOutput kOutputs73[] = {
-		{ "out", 3, 0, BaseType::Color4 },
-	};
-
-	// ND_convert_vector2_vector3 (convert)
 	inline constexpr TableParameter kParameters74[] = {
 		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 	};
@@ -4600,7 +4864,7 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_extract_vector2", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_extract_vector2", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 4, 3 },
+		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 4, 3 },
 	};
 	inline constexpr TableInput kInputs74[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4612,10 +4876,10 @@
 		{ "in3", -1, 0, BaseType::Float, "0" },
 	};
 	inline constexpr TableOutput kOutputs74[] = {
-		{ "out", 3, 0, BaseType::Vector3 },
+		{ "out", 3, 0, BaseType::Color3 },
 	};
 
-	// ND_convert_vector2_vector4 (convert)
+	// ND_convert_vector2_color4 (convert)
 	inline constexpr TableParameter kParameters75[] = {
 		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 	};
@@ -4623,7 +4887,7 @@
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_extract_vector2", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_extract_vector2", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 4, 4 },
 	};
 	inline constexpr TableInput kInputs75[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4636,63 +4900,57 @@
 		{ "in4", -1, 0, BaseType::Float, "1" },
 	};
 	inline constexpr TableOutput kOutputs75[] = {
-		{ "out", 3, 0, BaseType::Vector4 },
+		{ "out", 3, 0, BaseType::Color4 },
 	};
 
-	// ND_convert_vector3_color3 (convert)
+	// ND_convert_vector2_vector3 (convert)
 	inline constexpr TableParameter kParameters76[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes76[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 6, 3 },
+		{ -1, "ND_extract_vector2", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector2", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 4, 3 },
 	};
 	inline constexpr TableInput kInputs76[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in3", 3, 0, BaseType::Invalid, "" },
+		{ "in3", -1, 0, BaseType::Float, "0" },
 	};
 	inline constexpr TableOutput kOutputs76[] = {
-		{ "out", 4, 0, BaseType::Color3 },
+		{ "out", 3, 0, BaseType::Vector3 },
 	};
 
-	// ND_convert_vector3_color4 (convert)
+	// ND_convert_vector2_vector4 (convert)
 	inline constexpr TableParameter kParameters77[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes77[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 6, 4 },
+		{ -1, "ND_extract_vector2", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector2", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 4, 4 },
 	};
 	inline constexpr TableInput kInputs77[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in3", 3, 0, BaseType::Invalid, "" },
+		{ "in3", -1, 0, BaseType::Float, "0" },
 		{ "in4", -1, 0, BaseType::Float, "1" },
 	};
 	inline constexpr TableOutput kOutputs77[] = {
-		{ "out", 4, 0, BaseType::Color4 },
+		{ "out", 3, 0, BaseType::Vector4 },
 	};
 
-	// ND_convert_vector3_vector2 (convert)
+	// ND_convert_vector3_color3 (convert)
 	inline constexpr TableParameter kParameters78[] = {
 		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 	};
@@ -4701,7 +4959,7 @@
 		{ -1, "ND_extract_vector3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_extract_vector3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_extract_vector3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 6, 3 },
 	};
 	inline constexpr TableInput kInputs78[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4712,12 +4970,13 @@
 		{ "index", -1, 0, BaseType::Integer, "2" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in3", 3, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs78[] = {
-		{ "out", 4, 0, BaseType::Vector2 },
+		{ "out", 4, 0, BaseType::Color3 },
 	};
 
-	// ND_convert_vector3_vector4 (convert)
+	// ND_convert_vector3_color4 (convert)
 	inline constexpr TableParameter kParameters79[] = {
 		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 	};
@@ -4726,7 +4985,7 @@
 		{ -1, "ND_extract_vector3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_extract_vector3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_extract_vector3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 6, 4 },
+		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 6, 4 },
 	};
 	inline constexpr TableInput kInputs79[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4741,20 +5000,19 @@
 		{ "in4", -1, 0, BaseType::Float, "1" },
 	};
 	inline constexpr TableOutput kOutputs79[] = {
-		{ "out", 4, 0, BaseType::Vector4 },
+		{ "out", 4, 0, BaseType::Color4 },
 	};
 
-	// ND_convert_vector4_color3 (convert)
+	// ND_convert_vector3_vector2 (convert)
 	inline constexpr TableParameter kParameters80[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes80[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector4", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_vector4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 8, 3 },
+		{ -1, "ND_extract_vector3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 6, 2 },
 	};
 	inline constexpr TableInput kInputs80[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4763,27 +5021,23 @@
 		{ "index", -1, 0, BaseType::Integer, "1" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "3" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in3", 3, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs80[] = {
-		{ "out", 5, 0, BaseType::Color3 },
+		{ "out", 4, 0, BaseType::Vector2 },
 	};
 
-	// ND_convert_vector4_color4 (convert)
+	// ND_convert_vector3_vector4 (convert)
 	inline constexpr TableParameter kParameters81[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes81[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector4", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_vector4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_extract_vector3", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector3", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 6, 4 },
 	};
 	inline constexpr TableInput kInputs81[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4792,18 +5046,16 @@
 		{ "index", -1, 0, BaseType::Integer, "1" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "3" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 		{ "in3", 3, 0, BaseType::Invalid, "" },
-		{ "in4", 4, 0, BaseType::Invalid, "" },
+		{ "in4", -1, 0, BaseType::Float, "1" },
 	};
 	inline constexpr TableOutput kOutputs81[] = {
-		{ "out", 5, 0, BaseType::Color4 },
+		{ "out", 4, 0, BaseType::Vector4 },
 	};
 
-	// ND_convert_vector4_vector2 (convert)
+	// ND_convert_vector4_color3 (convert)
 	inline constexpr TableParameter kParameters82[] = {
 		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 	};
@@ -4813,7 +5065,7 @@
 		{ -1, "ND_extract_vector4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_extract_vector4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_extract_vector4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 8, 3 },
 	};
 	inline constexpr TableInput kInputs82[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4826,12 +5078,13 @@
 		{ "index", -1, 0, BaseType::Integer, "3" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in3", 3, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs82[] = {
-		{ "out", 5, 0, BaseType::Vector2 },
+		{ "out", 5, 0, BaseType::Color3 },
 	};
 
-	// ND_convert_vector4_vector3 (convert)
+	// ND_convert_vector4_color4 (convert)
 	inline constexpr TableParameter kParameters83[] = {
 		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 	};
@@ -4841,7 +5094,7 @@
 		{ -1, "ND_extract_vector4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_extract_vector4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_extract_vector4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 8, 3 },
+		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 8, 4 },
 	};
 	inline constexpr TableInput kInputs83[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -4855,20 +5108,78 @@
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 		{ "in3", 3, 0, BaseType::Invalid, "" },
+		{ "in4", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs83[] = {
+		{ "out", 5, 0, BaseType::Color4 },
+	};
+
+	// ND_convert_vector4_vector2 (convert)
+	inline constexpr TableParameter kParameters84[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes84[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector4", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_vector4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 8, 2 },
+	};
+	inline constexpr TableInput kInputs84[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "3" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs84[] = {
+		{ "out", 5, 0, BaseType::Vector2 },
+	};
+
+	// ND_convert_vector4_vector3 (convert)
+	inline constexpr TableParameter kParameters85[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes85[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector4", "separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector4", "separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector4", "separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_vector4", "separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 8, 3 },
+	};
+	inline constexpr TableInput kInputs85[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "3" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in3", 3, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs85[] = {
 		{ "out", 5, 0, BaseType::Vector3 },
 	};
 
 	// ND_crosshatch_color3 (crosshatch)
-	inline constexpr TableParameter kParameters84[] = {
+	inline constexpr TableParameter kParameters86[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "thickness", BaseType::Float, Space::None, "0.05", false, "" },
 		{ "staggered", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes84[] = {
+	inline constexpr TableNode kNodes86[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
@@ -4915,7 +5226,7 @@
 		{ -1, "ND_max_float", "max", static_cast<ColorSpace>(1), -1, 84, 2 },
 		{ -1, "ND_combine3_color3", "to_rgb/combine", static_cast<ColorSpace>(1), -1, 86, 3 },
 	};
-	inline constexpr TableInput kInputs84[] = {
+	inline constexpr TableInput kInputs86[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 5, 0, BaseType::Invalid, "" },
@@ -5006,60 +5317,20 @@
 		{ "in2", 43, 0, BaseType::Invalid, "" },
 		{ "in3", 43, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs84[] = {
+	inline constexpr TableOutput kOutputs86[] = {
 		{ "out", 44, 0, BaseType::Color3 },
 	};
 
 	// ND_distance_vector2 (distance)
-	inline constexpr TableParameter kParameters85[] = {
+	inline constexpr TableParameter kParameters87[] = {
 		{ "in1", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "in2", BaseType::Vector2, Space::None, "0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes85[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector2", "N_mtlxsubtract", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_magnitude_vector2", "N_mtlxmagnitude", static_cast<ColorSpace>(1), -1, 2, 1 },
-	};
-	inline constexpr TableInput kInputs85[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs85[] = {
-		{ "out", 3, 0, BaseType::Float },
-	};
-
-	// ND_distance_vector3 (distance)
-	inline constexpr TableParameter kParameters86[] = {
-		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in2", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes86[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector3", "N_mtlxsubtract", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_magnitude_vector3", "N_mtlxmagnitude", static_cast<ColorSpace>(1), -1, 2, 1 },
-	};
-	inline constexpr TableInput kInputs86[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs86[] = {
-		{ "out", 3, 0, BaseType::Float },
-	};
-
-	// ND_distance_vector4 (distance)
-	inline constexpr TableParameter kParameters87[] = {
-		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in2", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes87[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector4", "N_mtlxsubtract", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_magnitude_vector4", "N_mtlxmagnitude", static_cast<ColorSpace>(1), -1, 2, 1 },
+		{ -1, "ND_subtract_vector2", "N_mtlxsubtract", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_magnitude_vector2", "N_mtlxmagnitude", static_cast<ColorSpace>(1), -1, 2, 1 },
 	};
 	inline constexpr TableInput kInputs87[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -5070,93 +5341,49 @@
 		{ "out", 3, 0, BaseType::Float },
 	};
 
-	// ND_fractal2d_color3 (fractal2d)
+	// ND_distance_vector3 (distance)
 	inline constexpr TableParameter kParameters88[] = {
-		{ "amplitude", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
-		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
-		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
-		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in2", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes88[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_fractal2d_vector3", "N_fractal2d", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 5, 2 },
-		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 7, 2 },
-		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 9, 2 },
-		{ -1, "ND_combine3_color3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 11, 3 },
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_subtract_vector3", "N_mtlxsubtract", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_magnitude_vector3", "N_mtlxmagnitude", static_cast<ColorSpace>(1), -1, 2, 1 },
 	};
 	inline constexpr TableInput kInputs88[] = {
-		{ "amplitude", 0, 0, BaseType::Invalid, "" },
-		{ "octaves", 1, 0, BaseType::Invalid, "" },
-		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
-		{ "diminish", 3, 0, BaseType::Invalid, "" },
-		{ "texcoord", 4, 0, BaseType::Invalid, "" },
-		{ "in", 5, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 5, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 5, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 7, 0, BaseType::Invalid, "" },
-		{ "in3", 8, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs88[] = {
-		{ "out", 9, 0, BaseType::Color3 },
+		{ "out", 3, 0, BaseType::Float },
 	};
 
-	// ND_fractal2d_color3FA (fractal2d)
+	// ND_distance_vector4 (distance)
 	inline constexpr TableParameter kParameters89[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
-		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
-		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes89[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_fractal2d_vector3", "N_fractal2d/N_fractal2d", static_cast<ColorSpace>(1), -1, 3, 5 },
-		{ -1, "ND_extract_vector3", "N_fractal2d/N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_extract_vector3", "N_fractal2d/N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 10, 2 },
-		{ -1, "ND_extract_vector3", "N_fractal2d/N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 12, 2 },
-		{ -1, "ND_combine3_color3", "N_fractal2d/N_convert/combine", static_cast<ColorSpace>(1), -1, 14, 3 },
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_subtract_vector4", "N_mtlxsubtract", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_magnitude_vector4", "N_mtlxmagnitude", static_cast<ColorSpace>(1), -1, 2, 1 },
 	};
 	inline constexpr TableInput kInputs89[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "in3", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 5, 0, BaseType::Invalid, "" },
-		{ "octaves", 1, 0, BaseType::Invalid, "" },
-		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
-		{ "diminish", 3, 0, BaseType::Invalid, "" },
-		{ "texcoord", 4, 0, BaseType::Invalid, "" },
-		{ "in", 6, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 6, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 6, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 8, 0, BaseType::Invalid, "" },
-		{ "in3", 9, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in", 2, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs89[] = {
-		{ "out", 10, 0, BaseType::Color3 },
+		{ "out", 3, 0, BaseType::Float },
 	};
 
-	// ND_fractal2d_color4 (fractal2d)
+	// ND_fractal2d_color3 (fractal2d)
 	inline constexpr TableParameter kParameters90[] = {
-		{ "amplitude", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "amplitude", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
 		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
 		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
@@ -5168,12 +5395,11 @@
 		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
 		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
 		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_fractal2d_vector4", "N_fractal2d", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 5, 2 },
-		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 7, 2 },
-		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 9, 2 },
-		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_combine4_color4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 13, 4 },
+		{ -1, "ND_fractal2d_vector3", "N_fractal2d", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 5, 2 },
+		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 7, 2 },
+		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 9, 2 },
+		{ -1, "ND_combine3_color3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 11, 3 },
 	};
 	inline constexpr TableInput kInputs90[] = {
 		{ "amplitude", 0, 0, BaseType::Invalid, "" },
@@ -5187,18 +5413,15 @@
 		{ "index", -1, 0, BaseType::Integer, "1" },
 		{ "in", 5, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 5, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "3" },
 		{ "in1", 6, 0, BaseType::Invalid, "" },
 		{ "in2", 7, 0, BaseType::Invalid, "" },
 		{ "in3", 8, 0, BaseType::Invalid, "" },
-		{ "in4", 9, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs90[] = {
-		{ "out", 10, 0, BaseType::Color4 },
+		{ "out", 9, 0, BaseType::Color3 },
 	};
 
-	// ND_fractal2d_color4FA (fractal2d)
+	// ND_fractal2d_color3FA (fractal2d)
 	inline constexpr TableParameter kParameters91[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
@@ -5212,6 +5435,94 @@
 		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
 		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
 		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_fractal2d_vector3", "N_fractal2d/N_fractal2d", static_cast<ColorSpace>(1), -1, 3, 5 },
+		{ -1, "ND_extract_vector3", "N_fractal2d/N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_extract_vector3", "N_fractal2d/N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_extract_vector3", "N_fractal2d/N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 12, 2 },
+		{ -1, "ND_combine3_color3", "N_fractal2d/N_convert/combine", static_cast<ColorSpace>(1), -1, 14, 3 },
+	};
+	inline constexpr TableInput kInputs91[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in3", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 5, 0, BaseType::Invalid, "" },
+		{ "octaves", 1, 0, BaseType::Invalid, "" },
+		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
+		{ "diminish", 3, 0, BaseType::Invalid, "" },
+		{ "texcoord", 4, 0, BaseType::Invalid, "" },
+		{ "in", 6, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 6, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 6, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 8, 0, BaseType::Invalid, "" },
+		{ "in3", 9, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs91[] = {
+		{ "out", 10, 0, BaseType::Color3 },
+	};
+
+	// ND_fractal2d_color4 (fractal2d)
+	inline constexpr TableParameter kParameters92[] = {
+		{ "amplitude", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
+		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
+		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes92[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_fractal2d_vector4", "N_fractal2d", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 5, 2 },
+		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 7, 2 },
+		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 9, 2 },
+		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_combine4_color4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 13, 4 },
+	};
+	inline constexpr TableInput kInputs92[] = {
+		{ "amplitude", 0, 0, BaseType::Invalid, "" },
+		{ "octaves", 1, 0, BaseType::Invalid, "" },
+		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
+		{ "diminish", 3, 0, BaseType::Invalid, "" },
+		{ "texcoord", 4, 0, BaseType::Invalid, "" },
+		{ "in", 5, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 5, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 5, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 5, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "3" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 7, 0, BaseType::Invalid, "" },
+		{ "in3", 8, 0, BaseType::Invalid, "" },
+		{ "in4", 9, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs92[] = {
+		{ "out", 10, 0, BaseType::Color4 },
+	};
+
+	// ND_fractal2d_color4FA (fractal2d)
+	inline constexpr TableParameter kParameters93[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
+		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
+		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes93[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_combine4_vector4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 4 },
 		{ -1, "ND_fractal2d_vector4", "N_fractal2d/N_fractal2d", static_cast<ColorSpace>(1), -1, 4, 5 },
 		{ -1, "ND_extract_vector4", "N_fractal2d/N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 9, 2 },
@@ -5220,7 +5531,7 @@
 		{ -1, "ND_extract_vector4", "N_fractal2d/N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 15, 2 },
 		{ -1, "ND_combine4_color4", "N_fractal2d/N_convert/combine", static_cast<ColorSpace>(1), -1, 17, 4 },
 	};
-	inline constexpr TableInput kInputs91[] = {
+	inline constexpr TableInput kInputs93[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -5243,72 +5554,11 @@
 		{ "in3", 9, 0, BaseType::Invalid, "" },
 		{ "in4", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs91[] = {
+	inline constexpr TableOutput kOutputs93[] = {
 		{ "out", 11, 0, BaseType::Color4 },
 	};
 
 	// ND_fractal2d_vector2FA (fractal2d)
-	inline constexpr TableParameter kParameters92[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
-		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
-		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-	};
-	inline constexpr TableNode kNodes92[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine2_vector2", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_fractal2d_vector2", "N_fractal2d", static_cast<ColorSpace>(1), -1, 2, 5 },
-	};
-	inline constexpr TableInput kInputs92[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 5, 0, BaseType::Invalid, "" },
-		{ "octaves", 1, 0, BaseType::Invalid, "" },
-		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
-		{ "diminish", 3, 0, BaseType::Invalid, "" },
-		{ "texcoord", 4, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs92[] = {
-		{ "out", 6, 0, BaseType::Vector2 },
-	};
-
-	// ND_fractal2d_vector3FA (fractal2d)
-	inline constexpr TableParameter kParameters93[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
-		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
-		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-	};
-	inline constexpr TableNode kNodes93[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_fractal2d_vector3", "N_fractal2d", static_cast<ColorSpace>(1), -1, 3, 5 },
-	};
-	inline constexpr TableInput kInputs93[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "in3", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 5, 0, BaseType::Invalid, "" },
-		{ "octaves", 1, 0, BaseType::Invalid, "" },
-		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
-		{ "diminish", 3, 0, BaseType::Invalid, "" },
-		{ "texcoord", 4, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs93[] = {
-		{ "out", 6, 0, BaseType::Vector3 },
-	};
-
-	// ND_fractal2d_vector4FA (fractal2d)
 	inline constexpr TableParameter kParameters94[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
@@ -5322,10 +5572,71 @@
 		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
 		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
 		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine2_vector2", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_fractal2d_vector2", "N_fractal2d", static_cast<ColorSpace>(1), -1, 2, 5 },
+	};
+	inline constexpr TableInput kInputs94[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 5, 0, BaseType::Invalid, "" },
+		{ "octaves", 1, 0, BaseType::Invalid, "" },
+		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
+		{ "diminish", 3, 0, BaseType::Invalid, "" },
+		{ "texcoord", 4, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs94[] = {
+		{ "out", 6, 0, BaseType::Vector2 },
+	};
+
+	// ND_fractal2d_vector3FA (fractal2d)
+	inline constexpr TableParameter kParameters95[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
+		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
+		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes95[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_fractal2d_vector3", "N_fractal2d", static_cast<ColorSpace>(1), -1, 3, 5 },
+	};
+	inline constexpr TableInput kInputs95[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in3", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 5, 0, BaseType::Invalid, "" },
+		{ "octaves", 1, 0, BaseType::Invalid, "" },
+		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
+		{ "diminish", 3, 0, BaseType::Invalid, "" },
+		{ "texcoord", 4, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs95[] = {
+		{ "out", 6, 0, BaseType::Vector3 },
+	};
+
+	// ND_fractal2d_vector4FA (fractal2d)
+	inline constexpr TableParameter kParameters96[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
+		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
+		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes96[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_combine4_vector4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 4 },
 		{ -1, "ND_fractal2d_vector4", "N_fractal2d", static_cast<ColorSpace>(1), -1, 4, 5 },
 	};
-	inline constexpr TableInput kInputs94[] = {
+	inline constexpr TableInput kInputs96[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -5336,19 +5647,19 @@
 		{ "diminish", 3, 0, BaseType::Invalid, "" },
 		{ "texcoord", 4, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs94[] = {
+	inline constexpr TableOutput kOutputs96[] = {
 		{ "out", 6, 0, BaseType::Vector4 },
 	};
 
 	// ND_fractal3d_color3 (fractal3d)
-	inline constexpr TableParameter kParameters95[] = {
+	inline constexpr TableParameter kParameters97[] = {
 		{ "amplitude", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
 		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
 		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 	};
-	inline constexpr TableNode kNodes95[] = {
+	inline constexpr TableNode kNodes97[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
@@ -5360,7 +5671,7 @@
 		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 9, 2 },
 		{ -1, "ND_combine3_color3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 11, 3 },
 	};
-	inline constexpr TableInput kInputs95[] = {
+	inline constexpr TableInput kInputs97[] = {
 		{ "amplitude", 0, 0, BaseType::Invalid, "" },
 		{ "octaves", 1, 0, BaseType::Invalid, "" },
 		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
@@ -5376,19 +5687,19 @@
 		{ "in2", 7, 0, BaseType::Invalid, "" },
 		{ "in3", 8, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs95[] = {
+	inline constexpr TableOutput kOutputs97[] = {
 		{ "out", 9, 0, BaseType::Color3 },
 	};
 
 	// ND_fractal3d_color3FA (fractal3d)
-	inline constexpr TableParameter kParameters96[] = {
+	inline constexpr TableParameter kParameters98[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
 		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
 		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 	};
-	inline constexpr TableNode kNodes96[] = {
+	inline constexpr TableNode kNodes98[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
@@ -5401,7 +5712,7 @@
 		{ -1, "ND_extract_vector3", "N_fractal3d/N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 12, 2 },
 		{ -1, "ND_combine3_color3", "N_fractal3d/N_convert/combine", static_cast<ColorSpace>(1), -1, 14, 3 },
 	};
-	inline constexpr TableInput kInputs96[] = {
+	inline constexpr TableInput kInputs98[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -5420,19 +5731,19 @@
 		{ "in2", 8, 0, BaseType::Invalid, "" },
 		{ "in3", 9, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs96[] = {
+	inline constexpr TableOutput kOutputs98[] = {
 		{ "out", 10, 0, BaseType::Color3 },
 	};
 
 	// ND_fractal3d_color4 (fractal3d)
-	inline constexpr TableParameter kParameters97[] = {
+	inline constexpr TableParameter kParameters99[] = {
 		{ "amplitude", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
 		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
 		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
 		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 	};
-	inline constexpr TableNode kNodes97[] = {
+	inline constexpr TableNode kNodes99[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
@@ -5445,7 +5756,7 @@
 		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 11, 2 },
 		{ -1, "ND_combine4_color4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 13, 4 },
 	};
-	inline constexpr TableInput kInputs97[] = {
+	inline constexpr TableInput kInputs99[] = {
 		{ "amplitude", 0, 0, BaseType::Invalid, "" },
 		{ "octaves", 1, 0, BaseType::Invalid, "" },
 		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
@@ -5464,19 +5775,19 @@
 		{ "in3", 8, 0, BaseType::Invalid, "" },
 		{ "in4", 9, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs97[] = {
+	inline constexpr TableOutput kOutputs99[] = {
 		{ "out", 10, 0, BaseType::Color4 },
 	};
 
 	// ND_fractal3d_color4FA (fractal3d)
-	inline constexpr TableParameter kParameters98[] = {
+	inline constexpr TableParameter kParameters100[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
 		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
 		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 	};
-	inline constexpr TableNode kNodes98[] = {
+	inline constexpr TableNode kNodes100[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
@@ -5490,7 +5801,7 @@
 		{ -1, "ND_extract_vector4", "N_fractal3d/N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 15, 2 },
 		{ -1, "ND_combine4_color4", "N_fractal3d/N_convert/combine", static_cast<ColorSpace>(1), -1, 17, 4 },
 	};
-	inline constexpr TableInput kInputs98[] = {
+	inline constexpr TableInput kInputs100[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -5513,72 +5824,11 @@
 		{ "in3", 9, 0, BaseType::Invalid, "" },
 		{ "in4", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs98[] = {
+	inline constexpr TableOutput kOutputs100[] = {
 		{ "out", 11, 0, BaseType::Color4 },
 	};
 
 	// ND_fractal3d_vector2FA (fractal3d)
-	inline constexpr TableParameter kParameters99[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
-		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
-		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
-		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
-	};
-	inline constexpr TableNode kNodes99[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "position", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine2_vector2", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_fractal3d_vector2", "N_fractal3d", static_cast<ColorSpace>(1), -1, 2, 5 },
-	};
-	inline constexpr TableInput kInputs99[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 5, 0, BaseType::Invalid, "" },
-		{ "octaves", 1, 0, BaseType::Invalid, "" },
-		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
-		{ "diminish", 3, 0, BaseType::Invalid, "" },
-		{ "position", 4, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs99[] = {
-		{ "out", 6, 0, BaseType::Vector2 },
-	};
-
-	// ND_fractal3d_vector3FA (fractal3d)
-	inline constexpr TableParameter kParameters100[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
-		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
-		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
-		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
-	};
-	inline constexpr TableNode kNodes100[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "position", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_fractal3d_vector3", "N_fractal3d", static_cast<ColorSpace>(1), -1, 3, 5 },
-	};
-	inline constexpr TableInput kInputs100[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "in3", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 5, 0, BaseType::Invalid, "" },
-		{ "octaves", 1, 0, BaseType::Invalid, "" },
-		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
-		{ "diminish", 3, 0, BaseType::Invalid, "" },
-		{ "position", 4, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs100[] = {
-		{ "out", 6, 0, BaseType::Vector3 },
-	};
-
-	// ND_fractal3d_vector4FA (fractal3d)
 	inline constexpr TableParameter kParameters101[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
@@ -5592,10 +5842,71 @@
 		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
 		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
 		{ 4, "", "position", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine2_vector2", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_fractal3d_vector2", "N_fractal3d", static_cast<ColorSpace>(1), -1, 2, 5 },
+	};
+	inline constexpr TableInput kInputs101[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 5, 0, BaseType::Invalid, "" },
+		{ "octaves", 1, 0, BaseType::Invalid, "" },
+		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
+		{ "diminish", 3, 0, BaseType::Invalid, "" },
+		{ "position", 4, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs101[] = {
+		{ "out", 6, 0, BaseType::Vector2 },
+	};
+
+	// ND_fractal3d_vector3FA (fractal3d)
+	inline constexpr TableParameter kParameters102[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
+		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
+		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
+	};
+	inline constexpr TableNode kNodes102[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "position", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_fractal3d_vector3", "N_fractal3d", static_cast<ColorSpace>(1), -1, 3, 5 },
+	};
+	inline constexpr TableInput kInputs102[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in3", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 5, 0, BaseType::Invalid, "" },
+		{ "octaves", 1, 0, BaseType::Invalid, "" },
+		{ "lacunarity", 2, 0, BaseType::Invalid, "" },
+		{ "diminish", 3, 0, BaseType::Invalid, "" },
+		{ "position", 4, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs102[] = {
+		{ "out", 6, 0, BaseType::Vector3 },
+	};
+
+	// ND_fractal3d_vector4FA (fractal3d)
+	inline constexpr TableParameter kParameters103[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "octaves", BaseType::Integer, Space::None, "3", false, "" },
+		{ "lacunarity", BaseType::Float, Space::None, "2", false, "" },
+		{ "diminish", BaseType::Float, Space::None, "0.5", false, "" },
+		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
+	};
+	inline constexpr TableNode kNodes103[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "octaves", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "lacunarity", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "diminish", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "position", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_combine4_vector4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 4 },
 		{ -1, "ND_fractal3d_vector4", "N_fractal3d", static_cast<ColorSpace>(1), -1, 4, 5 },
 	};
-	inline constexpr TableInput kInputs101[] = {
+	inline constexpr TableInput kInputs103[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -5606,33 +5917,33 @@
 		{ "diminish", 3, 0, BaseType::Invalid, "" },
 		{ "position", 4, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs101[] = {
+	inline constexpr TableOutput kOutputs103[] = {
 		{ "out", 6, 0, BaseType::Vector4 },
 	};
 
 	// ND_glossiness_anisotropy (glossiness_anisotropy)
-	inline constexpr TableParameter kParameters102[] = {
+	inline constexpr TableParameter kParameters104[] = {
 		{ "glossiness", BaseType::Float, Space::None, "1", false, "" },
 		{ "anisotropy", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes102[] = {
+	inline constexpr TableNode kNodes104[] = {
 		{ 0, "", "glossiness", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "anisotropy", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_invert_float", "invert1", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_roughness_anisotropy", "roughness1", static_cast<ColorSpace>(1), -1, 2, 2 },
 	};
-	inline constexpr TableInput kInputs102[] = {
+	inline constexpr TableInput kInputs104[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "amount", -1, 0, BaseType::Float, "1" },
 		{ "roughness", 2, 0, BaseType::Invalid, "" },
 		{ "anisotropy", 1, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs102[] = {
+	inline constexpr TableOutput kOutputs104[] = {
 		{ "out", 3, 0, BaseType::Vector2 },
 	};
 
 	// ND_gltf_anisotropy_image (gltf_anisotropy_image)
-	inline constexpr TableParameter kParameters103[] = {
+	inline constexpr TableParameter kParameters105[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Vector3, Space::None, "1, 0.5, 1", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
@@ -5647,7 +5958,7 @@
 		{ "anisotropy_strength", BaseType::Float, Space::None, "1", false, "" },
 		{ "anisotropy_rotation", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes103[] = {
+	inline constexpr TableNode kNodes105[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -5695,7 +6006,7 @@
 		{ -1, "ND_atan2_float", "direction_to_rotation", static_cast<ColorSpace>(1), -1, 90, 2 },
 		{ -1, "ND_add_float", "rotation_add", static_cast<ColorSpace>(1), -1, 92, 2 },
 	};
-	inline constexpr TableInput kInputs103[] = {
+	inline constexpr TableInput kInputs105[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
@@ -5791,13 +6102,13 @@
 		{ "in1", 12, 0, BaseType::Invalid, "" },
 		{ "in2", 44, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs103[] = {
+	inline constexpr TableOutput kOutputs105[] = {
 		{ "anisotropy_strength_out", 39, 0, BaseType::Float },
 		{ "anisotropy_rotation_out", 45, 0, BaseType::Float },
 	};
 
 	// ND_gltf_colorimage (gltf_colorimage)
-	inline constexpr TableParameter kParameters104[] = {
+	inline constexpr TableParameter kParameters106[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
@@ -5812,7 +6123,7 @@
 		{ "color", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
 		{ "geomcolor", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes104[] = {
+	inline constexpr TableNode kNodes106[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -5859,7 +6170,7 @@
 		{ -1, "ND_combine3_color3", "combine_color", static_cast<ColorSpace>(1), -1, 88, 3 },
 		{ -1, "ND_dot_float", "separate_alpha", static_cast<ColorSpace>(1), -1, 91, 2 },
 	};
-	inline constexpr TableInput kInputs104[] = {
+	inline constexpr TableInput kInputs106[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
@@ -5954,286 +6265,16 @@
 		{ "in", 42, 0, BaseType::Invalid, "" },
 		{ "note", -1, 0, BaseType::String, "" },
 	};
-	inline constexpr TableOutput kOutputs104[] = {
+	inline constexpr TableOutput kOutputs106[] = {
 		{ "outcolor", 43, 0, BaseType::Color3 },
 		{ "outa", 44, 0, BaseType::Float },
 	};
 
 	// ND_gltf_image_color3_color3_1_0 (gltf_image)
-	inline constexpr TableParameter kParameters105[] = {
+	inline constexpr TableParameter kParameters107[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "factor", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "default", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-		{ "pivot", BaseType::Vector2, Space::None, "0, 1", false, "" },
-		{ "scale", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "rotate", BaseType::Float, Space::None, "0", false, "" },
-		{ "offset", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "operationorder", BaseType::Integer, Space::None, "0", false, "" },
-		{ "uaddressmode", BaseType::String, Space::None, "periodic", true, "" },
-		{ "vaddressmode", BaseType::String, Space::None, "periodic", true, "" },
-		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
-	};
-	inline constexpr TableNode kNodes105[] = {
-		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "factor", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "default", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "scale", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "rotate", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "offset", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "operationorder", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "uaddressmode", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "vaddressmode", ColorSpace::Data, -1, 0, 0 },
-		{ 11, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector2", "place2d/N_subpivot", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_divide_vector2", "invert_scale", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_divide_vector2", "place2d/N_applyscale", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_multiply_float", "negate_rotate", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_rotate2d_vector2", "place2d/N_applyrot", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_multiply_vector2", "negate_offset", static_cast<ColorSpace>(1), -1, 10, 2 },
-		{ -1, "ND_subtract_vector2", "place2d/N_applyoffset", static_cast<ColorSpace>(1), -1, 12, 2 },
-		{ -1, "ND_add_vector2", "place2d/N_addpivot", static_cast<ColorSpace>(1), -1, 14, 2 },
-		{ -1, "ND_subtract_vector2", "place2d/N_applyoffset2", static_cast<ColorSpace>(1), -1, 16, 2 },
-		{ -1, "ND_rotate2d_vector2", "place2d/N_applyrot2", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_divide_vector2", "place2d/N_applyscale2", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_add_vector2", "place2d/N_addpivot2", static_cast<ColorSpace>(1), -1, 22, 2 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_10", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_9", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_8", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_7", static_cast<ColorSpace>(1), -1, 36, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_6", static_cast<ColorSpace>(1), -1, 40, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_5", static_cast<ColorSpace>(1), -1, 44, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_4", static_cast<ColorSpace>(1), -1, 48, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_3", static_cast<ColorSpace>(1), -1, 52, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_2", static_cast<ColorSpace>(1), -1, 56, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_1", static_cast<ColorSpace>(1), -1, 60, 4 },
-		{ -1, "ND_image_color3", "image", static_cast<ColorSpace>(1), 0, 64, 10 },
-		{ -1, "ND_multiply_color3", "scale_image", static_cast<ColorSpace>(1), -1, 74, 2 },
-	};
-	inline constexpr TableInput kInputs105[] = {
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 12, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Float, "-1" },
-		{ "in", 14, 0, BaseType::Invalid, "" },
-		{ "amount", 15, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector2, "-1, 1" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "in1", 18, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "in1", 12, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "in", 20, 0, BaseType::Invalid, "" },
-		{ "amount", 15, 0, BaseType::Invalid, "" },
-		{ "in1", 21, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "in1", 22, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 24, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 25, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 26, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 27, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 28, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 29, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 30, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", 23, 0, BaseType::Invalid, "" },
-		{ "in2", 31, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", 19, 0, BaseType::Invalid, "" },
-		{ "in2", 32, 0, BaseType::Invalid, "" },
-		{ "file", 0, 0, BaseType::Invalid, "" },
-		{ "layer", -1, 0, BaseType::String, "" },
-		{ "default", 2, 0, BaseType::Invalid, "" },
-		{ "texcoord", 33, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", 9, 0, BaseType::Invalid, "" },
-		{ "vaddressmode", 10, 0, BaseType::Invalid, "" },
-		{ "filtertype", 11, 0, BaseType::Invalid, "" },
-		{ "framerange", -1, 0, BaseType::String, "" },
-		{ "frameoffset", -1, 0, BaseType::Integer, "0" },
-		{ "frameendaction", -1, 0, BaseType::String, "constant" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 34, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs105[] = {
-		{ "out", 35, 0, BaseType::Color3 },
-	};
-
-	// ND_gltf_image_color4_color4_1_0 (gltf_image)
-	inline constexpr TableParameter kParameters106[] = {
-		{ "file", BaseType::Filename, Space::None, "", true, "" },
-		{ "factor", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-		{ "pivot", BaseType::Vector2, Space::None, "0, 1", false, "" },
-		{ "scale", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "rotate", BaseType::Float, Space::None, "0", false, "" },
-		{ "offset", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "operationorder", BaseType::Integer, Space::None, "1", false, "" },
-		{ "uaddressmode", BaseType::String, Space::None, "periodic", true, "" },
-		{ "vaddressmode", BaseType::String, Space::None, "periodic", true, "" },
-		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
-	};
-	inline constexpr TableNode kNodes106[] = {
-		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "factor", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "default", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "scale", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "rotate", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "offset", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "operationorder", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "uaddressmode", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "vaddressmode", ColorSpace::Data, -1, 0, 0 },
-		{ 11, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_subtract_vector2", "place2d/N_subpivot", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_divide_vector2", "invert_scale", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_divide_vector2", "place2d/N_applyscale", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_multiply_float", "negate_rotate", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_rotate2d_vector2", "place2d/N_applyrot", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_multiply_vector2", "negate_offset", static_cast<ColorSpace>(1), -1, 10, 2 },
-		{ -1, "ND_subtract_vector2", "place2d/N_applyoffset", static_cast<ColorSpace>(1), -1, 12, 2 },
-		{ -1, "ND_add_vector2", "place2d/N_addpivot", static_cast<ColorSpace>(1), -1, 14, 2 },
-		{ -1, "ND_subtract_vector2", "place2d/N_applyoffset2", static_cast<ColorSpace>(1), -1, 16, 2 },
-		{ -1, "ND_rotate2d_vector2", "place2d/N_applyrot2", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_divide_vector2", "place2d/N_applyscale2", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_add_vector2", "place2d/N_addpivot2", static_cast<ColorSpace>(1), -1, 22, 2 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_10", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_9", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_8", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_7", static_cast<ColorSpace>(1), -1, 36, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_6", static_cast<ColorSpace>(1), -1, 40, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_5", static_cast<ColorSpace>(1), -1, 44, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_4", static_cast<ColorSpace>(1), -1, 48, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_3", static_cast<ColorSpace>(1), -1, 52, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_2", static_cast<ColorSpace>(1), -1, 56, 4 },
-		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_1", static_cast<ColorSpace>(1), -1, 60, 4 },
-		{ -1, "ND_image_color4", "image", static_cast<ColorSpace>(1), 0, 64, 10 },
-		{ -1, "ND_multiply_color4", "scale_image", static_cast<ColorSpace>(1), -1, 74, 2 },
-	};
-	inline constexpr TableInput kInputs106[] = {
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 12, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Float, "-1" },
-		{ "in", 14, 0, BaseType::Invalid, "" },
-		{ "amount", 15, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector2, "-1, 1" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "in1", 18, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "in1", 12, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "in", 20, 0, BaseType::Invalid, "" },
-		{ "amount", 15, 0, BaseType::Invalid, "" },
-		{ "in1", 21, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "in1", 22, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 24, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 25, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 26, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 27, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 28, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 29, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 30, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", 23, 0, BaseType::Invalid, "" },
-		{ "in2", 31, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 8, 0, BaseType::Invalid, "" },
-		{ "in1", 19, 0, BaseType::Invalid, "" },
-		{ "in2", 32, 0, BaseType::Invalid, "" },
-		{ "file", 0, 0, BaseType::Invalid, "" },
-		{ "layer", -1, 0, BaseType::String, "" },
-		{ "default", 2, 0, BaseType::Invalid, "" },
-		{ "texcoord", 33, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", 9, 0, BaseType::Invalid, "" },
-		{ "vaddressmode", 10, 0, BaseType::Invalid, "" },
-		{ "filtertype", 11, 0, BaseType::Invalid, "" },
-		{ "framerange", -1, 0, BaseType::String, "" },
-		{ "frameoffset", -1, 0, BaseType::Integer, "0" },
-		{ "frameendaction", -1, 0, BaseType::String, "constant" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 34, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs106[] = {
-		{ "out", 35, 0, BaseType::Color4 },
-	};
-
-	// ND_gltf_image_float_float_1_0 (gltf_image)
-	inline constexpr TableParameter kParameters107[] = {
-		{ "file", BaseType::Filename, Space::None, "", true, "" },
-		{ "factor", BaseType::Float, Space::None, "1", false, "" },
-		{ "default", BaseType::Float, Space::None, "0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "pivot", BaseType::Vector2, Space::None, "0, 1", false, "" },
 		{ "scale", BaseType::Vector2, Space::None, "1, 1", false, "" },
@@ -6279,8 +6320,8 @@
 		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_3", static_cast<ColorSpace>(1), -1, 52, 4 },
 		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_2", static_cast<ColorSpace>(1), -1, 56, 4 },
 		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_1", static_cast<ColorSpace>(1), -1, 60, 4 },
-		{ -1, "ND_image_float", "image", static_cast<ColorSpace>(0), 0, 64, 10 },
-		{ -1, "ND_multiply_float", "scale_image", static_cast<ColorSpace>(1), -1, 74, 2 },
+		{ -1, "ND_image_color3", "image", static_cast<ColorSpace>(1), 0, 64, 10 },
+		{ -1, "ND_multiply_color3", "scale_image", static_cast<ColorSpace>(1), -1, 74, 2 },
 	};
 	inline constexpr TableInput kInputs107[] = {
 		{ "in1", 3, 0, BaseType::Invalid, "" },
@@ -6361,11 +6402,281 @@
 		{ "in2", 34, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs107[] = {
+		{ "out", 35, 0, BaseType::Color3 },
+	};
+
+	// ND_gltf_image_color4_color4_1_0 (gltf_image)
+	inline constexpr TableParameter kParameters108[] = {
+		{ "file", BaseType::Filename, Space::None, "", true, "" },
+		{ "factor", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+		{ "pivot", BaseType::Vector2, Space::None, "0, 1", false, "" },
+		{ "scale", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "rotate", BaseType::Float, Space::None, "0", false, "" },
+		{ "offset", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "operationorder", BaseType::Integer, Space::None, "1", false, "" },
+		{ "uaddressmode", BaseType::String, Space::None, "periodic", true, "" },
+		{ "vaddressmode", BaseType::String, Space::None, "periodic", true, "" },
+		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
+	};
+	inline constexpr TableNode kNodes108[] = {
+		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "factor", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "default", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "scale", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "rotate", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "offset", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "operationorder", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "uaddressmode", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "vaddressmode", ColorSpace::Data, -1, 0, 0 },
+		{ 11, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_subtract_vector2", "place2d/N_subpivot", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_divide_vector2", "invert_scale", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_divide_vector2", "place2d/N_applyscale", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_multiply_float", "negate_rotate", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_rotate2d_vector2", "place2d/N_applyrot", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_multiply_vector2", "negate_offset", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_subtract_vector2", "place2d/N_applyoffset", static_cast<ColorSpace>(1), -1, 12, 2 },
+		{ -1, "ND_add_vector2", "place2d/N_addpivot", static_cast<ColorSpace>(1), -1, 14, 2 },
+		{ -1, "ND_subtract_vector2", "place2d/N_applyoffset2", static_cast<ColorSpace>(1), -1, 16, 2 },
+		{ -1, "ND_rotate2d_vector2", "place2d/N_applyrot2", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_divide_vector2", "place2d/N_applyscale2", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_add_vector2", "place2d/N_addpivot2", static_cast<ColorSpace>(1), -1, 22, 2 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_10", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_9", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_8", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_7", static_cast<ColorSpace>(1), -1, 36, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_6", static_cast<ColorSpace>(1), -1, 40, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_5", static_cast<ColorSpace>(1), -1, 44, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_4", static_cast<ColorSpace>(1), -1, 48, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_3", static_cast<ColorSpace>(1), -1, 52, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_2", static_cast<ColorSpace>(1), -1, 56, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_1", static_cast<ColorSpace>(1), -1, 60, 4 },
+		{ -1, "ND_image_color4", "image", static_cast<ColorSpace>(1), 0, 64, 10 },
+		{ -1, "ND_multiply_color4", "scale_image", static_cast<ColorSpace>(1), -1, 74, 2 },
+	};
+	inline constexpr TableInput kInputs108[] = {
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 12, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "-1" },
+		{ "in", 14, 0, BaseType::Invalid, "" },
+		{ "amount", 15, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector2, "-1, 1" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "in1", 18, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", 12, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "in", 20, 0, BaseType::Invalid, "" },
+		{ "amount", 15, 0, BaseType::Invalid, "" },
+		{ "in1", 21, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "in1", 22, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 24, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 25, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 26, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 27, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 28, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 29, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 30, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", 23, 0, BaseType::Invalid, "" },
+		{ "in2", 31, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", 19, 0, BaseType::Invalid, "" },
+		{ "in2", 32, 0, BaseType::Invalid, "" },
+		{ "file", 0, 0, BaseType::Invalid, "" },
+		{ "layer", -1, 0, BaseType::String, "" },
+		{ "default", 2, 0, BaseType::Invalid, "" },
+		{ "texcoord", 33, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", 9, 0, BaseType::Invalid, "" },
+		{ "vaddressmode", 10, 0, BaseType::Invalid, "" },
+		{ "filtertype", 11, 0, BaseType::Invalid, "" },
+		{ "framerange", -1, 0, BaseType::String, "" },
+		{ "frameoffset", -1, 0, BaseType::Integer, "0" },
+		{ "frameendaction", -1, 0, BaseType::String, "constant" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 34, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs108[] = {
+		{ "out", 35, 0, BaseType::Color4 },
+	};
+
+	// ND_gltf_image_float_float_1_0 (gltf_image)
+	inline constexpr TableParameter kParameters109[] = {
+		{ "file", BaseType::Filename, Space::None, "", true, "" },
+		{ "factor", BaseType::Float, Space::None, "1", false, "" },
+		{ "default", BaseType::Float, Space::None, "0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+		{ "pivot", BaseType::Vector2, Space::None, "0, 1", false, "" },
+		{ "scale", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "rotate", BaseType::Float, Space::None, "0", false, "" },
+		{ "offset", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "operationorder", BaseType::Integer, Space::None, "0", false, "" },
+		{ "uaddressmode", BaseType::String, Space::None, "periodic", true, "" },
+		{ "vaddressmode", BaseType::String, Space::None, "periodic", true, "" },
+		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
+	};
+	inline constexpr TableNode kNodes109[] = {
+		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "factor", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "default", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "scale", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "rotate", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "offset", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "operationorder", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "uaddressmode", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "vaddressmode", ColorSpace::Data, -1, 0, 0 },
+		{ 11, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_subtract_vector2", "place2d/N_subpivot", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_divide_vector2", "invert_scale", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_divide_vector2", "place2d/N_applyscale", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_multiply_float", "negate_rotate", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_rotate2d_vector2", "place2d/N_applyrot", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_multiply_vector2", "negate_offset", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_subtract_vector2", "place2d/N_applyoffset", static_cast<ColorSpace>(1), -1, 12, 2 },
+		{ -1, "ND_add_vector2", "place2d/N_addpivot", static_cast<ColorSpace>(1), -1, 14, 2 },
+		{ -1, "ND_subtract_vector2", "place2d/N_applyoffset2", static_cast<ColorSpace>(1), -1, 16, 2 },
+		{ -1, "ND_rotate2d_vector2", "place2d/N_applyrot2", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_divide_vector2", "place2d/N_applyscale2", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_add_vector2", "place2d/N_addpivot2", static_cast<ColorSpace>(1), -1, 22, 2 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_10", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_9", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_8", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_7", static_cast<ColorSpace>(1), -1, 36, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_6", static_cast<ColorSpace>(1), -1, 40, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_5", static_cast<ColorSpace>(1), -1, 44, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_4", static_cast<ColorSpace>(1), -1, 48, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_3", static_cast<ColorSpace>(1), -1, 52, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_2", static_cast<ColorSpace>(1), -1, 56, 4 },
+		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_1", static_cast<ColorSpace>(1), -1, 60, 4 },
+		{ -1, "ND_image_float", "image", static_cast<ColorSpace>(0), 0, 64, 10 },
+		{ -1, "ND_multiply_float", "scale_image", static_cast<ColorSpace>(1), -1, 74, 2 },
+	};
+	inline constexpr TableInput kInputs109[] = {
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 12, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "-1" },
+		{ "in", 14, 0, BaseType::Invalid, "" },
+		{ "amount", 15, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector2, "-1, 1" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "in1", 18, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", 12, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "in", 20, 0, BaseType::Invalid, "" },
+		{ "amount", 15, 0, BaseType::Invalid, "" },
+		{ "in1", 21, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "in1", 22, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 24, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 25, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 26, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 27, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 28, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 29, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 30, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", 23, 0, BaseType::Invalid, "" },
+		{ "in2", 31, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 8, 0, BaseType::Invalid, "" },
+		{ "in1", 19, 0, BaseType::Invalid, "" },
+		{ "in2", 32, 0, BaseType::Invalid, "" },
+		{ "file", 0, 0, BaseType::Invalid, "" },
+		{ "layer", -1, 0, BaseType::String, "" },
+		{ "default", 2, 0, BaseType::Invalid, "" },
+		{ "texcoord", 33, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", 9, 0, BaseType::Invalid, "" },
+		{ "vaddressmode", 10, 0, BaseType::Invalid, "" },
+		{ "filtertype", 11, 0, BaseType::Invalid, "" },
+		{ "framerange", -1, 0, BaseType::String, "" },
+		{ "frameoffset", -1, 0, BaseType::Integer, "0" },
+		{ "frameendaction", -1, 0, BaseType::String, "constant" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 34, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs109[] = {
 		{ "out", 35, 0, BaseType::Float },
 	};
 
 	// ND_gltf_image_vector3_vector3_1_0 (gltf_image)
-	inline constexpr TableParameter kParameters108[] = {
+	inline constexpr TableParameter kParameters110[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
@@ -6378,7 +6689,7 @@
 		{ "vaddressmode", BaseType::String, Space::None, "periodic", true, "" },
 		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
 	};
-	inline constexpr TableNode kNodes108[] = {
+	inline constexpr TableNode kNodes110[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -6414,7 +6725,7 @@
 		{ -1, "ND_ifgreater_vector2I", "place2d/N_switch_operationorder/ifgreater_1", static_cast<ColorSpace>(1), -1, 60, 4 },
 		{ -1, "ND_image_vector3", "image", static_cast<ColorSpace>(0), 0, 64, 10 },
 	};
-	inline constexpr TableInput kInputs108[] = {
+	inline constexpr TableInput kInputs110[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
@@ -6490,12 +6801,12 @@
 		{ "frameoffset", -1, 0, BaseType::Integer, "0" },
 		{ "frameendaction", -1, 0, BaseType::String, "constant" },
 	};
-	inline constexpr TableOutput kOutputs108[] = {
+	inline constexpr TableOutput kOutputs110[] = {
 		{ "out", 33, 0, BaseType::Vector3 },
 	};
 
 	// ND_gltf_iridescence_thickness_float_1_0 (gltf_iridescence_thickness)
-	inline constexpr TableParameter kParameters109[] = {
+	inline constexpr TableParameter kParameters111[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
@@ -6509,7 +6820,7 @@
 		{ "thicknessMin", BaseType::Float, Space::None, "100", false, "" },
 		{ "thicknessMax", BaseType::Float, Space::None, "400", false, "" },
 	};
-	inline constexpr TableNode kNodes109[] = {
+	inline constexpr TableNode kNodes111[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -6548,7 +6859,7 @@
 		{ -1, "ND_extract_vector3", "extract", static_cast<ColorSpace>(1), -1, 74, 2 },
 		{ -1, "ND_mix_float", "mixThickness", static_cast<ColorSpace>(1), -1, 76, 3 },
 	};
-	inline constexpr TableInput kInputs109[] = {
+	inline constexpr TableInput kInputs111[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
@@ -6629,12 +6940,12 @@
 		{ "bg", 11, 0, BaseType::Invalid, "" },
 		{ "mix", 35, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs109[] = {
+	inline constexpr TableOutput kOutputs111[] = {
 		{ "out", 36, 0, BaseType::Float },
 	};
 
 	// ND_gltf_normalmap_vector3_1_0 (gltf_normalmap)
-	inline constexpr TableParameter kParameters110[] = {
+	inline constexpr TableParameter kParameters112[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Vector3, Space::None, "0.5, 0.5, 1", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
@@ -6647,7 +6958,7 @@
 		{ "vaddressmode", BaseType::String, Space::None, "periodic", true, "" },
 		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
 	};
-	inline constexpr TableNode kNodes110[] = {
+	inline constexpr TableNode kNodes112[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -6687,7 +6998,7 @@
 		{ -1, "ND_bitangent_vector3", "geomprop_Bworld", static_cast<ColorSpace>(1), -1, 77, 2 },
 		{ -1, "ND_normalmap_float", "normalmap", static_cast<ColorSpace>(1), -1, 79, 5 },
 	};
-	inline constexpr TableInput kInputs110[] = {
+	inline constexpr TableInput kInputs112[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
@@ -6773,19 +7084,19 @@
 		{ "tangent", 35, 0, BaseType::Invalid, "" },
 		{ "bitangent", 36, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs110[] = {
+	inline constexpr TableOutput kOutputs112[] = {
 		{ "out", 37, 0, BaseType::Vector3 },
 	};
 
 	// ND_grid_color3 (grid)
-	inline constexpr TableParameter kParameters111[] = {
+	inline constexpr TableParameter kParameters113[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "thickness", BaseType::Float, Space::None, "0.05", false, "" },
 		{ "staggered", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes111[] = {
+	inline constexpr TableNode kNodes113[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
@@ -6814,7 +7125,7 @@
 		{ -1, "ND_subtract_float", "inv_result", static_cast<ColorSpace>(1), -1, 46, 2 },
 		{ -1, "ND_combine3_color3", "to_rgb/combine", static_cast<ColorSpace>(1), -1, 48, 3 },
 	};
-	inline constexpr TableInput kInputs111[] = {
+	inline constexpr TableInput kInputs113[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 5, 0, BaseType::Invalid, "" },
@@ -6867,17 +7178,17 @@
 		{ "in2", 25, 0, BaseType::Invalid, "" },
 		{ "in3", 25, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs111[] = {
+	inline constexpr TableOutput kOutputs113[] = {
 		{ "out", 26, 0, BaseType::Color3 },
 	};
 
 	// ND_hexagon_float (hexagon)
-	inline constexpr TableParameter kParameters112[] = {
+	inline constexpr TableParameter kParameters114[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "center", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "radius", BaseType::Float, Space::None, "0.5", false, "" },
 	};
-	inline constexpr TableNode kNodes112[] = {
+	inline constexpr TableNode kNodes114[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "center", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "radius", ColorSpace::Data, -1, 0, 0 },
@@ -6916,7 +7227,7 @@
 		{ -1, "ND_sqrt_float", "p3_sqrt", static_cast<ColorSpace>(1), -1, 63, 1 },
 		{ -1, "ND_ifgreater_float", "ifgreater_p3", static_cast<ColorSpace>(1), -1, 64, 4 },
 	};
-	inline constexpr TableInput kInputs112[] = {
+	inline constexpr TableInput kInputs114[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in", 3, 0, BaseType::Invalid, "" },
@@ -6986,16 +7297,16 @@
 		{ "in1", -1, 0, BaseType::Float, "0" },
 		{ "in2", -1, 0, BaseType::Float, "1" },
 	};
-	inline constexpr TableOutput kOutputs112[] = {
+	inline constexpr TableOutput kOutputs114[] = {
 		{ "out", 36, 0, BaseType::Float },
 	};
 
 	// ND_hsvadjust_color3 (hsvadjust)
-	inline constexpr TableParameter kParameters113[] = {
+	inline constexpr TableParameter kParameters115[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "amount", BaseType::Vector3, Space::None, "0, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes113[] = {
+	inline constexpr TableNode kNodes115[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_rgbtohsv_color3", "N_inhsv_color3", static_cast<ColorSpace>(1), -1, 0, 1 },
@@ -7010,7 +7321,7 @@
 		{ -1, "ND_multiply_color3", "N_tmp3_color3", static_cast<ColorSpace>(1), -1, 18, 2 },
 		{ -1, "ND_hsvtorgb_color3", "N_torgb_color3", static_cast<ColorSpace>(1), -1, 20, 1 },
 	};
-	inline constexpr TableInput kInputs113[] = {
+	inline constexpr TableInput kInputs115[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in", 1, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
@@ -7033,16 +7344,16 @@
 		{ "in2", 10, 0, BaseType::Invalid, "" },
 		{ "in", 11, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs113[] = {
+	inline constexpr TableOutput kOutputs115[] = {
 		{ "out", 12, 0, BaseType::Color3 },
 	};
 
 	// ND_hsvadjust_color4 (hsvadjust)
-	inline constexpr TableParameter kParameters114[] = {
+	inline constexpr TableParameter kParameters116[] = {
 		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "amount", BaseType::Vector3, Space::None, "0, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes114[] = {
+	inline constexpr TableNode kNodes116[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_rgbtohsv_color4", "N_inhsv_color4", static_cast<ColorSpace>(1), -1, 0, 1 },
@@ -7061,7 +7372,7 @@
 		{ -1, "ND_multiply_color4", "N_tmp3_color4", static_cast<ColorSpace>(1), -1, 28, 2 },
 		{ -1, "ND_hsvtorgb_color4", "N_torgb_color4", static_cast<ColorSpace>(1), -1, 30, 1 },
 	};
-	inline constexpr TableInput kInputs114[] = {
+	inline constexpr TableInput kInputs116[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in", 1, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
@@ -7094,18 +7405,18 @@
 		{ "in2", 14, 0, BaseType::Invalid, "" },
 		{ "in", 15, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs114[] = {
+	inline constexpr TableOutput kOutputs116[] = {
 		{ "out", 16, 0, BaseType::Color4 },
 	};
 
 	// ND_latlongimage (latlongimage)
-	inline constexpr TableParameter kParameters115[] = {
+	inline constexpr TableParameter kParameters117[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
 		{ "default", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "viewdir", BaseType::Vector3, Space::None, "0, 0, 1", false, "" },
 		{ "rotation", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes115[] = {
+	inline constexpr TableNode kNodes117[] = {
 		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "viewdir", ColorSpace::Data, -1, 0, 0 },
@@ -7124,7 +7435,7 @@
 		{ -1, "ND_combine2_vector2", "mapUvs", static_cast<ColorSpace>(1), -1, 21, 2 },
 		{ -1, "ND_image_color3", "envImage", static_cast<ColorSpace>(1), 0, 23, 10 },
 	};
-	inline constexpr TableInput kInputs115[] = {
+	inline constexpr TableInput kInputs117[] = {
 		{ "in1", 3, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "0.00277778" },
 		{ "in", 2, 0, BaseType::Invalid, "" },
@@ -7159,19 +7470,19 @@
 		{ "frameoffset", -1, 0, BaseType::Integer, "0" },
 		{ "frameendaction", -1, 0, BaseType::String, "constant" },
 	};
-	inline constexpr TableOutput kOutputs115[] = {
+	inline constexpr TableOutput kOutputs117[] = {
 		{ "out", 16, 0, BaseType::Color3 },
 	};
 
 	// ND_line_float (line)
-	inline constexpr TableParameter kParameters116[] = {
+	inline constexpr TableParameter kParameters118[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "center", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "radius", BaseType::Float, Space::None, "0.1", false, "" },
 		{ "point1", BaseType::Vector2, Space::None, "0.25, 0.25", false, "" },
 		{ "point2", BaseType::Vector2, Space::None, "0.75, 0.75", false, "" },
 	};
-	inline constexpr TableNode kNodes116[] = {
+	inline constexpr TableNode kNodes118[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "center", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "radius", ColorSpace::Data, -1, 0, 0 },
@@ -7189,7 +7500,7 @@
 		{ -1, "ND_magnitude_vector2", "distance/N_mtlxmagnitude", static_cast<ColorSpace>(1), -1, 19, 1 },
 		{ -1, "ND_ifgreater_float", "dist_comp", static_cast<ColorSpace>(1), -1, 20, 4 },
 	};
-	inline constexpr TableInput kInputs116[] = {
+	inline constexpr TableInput kInputs118[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 5, 0, BaseType::Invalid, "" },
@@ -7215,16 +7526,16 @@
 		{ "in1", -1, 0, BaseType::Float, "0" },
 		{ "in2", -1, 0, BaseType::Float, "1" },
 	};
-	inline constexpr TableOutput kOutputs116[] = {
+	inline constexpr TableOutput kOutputs118[] = {
 		{ "out", 15, 0, BaseType::Float },
 	};
 
 	// ND_logical_xor (xor)
-	inline constexpr TableParameter kParameters117[] = {
+	inline constexpr TableParameter kParameters119[] = {
 		{ "in1", BaseType::Boolean, Space::None, "false", false, "" },
 		{ "in2", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes117[] = {
+	inline constexpr TableNode kNodes119[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_logical_not", "not_in2", static_cast<ColorSpace>(1), -1, 0, 1 },
@@ -7233,7 +7544,7 @@
 		{ -1, "ND_logical_and", "in2_and_not_in1", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_logical_or", "or", static_cast<ColorSpace>(1), -1, 6, 2 },
 	};
-	inline constexpr TableInput kInputs117[] = {
+	inline constexpr TableInput kInputs119[] = {
 		{ "in", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
@@ -7243,15 +7554,15 @@
 		{ "in1", 3, 0, BaseType::Invalid, "" },
 		{ "in2", 5, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs117[] = {
+	inline constexpr TableOutput kOutputs119[] = {
 		{ "out", 6, 0, BaseType::Boolean },
 	};
 
 	// ND_maxcomponent_color3 (maxcomponent)
-	inline constexpr TableParameter kParameters118[] = {
+	inline constexpr TableParameter kParameters120[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 	};
-	inline constexpr TableNode kNodes118[] = {
+	inline constexpr TableNode kNodes120[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_extract_color3", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_extract_color3", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
@@ -7259,7 +7570,7 @@
 		{ -1, "ND_max_float", "N_max_01", static_cast<ColorSpace>(1), -1, 6, 2 },
 		{ -1, "ND_max_float", "N_max", static_cast<ColorSpace>(1), -1, 8, 2 },
 	};
-	inline constexpr TableInput kInputs118[] = {
+	inline constexpr TableInput kInputs120[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -7271,15 +7582,15 @@
 		{ "in1", 4, 0, BaseType::Invalid, "" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs118[] = {
+	inline constexpr TableOutput kOutputs120[] = {
 		{ "out", 5, 0, BaseType::Float },
 	};
 
 	// ND_maxcomponent_color4 (maxcomponent)
-	inline constexpr TableParameter kParameters119[] = {
+	inline constexpr TableParameter kParameters121[] = {
 		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 	};
-	inline constexpr TableNode kNodes119[] = {
+	inline constexpr TableNode kNodes121[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_extract_color4", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_extract_color4", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
@@ -7289,60 +7600,6 @@
 		{ -1, "ND_max_float", "N_max_23", static_cast<ColorSpace>(1), -1, 10, 2 },
 		{ -1, "ND_max_float", "N_max", static_cast<ColorSpace>(1), -1, 12, 2 },
 	};
-	inline constexpr TableInput kInputs119[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "3" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 6, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs119[] = {
-		{ "out", 7, 0, BaseType::Float },
-	};
-
-	// ND_maxcomponent_vector2 (maxcomponent)
-	inline constexpr TableParameter kParameters120[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes120[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector2", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector2", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_max_float", "N_max", static_cast<ColorSpace>(1), -1, 4, 2 },
-	};
-	inline constexpr TableInput kInputs120[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs120[] = {
-		{ "out", 3, 0, BaseType::Float },
-	};
-
-	// ND_maxcomponent_vector3 (maxcomponent)
-	inline constexpr TableParameter kParameters121[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes121[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector3", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_max_float", "N_max_01", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_max_float", "N_max", static_cast<ColorSpace>(1), -1, 8, 2 },
-	};
 	inline constexpr TableInput kInputs121[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
@@ -7350,36 +7607,6 @@
 		{ "index", -1, 0, BaseType::Integer, "1" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 3, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs121[] = {
-		{ "out", 5, 0, BaseType::Float },
-	};
-
-	// ND_maxcomponent_vector4 (maxcomponent)
-	inline constexpr TableParameter kParameters122[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes122[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector4", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector4", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector4", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_vector4", "N_separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_max_float", "N_max_01", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_max_float", "N_max_23", static_cast<ColorSpace>(1), -1, 10, 2 },
-		{ -1, "ND_max_float", "N_max", static_cast<ColorSpace>(1), -1, 12, 2 },
-	};
-	inline constexpr TableInput kInputs122[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "3" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
@@ -7389,21 +7616,43 @@
 		{ "in1", 5, 0, BaseType::Invalid, "" },
 		{ "in2", 6, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs122[] = {
+	inline constexpr TableOutput kOutputs121[] = {
 		{ "out", 7, 0, BaseType::Float },
 	};
 
-	// ND_mincomponent_color3 (mincomponent)
+	// ND_maxcomponent_vector2 (maxcomponent)
+	inline constexpr TableParameter kParameters122[] = {
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes122[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector2", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector2", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_max_float", "N_max", static_cast<ColorSpace>(1), -1, 4, 2 },
+	};
+	inline constexpr TableInput kInputs122[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs122[] = {
+		{ "out", 3, 0, BaseType::Float },
+	};
+
+	// ND_maxcomponent_vector3 (maxcomponent)
 	inline constexpr TableParameter kParameters123[] = {
-		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes123[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_color3", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_color3", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_color3", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_min_float", "N_min_01", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_min_float", "N_min", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_extract_vector3", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector3", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_max_float", "N_max_01", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_max_float", "N_max", static_cast<ColorSpace>(1), -1, 8, 2 },
 	};
 	inline constexpr TableInput kInputs123[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -7421,19 +7670,19 @@
 		{ "out", 5, 0, BaseType::Float },
 	};
 
-	// ND_mincomponent_color4 (mincomponent)
+	// ND_maxcomponent_vector4 (maxcomponent)
 	inline constexpr TableParameter kParameters124[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes124[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_color4", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_color4", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_color4", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_color4", "N_separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_min_float", "N_min_01", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_min_float", "N_min_23", static_cast<ColorSpace>(1), -1, 10, 2 },
-		{ -1, "ND_min_float", "N_min", static_cast<ColorSpace>(1), -1, 12, 2 },
+		{ -1, "ND_extract_vector4", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector4", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector4", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_vector4", "N_separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_max_float", "N_max_01", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_max_float", "N_max_23", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_max_float", "N_max", static_cast<ColorSpace>(1), -1, 12, 2 },
 	};
 	inline constexpr TableInput kInputs124[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -7455,41 +7704,19 @@
 		{ "out", 7, 0, BaseType::Float },
 	};
 
-	// ND_mincomponent_vector2 (mincomponent)
+	// ND_mincomponent_color3 (mincomponent)
 	inline constexpr TableParameter kParameters125[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes125[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector2", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector2", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_min_float", "N_min", static_cast<ColorSpace>(1), -1, 4, 2 },
-	};
-	inline constexpr TableInput kInputs125[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs125[] = {
-		{ "out", 3, 0, BaseType::Float },
-	};
-
-	// ND_mincomponent_vector3 (mincomponent)
-	inline constexpr TableParameter kParameters126[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes126[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector3", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_color3", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color3", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_color3", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_min_float", "N_min_01", static_cast<ColorSpace>(1), -1, 6, 2 },
 		{ -1, "ND_min_float", "N_min", static_cast<ColorSpace>(1), -1, 8, 2 },
 	};
-	inline constexpr TableInput kInputs126[] = {
+	inline constexpr TableInput kInputs125[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -7501,25 +7728,25 @@
 		{ "in1", 4, 0, BaseType::Invalid, "" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs126[] = {
+	inline constexpr TableOutput kOutputs125[] = {
 		{ "out", 5, 0, BaseType::Float },
 	};
 
-	// ND_mincomponent_vector4 (mincomponent)
-	inline constexpr TableParameter kParameters127[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+	// ND_mincomponent_color4 (mincomponent)
+	inline constexpr TableParameter kParameters126[] = {
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 	};
-	inline constexpr TableNode kNodes127[] = {
+	inline constexpr TableNode kNodes126[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector4", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector4", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector4", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_vector4", "N_separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_extract_color4", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color4", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_color4", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_color4", "N_separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
 		{ -1, "ND_min_float", "N_min_01", static_cast<ColorSpace>(1), -1, 8, 2 },
 		{ -1, "ND_min_float", "N_min_23", static_cast<ColorSpace>(1), -1, 10, 2 },
 		{ -1, "ND_min_float", "N_min", static_cast<ColorSpace>(1), -1, 12, 2 },
 	};
-	inline constexpr TableInput kInputs127[] = {
+	inline constexpr TableInput kInputs126[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -7535,17 +7762,101 @@
 		{ "in1", 5, 0, BaseType::Invalid, "" },
 		{ "in2", 6, 0, BaseType::Invalid, "" },
 	};
+	inline constexpr TableOutput kOutputs126[] = {
+		{ "out", 7, 0, BaseType::Float },
+	};
+
+	// ND_mincomponent_vector2 (mincomponent)
+	inline constexpr TableParameter kParameters127[] = {
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes127[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector2", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector2", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_min_float", "N_min", static_cast<ColorSpace>(1), -1, 4, 2 },
+	};
+	inline constexpr TableInput kInputs127[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+	};
 	inline constexpr TableOutput kOutputs127[] = {
+		{ "out", 3, 0, BaseType::Float },
+	};
+
+	// ND_mincomponent_vector3 (mincomponent)
+	inline constexpr TableParameter kParameters128[] = {
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes128[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector3", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector3", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_min_float", "N_min_01", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_min_float", "N_min", static_cast<ColorSpace>(1), -1, 8, 2 },
+	};
+	inline constexpr TableInput kInputs128[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 3, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs128[] = {
+		{ "out", 5, 0, BaseType::Float },
+	};
+
+	// ND_mincomponent_vector4 (mincomponent)
+	inline constexpr TableParameter kParameters129[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes129[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector4", "N_separate/N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector4", "N_separate/N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector4", "N_separate/N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_vector4", "N_separate/N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_min_float", "N_min_01", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_min_float", "N_min_23", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_min_float", "N_min", static_cast<ColorSpace>(1), -1, 12, 2 },
+	};
+	inline constexpr TableInput kInputs129[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "3" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 2, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 6, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs129[] = {
 		{ "out", 7, 0, BaseType::Float },
 	};
 
 	// ND_noise2d_color3 (noise2d)
-	inline constexpr TableParameter kParameters128[] = {
+	inline constexpr TableParameter kParameters130[] = {
 		{ "amplitude", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
-	inline constexpr TableNode kNodes128[] = {
+	inline constexpr TableNode kNodes130[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -7554,79 +7865,6 @@
 		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 5, 2 },
 		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 7, 2 },
 		{ -1, "ND_combine3_color3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 9, 3 },
-	};
-	inline constexpr TableInput kInputs128[] = {
-		{ "amplitude", 0, 0, BaseType::Invalid, "" },
-		{ "pivot", 1, 0, BaseType::Invalid, "" },
-		{ "texcoord", 2, 0, BaseType::Invalid, "" },
-		{ "in", 3, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 3, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 3, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in3", 6, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs128[] = {
-		{ "out", 7, 0, BaseType::Color3 },
-	};
-
-	// ND_noise2d_color3FA (noise2d)
-	inline constexpr TableParameter kParameters129[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-	};
-	inline constexpr TableNode kNodes129[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_noise2d_vector3", "N_noise2d/N_noise2d", static_cast<ColorSpace>(1), -1, 3, 3 },
-		{ -1, "ND_extract_vector3", "N_noise2d/N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_extract_vector3", "N_noise2d/N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_extract_vector3", "N_noise2d/N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 10, 2 },
-		{ -1, "ND_combine3_color3", "N_noise2d/N_convert/combine", static_cast<ColorSpace>(1), -1, 12, 3 },
-	};
-	inline constexpr TableInput kInputs129[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "in3", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 3, 0, BaseType::Invalid, "" },
-		{ "pivot", 1, 0, BaseType::Invalid, "" },
-		{ "texcoord", 2, 0, BaseType::Invalid, "" },
-		{ "in", 4, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 4, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 4, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 6, 0, BaseType::Invalid, "" },
-		{ "in3", 7, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs129[] = {
-		{ "out", 8, 0, BaseType::Color3 },
-	};
-
-	// ND_noise2d_color4 (noise2d)
-	inline constexpr TableParameter kParameters130[] = {
-		{ "amplitude", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-	};
-	inline constexpr TableNode kNodes130[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_noise2d_vector4", "N_noise2d", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 3, 2 },
-		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 5, 2 },
-		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 7, 2 },
-		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 9, 2 },
-		{ -1, "ND_combine4_color4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 11, 4 },
 	};
 	inline constexpr TableInput kInputs130[] = {
 		{ "amplitude", 0, 0, BaseType::Invalid, "" },
@@ -7638,6 +7876,79 @@
 		{ "index", -1, 0, BaseType::Integer, "1" },
 		{ "in", 3, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in3", 6, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs130[] = {
+		{ "out", 7, 0, BaseType::Color3 },
+	};
+
+	// ND_noise2d_color3FA (noise2d)
+	inline constexpr TableParameter kParameters131[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes131[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_noise2d_vector3", "N_noise2d/N_noise2d", static_cast<ColorSpace>(1), -1, 3, 3 },
+		{ -1, "ND_extract_vector3", "N_noise2d/N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_extract_vector3", "N_noise2d/N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_extract_vector3", "N_noise2d/N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 10, 2 },
+		{ -1, "ND_combine3_color3", "N_noise2d/N_convert/combine", static_cast<ColorSpace>(1), -1, 12, 3 },
+	};
+	inline constexpr TableInput kInputs131[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in3", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 3, 0, BaseType::Invalid, "" },
+		{ "pivot", 1, 0, BaseType::Invalid, "" },
+		{ "texcoord", 2, 0, BaseType::Invalid, "" },
+		{ "in", 4, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 4, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 4, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 6, 0, BaseType::Invalid, "" },
+		{ "in3", 7, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs131[] = {
+		{ "out", 8, 0, BaseType::Color3 },
+	};
+
+	// ND_noise2d_color4 (noise2d)
+	inline constexpr TableParameter kParameters132[] = {
+		{ "amplitude", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes132[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_noise2d_vector4", "N_noise2d", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_0", static_cast<ColorSpace>(1), -1, 3, 2 },
+		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_1", static_cast<ColorSpace>(1), -1, 5, 2 },
+		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 7, 2 },
+		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 9, 2 },
+		{ -1, "ND_combine4_color4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 11, 4 },
+	};
+	inline constexpr TableInput kInputs132[] = {
+		{ "amplitude", 0, 0, BaseType::Invalid, "" },
+		{ "pivot", 1, 0, BaseType::Invalid, "" },
+		{ "texcoord", 2, 0, BaseType::Invalid, "" },
+		{ "in", 3, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 3, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 3, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
 		{ "in", 3, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "3" },
 		{ "in1", 4, 0, BaseType::Invalid, "" },
@@ -7645,17 +7956,17 @@
 		{ "in3", 6, 0, BaseType::Invalid, "" },
 		{ "in4", 7, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs130[] = {
+	inline constexpr TableOutput kOutputs132[] = {
 		{ "out", 8, 0, BaseType::Color4 },
 	};
 
 	// ND_noise2d_color4FA (noise2d)
-	inline constexpr TableParameter kParameters131[] = {
+	inline constexpr TableParameter kParameters133[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
-	inline constexpr TableNode kNodes131[] = {
+	inline constexpr TableNode kNodes133[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
@@ -7667,7 +7978,7 @@
 		{ -1, "ND_extract_vector4", "N_noise2d/N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 13, 2 },
 		{ -1, "ND_combine4_color4", "N_noise2d/N_convert/combine", static_cast<ColorSpace>(1), -1, 15, 4 },
 	};
-	inline constexpr TableInput kInputs131[] = {
+	inline constexpr TableInput kInputs133[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -7688,60 +7999,11 @@
 		{ "in3", 7, 0, BaseType::Invalid, "" },
 		{ "in4", 8, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs131[] = {
+	inline constexpr TableOutput kOutputs133[] = {
 		{ "out", 9, 0, BaseType::Color4 },
 	};
 
 	// ND_noise2d_vector2FA (noise2d)
-	inline constexpr TableParameter kParameters132[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-	};
-	inline constexpr TableNode kNodes132[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine2_vector2", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_noise2d_vector2", "N_noise2d", static_cast<ColorSpace>(1), -1, 2, 3 },
-	};
-	inline constexpr TableInput kInputs132[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 3, 0, BaseType::Invalid, "" },
-		{ "pivot", 1, 0, BaseType::Invalid, "" },
-		{ "texcoord", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs132[] = {
-		{ "out", 4, 0, BaseType::Vector2 },
-	};
-
-	// ND_noise2d_vector3FA (noise2d)
-	inline constexpr TableParameter kParameters133[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-	};
-	inline constexpr TableNode kNodes133[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_noise2d_vector3", "N_noise2d", static_cast<ColorSpace>(1), -1, 3, 3 },
-	};
-	inline constexpr TableInput kInputs133[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "in3", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 3, 0, BaseType::Invalid, "" },
-		{ "pivot", 1, 0, BaseType::Invalid, "" },
-		{ "texcoord", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs133[] = {
-		{ "out", 4, 0, BaseType::Vector3 },
-	};
-
-	// ND_noise2d_vector4FA (noise2d)
 	inline constexpr TableParameter kParameters134[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
@@ -7751,10 +8013,59 @@
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine2_vector2", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_noise2d_vector2", "N_noise2d", static_cast<ColorSpace>(1), -1, 2, 3 },
+	};
+	inline constexpr TableInput kInputs134[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 3, 0, BaseType::Invalid, "" },
+		{ "pivot", 1, 0, BaseType::Invalid, "" },
+		{ "texcoord", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs134[] = {
+		{ "out", 4, 0, BaseType::Vector2 },
+	};
+
+	// ND_noise2d_vector3FA (noise2d)
+	inline constexpr TableParameter kParameters135[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes135[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_noise2d_vector3", "N_noise2d", static_cast<ColorSpace>(1), -1, 3, 3 },
+	};
+	inline constexpr TableInput kInputs135[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in3", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 3, 0, BaseType::Invalid, "" },
+		{ "pivot", 1, 0, BaseType::Invalid, "" },
+		{ "texcoord", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs135[] = {
+		{ "out", 4, 0, BaseType::Vector3 },
+	};
+
+	// ND_noise2d_vector4FA (noise2d)
+	inline constexpr TableParameter kParameters136[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes136[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_combine4_vector4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 4 },
 		{ -1, "ND_noise2d_vector4", "N_noise2d", static_cast<ColorSpace>(1), -1, 4, 3 },
 	};
-	inline constexpr TableInput kInputs134[] = {
+	inline constexpr TableInput kInputs136[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -7763,17 +8074,17 @@
 		{ "pivot", 1, 0, BaseType::Invalid, "" },
 		{ "texcoord", 2, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs134[] = {
+	inline constexpr TableOutput kOutputs136[] = {
 		{ "out", 4, 0, BaseType::Vector4 },
 	};
 
 	// ND_noise3d_color3 (noise3d)
-	inline constexpr TableParameter kParameters135[] = {
+	inline constexpr TableParameter kParameters137[] = {
 		{ "amplitude", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 	};
-	inline constexpr TableNode kNodes135[] = {
+	inline constexpr TableNode kNodes137[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
@@ -7783,7 +8094,7 @@
 		{ -1, "ND_extract_vector3", "N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 7, 2 },
 		{ -1, "ND_combine3_color3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 9, 3 },
 	};
-	inline constexpr TableInput kInputs135[] = {
+	inline constexpr TableInput kInputs137[] = {
 		{ "amplitude", 0, 0, BaseType::Invalid, "" },
 		{ "pivot", 1, 0, BaseType::Invalid, "" },
 		{ "position", 2, 0, BaseType::Invalid, "" },
@@ -7797,17 +8108,17 @@
 		{ "in2", 5, 0, BaseType::Invalid, "" },
 		{ "in3", 6, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs135[] = {
+	inline constexpr TableOutput kOutputs137[] = {
 		{ "out", 7, 0, BaseType::Color3 },
 	};
 
 	// ND_noise3d_color3FA (noise3d)
-	inline constexpr TableParameter kParameters136[] = {
+	inline constexpr TableParameter kParameters138[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 	};
-	inline constexpr TableNode kNodes136[] = {
+	inline constexpr TableNode kNodes138[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
@@ -7818,7 +8129,7 @@
 		{ -1, "ND_extract_vector3", "N_noise3d/N_convert/separate/N_extract_2", static_cast<ColorSpace>(1), -1, 10, 2 },
 		{ -1, "ND_combine3_color3", "N_noise3d/N_convert/combine", static_cast<ColorSpace>(1), -1, 12, 3 },
 	};
-	inline constexpr TableInput kInputs136[] = {
+	inline constexpr TableInput kInputs138[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -7835,17 +8146,17 @@
 		{ "in2", 6, 0, BaseType::Invalid, "" },
 		{ "in3", 7, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs136[] = {
+	inline constexpr TableOutput kOutputs138[] = {
 		{ "out", 8, 0, BaseType::Color3 },
 	};
 
 	// ND_noise3d_color4 (noise3d)
-	inline constexpr TableParameter kParameters137[] = {
+	inline constexpr TableParameter kParameters139[] = {
 		{ "amplitude", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 	};
-	inline constexpr TableNode kNodes137[] = {
+	inline constexpr TableNode kNodes139[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
@@ -7856,7 +8167,7 @@
 		{ -1, "ND_extract_vector4", "N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 9, 2 },
 		{ -1, "ND_combine4_color4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 11, 4 },
 	};
-	inline constexpr TableInput kInputs137[] = {
+	inline constexpr TableInput kInputs139[] = {
 		{ "amplitude", 0, 0, BaseType::Invalid, "" },
 		{ "pivot", 1, 0, BaseType::Invalid, "" },
 		{ "position", 2, 0, BaseType::Invalid, "" },
@@ -7873,17 +8184,17 @@
 		{ "in3", 6, 0, BaseType::Invalid, "" },
 		{ "in4", 7, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs137[] = {
+	inline constexpr TableOutput kOutputs139[] = {
 		{ "out", 8, 0, BaseType::Color4 },
 	};
 
 	// ND_noise3d_color4FA (noise3d)
-	inline constexpr TableParameter kParameters138[] = {
+	inline constexpr TableParameter kParameters140[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 	};
-	inline constexpr TableNode kNodes138[] = {
+	inline constexpr TableNode kNodes140[] = {
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
@@ -7895,7 +8206,7 @@
 		{ -1, "ND_extract_vector4", "N_noise3d/N_convert/separate/N_extract_3", static_cast<ColorSpace>(1), -1, 13, 2 },
 		{ -1, "ND_combine4_color4", "N_noise3d/N_convert/combine", static_cast<ColorSpace>(1), -1, 15, 4 },
 	};
-	inline constexpr TableInput kInputs138[] = {
+	inline constexpr TableInput kInputs140[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -7916,60 +8227,11 @@
 		{ "in3", 7, 0, BaseType::Invalid, "" },
 		{ "in4", 8, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs138[] = {
+	inline constexpr TableOutput kOutputs140[] = {
 		{ "out", 9, 0, BaseType::Color4 },
 	};
 
 	// ND_noise3d_vector2FA (noise3d)
-	inline constexpr TableParameter kParameters139[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
-		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
-	};
-	inline constexpr TableNode kNodes139[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine2_vector2", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_noise3d_vector2", "N_noise3d", static_cast<ColorSpace>(1), -1, 2, 3 },
-	};
-	inline constexpr TableInput kInputs139[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 3, 0, BaseType::Invalid, "" },
-		{ "pivot", 1, 0, BaseType::Invalid, "" },
-		{ "position", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs139[] = {
-		{ "out", 4, 0, BaseType::Vector2 },
-	};
-
-	// ND_noise3d_vector3FA (noise3d)
-	inline constexpr TableParameter kParameters140[] = {
-		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
-		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
-		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
-	};
-	inline constexpr TableNode kNodes140[] = {
-		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_noise3d_vector3", "N_noise3d", static_cast<ColorSpace>(1), -1, 3, 3 },
-	};
-	inline constexpr TableInput kInputs140[] = {
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 0, 0, BaseType::Invalid, "" },
-		{ "in3", 0, 0, BaseType::Invalid, "" },
-		{ "amplitude", 3, 0, BaseType::Invalid, "" },
-		{ "pivot", 1, 0, BaseType::Invalid, "" },
-		{ "position", 2, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs140[] = {
-		{ "out", 4, 0, BaseType::Vector3 },
-	};
-
-	// ND_noise3d_vector4FA (noise3d)
 	inline constexpr TableParameter kParameters141[] = {
 		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
 		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
@@ -7979,10 +8241,59 @@
 		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine2_vector2", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_noise3d_vector2", "N_noise3d", static_cast<ColorSpace>(1), -1, 2, 3 },
+	};
+	inline constexpr TableInput kInputs141[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 3, 0, BaseType::Invalid, "" },
+		{ "pivot", 1, 0, BaseType::Invalid, "" },
+		{ "position", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs141[] = {
+		{ "out", 4, 0, BaseType::Vector2 },
+	};
+
+	// ND_noise3d_vector3FA (noise3d)
+	inline constexpr TableParameter kParameters142[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
+		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
+	};
+	inline constexpr TableNode kNodes142[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_combine3_vector3", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_noise3d_vector3", "N_noise3d", static_cast<ColorSpace>(1), -1, 3, 3 },
+	};
+	inline constexpr TableInput kInputs142[] = {
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 0, 0, BaseType::Invalid, "" },
+		{ "in3", 0, 0, BaseType::Invalid, "" },
+		{ "amplitude", 3, 0, BaseType::Invalid, "" },
+		{ "pivot", 1, 0, BaseType::Invalid, "" },
+		{ "position", 2, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs142[] = {
+		{ "out", 4, 0, BaseType::Vector3 },
+	};
+
+	// ND_noise3d_vector4FA (noise3d)
+	inline constexpr TableParameter kParameters143[] = {
+		{ "amplitude", BaseType::Float, Space::None, "1", false, "" },
+		{ "pivot", BaseType::Float, Space::None, "0", false, "" },
+		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
+	};
+	inline constexpr TableNode kNodes143[] = {
+		{ 0, "", "amplitude", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "position", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_combine4_vector4", "N_convert/combine", static_cast<ColorSpace>(1), -1, 0, 4 },
 		{ -1, "ND_noise3d_vector4", "N_noise3d", static_cast<ColorSpace>(1), -1, 4, 3 },
 	};
-	inline constexpr TableInput kInputs141[] = {
+	inline constexpr TableInput kInputs143[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in3", 0, 0, BaseType::Invalid, "" },
@@ -7991,16 +8302,16 @@
 		{ "pivot", 1, 0, BaseType::Invalid, "" },
 		{ "position", 2, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs141[] = {
+	inline constexpr TableOutput kOutputs143[] = {
 		{ "out", 4, 0, BaseType::Vector4 },
 	};
 
 	// ND_open_pbr_anisotropy (open_pbr_anisotropy)
-	inline constexpr TableParameter kParameters142[] = {
+	inline constexpr TableParameter kParameters144[] = {
 		{ "roughness", BaseType::Float, Space::None, "0", false, "" },
 		{ "anisotropy", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes142[] = {
+	inline constexpr TableNode kNodes144[] = {
 		{ 0, "", "roughness", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "anisotropy", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_multiply_float", "rough_sq", static_cast<ColorSpace>(1), -1, 0, 2 },
@@ -8013,7 +8324,7 @@
 		{ -1, "ND_multiply_float", "alpha_y", static_cast<ColorSpace>(1), -1, 13, 2 },
 		{ -1, "ND_combine2_vector2", "result", static_cast<ColorSpace>(1), -1, 15, 2 },
 	};
-	inline constexpr TableInput kInputs142[] = {
+	inline constexpr TableInput kInputs144[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in", 1, 0, BaseType::Invalid, "" },
@@ -8032,12 +8343,12 @@
 		{ "in1", 8, 0, BaseType::Invalid, "" },
 		{ "in2", 9, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs142[] = {
+	inline constexpr TableOutput kOutputs144[] = {
 		{ "out", 10, 0, BaseType::Vector2 },
 	};
 
 	// ND_open_pbr_surface_to_standard_surface (open_pbr_surface_to_standard_surface)
-	inline constexpr TableParameter kParameters143[] = {
+	inline constexpr TableParameter kParameters145[] = {
 		{ "base_weight", BaseType::Float, Space::None, "1", false, "" },
 		{ "base_color", BaseType::Color3, Space::None, "0.8, 0.8, 0.8", false, "" },
 		{ "base_diffuse_roughness", BaseType::Float, Space::None, "0", false, "" },
@@ -8075,7 +8386,7 @@
 		{ "geometry_opacity", BaseType::Float, Space::None, "1", false, "" },
 		{ "geometry_thin_walled", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes143[] = {
+	inline constexpr TableNode kNodes145[] = {
 		{ 0, "", "base_weight", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "base_color", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "base_diffuse_roughness", ColorSpace::Data, -1, 0, 0 },
@@ -8167,7 +8478,7 @@
 		{ -1, "ND_combine3_color3", "geometryOpacity/combine", static_cast<ColorSpace>(1), -1, 110, 3 },
 		{ -1, "ND_dot_boolean", "geometryThinWalled", static_cast<ColorSpace>(1), -1, 113, 2 },
 	};
-	inline constexpr TableInput kInputs143[] = {
+	inline constexpr TableInput kInputs145[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "note", -1, 0, BaseType::String, "" },
 		{ "in1", 27, 0, BaseType::Invalid, "" },
@@ -8284,7 +8595,7 @@
 		{ "in", 35, 0, BaseType::Invalid, "" },
 		{ "note", -1, 0, BaseType::String, "" },
 	};
-	inline constexpr TableOutput kOutputs143[] = {
+	inline constexpr TableOutput kOutputs145[] = {
 		{ "base_out", 36, 0, BaseType::Float },
 		{ "base_color_out", 55, 0, BaseType::Color3 },
 		{ "diffuse_roughness_out", 56, 0, BaseType::Float },
@@ -8323,12 +8634,12 @@
 	};
 
 	// ND_overlay_color3 (overlay)
-	inline constexpr TableParameter kParameters144[] = {
+	inline constexpr TableParameter kParameters146[] = {
 		{ "fg", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "bg", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "mix", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes144[] = {
+	inline constexpr TableNode kNodes146[] = {
 		{ 0, "", "fg", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "bg", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "mix", ColorSpace::Data, -1, 0, 0 },
@@ -8367,7 +8678,7 @@
 		{ -1, "ND_mix_float", "N_overlay_b/N_mix", static_cast<ColorSpace>(1), -1, 72, 3 },
 		{ -1, "ND_combine3_color3", "N_combine", static_cast<ColorSpace>(1), -1, 75, 3 },
 	};
-	inline constexpr TableInput kInputs144[] = {
+	inline constexpr TableInput kInputs146[] = {
 		{ "in", 1, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 1, 0, BaseType::Invalid, "" },
@@ -8447,17 +8758,17 @@
 		{ "in2", 26, 0, BaseType::Invalid, "" },
 		{ "in3", 35, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs144[] = {
+	inline constexpr TableOutput kOutputs146[] = {
 		{ "out", 36, 0, BaseType::Color3 },
 	};
 
 	// ND_overlay_color4 (overlay)
-	inline constexpr TableParameter kParameters145[] = {
+	inline constexpr TableParameter kParameters147[] = {
 		{ "fg", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "bg", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "mix", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes145[] = {
+	inline constexpr TableNode kNodes147[] = {
 		{ 0, "", "fg", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "bg", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "mix", ColorSpace::Data, -1, 0, 0 },
@@ -8507,7 +8818,7 @@
 		{ -1, "ND_mix_float", "N_overlay_a/N_mix", static_cast<ColorSpace>(1), -1, 97, 3 },
 		{ -1, "ND_combine4_color4", "N_combine", static_cast<ColorSpace>(1), -1, 100, 4 },
 	};
-	inline constexpr TableInput kInputs145[] = {
+	inline constexpr TableInput kInputs147[] = {
 		{ "in", 1, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 1, 0, BaseType::Invalid, "" },
@@ -8613,17 +8924,17 @@
 		{ "in3", 37, 0, BaseType::Invalid, "" },
 		{ "in4", 46, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs145[] = {
+	inline constexpr TableOutput kOutputs147[] = {
 		{ "out", 47, 0, BaseType::Color4 },
 	};
 
 	// ND_overlay_float (overlay)
-	inline constexpr TableParameter kParameters146[] = {
+	inline constexpr TableParameter kParameters148[] = {
 		{ "fg", BaseType::Float, Space::None, "0", false, "" },
 		{ "bg", BaseType::Float, Space::None, "0", false, "" },
 		{ "mix", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes146[] = {
+	inline constexpr TableNode kNodes148[] = {
 		{ 0, "", "fg", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "bg", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "mix", ColorSpace::Data, -1, 0, 0 },
@@ -8637,7 +8948,7 @@
 		{ -1, "ND_ifgreatereq_float", "N_ifgreatereq0_overlay_r", static_cast<ColorSpace>(1), -1, 14, 4 },
 		{ -1, "ND_mix_float", "N_mix", static_cast<ColorSpace>(1), -1, 18, 3 },
 	};
-	inline constexpr TableInput kInputs146[] = {
+	inline constexpr TableInput kInputs148[] = {
 		{ "in1", -1, 0, BaseType::Float, "1" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", -1, 0, BaseType::Float, "1" },
@@ -8660,12 +8971,12 @@
 		{ "bg", 1, 0, BaseType::Invalid, "" },
 		{ "mix", 2, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs146[] = {
+	inline constexpr TableOutput kOutputs148[] = {
 		{ "out", 11, 0, BaseType::Float },
 	};
 
 	// ND_place2d_vector2 (place2d)
-	inline constexpr TableParameter kParameters147[] = {
+	inline constexpr TableParameter kParameters149[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "pivot", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "scale", BaseType::Vector2, Space::None, "1, 1", false, "" },
@@ -8673,7 +8984,7 @@
 		{ "offset", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "operationorder", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes147[] = {
+	inline constexpr TableNode kNodes149[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "pivot", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "scale", ColorSpace::Data, -1, 0, 0 },
@@ -8700,7 +9011,7 @@
 		{ -1, "ND_ifgreater_vector2I", "N_switch_operationorder/ifgreater_2", static_cast<ColorSpace>(1), -1, 50, 4 },
 		{ -1, "ND_ifgreater_vector2I", "N_switch_operationorder/ifgreater_1", static_cast<ColorSpace>(1), -1, 54, 4 },
 	};
-	inline constexpr TableInput kInputs147[] = {
+	inline constexpr TableInput kInputs149[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 6, 0, BaseType::Invalid, "" },
@@ -8760,12 +9071,12 @@
 		{ "in1", 10, 0, BaseType::Invalid, "" },
 		{ "in2", 23, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs147[] = {
+	inline constexpr TableOutput kOutputs149[] = {
 		{ "out", 24, 0, BaseType::Vector2 },
 	};
 
 	// ND_ramp (ramp)
-	inline constexpr TableParameter kParameters148[] = {
+	inline constexpr TableParameter kParameters150[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "type", BaseType::Integer, Space::None, "0", false, "" },
 		{ "interpolation", BaseType::Integer, Space::None, "1", false, "" },
@@ -8791,7 +9102,7 @@
 		{ "interval10", BaseType::Float, Space::None, "1", false, "" },
 		{ "color10", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes148[] = {
+	inline constexpr TableNode kNodes150[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "type", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "interpolation", ColorSpace::Data, -1, 0, 0 },
@@ -9087,7 +9398,7 @@
 		{ -1, "ND_ifgreater_color4", "ramp_gradient9/ifgreater3", static_cast<ColorSpace>(1), -1, 1020, 4 },
 		{ -1, "ND_ifgreatereq_color4I", "ramp_gradient9/ifgreatereq1", static_cast<ColorSpace>(1), -1, 1024, 4 },
 	};
-	inline constexpr TableInput kInputs148[] = {
+	inline constexpr TableInput kInputs150[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -10117,19 +10428,19 @@
 		{ "in1", 266, 0, BaseType::Invalid, "" },
 		{ "in2", 292, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs148[] = {
+	inline constexpr TableOutput kOutputs150[] = {
 		{ "out", 293, 0, BaseType::Color4 },
 	};
 
 	// ND_ramp4_color3 (ramp4)
-	inline constexpr TableParameter kParameters149[] = {
+	inline constexpr TableParameter kParameters151[] = {
 		{ "valuetl", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "valuetr", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "valuebl", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "valuebr", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
-	inline constexpr TableNode kNodes149[] = {
+	inline constexpr TableNode kNodes151[] = {
 		{ 0, "", "valuetl", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "valuetr", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "valuebl", ColorSpace::Data, -1, 0, 0 },
@@ -10141,92 +10452,6 @@
 		{ -1, "ND_mix_color3", "N_mixtop_color3", static_cast<ColorSpace>(1), -1, 8, 3 },
 		{ -1, "ND_extract_vector2", "N_t_color3", static_cast<ColorSpace>(1), -1, 11, 2 },
 		{ -1, "ND_mix_color3", "N_mix_color3", static_cast<ColorSpace>(1), -1, 13, 3 },
-	};
-	inline constexpr TableInput kInputs149[] = {
-		{ "in", 4, 0, BaseType::Invalid, "" },
-		{ "low", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "high", -1, 0, BaseType::Vector2, "1, 1" },
-		{ "in", 5, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "fg", 3, 0, BaseType::Invalid, "" },
-		{ "bg", 2, 0, BaseType::Invalid, "" },
-		{ "mix", 6, 0, BaseType::Invalid, "" },
-		{ "fg", 1, 0, BaseType::Invalid, "" },
-		{ "bg", 0, 0, BaseType::Invalid, "" },
-		{ "mix", 6, 0, BaseType::Invalid, "" },
-		{ "in", 5, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "fg", 8, 0, BaseType::Invalid, "" },
-		{ "bg", 7, 0, BaseType::Invalid, "" },
-		{ "mix", 9, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs149[] = {
-		{ "out", 10, 0, BaseType::Color3 },
-	};
-
-	// ND_ramp4_color4 (ramp4)
-	inline constexpr TableParameter kParameters150[] = {
-		{ "valuetl", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "valuetr", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "valuebl", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "valuebr", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-	};
-	inline constexpr TableNode kNodes150[] = {
-		{ 0, "", "valuetl", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "valuetr", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "valuebl", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "valuebr", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_clamp_vector2", "N_txclamp_color4", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_extract_vector2", "N_s_color4", static_cast<ColorSpace>(1), -1, 3, 2 },
-		{ -1, "ND_mix_color4", "N_mixbot_color4", static_cast<ColorSpace>(1), -1, 5, 3 },
-		{ -1, "ND_mix_color4", "N_mixtop_color4", static_cast<ColorSpace>(1), -1, 8, 3 },
-		{ -1, "ND_extract_vector2", "N_t_color4", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_mix_color4", "N_mix_color4", static_cast<ColorSpace>(1), -1, 13, 3 },
-	};
-	inline constexpr TableInput kInputs150[] = {
-		{ "in", 4, 0, BaseType::Invalid, "" },
-		{ "low", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "high", -1, 0, BaseType::Vector2, "1, 1" },
-		{ "in", 5, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "fg", 3, 0, BaseType::Invalid, "" },
-		{ "bg", 2, 0, BaseType::Invalid, "" },
-		{ "mix", 6, 0, BaseType::Invalid, "" },
-		{ "fg", 1, 0, BaseType::Invalid, "" },
-		{ "bg", 0, 0, BaseType::Invalid, "" },
-		{ "mix", 6, 0, BaseType::Invalid, "" },
-		{ "in", 5, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "fg", 8, 0, BaseType::Invalid, "" },
-		{ "bg", 7, 0, BaseType::Invalid, "" },
-		{ "mix", 9, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs150[] = {
-		{ "out", 10, 0, BaseType::Color4 },
-	};
-
-	// ND_ramp4_float (ramp4)
-	inline constexpr TableParameter kParameters151[] = {
-		{ "valuetl", BaseType::Float, Space::None, "0", false, "" },
-		{ "valuetr", BaseType::Float, Space::None, "0", false, "" },
-		{ "valuebl", BaseType::Float, Space::None, "0", false, "" },
-		{ "valuebr", BaseType::Float, Space::None, "0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-	};
-	inline constexpr TableNode kNodes151[] = {
-		{ 0, "", "valuetl", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "valuetr", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "valuebl", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "valuebr", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_clamp_vector2", "N_txclamp_float", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_extract_vector2", "N_s_float", static_cast<ColorSpace>(1), -1, 3, 2 },
-		{ -1, "ND_mix_float", "N_mixbot_float", static_cast<ColorSpace>(1), -1, 5, 3 },
-		{ -1, "ND_mix_float", "N_mixtop_float", static_cast<ColorSpace>(1), -1, 8, 3 },
-		{ -1, "ND_extract_vector2", "N_t_float", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_mix_float", "N_mix_float", static_cast<ColorSpace>(1), -1, 13, 3 },
 	};
 	inline constexpr TableInput kInputs151[] = {
 		{ "in", 4, 0, BaseType::Invalid, "" },
@@ -10247,15 +10472,15 @@
 		{ "mix", 9, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs151[] = {
-		{ "out", 10, 0, BaseType::Float },
+		{ "out", 10, 0, BaseType::Color3 },
 	};
 
-	// ND_ramp4_vector2 (ramp4)
+	// ND_ramp4_color4 (ramp4)
 	inline constexpr TableParameter kParameters152[] = {
-		{ "valuetl", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "valuetr", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "valuebl", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "valuebr", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "valuetl", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "valuetr", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "valuebl", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "valuebr", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
 	inline constexpr TableNode kNodes152[] = {
@@ -10264,12 +10489,12 @@
 		{ 2, "", "valuebl", ColorSpace::Data, -1, 0, 0 },
 		{ 3, "", "valuebr", ColorSpace::Data, -1, 0, 0 },
 		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_clamp_vector2", "N_txclamp_vector2", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_extract_vector2", "N_s_vector2", static_cast<ColorSpace>(1), -1, 3, 2 },
-		{ -1, "ND_mix_vector2", "N_mixbot_vector2", static_cast<ColorSpace>(1), -1, 5, 3 },
-		{ -1, "ND_mix_vector2", "N_mixtop_vector2", static_cast<ColorSpace>(1), -1, 8, 3 },
-		{ -1, "ND_extract_vector2", "N_t_vector2", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_mix_vector2", "N_mix_vector2", static_cast<ColorSpace>(1), -1, 13, 3 },
+		{ -1, "ND_clamp_vector2", "N_txclamp_color4", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_extract_vector2", "N_s_color4", static_cast<ColorSpace>(1), -1, 3, 2 },
+		{ -1, "ND_mix_color4", "N_mixbot_color4", static_cast<ColorSpace>(1), -1, 5, 3 },
+		{ -1, "ND_mix_color4", "N_mixtop_color4", static_cast<ColorSpace>(1), -1, 8, 3 },
+		{ -1, "ND_extract_vector2", "N_t_color4", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_mix_color4", "N_mix_color4", static_cast<ColorSpace>(1), -1, 13, 3 },
 	};
 	inline constexpr TableInput kInputs152[] = {
 		{ "in", 4, 0, BaseType::Invalid, "" },
@@ -10290,15 +10515,15 @@
 		{ "mix", 9, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs152[] = {
-		{ "out", 10, 0, BaseType::Vector2 },
+		{ "out", 10, 0, BaseType::Color4 },
 	};
 
-	// ND_ramp4_vector3 (ramp4)
+	// ND_ramp4_float (ramp4)
 	inline constexpr TableParameter kParameters153[] = {
-		{ "valuetl", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "valuetr", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "valuebl", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "valuebr", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "valuetl", BaseType::Float, Space::None, "0", false, "" },
+		{ "valuetr", BaseType::Float, Space::None, "0", false, "" },
+		{ "valuebl", BaseType::Float, Space::None, "0", false, "" },
+		{ "valuebr", BaseType::Float, Space::None, "0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
 	inline constexpr TableNode kNodes153[] = {
@@ -10307,12 +10532,12 @@
 		{ 2, "", "valuebl", ColorSpace::Data, -1, 0, 0 },
 		{ 3, "", "valuebr", ColorSpace::Data, -1, 0, 0 },
 		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_clamp_vector2", "N_txclamp_vector3", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_extract_vector2", "N_s_vector3", static_cast<ColorSpace>(1), -1, 3, 2 },
-		{ -1, "ND_mix_vector3", "N_mixbot_vector3", static_cast<ColorSpace>(1), -1, 5, 3 },
-		{ -1, "ND_mix_vector3", "N_mixtop_vector3", static_cast<ColorSpace>(1), -1, 8, 3 },
-		{ -1, "ND_extract_vector2", "N_t_vector3", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_mix_vector3", "N_mix_vector3", static_cast<ColorSpace>(1), -1, 13, 3 },
+		{ -1, "ND_clamp_vector2", "N_txclamp_float", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_extract_vector2", "N_s_float", static_cast<ColorSpace>(1), -1, 3, 2 },
+		{ -1, "ND_mix_float", "N_mixbot_float", static_cast<ColorSpace>(1), -1, 5, 3 },
+		{ -1, "ND_mix_float", "N_mixtop_float", static_cast<ColorSpace>(1), -1, 8, 3 },
+		{ -1, "ND_extract_vector2", "N_t_float", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_mix_float", "N_mix_float", static_cast<ColorSpace>(1), -1, 13, 3 },
 	};
 	inline constexpr TableInput kInputs153[] = {
 		{ "in", 4, 0, BaseType::Invalid, "" },
@@ -10333,15 +10558,15 @@
 		{ "mix", 9, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs153[] = {
-		{ "out", 10, 0, BaseType::Vector3 },
+		{ "out", 10, 0, BaseType::Float },
 	};
 
-	// ND_ramp4_vector4 (ramp4)
+	// ND_ramp4_vector2 (ramp4)
 	inline constexpr TableParameter kParameters154[] = {
-		{ "valuetl", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "valuetr", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "valuebl", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "valuebr", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "valuetl", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "valuetr", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "valuebl", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "valuebr", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 	};
 	inline constexpr TableNode kNodes154[] = {
@@ -10350,12 +10575,12 @@
 		{ 2, "", "valuebl", ColorSpace::Data, -1, 0, 0 },
 		{ 3, "", "valuebr", ColorSpace::Data, -1, 0, 0 },
 		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_clamp_vector2", "N_txclamp_vector4", static_cast<ColorSpace>(1), -1, 0, 3 },
-		{ -1, "ND_extract_vector2", "N_s_vector4", static_cast<ColorSpace>(1), -1, 3, 2 },
-		{ -1, "ND_mix_vector4", "N_mixbot_vector4", static_cast<ColorSpace>(1), -1, 5, 3 },
-		{ -1, "ND_mix_vector4", "N_mixtop_vector4", static_cast<ColorSpace>(1), -1, 8, 3 },
-		{ -1, "ND_extract_vector2", "N_t_vector4", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_mix_vector4", "N_mix_vector4", static_cast<ColorSpace>(1), -1, 13, 3 },
+		{ -1, "ND_clamp_vector2", "N_txclamp_vector2", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_extract_vector2", "N_s_vector2", static_cast<ColorSpace>(1), -1, 3, 2 },
+		{ -1, "ND_mix_vector2", "N_mixbot_vector2", static_cast<ColorSpace>(1), -1, 5, 3 },
+		{ -1, "ND_mix_vector2", "N_mixtop_vector2", static_cast<ColorSpace>(1), -1, 8, 3 },
+		{ -1, "ND_extract_vector2", "N_t_vector2", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_mix_vector2", "N_mix_vector2", static_cast<ColorSpace>(1), -1, 13, 3 },
 	};
 	inline constexpr TableInput kInputs154[] = {
 		{ "in", 4, 0, BaseType::Invalid, "" },
@@ -10376,11 +10601,97 @@
 		{ "mix", 9, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs154[] = {
+		{ "out", 10, 0, BaseType::Vector2 },
+	};
+
+	// ND_ramp4_vector3 (ramp4)
+	inline constexpr TableParameter kParameters155[] = {
+		{ "valuetl", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "valuetr", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "valuebl", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "valuebr", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes155[] = {
+		{ 0, "", "valuetl", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "valuetr", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "valuebl", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "valuebr", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_clamp_vector2", "N_txclamp_vector3", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_extract_vector2", "N_s_vector3", static_cast<ColorSpace>(1), -1, 3, 2 },
+		{ -1, "ND_mix_vector3", "N_mixbot_vector3", static_cast<ColorSpace>(1), -1, 5, 3 },
+		{ -1, "ND_mix_vector3", "N_mixtop_vector3", static_cast<ColorSpace>(1), -1, 8, 3 },
+		{ -1, "ND_extract_vector2", "N_t_vector3", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_mix_vector3", "N_mix_vector3", static_cast<ColorSpace>(1), -1, 13, 3 },
+	};
+	inline constexpr TableInput kInputs155[] = {
+		{ "in", 4, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "high", -1, 0, BaseType::Vector2, "1, 1" },
+		{ "in", 5, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "fg", 3, 0, BaseType::Invalid, "" },
+		{ "bg", 2, 0, BaseType::Invalid, "" },
+		{ "mix", 6, 0, BaseType::Invalid, "" },
+		{ "fg", 1, 0, BaseType::Invalid, "" },
+		{ "bg", 0, 0, BaseType::Invalid, "" },
+		{ "mix", 6, 0, BaseType::Invalid, "" },
+		{ "in", 5, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "fg", 8, 0, BaseType::Invalid, "" },
+		{ "bg", 7, 0, BaseType::Invalid, "" },
+		{ "mix", 9, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs155[] = {
+		{ "out", 10, 0, BaseType::Vector3 },
+	};
+
+	// ND_ramp4_vector4 (ramp4)
+	inline constexpr TableParameter kParameters156[] = {
+		{ "valuetl", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "valuetr", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "valuebl", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "valuebr", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+	};
+	inline constexpr TableNode kNodes156[] = {
+		{ 0, "", "valuetl", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "valuetr", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "valuebl", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "valuebr", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_clamp_vector2", "N_txclamp_vector4", static_cast<ColorSpace>(1), -1, 0, 3 },
+		{ -1, "ND_extract_vector2", "N_s_vector4", static_cast<ColorSpace>(1), -1, 3, 2 },
+		{ -1, "ND_mix_vector4", "N_mixbot_vector4", static_cast<ColorSpace>(1), -1, 5, 3 },
+		{ -1, "ND_mix_vector4", "N_mixtop_vector4", static_cast<ColorSpace>(1), -1, 8, 3 },
+		{ -1, "ND_extract_vector2", "N_t_vector4", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_mix_vector4", "N_mix_vector4", static_cast<ColorSpace>(1), -1, 13, 3 },
+	};
+	inline constexpr TableInput kInputs156[] = {
+		{ "in", 4, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "high", -1, 0, BaseType::Vector2, "1, 1" },
+		{ "in", 5, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "fg", 3, 0, BaseType::Invalid, "" },
+		{ "bg", 2, 0, BaseType::Invalid, "" },
+		{ "mix", 6, 0, BaseType::Invalid, "" },
+		{ "fg", 1, 0, BaseType::Invalid, "" },
+		{ "bg", 0, 0, BaseType::Invalid, "" },
+		{ "mix", 6, 0, BaseType::Invalid, "" },
+		{ "in", 5, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "fg", 8, 0, BaseType::Invalid, "" },
+		{ "bg", 7, 0, BaseType::Invalid, "" },
+		{ "mix", 9, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs156[] = {
 		{ "out", 10, 0, BaseType::Vector4 },
 	};
 
 	// ND_ramp_gradient (ramp_gradient)
-	inline constexpr TableParameter kParameters155[] = {
+	inline constexpr TableParameter kParameters157[] = {
 		{ "x", BaseType::Float, Space::None, "0", false, "" },
 		{ "interval1", BaseType::Float, Space::None, "0", false, "" },
 		{ "interval2", BaseType::Float, Space::None, "1", false, "" },
@@ -10391,7 +10702,7 @@
 		{ "interval_num", BaseType::Integer, Space::None, "1", false, "" },
 		{ "num_intervals", BaseType::Integer, Space::None, "2", false, "" },
 	};
-	inline constexpr TableNode kNodes155[] = {
+	inline constexpr TableNode kNodes157[] = {
 		{ 0, "", "x", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "interval1", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "interval2", ColorSpace::Data, -1, 0, 0 },
@@ -10429,7 +10740,7 @@
 		{ -1, "ND_ifgreater_color4", "ifgreater3", static_cast<ColorSpace>(1), -1, 98, 4 },
 		{ -1, "ND_ifgreatereq_color4I", "ifgreatereq1", static_cast<ColorSpace>(1), -1, 102, 4 },
 	};
-	inline constexpr TableInput kInputs155[] = {
+	inline constexpr TableInput kInputs157[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "low", 1, 0, BaseType::Invalid, "" },
 		{ "high", 2, 0, BaseType::Invalid, "" },
@@ -10537,12 +10848,12 @@
 		{ "in1", 6, 0, BaseType::Invalid, "" },
 		{ "in2", 34, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs155[] = {
+	inline constexpr TableOutput kOutputs157[] = {
 		{ "out", 35, 0, BaseType::Color4 },
 	};
 
 	// ND_randomcolor_float (randomcolor)
-	inline constexpr TableParameter kParameters156[] = {
+	inline constexpr TableParameter kParameters158[] = {
 		{ "in", BaseType::Float, Space::None, "0", false, "" },
 		{ "huelow", BaseType::Float, Space::None, "0", false, "" },
 		{ "huehigh", BaseType::Float, Space::None, "1", false, "" },
@@ -10552,7 +10863,7 @@
 		{ "brightnesshigh", BaseType::Float, Space::None, "1", false, "" },
 		{ "seed", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes156[] = {
+	inline constexpr TableNode kNodes158[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "huelow", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "huehigh", ColorSpace::Data, -1, 0, 0 },
@@ -10649,7 +10960,7 @@
 		{ -1, "ND_combine3_color3", "N_combine_HSV", static_cast<ColorSpace>(1), -1, 202, 3 },
 		{ -1, "ND_hsvtorgb_color3", "N_HSV_to_RGB", static_cast<ColorSpace>(1), -1, 205, 1 },
 	};
-	inline constexpr TableInput kInputs156[] = {
+	inline constexpr TableInput kInputs158[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "4096" },
 		{ "in", 7, 0, BaseType::Invalid, "" },
@@ -10857,12 +11168,12 @@
 		{ "in3", 92, 0, BaseType::Invalid, "" },
 		{ "in", 93, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs156[] = {
+	inline constexpr TableOutput kOutputs158[] = {
 		{ "out", 94, 0, BaseType::Color3 },
 	};
 
 	// ND_randomcolor_integer (randomcolor)
-	inline constexpr TableParameter kParameters157[] = {
+	inline constexpr TableParameter kParameters159[] = {
 		{ "in", BaseType::Integer, Space::None, "0", false, "" },
 		{ "huelow", BaseType::Float, Space::None, "0", false, "" },
 		{ "huehigh", BaseType::Float, Space::None, "1", false, "" },
@@ -10872,7 +11183,7 @@
 		{ "brightnesshigh", BaseType::Float, Space::None, "1", false, "" },
 		{ "seed", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes157[] = {
+	inline constexpr TableNode kNodes159[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "huelow", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "huehigh", ColorSpace::Data, -1, 0, 0 },
@@ -10970,7 +11281,7 @@
 		{ -1, "ND_combine3_color3", "N_randomcolor1/N_combine_HSV", static_cast<ColorSpace>(1), -1, 203, 3 },
 		{ -1, "ND_hsvtorgb_color3", "N_randomcolor1/N_HSV_to_RGB", static_cast<ColorSpace>(1), -1, 206, 1 },
 	};
-	inline constexpr TableInput kInputs157[] = {
+	inline constexpr TableInput kInputs159[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 8, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "4096" },
@@ -11179,18 +11490,18 @@
 		{ "in3", 93, 0, BaseType::Invalid, "" },
 		{ "in", 94, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs157[] = {
+	inline constexpr TableOutput kOutputs159[] = {
 		{ "out", 95, 0, BaseType::Color3 },
 	};
 
 	// ND_randomfloat_float (randomfloat)
-	inline constexpr TableParameter kParameters158[] = {
+	inline constexpr TableParameter kParameters160[] = {
 		{ "in", BaseType::Float, Space::None, "0", false, "" },
 		{ "min", BaseType::Float, Space::None, "0", false, "" },
 		{ "max", BaseType::Float, Space::None, "1", false, "" },
 		{ "seed", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes158[] = {
+	inline constexpr TableNode kNodes160[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "min", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "max", ColorSpace::Data, -1, 0, 0 },
@@ -11211,7 +11522,7 @@
 		{ -1, "ND_clamp_float", "N_remapRange/N_clamp_float", static_cast<ColorSpace>(1), -1, 28, 3 },
 		{ -1, "ND_ifequal_floatB", "N_remapRange/N_switch_float", static_cast<ColorSpace>(1), -1, 31, 4 },
 	};
-	inline constexpr TableInput kInputs158[] = {
+	inline constexpr TableInput kInputs160[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "4096" },
 		{ "in", 3, 0, BaseType::Invalid, "" },
@@ -11248,18 +11559,18 @@
 		{ "in1", 17, 0, BaseType::Invalid, "" },
 		{ "in2", 14, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs158[] = {
+	inline constexpr TableOutput kOutputs160[] = {
 		{ "out", 18, 0, BaseType::Float },
 	};
 
 	// ND_randomfloat_integer (randomfloat)
-	inline constexpr TableParameter kParameters159[] = {
+	inline constexpr TableParameter kParameters161[] = {
 		{ "in", BaseType::Integer, Space::None, "0", false, "" },
 		{ "min", BaseType::Float, Space::None, "0", false, "" },
 		{ "max", BaseType::Float, Space::None, "1", false, "" },
 		{ "seed", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes159[] = {
+	inline constexpr TableNode kNodes161[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "min", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "max", ColorSpace::Data, -1, 0, 0 },
@@ -11280,7 +11591,7 @@
 		{ -1, "ND_clamp_float", "N_remapRange/N_clamp_float", static_cast<ColorSpace>(1), -1, 27, 3 },
 		{ -1, "ND_ifequal_floatB", "N_remapRange/N_switch_float", static_cast<ColorSpace>(1), -1, 30, 4 },
 	};
-	inline constexpr TableInput kInputs159[] = {
+	inline constexpr TableInput kInputs161[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in", 3, 0, BaseType::Invalid, "" },
 		{ "in1", 4, 0, BaseType::Invalid, "" },
@@ -11316,12 +11627,12 @@
 		{ "in1", 17, 0, BaseType::Invalid, "" },
 		{ "in2", 14, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs159[] = {
+	inline constexpr TableOutput kOutputs161[] = {
 		{ "out", 18, 0, BaseType::Float },
 	};
 
 	// ND_range_color3 (range)
-	inline constexpr TableParameter kParameters160[] = {
+	inline constexpr TableParameter kParameters162[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "inlow", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "inhigh", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
@@ -11330,7 +11641,7 @@
 		{ "outhigh", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes160[] = {
+	inline constexpr TableNode kNodes162[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "inlow", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "inhigh", ColorSpace::Data, -1, 0, 0 },
@@ -11350,7 +11661,7 @@
 		{ -1, "ND_clamp_color3", "N_clamp_color3", static_cast<ColorSpace>(1), -1, 22, 3 },
 		{ -1, "ND_ifequal_color3B", "N_switch_color3", static_cast<ColorSpace>(1), -1, 25, 4 },
 	};
-	inline constexpr TableInput kInputs160[] = {
+	inline constexpr TableInput kInputs162[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "inlow", 1, 0, BaseType::Invalid, "" },
 		{ "inhigh", 2, 0, BaseType::Invalid, "" },
@@ -11381,12 +11692,12 @@
 		{ "in1", 16, 0, BaseType::Invalid, "" },
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs160[] = {
+	inline constexpr TableOutput kOutputs162[] = {
 		{ "out", 17, 0, BaseType::Color3 },
 	};
 
 	// ND_range_color3FA (range)
-	inline constexpr TableParameter kParameters161[] = {
+	inline constexpr TableParameter kParameters163[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "inlow", BaseType::Float, Space::None, "0", false, "" },
 		{ "inhigh", BaseType::Float, Space::None, "1", false, "" },
@@ -11395,7 +11706,7 @@
 		{ "outhigh", BaseType::Float, Space::None, "1", false, "" },
 		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes161[] = {
+	inline constexpr TableNode kNodes163[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "inlow", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "inhigh", ColorSpace::Data, -1, 0, 0 },
@@ -11414,136 +11725,6 @@
 		{ -1, "ND_max_float", "N_max_color3FA", static_cast<ColorSpace>(1), -1, 20, 2 },
 		{ -1, "ND_clamp_color3FA", "N_clamp_color3FA", static_cast<ColorSpace>(1), -1, 22, 3 },
 		{ -1, "ND_ifequal_color3B", "N_switch_color3FA", static_cast<ColorSpace>(1), -1, 25, 4 },
-	};
-	inline constexpr TableInput kInputs161[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "inlow", 1, 0, BaseType::Invalid, "" },
-		{ "inhigh", 2, 0, BaseType::Invalid, "" },
-		{ "outlow", -1, 0, BaseType::Float, "0" },
-		{ "outhigh", -1, 0, BaseType::Float, "1" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Float, "1" },
-		{ "in2", 3, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 9, 0, BaseType::Invalid, "" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "in1", 10, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "in", 12, 0, BaseType::Invalid, "" },
-		{ "inlow", -1, 0, BaseType::Float, "0" },
-		{ "inhigh", -1, 0, BaseType::Float, "1" },
-		{ "outlow", 4, 0, BaseType::Invalid, "" },
-		{ "outhigh", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in", 13, 0, BaseType::Invalid, "" },
-		{ "low", 14, 0, BaseType::Invalid, "" },
-		{ "high", 15, 0, BaseType::Invalid, "" },
-		{ "value1", 6, 0, BaseType::Invalid, "" },
-		{ "value2", -1, 0, BaseType::Boolean, "true" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs161[] = {
-		{ "out", 17, 0, BaseType::Color3 },
-	};
-
-	// ND_range_color4 (range)
-	inline constexpr TableParameter kParameters162[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "inlow", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "inhigh", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "gamma", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "outlow", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "outhigh", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
-	};
-	inline constexpr TableNode kNodes162[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "inlow", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "inhigh", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "gamma", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_color4", "N_remap1_color4", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_color4", "N_abs_color4", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_color4", "N_recip_color4", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_color4", "N_pow_color4", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_color4", "N_sign_color4", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_color4", "N_gamma_color4", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_color4", "N_remap2_color4", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_color4", "N_min_color4", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_color4", "N_max_color4", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_color4", "N_clamp_color4", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_color4B", "N_switch_color4", static_cast<ColorSpace>(1), -1, 25, 4 },
-	};
-	inline constexpr TableInput kInputs162[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "inlow", 1, 0, BaseType::Invalid, "" },
-		{ "inhigh", 2, 0, BaseType::Invalid, "" },
-		{ "outlow", -1, 0, BaseType::Color4, "0, 0, 0, 0" },
-		{ "outhigh", -1, 0, BaseType::Color4, "1, 1, 1, 1" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Color4, "1, 1, 1, 1" },
-		{ "in2", 3, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 9, 0, BaseType::Invalid, "" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "in1", 10, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "in", 12, 0, BaseType::Invalid, "" },
-		{ "inlow", -1, 0, BaseType::Color4, "0, 0, 0, 0" },
-		{ "inhigh", -1, 0, BaseType::Color4, "1, 1, 1, 1" },
-		{ "outlow", 4, 0, BaseType::Invalid, "" },
-		{ "outhigh", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in", 13, 0, BaseType::Invalid, "" },
-		{ "low", 14, 0, BaseType::Invalid, "" },
-		{ "high", 15, 0, BaseType::Invalid, "" },
-		{ "value1", 6, 0, BaseType::Invalid, "" },
-		{ "value2", -1, 0, BaseType::Boolean, "true" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs162[] = {
-		{ "out", 17, 0, BaseType::Color4 },
-	};
-
-	// ND_range_color4FA (range)
-	inline constexpr TableParameter kParameters163[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "inlow", BaseType::Float, Space::None, "0", false, "" },
-		{ "inhigh", BaseType::Float, Space::None, "1", false, "" },
-		{ "gamma", BaseType::Float, Space::None, "1", false, "" },
-		{ "outlow", BaseType::Float, Space::None, "0", false, "" },
-		{ "outhigh", BaseType::Float, Space::None, "1", false, "" },
-		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
-	};
-	inline constexpr TableNode kNodes163[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "inlow", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "inhigh", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "gamma", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_color4FA", "N_remap1_color4FA", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_color4", "N_abs_color4FA", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_float", "N_recip_color4FA", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_color4FA", "N_pow_color4FA", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_color4", "N_sign_color4FA", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_color4", "N_gamma_color4FA", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_color4FA", "N_remap2_color4FA", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_float", "N_min_color4FA", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_float", "N_max_color4FA", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_color4FA", "N_clamp_color4FA", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_color4B", "N_switch_color4FA", static_cast<ColorSpace>(1), -1, 25, 4 },
 	};
 	inline constexpr TableInput kInputs163[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -11577,17 +11758,17 @@
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs163[] = {
-		{ "out", 17, 0, BaseType::Color4 },
+		{ "out", 17, 0, BaseType::Color3 },
 	};
 
-	// ND_range_float (range)
+	// ND_range_color4 (range)
 	inline constexpr TableParameter kParameters164[] = {
-		{ "in", BaseType::Float, Space::None, "0", false, "" },
-		{ "inlow", BaseType::Float, Space::None, "0", false, "" },
-		{ "inhigh", BaseType::Float, Space::None, "1", false, "" },
-		{ "gamma", BaseType::Float, Space::None, "1", false, "" },
-		{ "outlow", BaseType::Float, Space::None, "0", false, "" },
-		{ "outhigh", BaseType::Float, Space::None, "1", false, "" },
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "inlow", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "inhigh", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "gamma", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "outlow", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "outhigh", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
 		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
 	};
 	inline constexpr TableNode kNodes164[] = {
@@ -11598,19 +11779,84 @@
 		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
 		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
 		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_float", "N_remap1_float", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_float", "N_abs_float", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_float", "N_recip_float", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_float", "N_pow_float", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_float", "N_sign_float", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_float", "N_gamma_float", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_float", "N_remap2_float", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_float", "N_min_float", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_float", "N_max_float", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_float", "N_clamp_float", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_floatB", "N_switch_float", static_cast<ColorSpace>(1), -1, 25, 4 },
+		{ -1, "ND_remap_color4", "N_remap1_color4", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_color4", "N_abs_color4", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_color4", "N_recip_color4", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_color4", "N_pow_color4", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_color4", "N_sign_color4", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_color4", "N_gamma_color4", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_color4", "N_remap2_color4", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_color4", "N_min_color4", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_color4", "N_max_color4", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_color4", "N_clamp_color4", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_color4B", "N_switch_color4", static_cast<ColorSpace>(1), -1, 25, 4 },
 	};
 	inline constexpr TableInput kInputs164[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "inlow", 1, 0, BaseType::Invalid, "" },
+		{ "inhigh", 2, 0, BaseType::Invalid, "" },
+		{ "outlow", -1, 0, BaseType::Color4, "0, 0, 0, 0" },
+		{ "outhigh", -1, 0, BaseType::Color4, "1, 1, 1, 1" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Color4, "1, 1, 1, 1" },
+		{ "in2", 3, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 9, 0, BaseType::Invalid, "" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "in1", 10, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "in", 12, 0, BaseType::Invalid, "" },
+		{ "inlow", -1, 0, BaseType::Color4, "0, 0, 0, 0" },
+		{ "inhigh", -1, 0, BaseType::Color4, "1, 1, 1, 1" },
+		{ "outlow", 4, 0, BaseType::Invalid, "" },
+		{ "outhigh", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in", 13, 0, BaseType::Invalid, "" },
+		{ "low", 14, 0, BaseType::Invalid, "" },
+		{ "high", 15, 0, BaseType::Invalid, "" },
+		{ "value1", 6, 0, BaseType::Invalid, "" },
+		{ "value2", -1, 0, BaseType::Boolean, "true" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs164[] = {
+		{ "out", 17, 0, BaseType::Color4 },
+	};
+
+	// ND_range_color4FA (range)
+	inline constexpr TableParameter kParameters165[] = {
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "inlow", BaseType::Float, Space::None, "0", false, "" },
+		{ "inhigh", BaseType::Float, Space::None, "1", false, "" },
+		{ "gamma", BaseType::Float, Space::None, "1", false, "" },
+		{ "outlow", BaseType::Float, Space::None, "0", false, "" },
+		{ "outhigh", BaseType::Float, Space::None, "1", false, "" },
+		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
+	};
+	inline constexpr TableNode kNodes165[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "inlow", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "inhigh", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "gamma", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_remap_color4FA", "N_remap1_color4FA", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_color4", "N_abs_color4FA", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_float", "N_recip_color4FA", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_color4FA", "N_pow_color4FA", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_color4", "N_sign_color4FA", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_color4", "N_gamma_color4FA", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_color4FA", "N_remap2_color4FA", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_float", "N_min_color4FA", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_float", "N_max_color4FA", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_color4FA", "N_clamp_color4FA", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_color4B", "N_switch_color4FA", static_cast<ColorSpace>(1), -1, 25, 4 },
+	};
+	inline constexpr TableInput kInputs165[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "inlow", 1, 0, BaseType::Invalid, "" },
 		{ "inhigh", 2, 0, BaseType::Invalid, "" },
@@ -11641,78 +11887,13 @@
 		{ "in1", 16, 0, BaseType::Invalid, "" },
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs164[] = {
-		{ "out", 17, 0, BaseType::Float },
-	};
-
-	// ND_range_vector2 (range)
-	inline constexpr TableParameter kParameters165[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "inlow", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "inhigh", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "gamma", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "outlow", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "outhigh", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
-	};
-	inline constexpr TableNode kNodes165[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "inlow", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "inhigh", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "gamma", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_vector2", "N_remap1_vector2", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_vector2", "N_abs_vector2", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_vector2", "N_recip_vector2", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_vector2", "N_pow_vector2", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_vector2", "N_sign_vector2", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_vector2", "N_gamma_vector2", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_vector2", "N_remap2_vector2", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_vector2", "N_min_vector2", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_vector2", "N_max_vector2", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_vector2", "N_clamp_vector2", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_vector2B", "N_switch_vector2", static_cast<ColorSpace>(1), -1, 25, 4 },
-	};
-	inline constexpr TableInput kInputs165[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "inlow", 1, 0, BaseType::Invalid, "" },
-		{ "inhigh", 2, 0, BaseType::Invalid, "" },
-		{ "outlow", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "outhigh", -1, 0, BaseType::Vector2, "1, 1" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
-		{ "in2", 3, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 9, 0, BaseType::Invalid, "" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "in1", 10, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "in", 12, 0, BaseType::Invalid, "" },
-		{ "inlow", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "inhigh", -1, 0, BaseType::Vector2, "1, 1" },
-		{ "outlow", 4, 0, BaseType::Invalid, "" },
-		{ "outhigh", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in", 13, 0, BaseType::Invalid, "" },
-		{ "low", 14, 0, BaseType::Invalid, "" },
-		{ "high", 15, 0, BaseType::Invalid, "" },
-		{ "value1", 6, 0, BaseType::Invalid, "" },
-		{ "value2", -1, 0, BaseType::Boolean, "true" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-	};
 	inline constexpr TableOutput kOutputs165[] = {
-		{ "out", 17, 0, BaseType::Vector2 },
+		{ "out", 17, 0, BaseType::Color4 },
 	};
 
-	// ND_range_vector2FA (range)
+	// ND_range_float (range)
 	inline constexpr TableParameter kParameters166[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in", BaseType::Float, Space::None, "0", false, "" },
 		{ "inlow", BaseType::Float, Space::None, "0", false, "" },
 		{ "inhigh", BaseType::Float, Space::None, "1", false, "" },
 		{ "gamma", BaseType::Float, Space::None, "1", false, "" },
@@ -11728,17 +11909,17 @@
 		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
 		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
 		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_vector2FA", "N_remap1_vector2FA", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_vector2", "N_abs_vector2FA", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_float", "N_recip_vector2FA", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_vector2FA", "N_pow_vector2FA", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_vector2", "N_sign_vector2FA", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_vector2", "N_gamma_vector2FA", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_vector2FA", "N_remap2_vector2FA", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_float", "N_min_vector2FA", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_float", "N_max_vector2FA", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_vector2FA", "N_clamp_vector2FA", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_vector2B", "N_switch_vector2FA", static_cast<ColorSpace>(1), -1, 25, 4 },
+		{ -1, "ND_remap_float", "N_remap1_float", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_float", "N_abs_float", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_float", "N_recip_float", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_float", "N_pow_float", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_float", "N_sign_float", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_float", "N_gamma_float", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_float", "N_remap2_float", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_float", "N_min_float", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_float", "N_max_float", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_float", "N_clamp_float", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_floatB", "N_switch_float", static_cast<ColorSpace>(1), -1, 25, 4 },
 	};
 	inline constexpr TableInput kInputs166[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -11772,17 +11953,17 @@
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs166[] = {
-		{ "out", 17, 0, BaseType::Vector2 },
+		{ "out", 17, 0, BaseType::Float },
 	};
 
-	// ND_range_vector3 (range)
+	// ND_range_vector2 (range)
 	inline constexpr TableParameter kParameters167[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "inlow", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "inhigh", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
-		{ "gamma", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
-		{ "outlow", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "outhigh", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "inlow", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "inhigh", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "gamma", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "outlow", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "outhigh", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
 	};
 	inline constexpr TableNode kNodes167[] = {
@@ -11793,26 +11974,26 @@
 		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
 		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
 		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_vector3", "N_remap1_vector3", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_vector3", "N_abs_vector3", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_vector3", "N_recip_vector3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_vector3", "N_pow_vector3", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_vector3", "N_sign_vector3", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_vector3", "N_gamma_vector3", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_vector3", "N_remap2_vector3", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_vector3", "N_min_vector3", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_vector3", "N_max_vector3", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_vector3", "N_clamp_vector3", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_vector3B", "N_switch_vector3", static_cast<ColorSpace>(1), -1, 25, 4 },
+		{ -1, "ND_remap_vector2", "N_remap1_vector2", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_vector2", "N_abs_vector2", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_vector2", "N_recip_vector2", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_vector2", "N_pow_vector2", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_vector2", "N_sign_vector2", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_vector2", "N_gamma_vector2", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_vector2", "N_remap2_vector2", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_vector2", "N_min_vector2", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_vector2", "N_max_vector2", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_vector2", "N_clamp_vector2", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_vector2B", "N_switch_vector2", static_cast<ColorSpace>(1), -1, 25, 4 },
 	};
 	inline constexpr TableInput kInputs167[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "inlow", 1, 0, BaseType::Invalid, "" },
 		{ "inhigh", 2, 0, BaseType::Invalid, "" },
-		{ "outlow", -1, 0, BaseType::Vector3, "0, 0, 0" },
-		{ "outhigh", -1, 0, BaseType::Vector3, "1, 1, 1" },
+		{ "outlow", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "outhigh", -1, 0, BaseType::Vector2, "1, 1" },
 		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector3, "1, 1, 1" },
+		{ "in1", -1, 0, BaseType::Vector2, "1, 1" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 		{ "in1", 8, 0, BaseType::Invalid, "" },
 		{ "in2", 9, 0, BaseType::Invalid, "" },
@@ -11820,8 +12001,8 @@
 		{ "in1", 10, 0, BaseType::Invalid, "" },
 		{ "in2", 11, 0, BaseType::Invalid, "" },
 		{ "in", 12, 0, BaseType::Invalid, "" },
-		{ "inlow", -1, 0, BaseType::Vector3, "0, 0, 0" },
-		{ "inhigh", -1, 0, BaseType::Vector3, "1, 1, 1" },
+		{ "inlow", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "inhigh", -1, 0, BaseType::Vector2, "1, 1" },
 		{ "outlow", 4, 0, BaseType::Invalid, "" },
 		{ "outhigh", 5, 0, BaseType::Invalid, "" },
 		{ "in1", 4, 0, BaseType::Invalid, "" },
@@ -11837,12 +12018,12 @@
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs167[] = {
-		{ "out", 17, 0, BaseType::Vector3 },
+		{ "out", 17, 0, BaseType::Vector2 },
 	};
 
-	// ND_range_vector3FA (range)
+	// ND_range_vector2FA (range)
 	inline constexpr TableParameter kParameters168[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "inlow", BaseType::Float, Space::None, "0", false, "" },
 		{ "inhigh", BaseType::Float, Space::None, "1", false, "" },
 		{ "gamma", BaseType::Float, Space::None, "1", false, "" },
@@ -11858,17 +12039,17 @@
 		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
 		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
 		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_vector3FA", "N_remap1_vector3FA", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_vector3", "N_abs_vector3FA", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_float", "N_recip_vector3FA", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_vector3FA", "N_pow_vector3FA", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_vector3", "N_sign_vector3FA", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_vector3", "N_gamma_vector3FA", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_vector3FA", "N_remap2_vector3FA", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_float", "N_min_vector3FA", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_float", "N_max_vector3FA", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_vector3FA", "N_clamp_vector3FA", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_vector3B", "N_switch_vector3FA", static_cast<ColorSpace>(1), -1, 25, 4 },
+		{ -1, "ND_remap_vector2FA", "N_remap1_vector2FA", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_vector2", "N_abs_vector2FA", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_float", "N_recip_vector2FA", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_vector2FA", "N_pow_vector2FA", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_vector2", "N_sign_vector2FA", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_vector2", "N_gamma_vector2FA", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_vector2FA", "N_remap2_vector2FA", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_float", "N_min_vector2FA", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_float", "N_max_vector2FA", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_vector2FA", "N_clamp_vector2FA", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_vector2B", "N_switch_vector2FA", static_cast<ColorSpace>(1), -1, 25, 4 },
 	};
 	inline constexpr TableInput kInputs168[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -11902,17 +12083,17 @@
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs168[] = {
-		{ "out", 17, 0, BaseType::Vector3 },
+		{ "out", 17, 0, BaseType::Vector2 },
 	};
 
-	// ND_range_vector4 (range)
+	// ND_range_vector3 (range)
 	inline constexpr TableParameter kParameters169[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "inlow", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "inhigh", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "gamma", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
-		{ "outlow", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "outhigh", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "inlow", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "inhigh", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
+		{ "gamma", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
+		{ "outlow", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "outhigh", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
 	};
 	inline constexpr TableNode kNodes169[] = {
@@ -11923,26 +12104,26 @@
 		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
 		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
 		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_vector4", "N_remap1_vector4", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_vector4", "N_abs_vector4", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_vector4", "N_recip_vector4", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_vector4", "N_pow_vector4", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_vector4", "N_sign_vector4", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_vector4", "N_gamma_vector4", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_vector4", "N_remap2_vector4", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_vector4", "N_min_vector4", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_vector4", "N_max_vector4", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_vector4", "N_clamp_vector4", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_vector4B", "N_switch_vector4", static_cast<ColorSpace>(1), -1, 25, 4 },
+		{ -1, "ND_remap_vector3", "N_remap1_vector3", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_vector3", "N_abs_vector3", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_vector3", "N_recip_vector3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_vector3", "N_pow_vector3", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_vector3", "N_sign_vector3", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_vector3", "N_gamma_vector3", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_vector3", "N_remap2_vector3", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_vector3", "N_min_vector3", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_vector3", "N_max_vector3", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_vector3", "N_clamp_vector3", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_vector3B", "N_switch_vector3", static_cast<ColorSpace>(1), -1, 25, 4 },
 	};
 	inline constexpr TableInput kInputs169[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "inlow", 1, 0, BaseType::Invalid, "" },
 		{ "inhigh", 2, 0, BaseType::Invalid, "" },
-		{ "outlow", -1, 0, BaseType::Vector4, "0, 0, 0, 0" },
-		{ "outhigh", -1, 0, BaseType::Vector4, "1, 1, 1, 1" },
+		{ "outlow", -1, 0, BaseType::Vector3, "0, 0, 0" },
+		{ "outhigh", -1, 0, BaseType::Vector3, "1, 1, 1" },
 		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector4, "1, 1, 1, 1" },
+		{ "in1", -1, 0, BaseType::Vector3, "1, 1, 1" },
 		{ "in2", 3, 0, BaseType::Invalid, "" },
 		{ "in1", 8, 0, BaseType::Invalid, "" },
 		{ "in2", 9, 0, BaseType::Invalid, "" },
@@ -11950,8 +12131,8 @@
 		{ "in1", 10, 0, BaseType::Invalid, "" },
 		{ "in2", 11, 0, BaseType::Invalid, "" },
 		{ "in", 12, 0, BaseType::Invalid, "" },
-		{ "inlow", -1, 0, BaseType::Vector4, "0, 0, 0, 0" },
-		{ "inhigh", -1, 0, BaseType::Vector4, "1, 1, 1, 1" },
+		{ "inlow", -1, 0, BaseType::Vector3, "0, 0, 0" },
+		{ "inhigh", -1, 0, BaseType::Vector3, "1, 1, 1" },
 		{ "outlow", 4, 0, BaseType::Invalid, "" },
 		{ "outhigh", 5, 0, BaseType::Invalid, "" },
 		{ "in1", 4, 0, BaseType::Invalid, "" },
@@ -11967,12 +12148,12 @@
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs169[] = {
-		{ "out", 17, 0, BaseType::Vector4 },
+		{ "out", 17, 0, BaseType::Vector3 },
 	};
 
-	// ND_range_vector4FA (range)
+	// ND_range_vector3FA (range)
 	inline constexpr TableParameter kParameters170[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "inlow", BaseType::Float, Space::None, "0", false, "" },
 		{ "inhigh", BaseType::Float, Space::None, "1", false, "" },
 		{ "gamma", BaseType::Float, Space::None, "1", false, "" },
@@ -11988,17 +12169,17 @@
 		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
 		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
 		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_remap_vector4FA", "N_remap1_vector4FA", static_cast<ColorSpace>(1), -1, 0, 5 },
-		{ -1, "ND_absval_vector4", "N_abs_vector4FA", static_cast<ColorSpace>(1), -1, 5, 1 },
-		{ -1, "ND_divide_float", "N_recip_vector4FA", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_power_vector4FA", "N_pow_vector4FA", static_cast<ColorSpace>(1), -1, 8, 2 },
-		{ -1, "ND_sign_vector4", "N_sign_vector4FA", static_cast<ColorSpace>(1), -1, 10, 1 },
-		{ -1, "ND_multiply_vector4", "N_gamma_vector4FA", static_cast<ColorSpace>(1), -1, 11, 2 },
-		{ -1, "ND_remap_vector4FA", "N_remap2_vector4FA", static_cast<ColorSpace>(1), -1, 13, 5 },
-		{ -1, "ND_min_float", "N_min_vector4FA", static_cast<ColorSpace>(1), -1, 18, 2 },
-		{ -1, "ND_max_float", "N_max_vector4FA", static_cast<ColorSpace>(1), -1, 20, 2 },
-		{ -1, "ND_clamp_vector4FA", "N_clamp_vector4FA", static_cast<ColorSpace>(1), -1, 22, 3 },
-		{ -1, "ND_ifequal_vector4B", "N_switch_vector4FA", static_cast<ColorSpace>(1), -1, 25, 4 },
+		{ -1, "ND_remap_vector3FA", "N_remap1_vector3FA", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_vector3", "N_abs_vector3FA", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_float", "N_recip_vector3FA", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_vector3FA", "N_pow_vector3FA", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_vector3", "N_sign_vector3FA", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_vector3", "N_gamma_vector3FA", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_vector3FA", "N_remap2_vector3FA", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_float", "N_min_vector3FA", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_float", "N_max_vector3FA", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_vector3FA", "N_clamp_vector3FA", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_vector3B", "N_switch_vector3FA", static_cast<ColorSpace>(1), -1, 25, 4 },
 	};
 	inline constexpr TableInput kInputs170[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12032,15 +12213,145 @@
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs170[] = {
+		{ "out", 17, 0, BaseType::Vector3 },
+	};
+
+	// ND_range_vector4 (range)
+	inline constexpr TableParameter kParameters171[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "inlow", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "inhigh", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "gamma", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "outlow", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "outhigh", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
+	};
+	inline constexpr TableNode kNodes171[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "inlow", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "inhigh", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "gamma", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_remap_vector4", "N_remap1_vector4", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_vector4", "N_abs_vector4", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_vector4", "N_recip_vector4", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_vector4", "N_pow_vector4", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_vector4", "N_sign_vector4", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_vector4", "N_gamma_vector4", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_vector4", "N_remap2_vector4", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_vector4", "N_min_vector4", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_vector4", "N_max_vector4", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_vector4", "N_clamp_vector4", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_vector4B", "N_switch_vector4", static_cast<ColorSpace>(1), -1, 25, 4 },
+	};
+	inline constexpr TableInput kInputs171[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "inlow", 1, 0, BaseType::Invalid, "" },
+		{ "inhigh", 2, 0, BaseType::Invalid, "" },
+		{ "outlow", -1, 0, BaseType::Vector4, "0, 0, 0, 0" },
+		{ "outhigh", -1, 0, BaseType::Vector4, "1, 1, 1, 1" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector4, "1, 1, 1, 1" },
+		{ "in2", 3, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 9, 0, BaseType::Invalid, "" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "in1", 10, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "in", 12, 0, BaseType::Invalid, "" },
+		{ "inlow", -1, 0, BaseType::Vector4, "0, 0, 0, 0" },
+		{ "inhigh", -1, 0, BaseType::Vector4, "1, 1, 1, 1" },
+		{ "outlow", 4, 0, BaseType::Invalid, "" },
+		{ "outhigh", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in", 13, 0, BaseType::Invalid, "" },
+		{ "low", 14, 0, BaseType::Invalid, "" },
+		{ "high", 15, 0, BaseType::Invalid, "" },
+		{ "value1", 6, 0, BaseType::Invalid, "" },
+		{ "value2", -1, 0, BaseType::Boolean, "true" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs171[] = {
+		{ "out", 17, 0, BaseType::Vector4 },
+	};
+
+	// ND_range_vector4FA (range)
+	inline constexpr TableParameter kParameters172[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "inlow", BaseType::Float, Space::None, "0", false, "" },
+		{ "inhigh", BaseType::Float, Space::None, "1", false, "" },
+		{ "gamma", BaseType::Float, Space::None, "1", false, "" },
+		{ "outlow", BaseType::Float, Space::None, "0", false, "" },
+		{ "outhigh", BaseType::Float, Space::None, "1", false, "" },
+		{ "doclamp", BaseType::Boolean, Space::None, "false", false, "" },
+	};
+	inline constexpr TableNode kNodes172[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "inlow", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "inhigh", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "gamma", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "outlow", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "outhigh", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "doclamp", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_remap_vector4FA", "N_remap1_vector4FA", static_cast<ColorSpace>(1), -1, 0, 5 },
+		{ -1, "ND_absval_vector4", "N_abs_vector4FA", static_cast<ColorSpace>(1), -1, 5, 1 },
+		{ -1, "ND_divide_float", "N_recip_vector4FA", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_power_vector4FA", "N_pow_vector4FA", static_cast<ColorSpace>(1), -1, 8, 2 },
+		{ -1, "ND_sign_vector4", "N_sign_vector4FA", static_cast<ColorSpace>(1), -1, 10, 1 },
+		{ -1, "ND_multiply_vector4", "N_gamma_vector4FA", static_cast<ColorSpace>(1), -1, 11, 2 },
+		{ -1, "ND_remap_vector4FA", "N_remap2_vector4FA", static_cast<ColorSpace>(1), -1, 13, 5 },
+		{ -1, "ND_min_float", "N_min_vector4FA", static_cast<ColorSpace>(1), -1, 18, 2 },
+		{ -1, "ND_max_float", "N_max_vector4FA", static_cast<ColorSpace>(1), -1, 20, 2 },
+		{ -1, "ND_clamp_vector4FA", "N_clamp_vector4FA", static_cast<ColorSpace>(1), -1, 22, 3 },
+		{ -1, "ND_ifequal_vector4B", "N_switch_vector4FA", static_cast<ColorSpace>(1), -1, 25, 4 },
+	};
+	inline constexpr TableInput kInputs172[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "inlow", 1, 0, BaseType::Invalid, "" },
+		{ "inhigh", 2, 0, BaseType::Invalid, "" },
+		{ "outlow", -1, 0, BaseType::Float, "0" },
+		{ "outhigh", -1, 0, BaseType::Float, "1" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 3, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 9, 0, BaseType::Invalid, "" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "in1", 10, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "in", 12, 0, BaseType::Invalid, "" },
+		{ "inlow", -1, 0, BaseType::Float, "0" },
+		{ "inhigh", -1, 0, BaseType::Float, "1" },
+		{ "outlow", 4, 0, BaseType::Invalid, "" },
+		{ "outhigh", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in", 13, 0, BaseType::Invalid, "" },
+		{ "low", 14, 0, BaseType::Invalid, "" },
+		{ "high", 15, 0, BaseType::Invalid, "" },
+		{ "value1", 6, 0, BaseType::Invalid, "" },
+		{ "value2", -1, 0, BaseType::Boolean, "true" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs172[] = {
 		{ "out", 17, 0, BaseType::Vector4 },
 	};
 
 	// ND_reflect_vector3 (reflect)
-	inline constexpr TableParameter kParameters171[] = {
+	inline constexpr TableParameter kParameters173[] = {
 		{ "in", BaseType::Vector3, Space::None, "1, 0, 0", false, "" },
 		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 	};
-	inline constexpr TableNode kNodes171[] = {
+	inline constexpr TableNode kNodes173[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "normal", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_dotproduct_vector3", "NdotI", static_cast<ColorSpace>(1), -1, 0, 2 },
@@ -12048,7 +12359,7 @@
 		{ -1, "ND_multiply_vector3FA", "NdotI_N_2", static_cast<ColorSpace>(1), -1, 4, 2 },
 		{ -1, "ND_subtract_vector3", "reflection_vector", static_cast<ColorSpace>(1), -1, 6, 2 },
 	};
-	inline constexpr TableInput kInputs171[] = {
+	inline constexpr TableInput kInputs173[] = {
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 2, 0, BaseType::Invalid, "" },
@@ -12058,17 +12369,17 @@
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs171[] = {
+	inline constexpr TableOutput kOutputs173[] = {
 		{ "out", 5, 0, BaseType::Vector3 },
 	};
 
 	// ND_refract_vector3 (refract)
-	inline constexpr TableParameter kParameters172[] = {
+	inline constexpr TableParameter kParameters174[] = {
 		{ "in", BaseType::Vector3, Space::None, "1, 0, 0", false, "" },
 		{ "normal", BaseType::Vector3, Space::World, "0, 0, 0", false, "Nworld" },
 		{ "ior", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes172[] = {
+	inline constexpr TableNode kNodes174[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "normal", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "ior", ColorSpace::Data, -1, 0, 0 },
@@ -12086,7 +12397,7 @@
 		{ -1, "ND_subtract_vector3", "refract_dir", static_cast<ColorSpace>(1), -1, 21, 2 },
 		{ -1, "ND_ifgreater_vector3", "result", static_cast<ColorSpace>(1), -1, 23, 4 },
 	};
-	inline constexpr TableInput kInputs172[] = {
+	inline constexpr TableInput kInputs174[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
 		{ "in2", 2, 0, BaseType::Invalid, "" },
 		{ "in1", 0, 0, BaseType::Invalid, "" },
@@ -12115,72 +12426,22 @@
 		{ "in1", -1, 0, BaseType::Vector3, "0, 0, 0" },
 		{ "in2", 14, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs172[] = {
+	inline constexpr TableOutput kOutputs174[] = {
 		{ "out", 15, 0, BaseType::Vector3 },
 	};
 
 	// ND_safepower_color3 (safepower)
-	inline constexpr TableParameter kParameters173[] = {
+	inline constexpr TableParameter kParameters175[] = {
 		{ "in1", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "in2", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes173[] = {
+	inline constexpr TableNode kNodes175[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_sign_color3", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
 		{ -1, "ND_absval_color3", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
 		{ -1, "ND_power_color3", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
 		{ -1, "ND_multiply_color3", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
-	};
-	inline constexpr TableInput kInputs173[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs173[] = {
-		{ "out", 5, 0, BaseType::Color3 },
-	};
-
-	// ND_safepower_color3FA (safepower)
-	inline constexpr TableParameter kParameters174[] = {
-		{ "in1", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in2", BaseType::Float, Space::None, "1", false, "" },
-	};
-	inline constexpr TableNode kNodes174[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_color3", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_color3", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_color3FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_color3", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
-	};
-	inline constexpr TableInput kInputs174[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 1, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs174[] = {
-		{ "out", 5, 0, BaseType::Color3 },
-	};
-
-	// ND_safepower_color4 (safepower)
-	inline constexpr TableParameter kParameters175[] = {
-		{ "in1", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in2", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
-	};
-	inline constexpr TableNode kNodes175[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_color4", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_color4", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_color4", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_color4", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs175[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12191,21 +12452,21 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs175[] = {
-		{ "out", 5, 0, BaseType::Color4 },
+		{ "out", 5, 0, BaseType::Color3 },
 	};
 
-	// ND_safepower_color4FA (safepower)
+	// ND_safepower_color3FA (safepower)
 	inline constexpr TableParameter kParameters176[] = {
-		{ "in1", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in1", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "in2", BaseType::Float, Space::None, "1", false, "" },
 	};
 	inline constexpr TableNode kNodes176[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_color4", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_color4", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_color4FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_color4", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_sign_color3", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_color3", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_color3FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_color3", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs176[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12216,21 +12477,21 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs176[] = {
-		{ "out", 5, 0, BaseType::Color4 },
+		{ "out", 5, 0, BaseType::Color3 },
 	};
 
-	// ND_safepower_float (safepower)
+	// ND_safepower_color4 (safepower)
 	inline constexpr TableParameter kParameters177[] = {
-		{ "in1", BaseType::Float, Space::None, "0", false, "" },
-		{ "in2", BaseType::Float, Space::None, "1", false, "" },
+		{ "in1", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
 	};
 	inline constexpr TableNode kNodes177[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_float", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_float", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_float", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_float", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_sign_color4", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_color4", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_color4", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_color4", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs177[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12241,21 +12502,21 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs177[] = {
-		{ "out", 5, 0, BaseType::Float },
+		{ "out", 5, 0, BaseType::Color4 },
 	};
 
-	// ND_safepower_vector2 (safepower)
+	// ND_safepower_color4FA (safepower)
 	inline constexpr TableParameter kParameters178[] = {
-		{ "in1", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in2", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "in1", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Float, Space::None, "1", false, "" },
 	};
 	inline constexpr TableNode kNodes178[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_vector2", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_vector2", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_vector2", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_vector2", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_sign_color4", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_color4", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_color4FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_color4", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs178[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12266,21 +12527,21 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs178[] = {
-		{ "out", 5, 0, BaseType::Vector2 },
+		{ "out", 5, 0, BaseType::Color4 },
 	};
 
-	// ND_safepower_vector2FA (safepower)
+	// ND_safepower_float (safepower)
 	inline constexpr TableParameter kParameters179[] = {
-		{ "in1", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in1", BaseType::Float, Space::None, "0", false, "" },
 		{ "in2", BaseType::Float, Space::None, "1", false, "" },
 	};
 	inline constexpr TableNode kNodes179[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_vector2", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_vector2", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_vector2FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_vector2", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_sign_float", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_float", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_float", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_float", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs179[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12291,21 +12552,21 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs179[] = {
-		{ "out", 5, 0, BaseType::Vector2 },
+		{ "out", 5, 0, BaseType::Float },
 	};
 
-	// ND_safepower_vector3 (safepower)
+	// ND_safepower_vector2 (safepower)
 	inline constexpr TableParameter kParameters180[] = {
-		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in2", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
+		{ "in1", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in2", BaseType::Vector2, Space::None, "1, 1", false, "" },
 	};
 	inline constexpr TableNode kNodes180[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_vector3", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_vector3", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_vector3", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_vector3", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_sign_vector2", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_vector2", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_vector2", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_vector2", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs180[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12316,21 +12577,21 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs180[] = {
-		{ "out", 5, 0, BaseType::Vector3 },
+		{ "out", 5, 0, BaseType::Vector2 },
 	};
 
-	// ND_safepower_vector3FA (safepower)
+	// ND_safepower_vector2FA (safepower)
 	inline constexpr TableParameter kParameters181[] = {
-		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in1", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "in2", BaseType::Float, Space::None, "1", false, "" },
 	};
 	inline constexpr TableNode kNodes181[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_vector3", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_vector3", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_vector3FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_vector3", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_sign_vector2", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_vector2", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_vector2FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_vector2", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs181[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12341,21 +12602,21 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs181[] = {
-		{ "out", 5, 0, BaseType::Vector3 },
+		{ "out", 5, 0, BaseType::Vector2 },
 	};
 
-	// ND_safepower_vector4 (safepower)
+	// ND_safepower_vector3 (safepower)
 	inline constexpr TableParameter kParameters182[] = {
-		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in2", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in2", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 	};
 	inline constexpr TableNode kNodes182[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_vector4", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_vector4", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_vector4", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_vector4", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_sign_vector3", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_vector3", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_vector3", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_vector3", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs182[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12366,21 +12627,21 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs182[] = {
-		{ "out", 5, 0, BaseType::Vector4 },
+		{ "out", 5, 0, BaseType::Vector3 },
 	};
 
-	// ND_safepower_vector4FA (safepower)
+	// ND_safepower_vector3FA (safepower)
 	inline constexpr TableParameter kParameters183[] = {
-		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "in2", BaseType::Float, Space::None, "1", false, "" },
 	};
 	inline constexpr TableNode kNodes183[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_sign_vector4", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
-		{ -1, "ND_absval_vector4", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
-		{ -1, "ND_power_vector4FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_multiply_vector4", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_sign_vector3", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_vector3", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_vector3FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_vector3", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs183[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12391,135 +12652,136 @@
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs183[] = {
+		{ "out", 5, 0, BaseType::Vector3 },
+	};
+
+	// ND_safepower_vector4 (safepower)
+	inline constexpr TableParameter kParameters184[] = {
+		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
+	};
+	inline constexpr TableNode kNodes184[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_sign_vector4", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_vector4", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_vector4", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_vector4", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+	};
+	inline constexpr TableInput kInputs184[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs184[] = {
+		{ "out", 5, 0, BaseType::Vector4 },
+	};
+
+	// ND_safepower_vector4FA (safepower)
+	inline constexpr TableParameter kParameters185[] = {
+		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Float, Space::None, "1", false, "" },
+	};
+	inline constexpr TableNode kNodes185[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_sign_vector4", "sign_in1", static_cast<ColorSpace>(1), -1, 0, 1 },
+		{ -1, "ND_absval_vector4", "abs_in1", static_cast<ColorSpace>(1), -1, 1, 1 },
+		{ -1, "ND_power_vector4FA", "power", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_multiply_vector4", "safepower", static_cast<ColorSpace>(1), -1, 4, 2 },
+	};
+	inline constexpr TableInput kInputs185[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 1, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs185[] = {
 		{ "out", 5, 0, BaseType::Vector4 },
 	};
 
 	// ND_saturate_color3 (saturate)
-	inline constexpr TableParameter kParameters184[] = {
+	inline constexpr TableParameter kParameters186[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "amount", BaseType::Float, Space::None, "1", false, "" },
 		{ "lumacoeffs", BaseType::Color3, Space::None, "0.2722287, 0.6740818, 0.0536895", false, "" },
 	};
-	inline constexpr TableNode kNodes184[] = {
+	inline constexpr TableNode kNodes186[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "lumacoeffs", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_luminance_color3", "N_gray_color3", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_mix_color3", "N_mix_color3", static_cast<ColorSpace>(1), -1, 2, 3 },
 	};
-	inline constexpr TableInput kInputs184[] = {
+	inline constexpr TableInput kInputs186[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "lumacoeffs", 2, 0, BaseType::Invalid, "" },
 		{ "fg", 0, 0, BaseType::Invalid, "" },
 		{ "bg", 3, 0, BaseType::Invalid, "" },
 		{ "mix", 1, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs184[] = {
+	inline constexpr TableOutput kOutputs186[] = {
 		{ "out", 4, 0, BaseType::Color3 },
 	};
 
 	// ND_saturate_color4 (saturate)
-	inline constexpr TableParameter kParameters185[] = {
+	inline constexpr TableParameter kParameters187[] = {
 		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "amount", BaseType::Float, Space::None, "1", false, "" },
 		{ "lumacoeffs", BaseType::Color3, Space::None, "0.2722287, 0.6740818, 0.0536895", false, "" },
 	};
-	inline constexpr TableNode kNodes185[] = {
+	inline constexpr TableNode kNodes187[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "amount", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "lumacoeffs", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_luminance_color4", "N_gray_color4", static_cast<ColorSpace>(1), -1, 0, 2 },
 		{ -1, "ND_mix_color4", "N_mix_color4", static_cast<ColorSpace>(1), -1, 2, 3 },
 	};
-	inline constexpr TableInput kInputs185[] = {
+	inline constexpr TableInput kInputs187[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "lumacoeffs", 2, 0, BaseType::Invalid, "" },
 		{ "fg", 0, 0, BaseType::Invalid, "" },
 		{ "bg", 3, 0, BaseType::Invalid, "" },
 		{ "mix", 1, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs185[] = {
+	inline constexpr TableOutput kOutputs187[] = {
 		{ "out", 4, 0, BaseType::Color4 },
 	};
 
 	// ND_separate2_vector2 (separate2)
-	inline constexpr TableParameter kParameters186[] = {
-		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes186[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector2", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector2", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-	};
-	inline constexpr TableInput kInputs186[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-	};
-	inline constexpr TableOutput kOutputs186[] = {
-		{ "outx", 1, 0, BaseType::Float },
-		{ "outy", 2, 0, BaseType::Float },
-	};
-
-	// ND_separate3_color3 (separate3)
-	inline constexpr TableParameter kParameters187[] = {
-		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-	};
-	inline constexpr TableNode kNodes187[] = {
-		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_color3", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_color3", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_color3", "N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-	};
-	inline constexpr TableInput kInputs187[] = {
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-	};
-	inline constexpr TableOutput kOutputs187[] = {
-		{ "outr", 1, 0, BaseType::Float },
-		{ "outg", 2, 0, BaseType::Float },
-		{ "outb", 3, 0, BaseType::Float },
-	};
-
-	// ND_separate3_vector3 (separate3)
 	inline constexpr TableParameter kParameters188[] = {
-		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes188[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector3", "N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_vector2", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector2", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
 	};
 	inline constexpr TableInput kInputs188[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
 	};
 	inline constexpr TableOutput kOutputs188[] = {
 		{ "outx", 1, 0, BaseType::Float },
 		{ "outy", 2, 0, BaseType::Float },
-		{ "outz", 3, 0, BaseType::Float },
 	};
 
-	// ND_separate4_color4 (separate4)
+	// ND_separate3_color3 (separate3)
 	inline constexpr TableParameter kParameters189[] = {
-		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes189[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_color4", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_color4", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_color4", "N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_color4", "N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_extract_color3", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color3", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_color3", "N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs189[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12528,28 +12790,49 @@
 		{ "index", -1, 0, BaseType::Integer, "1" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 0, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "3" },
 	};
 	inline constexpr TableOutput kOutputs189[] = {
 		{ "outr", 1, 0, BaseType::Float },
 		{ "outg", 2, 0, BaseType::Float },
 		{ "outb", 3, 0, BaseType::Float },
-		{ "outa", 4, 0, BaseType::Float },
 	};
 
-	// ND_separate4_vector4 (separate4)
+	// ND_separate3_vector3 (separate3)
 	inline constexpr TableParameter kParameters190[] = {
-		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 	};
 	inline constexpr TableNode kNodes190[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector4", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector4", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_extract_vector4", "N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_extract_vector4", "N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_extract_vector3", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector3", "N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
 	};
 	inline constexpr TableInput kInputs190[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+	};
+	inline constexpr TableOutput kOutputs190[] = {
+		{ "outx", 1, 0, BaseType::Float },
+		{ "outy", 2, 0, BaseType::Float },
+		{ "outz", 3, 0, BaseType::Float },
+	};
+
+	// ND_separate4_color4 (separate4)
+	inline constexpr TableParameter kParameters191[] = {
+		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes191[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_color4", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_color4", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_color4", "N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_color4", "N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+	};
+	inline constexpr TableInput kInputs191[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12559,7 +12842,35 @@
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "3" },
 	};
-	inline constexpr TableOutput kOutputs190[] = {
+	inline constexpr TableOutput kOutputs191[] = {
+		{ "outr", 1, 0, BaseType::Float },
+		{ "outg", 2, 0, BaseType::Float },
+		{ "outb", 3, 0, BaseType::Float },
+		{ "outa", 4, 0, BaseType::Float },
+	};
+
+	// ND_separate4_vector4 (separate4)
+	inline constexpr TableParameter kParameters192[] = {
+		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+	};
+	inline constexpr TableNode kNodes192[] = {
+		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector4", "N_extract_0", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector4", "N_extract_1", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_extract_vector4", "N_extract_2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_extract_vector4", "N_extract_3", static_cast<ColorSpace>(1), -1, 6, 2 },
+	};
+	inline constexpr TableInput kInputs192[] = {
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 0, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "3" },
+	};
+	inline constexpr TableOutput kOutputs192[] = {
 		{ "outx", 1, 0, BaseType::Float },
 		{ "outy", 2, 0, BaseType::Float },
 		{ "outz", 3, 0, BaseType::Float },
@@ -12567,12 +12878,12 @@
 	};
 
 	// ND_smoothstep_color3 (smoothstep)
-	inline constexpr TableParameter kParameters191[] = {
+	inline constexpr TableParameter kParameters193[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "low", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "high", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes191[] = {
+	inline constexpr TableNode kNodes193[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -12590,7 +12901,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_b", static_cast<ColorSpace>(1), -1, 24, 3 },
 		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 27, 3 },
 	};
-	inline constexpr TableInput kInputs191[] = {
+	inline constexpr TableInput kInputs193[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12622,17 +12933,17 @@
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 		{ "in3", 14, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs191[] = {
+	inline constexpr TableOutput kOutputs193[] = {
 		{ "out", 15, 0, BaseType::Color3 },
 	};
 
 	// ND_smoothstep_color3FA (smoothstep)
-	inline constexpr TableParameter kParameters192[] = {
+	inline constexpr TableParameter kParameters194[] = {
 		{ "in", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "low", BaseType::Float, Space::None, "0", false, "" },
 		{ "high", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes192[] = {
+	inline constexpr TableNode kNodes194[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -12644,7 +12955,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_b", static_cast<ColorSpace>(1), -1, 12, 3 },
 		{ -1, "ND_combine3_color3", "combine", static_cast<ColorSpace>(1), -1, 15, 3 },
 	};
-	inline constexpr TableInput kInputs192[] = {
+	inline constexpr TableInput kInputs194[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12664,17 +12975,17 @@
 		{ "in2", 7, 0, BaseType::Invalid, "" },
 		{ "in3", 8, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs192[] = {
+	inline constexpr TableOutput kOutputs194[] = {
 		{ "out", 9, 0, BaseType::Color3 },
 	};
 
 	// ND_smoothstep_color4 (smoothstep)
-	inline constexpr TableParameter kParameters193[] = {
+	inline constexpr TableParameter kParameters195[] = {
 		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "low", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "high", BaseType::Color4, Space::None, "1, 1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes193[] = {
+	inline constexpr TableNode kNodes195[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -12696,7 +13007,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_a", static_cast<ColorSpace>(1), -1, 33, 3 },
 		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs193[] = {
+	inline constexpr TableInput kInputs195[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12738,17 +13049,17 @@
 		{ "in3", 17, 0, BaseType::Invalid, "" },
 		{ "in4", 18, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs193[] = {
+	inline constexpr TableOutput kOutputs195[] = {
 		{ "out", 19, 0, BaseType::Color4 },
 	};
 
 	// ND_smoothstep_color4FA (smoothstep)
-	inline constexpr TableParameter kParameters194[] = {
+	inline constexpr TableParameter kParameters196[] = {
 		{ "in", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "low", BaseType::Float, Space::None, "0", false, "" },
 		{ "high", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes194[] = {
+	inline constexpr TableNode kNodes196[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -12762,7 +13073,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_a", static_cast<ColorSpace>(1), -1, 17, 3 },
 		{ -1, "ND_combine4_color4", "combine", static_cast<ColorSpace>(1), -1, 20, 4 },
 	};
-	inline constexpr TableInput kInputs194[] = {
+	inline constexpr TableInput kInputs196[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12788,17 +13099,17 @@
 		{ "in3", 9, 0, BaseType::Invalid, "" },
 		{ "in4", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs194[] = {
+	inline constexpr TableOutput kOutputs196[] = {
 		{ "out", 11, 0, BaseType::Color4 },
 	};
 
 	// ND_smoothstep_vector2 (smoothstep)
-	inline constexpr TableParameter kParameters195[] = {
+	inline constexpr TableParameter kParameters197[] = {
 		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "low", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "high", BaseType::Vector2, Space::None, "1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes195[] = {
+	inline constexpr TableNode kNodes197[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -12812,7 +13123,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_y", static_cast<ColorSpace>(1), -1, 15, 3 },
 		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 18, 2 },
 	};
-	inline constexpr TableInput kInputs195[] = {
+	inline constexpr TableInput kInputs197[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12834,17 +13145,17 @@
 		{ "in1", 9, 0, BaseType::Invalid, "" },
 		{ "in2", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs195[] = {
+	inline constexpr TableOutput kOutputs197[] = {
 		{ "out", 11, 0, BaseType::Vector2 },
 	};
 
 	// ND_smoothstep_vector2FA (smoothstep)
-	inline constexpr TableParameter kParameters196[] = {
+	inline constexpr TableParameter kParameters198[] = {
 		{ "in", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "low", BaseType::Float, Space::None, "0", false, "" },
 		{ "high", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes196[] = {
+	inline constexpr TableNode kNodes198[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -12854,7 +13165,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_y", static_cast<ColorSpace>(1), -1, 7, 3 },
 		{ -1, "ND_combine2_vector2", "combine", static_cast<ColorSpace>(1), -1, 10, 2 },
 	};
-	inline constexpr TableInput kInputs196[] = {
+	inline constexpr TableInput kInputs198[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12868,17 +13179,17 @@
 		{ "in1", 5, 0, BaseType::Invalid, "" },
 		{ "in2", 6, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs196[] = {
+	inline constexpr TableOutput kOutputs198[] = {
 		{ "out", 7, 0, BaseType::Vector2 },
 	};
 
 	// ND_smoothstep_vector3 (smoothstep)
-	inline constexpr TableParameter kParameters197[] = {
+	inline constexpr TableParameter kParameters199[] = {
 		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "low", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "high", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes197[] = {
+	inline constexpr TableNode kNodes199[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -12896,7 +13207,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_z", static_cast<ColorSpace>(1), -1, 24, 3 },
 		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 27, 3 },
 	};
-	inline constexpr TableInput kInputs197[] = {
+	inline constexpr TableInput kInputs199[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12928,17 +13239,17 @@
 		{ "in2", 13, 0, BaseType::Invalid, "" },
 		{ "in3", 14, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs197[] = {
+	inline constexpr TableOutput kOutputs199[] = {
 		{ "out", 15, 0, BaseType::Vector3 },
 	};
 
 	// ND_smoothstep_vector3FA (smoothstep)
-	inline constexpr TableParameter kParameters198[] = {
+	inline constexpr TableParameter kParameters200[] = {
 		{ "in", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "low", BaseType::Float, Space::None, "0", false, "" },
 		{ "high", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes198[] = {
+	inline constexpr TableNode kNodes200[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -12950,7 +13261,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_z", static_cast<ColorSpace>(1), -1, 12, 3 },
 		{ -1, "ND_combine3_vector3", "combine", static_cast<ColorSpace>(1), -1, 15, 3 },
 	};
-	inline constexpr TableInput kInputs198[] = {
+	inline constexpr TableInput kInputs200[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -12970,17 +13281,17 @@
 		{ "in2", 7, 0, BaseType::Invalid, "" },
 		{ "in3", 8, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs198[] = {
+	inline constexpr TableOutput kOutputs200[] = {
 		{ "out", 9, 0, BaseType::Vector3 },
 	};
 
 	// ND_smoothstep_vector4 (smoothstep)
-	inline constexpr TableParameter kParameters199[] = {
+	inline constexpr TableParameter kParameters201[] = {
 		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "low", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "high", BaseType::Vector4, Space::None, "1, 1, 1, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes199[] = {
+	inline constexpr TableNode kNodes201[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -13002,7 +13313,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_w", static_cast<ColorSpace>(1), -1, 33, 3 },
 		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs199[] = {
+	inline constexpr TableInput kInputs201[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -13044,17 +13355,17 @@
 		{ "in3", 17, 0, BaseType::Invalid, "" },
 		{ "in4", 18, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs199[] = {
+	inline constexpr TableOutput kOutputs201[] = {
 		{ "out", 19, 0, BaseType::Vector4 },
 	};
 
 	// ND_smoothstep_vector4FA (smoothstep)
-	inline constexpr TableParameter kParameters200[] = {
+	inline constexpr TableParameter kParameters202[] = {
 		{ "in", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "low", BaseType::Float, Space::None, "0", false, "" },
 		{ "high", BaseType::Float, Space::None, "1", false, "" },
 	};
-	inline constexpr TableNode kNodes200[] = {
+	inline constexpr TableNode kNodes202[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "low", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "high", ColorSpace::Data, -1, 0, 0 },
@@ -13068,7 +13379,7 @@
 		{ -1, "ND_smoothstep_float", "smoothstep_w", static_cast<ColorSpace>(1), -1, 17, 3 },
 		{ -1, "ND_combine4_vector4", "combine", static_cast<ColorSpace>(1), -1, 20, 4 },
 	};
-	inline constexpr TableInput kInputs200[] = {
+	inline constexpr TableInput kInputs202[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "index", -1, 0, BaseType::Integer, "0" },
 		{ "in", 0, 0, BaseType::Invalid, "" },
@@ -13094,12 +13405,12 @@
 		{ "in3", 9, 0, BaseType::Invalid, "" },
 		{ "in4", 10, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs200[] = {
+	inline constexpr TableOutput kOutputs202[] = {
 		{ "out", 11, 0, BaseType::Vector4 },
 	};
 
 	// ND_standard_surface_to_UsdPreviewSurface (standard_surface_to_UsdPreviewSurface)
-	inline constexpr TableParameter kParameters201[] = {
+	inline constexpr TableParameter kParameters203[] = {
 		{ "metalness", BaseType::Float, Space::None, "0", false, "" },
 		{ "base", BaseType::Float, Space::None, "1", false, "" },
 		{ "base_color", BaseType::Color3, Space::None, "0.8, 0.8, 0.8", false, "" },
@@ -13117,7 +13428,7 @@
 		{ "opacity", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "normal", BaseType::Vector3, Space::None, "0.5, 0.5, 1", false, "" },
 	};
-	inline constexpr TableNode kNodes201[] = {
+	inline constexpr TableNode kNodes203[] = {
 		{ 0, "", "metalness", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "base_color", ColorSpace::Data, -1, 0, 0 },
@@ -13160,7 +13471,7 @@
 		{ -1, "ND_subtract_vector3FA", "biasNormal", static_cast<ColorSpace>(1), -1, 51, 2 },
 		{ -1, "ND_multiply_vector3FA", "normal", static_cast<ColorSpace>(1), -1, 53, 2 },
 	};
-	inline constexpr TableInput kInputs201[] = {
+	inline constexpr TableInput kInputs203[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "fg", 11, 0, BaseType::Invalid, "" },
@@ -13217,7 +13528,7 @@
 		{ "in1", 39, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "2" },
 	};
-	inline constexpr TableOutput kOutputs201[] = {
+	inline constexpr TableOutput kOutputs203[] = {
 		{ "diffuseColor_out", 19, 0, BaseType::Color3 },
 		{ "emissiveColor_out", 21, 0, BaseType::Color3 },
 		{ "metallic_out", 22, 0, BaseType::Float },
@@ -13230,7 +13541,7 @@
 	};
 
 	// ND_standard_surface_to_gltf_pbr (standard_surface_to_gltf_pbr)
-	inline constexpr TableParameter kParameters202[] = {
+	inline constexpr TableParameter kParameters204[] = {
 		{ "base", BaseType::Float, Space::None, "1", false, "" },
 		{ "base_color", BaseType::Color3, Space::None, "0.8, 0.8, 0.8", false, "" },
 		{ "metalness", BaseType::Float, Space::None, "0", false, "" },
@@ -13259,7 +13570,7 @@
 		{ "thin_film_thickness", BaseType::Float, Space::None, "0", false, "" },
 		{ "thin_film_IOR", BaseType::Float, Space::None, "1.5", false, "" },
 	};
-	inline constexpr TableNode kNodes202[] = {
+	inline constexpr TableNode kNodes204[] = {
 		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "base_color", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "metalness", ColorSpace::Data, -1, 0, 0 },
@@ -13346,7 +13657,7 @@
 		{ -1, "ND_extract_color3", "opacity_luminance_float", static_cast<ColorSpace>(1), -1, 132, 2 },
 		{ -1, "ND_ifequal_integer", "alpha_mode_from_opacity_luminance", static_cast<ColorSpace>(1), -1, 134, 4 },
 	};
-	inline constexpr TableInput kInputs202[] = {
+	inline constexpr TableInput kInputs204[] = {
 		{ "value1", 11, 0, BaseType::Invalid, "" },
 		{ "value2", -1, 0, BaseType::Float, "0" },
 		{ "in1", -1, 0, BaseType::Color3, "1, 1, 1" },
@@ -13486,7 +13797,7 @@
 		{ "in1", -1, 0, BaseType::Integer, "0" },
 		{ "in2", -1, 0, BaseType::Integer, "2" },
 	};
-	inline constexpr TableOutput kOutputs202[] = {
+	inline constexpr TableOutput kOutputs204[] = {
 		{ "base_color_out", 38, 0, BaseType::Color3 },
 		{ "metallic_out", 39, 0, BaseType::Float },
 		{ "roughness_out", 43, 0, BaseType::Float },
@@ -13516,7 +13827,7 @@
 	};
 
 	// ND_standard_surface_to_open_pbr_surface (standard_surface_to_open_pbr_surface)
-	inline constexpr TableParameter kParameters203[] = {
+	inline constexpr TableParameter kParameters205[] = {
 		{ "base", BaseType::Float, Space::None, "0.8", false, "" },
 		{ "base_color", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "diffuse_roughness", BaseType::Float, Space::None, "0", false, "" },
@@ -13553,7 +13864,7 @@
 		{ "opacity", BaseType::Color3, Space::None, "1, 1, 1", false, "" },
 		{ "thin_walled", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes203[] = {
+	inline constexpr TableNode kNodes205[] = {
 		{ 0, "", "base", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "base_color", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "diffuse_roughness", ColorSpace::Data, -1, 0, 0 },
@@ -13634,7 +13945,7 @@
 		{ -1, "ND_extract_color3", "geometryOpacity", static_cast<ColorSpace>(1), -1, 94, 2 },
 		{ -1, "ND_dot_boolean", "geometryThinWalled", static_cast<ColorSpace>(1), -1, 96, 2 },
 	};
-	inline constexpr TableInput kInputs203[] = {
+	inline constexpr TableInput kInputs205[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "note", -1, 0, BaseType::String, "" },
 		{ "fg", 24, 0, BaseType::Invalid, "" },
@@ -13734,7 +14045,7 @@
 		{ "in", 34, 0, BaseType::Invalid, "" },
 		{ "note", -1, 0, BaseType::String, "" },
 	};
-	inline constexpr TableOutput kOutputs203[] = {
+	inline constexpr TableOutput kOutputs205[] = {
 		{ "base_weight_out", 35, 0, BaseType::Float },
 		{ "base_color_out", 37, 0, BaseType::Color3 },
 		{ "base_diffuse_roughness_out", 38, 0, BaseType::Float },
@@ -13774,7 +14085,7 @@
 	};
 
 	// ND_switch_color3 (switch)
-	inline constexpr TableParameter kParameters204[] = {
+	inline constexpr TableParameter kParameters206[] = {
 		{ "in1", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "in2", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "in3", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
@@ -13787,7 +14098,7 @@
 		{ "in10", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "which", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes204[] = {
+	inline constexpr TableNode kNodes206[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
@@ -13810,177 +14121,11 @@
 		{ -1, "ND_ifgreater_color3", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
 		{ -1, "ND_ifgreater_color3", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs204[] = {
-		{ "value1", -1, 0, BaseType::Float, "10" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Color3, "0, 0, 0" },
-		{ "value1", -1, 0, BaseType::Float, "9" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "8" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 12, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "7" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "6" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 14, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "5" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "4" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "3" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "2" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 18, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "1" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs204[] = {
-		{ "out", 20, 0, BaseType::Color3 },
-	};
-
-	// ND_switch_color3I (switch)
-	inline constexpr TableParameter kParameters205[] = {
-		{ "in1", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in2", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in3", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in4", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in5", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in6", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in7", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in8", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in9", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "in10", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "which", BaseType::Integer, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes205[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_color3I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
-	};
-	inline constexpr TableInput kInputs205[] = {
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Color3, "0, 0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 12, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 14, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 18, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs205[] = {
-		{ "out", 20, 0, BaseType::Color3 },
-	};
-
-	// ND_switch_color4 (switch)
-	inline constexpr TableParameter kParameters206[] = {
-		{ "in1", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in2", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in3", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in4", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in5", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in6", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in7", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in8", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in9", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in10", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "which", BaseType::Float, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes206[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_color4", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
-	};
 	inline constexpr TableInput kInputs206[] = {
 		{ "value1", -1, 0, BaseType::Float, "10" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Color4, "0, 0, 0, 0" },
+		{ "in2", -1, 0, BaseType::Color3, "0, 0, 0" },
 		{ "value1", -1, 0, BaseType::Float, "9" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 8, 0, BaseType::Invalid, "" },
@@ -14019,11 +14164,177 @@
 		{ "in2", 19, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs206[] = {
+		{ "out", 20, 0, BaseType::Color3 },
+	};
+
+	// ND_switch_color3I (switch)
+	inline constexpr TableParameter kParameters207[] = {
+		{ "in1", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in2", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in3", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in4", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in5", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in6", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in7", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in8", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in9", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "in10", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
+		{ "which", BaseType::Integer, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes207[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_color3I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
+	};
+	inline constexpr TableInput kInputs207[] = {
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Color3, "0, 0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs207[] = {
+		{ "out", 20, 0, BaseType::Color3 },
+	};
+
+	// ND_switch_color4 (switch)
+	inline constexpr TableParameter kParameters208[] = {
+		{ "in1", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in3", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in4", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in5", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in6", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in7", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in8", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in9", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in10", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "which", BaseType::Float, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes208[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_color4", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
+	};
+	inline constexpr TableInput kInputs208[] = {
+		{ "value1", -1, 0, BaseType::Float, "10" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Color4, "0, 0, 0, 0" },
+		{ "value1", -1, 0, BaseType::Float, "9" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "8" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "7" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "6" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "5" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "4" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "3" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "2" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "1" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs208[] = {
 		{ "out", 20, 0, BaseType::Color4 },
 	};
 
 	// ND_switch_color4I (switch)
-	inline constexpr TableParameter kParameters207[] = {
+	inline constexpr TableParameter kParameters209[] = {
 		{ "in1", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "in2", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "in3", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
@@ -14036,7 +14347,7 @@
 		{ "in10", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "which", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes207[] = {
+	inline constexpr TableNode kNodes209[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
@@ -14059,7 +14370,7 @@
 		{ -1, "ND_ifgreater_color4I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
 		{ -1, "ND_ifgreater_color4I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs207[] = {
+	inline constexpr TableInput kInputs209[] = {
 		{ "value1", -1, 0, BaseType::Integer, "10" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 9, 0, BaseType::Invalid, "" },
@@ -14101,12 +14412,12 @@
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 19, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs207[] = {
+	inline constexpr TableOutput kOutputs209[] = {
 		{ "out", 20, 0, BaseType::Color4 },
 	};
 
 	// ND_switch_float (switch)
-	inline constexpr TableParameter kParameters208[] = {
+	inline constexpr TableParameter kParameters210[] = {
 		{ "in1", BaseType::Float, Space::None, "0", false, "" },
 		{ "in2", BaseType::Float, Space::None, "0", false, "" },
 		{ "in3", BaseType::Float, Space::None, "0", false, "" },
@@ -14119,7 +14430,7 @@
 		{ "in10", BaseType::Float, Space::None, "0", false, "" },
 		{ "which", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes208[] = {
+	inline constexpr TableNode kNodes210[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
@@ -14142,177 +14453,11 @@
 		{ -1, "ND_ifgreater_float", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
 		{ -1, "ND_ifgreater_float", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs208[] = {
-		{ "value1", -1, 0, BaseType::Float, "10" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Float, "0" },
-		{ "value1", -1, 0, BaseType::Float, "9" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "8" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 12, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "7" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "6" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 14, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "5" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "4" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "3" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "2" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 18, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "1" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs208[] = {
-		{ "out", 20, 0, BaseType::Float },
-	};
-
-	// ND_switch_floatI (switch)
-	inline constexpr TableParameter kParameters209[] = {
-		{ "in1", BaseType::Float, Space::None, "0", false, "" },
-		{ "in2", BaseType::Float, Space::None, "0", false, "" },
-		{ "in3", BaseType::Float, Space::None, "0", false, "" },
-		{ "in4", BaseType::Float, Space::None, "0", false, "" },
-		{ "in5", BaseType::Float, Space::None, "0", false, "" },
-		{ "in6", BaseType::Float, Space::None, "0", false, "" },
-		{ "in7", BaseType::Float, Space::None, "0", false, "" },
-		{ "in8", BaseType::Float, Space::None, "0", false, "" },
-		{ "in9", BaseType::Float, Space::None, "0", false, "" },
-		{ "in10", BaseType::Float, Space::None, "0", false, "" },
-		{ "which", BaseType::Integer, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes209[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_floatI", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
-	};
-	inline constexpr TableInput kInputs209[] = {
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Float, "0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 12, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 14, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 18, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs209[] = {
-		{ "out", 20, 0, BaseType::Float },
-	};
-
-	// ND_switch_matrix33 (switch)
-	inline constexpr TableParameter kParameters210[] = {
-		{ "in1", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in2", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in3", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in4", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in5", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in6", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in7", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in8", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in9", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in10", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "which", BaseType::Float, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes210[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_matrix33", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
-	};
 	inline constexpr TableInput kInputs210[] = {
 		{ "value1", -1, 0, BaseType::Float, "10" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Matrix33, "0, 0, 0, 0, 0, 0, 0, 0, 0" },
+		{ "in2", -1, 0, BaseType::Float, "0" },
 		{ "value1", -1, 0, BaseType::Float, "9" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 8, 0, BaseType::Invalid, "" },
@@ -14351,11 +14496,177 @@
 		{ "in2", 19, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs210[] = {
+		{ "out", 20, 0, BaseType::Float },
+	};
+
+	// ND_switch_floatI (switch)
+	inline constexpr TableParameter kParameters211[] = {
+		{ "in1", BaseType::Float, Space::None, "0", false, "" },
+		{ "in2", BaseType::Float, Space::None, "0", false, "" },
+		{ "in3", BaseType::Float, Space::None, "0", false, "" },
+		{ "in4", BaseType::Float, Space::None, "0", false, "" },
+		{ "in5", BaseType::Float, Space::None, "0", false, "" },
+		{ "in6", BaseType::Float, Space::None, "0", false, "" },
+		{ "in7", BaseType::Float, Space::None, "0", false, "" },
+		{ "in8", BaseType::Float, Space::None, "0", false, "" },
+		{ "in9", BaseType::Float, Space::None, "0", false, "" },
+		{ "in10", BaseType::Float, Space::None, "0", false, "" },
+		{ "which", BaseType::Integer, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes211[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_floatI", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
+	};
+	inline constexpr TableInput kInputs211[] = {
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs211[] = {
+		{ "out", 20, 0, BaseType::Float },
+	};
+
+	// ND_switch_matrix33 (switch)
+	inline constexpr TableParameter kParameters212[] = {
+		{ "in1", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in3", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in4", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in5", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in6", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in7", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in8", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in9", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in10", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "which", BaseType::Float, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes212[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_matrix33", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
+	};
+	inline constexpr TableInput kInputs212[] = {
+		{ "value1", -1, 0, BaseType::Float, "10" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Matrix33, "0, 0, 0, 0, 0, 0, 0, 0, 0" },
+		{ "value1", -1, 0, BaseType::Float, "9" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "8" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "7" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "6" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "5" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "4" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "3" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "2" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "1" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs212[] = {
 		{ "out", 20, 0, BaseType::Matrix33 },
 	};
 
 	// ND_switch_matrix33I (switch)
-	inline constexpr TableParameter kParameters211[] = {
+	inline constexpr TableParameter kParameters213[] = {
 		{ "in1", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
 		{ "in2", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
 		{ "in3", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
@@ -14368,7 +14679,7 @@
 		{ "in10", BaseType::Matrix33, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
 		{ "which", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes211[] = {
+	inline constexpr TableNode kNodes213[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
@@ -14391,7 +14702,7 @@
 		{ -1, "ND_ifgreater_matrix33I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
 		{ -1, "ND_ifgreater_matrix33I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs211[] = {
+	inline constexpr TableInput kInputs213[] = {
 		{ "value1", -1, 0, BaseType::Integer, "10" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 9, 0, BaseType::Invalid, "" },
@@ -14433,12 +14744,12 @@
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 19, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs211[] = {
+	inline constexpr TableOutput kOutputs213[] = {
 		{ "out", 20, 0, BaseType::Matrix33 },
 	};
 
 	// ND_switch_matrix44 (switch)
-	inline constexpr TableParameter kParameters212[] = {
+	inline constexpr TableParameter kParameters214[] = {
 		{ "in1", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
 		{ "in2", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
 		{ "in3", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
@@ -14451,7 +14762,7 @@
 		{ "in10", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
 		{ "which", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes212[] = {
+	inline constexpr TableNode kNodes214[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
@@ -14474,177 +14785,11 @@
 		{ -1, "ND_ifgreater_matrix44", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
 		{ -1, "ND_ifgreater_matrix44", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs212[] = {
-		{ "value1", -1, 0, BaseType::Float, "10" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Matrix44, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0" },
-		{ "value1", -1, 0, BaseType::Float, "9" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "8" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 12, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "7" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "6" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 14, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "5" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "4" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "3" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "2" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 18, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "1" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs212[] = {
-		{ "out", 20, 0, BaseType::Matrix44 },
-	};
-
-	// ND_switch_matrix44I (switch)
-	inline constexpr TableParameter kParameters213[] = {
-		{ "in1", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in2", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in3", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in4", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in5", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in6", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in7", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in8", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in9", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "in10", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
-		{ "which", BaseType::Integer, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes213[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_matrix44I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
-	};
-	inline constexpr TableInput kInputs213[] = {
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Matrix44, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 12, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 14, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 18, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs213[] = {
-		{ "out", 20, 0, BaseType::Matrix44 },
-	};
-
-	// ND_switch_vector2 (switch)
-	inline constexpr TableParameter kParameters214[] = {
-		{ "in1", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in2", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in3", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in4", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in5", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in6", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in7", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in8", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in9", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "in10", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "which", BaseType::Float, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes214[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector2", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
-	};
 	inline constexpr TableInput kInputs214[] = {
 		{ "value1", -1, 0, BaseType::Float, "10" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Matrix44, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0" },
 		{ "value1", -1, 0, BaseType::Float, "9" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 8, 0, BaseType::Invalid, "" },
@@ -14683,11 +14828,177 @@
 		{ "in2", 19, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs214[] = {
+		{ "out", 20, 0, BaseType::Matrix44 },
+	};
+
+	// ND_switch_matrix44I (switch)
+	inline constexpr TableParameter kParameters215[] = {
+		{ "in1", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in3", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in4", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in5", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in6", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in7", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in8", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in9", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "in10", BaseType::Matrix44, Space::None, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0", false, "" },
+		{ "which", BaseType::Integer, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes215[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_matrix44I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
+	};
+	inline constexpr TableInput kInputs215[] = {
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Matrix44, "0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs215[] = {
+		{ "out", 20, 0, BaseType::Matrix44 },
+	};
+
+	// ND_switch_vector2 (switch)
+	inline constexpr TableParameter kParameters216[] = {
+		{ "in1", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in2", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in3", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in4", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in5", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in6", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in7", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in8", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in9", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "in10", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "which", BaseType::Float, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes216[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector2", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
+	};
+	inline constexpr TableInput kInputs216[] = {
+		{ "value1", -1, 0, BaseType::Float, "10" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Float, "9" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "8" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "7" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "6" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "5" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "4" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "3" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "2" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "1" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs216[] = {
 		{ "out", 20, 0, BaseType::Vector2 },
 	};
 
 	// ND_switch_vector2I (switch)
-	inline constexpr TableParameter kParameters215[] = {
+	inline constexpr TableParameter kParameters217[] = {
 		{ "in1", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "in2", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "in3", BaseType::Vector2, Space::None, "0, 0", false, "" },
@@ -14700,7 +15011,7 @@
 		{ "in10", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "which", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes215[] = {
+	inline constexpr TableNode kNodes217[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
@@ -14723,7 +15034,7 @@
 		{ -1, "ND_ifgreater_vector2I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
 		{ -1, "ND_ifgreater_vector2I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs215[] = {
+	inline constexpr TableInput kInputs217[] = {
 		{ "value1", -1, 0, BaseType::Integer, "10" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 9, 0, BaseType::Invalid, "" },
@@ -14765,12 +15076,12 @@
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 19, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs215[] = {
+	inline constexpr TableOutput kOutputs217[] = {
 		{ "out", 20, 0, BaseType::Vector2 },
 	};
 
 	// ND_switch_vector3 (switch)
-	inline constexpr TableParameter kParameters216[] = {
+	inline constexpr TableParameter kParameters218[] = {
 		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "in2", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "in3", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
@@ -14783,7 +15094,7 @@
 		{ "in10", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
 		{ "which", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes216[] = {
+	inline constexpr TableNode kNodes218[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
@@ -14806,177 +15117,11 @@
 		{ -1, "ND_ifgreater_vector3", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
 		{ -1, "ND_ifgreater_vector3", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs216[] = {
-		{ "value1", -1, 0, BaseType::Float, "10" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector3, "0, 0, 0" },
-		{ "value1", -1, 0, BaseType::Float, "9" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "8" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 12, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "7" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "6" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 14, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "5" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "4" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "3" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "2" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 18, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Float, "1" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs216[] = {
-		{ "out", 20, 0, BaseType::Vector3 },
-	};
-
-	// ND_switch_vector3I (switch)
-	inline constexpr TableParameter kParameters217[] = {
-		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in2", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in3", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in4", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in5", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in6", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in7", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in8", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in9", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "in10", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
-		{ "which", BaseType::Integer, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes217[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector3I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
-	};
-	inline constexpr TableInput kInputs217[] = {
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector3, "0, 0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 8, 0, BaseType::Invalid, "" },
-		{ "in2", 11, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 7, 0, BaseType::Invalid, "" },
-		{ "in2", 12, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 6, 0, BaseType::Invalid, "" },
-		{ "in2", 13, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 5, 0, BaseType::Invalid, "" },
-		{ "in2", 14, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 4, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 3, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 17, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 1, 0, BaseType::Invalid, "" },
-		{ "in2", 18, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 10, 0, BaseType::Invalid, "" },
-		{ "in1", 0, 0, BaseType::Invalid, "" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs217[] = {
-		{ "out", 20, 0, BaseType::Vector3 },
-	};
-
-	// ND_switch_vector4 (switch)
-	inline constexpr TableParameter kParameters218[] = {
-		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in2", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in3", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in4", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in5", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in6", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in7", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in8", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in9", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "in10", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "which", BaseType::Float, Space::None, "0", false, "" },
-	};
-	inline constexpr TableNode kNodes218[] = {
-		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector4", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
-	};
 	inline constexpr TableInput kInputs218[] = {
 		{ "value1", -1, 0, BaseType::Float, "10" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 9, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector4, "0, 0, 0, 0" },
+		{ "in2", -1, 0, BaseType::Vector3, "0, 0, 0" },
 		{ "value1", -1, 0, BaseType::Float, "9" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 8, 0, BaseType::Invalid, "" },
@@ -15015,11 +15160,177 @@
 		{ "in2", 19, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs218[] = {
+		{ "out", 20, 0, BaseType::Vector3 },
+	};
+
+	// ND_switch_vector3I (switch)
+	inline constexpr TableParameter kParameters219[] = {
+		{ "in1", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in2", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in3", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in4", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in5", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in6", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in7", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in8", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in9", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "in10", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "which", BaseType::Integer, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes219[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector3I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
+	};
+	inline constexpr TableInput kInputs219[] = {
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector3, "0, 0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs219[] = {
+		{ "out", 20, 0, BaseType::Vector3 },
+	};
+
+	// ND_switch_vector4 (switch)
+	inline constexpr TableParameter kParameters220[] = {
+		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in2", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in3", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in4", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in5", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in6", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in7", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in8", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in9", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "in10", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "which", BaseType::Float, Space::None, "0", false, "" },
+	};
+	inline constexpr TableNode kNodes220[] = {
+		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "in4", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "in5", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "in6", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "in7", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "in8", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "in9", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "in10", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "which", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_10", static_cast<ColorSpace>(1), -1, 0, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_9", static_cast<ColorSpace>(1), -1, 4, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_8", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_7", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_6", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_5", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_4", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_3", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector4", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
+	};
+	inline constexpr TableInput kInputs220[] = {
+		{ "value1", -1, 0, BaseType::Float, "10" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 9, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector4, "0, 0, 0, 0" },
+		{ "value1", -1, 0, BaseType::Float, "9" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 8, 0, BaseType::Invalid, "" },
+		{ "in2", 11, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "8" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 7, 0, BaseType::Invalid, "" },
+		{ "in2", 12, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "7" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 6, 0, BaseType::Invalid, "" },
+		{ "in2", 13, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "6" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 5, 0, BaseType::Invalid, "" },
+		{ "in2", 14, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "5" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 4, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "4" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 3, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "3" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 17, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "2" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 1, 0, BaseType::Invalid, "" },
+		{ "in2", 18, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Float, "1" },
+		{ "value2", 10, 0, BaseType::Invalid, "" },
+		{ "in1", 0, 0, BaseType::Invalid, "" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs220[] = {
 		{ "out", 20, 0, BaseType::Vector4 },
 	};
 
 	// ND_switch_vector4I (switch)
-	inline constexpr TableParameter kParameters219[] = {
+	inline constexpr TableParameter kParameters221[] = {
 		{ "in1", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "in2", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "in3", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
@@ -15032,7 +15343,7 @@
 		{ "in10", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "which", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes219[] = {
+	inline constexpr TableNode kNodes221[] = {
 		{ 0, "", "in1", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "in2", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "in3", ColorSpace::Data, -1, 0, 0 },
@@ -15055,7 +15366,7 @@
 		{ -1, "ND_ifgreater_vector4I", "ifgreater_2", static_cast<ColorSpace>(1), -1, 32, 4 },
 		{ -1, "ND_ifgreater_vector4I", "ifgreater_1", static_cast<ColorSpace>(1), -1, 36, 4 },
 	};
-	inline constexpr TableInput kInputs219[] = {
+	inline constexpr TableInput kInputs221[] = {
 		{ "value1", -1, 0, BaseType::Integer, "10" },
 		{ "value2", 10, 0, BaseType::Invalid, "" },
 		{ "in1", 9, 0, BaseType::Invalid, "" },
@@ -15097,19 +15408,19 @@
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 19, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs219[] = {
+	inline constexpr TableOutput kOutputs221[] = {
 		{ "out", 20, 0, BaseType::Vector4 },
 	};
 
 	// ND_tiledcircles_color3 (tiledcircles)
-	inline constexpr TableParameter kParameters220[] = {
+	inline constexpr TableParameter kParameters222[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "size", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "staggered", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes220[] = {
+	inline constexpr TableNode kNodes222[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
@@ -15155,7 +15466,7 @@
 		{ -1, "ND_ifequal_floatB", "pattern_selection", static_cast<ColorSpace>(1), -1, 84, 4 },
 		{ -1, "ND_combine3_color3", "to_rgb/combine", static_cast<ColorSpace>(1), -1, 88, 3 },
 	};
-	inline constexpr TableInput kInputs220[] = {
+	inline constexpr TableInput kInputs222[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 5, 0, BaseType::Invalid, "" },
@@ -15248,19 +15559,19 @@
 		{ "in2", 42, 0, BaseType::Invalid, "" },
 		{ "in3", 42, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs220[] = {
+	inline constexpr TableOutput kOutputs222[] = {
 		{ "out", 43, 0, BaseType::Color3 },
 	};
 
 	// ND_tiledcloverleafs_color3 (tiledcloverleafs)
-	inline constexpr TableParameter kParameters221[] = {
+	inline constexpr TableParameter kParameters223[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "size", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "staggered", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes221[] = {
+	inline constexpr TableNode kNodes223[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
@@ -15422,7 +15733,7 @@
 		{ -1, "ND_ifequal_floatB", "pattern_selection", static_cast<ColorSpace>(1), -1, 340, 4 },
 		{ -1, "ND_combine3_color3", "to_rgb/combine", static_cast<ColorSpace>(1), -1, 344, 3 },
 	};
-	inline constexpr TableInput kInputs221[] = {
+	inline constexpr TableInput kInputs223[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 5, 0, BaseType::Invalid, "" },
@@ -15771,19 +16082,19 @@
 		{ "in2", 158, 0, BaseType::Invalid, "" },
 		{ "in3", 158, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs221[] = {
+	inline constexpr TableOutput kOutputs223[] = {
 		{ "out", 159, 0, BaseType::Color3 },
 	};
 
 	// ND_tiledhexagons_color3 (tiledhexagons)
-	inline constexpr TableParameter kParameters222[] = {
+	inline constexpr TableParameter kParameters224[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "size", BaseType::Float, Space::None, "0.5", false, "" },
 		{ "staggered", BaseType::Boolean, Space::None, "false", false, "" },
 	};
-	inline constexpr TableNode kNodes222[] = {
+	inline constexpr TableNode kNodes224[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
@@ -15949,7 +16260,7 @@
 		{ -1, "ND_ifequal_floatB", "pattern_selection", static_cast<ColorSpace>(1), -1, 316, 4 },
 		{ -1, "ND_combine3_color3", "to_rgb/combine", static_cast<ColorSpace>(1), -1, 320, 3 },
 	};
-	inline constexpr TableInput kInputs222[] = {
+	inline constexpr TableInput kInputs224[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 5, 0, BaseType::Invalid, "" },
@@ -16274,126 +16585,14 @@
 		{ "in2", 162, 0, BaseType::Invalid, "" },
 		{ "in3", 162, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs222[] = {
+	inline constexpr TableOutput kOutputs224[] = {
 		{ "out", 163, 0, BaseType::Color3 },
 	};
 
 	// ND_tiledimage_color3 (tiledimage)
-	inline constexpr TableParameter kParameters223[] = {
-		{ "file", BaseType::Filename, Space::None, "", true, "" },
-		{ "default", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "realworldimagesize", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "realworldtilesize", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
-		{ "framerange", BaseType::String, Space::None, "", true, "" },
-		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
-		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
-	};
-	inline constexpr TableNode kNodes223[] = {
-		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "realworldimagesize", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "realworldtilesize", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "framerange", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_multiply_vector2", "N_mult_color3", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_subtract_vector2", "N_sub_color3", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_divide_vector2", "N_divtilesize_color3", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_multiply_vector2", "N_multtilesize_color3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_image_color3", "N_img_color3", static_cast<ColorSpace>(1), 0, 8, 10 },
-	};
-	inline constexpr TableInput kInputs223[] = {
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 3, 0, BaseType::Invalid, "" },
-		{ "in1", 11, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "in1", 12, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 13, 0, BaseType::Invalid, "" },
-		{ "in2", 6, 0, BaseType::Invalid, "" },
-		{ "file", 0, 0, BaseType::Invalid, "" },
-		{ "layer", -1, 0, BaseType::String, "" },
-		{ "default", 1, 0, BaseType::Invalid, "" },
-		{ "texcoord", 14, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "filtertype", 7, 0, BaseType::Invalid, "" },
-		{ "framerange", 8, 0, BaseType::Invalid, "" },
-		{ "frameoffset", 9, 0, BaseType::Invalid, "" },
-		{ "frameendaction", 10, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs223[] = {
-		{ "out", 15, 0, BaseType::Color3 },
-	};
-
-	// ND_tiledimage_color4 (tiledimage)
-	inline constexpr TableParameter kParameters224[] = {
-		{ "file", BaseType::Filename, Space::None, "", true, "" },
-		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
-		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
-		{ "realworldimagesize", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "realworldtilesize", BaseType::Vector2, Space::None, "1, 1", false, "" },
-		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
-		{ "framerange", BaseType::String, Space::None, "", true, "" },
-		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
-		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
-	};
-	inline constexpr TableNode kNodes224[] = {
-		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "realworldimagesize", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "realworldtilesize", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "framerange", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_multiply_vector2", "N_mult_color4", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_subtract_vector2", "N_sub_color4", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_divide_vector2", "N_divtilesize_color4", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_multiply_vector2", "N_multtilesize_color4", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_image_color4", "N_img_color4", static_cast<ColorSpace>(1), 0, 8, 10 },
-	};
-	inline constexpr TableInput kInputs224[] = {
-		{ "in1", 2, 0, BaseType::Invalid, "" },
-		{ "in2", 3, 0, BaseType::Invalid, "" },
-		{ "in1", 11, 0, BaseType::Invalid, "" },
-		{ "in2", 4, 0, BaseType::Invalid, "" },
-		{ "in1", 12, 0, BaseType::Invalid, "" },
-		{ "in2", 5, 0, BaseType::Invalid, "" },
-		{ "in1", 13, 0, BaseType::Invalid, "" },
-		{ "in2", 6, 0, BaseType::Invalid, "" },
-		{ "file", 0, 0, BaseType::Invalid, "" },
-		{ "layer", -1, 0, BaseType::String, "" },
-		{ "default", 1, 0, BaseType::Invalid, "" },
-		{ "texcoord", 14, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "filtertype", 7, 0, BaseType::Invalid, "" },
-		{ "framerange", 8, 0, BaseType::Invalid, "" },
-		{ "frameoffset", 9, 0, BaseType::Invalid, "" },
-		{ "frameendaction", 10, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs224[] = {
-		{ "out", 15, 0, BaseType::Color4 },
-	};
-
-	// ND_tiledimage_float (tiledimage)
 	inline constexpr TableParameter kParameters225[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
-		{ "default", BaseType::Float, Space::None, "0", false, "" },
+		{ "default", BaseType::Color3, Space::None, "0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
@@ -16416,11 +16615,11 @@
 		{ 8, "", "framerange", ColorSpace::Data, -1, 0, 0 },
 		{ 9, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
 		{ 10, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_multiply_vector2", "N_mult_float", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_subtract_vector2", "N_sub_float", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_divide_vector2", "N_divtilesize_float", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_multiply_vector2", "N_multtilesize_float", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_image_float", "N_img_float", static_cast<ColorSpace>(0), 0, 8, 10 },
+		{ -1, "ND_multiply_vector2", "N_mult_color3", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_vector2", "N_sub_color3", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_divide_vector2", "N_divtilesize_color3", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_multiply_vector2", "N_multtilesize_color3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_image_color3", "N_img_color3", static_cast<ColorSpace>(1), 0, 8, 10 },
 	};
 	inline constexpr TableInput kInputs225[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
@@ -16443,13 +16642,13 @@
 		{ "frameendaction", 10, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs225[] = {
-		{ "out", 15, 0, BaseType::Float },
+		{ "out", 15, 0, BaseType::Color3 },
 	};
 
-	// ND_tiledimage_vector2 (tiledimage)
+	// ND_tiledimage_color4 (tiledimage)
 	inline constexpr TableParameter kParameters226[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
-		{ "default", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
@@ -16472,11 +16671,11 @@
 		{ 8, "", "framerange", ColorSpace::Data, -1, 0, 0 },
 		{ 9, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
 		{ 10, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_multiply_vector2", "N_mult_vector2", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_subtract_vector2", "N_sub_vector2", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_divide_vector2", "N_divtilesize_vector2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_multiply_vector2", "N_multtilesize_vector2", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_image_vector2", "N_img_vector2", static_cast<ColorSpace>(0), 0, 8, 10 },
+		{ -1, "ND_multiply_vector2", "N_mult_color4", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_vector2", "N_sub_color4", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_divide_vector2", "N_divtilesize_color4", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_multiply_vector2", "N_multtilesize_color4", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_image_color4", "N_img_color4", static_cast<ColorSpace>(1), 0, 8, 10 },
 	};
 	inline constexpr TableInput kInputs226[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
@@ -16499,13 +16698,13 @@
 		{ "frameendaction", 10, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs226[] = {
-		{ "out", 15, 0, BaseType::Vector2 },
+		{ "out", 15, 0, BaseType::Color4 },
 	};
 
-	// ND_tiledimage_vector3 (tiledimage)
+	// ND_tiledimage_float (tiledimage)
 	inline constexpr TableParameter kParameters227[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
-		{ "default", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "default", BaseType::Float, Space::None, "0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
@@ -16528,11 +16727,11 @@
 		{ 8, "", "framerange", ColorSpace::Data, -1, 0, 0 },
 		{ 9, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
 		{ 10, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_multiply_vector2", "N_mult_vector3", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_subtract_vector2", "N_sub_vector3", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_divide_vector2", "N_divtilesize_vector3", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_multiply_vector2", "N_multtilesize_vector3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_image_vector3", "N_img_vector3", static_cast<ColorSpace>(0), 0, 8, 10 },
+		{ -1, "ND_multiply_vector2", "N_mult_float", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_vector2", "N_sub_float", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_divide_vector2", "N_divtilesize_float", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_multiply_vector2", "N_multtilesize_float", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_image_float", "N_img_float", static_cast<ColorSpace>(0), 0, 8, 10 },
 	};
 	inline constexpr TableInput kInputs227[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
@@ -16555,13 +16754,13 @@
 		{ "frameendaction", 10, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs227[] = {
-		{ "out", 15, 0, BaseType::Vector3 },
+		{ "out", 15, 0, BaseType::Float },
 	};
 
-	// ND_tiledimage_vector4 (tiledimage)
+	// ND_tiledimage_vector2 (tiledimage)
 	inline constexpr TableParameter kParameters228[] = {
 		{ "file", BaseType::Filename, Space::None, "", true, "" },
-		{ "default", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "default", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
@@ -16584,11 +16783,11 @@
 		{ 8, "", "framerange", ColorSpace::Data, -1, 0, 0 },
 		{ 9, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
 		{ 10, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_multiply_vector2", "N_mult_vector4", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_subtract_vector2", "N_sub_vector4", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_divide_vector2", "N_divtilesize_vector4", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_multiply_vector2", "N_multtilesize_vector4", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_image_vector4", "N_img_vector4", static_cast<ColorSpace>(0), 0, 8, 10 },
+		{ -1, "ND_multiply_vector2", "N_mult_vector2", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_vector2", "N_sub_vector2", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_divide_vector2", "N_divtilesize_vector2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_multiply_vector2", "N_multtilesize_vector2", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_image_vector2", "N_img_vector2", static_cast<ColorSpace>(0), 0, 8, 10 },
 	};
 	inline constexpr TableInput kInputs228[] = {
 		{ "in1", 2, 0, BaseType::Invalid, "" },
@@ -16611,14 +16810,126 @@
 		{ "frameendaction", 10, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs228[] = {
+		{ "out", 15, 0, BaseType::Vector2 },
+	};
+
+	// ND_tiledimage_vector3 (tiledimage)
+	inline constexpr TableParameter kParameters229[] = {
+		{ "file", BaseType::Filename, Space::None, "", true, "" },
+		{ "default", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "realworldimagesize", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "realworldtilesize", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
+		{ "framerange", BaseType::String, Space::None, "", true, "" },
+		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
+		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
+	};
+	inline constexpr TableNode kNodes229[] = {
+		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "realworldimagesize", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "realworldtilesize", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "framerange", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_multiply_vector2", "N_mult_vector3", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_vector2", "N_sub_vector3", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_divide_vector2", "N_divtilesize_vector3", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_multiply_vector2", "N_multtilesize_vector3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_image_vector3", "N_img_vector3", static_cast<ColorSpace>(0), 0, 8, 10 },
+	};
+	inline constexpr TableInput kInputs229[] = {
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 3, 0, BaseType::Invalid, "" },
+		{ "in1", 11, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", 12, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 13, 0, BaseType::Invalid, "" },
+		{ "in2", 6, 0, BaseType::Invalid, "" },
+		{ "file", 0, 0, BaseType::Invalid, "" },
+		{ "layer", -1, 0, BaseType::String, "" },
+		{ "default", 1, 0, BaseType::Invalid, "" },
+		{ "texcoord", 14, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "filtertype", 7, 0, BaseType::Invalid, "" },
+		{ "framerange", 8, 0, BaseType::Invalid, "" },
+		{ "frameoffset", 9, 0, BaseType::Invalid, "" },
+		{ "frameendaction", 10, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs229[] = {
+		{ "out", 15, 0, BaseType::Vector3 },
+	};
+
+	// ND_tiledimage_vector4 (tiledimage)
+	inline constexpr TableParameter kParameters230[] = {
+		{ "file", BaseType::Filename, Space::None, "", true, "" },
+		{ "default", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
+		{ "uvtiling", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "uvoffset", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "realworldimagesize", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "realworldtilesize", BaseType::Vector2, Space::None, "1, 1", false, "" },
+		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
+		{ "framerange", BaseType::String, Space::None, "", true, "" },
+		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
+		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
+	};
+	inline constexpr TableNode kNodes230[] = {
+		{ 0, "", "file", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "default", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "uvtiling", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "uvoffset", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "realworldimagesize", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "realworldtilesize", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "framerange", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_multiply_vector2", "N_mult_vector4", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_subtract_vector2", "N_sub_vector4", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_divide_vector2", "N_divtilesize_vector4", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_multiply_vector2", "N_multtilesize_vector4", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_image_vector4", "N_img_vector4", static_cast<ColorSpace>(0), 0, 8, 10 },
+	};
+	inline constexpr TableInput kInputs230[] = {
+		{ "in1", 2, 0, BaseType::Invalid, "" },
+		{ "in2", 3, 0, BaseType::Invalid, "" },
+		{ "in1", 11, 0, BaseType::Invalid, "" },
+		{ "in2", 4, 0, BaseType::Invalid, "" },
+		{ "in1", 12, 0, BaseType::Invalid, "" },
+		{ "in2", 5, 0, BaseType::Invalid, "" },
+		{ "in1", 13, 0, BaseType::Invalid, "" },
+		{ "in2", 6, 0, BaseType::Invalid, "" },
+		{ "file", 0, 0, BaseType::Invalid, "" },
+		{ "layer", -1, 0, BaseType::String, "" },
+		{ "default", 1, 0, BaseType::Invalid, "" },
+		{ "texcoord", 14, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "filtertype", 7, 0, BaseType::Invalid, "" },
+		{ "framerange", 8, 0, BaseType::Invalid, "" },
+		{ "frameoffset", 9, 0, BaseType::Invalid, "" },
+		{ "frameendaction", 10, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs230[] = {
 		{ "out", 15, 0, BaseType::Vector4 },
 	};
 
 	// ND_trianglewave_float (trianglewave)
-	inline constexpr TableParameter kParameters229[] = {
+	inline constexpr TableParameter kParameters231[] = {
 		{ "in", BaseType::Float, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes229[] = {
+	inline constexpr TableNode kNodes231[] = {
 		{ 0, "", "in", ColorSpace::Data, -1, 0, 0 },
 		{ -1, "ND_absval_float", "absval1", static_cast<ColorSpace>(1), -1, 0, 1 },
 		{ -1, "ND_modulo_float", "modulo1", static_cast<ColorSpace>(1), -1, 1, 2 },
@@ -16626,7 +16937,7 @@
 		{ -1, "ND_absval_float", "absval2", static_cast<ColorSpace>(1), -1, 5, 1 },
 		{ -1, "ND_subtract_float", "subtract2", static_cast<ColorSpace>(1), -1, 6, 2 },
 	};
-	inline constexpr TableInput kInputs229[] = {
+	inline constexpr TableInput kInputs231[] = {
 		{ "in", 0, 0, BaseType::Invalid, "" },
 		{ "in1", 1, 0, BaseType::Invalid, "" },
 		{ "in2", -1, 0, BaseType::Float, "1" },
@@ -16636,12 +16947,12 @@
 		{ "in1", -1, 0, BaseType::Float, "0.5" },
 		{ "in2", 4, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs229[] = {
+	inline constexpr TableOutput kOutputs231[] = {
 		{ "out", 5, 0, BaseType::Float },
 	};
 
 	// ND_triplanarprojection_color3 (triplanarprojection)
-	inline constexpr TableParameter kParameters230[] = {
+	inline constexpr TableParameter kParameters232[] = {
 		{ "filex", BaseType::Filename, Space::None, "", true, "" },
 		{ "filey", BaseType::Filename, Space::None, "", true, "" },
 		{ "filez", BaseType::Filename, Space::None, "", true, "" },
@@ -16658,7 +16969,7 @@
 		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
 		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
 	};
-	inline constexpr TableNode kNodes230[] = {
+	inline constexpr TableNode kNodes232[] = {
 		{ 0, "", "filex", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "filey", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "filez", ColorSpace::Data, -1, 0, 0 },
@@ -16734,614 +17045,6 @@
 		{ -1, "ND_image_color3", "N_imgZ_color3", static_cast<ColorSpace>(1), 2, 189, 10 },
 		{ -1, "ND_multiply_color3FA", "N_nZ_color3", static_cast<ColorSpace>(1), -1, 199, 2 },
 		{ -1, "ND_add_color3", "N_add2_color3", static_cast<ColorSpace>(1), -1, 201, 2 },
-	};
-	inline constexpr TableInput kInputs230[] = {
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in1", 15, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 20, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 21, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 22, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 23, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 24, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 18, 0, BaseType::Invalid, "" },
-		{ "in2", 25, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 17, 0, BaseType::Invalid, "" },
-		{ "in2", 26, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 17, 0, BaseType::Invalid, "" },
-		{ "in2", 27, 0, BaseType::Invalid, "" },
-		{ "file", 0, 0, BaseType::Invalid, "" },
-		{ "layer", 3, 0, BaseType::Invalid, "" },
-		{ "default", 6, 0, BaseType::Invalid, "" },
-		{ "texcoord", 28, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "filtertype", 11, 0, BaseType::Invalid, "" },
-		{ "framerange", 12, 0, BaseType::Invalid, "" },
-		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
-		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
-		{ "in", 8, 0, BaseType::Invalid, "" },
-		{ "in", 30, 0, BaseType::Invalid, "" },
-		{ "in1", 31, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector3, "1, 1, 1" },
-		{ "in1", 31, 0, BaseType::Invalid, "" },
-		{ "in2", 32, 0, BaseType::Invalid, "" },
-		{ "in", 10, 0, BaseType::Invalid, "" },
-		{ "low", -1, 0, BaseType::Float, "0.03" },
-		{ "high", -1, 0, BaseType::Float, "1" },
-		{ "in1", -1, 0, BaseType::Float, "1" },
-		{ "in2", 34, 0, BaseType::Invalid, "" },
-		{ "in1", 33, 0, BaseType::Invalid, "" },
-		{ "in2", 35, 0, BaseType::Invalid, "" },
-		{ "in1", 36, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector3, "1, 1, 1" },
-		{ "in1", 36, 0, BaseType::Invalid, "" },
-		{ "in2", 37, 0, BaseType::Invalid, "" },
-		{ "in", 38, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 38, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 38, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 29, 0, BaseType::Invalid, "" },
-		{ "in2", 39, 0, BaseType::Invalid, "" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in1", 15, 0, BaseType::Invalid, "" },
-		{ "in2", 43, 0, BaseType::Invalid, "" },
-		{ "in1", 43, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 46, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 47, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 48, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 49, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 50, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 51, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 45, 0, BaseType::Invalid, "" },
-		{ "in2", 52, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 45, 0, BaseType::Invalid, "" },
-		{ "in2", 53, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 44, 0, BaseType::Invalid, "" },
-		{ "in2", 54, 0, BaseType::Invalid, "" },
-		{ "file", 1, 0, BaseType::Invalid, "" },
-		{ "layer", 4, 0, BaseType::Invalid, "" },
-		{ "default", 6, 0, BaseType::Invalid, "" },
-		{ "texcoord", 55, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "filtertype", 11, 0, BaseType::Invalid, "" },
-		{ "framerange", 12, 0, BaseType::Invalid, "" },
-		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
-		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
-		{ "in1", 56, 0, BaseType::Invalid, "" },
-		{ "in2", 40, 0, BaseType::Invalid, "" },
-		{ "in1", 42, 0, BaseType::Invalid, "" },
-		{ "in2", 57, 0, BaseType::Invalid, "" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Float, "-1" },
-		{ "in1", 59, 0, BaseType::Invalid, "" },
-		{ "in2", 43, 0, BaseType::Invalid, "" },
-		{ "in1", 43, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 62, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 63, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 64, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 65, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 66, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 67, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 61, 0, BaseType::Invalid, "" },
-		{ "in2", 68, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 61, 0, BaseType::Invalid, "" },
-		{ "in2", 69, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 60, 0, BaseType::Invalid, "" },
-		{ "in2", 70, 0, BaseType::Invalid, "" },
-		{ "file", 2, 0, BaseType::Invalid, "" },
-		{ "layer", 5, 0, BaseType::Invalid, "" },
-		{ "default", 6, 0, BaseType::Invalid, "" },
-		{ "texcoord", 71, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "filtertype", 11, 0, BaseType::Invalid, "" },
-		{ "framerange", 12, 0, BaseType::Invalid, "" },
-		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
-		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
-		{ "in1", 72, 0, BaseType::Invalid, "" },
-		{ "in2", 41, 0, BaseType::Invalid, "" },
-		{ "in1", 58, 0, BaseType::Invalid, "" },
-		{ "in2", 73, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs230[] = {
-		{ "out", 74, 0, BaseType::Color3 },
-	};
-
-	// ND_triplanarprojection_color4 (triplanarprojection)
-	inline constexpr TableParameter kParameters231[] = {
-		{ "filex", BaseType::Filename, Space::None, "", true, "" },
-		{ "filey", BaseType::Filename, Space::None, "", true, "" },
-		{ "filez", BaseType::Filename, Space::None, "", true, "" },
-		{ "layerx", BaseType::String, Space::None, "", true, "" },
-		{ "layery", BaseType::String, Space::None, "", true, "" },
-		{ "layerz", BaseType::String, Space::None, "", true, "" },
-		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
-		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
-		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
-		{ "upaxis", BaseType::Integer, Space::None, "2", true, "" },
-		{ "blend", BaseType::Float, Space::None, "1", false, "" },
-		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
-		{ "framerange", BaseType::String, Space::None, "", true, "" },
-		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
-		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
-	};
-	inline constexpr TableNode kNodes231[] = {
-		{ 0, "", "filex", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "filey", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "filez", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "layerx", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "layery", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "layerz", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "default", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "position", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "normal", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "upaxis", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "blend", ColorSpace::Data, -1, 0, 0 },
-		{ 11, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ 12, "", "framerange", ColorSpace::Data, -1, 0, 0 },
-		{ 13, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
-		{ 14, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "N_extZ_color4", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "N_extY_color4", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_color4", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_color4", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
-		{ -1, "ND_image_color4", "N_imgX_color4", static_cast<ColorSpace>(1), 0, 48, 10 },
-		{ -1, "ND_normalize_vector3", "N_norm_vector3", static_cast<ColorSpace>(1), -1, 58, 1 },
-		{ -1, "ND_absval_vector3", "N_absN", static_cast<ColorSpace>(1), -1, 59, 1 },
-		{ -1, "ND_dotproduct_vector3", "N_dotN", static_cast<ColorSpace>(1), -1, 60, 2 },
-		{ -1, "ND_divide_vector3FA", "N_normalizeWeights", static_cast<ColorSpace>(1), -1, 62, 2 },
-		{ -1, "ND_clamp_float", "N_clampForPrecision", static_cast<ColorSpace>(1), -1, 64, 3 },
-		{ -1, "ND_divide_float", "N_oneOverBlend", static_cast<ColorSpace>(1), -1, 67, 2 },
-		{ -1, "ND_power_vector3FA", "N_blendPower", static_cast<ColorSpace>(1), -1, 69, 2 },
-		{ -1, "ND_dotproduct_vector3", "N_dotBlendedN", static_cast<ColorSpace>(1), -1, 71, 2 },
-		{ -1, "ND_divide_vector3FA", "N_normalizeBlendedWeights", static_cast<ColorSpace>(1), -1, 73, 2 },
-		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_0", static_cast<ColorSpace>(1), -1, 75, 2 },
-		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_1", static_cast<ColorSpace>(1), -1, 77, 2 },
-		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_2", static_cast<ColorSpace>(1), -1, 79, 2 },
-		{ -1, "ND_multiply_color4FA", "N_nX_color4", static_cast<ColorSpace>(1), -1, 81, 2 },
-		{ -1, "ND_extract_vector3", "N_extX_color4", static_cast<ColorSpace>(1), -1, 83, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_color4", static_cast<ColorSpace>(1), -1, 85, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_color4", static_cast<ColorSpace>(1), -1, 87, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
-		{ -1, "ND_image_color4", "N_imgY_color4", static_cast<ColorSpace>(1), 1, 129, 10 },
-		{ -1, "ND_multiply_color4FA", "N_nY_color4", static_cast<ColorSpace>(1), -1, 139, 2 },
-		{ -1, "ND_add_color4", "N_add1_color4", static_cast<ColorSpace>(1), -1, 141, 2 },
-		{ -1, "ND_multiply_float", "N_vecXY_invert_color4", static_cast<ColorSpace>(1), -1, 143, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_color4", static_cast<ColorSpace>(1), -1, 145, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_color4", static_cast<ColorSpace>(1), -1, 147, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
-		{ -1, "ND_image_color4", "N_imgZ_color4", static_cast<ColorSpace>(1), 2, 189, 10 },
-		{ -1, "ND_multiply_color4FA", "N_nZ_color4", static_cast<ColorSpace>(1), -1, 199, 2 },
-		{ -1, "ND_add_color4", "N_add2_color4", static_cast<ColorSpace>(1), -1, 201, 2 },
-	};
-	inline constexpr TableInput kInputs231[] = {
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in1", 15, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 19, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 20, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 21, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 22, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 23, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 24, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 18, 0, BaseType::Invalid, "" },
-		{ "in2", 25, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 17, 0, BaseType::Invalid, "" },
-		{ "in2", 26, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 17, 0, BaseType::Invalid, "" },
-		{ "in2", 27, 0, BaseType::Invalid, "" },
-		{ "file", 0, 0, BaseType::Invalid, "" },
-		{ "layer", 3, 0, BaseType::Invalid, "" },
-		{ "default", 6, 0, BaseType::Invalid, "" },
-		{ "texcoord", 28, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "filtertype", 11, 0, BaseType::Invalid, "" },
-		{ "framerange", 12, 0, BaseType::Invalid, "" },
-		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
-		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
-		{ "in", 8, 0, BaseType::Invalid, "" },
-		{ "in", 30, 0, BaseType::Invalid, "" },
-		{ "in1", 31, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector3, "1, 1, 1" },
-		{ "in1", 31, 0, BaseType::Invalid, "" },
-		{ "in2", 32, 0, BaseType::Invalid, "" },
-		{ "in", 10, 0, BaseType::Invalid, "" },
-		{ "low", -1, 0, BaseType::Float, "0.03" },
-		{ "high", -1, 0, BaseType::Float, "1" },
-		{ "in1", -1, 0, BaseType::Float, "1" },
-		{ "in2", 34, 0, BaseType::Invalid, "" },
-		{ "in1", 33, 0, BaseType::Invalid, "" },
-		{ "in2", 35, 0, BaseType::Invalid, "" },
-		{ "in1", 36, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Vector3, "1, 1, 1" },
-		{ "in1", 36, 0, BaseType::Invalid, "" },
-		{ "in2", 37, 0, BaseType::Invalid, "" },
-		{ "in", 38, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in", 38, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "1" },
-		{ "in", 38, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "2" },
-		{ "in1", 29, 0, BaseType::Invalid, "" },
-		{ "in2", 39, 0, BaseType::Invalid, "" },
-		{ "in", 7, 0, BaseType::Invalid, "" },
-		{ "index", -1, 0, BaseType::Integer, "0" },
-		{ "in1", 15, 0, BaseType::Invalid, "" },
-		{ "in2", 43, 0, BaseType::Invalid, "" },
-		{ "in1", 43, 0, BaseType::Invalid, "" },
-		{ "in2", 15, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 46, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 47, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 48, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 49, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 50, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 51, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 45, 0, BaseType::Invalid, "" },
-		{ "in2", 52, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 45, 0, BaseType::Invalid, "" },
-		{ "in2", 53, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 44, 0, BaseType::Invalid, "" },
-		{ "in2", 54, 0, BaseType::Invalid, "" },
-		{ "file", 1, 0, BaseType::Invalid, "" },
-		{ "layer", 4, 0, BaseType::Invalid, "" },
-		{ "default", 6, 0, BaseType::Invalid, "" },
-		{ "texcoord", 55, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "filtertype", 11, 0, BaseType::Invalid, "" },
-		{ "framerange", 12, 0, BaseType::Invalid, "" },
-		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
-		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
-		{ "in1", 56, 0, BaseType::Invalid, "" },
-		{ "in2", 40, 0, BaseType::Invalid, "" },
-		{ "in1", 42, 0, BaseType::Invalid, "" },
-		{ "in2", 57, 0, BaseType::Invalid, "" },
-		{ "in1", 16, 0, BaseType::Invalid, "" },
-		{ "in2", -1, 0, BaseType::Float, "-1" },
-		{ "in1", 59, 0, BaseType::Invalid, "" },
-		{ "in2", 43, 0, BaseType::Invalid, "" },
-		{ "in1", 43, 0, BaseType::Invalid, "" },
-		{ "in2", 16, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "10" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "value1", -1, 0, BaseType::Integer, "9" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 62, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "8" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 63, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "7" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 64, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "6" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 65, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "5" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 66, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "4" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
-		{ "in2", 67, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "3" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 61, 0, BaseType::Invalid, "" },
-		{ "in2", 68, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "2" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 61, 0, BaseType::Invalid, "" },
-		{ "in2", 69, 0, BaseType::Invalid, "" },
-		{ "value1", -1, 0, BaseType::Integer, "1" },
-		{ "value2", 9, 0, BaseType::Invalid, "" },
-		{ "in1", 60, 0, BaseType::Invalid, "" },
-		{ "in2", 70, 0, BaseType::Invalid, "" },
-		{ "file", 2, 0, BaseType::Invalid, "" },
-		{ "layer", 5, 0, BaseType::Invalid, "" },
-		{ "default", 6, 0, BaseType::Invalid, "" },
-		{ "texcoord", 71, 0, BaseType::Invalid, "" },
-		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
-		{ "filtertype", 11, 0, BaseType::Invalid, "" },
-		{ "framerange", 12, 0, BaseType::Invalid, "" },
-		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
-		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
-		{ "in1", 72, 0, BaseType::Invalid, "" },
-		{ "in2", 41, 0, BaseType::Invalid, "" },
-		{ "in1", 58, 0, BaseType::Invalid, "" },
-		{ "in2", 73, 0, BaseType::Invalid, "" },
-	};
-	inline constexpr TableOutput kOutputs231[] = {
-		{ "out", 74, 0, BaseType::Color4 },
-	};
-
-	// ND_triplanarprojection_float (triplanarprojection)
-	inline constexpr TableParameter kParameters232[] = {
-		{ "filex", BaseType::Filename, Space::None, "", true, "" },
-		{ "filey", BaseType::Filename, Space::None, "", true, "" },
-		{ "filez", BaseType::Filename, Space::None, "", true, "" },
-		{ "layerx", BaseType::String, Space::None, "", true, "" },
-		{ "layery", BaseType::String, Space::None, "", true, "" },
-		{ "layerz", BaseType::String, Space::None, "", true, "" },
-		{ "default", BaseType::Float, Space::None, "0", false, "" },
-		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
-		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
-		{ "upaxis", BaseType::Integer, Space::None, "2", true, "" },
-		{ "blend", BaseType::Float, Space::None, "1", false, "" },
-		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
-		{ "framerange", BaseType::String, Space::None, "", true, "" },
-		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
-		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
-	};
-	inline constexpr TableNode kNodes232[] = {
-		{ 0, "", "filex", ColorSpace::Data, -1, 0, 0 },
-		{ 1, "", "filey", ColorSpace::Data, -1, 0, 0 },
-		{ 2, "", "filez", ColorSpace::Data, -1, 0, 0 },
-		{ 3, "", "layerx", ColorSpace::Data, -1, 0, 0 },
-		{ 4, "", "layery", ColorSpace::Data, -1, 0, 0 },
-		{ 5, "", "layerz", ColorSpace::Data, -1, 0, 0 },
-		{ 6, "", "default", ColorSpace::Data, -1, 0, 0 },
-		{ 7, "", "position", ColorSpace::Data, -1, 0, 0 },
-		{ 8, "", "normal", ColorSpace::Data, -1, 0, 0 },
-		{ 9, "", "upaxis", ColorSpace::Data, -1, 0, 0 },
-		{ 10, "", "blend", ColorSpace::Data, -1, 0, 0 },
-		{ 11, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
-		{ 12, "", "framerange", ColorSpace::Data, -1, 0, 0 },
-		{ 13, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
-		{ 14, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "N_extZ_float", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "N_extY_float", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_float", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_float", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
-		{ -1, "ND_image_float", "N_imgX_float", static_cast<ColorSpace>(0), 0, 48, 10 },
-		{ -1, "ND_normalize_vector3", "N_norm_vector3", static_cast<ColorSpace>(1), -1, 58, 1 },
-		{ -1, "ND_absval_vector3", "N_absN", static_cast<ColorSpace>(1), -1, 59, 1 },
-		{ -1, "ND_dotproduct_vector3", "N_dotN", static_cast<ColorSpace>(1), -1, 60, 2 },
-		{ -1, "ND_divide_vector3FA", "N_normalizeWeights", static_cast<ColorSpace>(1), -1, 62, 2 },
-		{ -1, "ND_clamp_float", "N_clampForPrecision", static_cast<ColorSpace>(1), -1, 64, 3 },
-		{ -1, "ND_divide_float", "N_oneOverBlend", static_cast<ColorSpace>(1), -1, 67, 2 },
-		{ -1, "ND_power_vector3FA", "N_blendPower", static_cast<ColorSpace>(1), -1, 69, 2 },
-		{ -1, "ND_dotproduct_vector3", "N_dotBlendedN", static_cast<ColorSpace>(1), -1, 71, 2 },
-		{ -1, "ND_divide_vector3FA", "N_normalizeBlendedWeights", static_cast<ColorSpace>(1), -1, 73, 2 },
-		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_0", static_cast<ColorSpace>(1), -1, 75, 2 },
-		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_1", static_cast<ColorSpace>(1), -1, 77, 2 },
-		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_2", static_cast<ColorSpace>(1), -1, 79, 2 },
-		{ -1, "ND_multiply_float", "N_nX_float", static_cast<ColorSpace>(1), -1, 81, 2 },
-		{ -1, "ND_extract_vector3", "N_extX_float", static_cast<ColorSpace>(1), -1, 83, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_float", static_cast<ColorSpace>(1), -1, 85, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_float", static_cast<ColorSpace>(1), -1, 87, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
-		{ -1, "ND_image_float", "N_imgY_float", static_cast<ColorSpace>(0), 1, 129, 10 },
-		{ -1, "ND_multiply_float", "N_nY_float", static_cast<ColorSpace>(1), -1, 139, 2 },
-		{ -1, "ND_add_float", "N_add1_float", static_cast<ColorSpace>(1), -1, 141, 2 },
-		{ -1, "ND_multiply_float", "N_vecXY_invert_float", static_cast<ColorSpace>(1), -1, 143, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_float", static_cast<ColorSpace>(1), -1, 145, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_float", static_cast<ColorSpace>(1), -1, 147, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
-		{ -1, "ND_image_float", "N_imgZ_float", static_cast<ColorSpace>(0), 2, 189, 10 },
-		{ -1, "ND_multiply_float", "N_nZ_float", static_cast<ColorSpace>(1), -1, 199, 2 },
-		{ -1, "ND_add_float", "N_add2_float", static_cast<ColorSpace>(1), -1, 201, 2 },
 	};
 	inline constexpr TableInput kInputs232[] = {
 		{ "in", 7, 0, BaseType::Invalid, "" },
@@ -17549,10 +17252,10 @@
 		{ "in2", 73, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs232[] = {
-		{ "out", 74, 0, BaseType::Float },
+		{ "out", 74, 0, BaseType::Color3 },
 	};
 
-	// ND_triplanarprojection_vector2 (triplanarprojection)
+	// ND_triplanarprojection_color4 (triplanarprojection)
 	inline constexpr TableParameter kParameters233[] = {
 		{ "filex", BaseType::Filename, Space::None, "", true, "" },
 		{ "filey", BaseType::Filename, Space::None, "", true, "" },
@@ -17560,7 +17263,7 @@
 		{ "layerx", BaseType::String, Space::None, "", true, "" },
 		{ "layery", BaseType::String, Space::None, "", true, "" },
 		{ "layerz", BaseType::String, Space::None, "", true, "" },
-		{ "default", BaseType::Vector2, Space::None, "0, 0", false, "" },
+		{ "default", BaseType::Color4, Space::None, "0, 0, 0, 0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
 		{ "upaxis", BaseType::Integer, Space::None, "2", true, "" },
@@ -17586,21 +17289,21 @@
 		{ 12, "", "framerange", ColorSpace::Data, -1, 0, 0 },
 		{ 13, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
 		{ 14, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "N_extZ_vector2", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "N_extY_vector2", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_vector2", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_vector2", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
-		{ -1, "ND_image_vector2", "N_imgX_vector2", static_cast<ColorSpace>(0), 0, 48, 10 },
+		{ -1, "ND_extract_vector3", "N_extZ_color4", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "N_extY_color4", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_color4", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_color4", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_color4/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
+		{ -1, "ND_image_color4", "N_imgX_color4", static_cast<ColorSpace>(1), 0, 48, 10 },
 		{ -1, "ND_normalize_vector3", "N_norm_vector3", static_cast<ColorSpace>(1), -1, 58, 1 },
 		{ -1, "ND_absval_vector3", "N_absN", static_cast<ColorSpace>(1), -1, 59, 1 },
 		{ -1, "ND_dotproduct_vector3", "N_dotN", static_cast<ColorSpace>(1), -1, 60, 2 },
@@ -17613,39 +17316,39 @@
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_0", static_cast<ColorSpace>(1), -1, 75, 2 },
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_1", static_cast<ColorSpace>(1), -1, 77, 2 },
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_2", static_cast<ColorSpace>(1), -1, 79, 2 },
-		{ -1, "ND_multiply_vector2FA", "N_nX_vector2", static_cast<ColorSpace>(1), -1, 81, 2 },
-		{ -1, "ND_extract_vector3", "N_extX_vector2", static_cast<ColorSpace>(1), -1, 83, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_vector2", static_cast<ColorSpace>(1), -1, 85, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_vector2", static_cast<ColorSpace>(1), -1, 87, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
-		{ -1, "ND_image_vector2", "N_imgY_vector2", static_cast<ColorSpace>(0), 1, 129, 10 },
-		{ -1, "ND_multiply_vector2FA", "N_nY_vector2", static_cast<ColorSpace>(1), -1, 139, 2 },
-		{ -1, "ND_add_vector2", "N_add1_vector2", static_cast<ColorSpace>(1), -1, 141, 2 },
-		{ -1, "ND_multiply_float", "N_vecXY_invert_vector2", static_cast<ColorSpace>(1), -1, 143, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_vector2", static_cast<ColorSpace>(1), -1, 145, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_vector2", static_cast<ColorSpace>(1), -1, 147, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
-		{ -1, "ND_image_vector2", "N_imgZ_vector2", static_cast<ColorSpace>(0), 2, 189, 10 },
-		{ -1, "ND_multiply_vector2FA", "N_nZ_vector2", static_cast<ColorSpace>(1), -1, 199, 2 },
-		{ -1, "ND_add_vector2", "N_add2_vector2", static_cast<ColorSpace>(1), -1, 201, 2 },
+		{ -1, "ND_multiply_color4FA", "N_nX_color4", static_cast<ColorSpace>(1), -1, 81, 2 },
+		{ -1, "ND_extract_vector3", "N_extX_color4", static_cast<ColorSpace>(1), -1, 83, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_color4", static_cast<ColorSpace>(1), -1, 85, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_color4", static_cast<ColorSpace>(1), -1, 87, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_color4/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
+		{ -1, "ND_image_color4", "N_imgY_color4", static_cast<ColorSpace>(1), 1, 129, 10 },
+		{ -1, "ND_multiply_color4FA", "N_nY_color4", static_cast<ColorSpace>(1), -1, 139, 2 },
+		{ -1, "ND_add_color4", "N_add1_color4", static_cast<ColorSpace>(1), -1, 141, 2 },
+		{ -1, "ND_multiply_float", "N_vecXY_invert_color4", static_cast<ColorSpace>(1), -1, 143, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_color4", static_cast<ColorSpace>(1), -1, 145, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_color4", static_cast<ColorSpace>(1), -1, 147, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_color4/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
+		{ -1, "ND_image_color4", "N_imgZ_color4", static_cast<ColorSpace>(1), 2, 189, 10 },
+		{ -1, "ND_multiply_color4FA", "N_nZ_color4", static_cast<ColorSpace>(1), -1, 199, 2 },
+		{ -1, "ND_add_color4", "N_add2_color4", static_cast<ColorSpace>(1), -1, 201, 2 },
 	};
 	inline constexpr TableInput kInputs233[] = {
 		{ "in", 7, 0, BaseType::Invalid, "" },
@@ -17853,10 +17556,10 @@
 		{ "in2", 73, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs233[] = {
-		{ "out", 74, 0, BaseType::Vector2 },
+		{ "out", 74, 0, BaseType::Color4 },
 	};
 
-	// ND_triplanarprojection_vector3 (triplanarprojection)
+	// ND_triplanarprojection_float (triplanarprojection)
 	inline constexpr TableParameter kParameters234[] = {
 		{ "filex", BaseType::Filename, Space::None, "", true, "" },
 		{ "filey", BaseType::Filename, Space::None, "", true, "" },
@@ -17864,7 +17567,7 @@
 		{ "layerx", BaseType::String, Space::None, "", true, "" },
 		{ "layery", BaseType::String, Space::None, "", true, "" },
 		{ "layerz", BaseType::String, Space::None, "", true, "" },
-		{ "default", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "default", BaseType::Float, Space::None, "0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
 		{ "upaxis", BaseType::Integer, Space::None, "2", true, "" },
@@ -17890,21 +17593,21 @@
 		{ 12, "", "framerange", ColorSpace::Data, -1, 0, 0 },
 		{ 13, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
 		{ 14, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "N_extZ_vector3", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "N_extY_vector3", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_vector3", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_vector3", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
-		{ -1, "ND_image_vector3", "N_imgX_vector3", static_cast<ColorSpace>(0), 0, 48, 10 },
+		{ -1, "ND_extract_vector3", "N_extZ_float", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "N_extY_float", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_float", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_float", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_float/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
+		{ -1, "ND_image_float", "N_imgX_float", static_cast<ColorSpace>(0), 0, 48, 10 },
 		{ -1, "ND_normalize_vector3", "N_norm_vector3", static_cast<ColorSpace>(1), -1, 58, 1 },
 		{ -1, "ND_absval_vector3", "N_absN", static_cast<ColorSpace>(1), -1, 59, 1 },
 		{ -1, "ND_dotproduct_vector3", "N_dotN", static_cast<ColorSpace>(1), -1, 60, 2 },
@@ -17917,39 +17620,39 @@
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_0", static_cast<ColorSpace>(1), -1, 75, 2 },
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_1", static_cast<ColorSpace>(1), -1, 77, 2 },
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_2", static_cast<ColorSpace>(1), -1, 79, 2 },
-		{ -1, "ND_multiply_vector3FA", "N_nX_vector3", static_cast<ColorSpace>(1), -1, 81, 2 },
-		{ -1, "ND_extract_vector3", "N_extX_vector3", static_cast<ColorSpace>(1), -1, 83, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_vector3", static_cast<ColorSpace>(1), -1, 85, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_vector3", static_cast<ColorSpace>(1), -1, 87, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
-		{ -1, "ND_image_vector3", "N_imgY_vector3", static_cast<ColorSpace>(0), 1, 129, 10 },
-		{ -1, "ND_multiply_vector3FA", "N_nY_vector3", static_cast<ColorSpace>(1), -1, 139, 2 },
-		{ -1, "ND_add_vector3", "N_add1_vector3", static_cast<ColorSpace>(1), -1, 141, 2 },
-		{ -1, "ND_multiply_float", "N_vecXY_invert_vector3", static_cast<ColorSpace>(1), -1, 143, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_vector3", static_cast<ColorSpace>(1), -1, 145, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_vector3", static_cast<ColorSpace>(1), -1, 147, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
-		{ -1, "ND_image_vector3", "N_imgZ_vector3", static_cast<ColorSpace>(0), 2, 189, 10 },
-		{ -1, "ND_multiply_vector3FA", "N_nZ_vector3", static_cast<ColorSpace>(1), -1, 199, 2 },
-		{ -1, "ND_add_vector3", "N_add2_vector3", static_cast<ColorSpace>(1), -1, 201, 2 },
+		{ -1, "ND_multiply_float", "N_nX_float", static_cast<ColorSpace>(1), -1, 81, 2 },
+		{ -1, "ND_extract_vector3", "N_extX_float", static_cast<ColorSpace>(1), -1, 83, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_float", static_cast<ColorSpace>(1), -1, 85, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_float", static_cast<ColorSpace>(1), -1, 87, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_float/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
+		{ -1, "ND_image_float", "N_imgY_float", static_cast<ColorSpace>(0), 1, 129, 10 },
+		{ -1, "ND_multiply_float", "N_nY_float", static_cast<ColorSpace>(1), -1, 139, 2 },
+		{ -1, "ND_add_float", "N_add1_float", static_cast<ColorSpace>(1), -1, 141, 2 },
+		{ -1, "ND_multiply_float", "N_vecXY_invert_float", static_cast<ColorSpace>(1), -1, 143, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_float", static_cast<ColorSpace>(1), -1, 145, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_float", static_cast<ColorSpace>(1), -1, 147, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_float/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
+		{ -1, "ND_image_float", "N_imgZ_float", static_cast<ColorSpace>(0), 2, 189, 10 },
+		{ -1, "ND_multiply_float", "N_nZ_float", static_cast<ColorSpace>(1), -1, 199, 2 },
+		{ -1, "ND_add_float", "N_add2_float", static_cast<ColorSpace>(1), -1, 201, 2 },
 	};
 	inline constexpr TableInput kInputs234[] = {
 		{ "in", 7, 0, BaseType::Invalid, "" },
@@ -18157,10 +17860,10 @@
 		{ "in2", 73, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs234[] = {
-		{ "out", 74, 0, BaseType::Vector3 },
+		{ "out", 74, 0, BaseType::Float },
 	};
 
-	// ND_triplanarprojection_vector4 (triplanarprojection)
+	// ND_triplanarprojection_vector2 (triplanarprojection)
 	inline constexpr TableParameter kParameters235[] = {
 		{ "filex", BaseType::Filename, Space::None, "", true, "" },
 		{ "filey", BaseType::Filename, Space::None, "", true, "" },
@@ -18168,7 +17871,7 @@
 		{ "layerx", BaseType::String, Space::None, "", true, "" },
 		{ "layery", BaseType::String, Space::None, "", true, "" },
 		{ "layerz", BaseType::String, Space::None, "", true, "" },
-		{ "default", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "default", BaseType::Vector2, Space::None, "0, 0", false, "" },
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
 		{ "upaxis", BaseType::Integer, Space::None, "2", true, "" },
@@ -18194,21 +17897,21 @@
 		{ 12, "", "framerange", ColorSpace::Data, -1, 0, 0 },
 		{ 13, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
 		{ 14, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
-		{ -1, "ND_extract_vector3", "N_extZ_vector4", static_cast<ColorSpace>(1), -1, 0, 2 },
-		{ -1, "ND_extract_vector3", "N_extY_vector4", static_cast<ColorSpace>(1), -1, 2, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_vector4", static_cast<ColorSpace>(1), -1, 4, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecYZ_vector4", static_cast<ColorSpace>(1), -1, 6, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
-		{ -1, "ND_image_vector4", "N_imgX_vector4", static_cast<ColorSpace>(0), 0, 48, 10 },
+		{ -1, "ND_extract_vector3", "N_extZ_vector2", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "N_extY_vector2", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_vector2", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_vector2", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector2/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
+		{ -1, "ND_image_vector2", "N_imgX_vector2", static_cast<ColorSpace>(0), 0, 48, 10 },
 		{ -1, "ND_normalize_vector3", "N_norm_vector3", static_cast<ColorSpace>(1), -1, 58, 1 },
 		{ -1, "ND_absval_vector3", "N_absN", static_cast<ColorSpace>(1), -1, 59, 1 },
 		{ -1, "ND_dotproduct_vector3", "N_dotN", static_cast<ColorSpace>(1), -1, 60, 2 },
@@ -18221,39 +17924,39 @@
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_0", static_cast<ColorSpace>(1), -1, 75, 2 },
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_1", static_cast<ColorSpace>(1), -1, 77, 2 },
 		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_2", static_cast<ColorSpace>(1), -1, 79, 2 },
-		{ -1, "ND_multiply_vector4FA", "N_nX_vector4", static_cast<ColorSpace>(1), -1, 81, 2 },
-		{ -1, "ND_extract_vector3", "N_extX_vector4", static_cast<ColorSpace>(1), -1, 83, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_vector4", static_cast<ColorSpace>(1), -1, 85, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXZ_vector4", static_cast<ColorSpace>(1), -1, 87, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
-		{ -1, "ND_image_vector4", "N_imgY_vector4", static_cast<ColorSpace>(0), 1, 129, 10 },
-		{ -1, "ND_multiply_vector4FA", "N_nY_vector4", static_cast<ColorSpace>(1), -1, 139, 2 },
-		{ -1, "ND_add_vector4", "N_add1_vector4", static_cast<ColorSpace>(1), -1, 141, 2 },
-		{ -1, "ND_multiply_float", "N_vecXY_invert_vector4", static_cast<ColorSpace>(1), -1, 143, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_vector4", static_cast<ColorSpace>(1), -1, 145, 2 },
-		{ -1, "ND_combine2_vector2", "N_vecXY_vector4", static_cast<ColorSpace>(1), -1, 147, 2 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
-		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
-		{ -1, "ND_image_vector4", "N_imgZ_vector4", static_cast<ColorSpace>(0), 2, 189, 10 },
-		{ -1, "ND_multiply_vector4FA", "N_nZ_vector4", static_cast<ColorSpace>(1), -1, 199, 2 },
-		{ -1, "ND_add_vector4", "N_add2_vector4", static_cast<ColorSpace>(1), -1, 201, 2 },
+		{ -1, "ND_multiply_vector2FA", "N_nX_vector2", static_cast<ColorSpace>(1), -1, 81, 2 },
+		{ -1, "ND_extract_vector3", "N_extX_vector2", static_cast<ColorSpace>(1), -1, 83, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_vector2", static_cast<ColorSpace>(1), -1, 85, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_vector2", static_cast<ColorSpace>(1), -1, 87, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector2/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
+		{ -1, "ND_image_vector2", "N_imgY_vector2", static_cast<ColorSpace>(0), 1, 129, 10 },
+		{ -1, "ND_multiply_vector2FA", "N_nY_vector2", static_cast<ColorSpace>(1), -1, 139, 2 },
+		{ -1, "ND_add_vector2", "N_add1_vector2", static_cast<ColorSpace>(1), -1, 141, 2 },
+		{ -1, "ND_multiply_float", "N_vecXY_invert_vector2", static_cast<ColorSpace>(1), -1, 143, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_vector2", static_cast<ColorSpace>(1), -1, 145, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_vector2", static_cast<ColorSpace>(1), -1, 147, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector2/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
+		{ -1, "ND_image_vector2", "N_imgZ_vector2", static_cast<ColorSpace>(0), 2, 189, 10 },
+		{ -1, "ND_multiply_vector2FA", "N_nZ_vector2", static_cast<ColorSpace>(1), -1, 199, 2 },
+		{ -1, "ND_add_vector2", "N_add2_vector2", static_cast<ColorSpace>(1), -1, 201, 2 },
 	};
 	inline constexpr TableInput kInputs235[] = {
 		{ "in", 7, 0, BaseType::Invalid, "" },
@@ -18461,11 +18164,619 @@
 		{ "in2", 73, 0, BaseType::Invalid, "" },
 	};
 	inline constexpr TableOutput kOutputs235[] = {
+		{ "out", 74, 0, BaseType::Vector2 },
+	};
+
+	// ND_triplanarprojection_vector3 (triplanarprojection)
+	inline constexpr TableParameter kParameters236[] = {
+		{ "filex", BaseType::Filename, Space::None, "", true, "" },
+		{ "filey", BaseType::Filename, Space::None, "", true, "" },
+		{ "filez", BaseType::Filename, Space::None, "", true, "" },
+		{ "layerx", BaseType::String, Space::None, "", true, "" },
+		{ "layery", BaseType::String, Space::None, "", true, "" },
+		{ "layerz", BaseType::String, Space::None, "", true, "" },
+		{ "default", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
+		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
+		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
+		{ "upaxis", BaseType::Integer, Space::None, "2", true, "" },
+		{ "blend", BaseType::Float, Space::None, "1", false, "" },
+		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
+		{ "framerange", BaseType::String, Space::None, "", true, "" },
+		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
+		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
+	};
+	inline constexpr TableNode kNodes236[] = {
+		{ 0, "", "filex", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "filey", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "filez", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "layerx", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "layery", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "layerz", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "default", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "position", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "normal", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "upaxis", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "blend", ColorSpace::Data, -1, 0, 0 },
+		{ 11, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
+		{ 12, "", "framerange", ColorSpace::Data, -1, 0, 0 },
+		{ 13, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
+		{ 14, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector3", "N_extZ_vector3", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "N_extY_vector3", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_vector3", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_vector3", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector3/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
+		{ -1, "ND_image_vector3", "N_imgX_vector3", static_cast<ColorSpace>(0), 0, 48, 10 },
+		{ -1, "ND_normalize_vector3", "N_norm_vector3", static_cast<ColorSpace>(1), -1, 58, 1 },
+		{ -1, "ND_absval_vector3", "N_absN", static_cast<ColorSpace>(1), -1, 59, 1 },
+		{ -1, "ND_dotproduct_vector3", "N_dotN", static_cast<ColorSpace>(1), -1, 60, 2 },
+		{ -1, "ND_divide_vector3FA", "N_normalizeWeights", static_cast<ColorSpace>(1), -1, 62, 2 },
+		{ -1, "ND_clamp_float", "N_clampForPrecision", static_cast<ColorSpace>(1), -1, 64, 3 },
+		{ -1, "ND_divide_float", "N_oneOverBlend", static_cast<ColorSpace>(1), -1, 67, 2 },
+		{ -1, "ND_power_vector3FA", "N_blendPower", static_cast<ColorSpace>(1), -1, 69, 2 },
+		{ -1, "ND_dotproduct_vector3", "N_dotBlendedN", static_cast<ColorSpace>(1), -1, 71, 2 },
+		{ -1, "ND_divide_vector3FA", "N_normalizeBlendedWeights", static_cast<ColorSpace>(1), -1, 73, 2 },
+		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_0", static_cast<ColorSpace>(1), -1, 75, 2 },
+		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_1", static_cast<ColorSpace>(1), -1, 77, 2 },
+		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_2", static_cast<ColorSpace>(1), -1, 79, 2 },
+		{ -1, "ND_multiply_vector3FA", "N_nX_vector3", static_cast<ColorSpace>(1), -1, 81, 2 },
+		{ -1, "ND_extract_vector3", "N_extX_vector3", static_cast<ColorSpace>(1), -1, 83, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_vector3", static_cast<ColorSpace>(1), -1, 85, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_vector3", static_cast<ColorSpace>(1), -1, 87, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector3/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
+		{ -1, "ND_image_vector3", "N_imgY_vector3", static_cast<ColorSpace>(0), 1, 129, 10 },
+		{ -1, "ND_multiply_vector3FA", "N_nY_vector3", static_cast<ColorSpace>(1), -1, 139, 2 },
+		{ -1, "ND_add_vector3", "N_add1_vector3", static_cast<ColorSpace>(1), -1, 141, 2 },
+		{ -1, "ND_multiply_float", "N_vecXY_invert_vector3", static_cast<ColorSpace>(1), -1, 143, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_vector3", static_cast<ColorSpace>(1), -1, 145, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_vector3", static_cast<ColorSpace>(1), -1, 147, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector3/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
+		{ -1, "ND_image_vector3", "N_imgZ_vector3", static_cast<ColorSpace>(0), 2, 189, 10 },
+		{ -1, "ND_multiply_vector3FA", "N_nZ_vector3", static_cast<ColorSpace>(1), -1, 199, 2 },
+		{ -1, "ND_add_vector3", "N_add2_vector3", static_cast<ColorSpace>(1), -1, 201, 2 },
+	};
+	inline constexpr TableInput kInputs236[] = {
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in1", 15, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 20, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 21, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 22, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 23, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 24, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 18, 0, BaseType::Invalid, "" },
+		{ "in2", 25, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 17, 0, BaseType::Invalid, "" },
+		{ "in2", 26, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 17, 0, BaseType::Invalid, "" },
+		{ "in2", 27, 0, BaseType::Invalid, "" },
+		{ "file", 0, 0, BaseType::Invalid, "" },
+		{ "layer", 3, 0, BaseType::Invalid, "" },
+		{ "default", 6, 0, BaseType::Invalid, "" },
+		{ "texcoord", 28, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "filtertype", 11, 0, BaseType::Invalid, "" },
+		{ "framerange", 12, 0, BaseType::Invalid, "" },
+		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
+		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
+		{ "in", 8, 0, BaseType::Invalid, "" },
+		{ "in", 30, 0, BaseType::Invalid, "" },
+		{ "in1", 31, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector3, "1, 1, 1" },
+		{ "in1", 31, 0, BaseType::Invalid, "" },
+		{ "in2", 32, 0, BaseType::Invalid, "" },
+		{ "in", 10, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0.03" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 34, 0, BaseType::Invalid, "" },
+		{ "in1", 33, 0, BaseType::Invalid, "" },
+		{ "in2", 35, 0, BaseType::Invalid, "" },
+		{ "in1", 36, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector3, "1, 1, 1" },
+		{ "in1", 36, 0, BaseType::Invalid, "" },
+		{ "in2", 37, 0, BaseType::Invalid, "" },
+		{ "in", 38, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 38, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 38, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 29, 0, BaseType::Invalid, "" },
+		{ "in2", 39, 0, BaseType::Invalid, "" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in1", 15, 0, BaseType::Invalid, "" },
+		{ "in2", 43, 0, BaseType::Invalid, "" },
+		{ "in1", 43, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 46, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 47, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 48, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 49, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 50, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 51, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 45, 0, BaseType::Invalid, "" },
+		{ "in2", 52, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 45, 0, BaseType::Invalid, "" },
+		{ "in2", 53, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 44, 0, BaseType::Invalid, "" },
+		{ "in2", 54, 0, BaseType::Invalid, "" },
+		{ "file", 1, 0, BaseType::Invalid, "" },
+		{ "layer", 4, 0, BaseType::Invalid, "" },
+		{ "default", 6, 0, BaseType::Invalid, "" },
+		{ "texcoord", 55, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "filtertype", 11, 0, BaseType::Invalid, "" },
+		{ "framerange", 12, 0, BaseType::Invalid, "" },
+		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
+		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
+		{ "in1", 56, 0, BaseType::Invalid, "" },
+		{ "in2", 40, 0, BaseType::Invalid, "" },
+		{ "in1", 42, 0, BaseType::Invalid, "" },
+		{ "in2", 57, 0, BaseType::Invalid, "" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "-1" },
+		{ "in1", 59, 0, BaseType::Invalid, "" },
+		{ "in2", 43, 0, BaseType::Invalid, "" },
+		{ "in1", 43, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 62, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 63, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 64, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 65, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 66, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 67, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 61, 0, BaseType::Invalid, "" },
+		{ "in2", 68, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 61, 0, BaseType::Invalid, "" },
+		{ "in2", 69, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 60, 0, BaseType::Invalid, "" },
+		{ "in2", 70, 0, BaseType::Invalid, "" },
+		{ "file", 2, 0, BaseType::Invalid, "" },
+		{ "layer", 5, 0, BaseType::Invalid, "" },
+		{ "default", 6, 0, BaseType::Invalid, "" },
+		{ "texcoord", 71, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "filtertype", 11, 0, BaseType::Invalid, "" },
+		{ "framerange", 12, 0, BaseType::Invalid, "" },
+		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
+		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
+		{ "in1", 72, 0, BaseType::Invalid, "" },
+		{ "in2", 41, 0, BaseType::Invalid, "" },
+		{ "in1", 58, 0, BaseType::Invalid, "" },
+		{ "in2", 73, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs236[] = {
+		{ "out", 74, 0, BaseType::Vector3 },
+	};
+
+	// ND_triplanarprojection_vector4 (triplanarprojection)
+	inline constexpr TableParameter kParameters237[] = {
+		{ "filex", BaseType::Filename, Space::None, "", true, "" },
+		{ "filey", BaseType::Filename, Space::None, "", true, "" },
+		{ "filez", BaseType::Filename, Space::None, "", true, "" },
+		{ "layerx", BaseType::String, Space::None, "", true, "" },
+		{ "layery", BaseType::String, Space::None, "", true, "" },
+		{ "layerz", BaseType::String, Space::None, "", true, "" },
+		{ "default", BaseType::Vector4, Space::None, "0, 0, 0, 0", false, "" },
+		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
+		{ "normal", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Nobject" },
+		{ "upaxis", BaseType::Integer, Space::None, "2", true, "" },
+		{ "blend", BaseType::Float, Space::None, "1", false, "" },
+		{ "filtertype", BaseType::String, Space::None, "linear", true, "" },
+		{ "framerange", BaseType::String, Space::None, "", true, "" },
+		{ "frameoffset", BaseType::Integer, Space::None, "0", true, "" },
+		{ "frameendaction", BaseType::String, Space::None, "constant", true, "" },
+	};
+	inline constexpr TableNode kNodes237[] = {
+		{ 0, "", "filex", ColorSpace::Data, -1, 0, 0 },
+		{ 1, "", "filey", ColorSpace::Data, -1, 0, 0 },
+		{ 2, "", "filez", ColorSpace::Data, -1, 0, 0 },
+		{ 3, "", "layerx", ColorSpace::Data, -1, 0, 0 },
+		{ 4, "", "layery", ColorSpace::Data, -1, 0, 0 },
+		{ 5, "", "layerz", ColorSpace::Data, -1, 0, 0 },
+		{ 6, "", "default", ColorSpace::Data, -1, 0, 0 },
+		{ 7, "", "position", ColorSpace::Data, -1, 0, 0 },
+		{ 8, "", "normal", ColorSpace::Data, -1, 0, 0 },
+		{ 9, "", "upaxis", ColorSpace::Data, -1, 0, 0 },
+		{ 10, "", "blend", ColorSpace::Data, -1, 0, 0 },
+		{ 11, "", "filtertype", ColorSpace::Data, -1, 0, 0 },
+		{ 12, "", "framerange", ColorSpace::Data, -1, 0, 0 },
+		{ 13, "", "frameoffset", ColorSpace::Data, -1, 0, 0 },
+		{ 14, "", "frameendaction", ColorSpace::Data, -1, 0, 0 },
+		{ -1, "ND_extract_vector3", "N_extZ_vector4", static_cast<ColorSpace>(1), -1, 0, 2 },
+		{ -1, "ND_extract_vector3", "N_extY_vector4", static_cast<ColorSpace>(1), -1, 2, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_yUp_vector4", static_cast<ColorSpace>(1), -1, 4, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecYZ_vector4", static_cast<ColorSpace>(1), -1, 6, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_10", static_cast<ColorSpace>(1), -1, 8, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_9", static_cast<ColorSpace>(1), -1, 12, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_8", static_cast<ColorSpace>(1), -1, 16, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_7", static_cast<ColorSpace>(1), -1, 20, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_6", static_cast<ColorSpace>(1), -1, 24, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_5", static_cast<ColorSpace>(1), -1, 28, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_4", static_cast<ColorSpace>(1), -1, 32, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_3", static_cast<ColorSpace>(1), -1, 36, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_2", static_cast<ColorSpace>(1), -1, 40, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchYZ_vector4/ifgreater_1", static_cast<ColorSpace>(1), -1, 44, 4 },
+		{ -1, "ND_image_vector4", "N_imgX_vector4", static_cast<ColorSpace>(0), 0, 48, 10 },
+		{ -1, "ND_normalize_vector3", "N_norm_vector3", static_cast<ColorSpace>(1), -1, 58, 1 },
+		{ -1, "ND_absval_vector3", "N_absN", static_cast<ColorSpace>(1), -1, 59, 1 },
+		{ -1, "ND_dotproduct_vector3", "N_dotN", static_cast<ColorSpace>(1), -1, 60, 2 },
+		{ -1, "ND_divide_vector3FA", "N_normalizeWeights", static_cast<ColorSpace>(1), -1, 62, 2 },
+		{ -1, "ND_clamp_float", "N_clampForPrecision", static_cast<ColorSpace>(1), -1, 64, 3 },
+		{ -1, "ND_divide_float", "N_oneOverBlend", static_cast<ColorSpace>(1), -1, 67, 2 },
+		{ -1, "ND_power_vector3FA", "N_blendPower", static_cast<ColorSpace>(1), -1, 69, 2 },
+		{ -1, "ND_dotproduct_vector3", "N_dotBlendedN", static_cast<ColorSpace>(1), -1, 71, 2 },
+		{ -1, "ND_divide_vector3FA", "N_normalizeBlendedWeights", static_cast<ColorSpace>(1), -1, 73, 2 },
+		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_0", static_cast<ColorSpace>(1), -1, 75, 2 },
+		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_1", static_cast<ColorSpace>(1), -1, 77, 2 },
+		{ -1, "ND_extract_vector3", "N_separateWeights/N_extract_2", static_cast<ColorSpace>(1), -1, 79, 2 },
+		{ -1, "ND_multiply_vector4FA", "N_nX_vector4", static_cast<ColorSpace>(1), -1, 81, 2 },
+		{ -1, "ND_extract_vector3", "N_extX_vector4", static_cast<ColorSpace>(1), -1, 83, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_xUp_vector4", static_cast<ColorSpace>(1), -1, 85, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXZ_vector4", static_cast<ColorSpace>(1), -1, 87, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_10", static_cast<ColorSpace>(1), -1, 89, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_9", static_cast<ColorSpace>(1), -1, 93, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_8", static_cast<ColorSpace>(1), -1, 97, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_7", static_cast<ColorSpace>(1), -1, 101, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_6", static_cast<ColorSpace>(1), -1, 105, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_5", static_cast<ColorSpace>(1), -1, 109, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_4", static_cast<ColorSpace>(1), -1, 113, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_3", static_cast<ColorSpace>(1), -1, 117, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_2", static_cast<ColorSpace>(1), -1, 121, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXZ_vector4/ifgreater_1", static_cast<ColorSpace>(1), -1, 125, 4 },
+		{ -1, "ND_image_vector4", "N_imgY_vector4", static_cast<ColorSpace>(0), 1, 129, 10 },
+		{ -1, "ND_multiply_vector4FA", "N_nY_vector4", static_cast<ColorSpace>(1), -1, 139, 2 },
+		{ -1, "ND_add_vector4", "N_add1_vector4", static_cast<ColorSpace>(1), -1, 141, 2 },
+		{ -1, "ND_multiply_float", "N_vecXY_invert_vector4", static_cast<ColorSpace>(1), -1, 143, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_xUp_vector4", static_cast<ColorSpace>(1), -1, 145, 2 },
+		{ -1, "ND_combine2_vector2", "N_vecXY_vector4", static_cast<ColorSpace>(1), -1, 147, 2 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_10", static_cast<ColorSpace>(1), -1, 149, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_9", static_cast<ColorSpace>(1), -1, 153, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_8", static_cast<ColorSpace>(1), -1, 157, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_7", static_cast<ColorSpace>(1), -1, 161, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_6", static_cast<ColorSpace>(1), -1, 165, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_5", static_cast<ColorSpace>(1), -1, 169, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_4", static_cast<ColorSpace>(1), -1, 173, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_3", static_cast<ColorSpace>(1), -1, 177, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_2", static_cast<ColorSpace>(1), -1, 181, 4 },
+		{ -1, "ND_ifgreater_vector2I", "N_upDirSwitchXY_vector4/ifgreater_1", static_cast<ColorSpace>(1), -1, 185, 4 },
+		{ -1, "ND_image_vector4", "N_imgZ_vector4", static_cast<ColorSpace>(0), 2, 189, 10 },
+		{ -1, "ND_multiply_vector4FA", "N_nZ_vector4", static_cast<ColorSpace>(1), -1, 199, 2 },
+		{ -1, "ND_add_vector4", "N_add2_vector4", static_cast<ColorSpace>(1), -1, 201, 2 },
+	};
+	inline constexpr TableInput kInputs237[] = {
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in1", 15, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 19, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 20, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 21, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 22, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 23, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 24, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 18, 0, BaseType::Invalid, "" },
+		{ "in2", 25, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 17, 0, BaseType::Invalid, "" },
+		{ "in2", 26, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 17, 0, BaseType::Invalid, "" },
+		{ "in2", 27, 0, BaseType::Invalid, "" },
+		{ "file", 0, 0, BaseType::Invalid, "" },
+		{ "layer", 3, 0, BaseType::Invalid, "" },
+		{ "default", 6, 0, BaseType::Invalid, "" },
+		{ "texcoord", 28, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "filtertype", 11, 0, BaseType::Invalid, "" },
+		{ "framerange", 12, 0, BaseType::Invalid, "" },
+		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
+		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
+		{ "in", 8, 0, BaseType::Invalid, "" },
+		{ "in", 30, 0, BaseType::Invalid, "" },
+		{ "in1", 31, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector3, "1, 1, 1" },
+		{ "in1", 31, 0, BaseType::Invalid, "" },
+		{ "in2", 32, 0, BaseType::Invalid, "" },
+		{ "in", 10, 0, BaseType::Invalid, "" },
+		{ "low", -1, 0, BaseType::Float, "0.03" },
+		{ "high", -1, 0, BaseType::Float, "1" },
+		{ "in1", -1, 0, BaseType::Float, "1" },
+		{ "in2", 34, 0, BaseType::Invalid, "" },
+		{ "in1", 33, 0, BaseType::Invalid, "" },
+		{ "in2", 35, 0, BaseType::Invalid, "" },
+		{ "in1", 36, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Vector3, "1, 1, 1" },
+		{ "in1", 36, 0, BaseType::Invalid, "" },
+		{ "in2", 37, 0, BaseType::Invalid, "" },
+		{ "in", 38, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in", 38, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "1" },
+		{ "in", 38, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "2" },
+		{ "in1", 29, 0, BaseType::Invalid, "" },
+		{ "in2", 39, 0, BaseType::Invalid, "" },
+		{ "in", 7, 0, BaseType::Invalid, "" },
+		{ "index", -1, 0, BaseType::Integer, "0" },
+		{ "in1", 15, 0, BaseType::Invalid, "" },
+		{ "in2", 43, 0, BaseType::Invalid, "" },
+		{ "in1", 43, 0, BaseType::Invalid, "" },
+		{ "in2", 15, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 46, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 47, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 48, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 49, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 50, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 51, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 45, 0, BaseType::Invalid, "" },
+		{ "in2", 52, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 45, 0, BaseType::Invalid, "" },
+		{ "in2", 53, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 44, 0, BaseType::Invalid, "" },
+		{ "in2", 54, 0, BaseType::Invalid, "" },
+		{ "file", 1, 0, BaseType::Invalid, "" },
+		{ "layer", 4, 0, BaseType::Invalid, "" },
+		{ "default", 6, 0, BaseType::Invalid, "" },
+		{ "texcoord", 55, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "filtertype", 11, 0, BaseType::Invalid, "" },
+		{ "framerange", 12, 0, BaseType::Invalid, "" },
+		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
+		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
+		{ "in1", 56, 0, BaseType::Invalid, "" },
+		{ "in2", 40, 0, BaseType::Invalid, "" },
+		{ "in1", 42, 0, BaseType::Invalid, "" },
+		{ "in2", 57, 0, BaseType::Invalid, "" },
+		{ "in1", 16, 0, BaseType::Invalid, "" },
+		{ "in2", -1, 0, BaseType::Float, "-1" },
+		{ "in1", 59, 0, BaseType::Invalid, "" },
+		{ "in2", 43, 0, BaseType::Invalid, "" },
+		{ "in1", 43, 0, BaseType::Invalid, "" },
+		{ "in2", 16, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "10" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "value1", -1, 0, BaseType::Integer, "9" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 62, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "8" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 63, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "7" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 64, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "6" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 65, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "5" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 66, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "4" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", -1, 0, BaseType::Vector2, "0, 0" },
+		{ "in2", 67, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "3" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 61, 0, BaseType::Invalid, "" },
+		{ "in2", 68, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "2" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 61, 0, BaseType::Invalid, "" },
+		{ "in2", 69, 0, BaseType::Invalid, "" },
+		{ "value1", -1, 0, BaseType::Integer, "1" },
+		{ "value2", 9, 0, BaseType::Invalid, "" },
+		{ "in1", 60, 0, BaseType::Invalid, "" },
+		{ "in2", 70, 0, BaseType::Invalid, "" },
+		{ "file", 2, 0, BaseType::Invalid, "" },
+		{ "layer", 5, 0, BaseType::Invalid, "" },
+		{ "default", 6, 0, BaseType::Invalid, "" },
+		{ "texcoord", 71, 0, BaseType::Invalid, "" },
+		{ "uaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "vaddressmode", -1, 0, BaseType::String, "periodic" },
+		{ "filtertype", 11, 0, BaseType::Invalid, "" },
+		{ "framerange", 12, 0, BaseType::Invalid, "" },
+		{ "frameoffset", 13, 0, BaseType::Invalid, "" },
+		{ "frameendaction", 14, 0, BaseType::Invalid, "" },
+		{ "in1", 72, 0, BaseType::Invalid, "" },
+		{ "in2", 41, 0, BaseType::Invalid, "" },
+		{ "in1", 58, 0, BaseType::Invalid, "" },
+		{ "in2", 73, 0, BaseType::Invalid, "" },
+	};
+	inline constexpr TableOutput kOutputs237[] = {
 		{ "out", 74, 0, BaseType::Vector4 },
 	};
 
 	// ND_unifiednoise2d_float (unifiednoise2d)
-	inline constexpr TableParameter kParameters236[] = {
+	inline constexpr TableParameter kParameters238[] = {
 		{ "texcoord", BaseType::Vector2, Space::None, "0, 0", false, "UV0" },
 		{ "freq", BaseType::Vector2, Space::None, "1, 1", false, "" },
 		{ "offset", BaseType::Vector2, Space::None, "0, 0", false, "" },
@@ -18479,7 +18790,7 @@
 		{ "type", BaseType::Integer, Space::None, "0", false, "" },
 		{ "style", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes236[] = {
+	inline constexpr TableNode kNodes238[] = {
 		{ 0, "", "texcoord", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "freq", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "offset", ColorSpace::Data, -1, 0, 0 },
@@ -18526,7 +18837,7 @@
 		{ -1, "ND_clamp_float", "N_range/N_clamp_float", static_cast<ColorSpace>(1), -1, 91, 3 },
 		{ -1, "ND_ifequal_floatB", "N_range/N_switch_float", static_cast<ColorSpace>(1), -1, 94, 4 },
 	};
-	inline constexpr TableInput kInputs236[] = {
+	inline constexpr TableInput kInputs238[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 12, 0, BaseType::Invalid, "" },
@@ -18626,12 +18937,12 @@
 		{ "in1", 43, 0, BaseType::Invalid, "" },
 		{ "in2", 40, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs236[] = {
+	inline constexpr TableOutput kOutputs238[] = {
 		{ "out", 44, 0, BaseType::Float },
 	};
 
 	// ND_unifiednoise3d_float (unifiednoise3d)
-	inline constexpr TableParameter kParameters237[] = {
+	inline constexpr TableParameter kParameters239[] = {
 		{ "position", BaseType::Vector3, Space::Object, "0, 0, 0", false, "Pobject" },
 		{ "freq", BaseType::Vector3, Space::None, "1, 1, 1", false, "" },
 		{ "offset", BaseType::Vector3, Space::None, "0, 0, 0", false, "" },
@@ -18645,7 +18956,7 @@
 		{ "type", BaseType::Integer, Space::None, "0", false, "" },
 		{ "style", BaseType::Integer, Space::None, "0", false, "" },
 	};
-	inline constexpr TableNode kNodes237[] = {
+	inline constexpr TableNode kNodes239[] = {
 		{ 0, "", "position", ColorSpace::Data, -1, 0, 0 },
 		{ 1, "", "freq", ColorSpace::Data, -1, 0, 0 },
 		{ 2, "", "offset", ColorSpace::Data, -1, 0, 0 },
@@ -18689,7 +19000,7 @@
 		{ -1, "ND_clamp_float", "N_range/N_clamp_float", static_cast<ColorSpace>(1), -1, 85, 3 },
 		{ -1, "ND_ifequal_floatB", "N_range/N_switch_float", static_cast<ColorSpace>(1), -1, 88, 4 },
 	};
-	inline constexpr TableInput kInputs237[] = {
+	inline constexpr TableInput kInputs239[] = {
 		{ "in1", 0, 0, BaseType::Invalid, "" },
 		{ "in2", 1, 0, BaseType::Invalid, "" },
 		{ "in1", 12, 0, BaseType::Invalid, "" },
@@ -18783,250 +19094,252 @@
 		{ "in1", 40, 0, BaseType::Invalid, "" },
 		{ "in2", 37, 0, BaseType::Invalid, "" },
 	};
-	inline constexpr TableOutput kOutputs237[] = {
+	inline constexpr TableOutput kOutputs239[] = {
 		{ "out", 41, 0, BaseType::Float },
 	};
 
-	inline constexpr uint32_t kLibraryFunctionCount = 238;
+	inline constexpr uint32_t kLibraryFunctionCount = 240;
 	inline constexpr TableFunction kLibraryFunctionTable[] = {
 		{ "ND_br_gltf_base_inputs", "br_gltf_base_inputs", kParameters0, 7, kNodes0, 19, kInputs0, kOutputs0, 3 },
 		{ "ND_br_gltf_clearcoat", "br_gltf_clearcoat", kParameters1, 4, kNodes1, 7, kInputs1, kOutputs1, 1 },
 		{ "ND_br_gltf_pbr_base", "br_gltf_pbr_base", kParameters2, 14, kNodes2, 27, kInputs2, kOutputs2, 1 },
 		{ "ND_br_gltf_sheen", "br_gltf_sheen", kParameters3, 4, kNodes3, 15, kInputs3, kOutputs3, 1 },
 		{ "ND_br_gltf_unlit", "br_gltf_unlit", kParameters4, 1, kNodes4, 3, kInputs4, kOutputs4, 1 },
-		{ "ND_br_ior_f0_float", "br_ior_f0", kParameters5, 1, kNodes5, 6, kInputs5, kOutputs5, 1 },
-		{ "ND_br_normal_decode_vector3", "br_normal_decode", kParameters6, 6, kNodes6, 23, kInputs6, kOutputs6, 1 },
-		{ "ND_br_object_triplanar_color4", "br_object_triplanar", kParameters7, 5, kNodes7, 203, kInputs7, kOutputs7, 1 },
-		{ "ND_br_object_triplanar_normal_vector3", "br_object_triplanar_normal", kParameters8, 9, kNodes8, 284, kInputs8, kOutputs8, 1 },
-		{ "ND_br_open_pbr_base", "br_open_pbr_base", kParameters9, 11, kNodes9, 26, kInputs9, kOutputs9, 1 },
-		{ "ND_br_open_pbr_coat", "br_open_pbr_coat", kParameters10, 7, kNodes10, 17, kInputs10, kOutputs10, 1 },
-		{ "ND_br_open_pbr_fuzz", "br_open_pbr_fuzz", kParameters11, 5, kNodes11, 9, kInputs11, kOutputs11, 1 },
-		{ "ND_br_standard_surface_base", "br_standard_surface_base", kParameters12, 11, kNodes12, 26, kInputs12, kOutputs12, 1 },
-		{ "ND_br_standard_surface_coat", "br_standard_surface_coat", kParameters13, 6, kNodes13, 16, kInputs13, kOutputs13, 1 },
-		{ "ND_br_standard_surface_sheen", "br_standard_surface_sheen", kParameters14, 5, kNodes14, 9, kInputs14, kOutputs14, 1 },
-		{ "ND_br_stochastic_image_color4", "br_stochastic_image", kParameters15, 3, kNodes15, 60, kInputs15, kOutputs15, 1 },
-		{ "ND_br_triplanar_coordinates_vector2", "br_triplanar_coordinates", kParameters16, 2, kNodes16, 12, kInputs16, kOutputs16, 3 },
-		{ "ND_br_triplanar_weights_vector3", "br_triplanar_weights", kParameters17, 2, kNodes17, 8, kInputs17, kOutputs17, 1 },
-		{ "ND_br_usd_preview_surface_base", "br_usd_preview_surface_base", kParameters18, 6, kNodes18, 16, kInputs18, kOutputs18, 1 },
-		{ "ND_br_usd_preview_surface_clearcoat", "br_usd_preview_surface_clearcoat", kParameters19, 3, kNodes19, 7, kInputs19, kOutputs19, 1 },
-		{ "ND_br_usd_preview_surface_specular_base", "br_usd_preview_surface_specular_base", kParameters20, 5, kNodes20, 6, kInputs20, kOutputs20, 1 },
-		{ "ND_UsdTransform2d", "UsdTransform2d", kParameters21, 4, kNodes21, 8, kInputs21, kOutputs21, 1 },
-		{ "ND_UsdUVTexture", "UsdUVTexture", kParameters22, 7, kNodes22, 19, kInputs22, kOutputs22, 6 },
-		{ "ND_UsdUVTexture_23", "UsdUVTexture", kParameters23, 7, kNodes23, 19, kInputs23, kOutputs23, 5 },
-		{ "ND_blur_color3", "blur", kParameters24, 3, kNodes24, 4, kInputs24, kOutputs24, 1 },
-		{ "ND_blur_color4", "blur", kParameters25, 3, kNodes25, 4, kInputs25, kOutputs25, 1 },
-		{ "ND_blur_float", "blur", kParameters26, 3, kNodes26, 4, kInputs26, kOutputs26, 1 },
-		{ "ND_blur_vector2", "blur", kParameters27, 3, kNodes27, 4, kInputs27, kOutputs27, 1 },
-		{ "ND_blur_vector3", "blur", kParameters28, 3, kNodes28, 4, kInputs28, kOutputs28, 1 },
-		{ "ND_blur_vector4", "blur", kParameters29, 3, kNodes29, 4, kInputs29, kOutputs29, 1 },
-		{ "ND_bump_vector3", "bump", kParameters30, 5, kNodes30, 8, kInputs30, kOutputs30, 1 },
-		{ "ND_checkerboard_color3", "checkerboard", kParameters31, 5, kNodes31, 11, kInputs31, kOutputs31, 1 },
-		{ "ND_circle_float", "circle", kParameters32, 3, kNodes32, 7, kInputs32, kOutputs32, 1 },
-		{ "ND_cloverleaf_float", "cloverleaf", kParameters33, 3, kNodes33, 36, kInputs33, kOutputs33, 1 },
-		{ "ND_colorcorrect_color3", "colorcorrect", kParameters34, 9, kNodes34, 43, kInputs34, kOutputs34, 1 },
-		{ "ND_colorcorrect_color4", "colorcorrect", kParameters35, 9, kNodes35, 52, kInputs35, kOutputs35, 1 },
-		{ "ND_contrast_color3", "contrast", kParameters36, 3, kNodes36, 6, kInputs36, kOutputs36, 1 },
-		{ "ND_contrast_color3FA", "contrast", kParameters37, 3, kNodes37, 6, kInputs37, kOutputs37, 1 },
-		{ "ND_contrast_color4", "contrast", kParameters38, 3, kNodes38, 6, kInputs38, kOutputs38, 1 },
-		{ "ND_contrast_color4FA", "contrast", kParameters39, 3, kNodes39, 6, kInputs39, kOutputs39, 1 },
-		{ "ND_contrast_float", "contrast", kParameters40, 3, kNodes40, 6, kInputs40, kOutputs40, 1 },
-		{ "ND_contrast_vector2", "contrast", kParameters41, 3, kNodes41, 6, kInputs41, kOutputs41, 1 },
-		{ "ND_contrast_vector2FA", "contrast", kParameters42, 3, kNodes42, 6, kInputs42, kOutputs42, 1 },
-		{ "ND_contrast_vector3", "contrast", kParameters43, 3, kNodes43, 6, kInputs43, kOutputs43, 1 },
-		{ "ND_contrast_vector3FA", "contrast", kParameters44, 3, kNodes44, 6, kInputs44, kOutputs44, 1 },
-		{ "ND_contrast_vector4", "contrast", kParameters45, 3, kNodes45, 6, kInputs45, kOutputs45, 1 },
-		{ "ND_contrast_vector4FA", "contrast", kParameters46, 3, kNodes46, 6, kInputs46, kOutputs46, 1 },
-		{ "ND_convert_boolean_color3", "convert", kParameters47, 1, kNodes47, 3, kInputs47, kOutputs47, 1 },
-		{ "ND_convert_boolean_color4", "convert", kParameters48, 1, kNodes48, 3, kInputs48, kOutputs48, 1 },
-		{ "ND_convert_boolean_integer", "convert", kParameters49, 1, kNodes49, 2, kInputs49, kOutputs49, 1 },
-		{ "ND_convert_boolean_vector2", "convert", kParameters50, 1, kNodes50, 3, kInputs50, kOutputs50, 1 },
-		{ "ND_convert_boolean_vector3", "convert", kParameters51, 1, kNodes51, 3, kInputs51, kOutputs51, 1 },
-		{ "ND_convert_boolean_vector4", "convert", kParameters52, 1, kNodes52, 3, kInputs52, kOutputs52, 1 },
-		{ "ND_convert_color3_color4", "convert", kParameters53, 1, kNodes53, 5, kInputs53, kOutputs53, 1 },
-		{ "ND_convert_color3_vector2", "convert", kParameters54, 1, kNodes54, 5, kInputs54, kOutputs54, 1 },
-		{ "ND_convert_color3_vector3", "convert", kParameters55, 1, kNodes55, 5, kInputs55, kOutputs55, 1 },
-		{ "ND_convert_color3_vector4", "convert", kParameters56, 1, kNodes56, 5, kInputs56, kOutputs56, 1 },
-		{ "ND_convert_color4_color3", "convert", kParameters57, 1, kNodes57, 6, kInputs57, kOutputs57, 1 },
-		{ "ND_convert_color4_vector2", "convert", kParameters58, 1, kNodes58, 6, kInputs58, kOutputs58, 1 },
-		{ "ND_convert_color4_vector3", "convert", kParameters59, 1, kNodes59, 6, kInputs59, kOutputs59, 1 },
-		{ "ND_convert_color4_vector4", "convert", kParameters60, 1, kNodes60, 6, kInputs60, kOutputs60, 1 },
-		{ "ND_convert_float_color3", "convert", kParameters61, 1, kNodes61, 2, kInputs61, kOutputs61, 1 },
-		{ "ND_convert_float_color4", "convert", kParameters62, 1, kNodes62, 2, kInputs62, kOutputs62, 1 },
-		{ "ND_convert_float_vector2", "convert", kParameters63, 1, kNodes63, 2, kInputs63, kOutputs63, 1 },
-		{ "ND_convert_float_vector3", "convert", kParameters64, 1, kNodes64, 2, kInputs64, kOutputs64, 1 },
-		{ "ND_convert_float_vector4", "convert", kParameters65, 1, kNodes65, 2, kInputs65, kOutputs65, 1 },
-		{ "ND_convert_integer_boolean", "convert", kParameters66, 1, kNodes66, 3, kInputs66, kOutputs66, 1 },
-		{ "ND_convert_integer_color3", "convert", kParameters67, 1, kNodes67, 3, kInputs67, kOutputs67, 1 },
-		{ "ND_convert_integer_color4", "convert", kParameters68, 1, kNodes68, 3, kInputs68, kOutputs68, 1 },
-		{ "ND_convert_integer_vector2", "convert", kParameters69, 1, kNodes69, 3, kInputs69, kOutputs69, 1 },
-		{ "ND_convert_integer_vector3", "convert", kParameters70, 1, kNodes70, 3, kInputs70, kOutputs70, 1 },
-		{ "ND_convert_integer_vector4", "convert", kParameters71, 1, kNodes71, 3, kInputs71, kOutputs71, 1 },
-		{ "ND_convert_vector2_color3", "convert", kParameters72, 1, kNodes72, 4, kInputs72, kOutputs72, 1 },
-		{ "ND_convert_vector2_color4", "convert", kParameters73, 1, kNodes73, 4, kInputs73, kOutputs73, 1 },
-		{ "ND_convert_vector2_vector3", "convert", kParameters74, 1, kNodes74, 4, kInputs74, kOutputs74, 1 },
-		{ "ND_convert_vector2_vector4", "convert", kParameters75, 1, kNodes75, 4, kInputs75, kOutputs75, 1 },
-		{ "ND_convert_vector3_color3", "convert", kParameters76, 1, kNodes76, 5, kInputs76, kOutputs76, 1 },
-		{ "ND_convert_vector3_color4", "convert", kParameters77, 1, kNodes77, 5, kInputs77, kOutputs77, 1 },
-		{ "ND_convert_vector3_vector2", "convert", kParameters78, 1, kNodes78, 5, kInputs78, kOutputs78, 1 },
-		{ "ND_convert_vector3_vector4", "convert", kParameters79, 1, kNodes79, 5, kInputs79, kOutputs79, 1 },
-		{ "ND_convert_vector4_color3", "convert", kParameters80, 1, kNodes80, 6, kInputs80, kOutputs80, 1 },
-		{ "ND_convert_vector4_color4", "convert", kParameters81, 1, kNodes81, 6, kInputs81, kOutputs81, 1 },
-		{ "ND_convert_vector4_vector2", "convert", kParameters82, 1, kNodes82, 6, kInputs82, kOutputs82, 1 },
-		{ "ND_convert_vector4_vector3", "convert", kParameters83, 1, kNodes83, 6, kInputs83, kOutputs83, 1 },
-		{ "ND_crosshatch_color3", "crosshatch", kParameters84, 5, kNodes84, 45, kInputs84, kOutputs84, 1 },
-		{ "ND_distance_vector2", "distance", kParameters85, 2, kNodes85, 4, kInputs85, kOutputs85, 1 },
-		{ "ND_distance_vector3", "distance", kParameters86, 2, kNodes86, 4, kInputs86, kOutputs86, 1 },
-		{ "ND_distance_vector4", "distance", kParameters87, 2, kNodes87, 4, kInputs87, kOutputs87, 1 },
-		{ "ND_fractal2d_color3", "fractal2d", kParameters88, 5, kNodes88, 10, kInputs88, kOutputs88, 1 },
-		{ "ND_fractal2d_color3FA", "fractal2d", kParameters89, 5, kNodes89, 11, kInputs89, kOutputs89, 1 },
-		{ "ND_fractal2d_color4", "fractal2d", kParameters90, 5, kNodes90, 11, kInputs90, kOutputs90, 1 },
-		{ "ND_fractal2d_color4FA", "fractal2d", kParameters91, 5, kNodes91, 12, kInputs91, kOutputs91, 1 },
-		{ "ND_fractal2d_vector2FA", "fractal2d", kParameters92, 5, kNodes92, 7, kInputs92, kOutputs92, 1 },
-		{ "ND_fractal2d_vector3FA", "fractal2d", kParameters93, 5, kNodes93, 7, kInputs93, kOutputs93, 1 },
-		{ "ND_fractal2d_vector4FA", "fractal2d", kParameters94, 5, kNodes94, 7, kInputs94, kOutputs94, 1 },
-		{ "ND_fractal3d_color3", "fractal3d", kParameters95, 5, kNodes95, 10, kInputs95, kOutputs95, 1 },
-		{ "ND_fractal3d_color3FA", "fractal3d", kParameters96, 5, kNodes96, 11, kInputs96, kOutputs96, 1 },
-		{ "ND_fractal3d_color4", "fractal3d", kParameters97, 5, kNodes97, 11, kInputs97, kOutputs97, 1 },
-		{ "ND_fractal3d_color4FA", "fractal3d", kParameters98, 5, kNodes98, 12, kInputs98, kOutputs98, 1 },
-		{ "ND_fractal3d_vector2FA", "fractal3d", kParameters99, 5, kNodes99, 7, kInputs99, kOutputs99, 1 },
-		{ "ND_fractal3d_vector3FA", "fractal3d", kParameters100, 5, kNodes100, 7, kInputs100, kOutputs100, 1 },
-		{ "ND_fractal3d_vector4FA", "fractal3d", kParameters101, 5, kNodes101, 7, kInputs101, kOutputs101, 1 },
-		{ "ND_glossiness_anisotropy", "glossiness_anisotropy", kParameters102, 2, kNodes102, 4, kInputs102, kOutputs102, 1 },
-		{ "ND_gltf_anisotropy_image", "gltf_anisotropy_image", kParameters103, 13, kNodes103, 46, kInputs103, kOutputs103, 2 },
-		{ "ND_gltf_colorimage", "gltf_colorimage", kParameters104, 13, kNodes104, 45, kInputs104, kOutputs104, 2 },
-		{ "ND_gltf_image_color3_color3_1_0", "gltf_image", kParameters105, 12, kNodes105, 36, kInputs105, kOutputs105, 1 },
-		{ "ND_gltf_image_color4_color4_1_0", "gltf_image", kParameters106, 12, kNodes106, 36, kInputs106, kOutputs106, 1 },
-		{ "ND_gltf_image_float_float_1_0", "gltf_image", kParameters107, 12, kNodes107, 36, kInputs107, kOutputs107, 1 },
-		{ "ND_gltf_image_vector3_vector3_1_0", "gltf_image", kParameters108, 11, kNodes108, 34, kInputs108, kOutputs108, 1 },
-		{ "ND_gltf_iridescence_thickness_float_1_0", "gltf_iridescence_thickness", kParameters109, 12, kNodes109, 37, kInputs109, kOutputs109, 1 },
-		{ "ND_gltf_normalmap_vector3_1_0", "gltf_normalmap", kParameters110, 11, kNodes110, 38, kInputs110, kOutputs110, 1 },
-		{ "ND_grid_color3", "grid", kParameters111, 5, kNodes111, 27, kInputs111, kOutputs111, 1 },
-		{ "ND_hexagon_float", "hexagon", kParameters112, 3, kNodes112, 37, kInputs112, kOutputs112, 1 },
-		{ "ND_hsvadjust_color3", "hsvadjust", kParameters113, 2, kNodes113, 13, kInputs113, kOutputs113, 1 },
-		{ "ND_hsvadjust_color4", "hsvadjust", kParameters114, 2, kNodes114, 17, kInputs114, kOutputs114, 1 },
-		{ "ND_latlongimage", "latlongimage", kParameters115, 4, kNodes115, 17, kInputs115, kOutputs115, 1 },
-		{ "ND_line_float", "line", kParameters116, 5, kNodes116, 16, kInputs116, kOutputs116, 1 },
-		{ "ND_logical_xor", "xor", kParameters117, 2, kNodes117, 7, kInputs117, kOutputs117, 1 },
-		{ "ND_maxcomponent_color3", "maxcomponent", kParameters118, 1, kNodes118, 6, kInputs118, kOutputs118, 1 },
-		{ "ND_maxcomponent_color4", "maxcomponent", kParameters119, 1, kNodes119, 8, kInputs119, kOutputs119, 1 },
-		{ "ND_maxcomponent_vector2", "maxcomponent", kParameters120, 1, kNodes120, 4, kInputs120, kOutputs120, 1 },
-		{ "ND_maxcomponent_vector3", "maxcomponent", kParameters121, 1, kNodes121, 6, kInputs121, kOutputs121, 1 },
-		{ "ND_maxcomponent_vector4", "maxcomponent", kParameters122, 1, kNodes122, 8, kInputs122, kOutputs122, 1 },
-		{ "ND_mincomponent_color3", "mincomponent", kParameters123, 1, kNodes123, 6, kInputs123, kOutputs123, 1 },
-		{ "ND_mincomponent_color4", "mincomponent", kParameters124, 1, kNodes124, 8, kInputs124, kOutputs124, 1 },
-		{ "ND_mincomponent_vector2", "mincomponent", kParameters125, 1, kNodes125, 4, kInputs125, kOutputs125, 1 },
-		{ "ND_mincomponent_vector3", "mincomponent", kParameters126, 1, kNodes126, 6, kInputs126, kOutputs126, 1 },
-		{ "ND_mincomponent_vector4", "mincomponent", kParameters127, 1, kNodes127, 8, kInputs127, kOutputs127, 1 },
-		{ "ND_noise2d_color3", "noise2d", kParameters128, 3, kNodes128, 8, kInputs128, kOutputs128, 1 },
-		{ "ND_noise2d_color3FA", "noise2d", kParameters129, 3, kNodes129, 9, kInputs129, kOutputs129, 1 },
-		{ "ND_noise2d_color4", "noise2d", kParameters130, 3, kNodes130, 9, kInputs130, kOutputs130, 1 },
-		{ "ND_noise2d_color4FA", "noise2d", kParameters131, 3, kNodes131, 10, kInputs131, kOutputs131, 1 },
-		{ "ND_noise2d_vector2FA", "noise2d", kParameters132, 3, kNodes132, 5, kInputs132, kOutputs132, 1 },
-		{ "ND_noise2d_vector3FA", "noise2d", kParameters133, 3, kNodes133, 5, kInputs133, kOutputs133, 1 },
-		{ "ND_noise2d_vector4FA", "noise2d", kParameters134, 3, kNodes134, 5, kInputs134, kOutputs134, 1 },
-		{ "ND_noise3d_color3", "noise3d", kParameters135, 3, kNodes135, 8, kInputs135, kOutputs135, 1 },
-		{ "ND_noise3d_color3FA", "noise3d", kParameters136, 3, kNodes136, 9, kInputs136, kOutputs136, 1 },
-		{ "ND_noise3d_color4", "noise3d", kParameters137, 3, kNodes137, 9, kInputs137, kOutputs137, 1 },
-		{ "ND_noise3d_color4FA", "noise3d", kParameters138, 3, kNodes138, 10, kInputs138, kOutputs138, 1 },
-		{ "ND_noise3d_vector2FA", "noise3d", kParameters139, 3, kNodes139, 5, kInputs139, kOutputs139, 1 },
-		{ "ND_noise3d_vector3FA", "noise3d", kParameters140, 3, kNodes140, 5, kInputs140, kOutputs140, 1 },
-		{ "ND_noise3d_vector4FA", "noise3d", kParameters141, 3, kNodes141, 5, kInputs141, kOutputs141, 1 },
-		{ "ND_open_pbr_anisotropy", "open_pbr_anisotropy", kParameters142, 2, kNodes142, 11, kInputs142, kOutputs142, 1 },
-		{ "ND_open_pbr_surface_to_standard_surface", "open_pbr_surface_to_standard_surface", kParameters143, 36, kNodes143, 90, kInputs143, kOutputs143, 35 },
-		{ "ND_overlay_color3", "overlay", kParameters144, 3, kNodes144, 37, kInputs144, kOutputs144, 1 },
-		{ "ND_overlay_color4", "overlay", kParameters145, 3, kNodes145, 48, kInputs145, kOutputs145, 1 },
-		{ "ND_overlay_float", "overlay", kParameters146, 3, kNodes146, 12, kInputs146, kOutputs146, 1 },
-		{ "ND_place2d_vector2", "place2d", kParameters147, 6, kNodes147, 25, kInputs147, kOutputs147, 1 },
-		{ "ND_ramp", "ramp", kParameters148, 24, kNodes148, 294, kInputs148, kOutputs148, 1 },
-		{ "ND_ramp4_color3", "ramp4", kParameters149, 5, kNodes149, 11, kInputs149, kOutputs149, 1 },
-		{ "ND_ramp4_color4", "ramp4", kParameters150, 5, kNodes150, 11, kInputs150, kOutputs150, 1 },
-		{ "ND_ramp4_float", "ramp4", kParameters151, 5, kNodes151, 11, kInputs151, kOutputs151, 1 },
-		{ "ND_ramp4_vector2", "ramp4", kParameters152, 5, kNodes152, 11, kInputs152, kOutputs152, 1 },
-		{ "ND_ramp4_vector3", "ramp4", kParameters153, 5, kNodes153, 11, kInputs153, kOutputs153, 1 },
-		{ "ND_ramp4_vector4", "ramp4", kParameters154, 5, kNodes154, 11, kInputs154, kOutputs154, 1 },
-		{ "ND_ramp_gradient", "ramp_gradient", kParameters155, 9, kNodes155, 36, kInputs155, kOutputs155, 1 },
-		{ "ND_randomcolor_float", "randomcolor", kParameters156, 8, kNodes156, 95, kInputs156, kOutputs156, 1 },
-		{ "ND_randomcolor_integer", "randomcolor", kParameters157, 8, kNodes157, 96, kInputs157, kOutputs157, 1 },
-		{ "ND_randomfloat_float", "randomfloat", kParameters158, 4, kNodes158, 19, kInputs158, kOutputs158, 1 },
-		{ "ND_randomfloat_integer", "randomfloat", kParameters159, 4, kNodes159, 19, kInputs159, kOutputs159, 1 },
-		{ "ND_range_color3", "range", kParameters160, 7, kNodes160, 18, kInputs160, kOutputs160, 1 },
-		{ "ND_range_color3FA", "range", kParameters161, 7, kNodes161, 18, kInputs161, kOutputs161, 1 },
-		{ "ND_range_color4", "range", kParameters162, 7, kNodes162, 18, kInputs162, kOutputs162, 1 },
-		{ "ND_range_color4FA", "range", kParameters163, 7, kNodes163, 18, kInputs163, kOutputs163, 1 },
-		{ "ND_range_float", "range", kParameters164, 7, kNodes164, 18, kInputs164, kOutputs164, 1 },
-		{ "ND_range_vector2", "range", kParameters165, 7, kNodes165, 18, kInputs165, kOutputs165, 1 },
-		{ "ND_range_vector2FA", "range", kParameters166, 7, kNodes166, 18, kInputs166, kOutputs166, 1 },
-		{ "ND_range_vector3", "range", kParameters167, 7, kNodes167, 18, kInputs167, kOutputs167, 1 },
-		{ "ND_range_vector3FA", "range", kParameters168, 7, kNodes168, 18, kInputs168, kOutputs168, 1 },
-		{ "ND_range_vector4", "range", kParameters169, 7, kNodes169, 18, kInputs169, kOutputs169, 1 },
-		{ "ND_range_vector4FA", "range", kParameters170, 7, kNodes170, 18, kInputs170, kOutputs170, 1 },
-		{ "ND_reflect_vector3", "reflect", kParameters171, 2, kNodes171, 6, kInputs171, kOutputs171, 1 },
-		{ "ND_refract_vector3", "refract", kParameters172, 3, kNodes172, 16, kInputs172, kOutputs172, 1 },
-		{ "ND_safepower_color3", "safepower", kParameters173, 2, kNodes173, 6, kInputs173, kOutputs173, 1 },
-		{ "ND_safepower_color3FA", "safepower", kParameters174, 2, kNodes174, 6, kInputs174, kOutputs174, 1 },
-		{ "ND_safepower_color4", "safepower", kParameters175, 2, kNodes175, 6, kInputs175, kOutputs175, 1 },
-		{ "ND_safepower_color4FA", "safepower", kParameters176, 2, kNodes176, 6, kInputs176, kOutputs176, 1 },
-		{ "ND_safepower_float", "safepower", kParameters177, 2, kNodes177, 6, kInputs177, kOutputs177, 1 },
-		{ "ND_safepower_vector2", "safepower", kParameters178, 2, kNodes178, 6, kInputs178, kOutputs178, 1 },
-		{ "ND_safepower_vector2FA", "safepower", kParameters179, 2, kNodes179, 6, kInputs179, kOutputs179, 1 },
-		{ "ND_safepower_vector3", "safepower", kParameters180, 2, kNodes180, 6, kInputs180, kOutputs180, 1 },
-		{ "ND_safepower_vector3FA", "safepower", kParameters181, 2, kNodes181, 6, kInputs181, kOutputs181, 1 },
-		{ "ND_safepower_vector4", "safepower", kParameters182, 2, kNodes182, 6, kInputs182, kOutputs182, 1 },
-		{ "ND_safepower_vector4FA", "safepower", kParameters183, 2, kNodes183, 6, kInputs183, kOutputs183, 1 },
-		{ "ND_saturate_color3", "saturate", kParameters184, 3, kNodes184, 5, kInputs184, kOutputs184, 1 },
-		{ "ND_saturate_color4", "saturate", kParameters185, 3, kNodes185, 5, kInputs185, kOutputs185, 1 },
-		{ "ND_separate2_vector2", "separate2", kParameters186, 1, kNodes186, 3, kInputs186, kOutputs186, 2 },
-		{ "ND_separate3_color3", "separate3", kParameters187, 1, kNodes187, 4, kInputs187, kOutputs187, 3 },
-		{ "ND_separate3_vector3", "separate3", kParameters188, 1, kNodes188, 4, kInputs188, kOutputs188, 3 },
-		{ "ND_separate4_color4", "separate4", kParameters189, 1, kNodes189, 5, kInputs189, kOutputs189, 4 },
-		{ "ND_separate4_vector4", "separate4", kParameters190, 1, kNodes190, 5, kInputs190, kOutputs190, 4 },
-		{ "ND_smoothstep_color3", "smoothstep", kParameters191, 3, kNodes191, 16, kInputs191, kOutputs191, 1 },
-		{ "ND_smoothstep_color3FA", "smoothstep", kParameters192, 3, kNodes192, 10, kInputs192, kOutputs192, 1 },
-		{ "ND_smoothstep_color4", "smoothstep", kParameters193, 3, kNodes193, 20, kInputs193, kOutputs193, 1 },
-		{ "ND_smoothstep_color4FA", "smoothstep", kParameters194, 3, kNodes194, 12, kInputs194, kOutputs194, 1 },
-		{ "ND_smoothstep_vector2", "smoothstep", kParameters195, 3, kNodes195, 12, kInputs195, kOutputs195, 1 },
-		{ "ND_smoothstep_vector2FA", "smoothstep", kParameters196, 3, kNodes196, 8, kInputs196, kOutputs196, 1 },
-		{ "ND_smoothstep_vector3", "smoothstep", kParameters197, 3, kNodes197, 16, kInputs197, kOutputs197, 1 },
-		{ "ND_smoothstep_vector3FA", "smoothstep", kParameters198, 3, kNodes198, 10, kInputs198, kOutputs198, 1 },
-		{ "ND_smoothstep_vector4", "smoothstep", kParameters199, 3, kNodes199, 20, kInputs199, kOutputs199, 1 },
-		{ "ND_smoothstep_vector4FA", "smoothstep", kParameters200, 3, kNodes200, 12, kInputs200, kOutputs200, 1 },
-		{ "ND_standard_surface_to_UsdPreviewSurface", "standard_surface_to_UsdPreviewSurface", kParameters201, 16, kNodes201, 41, kInputs201, kOutputs201, 9 },
-		{ "ND_standard_surface_to_gltf_pbr", "standard_surface_to_gltf_pbr", kParameters202, 27, kNodes202, 85, kInputs202, kOutputs202, 26 },
-		{ "ND_standard_surface_to_open_pbr_surface", "standard_surface_to_open_pbr_surface", kParameters203, 35, kNodes203, 79, kInputs203, kOutputs203, 36 },
-		{ "ND_switch_color3", "switch", kParameters204, 11, kNodes204, 21, kInputs204, kOutputs204, 1 },
-		{ "ND_switch_color3I", "switch", kParameters205, 11, kNodes205, 21, kInputs205, kOutputs205, 1 },
-		{ "ND_switch_color4", "switch", kParameters206, 11, kNodes206, 21, kInputs206, kOutputs206, 1 },
-		{ "ND_switch_color4I", "switch", kParameters207, 11, kNodes207, 21, kInputs207, kOutputs207, 1 },
-		{ "ND_switch_float", "switch", kParameters208, 11, kNodes208, 21, kInputs208, kOutputs208, 1 },
-		{ "ND_switch_floatI", "switch", kParameters209, 11, kNodes209, 21, kInputs209, kOutputs209, 1 },
-		{ "ND_switch_matrix33", "switch", kParameters210, 11, kNodes210, 21, kInputs210, kOutputs210, 1 },
-		{ "ND_switch_matrix33I", "switch", kParameters211, 11, kNodes211, 21, kInputs211, kOutputs211, 1 },
-		{ "ND_switch_matrix44", "switch", kParameters212, 11, kNodes212, 21, kInputs212, kOutputs212, 1 },
-		{ "ND_switch_matrix44I", "switch", kParameters213, 11, kNodes213, 21, kInputs213, kOutputs213, 1 },
-		{ "ND_switch_vector2", "switch", kParameters214, 11, kNodes214, 21, kInputs214, kOutputs214, 1 },
-		{ "ND_switch_vector2I", "switch", kParameters215, 11, kNodes215, 21, kInputs215, kOutputs215, 1 },
-		{ "ND_switch_vector3", "switch", kParameters216, 11, kNodes216, 21, kInputs216, kOutputs216, 1 },
-		{ "ND_switch_vector3I", "switch", kParameters217, 11, kNodes217, 21, kInputs217, kOutputs217, 1 },
-		{ "ND_switch_vector4", "switch", kParameters218, 11, kNodes218, 21, kInputs218, kOutputs218, 1 },
-		{ "ND_switch_vector4I", "switch", kParameters219, 11, kNodes219, 21, kInputs219, kOutputs219, 1 },
-		{ "ND_tiledcircles_color3", "tiledcircles", kParameters220, 5, kNodes220, 44, kInputs220, kOutputs220, 1 },
-		{ "ND_tiledcloverleafs_color3", "tiledcloverleafs", kParameters221, 5, kNodes221, 160, kInputs221, kOutputs221, 1 },
-		{ "ND_tiledhexagons_color3", "tiledhexagons", kParameters222, 5, kNodes222, 164, kInputs222, kOutputs222, 1 },
-		{ "ND_tiledimage_color3", "tiledimage", kParameters223, 11, kNodes223, 16, kInputs223, kOutputs223, 1 },
-		{ "ND_tiledimage_color4", "tiledimage", kParameters224, 11, kNodes224, 16, kInputs224, kOutputs224, 1 },
-		{ "ND_tiledimage_float", "tiledimage", kParameters225, 11, kNodes225, 16, kInputs225, kOutputs225, 1 },
-		{ "ND_tiledimage_vector2", "tiledimage", kParameters226, 11, kNodes226, 16, kInputs226, kOutputs226, 1 },
-		{ "ND_tiledimage_vector3", "tiledimage", kParameters227, 11, kNodes227, 16, kInputs227, kOutputs227, 1 },
-		{ "ND_tiledimage_vector4", "tiledimage", kParameters228, 11, kNodes228, 16, kInputs228, kOutputs228, 1 },
-		{ "ND_trianglewave_float", "trianglewave", kParameters229, 1, kNodes229, 6, kInputs229, kOutputs229, 1 },
-		{ "ND_triplanarprojection_color3", "triplanarprojection", kParameters230, 15, kNodes230, 75, kInputs230, kOutputs230, 1 },
-		{ "ND_triplanarprojection_color4", "triplanarprojection", kParameters231, 15, kNodes231, 75, kInputs231, kOutputs231, 1 },
-		{ "ND_triplanarprojection_float", "triplanarprojection", kParameters232, 15, kNodes232, 75, kInputs232, kOutputs232, 1 },
-		{ "ND_triplanarprojection_vector2", "triplanarprojection", kParameters233, 15, kNodes233, 75, kInputs233, kOutputs233, 1 },
-		{ "ND_triplanarprojection_vector3", "triplanarprojection", kParameters234, 15, kNodes234, 75, kInputs234, kOutputs234, 1 },
-		{ "ND_triplanarprojection_vector4", "triplanarprojection", kParameters235, 15, kNodes235, 75, kInputs235, kOutputs235, 1 },
-		{ "ND_unifiednoise2d_float", "unifiednoise2d", kParameters236, 12, kNodes236, 45, kInputs236, kOutputs236, 1 },
-		{ "ND_unifiednoise3d_float", "unifiednoise3d", kParameters237, 12, kNodes237, 42, kInputs237, kOutputs237, 1 },
+		{ "ND_br_haze", "br_haze", kParameters5, 9, kNodes5, 13, kInputs5, kOutputs5, 1 },
+		{ "ND_br_haze_gloss", "br_haze_gloss", kParameters6, 9, kNodes6, 69, kInputs6, kOutputs6, 1 },
+		{ "ND_br_ior_f0_float", "br_ior_f0", kParameters7, 1, kNodes7, 6, kInputs7, kOutputs7, 1 },
+		{ "ND_br_normal_decode_vector3", "br_normal_decode", kParameters8, 6, kNodes8, 23, kInputs8, kOutputs8, 1 },
+		{ "ND_br_object_triplanar_color4", "br_object_triplanar", kParameters9, 5, kNodes9, 203, kInputs9, kOutputs9, 1 },
+		{ "ND_br_object_triplanar_normal_vector3", "br_object_triplanar_normal", kParameters10, 9, kNodes10, 284, kInputs10, kOutputs10, 1 },
+		{ "ND_br_open_pbr_base", "br_open_pbr_base", kParameters11, 11, kNodes11, 26, kInputs11, kOutputs11, 1 },
+		{ "ND_br_open_pbr_coat", "br_open_pbr_coat", kParameters12, 7, kNodes12, 17, kInputs12, kOutputs12, 1 },
+		{ "ND_br_open_pbr_fuzz", "br_open_pbr_fuzz", kParameters13, 5, kNodes13, 9, kInputs13, kOutputs13, 1 },
+		{ "ND_br_standard_surface_base", "br_standard_surface_base", kParameters14, 11, kNodes14, 26, kInputs14, kOutputs14, 1 },
+		{ "ND_br_standard_surface_coat", "br_standard_surface_coat", kParameters15, 6, kNodes15, 16, kInputs15, kOutputs15, 1 },
+		{ "ND_br_standard_surface_sheen", "br_standard_surface_sheen", kParameters16, 5, kNodes16, 9, kInputs16, kOutputs16, 1 },
+		{ "ND_br_stochastic_image_color4", "br_stochastic_image", kParameters17, 3, kNodes17, 60, kInputs17, kOutputs17, 1 },
+		{ "ND_br_triplanar_coordinates_vector2", "br_triplanar_coordinates", kParameters18, 2, kNodes18, 12, kInputs18, kOutputs18, 3 },
+		{ "ND_br_triplanar_weights_vector3", "br_triplanar_weights", kParameters19, 2, kNodes19, 8, kInputs19, kOutputs19, 1 },
+		{ "ND_br_usd_preview_surface_base", "br_usd_preview_surface_base", kParameters20, 6, kNodes20, 16, kInputs20, kOutputs20, 1 },
+		{ "ND_br_usd_preview_surface_clearcoat", "br_usd_preview_surface_clearcoat", kParameters21, 3, kNodes21, 7, kInputs21, kOutputs21, 1 },
+		{ "ND_br_usd_preview_surface_specular_base", "br_usd_preview_surface_specular_base", kParameters22, 5, kNodes22, 6, kInputs22, kOutputs22, 1 },
+		{ "ND_UsdTransform2d", "UsdTransform2d", kParameters23, 4, kNodes23, 8, kInputs23, kOutputs23, 1 },
+		{ "ND_UsdUVTexture", "UsdUVTexture", kParameters24, 7, kNodes24, 19, kInputs24, kOutputs24, 6 },
+		{ "ND_UsdUVTexture_23", "UsdUVTexture", kParameters25, 7, kNodes25, 19, kInputs25, kOutputs25, 5 },
+		{ "ND_blur_color3", "blur", kParameters26, 3, kNodes26, 4, kInputs26, kOutputs26, 1 },
+		{ "ND_blur_color4", "blur", kParameters27, 3, kNodes27, 4, kInputs27, kOutputs27, 1 },
+		{ "ND_blur_float", "blur", kParameters28, 3, kNodes28, 4, kInputs28, kOutputs28, 1 },
+		{ "ND_blur_vector2", "blur", kParameters29, 3, kNodes29, 4, kInputs29, kOutputs29, 1 },
+		{ "ND_blur_vector3", "blur", kParameters30, 3, kNodes30, 4, kInputs30, kOutputs30, 1 },
+		{ "ND_blur_vector4", "blur", kParameters31, 3, kNodes31, 4, kInputs31, kOutputs31, 1 },
+		{ "ND_bump_vector3", "bump", kParameters32, 5, kNodes32, 8, kInputs32, kOutputs32, 1 },
+		{ "ND_checkerboard_color3", "checkerboard", kParameters33, 5, kNodes33, 11, kInputs33, kOutputs33, 1 },
+		{ "ND_circle_float", "circle", kParameters34, 3, kNodes34, 7, kInputs34, kOutputs34, 1 },
+		{ "ND_cloverleaf_float", "cloverleaf", kParameters35, 3, kNodes35, 36, kInputs35, kOutputs35, 1 },
+		{ "ND_colorcorrect_color3", "colorcorrect", kParameters36, 9, kNodes36, 43, kInputs36, kOutputs36, 1 },
+		{ "ND_colorcorrect_color4", "colorcorrect", kParameters37, 9, kNodes37, 52, kInputs37, kOutputs37, 1 },
+		{ "ND_contrast_color3", "contrast", kParameters38, 3, kNodes38, 6, kInputs38, kOutputs38, 1 },
+		{ "ND_contrast_color3FA", "contrast", kParameters39, 3, kNodes39, 6, kInputs39, kOutputs39, 1 },
+		{ "ND_contrast_color4", "contrast", kParameters40, 3, kNodes40, 6, kInputs40, kOutputs40, 1 },
+		{ "ND_contrast_color4FA", "contrast", kParameters41, 3, kNodes41, 6, kInputs41, kOutputs41, 1 },
+		{ "ND_contrast_float", "contrast", kParameters42, 3, kNodes42, 6, kInputs42, kOutputs42, 1 },
+		{ "ND_contrast_vector2", "contrast", kParameters43, 3, kNodes43, 6, kInputs43, kOutputs43, 1 },
+		{ "ND_contrast_vector2FA", "contrast", kParameters44, 3, kNodes44, 6, kInputs44, kOutputs44, 1 },
+		{ "ND_contrast_vector3", "contrast", kParameters45, 3, kNodes45, 6, kInputs45, kOutputs45, 1 },
+		{ "ND_contrast_vector3FA", "contrast", kParameters46, 3, kNodes46, 6, kInputs46, kOutputs46, 1 },
+		{ "ND_contrast_vector4", "contrast", kParameters47, 3, kNodes47, 6, kInputs47, kOutputs47, 1 },
+		{ "ND_contrast_vector4FA", "contrast", kParameters48, 3, kNodes48, 6, kInputs48, kOutputs48, 1 },
+		{ "ND_convert_boolean_color3", "convert", kParameters49, 1, kNodes49, 3, kInputs49, kOutputs49, 1 },
+		{ "ND_convert_boolean_color4", "convert", kParameters50, 1, kNodes50, 3, kInputs50, kOutputs50, 1 },
+		{ "ND_convert_boolean_integer", "convert", kParameters51, 1, kNodes51, 2, kInputs51, kOutputs51, 1 },
+		{ "ND_convert_boolean_vector2", "convert", kParameters52, 1, kNodes52, 3, kInputs52, kOutputs52, 1 },
+		{ "ND_convert_boolean_vector3", "convert", kParameters53, 1, kNodes53, 3, kInputs53, kOutputs53, 1 },
+		{ "ND_convert_boolean_vector4", "convert", kParameters54, 1, kNodes54, 3, kInputs54, kOutputs54, 1 },
+		{ "ND_convert_color3_color4", "convert", kParameters55, 1, kNodes55, 5, kInputs55, kOutputs55, 1 },
+		{ "ND_convert_color3_vector2", "convert", kParameters56, 1, kNodes56, 5, kInputs56, kOutputs56, 1 },
+		{ "ND_convert_color3_vector3", "convert", kParameters57, 1, kNodes57, 5, kInputs57, kOutputs57, 1 },
+		{ "ND_convert_color3_vector4", "convert", kParameters58, 1, kNodes58, 5, kInputs58, kOutputs58, 1 },
+		{ "ND_convert_color4_color3", "convert", kParameters59, 1, kNodes59, 6, kInputs59, kOutputs59, 1 },
+		{ "ND_convert_color4_vector2", "convert", kParameters60, 1, kNodes60, 6, kInputs60, kOutputs60, 1 },
+		{ "ND_convert_color4_vector3", "convert", kParameters61, 1, kNodes61, 6, kInputs61, kOutputs61, 1 },
+		{ "ND_convert_color4_vector4", "convert", kParameters62, 1, kNodes62, 6, kInputs62, kOutputs62, 1 },
+		{ "ND_convert_float_color3", "convert", kParameters63, 1, kNodes63, 2, kInputs63, kOutputs63, 1 },
+		{ "ND_convert_float_color4", "convert", kParameters64, 1, kNodes64, 2, kInputs64, kOutputs64, 1 },
+		{ "ND_convert_float_vector2", "convert", kParameters65, 1, kNodes65, 2, kInputs65, kOutputs65, 1 },
+		{ "ND_convert_float_vector3", "convert", kParameters66, 1, kNodes66, 2, kInputs66, kOutputs66, 1 },
+		{ "ND_convert_float_vector4", "convert", kParameters67, 1, kNodes67, 2, kInputs67, kOutputs67, 1 },
+		{ "ND_convert_integer_boolean", "convert", kParameters68, 1, kNodes68, 3, kInputs68, kOutputs68, 1 },
+		{ "ND_convert_integer_color3", "convert", kParameters69, 1, kNodes69, 3, kInputs69, kOutputs69, 1 },
+		{ "ND_convert_integer_color4", "convert", kParameters70, 1, kNodes70, 3, kInputs70, kOutputs70, 1 },
+		{ "ND_convert_integer_vector2", "convert", kParameters71, 1, kNodes71, 3, kInputs71, kOutputs71, 1 },
+		{ "ND_convert_integer_vector3", "convert", kParameters72, 1, kNodes72, 3, kInputs72, kOutputs72, 1 },
+		{ "ND_convert_integer_vector4", "convert", kParameters73, 1, kNodes73, 3, kInputs73, kOutputs73, 1 },
+		{ "ND_convert_vector2_color3", "convert", kParameters74, 1, kNodes74, 4, kInputs74, kOutputs74, 1 },
+		{ "ND_convert_vector2_color4", "convert", kParameters75, 1, kNodes75, 4, kInputs75, kOutputs75, 1 },
+		{ "ND_convert_vector2_vector3", "convert", kParameters76, 1, kNodes76, 4, kInputs76, kOutputs76, 1 },
+		{ "ND_convert_vector2_vector4", "convert", kParameters77, 1, kNodes77, 4, kInputs77, kOutputs77, 1 },
+		{ "ND_convert_vector3_color3", "convert", kParameters78, 1, kNodes78, 5, kInputs78, kOutputs78, 1 },
+		{ "ND_convert_vector3_color4", "convert", kParameters79, 1, kNodes79, 5, kInputs79, kOutputs79, 1 },
+		{ "ND_convert_vector3_vector2", "convert", kParameters80, 1, kNodes80, 5, kInputs80, kOutputs80, 1 },
+		{ "ND_convert_vector3_vector4", "convert", kParameters81, 1, kNodes81, 5, kInputs81, kOutputs81, 1 },
+		{ "ND_convert_vector4_color3", "convert", kParameters82, 1, kNodes82, 6, kInputs82, kOutputs82, 1 },
+		{ "ND_convert_vector4_color4", "convert", kParameters83, 1, kNodes83, 6, kInputs83, kOutputs83, 1 },
+		{ "ND_convert_vector4_vector2", "convert", kParameters84, 1, kNodes84, 6, kInputs84, kOutputs84, 1 },
+		{ "ND_convert_vector4_vector3", "convert", kParameters85, 1, kNodes85, 6, kInputs85, kOutputs85, 1 },
+		{ "ND_crosshatch_color3", "crosshatch", kParameters86, 5, kNodes86, 45, kInputs86, kOutputs86, 1 },
+		{ "ND_distance_vector2", "distance", kParameters87, 2, kNodes87, 4, kInputs87, kOutputs87, 1 },
+		{ "ND_distance_vector3", "distance", kParameters88, 2, kNodes88, 4, kInputs88, kOutputs88, 1 },
+		{ "ND_distance_vector4", "distance", kParameters89, 2, kNodes89, 4, kInputs89, kOutputs89, 1 },
+		{ "ND_fractal2d_color3", "fractal2d", kParameters90, 5, kNodes90, 10, kInputs90, kOutputs90, 1 },
+		{ "ND_fractal2d_color3FA", "fractal2d", kParameters91, 5, kNodes91, 11, kInputs91, kOutputs91, 1 },
+		{ "ND_fractal2d_color4", "fractal2d", kParameters92, 5, kNodes92, 11, kInputs92, kOutputs92, 1 },
+		{ "ND_fractal2d_color4FA", "fractal2d", kParameters93, 5, kNodes93, 12, kInputs93, kOutputs93, 1 },
+		{ "ND_fractal2d_vector2FA", "fractal2d", kParameters94, 5, kNodes94, 7, kInputs94, kOutputs94, 1 },
+		{ "ND_fractal2d_vector3FA", "fractal2d", kParameters95, 5, kNodes95, 7, kInputs95, kOutputs95, 1 },
+		{ "ND_fractal2d_vector4FA", "fractal2d", kParameters96, 5, kNodes96, 7, kInputs96, kOutputs96, 1 },
+		{ "ND_fractal3d_color3", "fractal3d", kParameters97, 5, kNodes97, 10, kInputs97, kOutputs97, 1 },
+		{ "ND_fractal3d_color3FA", "fractal3d", kParameters98, 5, kNodes98, 11, kInputs98, kOutputs98, 1 },
+		{ "ND_fractal3d_color4", "fractal3d", kParameters99, 5, kNodes99, 11, kInputs99, kOutputs99, 1 },
+		{ "ND_fractal3d_color4FA", "fractal3d", kParameters100, 5, kNodes100, 12, kInputs100, kOutputs100, 1 },
+		{ "ND_fractal3d_vector2FA", "fractal3d", kParameters101, 5, kNodes101, 7, kInputs101, kOutputs101, 1 },
+		{ "ND_fractal3d_vector3FA", "fractal3d", kParameters102, 5, kNodes102, 7, kInputs102, kOutputs102, 1 },
+		{ "ND_fractal3d_vector4FA", "fractal3d", kParameters103, 5, kNodes103, 7, kInputs103, kOutputs103, 1 },
+		{ "ND_glossiness_anisotropy", "glossiness_anisotropy", kParameters104, 2, kNodes104, 4, kInputs104, kOutputs104, 1 },
+		{ "ND_gltf_anisotropy_image", "gltf_anisotropy_image", kParameters105, 13, kNodes105, 46, kInputs105, kOutputs105, 2 },
+		{ "ND_gltf_colorimage", "gltf_colorimage", kParameters106, 13, kNodes106, 45, kInputs106, kOutputs106, 2 },
+		{ "ND_gltf_image_color3_color3_1_0", "gltf_image", kParameters107, 12, kNodes107, 36, kInputs107, kOutputs107, 1 },
+		{ "ND_gltf_image_color4_color4_1_0", "gltf_image", kParameters108, 12, kNodes108, 36, kInputs108, kOutputs108, 1 },
+		{ "ND_gltf_image_float_float_1_0", "gltf_image", kParameters109, 12, kNodes109, 36, kInputs109, kOutputs109, 1 },
+		{ "ND_gltf_image_vector3_vector3_1_0", "gltf_image", kParameters110, 11, kNodes110, 34, kInputs110, kOutputs110, 1 },
+		{ "ND_gltf_iridescence_thickness_float_1_0", "gltf_iridescence_thickness", kParameters111, 12, kNodes111, 37, kInputs111, kOutputs111, 1 },
+		{ "ND_gltf_normalmap_vector3_1_0", "gltf_normalmap", kParameters112, 11, kNodes112, 38, kInputs112, kOutputs112, 1 },
+		{ "ND_grid_color3", "grid", kParameters113, 5, kNodes113, 27, kInputs113, kOutputs113, 1 },
+		{ "ND_hexagon_float", "hexagon", kParameters114, 3, kNodes114, 37, kInputs114, kOutputs114, 1 },
+		{ "ND_hsvadjust_color3", "hsvadjust", kParameters115, 2, kNodes115, 13, kInputs115, kOutputs115, 1 },
+		{ "ND_hsvadjust_color4", "hsvadjust", kParameters116, 2, kNodes116, 17, kInputs116, kOutputs116, 1 },
+		{ "ND_latlongimage", "latlongimage", kParameters117, 4, kNodes117, 17, kInputs117, kOutputs117, 1 },
+		{ "ND_line_float", "line", kParameters118, 5, kNodes118, 16, kInputs118, kOutputs118, 1 },
+		{ "ND_logical_xor", "xor", kParameters119, 2, kNodes119, 7, kInputs119, kOutputs119, 1 },
+		{ "ND_maxcomponent_color3", "maxcomponent", kParameters120, 1, kNodes120, 6, kInputs120, kOutputs120, 1 },
+		{ "ND_maxcomponent_color4", "maxcomponent", kParameters121, 1, kNodes121, 8, kInputs121, kOutputs121, 1 },
+		{ "ND_maxcomponent_vector2", "maxcomponent", kParameters122, 1, kNodes122, 4, kInputs122, kOutputs122, 1 },
+		{ "ND_maxcomponent_vector3", "maxcomponent", kParameters123, 1, kNodes123, 6, kInputs123, kOutputs123, 1 },
+		{ "ND_maxcomponent_vector4", "maxcomponent", kParameters124, 1, kNodes124, 8, kInputs124, kOutputs124, 1 },
+		{ "ND_mincomponent_color3", "mincomponent", kParameters125, 1, kNodes125, 6, kInputs125, kOutputs125, 1 },
+		{ "ND_mincomponent_color4", "mincomponent", kParameters126, 1, kNodes126, 8, kInputs126, kOutputs126, 1 },
+		{ "ND_mincomponent_vector2", "mincomponent", kParameters127, 1, kNodes127, 4, kInputs127, kOutputs127, 1 },
+		{ "ND_mincomponent_vector3", "mincomponent", kParameters128, 1, kNodes128, 6, kInputs128, kOutputs128, 1 },
+		{ "ND_mincomponent_vector4", "mincomponent", kParameters129, 1, kNodes129, 8, kInputs129, kOutputs129, 1 },
+		{ "ND_noise2d_color3", "noise2d", kParameters130, 3, kNodes130, 8, kInputs130, kOutputs130, 1 },
+		{ "ND_noise2d_color3FA", "noise2d", kParameters131, 3, kNodes131, 9, kInputs131, kOutputs131, 1 },
+		{ "ND_noise2d_color4", "noise2d", kParameters132, 3, kNodes132, 9, kInputs132, kOutputs132, 1 },
+		{ "ND_noise2d_color4FA", "noise2d", kParameters133, 3, kNodes133, 10, kInputs133, kOutputs133, 1 },
+		{ "ND_noise2d_vector2FA", "noise2d", kParameters134, 3, kNodes134, 5, kInputs134, kOutputs134, 1 },
+		{ "ND_noise2d_vector3FA", "noise2d", kParameters135, 3, kNodes135, 5, kInputs135, kOutputs135, 1 },
+		{ "ND_noise2d_vector4FA", "noise2d", kParameters136, 3, kNodes136, 5, kInputs136, kOutputs136, 1 },
+		{ "ND_noise3d_color3", "noise3d", kParameters137, 3, kNodes137, 8, kInputs137, kOutputs137, 1 },
+		{ "ND_noise3d_color3FA", "noise3d", kParameters138, 3, kNodes138, 9, kInputs138, kOutputs138, 1 },
+		{ "ND_noise3d_color4", "noise3d", kParameters139, 3, kNodes139, 9, kInputs139, kOutputs139, 1 },
+		{ "ND_noise3d_color4FA", "noise3d", kParameters140, 3, kNodes140, 10, kInputs140, kOutputs140, 1 },
+		{ "ND_noise3d_vector2FA", "noise3d", kParameters141, 3, kNodes141, 5, kInputs141, kOutputs141, 1 },
+		{ "ND_noise3d_vector3FA", "noise3d", kParameters142, 3, kNodes142, 5, kInputs142, kOutputs142, 1 },
+		{ "ND_noise3d_vector4FA", "noise3d", kParameters143, 3, kNodes143, 5, kInputs143, kOutputs143, 1 },
+		{ "ND_open_pbr_anisotropy", "open_pbr_anisotropy", kParameters144, 2, kNodes144, 11, kInputs144, kOutputs144, 1 },
+		{ "ND_open_pbr_surface_to_standard_surface", "open_pbr_surface_to_standard_surface", kParameters145, 36, kNodes145, 90, kInputs145, kOutputs145, 35 },
+		{ "ND_overlay_color3", "overlay", kParameters146, 3, kNodes146, 37, kInputs146, kOutputs146, 1 },
+		{ "ND_overlay_color4", "overlay", kParameters147, 3, kNodes147, 48, kInputs147, kOutputs147, 1 },
+		{ "ND_overlay_float", "overlay", kParameters148, 3, kNodes148, 12, kInputs148, kOutputs148, 1 },
+		{ "ND_place2d_vector2", "place2d", kParameters149, 6, kNodes149, 25, kInputs149, kOutputs149, 1 },
+		{ "ND_ramp", "ramp", kParameters150, 24, kNodes150, 294, kInputs150, kOutputs150, 1 },
+		{ "ND_ramp4_color3", "ramp4", kParameters151, 5, kNodes151, 11, kInputs151, kOutputs151, 1 },
+		{ "ND_ramp4_color4", "ramp4", kParameters152, 5, kNodes152, 11, kInputs152, kOutputs152, 1 },
+		{ "ND_ramp4_float", "ramp4", kParameters153, 5, kNodes153, 11, kInputs153, kOutputs153, 1 },
+		{ "ND_ramp4_vector2", "ramp4", kParameters154, 5, kNodes154, 11, kInputs154, kOutputs154, 1 },
+		{ "ND_ramp4_vector3", "ramp4", kParameters155, 5, kNodes155, 11, kInputs155, kOutputs155, 1 },
+		{ "ND_ramp4_vector4", "ramp4", kParameters156, 5, kNodes156, 11, kInputs156, kOutputs156, 1 },
+		{ "ND_ramp_gradient", "ramp_gradient", kParameters157, 9, kNodes157, 36, kInputs157, kOutputs157, 1 },
+		{ "ND_randomcolor_float", "randomcolor", kParameters158, 8, kNodes158, 95, kInputs158, kOutputs158, 1 },
+		{ "ND_randomcolor_integer", "randomcolor", kParameters159, 8, kNodes159, 96, kInputs159, kOutputs159, 1 },
+		{ "ND_randomfloat_float", "randomfloat", kParameters160, 4, kNodes160, 19, kInputs160, kOutputs160, 1 },
+		{ "ND_randomfloat_integer", "randomfloat", kParameters161, 4, kNodes161, 19, kInputs161, kOutputs161, 1 },
+		{ "ND_range_color3", "range", kParameters162, 7, kNodes162, 18, kInputs162, kOutputs162, 1 },
+		{ "ND_range_color3FA", "range", kParameters163, 7, kNodes163, 18, kInputs163, kOutputs163, 1 },
+		{ "ND_range_color4", "range", kParameters164, 7, kNodes164, 18, kInputs164, kOutputs164, 1 },
+		{ "ND_range_color4FA", "range", kParameters165, 7, kNodes165, 18, kInputs165, kOutputs165, 1 },
+		{ "ND_range_float", "range", kParameters166, 7, kNodes166, 18, kInputs166, kOutputs166, 1 },
+		{ "ND_range_vector2", "range", kParameters167, 7, kNodes167, 18, kInputs167, kOutputs167, 1 },
+		{ "ND_range_vector2FA", "range", kParameters168, 7, kNodes168, 18, kInputs168, kOutputs168, 1 },
+		{ "ND_range_vector3", "range", kParameters169, 7, kNodes169, 18, kInputs169, kOutputs169, 1 },
+		{ "ND_range_vector3FA", "range", kParameters170, 7, kNodes170, 18, kInputs170, kOutputs170, 1 },
+		{ "ND_range_vector4", "range", kParameters171, 7, kNodes171, 18, kInputs171, kOutputs171, 1 },
+		{ "ND_range_vector4FA", "range", kParameters172, 7, kNodes172, 18, kInputs172, kOutputs172, 1 },
+		{ "ND_reflect_vector3", "reflect", kParameters173, 2, kNodes173, 6, kInputs173, kOutputs173, 1 },
+		{ "ND_refract_vector3", "refract", kParameters174, 3, kNodes174, 16, kInputs174, kOutputs174, 1 },
+		{ "ND_safepower_color3", "safepower", kParameters175, 2, kNodes175, 6, kInputs175, kOutputs175, 1 },
+		{ "ND_safepower_color3FA", "safepower", kParameters176, 2, kNodes176, 6, kInputs176, kOutputs176, 1 },
+		{ "ND_safepower_color4", "safepower", kParameters177, 2, kNodes177, 6, kInputs177, kOutputs177, 1 },
+		{ "ND_safepower_color4FA", "safepower", kParameters178, 2, kNodes178, 6, kInputs178, kOutputs178, 1 },
+		{ "ND_safepower_float", "safepower", kParameters179, 2, kNodes179, 6, kInputs179, kOutputs179, 1 },
+		{ "ND_safepower_vector2", "safepower", kParameters180, 2, kNodes180, 6, kInputs180, kOutputs180, 1 },
+		{ "ND_safepower_vector2FA", "safepower", kParameters181, 2, kNodes181, 6, kInputs181, kOutputs181, 1 },
+		{ "ND_safepower_vector3", "safepower", kParameters182, 2, kNodes182, 6, kInputs182, kOutputs182, 1 },
+		{ "ND_safepower_vector3FA", "safepower", kParameters183, 2, kNodes183, 6, kInputs183, kOutputs183, 1 },
+		{ "ND_safepower_vector4", "safepower", kParameters184, 2, kNodes184, 6, kInputs184, kOutputs184, 1 },
+		{ "ND_safepower_vector4FA", "safepower", kParameters185, 2, kNodes185, 6, kInputs185, kOutputs185, 1 },
+		{ "ND_saturate_color3", "saturate", kParameters186, 3, kNodes186, 5, kInputs186, kOutputs186, 1 },
+		{ "ND_saturate_color4", "saturate", kParameters187, 3, kNodes187, 5, kInputs187, kOutputs187, 1 },
+		{ "ND_separate2_vector2", "separate2", kParameters188, 1, kNodes188, 3, kInputs188, kOutputs188, 2 },
+		{ "ND_separate3_color3", "separate3", kParameters189, 1, kNodes189, 4, kInputs189, kOutputs189, 3 },
+		{ "ND_separate3_vector3", "separate3", kParameters190, 1, kNodes190, 4, kInputs190, kOutputs190, 3 },
+		{ "ND_separate4_color4", "separate4", kParameters191, 1, kNodes191, 5, kInputs191, kOutputs191, 4 },
+		{ "ND_separate4_vector4", "separate4", kParameters192, 1, kNodes192, 5, kInputs192, kOutputs192, 4 },
+		{ "ND_smoothstep_color3", "smoothstep", kParameters193, 3, kNodes193, 16, kInputs193, kOutputs193, 1 },
+		{ "ND_smoothstep_color3FA", "smoothstep", kParameters194, 3, kNodes194, 10, kInputs194, kOutputs194, 1 },
+		{ "ND_smoothstep_color4", "smoothstep", kParameters195, 3, kNodes195, 20, kInputs195, kOutputs195, 1 },
+		{ "ND_smoothstep_color4FA", "smoothstep", kParameters196, 3, kNodes196, 12, kInputs196, kOutputs196, 1 },
+		{ "ND_smoothstep_vector2", "smoothstep", kParameters197, 3, kNodes197, 12, kInputs197, kOutputs197, 1 },
+		{ "ND_smoothstep_vector2FA", "smoothstep", kParameters198, 3, kNodes198, 8, kInputs198, kOutputs198, 1 },
+		{ "ND_smoothstep_vector3", "smoothstep", kParameters199, 3, kNodes199, 16, kInputs199, kOutputs199, 1 },
+		{ "ND_smoothstep_vector3FA", "smoothstep", kParameters200, 3, kNodes200, 10, kInputs200, kOutputs200, 1 },
+		{ "ND_smoothstep_vector4", "smoothstep", kParameters201, 3, kNodes201, 20, kInputs201, kOutputs201, 1 },
+		{ "ND_smoothstep_vector4FA", "smoothstep", kParameters202, 3, kNodes202, 12, kInputs202, kOutputs202, 1 },
+		{ "ND_standard_surface_to_UsdPreviewSurface", "standard_surface_to_UsdPreviewSurface", kParameters203, 16, kNodes203, 41, kInputs203, kOutputs203, 9 },
+		{ "ND_standard_surface_to_gltf_pbr", "standard_surface_to_gltf_pbr", kParameters204, 27, kNodes204, 85, kInputs204, kOutputs204, 26 },
+		{ "ND_standard_surface_to_open_pbr_surface", "standard_surface_to_open_pbr_surface", kParameters205, 35, kNodes205, 79, kInputs205, kOutputs205, 36 },
+		{ "ND_switch_color3", "switch", kParameters206, 11, kNodes206, 21, kInputs206, kOutputs206, 1 },
+		{ "ND_switch_color3I", "switch", kParameters207, 11, kNodes207, 21, kInputs207, kOutputs207, 1 },
+		{ "ND_switch_color4", "switch", kParameters208, 11, kNodes208, 21, kInputs208, kOutputs208, 1 },
+		{ "ND_switch_color4I", "switch", kParameters209, 11, kNodes209, 21, kInputs209, kOutputs209, 1 },
+		{ "ND_switch_float", "switch", kParameters210, 11, kNodes210, 21, kInputs210, kOutputs210, 1 },
+		{ "ND_switch_floatI", "switch", kParameters211, 11, kNodes211, 21, kInputs211, kOutputs211, 1 },
+		{ "ND_switch_matrix33", "switch", kParameters212, 11, kNodes212, 21, kInputs212, kOutputs212, 1 },
+		{ "ND_switch_matrix33I", "switch", kParameters213, 11, kNodes213, 21, kInputs213, kOutputs213, 1 },
+		{ "ND_switch_matrix44", "switch", kParameters214, 11, kNodes214, 21, kInputs214, kOutputs214, 1 },
+		{ "ND_switch_matrix44I", "switch", kParameters215, 11, kNodes215, 21, kInputs215, kOutputs215, 1 },
+		{ "ND_switch_vector2", "switch", kParameters216, 11, kNodes216, 21, kInputs216, kOutputs216, 1 },
+		{ "ND_switch_vector2I", "switch", kParameters217, 11, kNodes217, 21, kInputs217, kOutputs217, 1 },
+		{ "ND_switch_vector3", "switch", kParameters218, 11, kNodes218, 21, kInputs218, kOutputs218, 1 },
+		{ "ND_switch_vector3I", "switch", kParameters219, 11, kNodes219, 21, kInputs219, kOutputs219, 1 },
+		{ "ND_switch_vector4", "switch", kParameters220, 11, kNodes220, 21, kInputs220, kOutputs220, 1 },
+		{ "ND_switch_vector4I", "switch", kParameters221, 11, kNodes221, 21, kInputs221, kOutputs221, 1 },
+		{ "ND_tiledcircles_color3", "tiledcircles", kParameters222, 5, kNodes222, 44, kInputs222, kOutputs222, 1 },
+		{ "ND_tiledcloverleafs_color3", "tiledcloverleafs", kParameters223, 5, kNodes223, 160, kInputs223, kOutputs223, 1 },
+		{ "ND_tiledhexagons_color3", "tiledhexagons", kParameters224, 5, kNodes224, 164, kInputs224, kOutputs224, 1 },
+		{ "ND_tiledimage_color3", "tiledimage", kParameters225, 11, kNodes225, 16, kInputs225, kOutputs225, 1 },
+		{ "ND_tiledimage_color4", "tiledimage", kParameters226, 11, kNodes226, 16, kInputs226, kOutputs226, 1 },
+		{ "ND_tiledimage_float", "tiledimage", kParameters227, 11, kNodes227, 16, kInputs227, kOutputs227, 1 },
+		{ "ND_tiledimage_vector2", "tiledimage", kParameters228, 11, kNodes228, 16, kInputs228, kOutputs228, 1 },
+		{ "ND_tiledimage_vector3", "tiledimage", kParameters229, 11, kNodes229, 16, kInputs229, kOutputs229, 1 },
+		{ "ND_tiledimage_vector4", "tiledimage", kParameters230, 11, kNodes230, 16, kInputs230, kOutputs230, 1 },
+		{ "ND_trianglewave_float", "trianglewave", kParameters231, 1, kNodes231, 6, kInputs231, kOutputs231, 1 },
+		{ "ND_triplanarprojection_color3", "triplanarprojection", kParameters232, 15, kNodes232, 75, kInputs232, kOutputs232, 1 },
+		{ "ND_triplanarprojection_color4", "triplanarprojection", kParameters233, 15, kNodes233, 75, kInputs233, kOutputs233, 1 },
+		{ "ND_triplanarprojection_float", "triplanarprojection", kParameters234, 15, kNodes234, 75, kInputs234, kOutputs234, 1 },
+		{ "ND_triplanarprojection_vector2", "triplanarprojection", kParameters235, 15, kNodes235, 75, kInputs235, kOutputs235, 1 },
+		{ "ND_triplanarprojection_vector3", "triplanarprojection", kParameters236, 15, kNodes236, 75, kInputs236, kOutputs236, 1 },
+		{ "ND_triplanarprojection_vector4", "triplanarprojection", kParameters237, 15, kNodes237, 75, kInputs237, kOutputs237, 1 },
+		{ "ND_unifiednoise2d_float", "unifiednoise2d", kParameters238, 12, kNodes238, 45, kInputs238, kOutputs238, 1 },
+		{ "ND_unifiednoise3d_float", "unifiednoise3d", kParameters239, 12, kNodes239, 42, kInputs239, kOutputs239, 1 },
 		{ nullptr, nullptr, nullptr, 0, nullptr, 0, nullptr, nullptr, 0 },
 	};
 // clang-format on

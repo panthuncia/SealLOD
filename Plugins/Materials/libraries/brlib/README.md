@@ -66,6 +66,7 @@ table; the ctest `MaterialsLibraryFunctionsCheck` fails until then.
 | `ND_br_gltf_sheen` | KHR_materials_sheen over a base: a `br_fuzz` of `clamp(sheen_color, 0, 1)` and `sheen_roughness`, layered with thickness 0. |
 | `ND_br_open_pbr_base`, `ND_br_open_pbr_coat`, `ND_br_open_pbr_fuzz` | OpenPBR's base, coat and fuzz as the loader maps `open_pbr_surface`: the base's dielectric F0 `specular_color min(F0(ior) specular_weight, 0.9999)` and metal F0 `base_color base_weight`, emission `emission_color emission_luminance`; the coat a medium slab of F0(coat_ior) with transmittance `sqrt(coat_color)` and its darkening on the layer; the fuzz a weighted, clamped `br_fuzz`. |
 | `ND_br_standard_surface_base`, `_coat`, `_sheen` | Autodesk Standard Surface's base, coat (darkening 1) and sheen, through the OpenPBR functions. |
+| `ND_br_haze`, `ND_br_haze_gloss` | A hazy specular (OP10.3): `br_mix` (exact) of two `br_slab` closures sharing F0, F90, the diffuse and the normal, the core at `roughness` and the haze at `(1 - specular_haze_spread) roughness + specular_haze_spread`, the haze's share `specular_haze` (OpenPBR's planned inputs). `br_haze_gloss` maps Barla et al. 2018's `haziness` and `haze_extent` onto it (Unity HDRP StackLit's mapping: the F0 and the haze's share from a rational Bezier curve). |
 
 These port `ObjectSurfaceSampleTriplanar4` and its normal (`materialInputs.hlsli`). One difference is on purpose: the cell
 hash is `cellnoise3d`, not the fixed path's arithmetic `frac` hash. That hash is chaotic between f32 and f64, so the
@@ -83,5 +84,6 @@ loads it with brlib.
 - `blend.*` exports: only `blend_height` is defined. MaterialX input names cannot contain `.`, and a node definition's
   inputs are fixed, so each further export is a new optional input of `br_material` (a library change). An open-ended form
   (export nodes collected by name) is possible if more than a few exports appear.
-- Feature bits beyond glints (anisotropy, second lobe, thin film, §3.5) add inputs to `ND_br_slab` when the kind grows.
+- Feature bits beyond glints (anisotropy, thin film, §3.5) add inputs to `ND_br_slab` when the kind grows (Materials_Cutover.md W167).
+  The second lobe is `br_haze`, two closures (OP10.3); `br_slab` has no haze inputs (W172).
 - Which inputs are `uniform` beyond the structural ones is §16 item 12.

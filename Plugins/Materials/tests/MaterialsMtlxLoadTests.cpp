@@ -1030,6 +1030,49 @@ namespace {
 		}
 	}
 
+	// OP10.3: br_haze is two slabs sharing F0, the haze at (1 - spread) r + spread and weight specular_haze; br_haze_gloss maps
+	// Barla et al. 2018's inputs onto it (HDRP StackLit's HazeMapping; the expected values from its formulas in double).
+	void TestHaze() {
+		const auto load = [](const std::string& node, const std::string& inputs) {
+			const std::string text = "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n  <" + node + " name=\"S\" type=\"brsurface\">\n"
+				"    <input name=\"diffuse_albedo\" type=\"color3\" value=\"0.6, 0.45, 0.3\" />\n"
+				"    <input name=\"f0\" type=\"color3\" value=\"0.04, 0.04, 0.04\" />\n"
+				"    <input name=\"roughness\" type=\"float\" value=\"0.35\" />\n" + inputs + "  </" + node + ">\n"
+				"  <br_material name=\"M\" type=\"material\"><input name=\"surface\" type=\"brsurface\" nodename=\"S\" /></br_material>\n</materialx>";
+			return Evaluate(Material(mtlx::LoadString(Libs(), text), "M").graph);
+		};
+		const auto byRoughness = [](const ReferenceMaterial& m, double roughness) -> const auto& {
+			for (const auto& c : m.form.closures)
+				if (std::abs(c.parameters.roughness - roughness) < 1e-6) return c;
+			throw std::runtime_error("haze: no closure at roughness " + std::to_string(roughness));
+		};
+		{
+			const ReferenceMaterial m = load("br_haze", "    <input name=\"specular_haze\" type=\"float\" value=\"0.25\" />\n"
+				"    <input name=\"specular_haze_spread\" type=\"float\" value=\"0.6\" />\n");
+			Require(m.form.closures.size() == 2, "br_haze: core and haze");
+			const auto& core = byRoughness(m, 0.35);
+			const auto& haze = byRoughness(m, 0.4 * 0.35 + 0.6);
+			RequireNear(core.weight, 0.75, 1e-6, "br_haze: the core's share");
+			RequireNear(haze.weight, 0.25, 1e-6, "br_haze: the haze's share");
+			RequireNear(haze.parameters.f0.x, 0.04, 1e-6, "br_haze: F0 shared");
+			RequireNear(haze.parameters.diffuseAlbedo.y, 0.45, 1e-6, "br_haze: the diffuse shared");
+		}
+		{
+			const ReferenceMaterial m = load("br_haze_gloss", "    <input name=\"haziness\" type=\"float\" value=\"0.5\" />\n"
+				"    <input name=\"haze_extent\" type=\"float\" value=\"2\" />\n");
+			const double rc = 0.04, r = 0.35, an = r * r, aw = (std::min)(an * 3.0, 1.0), p = (an / aw) * (an / aw);
+			const double b = 2.0 * (rc * (1.0 - 10.0) + 10.0 * p), u = (b - std::sqrt(b * b - 4.0 * (b - 1.0) * rc)) / (2.0 * (b - 1.0));
+			const double kh = 20.0 * (1.0 - u) * u * 0.5 / ((1.0 - u) * (1.0 - u) + 20.0 * (1.0 - u) * u + u * u);
+			const double rmax = rc + (1.0 - p) * kh;
+			Require(m.form.closures.size() == 2, "br_haze_gloss: core and haze");
+			const auto& core = byRoughness(m, 0.35);
+			const auto& haze = byRoughness(m, std::sqrt(aw));
+			RequireNear(haze.weight, kh / rmax, 1e-5, "br_haze_gloss: the haze's share");
+			RequireNear(core.parameters.f0.x, rmax, 1e-5, "br_haze_gloss: F0 r_max");
+			std::printf("br_haze_gloss (haziness 0.5, extent 2, F0 0.04, r 0.35): F0 %.4f, haze share %.4f at roughness %.4f\n", rmax, kh / rmax, std::sqrt(aw));
+		}
+	}
+
 	void TestStandardSurfaces() {
 		const auto closures = [](std::string_view fixture, std::string_view material) {
 			const mtlx::LoadResult r = Load(fixture);
@@ -1426,6 +1469,7 @@ int main(int argc, char** argv) {
 		{ "Versions", TestVersions },
 		{ "Upgrade138", TestUpgrade138 },
 		{ "KindsAndCustomNodes", TestKindsAndCustomNodes },
+		{ "Haze", TestHaze },
 		{ "StandardSurfaces", TestStandardSurfaces },
 		{ "SurfaceFunctions", TestSurfaceFunctions },
 		{ "ProceduralImageTwin", TestProceduralImageTwin },

@@ -7,6 +7,8 @@
 //   procedurals-mtlx   the procedurals row with each sphere's material bound by material.program to its twin in
 //                      gltf_extensions/procedurals.mtlx: the same graph through the MaterialX loader. procedural_images has
 //                      none: material.program binds procedural textures, not files.
+//   haze-mtlx          (OP10.3) haze.glb's spheres (the base material; its haze step renders the base) bound to haze.mtlx's
+//                      br_haze sweep, specular_haze 0, 1/3, 2/3, 1: no glTF extension carries haze.
 // SARP scripts/materials_gate.py (check_gltf_extensions) judges the steps: raster against path traced per row, an extension
 // at weight 0 equal to the base, the refused and recorded-only rows equal to the base, and each twin step equal to its row.
 //
@@ -30,10 +32,11 @@ public sealed class GltfExtensions : Scenario
     static readonly string[] Rows =
     {
         "base", "clearcoat", "sheen", "specular", "ior", "emissive_strength", "unlit", "transmission", "volume", "texture_transform",
-        "iridescence", "anisotropy", "procedurals", "procedural_images", "dispersion", "diffuse_transmission",
+        "iridescence", "anisotropy", "procedurals", "procedural_images", "dispersion", "diffuse_transmission", "haze",
     };
-    // The rows with MaterialX twins: gltf_extensions/<row>.mtlx holds M_<row>_<sphere>.
-    static readonly string[] TwinRows = { "procedurals" };
+    // The rows with MaterialX twins: gltf_extensions/<row>.mtlx holds M_<row>_<sphere>. procedurals' twins are the same graphs;
+    // haze's (OP10.3) are its row: haze.glb is the base four times, and haze.mtlx's br_haze sweep is what the haze-mtlx step shows.
+    static readonly string[] TwinRows = { "procedurals", "haze" };
     const int Spheres = 4;
     static readonly Vec3 Stage = (0.0, 0.5, 0.0);
 

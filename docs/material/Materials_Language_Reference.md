@@ -320,6 +320,12 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   reads and their MaterialX defaults, is SlabCore's `MaterialSurfaceShaders.h` (`RecogniseSurfaceShader`,
   `BuildSurfaceShader`, `SurfaceShaderInputDefs`). A `brsurface` definition with a node graph expands as a function, not a
   kind.
+- **Hazy specular** (OP10.3) is a brlib function, not a kind: `br_haze` takes `br_slab`'s inputs (no medium or glint) and
+  OpenPBR's planned `specular_haze` (w) and `specular_haze_spread` (xi), and is `br_mix` (exact) of two `br_slab` closures
+  sharing F0, F90, the diffuse and the normal, the second at roughness (1 - xi) r + xi: the lobe (1 - w) f_core + w f_haze,
+  one more closure per hazy pixel and no storage. `br_haze_gloss` is Barla et al. 2018's perceptual front end over it
+  (`haziness`, `haze_extent`; Unity HDRP StackLit's mapping, its formula in `brlib_ng.mtlx`). No importer maps haze: no
+  shader the library reads carries it (OpenPBR 1.1 lists it as planned).
 - **glTF** builds graphs. The importer writes `GltfMaterialArguments` (SlabCore `MaterialLibrary.h`), not a
   `MaterialDescription`, and the scene cache stores them (`kSceneCacheMaterialVersion`). `br_gltf_material`
   (`BuildGltfMaterial`) calls the brlib functions with numeric arguments. It reads the eight extensions it read before,

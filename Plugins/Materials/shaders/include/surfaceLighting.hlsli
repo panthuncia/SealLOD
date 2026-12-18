@@ -1068,6 +1068,35 @@ MATERIALS_LIGHTING_FACTOR MaterialsLightingExtension(MaterialsLightingSurface s,
     return 1.0f + strength * (modulation - 1.0f);
 }
 
+#define MATERIALS_LIGHTING_NO_EXTENSION 0xFFFFFFFFu
+
+// The bit (as MaterialsLightingExtension takes it) of closure i's Distribution extension, the glint (OP10.3, W136): its first
+// in slot order; MATERIALS_LIGHTING_NO_EXTENSION without one. Without registered Fresnel or Frame kinds every extension is one.
+uint MaterialsLightingDistributionBit(MaterialsLightingSurface s, uint i)
+{
+#if MATERIALS_REGISTERED_EXTENSIONS
+    uint list = s.extensionList[0];
+    [unroll]
+    for (uint c = 1; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+    {
+        list = i == c ? s.extensionList[c] : list;
+    }
+#endif
+    uint bit = MATERIALS_LIGHTING_NO_EXTENSION;
+    [unroll]
+    for (uint k = MATERIALS_EXTENSION_SLOTS; k > 0u; --k)
+    {
+        const uint slot = k - 1u;
+        const uint candidate = i * MATERIALS_EXTENSION_SLOTS + slot;
+        bool distribution = (s.extensions & (1u << candidate)) != 0u;
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+        distribution = distribution && SlabExtensionKindInterface(MaterialsExtensionListKind(list, slot)) == SLAB_EXTENSION_INTERFACE_DISTRIBUTION;
+#endif
+        bit = distribution ? candidate : bit;
+    }
+    return bit;
+}
+
 // Every cover's tau(l) that some term needs (1 for the rest).
 void MaterialsLightingCoverTransmission(MaterialsLightingSurface s, float3 l, out float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES])
 {
