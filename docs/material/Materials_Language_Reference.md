@@ -391,16 +391,28 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   per channel: Fresnel `F_ext / Schlick(F0, F90)` at l · h, Frame its anisotropic D G2 over the isotropic one. The factor
   scales the single-scattering lobe; the multiple-scattering lobe, the diffuse and the sampler take the closure with each
   Fresnel and Frame extension baked in by `Bake`. Image-based light lights the baked closure too,
-  except that a Fresnel extension's single-scattering albedo is the closure's own times the factor at the mirror direction
-  (`MaterialsLightingImageAlbedo`); a Frame extension's stretched reflection is not modelled (W134). With no Fresnel or Frame kind registered, these paths
-  compile out.
+  except that a Fresnel extension's single-scattering albedo is the closure's own times the kind's `ImageFactor`
+  (`MaterialsLightingImageAlbedo`; OP10.2): `THIN_FILM` filters its factor over the reflected lobe's spread of l · h (four
+  taps), `F82` reads its pre-integrated term from the GGX table's third channel. A Frame extension's lobe (`LobeAlphas`, the
+  turned frame's GGX alphas) is filtered along its major axis in image-based light (Cocco et al. 2024's taps of the prefiltered
+  probe, `prefilteredRadianceAnisotropic`) and sampled from its visible normals in path tracing (bounded spherical caps mixed
+  with the baked isotropic lobe, OP10.1). With no Fresnel or Frame kind registered, these paths compile out.
 - **Fit.** `MATERIALS_FIT_DROP_EXTENSION` bakes a Fresnel or Frame extension into F0, F90 and roughness (`Bake`) before
   it drops it. A Fuzz closure takes no extension of any interface.
-- **Kinds.** `THIN_FILM` (Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`) and `ANISOTROPY` (Frame,
-  `KHR_materials_anisotropy`, node `br_ext_anisotropy`; its direction is in its payload, W125), registered by
-  `materials::RegisterGltfExtensionKinds()` (`Materials/MaterialKinds.h`). Only the demo registers them
-  (`BR_DEMO_GLTF_EXTENSION_KINDS=0` turns it off): SARP does not, so there a glTF with these extensions loads its base with
-  a warning (W128). `br_gltf_material` puts them over the base, before the coat and sheen, when they are registered.
+- **Kinds.** `THIN_FILM` (Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`), `ANISOTROPY` (Frame,
+  `KHR_materials_anisotropy`, node `br_ext_anisotropy`; its direction is in its payload, W125) and `F82` (Fresnel, node
+  `br_ext_f82`: OpenPBR's F82-tint with Hoffman 2023's exponent, inputs `color82` and `exponent`, as MaterialX's
+  `generalized_schlick_bsdf` states them; OP10.2). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
+  registers them for every host (`materials::RegisterBuiltInExtensionKinds()`, `Materials/MaterialKinds.h`).
+  `br_gltf_material` puts the glTF ones over the base, before the coat and sheen.
+- **Surface shaders (OP10.1, OP10.2).** OpenPBR `specular_roughness_anisotropy` (along `geometry_tangent`) and standard_surface
+  `specular_anisotropy` and `specular_rotation` lower to `ANISOTROPY` over the base, exactly: the base takes roughness
+  sqrt(alpha_y) and the extension the strength that makes alpha_x. OpenPBR `thin_film_*` and standard_surface `thin_film_*` lower
+  to `THIN_FILM`. OpenPBR's metal `specular_color` is its edge tint, `F82` with `color82` = mix(1, specular_color,
+  base_metalness). Under an OpenPBR coat the base dielectric's IOR is relative to the coat's and its roughness rises
+  (min(1, r^4 + 2 x rc^4)^(1/4)), both by the coat's weight; standard_surface's `coat_affect_roughness` and `coat_affect_color`
+  are MaterialX's. The coats' own anisotropy is not lowered (Materials_Cutover.md W166). A closure holds two extensions: a third
+  (anisotropy, a film and an edge tint together) is dropped by the compiler with a warning.
 
 ### 1.11 Provider libraries and the program-set archive (OP9.7)
 

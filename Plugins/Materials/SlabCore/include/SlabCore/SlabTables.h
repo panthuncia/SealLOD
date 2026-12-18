@@ -22,6 +22,7 @@ namespace slab {
 		uint32_t muCount = 128;
 		double minRoughness = kMinPerceptualRoughness;
 		std::vector<std::array<float, 2>> ggx;     // [roughness][mu]: GGX single-scattering albedo split (a, b)
+		std::vector<float> ggxF82;                 // [roughness][mu]: the F82 term c (GgxAlbedoTerms::c; OP10.2), the GPU table's z
 		std::vector<float> fon;                    // [sigma][mu]: E_FON for rho = 1
 		std::vector<std::array<float, 2>> average; // [roughness]: 2 int mu (a, b) dmu; their sum is E_avg, Ess's cosine-weighted average
 		// The fuzz (sheen) lobe: Zeltner, Burley and Chiang 2022's LTC fit as OpenPBR publishes it (openpbr-bsdf
@@ -45,7 +46,7 @@ namespace slab {
 	// fresh build.
 	const SlabTables& BakedSlabTables();
 
-	// The tables as slabTables.hlsli reads them: bilinear, clamped to the axes.
+	// The tables as slabTables.hlsli reads them: bilinear, clamped to the axes. LookupGgx's c is zero when ggxF82 is empty.
 	GgxAlbedoTerms LookupGgx(const SlabTables& tables, double roughness, double mu);
 	double LookupFon(const SlabTables& tables, double sigma, double mu);
 	// The single-scattering albedo split's cosine-weighted averages (A, B) at a roughness, linear in roughness: E_avg = A + B.

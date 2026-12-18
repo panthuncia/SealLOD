@@ -233,6 +233,18 @@ namespace slab {
 			(void)e, (void)alpha, (void)l, (void)v;
 			return 1.0;
 		}
+		// Frame (OP10.1): the GGX alphas (along the turned frame's t, then b) of the lobe the extension makes of a closure whose
+		// isotropic alpha is alpha, at full strength. The surface's sampler draws the specular from its visible normals (strength s:
+		// alpha + s (alphas - alpha)) and image-based light filters along its major axis. Isotropic by default.
+		virtual std::array<double, 2> LobeAlphas(const SurfaceExtension& e, double alpha) const {
+			(void)e;
+			return { alpha, alpha };
+		}
+		// Fresnel (OP10.2): the factor on the closure's single-scattering directional albedo at muV in image-based light's split
+		// sum, roughness the closure's perceptual roughness: what the extension's F over Schlick's F(f0, f90) averages to over the
+		// reflected lobe. The surface applies the strength. By default the factor filtered over the lobe's spread of l . h
+		// (SlabSurface.cpp; HLSL each kind's own); F82 reads its pre-integrated term (SlabTables.h ggxF82).
+		virtual Vec3 ImageFactor(const SurfaceExtension& e, Vec3 f0, Vec3 f90, double muV, double roughness) const;
 		// Fresnel and Frame: the fit's last resort (DropExtension) bakes the extension at strength s into the closure's Slab
 		// parameters (F0, F90, roughness); the others pass through. A Distribution extension is dropped (the default).
 		virtual SlabParameters Bake(const SurfaceExtension& e, double strength, const SlabParameters& p) const {
@@ -360,8 +372,17 @@ namespace slab {
 	// the closure's tangent plane; the factor is the anisotropic GGX's D G2 (alpha_t = mix(alpha, 1, strength^2) along it,
 	// alpha_b = alpha) over the isotropic one's. Parameters (node br_ext_anisotropy): strength, direction (world). Stored words:
 	// 1 asfloat(strength in [0, 1]), 2 the direction octahedral (two 16-bit snorms, x low). Payload p0 = (strength, direction).
+	//
+	// F82 (OP10.2), a one-unit Fresnel extension: OpenPBR 1.1's F82-tint model (Kutz et al. 2021) with Hoffman 2023's
+	// generalisation, F = mix(f0, f90, (1 - mu)^p) - a mu (1 - mu)^6, a = mix(f0, f90, (6/7)^p) (1 - tint) / ((1/7) (6/7)^6), over the
+	// closure's Schlick F. Parameters (node br_ext_f82): color82 (the tint at mu = 1/7, [0, 1]), exponent (p, 5). Stored words:
+	// 1 the tint (three 10-bit unorms, red low), 2 asfloat(exponent, clamped to [1, 20]). Payload p0 = (tint, exponent).
 	const ExtensionKindModel& ThinFilmExtension();
 	const ExtensionKindModel& AnisotropyExtension();
+	const ExtensionKindModel& F82Extension();
+	SurfaceExtension MakeF82Extension(Vec3 tint, double exponent = 5.0, uint32_t closure = 0, double strength = 1.0);
+	// The F82 model's F at mu (unclamped below: an extreme tint can take it slightly under zero, which the factor clamps).
+	Vec3 F82Fresnel(Vec3 f0, Vec3 f90, Vec3 tint, double exponent, double mu);
 	SurfaceExtension MakeThinFilmExtension(double factor, double thicknessNm, double ior, uint32_t closure = 0, double strength = 1.0);
 	SurfaceExtension MakeAnisotropyExtension(double anisotropy, Vec3 direction, uint32_t closure = 0, double strength = 1.0);
 	// KHR_materials_iridescence's I(cosTheta) for a film of `ior` and `thicknessNm` over a base of normal-incidence Fresnel f0, in
@@ -380,6 +401,12 @@ namespace slab {
 
 	// Shared by kinds: the visible-normal GGX reflection density of l for view v (local frame), and the cosine sampler.
 	double GgxReflectionPdf(double alpha, Vec3 l, Vec3 v);
+	// The closures' specular sampler (OP10.1): visible normals of the anisotropic GGX (ax along the local x, ay along y) by
+	// spherical caps (Dupuy and Benyoub 2023) with Tokuyoshi and Eto 2024's bound, which draws fewer reflections below the
+	// horizon (variance 0.15-0.7x Heitz 2018's on isotropic rough lobes, 0.84-0.99x on anisotropic ones; the plan's §11.7
+	// OP10.1 notes), and its reflection density of l (local frame). An isotropic lobe passes ax = ay.
+	Vec3 SampleGgxVisibleNormalBounded(Vec3 v, double ax, double ay, double u0, double u1);
+	double GgxBoundedReflectionPdf(double ax, double ay, Vec3 l, Vec3 v);
 	Vec3 SampleCosine(double u0, double u1);
 
 } // namespace slab

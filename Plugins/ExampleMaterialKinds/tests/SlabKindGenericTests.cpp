@@ -574,6 +574,7 @@ int main() {
 		RegisterExtensionKind(kTestRipple);
 		RegisterExtensionKind(ThinFilmExtension());
 		RegisterExtensionKind(AnisotropyExtension());
+		RegisterExtensionKind(F82Extension());
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
@@ -613,7 +614,7 @@ int main() {
 			++extensions;
 		}
 		Check(closures == 5, "the built-in closure kinds, the example kinds and TEST_VEIL");
-		Check(extensions == 5, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM and ANISOTROPY");
+		Check(extensions == 6, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY and F82");
 		{
 			// THIN_FILM against the glTF sample renderer's evalIridescence (an independent float64 transcription), at fixture values:
 			// (ior, thickness nm, f0, cos theta) -> I.

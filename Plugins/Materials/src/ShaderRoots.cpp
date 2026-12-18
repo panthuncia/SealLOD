@@ -51,6 +51,11 @@ ShaderRootsResult RegisterShaderRoots(const ShaderRootsDesc& desc)
     // none registered, MaterialsKinds/ is the staged stub; with some, the dispatch generated for them and each kind's own root.
     if (HasPrefix(kKindsShaderPrefix)) return result;
     result.kindsRegistered = true;
+    // The module's own extension kinds, THIN_FILM, ANISOTROPY and F82, are built in (OP10 Q2, OP10.1 and OP10.2): every host gets
+    // them, so OpenPBR, standard_surface and glTF thin films, anisotropy and metal edge tints render everywhere. Their Fresnel and
+    // Frame dispatch is compiled into every slab-lighting shader; tiles without extensions skip it by classification (cost
+    // measured in OP10.1).
+    RegisterBuiltInExtensionKinds();
     slab::CloseKindRegistration();
     result.kindsDirectory = desc.stagedRoot / PrefixFolder(kKindsShaderPrefix);
     if (slab::HasRegisteredKinds()) {

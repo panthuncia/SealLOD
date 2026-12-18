@@ -32,6 +32,11 @@ int main(int argc, char** argv) {
 		}
 		std::fprintf(out, "\n");
 	}
+	std::fprintf(out, "};\nstatic const float kSlabBakedGgxF82[] = {\n");
+	for (uint32_t r = 0; r < t.roughnessCount; ++r) {
+		for (uint32_t m = 0; m < t.muCount; ++m) std::fprintf(out, "%.6af,", t.ggxF82[size_t(r) * t.muCount + m]);
+		std::fprintf(out, "\n");
+	}
 	std::fprintf(out, "};\nstatic const float kSlabBakedFon[] = {\n");
 	for (uint32_t s = 0; s < t.sigmaCount; ++s) {
 		for (uint32_t m = 0; m < t.muCount; ++m) std::fprintf(out, "%.6af,", t.fon[size_t(s) * t.muCount + m]);

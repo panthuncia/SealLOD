@@ -203,7 +203,15 @@ float3 SlabToWorld(SlabFrame f, float3 d)
     return f.t * d.x + f.b * d.y + f.n * d.z;
 }
 
-// Heitz 2018, "Sampling the GGX Distribution of Visible Normals", listing 1 (SlabCore SampleGgxVisibleNormal).
+float3 SlabSampleCosine(float2 u)
+{
+    const float r = sqrt(u.x);
+    const float phi = 2.0f * SLAB_PI * u.y;
+    return float3(r * cos(phi), r * sin(phi), sqrt(max(0.0f, 1.0f - u.x)));
+}
+
+// Heitz 2018, "Sampling the GGX Distribution of Visible Normals", listing 1 (SlabCore SampleGgxVisibleNormal): the Slab kind's
+// SampleLocal, whose fixed-point albedo quadratures are this mapping's.
 float3 SlabSampleGgxVisibleNormal(float3 v, float alpha, float2 u)
 {
     const float3 vh = normalize(float3(alpha * v.x, alpha * v.y, v.z));
@@ -218,13 +226,6 @@ float3 SlabSampleGgxVisibleNormal(float3 v, float alpha, float2 u)
     p2 = (1.0f - s) * sqrt(max(0.0f, 1.0f - p1 * p1)) + s * p2;
     const float3 nh = t1 * p1 + t2 * p2 + vh * sqrt(max(0.0f, 1.0f - p1 * p1 - p2 * p2));
     return normalize(float3(alpha * nh.x, alpha * nh.y, max(0.0f, nh.z)));
-}
-
-float3 SlabSampleCosine(float2 u)
-{
-    const float r = sqrt(u.x);
-    const float phi = 2.0f * SLAB_PI * u.y;
-    return float3(r * cos(phi), r * sin(phi), sqrt(max(0.0f, 1.0f - u.x)));
 }
 
 // The visible-normal GGX reflection density of l for view v (local frame).
@@ -247,6 +248,65 @@ float SlabGgxReflectionPdf(float alpha, float3 l, float3 v)
     }
     const float g1 = 1.0f / (1.0f + SlabSmithLambda(alpha, v.z));
     return g1 * SlabGgxD(alpha, h) / (4.0f * v.z);
+}
+
+// The bound's k (Tokuyoshi and Eto 2024, eq. 5): the spherical cap's lower end at -k vs.z instead of -vs.z (SlabCore
+// BoundedVndfK). Its anisotropic form takes the smaller alpha.
+float SlabBoundedVndfK(float2 alphas, float3 v)
+{
+    const float a = saturate(min(alphas.x, alphas.y));
+    const float s = 1.0f + length(v.xy);
+    const float a2 = a * a;
+    const float s2 = s * s;
+    return (1.0f - a2) * s2 / (s2 + a2 * v.z * v.z);
+}
+
+// The surfaces' sampler of a Slab closure's specular (OP10.1, SlabCore SampleGgxVisibleNormalBounded): visible normals of the anisotropic GGX
+// (alphas along the local x and y) by spherical caps (Dupuy and Benyoub 2023, listing 3; Heitz 2018's density) with
+// Tokuyoshi and Eto 2024's bounded cap for a view above the horizon. An isotropic lobe passes alpha.xx.
+float3 SlabSampleGgxVisibleNormalBounded(float3 v, float2 alphas, float2 u)
+{
+    const float3 vs = normalize(float3(alphas * v.xy, v.z));
+    const float b = v.z > 0.0f ? SlabBoundedVndfK(alphas, v) * vs.z : vs.z;
+    const float phi = 2.0f * SLAB_PI * u.y;
+    const float z = (1.0f - u.x) * (1.0f + b) - b;
+    const float sinTheta = sqrt(saturate(1.0f - z * z));
+    const float3 c = float3(sinTheta * cos(phi), sinTheta * sin(phi), z) + vs;
+    return normalize(float3(alphas * c.xy, max(0.0f, c.z)));
+}
+
+// Its reflection density of l for view v (local frame; SlabCore GgxBoundedReflectionPdf).
+float SlabGgxBoundedReflectionPdf(float2 alphas, float3 l, float3 v)
+{
+    if (v.z <= 0.0f)
+    {
+        return 0.0f;
+    }
+    const float3 sum = l + v;
+    const float len = length(sum);
+    if (len <= 1.0e-12f)
+    {
+        return 0.0f;
+    }
+    const float3 h = sum / len;
+    if (dot(v, h) <= 0.0f || h.z <= 0.0f)
+    {
+        return 0.0f;
+    }
+    const float2 xy = h.xy / alphas;
+    const float q = dot(xy, xy) + h.z * h.z;
+    const float d = 1.0f / (SLAB_PI * alphas.x * alphas.y * q * q);
+    // Only half vectors the bounded cap draws: in the stretched space, the cap point o = 2 (m . vs) m - vs of h's direction m lies
+    // at o.z >= -k vs.z.
+    const float3 vs = normalize(float3(alphas * v.xy, v.z));
+    const float3 m = normalize(float3(h.xy / alphas, h.z));
+    const float k = SlabBoundedVndfK(alphas, v);
+    if (2.0f * dot(m, vs) * m.z - vs.z < -k * vs.z)
+    {
+        return 0.0f;
+    }
+    const float t = length(float3(alphas * v.xy, v.z));
+    return d / (2.0f * (k * v.z + t));
 }
 
 // The index of refraction whose normal-incidence Fresnel is f0, with f0 capped below 1.
@@ -391,6 +451,21 @@ SlabSurfaceResponse SlabSurfaceAlbedoThroughput(SlabSurface s, SlabSurfaceClosur
     return through;
 }
 
+// A Fresnel extension's factor filtered over the reflected lobe's spread of l . h (OP10.1; SlabCore FilteredFresnelFactor): the
+// thin film's mirror-direction factor oversaturated rough iridescent surfaces in image-based light (W157). The factor at the
+// mirror direction (l . h = muV) and at half vectors tilted by atan(alpha) in and across the plane of incidence, weights 1/3, 1/6,
+// 1/6 and 1/3. Image-based light's albedo and path tracing's lobe choice take it; a light's evaluation takes its own l . h.
+float3 SlabFilteredFresnelFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float muV, float alpha)
+{
+    const float thetaV = acos(saturate(muV));
+    const float thetaS = atan(alpha);
+    float3 f = SlabExtensionKindFresnelFactor(e, f0, f90, saturate(muV)) * (1.0f / 3.0f);
+    f += SlabExtensionKindFresnelFactor(e, f0, f90, saturate(cos(thetaV - thetaS))) * (1.0f / 6.0f);
+    f += SlabExtensionKindFresnelFactor(e, f0, f90, saturate(cos(thetaV + thetaS))) * (1.0f / 6.0f);
+    f += SlabExtensionKindFresnelFactor(e, f0, f90, saturate(muV * cos(thetaS))) * (1.0f / 3.0f);
+    return f;
+}
+
 // Closure i with its Fresnel and Frame extensions baked by each kind's Bake, in order (a Slab closure; others as they are):
 // what lighting takes the compensation lobe and the diffuse from, and what sampling samples
 // (surfaceLighting.hlsli MaterialsLightingImageClosure, surfaceSampling.hlsli MaterialsSamplingClosure).
@@ -411,6 +486,103 @@ SlabSurfaceClosure SlabSurfaceBakedClosure(SlabSurface s, uint i)
         }
     }
     return closure;
+}
+
+// Closure i's specular lobe as its Frame extension shapes it (OP10.1; SlabCore SlabSurfaceModel::SpecularLobe,
+// surfaceLighting.hlsli MaterialsLightingClosureLobe): the turned frame and the GGX alphas along its t and b.
+bool SlabSurfaceSpecularLobe(SlabSurface s, uint i, out SlabFrame frame, out float2 alphas)
+{
+    const SlabSurfaceClosure closure = s.closures[i];
+    frame = SlabMakeFrame(closure.normal);
+    const float alpha = SlabRoughnessToAlpha(SlabClosureKindShape(closure).roughness);
+    alphas = alpha.xx;
+    bool shaped = false;
+    if (closure.kind != SLAB_CLOSURE_KIND_SLAB)
+    {
+        return false;
+    }
+    [unroll]
+    for (uint e = 0; e < SLAB_SURFACE_MAX_EXTENSIONS; ++e)
+    {
+        [branch]
+        if (e < s.extensionCount && s.extensions[e].closure == i && SlabExtensionKindInterface(s.extensions[e].kind) == SLAB_EXTENSION_INTERFACE_FRAME)
+        {
+            frame = SlabExtensionKindTangentFrame(s.extensions[e], frame);
+            alphas = alpha + saturate(s.extensions[e].strength) * (SlabExtensionKindLobeAlphas(s.extensions[e], alpha) - alpha);
+            shaped = true;
+        }
+    }
+    return shaped;
+}
+
+// A Frame lobe's isotropic share in its specular sampler (SlabCore kSurfaceSpecularMixtureMin, ...Max).
+#define SLAB_SURFACE_SPECULAR_MIXTURE_MIN 0.1f
+#define SLAB_SURFACE_SPECULAR_MIXTURE_MAX 0.5f
+
+// SlabCore SlabSurfaceModel::SpecularMixture: 1 - Ess of the baked roughness at the view, clamped; 0 without a Frame extension.
+float SlabSurfaceSpecularMixture(SlabSurface s, uint i, float3 v)
+{
+    SlabFrame frame;
+    float2 alphas;
+    if (!SlabSurfaceSpecularLobe(s, i, frame, alphas))
+    {
+        return 0.0f;
+    }
+    const SlabSurfaceClosure baked = SlabSurfaceBakedClosure(s, i);
+    const SlabGgxAlbedo ggx = SlabLookupGgx(SlabClosureSlabRoughness(baked), dot(baked.normal, v));
+    return clamp(1.0f - (ggx.a + ggx.b), SLAB_SURFACE_SPECULAR_MIXTURE_MIN, SLAB_SURFACE_SPECULAR_MIXTURE_MAX);
+}
+
+// SlabCore SlabSurfaceModel::SpecularPdf: a Slab closure's specular density as SlabSurfaceSample draws it.
+float SlabSurfaceSpecularPdf(SlabSurface s, uint i, float3 l, float3 v)
+{
+    SlabFrame lobeFrame;
+    float2 alphas;
+    SlabSurfaceSpecularLobe(s, i, lobeFrame, alphas);
+    const float anisotropic = SlabGgxBoundedReflectionPdf(alphas, SlabToLocal(lobeFrame, l), SlabToLocal(lobeFrame, v));
+    const float share = SlabSurfaceSpecularMixture(s, i, v);
+    if (!(share > 0.0f))
+    {
+        return anisotropic;
+    }
+    const SlabSurfaceClosure baked = SlabSurfaceBakedClosure(s, i);
+    const SlabFrame frame = SlabMakeFrame(baked.normal);
+    const float alpha = SlabRoughnessToAlpha(SlabClosureSlabRoughness(baked));
+    return (1.0f - share) * anisotropic + share * SlabGgxBoundedReflectionPdf(alpha.xx, SlabToLocal(frame, l), SlabToLocal(frame, v));
+}
+
+// Closure i's albedo at muV as the lobe choice takes it (SlabCore SlabSurfaceModel::LobeAlbedo): the baked closure's, with a Slab
+// closure's single-scattering albedo from its own F0 and F90 times its Fresnel extensions' filtered factors.
+SlabSurfaceResponse SlabSurfaceLobeAlbedo(SlabSurface s, uint i, float muV)
+{
+    const SlabSurfaceClosure baked = SlabSurfaceBakedClosure(s, i);
+    SlabSurfaceResponse a = SlabClosureKindAlbedo(baked, muV);
+    if (s.closures[i].kind != SLAB_CLOSURE_KIND_SLAB || muV <= 0.0f)
+    {
+        return a;
+    }
+    const SlabClosure own = SlabClosureSlabParameters(s.closures[i]);
+    const SlabClosure p = SlabClosureSlabParameters(baked);
+    const float roughness = SlabClosureSlabRoughness(baked);
+    const float alpha = SlabRoughnessToAlpha(roughness);
+    float3 factor = 1.0f.xxx;
+    bool fresnel = false;
+    [unroll]
+    for (uint e = 0; e < SLAB_SURFACE_MAX_EXTENSIONS; ++e)
+    {
+        [branch]
+        if (e < s.extensionCount && s.extensions[e].closure == i && SlabExtensionKindInterface(s.extensions[e].kind) == SLAB_EXTENSION_INTERFACE_FRESNEL)
+        {
+            factor *= 1.0f + s.extensions[e].strength * (SlabFilteredFresnelFactor(s.extensions[e], own.f0, own.f90, muV, alpha) - 1.0f);
+            fresnel = true;
+        }
+    }
+    if (fresnel)
+    {
+        const SlabGgxAlbedo ggx = SlabLookupGgx(roughness, muV);
+        a.specular = (own.f0 * ggx.a + own.f90 * ggx.b) * factor + SlabMultipleScatteringFresnel(p.f0, p.f90, SlabLookupGgxAverage(roughness)) * max(ggx.complement, 0.0f);
+    }
+    return a;
 }
 
 SlabSurfaceResponse SlabSurfaceEvaluate(SlabSurface s, float3 l, float3 v)
@@ -545,7 +717,7 @@ SlabSurfaceLobes SlabSurfaceLobeProbabilities(SlabSurface s, float3 v)
         {
             continue;
         }
-        const SlabSurfaceResponse a = SlabClosureKindAlbedo(closure, muV);
+        const SlabSurfaceResponse a = SlabSurfaceLobeAlbedo(s, i, muV);
         eligible[specular] = SlabClosureKindLobeEligible(closure, SLAB_LOBE_SPECULAR);
         eligible[diffuse] = SlabClosureKindLobeEligible(closure, SLAB_LOBE_DIFFUSE);
         lobes.p[specular] = eligible[specular] ? closure.weight * SlabLuminance(a.specular) : 0.0f;
@@ -585,13 +757,17 @@ float SlabSurfacePdfWithLobes(SlabSurface s, SlabSurfaceLobes lobes, float3 l, f
         const SlabFrame frame = SlabMakeFrame(closure.normal);
         const float3 ll = SlabToLocal(frame, l);
         const float3 vl = SlabToLocal(frame, v);
+        const bool shaped = closure.kind == SLAB_CLOSURE_KIND_SLAB;
         [unroll]
         for (uint lobe = 0; lobe < SLAB_SURFACE_LOBES_PER_CLOSURE; ++lobe)
         {
             const float p = lobes.p[SLAB_SURFACE_LOBES_PER_CLOSURE * i + lobe];
             if (p > 0.0f)
             {
-                pdf += p * SlabClosureKindPdfLocal(closure, ll, vl, lobe);
+                // A Slab closure's specular: bounded spherical caps of its lobe, a Frame extension's anisotropic lobe in its turned
+                // frame (OP10.1).
+                pdf += p * (lobe == SLAB_LOBE_SPECULAR && shaped ? SlabSurfaceSpecularPdf(s, i, l, v)
+                    : SlabClosureKindPdfLocal(closure, ll, vl, lobe));
             }
         }
     }
@@ -635,10 +811,36 @@ SlabSurfaceSampleResult SlabSurfaceSample(SlabSurface s, float3 v, float3 u)
     {
         return result;
     }
+    // Where u.z falls inside the chosen lobe's interval: it picks the Frame mixture's part (SlabSurfaceSpecularMixture).
+    float before = 0.0f;
+    [unroll]
+    for (uint j = 0; j < SLAB_SURFACE_MAX_LOBES; ++j)
+    {
+        before += j < lobe ? lobes.p[j] : 0.0f;
+    }
+    const float within = saturate((u.z - before) / max(lobes.p[lobe], 1.0e-30f));
     const SlabSurfaceClosure closure = SlabSurfaceBakedClosure(s, lobe / SLAB_SURFACE_LOBES_PER_CLOSURE);
-    const SlabFrame frame = SlabMakeFrame(closure.normal);
-    const float3 ll = SlabClosureKindSampleLocal(closure, SlabToLocal(frame, v), u.xy, lobe % SLAB_SURFACE_LOBES_PER_CLOSURE);
-    result.l = normalize(SlabToWorld(frame, ll));
+    SlabFrame lobeFrame;
+    float2 alphas;
+    SlabSurfaceSpecularLobe(s, lobe / SLAB_SURFACE_LOBES_PER_CLOSURE, lobeFrame, alphas);
+    if (lobe % SLAB_SURFACE_LOBES_PER_CLOSURE == SLAB_LOBE_SPECULAR && closure.kind == SLAB_CLOSURE_KIND_SLAB)
+    {
+        if (within < SlabSurfaceSpecularMixture(s, lobe / SLAB_SURFACE_LOBES_PER_CLOSURE, v))
+        {
+            // The isotropic part of a Frame lobe's mixture: the baked (RMS) lobe in the closure's own frame.
+            lobeFrame = SlabMakeFrame(closure.normal);
+            alphas = SlabRoughnessToAlpha(SlabClosureSlabRoughness(closure)).xx;
+        }
+        const float3 vl = SlabToLocal(lobeFrame, v);
+        const float3 h = SlabSampleGgxVisibleNormalBounded(vl, alphas, u.xy);
+        result.l = normalize(SlabToWorld(lobeFrame, h * (2.0f * dot(vl, h)) - vl));
+    }
+    else
+    {
+        const SlabFrame frame = SlabMakeFrame(closure.normal);
+        const float3 ll = SlabClosureKindSampleLocal(closure, SlabToLocal(frame, v), u.xy, lobe % SLAB_SURFACE_LOBES_PER_CLOSURE);
+        result.l = normalize(SlabToWorld(frame, ll));
+    }
     result.lobe = lobe;
     result.pdf = SlabSurfacePdfWithLobes(s, lobes, result.l, v);
     result.valid = result.pdf > 0.0f;

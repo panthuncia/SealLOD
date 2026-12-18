@@ -182,6 +182,87 @@ namespace slab {
 		return result;
 	}
 
+	namespace {
+		// A Fresnel extension's factor filtered over the reflected lobe's spread of l . h (surfaceLighting.hlsli
+		// MaterialsLightingFilteredFresnelFactor): at the mirror direction and at half vectors tilted by atan(alpha) in and across
+		// the plane of incidence, weights 1/3, 1/6, 1/6 and 1/3.
+		Vec3 FilteredFresnelFactor(const SurfaceExtension& e, Vec3 f0, Vec3 f90, double muV, double alpha) {
+			const ExtensionKindModel& kind = KindOf(e);
+			const double thetaV = std::acos(std::clamp(muV, 0.0, 1.0)), thetaS = std::atan(alpha);
+			const auto at = [&](double mu) { return kind.FresnelFactor(e, f0, f90, std::clamp(mu, 0.0, 1.0)); };
+			return at(muV) * (1.0 / 3.0) + at(std::cos(thetaV - thetaS)) * (1.0 / 6.0) + at(std::cos(thetaV + thetaS)) * (1.0 / 6.0)
+				+ at(muV * std::cos(thetaS)) * (1.0 / 3.0);
+		}
+	} // namespace
+
+	Vec3 ExtensionKindModel::ImageFactor(const SurfaceExtension& e, Vec3 f0, Vec3 f90, double muV, double roughness) const {
+		return FilteredFresnelFactor(e, f0, f90, muV, PerceptualRoughnessToAlpha(roughness));
+	}
+
+	bool SlabSurfaceModel::SpecularLobe(size_t i, LocalFrame& frame, std::array<double, 2>& alphas) const {
+		const SurfaceClosure& closure = m_surface.closures[i];
+		frame = MakeLocalFrame(closure.normal);
+		const ClosureShape shape = KindOf(closure).Shape(m_tables, closure);
+		const double alpha = shape.roughness * shape.roughness;
+		alphas = { alpha, alpha };
+		if (closure.kind != ClosureKind::Slab) return false;
+		bool shaped = false;
+		for (const SurfaceExtension& e : m_surface.extensions) {
+			if (e.closure != i || KindOf(e).Interface() != ExtensionInterface::Frame) continue;
+			frame = KindOf(e).TangentFrame(e, frame);
+			const std::array<double, 2> a = KindOf(e).LobeAlphas(e, alpha);
+			const double s = std::clamp(e.strength, 0.0, 1.0);
+			alphas = { alpha + s * (a[0] - alpha), alpha + s * (a[1] - alpha) };
+			shaped = true;
+		}
+		return shaped;
+	}
+
+	double SlabSurfaceModel::SpecularMixture(size_t i, Vec3 v) const {
+		LocalFrame frame;
+		std::array<double, 2> alphas{};
+		if (!SpecularLobe(i, frame, alphas)) return 0.0;
+		const SurfaceClosure baked = BakedClosure(i);
+		const double ess = LookupGgx(m_tables, SlabClosureParameters(baked).roughness, Dot(baked.normal, v)).Ess();
+		return std::clamp(1.0 - ess, kSurfaceSpecularMixtureMin, kSurfaceSpecularMixtureMax);
+	}
+
+	double SlabSurfaceModel::SpecularPdf(size_t i, Vec3 l, Vec3 v) const {
+		const SurfaceClosure baked = BakedClosure(i);
+		LocalFrame lobeFrame;
+		std::array<double, 2> alphas{};
+		SpecularLobe(i, lobeFrame, alphas);
+		const double anisotropic = GgxBoundedReflectionPdf(alphas[0], alphas[1], lobeFrame.ToLocal(l), lobeFrame.ToLocal(v));
+		const double share = SpecularMixture(i, v);
+		if (!(share > 0.0)) return anisotropic;
+		const LocalFrame frame = MakeLocalFrame(baked.normal);
+		const double alpha = Alpha(m_tables, SlabClosureParameters(baked).roughness);
+		return (1.0 - share) * anisotropic + share * GgxBoundedReflectionPdf(alpha, alpha, frame.ToLocal(l), frame.ToLocal(v));
+	}
+
+	SurfaceResponse SlabSurfaceModel::LobeAlbedo(size_t i, double muV) const {
+		const SurfaceClosure baked = BakedClosure(i);
+		SurfaceResponse a = KindOf(baked).Albedo(m_tables, baked, muV);
+		const SurfaceClosure& closure = m_surface.closures[i];
+		if (closure.kind != ClosureKind::Slab || muV <= 0.0) return a;
+		const SlabParameters own = SlabClosureParameters(closure);
+		const SlabParameters p = SlabClosureParameters(baked);
+		const double alpha = Alpha(m_tables, p.roughness);
+		Vec3 factor = Splat(1.0);
+		bool fresnel = false;
+		for (const SurfaceExtension& e : m_surface.extensions) {
+			if (e.closure != i || KindOf(e).Interface() != ExtensionInterface::Fresnel) continue;
+			factor = factor * (Splat(1.0) + (FilteredFresnelFactor(e, own.f0, own.f90, muV, alpha) - Splat(1.0)) * e.strength);
+			fresnel = true;
+		}
+		if (!fresnel) return a;
+		const GgxAlbedoTerms ggx = LookupGgx(m_tables, p.roughness, muV);
+		const GgxAlbedoTerms average = LookupGgxAverage(m_tables, p.roughness);
+		a.specular = (own.f0 * ggx.a + own.f90 * ggx.b) * factor
+			+ MultipleScatteringFresnel(p.f0, p.f90, average) * (std::max)(1.0 - ggx.Ess(), 0.0);
+		return a;
+	}
+
 	SurfaceResponse SlabSurfaceModel::DirectionalAlbedo(Vec3 v) const {
 		SurfaceResponse sum;
 		for (const SurfaceClosure& closure : m_surface.closures) {
@@ -204,7 +285,7 @@ namespace slab {
 			const double muV = Dot(closure.normal, v);
 			if (muV <= 0.0 || closure.weight <= 0.0) continue;
 			const ClosureKindModel& kind = KindOf(closure);
-			const SurfaceResponse a = kind.Albedo(m_tables, closure, muV);
+			const SurfaceResponse a = LobeAlbedo(i, muV);
 			const size_t specular = kLobesPerClosure * i + kSpecularLobe, diffuse = kLobesPerClosure * i + kDiffuseLobe;
 			eligible[specular] = kind.LobeEligible(closure, kSpecularLobe);
 			eligible[diffuse] = kind.LobeEligible(closure, kDiffuseLobe);
@@ -230,9 +311,17 @@ namespace slab {
 			const ClosureKindModel& kind = KindOf(closure);
 			const LocalFrame frame = MakeLocalFrame(closure.normal);
 			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
+			// A Slab closure's specular: bounded spherical caps of its lobe (SpecularPdf); the kind's SampleLocal stays Heitz's,
+			// AlbedoThroughput's quadrature (OP10.1).
+			const bool shaped = closure.kind == ClosureKind::Slab;
 			for (uint32_t lobe = 0; lobe < kLobesPerClosure; ++lobe) {
 				const double pk = p[kLobesPerClosure * i + lobe];
-				if (pk > 0.0) pdf += pk * kind.PdfLocal(m_tables, closure, ll, vl, lobe);
+				if (!(pk > 0.0)) continue;
+				if (lobe == kSpecularLobe && shaped) {
+					pdf += pk * SpecularPdf(i, l, v);
+				} else {
+					pdf += pk * kind.PdfLocal(m_tables, closure, ll, vl, lobe);
+				}
 			}
 		}
 		return pdf;
@@ -247,15 +336,32 @@ namespace slab {
 			cumulative += p[k];
 			if (p[k] > 0.0 && u.z < cumulative) { lobe = k; break; }
 		}
+		// Where u.z falls inside the chosen lobe's interval: it picks the Frame mixture's part (SpecularMixture).
+		const double within = lobe < p.size() ? std::clamp((u.z - (cumulative - p[lobe])) / p[lobe], 0.0, 1.0) : 1.0;
 		if (lobe == p.size()) {
 			// u.z rounded past the last boundary: the last lobe with probability.
 			for (size_t k = p.size(); k-- > 0;) if (p[k] > 0.0) { lobe = k; break; }
 			if (lobe == p.size()) return s;
 		}
 		const SurfaceClosure closure = BakedClosure(lobe / kLobesPerClosure);
-		const LocalFrame frame = MakeLocalFrame(closure.normal);
-		const Vec3 ll = KindOf(closure).SampleLocal(m_tables, closure, frame.ToLocal(v), u.x, u.y, uint32_t(lobe % kLobesPerClosure));
-		s.l = Normalize(frame.ToWorld(ll));
+		LocalFrame lobeFrame;
+		std::array<double, 2> alphas{};
+		SpecularLobe(lobe / kLobesPerClosure, lobeFrame, alphas);
+		if (lobe % kLobesPerClosure == kSpecularLobe && closure.kind == ClosureKind::Slab) {
+			if (within < SpecularMixture(lobe / kLobesPerClosure, v)) {
+				// The isotropic part of a Frame lobe's mixture: the baked (RMS) lobe in the closure's own frame.
+				lobeFrame = MakeLocalFrame(closure.normal);
+				const double alpha = Alpha(m_tables, SlabClosureParameters(closure).roughness);
+				alphas = { alpha, alpha };
+			}
+			const Vec3 vl = lobeFrame.ToLocal(v);
+			const Vec3 h = SampleGgxVisibleNormalBounded(vl, alphas[0], alphas[1], u.x, u.y);
+			s.l = Normalize(lobeFrame.ToWorld(h * (2.0 * Dot(vl, h)) - vl));
+		} else {
+			const LocalFrame frame = MakeLocalFrame(closure.normal);
+			const Vec3 ll = KindOf(closure).SampleLocal(m_tables, closure, frame.ToLocal(v), u.x, u.y, uint32_t(lobe % kLobesPerClosure));
+			s.l = Normalize(frame.ToWorld(ll));
+		}
 		s.lobe = uint32_t(lobe);
 		s.pdf = Pdf(s.l, v);
 		s.valid = s.pdf > 0.0;

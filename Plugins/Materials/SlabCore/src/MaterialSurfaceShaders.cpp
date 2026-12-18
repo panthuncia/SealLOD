@@ -5,7 +5,9 @@
 #include <stdexcept>
 #include <vector>
 
+#include "SlabCore/MaterialLibrary.h"
 #include "SlabCore/MaterialLibraryFunctions.h"
+#include "SlabCore/SlabKinds.h"
 
 namespace slab::mg {
 
@@ -54,6 +56,12 @@ namespace slab::mg {
 			SurfaceShaderInputDef{ "fuzz_color", BaseType::Color3, "1, 1, 1", "" },
 			SurfaceShaderInputDef{ "fuzz_roughness", BaseType::Float, "0.5", "" },
 			SurfaceShaderInputDef{ "geometry_opacity", BaseType::Float, "1", "" },
+			// OP10.1: anisotropy (the ANISOTROPY Frame extension on the base) and the thin film (THIN_FILM).
+			SurfaceShaderInputDef{ "specular_roughness_anisotropy", BaseType::Float, "0.0", "" },
+			SurfaceShaderInputDef{ "geometry_tangent", BaseType::Vector3, "", "Tworld" },
+			SurfaceShaderInputDef{ "thin_film_weight", BaseType::Float, "0.0", "" },
+			SurfaceShaderInputDef{ "thin_film_thickness", BaseType::Float, "0.5", "" },
+			SurfaceShaderInputDef{ "thin_film_ior", BaseType::Float, "1.4", "" },
 		};
 		// ND_standard_surface_surfaceshader (version 1.0.1); the 1.0.0 definition (_100) differs in base and base_color only.
 #define BR_STANDARD_SURFACE_INPUTS(BASE, BASE_COLOR)                                                                                         \
@@ -67,7 +75,11 @@ namespace slab::mg {
 		SurfaceShaderInputDef{ "coat_roughness", BaseType::Float, "0.1", "" }, SurfaceShaderInputDef{ "coat_IOR", BaseType::Float, "1.5", "" }, \
 		SurfaceShaderInputDef{ "coat_normal", BaseType::Vector3, "", "Nworld" }, SurfaceShaderInputDef{ "sheen", BaseType::Float, "0", "" },  \
 		SurfaceShaderInputDef{ "sheen_color", BaseType::Color3, "1, 1, 1", "" },                                                           \
-		SurfaceShaderInputDef{ "sheen_roughness", BaseType::Float, "0.3", "" }, SurfaceShaderInputDef{ "opacity", BaseType::Color3, "1, 1, 1", "" }
+		SurfaceShaderInputDef{ "sheen_roughness", BaseType::Float, "0.3", "" }, SurfaceShaderInputDef{ "opacity", BaseType::Color3, "1, 1, 1", "" }, \
+		SurfaceShaderInputDef{ "specular_anisotropy", BaseType::Float, "0", "" }, SurfaceShaderInputDef{ "specular_rotation", BaseType::Float, "0", "" }, \
+		SurfaceShaderInputDef{ "tangent", BaseType::Vector3, "", "Tworld" }, SurfaceShaderInputDef{ "thin_film_thickness", BaseType::Float, "0", "" }, \
+		SurfaceShaderInputDef{ "thin_film_IOR", BaseType::Float, "1.5", "" }, SurfaceShaderInputDef{ "coat_affect_color", BaseType::Float, "0", "" }, \
+		SurfaceShaderInputDef{ "coat_affect_roughness", BaseType::Float, "0", "" }
 		constexpr std::array kStandardSurfaceInputs{ BR_STANDARD_SURFACE_INPUTS("1", "0.8, 0.8, 0.8") };
 		constexpr std::array kStandardSurface100Inputs{ BR_STANDARD_SURFACE_INPUTS("0.8", "1, 1, 1") };
 #undef BR_STANDARD_SURFACE_INPUTS
@@ -141,7 +153,66 @@ namespace slab::mg {
 			bool Connected(const std::string& name, BaseType type) { return Get(name, type).kind == SurfaceShaderInput::Kind::Connected; }
 
 			Port Op2(const char* op, BaseType type, Port x, Port y) { return { b.Node(op, type, { Arg("in1", x), Arg("in2", y) }), 0 }; }
+			Port Op1(const char* op, BaseType type, Port x) { return { b.Node(op, type, { Arg("in", x) }), 0 }; }
 			Port Mul(BaseType type, Port x, Port y) { return Op2("multiply", type, x, y); }
+			Port F(double v) { return b.Float(v); }
+
+			// Replaces argument `name` of a call's arguments.
+			static void SetArg(std::vector<Arg>& args, const char* name, Port value) {
+				for (Arg& arg : args) {
+					if (arg.name == name) {
+						arg = Arg(name, value);
+						return;
+					}
+				}
+				args.emplace_back(name, value);
+			}
+
+			// An anisotropic GGX (alpha_x along `direction`, alpha_y across) as the ANISOTROPY Frame extension carries it (OP10.1),
+			// exactly: KHR's lobe is alpha_t = mix(alpha_b, 1, s^2) along its direction over the closure's alpha_b, so the base
+			// closure takes roughness sqrt(alpha_y) (set in its arguments as `roughness`) and the extension the strength
+			// s = sqrt((alpha_x - alpha_y) / (1 - alpha_y)), alpha_x capped at 1. Applied by Anisotropy() after the base call.
+			struct AnisotropicLobe {
+				Port strength;
+				Port direction;
+			};
+			AnisotropicLobe AnisotropyArgs(std::vector<Arg>& args, const char* roughness, Port alphaX, Port alphaY, Port direction) {
+				const Port ax = Op2("min", BaseType::Float, alphaX, F(1.0));
+				const Port ay = Op2("min", BaseType::Float, Op2("max", BaseType::Float, alphaY, F(1.0e-6)), ax);
+				SetArg(args, roughness, Op1("sqrt", BaseType::Float, ay));
+				const Port excess = Op2("max", BaseType::Float, Op2("subtract", BaseType::Float, ax, ay), F(0.0));
+				const Port room = Op2("max", BaseType::Float, Op2("subtract", BaseType::Float, F(1.0), ay), F(1.0e-6));
+				return { Op1("sqrt", BaseType::Float, Op2("divide", BaseType::Float, excess, room)), direction };
+			}
+			Port Anisotropy(Port surface, const AnisotropicLobe& lobe) {
+				return { b.Extension(RegisteredExtensionNodeName(AnisotropyExtension().Name()), surface,
+							 { Arg("strength", lobe.strength), Arg("direction", lobe.direction) }, node + "/anisotropy"),
+					0 };
+			}
+			Port ThinFilm(Port surface, Port factor, Port thicknessNm, Port ior) {
+				return { b.Extension(RegisteredExtensionNodeName(ThinFilmExtension().Name()), surface,
+							 { Arg("factor", factor), Arg("thickness", thicknessNm), Arg("ior", ior) }, node + "/thin_film"),
+					0 };
+			}
+			// The F82 Fresnel extension (OP10.2): a metal's edge tint over the surface, exponent 5.
+			Port F82(Port surface, Port tint) {
+				return { b.Extension(RegisteredExtensionNodeName(F82Extension().Name()), surface, { Arg("color82", tint), Arg("exponent", F(5.0)) },
+							 node + "/edge_tint"),
+					0 };
+			}
+			Port Mix(BaseType type, Port bg, Port fg, Port amount) {
+				return { b.Node("mix", type, { Arg("bg", bg), Arg("fg", fg), Arg("mix", amount) }), 0 };
+			}
+			// F0 of a relative IOR n (either side): ((n - 1) / (n + 1))^2.
+			Port IorF0(Port n) {
+				const Port q = Op2("divide", BaseType::Float, Op2("subtract", BaseType::Float, n, F(1.0)), Op2("add", BaseType::Float, n, F(1.0)));
+				return Mul(BaseType::Float, q, q);
+			}
+			// The world tangent: the shader's input when connected, else the geometry's (UV set 0).
+			Port Tangent(const char* name) {
+				if (Connected(name, BaseType::Vector3)) return P(name, BaseType::Vector3);
+				return { b.Node("tangent", BaseType::Vector3, { Arg("space", Value::String("world")), Arg("index", Value::Integer(0)) }), 0 };
+			}
 
 			// The shader's inputs (with their types) as the function's arguments of the same names; an input marked ifConnected
 			// is passed only when connected (a normal: unconnected, the function's own geometric normal).
@@ -170,13 +241,60 @@ namespace slab::mg {
 			}
 
 			void OpenPbr() {
-				Port surface = Call("ND_br_open_pbr_base",
-					Args({ { "base_weight", BaseType::Float }, { "base_color", BaseType::Color3 }, { "base_metalness", BaseType::Float },
-						{ "base_diffuse_roughness", BaseType::Float }, { "specular_weight", BaseType::Float }, { "specular_color", BaseType::Color3 },
-						{ "specular_roughness", BaseType::Float }, { "specular_ior", BaseType::Float }, { "emission_luminance", BaseType::Float },
-						{ "emission_color", BaseType::Color3 }, { "geometry_normal", BaseType::Vector3, true } }),
-					"base");
+				std::vector<Arg> baseArgs = Args({ { "base_weight", BaseType::Float }, { "base_color", BaseType::Color3 }, { "base_metalness", BaseType::Float },
+					{ "base_diffuse_roughness", BaseType::Float }, { "specular_weight", BaseType::Float }, { "specular_color", BaseType::Color3 },
+					{ "specular_roughness", BaseType::Float }, { "specular_ior", BaseType::Float }, { "emission_luminance", BaseType::Float },
+					{ "emission_color", BaseType::Color3 }, { "geometry_normal", BaseType::Vector3, true } });
+				// The coat over the base (OP10.2, OpenPBR 1.1 §5), by the coat's weight w: the base dielectric's IOR is relative to the
+				// coat's, F0 = mix(F0(specular_ior), F0(specular_ior / coat_ior), w), passed on as the IOR with that F0; under a rough coat
+				// the base roughens, r' = mix(r, min(1, r^4 + 2 x rc^4)^(1/4), w), x = 1 - min(coat_ior, 1 / coat_ior).
 				const bool coat = Present("coat_weight", BaseType::Float, 0.0);
+				std::optional<Port> roughness;
+				if (coat) {
+					const Port w = P("coat_weight", BaseType::Float);
+					const Port ior = P("specular_ior", BaseType::Float);
+					const Port coatIor = Op2("max", BaseType::Float, P("coat_ior", BaseType::Float), F(1.0e-3));
+					const Port relative = Op2("divide", BaseType::Float, ior, coatIor);
+					const Port inverse = Op2("divide", BaseType::Float, F(1.0), Op2("max", BaseType::Float, relative, F(1.0e-6)));
+					const Port f0 = Mix(BaseType::Float, IorF0(Op2("max", BaseType::Float, ior, F(1.0))), IorF0(Op2("max", BaseType::Float, relative, inverse)), w);
+					const Port root = Op1("sqrt", BaseType::Float, Op2("min", BaseType::Float, f0, F(0.9999)));
+					SetArg(baseArgs, "specular_ior",
+						Op2("divide", BaseType::Float, Op2("add", BaseType::Float, F(1.0), root), Op2("subtract", BaseType::Float, F(1.0), root)));
+					if (Present("coat_roughness", BaseType::Float, 0.0)) {
+						const Port r = P("specular_roughness", BaseType::Float);
+						const Port rc = P("coat_roughness", BaseType::Float);
+						const Port x = Op2("subtract", BaseType::Float, F(1.0), Op2("min", BaseType::Float, coatIor, Op2("divide", BaseType::Float, F(1.0), coatIor)));
+						const Port r2 = Mul(BaseType::Float, r, r), c2 = Mul(BaseType::Float, rc, rc);
+						const Port sum = Op2("add", BaseType::Float, Mul(BaseType::Float, r2, r2), Mul(BaseType::Float, Mul(BaseType::Float, F(2.0), x), Mul(BaseType::Float, c2, c2)));
+						const Port roughened = Op1("sqrt", BaseType::Float, Op1("sqrt", BaseType::Float, Op2("min", BaseType::Float, sum, F(1.0))));
+						roughness = Mix(BaseType::Float, r, roughened, w);
+						SetArg(baseArgs, "specular_roughness", *roughness);
+					}
+				}
+				// specular_roughness_anisotropy (OP10.1): OpenPBR's open_pbr_anisotropy, alpha_x = r^2 sqrt(2 / (1 + (1 - a)^2)) along
+				// geometry_tangent and alpha_y = (1 - a) alpha_x.
+				std::optional<AnisotropicLobe> anisotropy;
+				if (Present("specular_roughness_anisotropy", BaseType::Float, 0.0) && library::GltfAnisotropyAvailable()) {
+					const Port r = roughness ? *roughness : P("specular_roughness", BaseType::Float);
+					const Port inv = Op2("subtract", BaseType::Float, F(1.0), P("specular_roughness_anisotropy", BaseType::Float));
+					const Port denom = Op2("add", BaseType::Float, Mul(BaseType::Float, inv, inv), F(1.0));
+					const Port ax = Mul(BaseType::Float, Mul(BaseType::Float, r, r), Op1("sqrt", BaseType::Float, Op2("divide", BaseType::Float, F(2.0), denom)));
+					anisotropy = AnisotropyArgs(baseArgs, "specular_roughness", ax, Mul(BaseType::Float, inv, ax), Tangent("geometry_tangent"));
+				}
+				Port surface = Call("ND_br_open_pbr_base", std::move(baseArgs), "base");
+				if (anisotropy) surface = Anisotropy(surface, *anisotropy);
+				// Inputs that only qualify others: read, so a document or network setting them alone is not refused for them.
+				Get("geometry_tangent", BaseType::Vector3), Get("thin_film_thickness", BaseType::Float), Get("thin_film_ior", BaseType::Float);
+				// The thin film (OP10.1): thin_film_weight, thin_film_thickness in micrometres, thin_film_ior; on the base, under the coat.
+				if (Present("thin_film_weight", BaseType::Float, 0.0) && library::GltfIridescenceAvailable()) {
+					surface = ThinFilm(surface, P("thin_film_weight", BaseType::Float), Mul(BaseType::Float, P("thin_film_thickness", BaseType::Float), F(1000.0)),
+						P("thin_film_ior", BaseType::Float));
+				}
+				// A metal's specular_color is its F82 edge tint (OP10.2): mix(1, specular_color, base_metalness), so the dielectric share
+				// keeps Schlick's edge (exact at metalness 0 and 1).
+				if (Present("base_metalness", BaseType::Float, 0.0) && Present("specular_color", BaseType::Color3, 1.0) && library::F82Available()) {
+					surface = F82(surface, Mix(BaseType::Color3, b.Color(1.0, 1.0, 1.0), P("specular_color", BaseType::Color3), P("base_metalness", BaseType::Float)));
+				}
 				if (coat) {
 					surface = Call("ND_br_open_pbr_coat",
 						Args({ { "coat_weight", BaseType::Float }, { "coat_color", BaseType::Color3 }, { "coat_roughness", BaseType::Float },
@@ -198,13 +316,55 @@ namespace slab::mg {
 			}
 
 			void StandardSurface() {
-				Port surface = Call("ND_br_standard_surface_base",
-					Args({ { "base", BaseType::Float }, { "base_color", BaseType::Color3 }, { "diffuse_roughness", BaseType::Float },
-						{ "metalness", BaseType::Float }, { "specular", BaseType::Float }, { "specular_color", BaseType::Color3 },
-						{ "specular_roughness", BaseType::Float }, { "specular_IOR", BaseType::Float }, { "emission", BaseType::Float },
-						{ "emission_color", BaseType::Color3 }, { "normal", BaseType::Vector3, true } }),
-					"base");
+				std::vector<Arg> baseArgs = Args({ { "base", BaseType::Float }, { "base_color", BaseType::Color3 }, { "diffuse_roughness", BaseType::Float },
+					{ "metalness", BaseType::Float }, { "specular", BaseType::Float }, { "specular_color", BaseType::Color3 },
+					{ "specular_roughness", BaseType::Float }, { "specular_IOR", BaseType::Float }, { "emission", BaseType::Float },
+					{ "emission_color", BaseType::Color3 }, { "normal", BaseType::Vector3, true } });
+				// coat_affect_roughness and coat_affect_color (OP10.2), as MaterialX's standard_surface graph: the specular roughness
+				// mix(r, 1, coat_affect_roughness coat coat_roughness), and the diffuse colour raised to 1 + coat coat_affect_color. The
+				// base's colour is also its metal's, so the gamma applies by 1 - metalness (exact at metalness 0 and 1).
 				const bool coat = Present("coat", BaseType::Float, 0.0);
+				std::optional<Port> roughness;
+				if (coat && Present("coat_affect_roughness", BaseType::Float, 0.0)) {
+					const Port amount = Mul(BaseType::Float, Mul(BaseType::Float, P("coat_affect_roughness", BaseType::Float), P("coat", BaseType::Float)),
+						P("coat_roughness", BaseType::Float));
+					roughness = Mix(BaseType::Float, P("specular_roughness", BaseType::Float), F(1.0), amount);
+					SetArg(baseArgs, "specular_roughness", *roughness);
+				}
+				if (coat && Present("coat_affect_color", BaseType::Float, 0.0)) {
+					const Port c = Op2("min", BaseType::Float, Op2("max", BaseType::Float, P("coat", BaseType::Float), F(0.0)), F(1.0));
+					const Port gamma = Op2("add", BaseType::Float, Mul(BaseType::Float, c, P("coat_affect_color", BaseType::Float)), F(1.0));
+					const Port color = Op2("max", BaseType::Color3, P("base_color", BaseType::Color3), b.Color(0.0, 0.0, 0.0));
+					const Port affected = Op2("power", BaseType::Color3, color, gamma);
+					SetArg(baseArgs, "base_color", Mix(BaseType::Color3, affected, color, P("metalness", BaseType::Float)));
+				}
+				// specular_anisotropy and specular_rotation (OP10.1): MaterialX's roughness_anisotropy, alpha_x = min(r^2 / k, 1) and
+				// alpha_y = r^2 k with k = sqrt(1 - min(a, 0.98)), along the tangent turned by specular_rotation x 360 degrees.
+				std::optional<AnisotropicLobe> anisotropy;
+				if (Present("specular_anisotropy", BaseType::Float, 0.0) && library::GltfAnisotropyAvailable()) {
+					const Port r = roughness ? *roughness : P("specular_roughness", BaseType::Float);
+					const Port r2 = Op2("max", BaseType::Float, Mul(BaseType::Float, r, r), F(1.0e-6));
+					const Port a = Op2("max", BaseType::Float, P("specular_anisotropy", BaseType::Float), F(0.0));
+					const Port aspect = Op1("sqrt", BaseType::Float, Op2("subtract", BaseType::Float, F(1.0), Op2("min", BaseType::Float, a, F(0.98))));
+					Port direction = Tangent("tangent");
+					if (Present("specular_rotation", BaseType::Float, 0.0)) {
+						const Port angle = Mul(BaseType::Float, P("specular_rotation", BaseType::Float), F(6.283185307179586));
+						const Port n = Connected("normal", BaseType::Vector3) ? P("normal", BaseType::Vector3)
+							: Port{ b.Node("normal", BaseType::Vector3, { Arg("space", Value::String("world")) }), 0 };
+						const Port across = Op2("crossproduct", BaseType::Vector3, n, direction);
+						direction = Op2("add", BaseType::Vector3, Mul(BaseType::Vector3, direction, Op1("cos", BaseType::Float, angle)),
+							Mul(BaseType::Vector3, across, Op1("sin", BaseType::Float, angle)));
+					}
+					anisotropy = AnisotropyArgs(baseArgs, "specular_roughness", Op2("divide", BaseType::Float, r2, aspect), Mul(BaseType::Float, r2, aspect), direction);
+				}
+				Port surface = Call("ND_br_standard_surface_base", std::move(baseArgs), "base");
+				if (anisotropy) surface = Anisotropy(surface, *anisotropy);
+				Get("specular_rotation", BaseType::Float), Get("tangent", BaseType::Vector3), Get("thin_film_IOR", BaseType::Float);
+				// thin_film_thickness (nm; 0, the default, is no film) and thin_film_IOR (OP10.1): a film of full factor on the base.
+				if (Present("thin_film_thickness", BaseType::Float, 0.0) && library::GltfIridescenceAvailable()) {
+					surface = ThinFilm(surface, F(1.0), P("thin_film_thickness", BaseType::Float), P("thin_film_IOR", BaseType::Float));
+				}
+				Get("coat_affect_color", BaseType::Float), Get("coat_affect_roughness", BaseType::Float);
 				if (coat) {
 					surface = Call("ND_br_standard_surface_coat",
 						Args({ { "coat", BaseType::Float }, { "coat_color", BaseType::Color3 }, { "coat_roughness", BaseType::Float },

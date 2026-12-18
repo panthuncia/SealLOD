@@ -7,6 +7,8 @@
 //   openpbr       ND_open_pbr_surface constants (red, gold metal, coat, fuzz)
 //   network       MaterialX nodes in the mtlx context: a texcoord checker at three tilings and a coat weighted by a float primvar
 //   network-mtlx  the same materials through each shader's sourceAsset into usd_materials.mtlx
+//   optical       (OP10.1, OP10.2) anisotropic OpenPBR and standard_surface metals, an OpenPBR metal's F82 edge tint, a dielectric
+//                 under a rough OpenPBR coat
 // SARP scripts/materials_gate.py (check_usd_materials) judges the steps: raster against path traced per row, base equal to same,
 // and network-mtlx equal to network.
 //
@@ -23,7 +25,7 @@ using System.Linq;
 [Scenario("usd-materials", TimeoutSeconds = 60, Description = "Materials OP9.6b: USD materials through the library, one row per material form.")]
 public sealed class UsdMaterials : Scenario
 {
-    static readonly string[] Rows = { "base", "same", "preview", "openpbr", "network", "network-mtlx", "library", "library-mtlx" };
+    static readonly string[] Rows = { "base", "same", "preview", "openpbr", "network", "network-mtlx", "library", "library-mtlx", "optical" };
     const int Spheres = 4;
     static readonly Vec3 Stage = (0.0, 0.5, 0.0);
 

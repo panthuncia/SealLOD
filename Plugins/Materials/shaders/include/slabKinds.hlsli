@@ -83,6 +83,11 @@ interface ISlabFresnelExtension
     // F(f0, f90, cosTheta). The caller applies the strength (F' = 1 + strength (F - 1)).
     float3 FresnelFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float cosTheta);
 
+    // The per-channel factor on the closure's single-scattering directional albedo at muV in image-based light's split sum,
+    // roughness its perceptual roughness: the extension's F over Schlick's averaged over the reflected lobe (OP10.2). The
+    // caller applies the strength.
+    float3 ImageFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float muV, float roughness);
+
     // The fit's last resort (DropExtension): c, a Slab closure, with the extension at `strength` folded into its F0, F90 and
     // roughness (ExtensionKindModel::Bake).
     SlabSurfaceClosure Bake(SlabSurfaceExtension e, float strength, SlabSurfaceClosure c);
@@ -102,6 +107,11 @@ interface ISlabFrameExtension
     // The factor on the closure's specular for l and v in that frame (local, normal +z), whose GGX alpha is alpha. The
     // caller applies the strength.
     float FrameModulation(SlabSurfaceExtension e, float alpha, float3 l, float3 v);
+
+    // The GGX alphas (along the turned frame's tangent, then its bitangent) of the lobe this extension makes of a closure
+    // whose isotropic alpha is alpha, at full strength: path tracing samples its visible normals, image-based light filters
+    // along its major axis (OP10.1).
+    float2 LobeAlphas(SlabSurfaceExtension e, float alpha);
 
     // The fit's last resort (DropExtension): c, a Slab closure, with the extension at `strength` folded into its F0, F90 and
     // roughness (ExtensionKindModel::Bake).
@@ -373,6 +383,15 @@ float3 SlabExtensionKindFresnelFactor(SlabSurfaceExtension e, float3 f0, float3 
     }
 }
 
+float3 SlabExtensionKindImageFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float muV, float roughness)
+{
+    switch (e.kind)
+    {
+    default:
+        return SlabRegisteredExtensionKindImageFactor(e, f0, f90, muV, roughness);
+    }
+}
+
 SlabFrame SlabExtensionKindTangentFrame(SlabSurfaceExtension e, SlabFrame frame)
 {
     switch (e.kind)
@@ -388,6 +407,15 @@ float SlabExtensionKindFrameModulation(SlabSurfaceExtension e, float alpha, floa
     {
     default:
         return SlabRegisteredExtensionKindFrameModulation(e, alpha, l, v);
+    }
+}
+
+float2 SlabExtensionKindLobeAlphas(SlabSurfaceExtension e, float alpha)
+{
+    switch (e.kind)
+    {
+    default:
+        return SlabRegisteredExtensionKindLobeAlphas(e, alpha);
     }
 }
 

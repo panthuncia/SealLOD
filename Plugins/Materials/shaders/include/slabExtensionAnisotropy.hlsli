@@ -100,6 +100,11 @@ struct SlabExtensionAnisotropy : ISlabFrameExtension
         return anisotropic / isotropic;
     }
 
+    float2 LobeAlphas(SlabSurfaceExtension e, float alpha)
+    {
+        return SlabAnisotropicAlphas(alpha, e.p0.x);
+    }
+
     // The anisotropic lobe at `strength` baked into the roughness: alpha moves toward sqrt((alpha_t^2 + alpha_b^2) / 2).
     SlabSurfaceClosure Bake(SlabSurfaceExtension e, float strength, SlabSurfaceClosure c)
     {

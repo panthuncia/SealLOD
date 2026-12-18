@@ -73,9 +73,13 @@ namespace slab {
 
 	// The GGX single-scattering lobe's directional albedo at mu split by Schlick's weights: E(F0, F90) = F0 * a + F90 * b,
 	// so Ess (F = 1) = a + b.
+	// c (OP10.2) is the F82 model's term, the albedo with F = vh (1 - vh)^6, vh = v . h (OpenPBR's eq. 67 subtracts b times it
+	// for the split sum): GgxDirectionalAlbedoTermsDirect and the tables (SlabTables.h LookupGgx) carry it;
+	// GgxDirectionalAlbedoTerms' cached per-alpha tables do not (zero).
 	struct GgxAlbedoTerms {
 		double a = 0.0;
 		double b = 0.0;
+		double c = 0.0;
 		double Ess() const { return a + b; }
 	};
 

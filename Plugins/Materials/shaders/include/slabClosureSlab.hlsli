@@ -126,7 +126,8 @@ struct SlabClosureSlab : ISlabClosureKind
         return lobe == SLAB_LOBE_SPECULAR || max(c.p0.x, max(c.p0.y, c.p0.z)) > 0.0f;
     }
 
-    // The specular: a visible-normal GGX reflection, whose density covers the compensation lobe too (SlabCore
+    // The specular: a visible-normal GGX reflection (Heitz 2018; the surfaces' samplers draw a Slab closure's specular by bounded
+    // spherical caps instead, OP10.1), whose density covers the compensation lobe too (SlabCore
     // SlabClosureKindModel::SampleLocal); the diffuse: cosine.
     float3 SampleLocal(SlabSurfaceClosure c, float3 v, float2 u, uint lobe)
     {

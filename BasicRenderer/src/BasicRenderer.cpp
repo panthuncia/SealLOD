@@ -2451,13 +2451,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
     example_kinds::RegisterExampleKinds(std::filesystem::current_path() / "ExampleKindsShaders");
     spdlog::info("registered the example material kinds");
-    // The materials module's glTF extension kinds (OP9.5b: THIN_FILM for KHR_materials_iridescence, a Fresnel extension, and
-    // ANISOTROPY for KHR_materials_anisotropy, a Frame extension), so the glTF importer renders both. BR_DEMO_GLTF_EXTENSION_KINDS=0
-    // registers neither (the importer keeps those materials' base).
-    if (const char* gltfKinds = std::getenv("BR_DEMO_GLTF_EXTENSION_KINDS"); !gltfKinds || gltfKinds[0] != '0') {
-        ::materials::RegisterGltfExtensionKinds();
-        spdlog::info("registered the glTF extension kinds (thin film, anisotropy)");
-    }
+    // The materials module's extension kinds (THIN_FILM, ANISOTROPY, F82) are built in since OP10.1 (materials::RegisterShaderRoots
+    // registers them for every host); registering them here as well makes them visible to anything the demo imports first.
+    ::materials::RegisterBuiltInExtensionKinds();
     // The example module's material providers (Plugins/ExampleMaterialProviders, OP8.3: a function, a world-planar view its own pass
     // writes and a geometry stream), opt-in: BR_DEMO_EXAMPLE_PROVIDERS=startup registers its provider library now, =late only when
     // example.providers {register: true} asks (mid-run registration: the programs that named its providers unbound recompile and

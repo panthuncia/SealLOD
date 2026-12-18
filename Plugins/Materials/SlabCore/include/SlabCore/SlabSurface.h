@@ -75,6 +75,9 @@ namespace slab {
 	// The surface's lobe-selection floor: a lobe's probability is at least this fraction of the largest lobe's, so a lobe
 	// whose albedo approximation is low still gets samples (PathBsdfContext floors its lobes the same way).
 	inline constexpr double kSurfaceLobeFloor = 0.02;
+	// A Frame lobe's isotropic share in its specular sampler (SlabSurfaceModel::SpecularMixture; MATERIALS_SAMPLING_MIXTURE_*).
+	inline constexpr double kSurfaceSpecularMixtureMin = 0.1;
+	inline constexpr double kSurfaceSpecularMixtureMax = 0.5;
 
 	// The stratified points (a 3 x 3 grid) at which DirectionalAlbedo averages the covers' transfer over each lobe below them,
 	// weighted by each sample's f cos / pdf. Four unweighted points left a metal under a coat 2% bright at grazing views and
@@ -107,6 +110,21 @@ namespace slab {
 		// Closure i with its Fresnel and Frame extensions baked by each kind's Bake, in order (a Slab closure; others as they are):
 		// where Evaluate takes such a closure's compensation lobe and diffuse from, and what Sample and Pdf sample.
 		SurfaceClosure BakedClosure(size_t i) const;
+		// Closure i's specular lobe as its Frame extension shapes it (OP10.1; surfaceLighting.hlsli MaterialsLightingClosureLobe):
+		// the turned frame and the GGX alphas along its t and b (LobeAlphas at the extension's strength). False, with the closure's
+		// frame and alpha, without one; Sample and Pdf then take the kind's specular sampler.
+		bool SpecularLobe(size_t i, LocalFrame& frame, std::array<double, 2>& alphas) const;
+		// A Slab closure's specular density as Sample draws it (OP10.1): bounded spherical caps of SpecularLobe's lobe, mixed for
+		// a Frame lobe with the baked (RMS) isotropic lobe at SpecularMixture's share, which covers the compensation lobe the
+		// narrow axis of an anisotropic one misses.
+		double SpecularPdf(size_t i, Vec3 l, Vec3 v) const;
+		// That share: 1 - Ess of the baked roughness at the view, clamped to [kSurfaceSpecularMixtureMin, ...Max]; 0 without a
+		// Frame extension.
+		double SpecularMixture(size_t i, Vec3 v) const;
+		// Closure i's albedo at muV as the lobe choice takes it (surfaceLighting.hlsli MaterialsLightingImageAlbedo): the baked
+		// closure's, with a Slab closure's single-scattering albedo from its own F0 and F90 times its Fresnel extensions' factors
+		// filtered over the lobe (FilteredFresnelFactor).
+		SurfaceResponse LobeAlbedo(size_t i, double muV) const;
 
 		const EvaluatedSurface& Surface() const { return m_surface; }
 		const SlabTables& Tables() const { return m_tables; }

@@ -196,6 +196,12 @@ namespace br::materials {
 				if (!m_desc.additionalTextures.empty()) {
 					approximations |= DescriptionGraphApproximation::AdditionalTexturesIgnored;
 				}
+				// OpenPBR inputs recorded from USD that this path does not lower (D131): reported per material, as glTF warns.
+				const auto& o = m_desc.openPBR;
+				if (o.subsurfaceWeight > 0.0f || o.transmissionWeight > 0.0f || o.transmissionDispersionScale > 0.0f || o.thinFilmWeight > 0.0f
+					|| o.specularRoughnessAnisotropy > 0.0f || o.coatRoughnessAnisotropy > 0.0f) {
+					approximations |= DescriptionGraphApproximation::OpticalInputsIgnored;
+				}
 				return approximations;
 			}
 
@@ -270,10 +276,19 @@ namespace br::materials {
 				a.metalness = Clamp01(canonical.baseMetalness);
 				a.roughness = Clamp01(canonical.specularRoughness);
 				// OpenPBR dielectric: specular_color * min(F0(ior) * specular_weight, 0.9999); a metal's F0 is
-				// specular_weight * base_color (the F82 tint has no Schlick equivalent).
+				// specular_weight * base_color, its edge tinted by specular_color through the F82 extension (OP10.2).
 				const double weight = Clamp01(canonical.specularWeight);
 				a.dielectricF0 = Rgb(canonical.specularColor, (std::min)(IorToF0(canonical.specularIor) * weight, 0.9999));
 				a.metalF0Scale = weight;
+				const bool tinted = canonical.specularColor.x != 1.0f || canonical.specularColor.y != 1.0f || canonical.specularColor.z != 1.0f;
+				if (tinted && (canonical.baseMetalness > 0.0f || AnyBound({ &m_desc.metallic }))) {
+					a.metalEdgeTint = Rgb(canonical.specularColor);
+				}
+				// Under the coat the dielectric's IOR is relative to the coat's (OP10.2, OpenPBR 1.1 §5).
+				if (canonical.coatWeight > 0.0f || AnyBound({ &pbrTextures.coatWeight })) {
+					const double relative = canonical.specularIor / (std::max)(double(canonical.coatIor), 1.0e-3);
+					a.dielectricF0UnderCoat = Rgb(canonical.specularColor, (std::min)(IorToF0((std::max)(relative, 1.0 / (std::max)(relative, 1.0e-6))) * weight, 0.9999));
+				}
 				a.diffuseRoughness = Clamp01(canonical.baseDiffuseRoughness);
 			} else {
 				a.baseColor = Rgb(canonical.baseColor);
@@ -363,6 +378,7 @@ namespace br::materials {
 		constexpr std::pair<uint32_t, const char*> kApproximationNames[] = {
 			{ DescriptionGraphApproximation::KindAsBase, "kind_as_base" },
 			{ DescriptionGraphApproximation::AdditionalTexturesIgnored, "additional_textures_ignored" },
+			{ DescriptionGraphApproximation::OpticalInputsIgnored, "optical_inputs_ignored" },
 		};
 
 		template <size_t N>

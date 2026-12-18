@@ -16,6 +16,7 @@ namespace slab {
 			}
 			t.ggx.resize(size_t(t.roughnessCount) * t.muCount);
 			for (size_t i = 0; i < t.ggx.size(); ++i) t.ggx[i] = { kSlabBakedGgx[2 * i], kSlabBakedGgx[2 * i + 1] };
+			t.ggxF82.assign(std::begin(kSlabBakedGgxF82), std::end(kSlabBakedGgxF82));
 			t.fon.assign(std::begin(kSlabBakedFon), std::end(kSlabBakedFon));
 			t.average.resize(t.roughnessCount);
 			for (size_t i = 0; i < t.average.size(); ++i) {

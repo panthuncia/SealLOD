@@ -117,7 +117,8 @@ namespace slab {
 				return lobe == kSpecularLobe || MaxComponent(PayloadVec3(c.payload, 0)) > 0.0;
 			}
 
-			// The specular: a visible-normal GGX reflection, whose density is positive wherever the compensation lobe is, so it
+			// The specular: a visible-normal GGX reflection (Heitz 2018: AlbedoThroughput's fixed points are this mapping's; the surface's
+			// sampler draws a Slab closure's specular by bounded spherical caps instead, SlabSurfaceModel::Sample), whose density is positive wherever the compensation lobe is, so it
 			// samples f_ms too (unbiased; a cosine share in the mixture made AlbedoThroughput's nine fixed points miss covered
 			// albedos by 5-8%, OP9.3b). The diffuse: cosine.
 			Vec3 SampleLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 v, double u0, double u1, uint32_t lobe) const override {
@@ -542,8 +543,13 @@ namespace slab {
 			{ "The per-channel factor on the closure's specular at cosTheta = l . h: the extension's F over the closure's Schlick\n"
 			  "    // F(f0, f90, cosTheta). The caller applies the strength (F' = 1 + strength (F - 1)).",
 				"float3", "FresnelFactor", "SlabSurfaceExtension e, float3 f0, float3 f90, float cosTheta", "e, f0, f90, cosTheta", "1.0f.xxx" },
+			{ "The per-channel factor on the closure's single-scattering directional albedo at muV in image-based light's split sum,\n"
+			  "    // roughness its perceptual roughness: the extension's F over Schlick's averaged over the reflected lobe (OP10.2). The\n"
+			  "    // caller applies the strength.",
+				"float3", "ImageFactor", "SlabSurfaceExtension e, float3 f0, float3 f90, float muV, float roughness", "e, f0, f90, muV, roughness",
+				"1.0f.xxx" },
 		};
-		constexpr KindMethod kFresnelInterface[] = { kExtensionFresnel[0], kExtensionBake[0], kExtensionPayloadMethod };
+		constexpr KindMethod kFresnelInterface[] = { kExtensionFresnel[0], kExtensionFresnel[1], kExtensionBake[0], kExtensionPayloadMethod };
 		constexpr KindMethod kExtensionFrame[] = {
 			{ "The closure's frame with this extension, from `frame` (SlabMakeFrame of its normal): the same normal, its tangent\n"
 			  "    // turned. Every extension on the closure reads directions in it.",
@@ -551,8 +557,12 @@ namespace slab {
 			{ "The factor on the closure's specular for l and v in that frame (local, normal +z), whose GGX alpha is alpha. The\n"
 			  "    // caller applies the strength.",
 				"float", "FrameModulation", "SlabSurfaceExtension e, float alpha, float3 l, float3 v", "e, alpha, l, v", "1.0f" },
+			{ "The GGX alphas (along the turned frame's tangent, then its bitangent) of the lobe this extension makes of a closure\n"
+			  "    // whose isotropic alpha is alpha, at full strength: path tracing samples its visible normals, image-based light filters\n"
+			  "    // along its major axis (OP10.1).",
+				"float2", "LobeAlphas", "SlabSurfaceExtension e, float alpha", "e, alpha", "alpha.xx" },
 		};
-		constexpr KindMethod kFrameInterface[] = { kExtensionFrame[0], kExtensionFrame[1], kExtensionBake[0], kExtensionPayloadMethod };
+		constexpr KindMethod kFrameInterface[] = { kExtensionFrame[0], kExtensionFrame[1], kExtensionFrame[2], kExtensionBake[0], kExtensionPayloadMethod };
 
 		// The kinds of one interface, or of two.
 		std::vector<const ExtensionKindModel*> OfInterface(std::span<const ExtensionKindModel* const> kinds, ExtensionInterface a,
@@ -1025,6 +1035,50 @@ namespace slab {
 		if (Dot(v, h) <= 0.0 || h.z <= 0.0) return 0.0;
 		const double g1 = 1.0 / (1.0 + Lambda(alpha, v.z));
 		return g1 * GgxDLocal(alpha, h) / (4.0 * v.z);
+	}
+
+	namespace {
+		// The bound's k (Tokuyoshi and Eto 2024, eq. 5): the spherical cap's lower end -k vs.z instead of -vs.z, so most visible
+		// normals whose reflection falls below the horizon are never drawn. Its anisotropic form takes the smaller alpha (loose,
+		// still a bound).
+		double BoundedVndfK(double ax, double ay, Vec3 v) {
+			const double a = std::clamp((std::min)(ax, ay), 0.0, 1.0);
+			const double s = 1.0 + std::sqrt(v.x * v.x + v.y * v.y);
+			const double a2 = a * a, s2 = s * s;
+			return (1.0 - a2) * s2 / (s2 + a2 * v.z * v.z);
+		}
+	} // namespace
+
+	Vec3 SampleGgxVisibleNormalBounded(Vec3 v, double ax, double ay, double u0, double u1) {
+		// Dupuy and Benyoub 2023, "Sampling Visible GGX Normals with Spherical Caps", listing 3 (the same density as Heitz 2018),
+		// with Tokuyoshi and Eto 2024's bounded cap for a view above the horizon.
+		const Vec3 vs = Normalize({ ax * v.x, ay * v.y, v.z });
+		const double b = v.z > 0.0 ? BoundedVndfK(ax, ay, v) * vs.z : vs.z;
+		const double phi = 2.0 * kPi * u1;
+		const double z = (1.0 - u0) * (1.0 + b) - b;
+		const double sinTheta = std::sqrt(std::clamp(1.0 - z * z, 0.0, 1.0));
+		const Vec3 c{ sinTheta * std::cos(phi) + vs.x, sinTheta * std::sin(phi) + vs.y, z + vs.z };
+		return Normalize({ ax * c.x, ay * c.y, (std::max)(0.0, c.z) });
+	}
+
+	double GgxBoundedReflectionPdf(double ax, double ay, Vec3 l, Vec3 v) {
+		if (v.z <= 0.0) return 0.0;
+		const Vec3 sum = l + v;
+		const double len = Length(sum);
+		if (len <= 1.0e-12) return 0.0;
+		const Vec3 h = sum * (1.0 / len);
+		if (Dot(v, h) <= 0.0 || h.z <= 0.0) return 0.0;
+		const double x = h.x / ax, y = h.y / ay;
+		const double q = x * x + y * y + h.z * h.z;
+		const double d = 1.0 / (kPi * ax * ay * q * q);
+		// Only half vectors the bounded cap draws: in the stretched space, the cap point o = 2 (m . vs) m - vs of h's direction m
+		// lies at o.z >= -k vs.z.
+		const Vec3 vs = Normalize({ ax * v.x, ay * v.y, v.z });
+		const Vec3 m = Normalize({ h.x / ax, h.y / ay, h.z });
+		const double k = BoundedVndfK(ax, ay, v);
+		if (2.0 * Dot(m, vs) * m.z - vs.z < -k * vs.z) return 0.0;
+		const double t = std::sqrt(ax * ax * v.x * v.x + ay * ay * v.y * v.y + v.z * v.z);
+		return d / (2.0 * (k * v.z + t));
 	}
 
 	Vec3 SampleCosine(double u0, double u1) {

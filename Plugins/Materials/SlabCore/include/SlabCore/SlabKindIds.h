@@ -32,6 +32,9 @@ namespace slab {
 	// other ids.
 	inline constexpr uint32_t kThinFilmExtensionId = 26;
 	inline constexpr uint32_t kAnisotropyExtensionId = 27;
+	// F82 (OP10.2): OpenPBR's F82-tint Fresnel with Hoffman 2023's F90 and exponent (a metal's specular_color; MaterialX
+	// generalized_schlick's color82 and exponent). Registered with the two above (materials::RegisterBuiltInExtensionKinds).
+	inline constexpr uint32_t kF82ExtensionId = 28;
 
 	// A registered kind's or extension's stored words: a closure kind's record (RecordWords() of them, 4 or 8) or an
 	// extension's payload (Units() x 4 of them). Words past the declared size are zero.

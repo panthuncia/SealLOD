@@ -828,6 +828,53 @@ SlabFrame MaterialsLightingClosureFrame(MaterialsLightingSurface s, uint i, Slab
 }
 #endif
 
+// Closure i's specular lobe as its Frame extension shapes it (OP10.1): the turned frame and the GGX alphas along its t and b,
+// the extension's LobeAlphas at its strength (alpha + strength (alphas - alpha)). False, with the closure's own frame and alpha,
+// for a closure without a Frame extension (or not a Slab closure, whose lighting takes no typed factor). Path tracing samples
+// this lobe's visible normals (surfaceSampling.hlsli); image-based light filters along its major axis.
+bool MaterialsLightingClosureLobe(MaterialsLightingSurface s, uint i, out SlabFrame frame, out float2 alphas)
+{
+    const SlabSurfaceClosure closure = MaterialsLightingClosureAt(s, i);
+    frame = SlabMakeFrame(closure.normal);
+    const float alpha = SlabRoughnessToAlpha(SlabClosureKindShape(closure).roughness);
+    alphas = alpha.xx;
+    bool shaped = false;
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+    [branch]
+    if (closure.kind == SLAB_CLOSURE_KIND_SLAB)
+    {
+        uint list = s.extensionList[0];
+        [unroll]
+        for (uint c = 1; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+        {
+            list = i == c ? s.extensionList[c] : list;
+        }
+        [unroll]
+        for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+        {
+            const uint kind = MaterialsExtensionListKind(list, k);
+            [branch]
+            if (k < MaterialsExtensionListCount(list) && SlabExtensionKindInterface(kind) == SLAB_EXTENSION_INTERFACE_FRAME)
+            {
+                uint4 words0;
+                uint4 words1;
+                float strength;
+                uint slotKind;
+                MaterialsLightingExtensionSlot(s, i, k, words0, words1, strength, slotKind);
+                SlabSurfaceExtension e = SlabExtensionKindPayloadOf(kind, words0, words1);
+                e.kind = kind;
+                e.closure = i;
+                e.strength = strength;
+                frame = SlabExtensionKindTangentFrame(e, frame);
+                alphas = alpha + saturate(strength) * (SlabExtensionKindLobeAlphas(e, alpha) - alpha);
+                shaped = true;
+            }
+        }
+    }
+#endif
+    return shaped;
+}
+
 // Closure i as image-based light reads it (OP9.5d): a Slab closure with each of its Fresnel and Frame extensions
 // baked into its F0, F90 and roughness by the kind's Bake, in list order, as MATERIALS_FIT_DROP_EXTENSION bakes one it drops. The
 // split sum then takes the extension's directional average (the film's average F, the anisotropic lobe's RMS roughness) for its
@@ -910,11 +957,13 @@ SlabSurfaceResponse MaterialsLightingClosureExtended(MaterialsLightingSurface s,
 }
 #endif
 
+
 // Closure i's directional albedo at muV for the image-based light's split sum; `image` is its MaterialsLightingImageClosure. A
 // Fresnel kind's Bake matches the cosine-weighted average of its reflectance alone, so its directional albedo is wrong at a given
 // view (a 400 nm film of ior 1.3 over F0 0.04, alpha 0.12: 0.0149 against 0.0266 at mu 0.97, 0.045 against 0.035 at 0.5).
 // A Slab closure with Fresnel extensions takes its single-scattering albedo from its own F0 and F90,
-// times their factors at the mirror direction, where l . h = muV (as the covers' transmission is taken), and its compensation lobe
+// times each kind's image factor (its F over Schlick's over the reflected lobe: the thin film's filtered around the mirror
+// direction, F82's from the table's pre-integrated term; OP10.1, OP10.2), and its compensation lobe
 // and diffuse from `image`, the split SlabClosureSlabEvaluateExtended evaluates. The roughness is `image`'s (Frame kinds).
 SlabSurfaceResponse MaterialsLightingImageAlbedo(MaterialsLightingSurface s, uint i, SlabSurfaceClosure image, float muV)
 {
@@ -924,6 +973,7 @@ SlabSurfaceResponse MaterialsLightingImageAlbedo(MaterialsLightingSurface s, uin
     if (image.kind == SLAB_CLOSURE_KIND_SLAB && muV > 0.0f)
     {
         const SlabClosure own = SlabClosureSlabParameters(MaterialsLightingClosureAt(s, i));
+        const float imageRoughness = SlabClosureSlabRoughness(image);
         uint list = s.extensionList[0];
         [unroll]
         for (uint c = 1; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
@@ -948,7 +998,7 @@ SlabSurfaceResponse MaterialsLightingImageAlbedo(MaterialsLightingSurface s, uin
                 e.kind = kind;
                 e.closure = i;
                 e.strength = strength;
-                factor *= 1.0f + strength * (SlabExtensionKindFresnelFactor(e, own.f0, own.f90, muV) - 1.0f);
+                factor *= 1.0f + strength * (SlabExtensionKindImageFactor(e, own.f0, own.f90, muV, imageRoughness) - 1.0f);
                 fresnel = true;
             }
         }

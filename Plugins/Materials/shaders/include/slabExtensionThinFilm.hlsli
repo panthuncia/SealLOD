@@ -100,6 +100,20 @@ struct SlabExtensionThinFilm : ISlabFresnelExtension
         return SlabThinFilmFactor(e, f0, f90, cosTheta, 1.0f);
     }
 
+    // The factor filtered over the reflected lobe's spread of l . h (OP10.1; SlabCore ExtensionKindModel::ImageFactor's default):
+    // at the mirror direction (l . h = muV) and at half vectors tilted by atan(alpha) in and across the plane of incidence, weights
+    // 1/3, 1/6, 1/6 and 1/3.
+    float3 ImageFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float muV, float roughness)
+    {
+        const float thetaV = acos(saturate(muV));
+        const float thetaS = atan(SlabRoughnessToAlpha(roughness));
+        float3 f = SlabThinFilmFactor(e, f0, f90, saturate(muV), 1.0f) * (1.0f / 3.0f);
+        f += SlabThinFilmFactor(e, f0, f90, saturate(cos(thetaV - thetaS)), 1.0f) * (1.0f / 6.0f);
+        f += SlabThinFilmFactor(e, f0, f90, saturate(cos(thetaV + thetaS)), 1.0f) * (1.0f / 6.0f);
+        f += SlabThinFilmFactor(e, f0, f90, saturate(muV * cos(thetaS)), 1.0f) * (1.0f / 3.0f);
+        return f;
+    }
+
     // The film at `strength` baked into F0: the cosine-weighted average of mix(S, I, strength factor) (eight Gauss-Legendre
     // points), matched by Schlick's average F0 + (F90 - F0) / 21.
     SlabSurfaceClosure Bake(SlabSurfaceExtension e, float strength, SlabSurfaceClosure c)

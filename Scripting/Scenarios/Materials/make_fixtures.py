@@ -717,6 +717,8 @@ def bumps_height_png(size=128, cells=4):
 #   network-mtlx  the same four materials, each shader's sourceAsset naming its material in usd_materials.mtlx (the equivalent
 #                 document, written from the same node lists)
 #   library, library-mtlx  (CS3) nodes MaterialX implements as graphs (tiledimage, place2d, checkerboard), in both forms
+#   optical       (OP10.1, OP10.2) anisotropic OpenPBR and standard_surface metals, an OpenPBR metal's F82 edge tint, a dielectric
+#                 under a rough OpenPBR coat
 USD_ROW_SPACING = 1.2
 USD_GREY = (0.5, 0.5, 0.5)
 USD_RED = (0.7, 0.08, 0.05)
@@ -771,6 +773,27 @@ def usd_network_nodes(k):
                                                     ("coat_weight", "float", ("node", "N_mask")), ("coat_roughness", "float", 0.05)]),
         ("N_mask", "geompropvalue", "float", [("geomprop", "string", "mask"), ("default", "float", 0.0)]),
     ]
+
+
+def usd_optical_nodes(k):
+    """The optical row's material k (OP10.1, OP10.2), MaterialX surface shaders in the mtlx context: an anisotropic OpenPBR metal
+    (specular_roughness_anisotropy along the geometry's tangent); an anisotropic standard_surface metal turned by
+    specular_rotation; an OpenPBR gold metal whose specular_color tints its edge (F82); a red OpenPBR dielectric under a rough
+    coat (the base's F0 against the coat and its roughening)."""
+    if k == 0:
+        return [("S", "open_pbr_surface", "surfaceshader", [("base_color", "color3", (0.9, 0.9, 0.9)), ("base_metalness", "float", 1.0),
+                                                            ("specular_roughness", "float", 0.4),
+                                                            ("specular_roughness_anisotropy", "float", 0.8)])]
+    if k == 1:
+        return [("S", "standard_surface", "surfaceshader", [("base", "float", 1.0), ("base_color", "color3", (0.95, 0.8, 0.5)),
+                                                            ("metalness", "float", 1.0), ("specular_roughness", "float", 0.4),
+                                                            ("specular_anisotropy", "float", 0.8), ("specular_rotation", "float", 0.25)])]
+    if k == 2:
+        return [("S", "open_pbr_surface", "surfaceshader", [("base_color", "color3", (1.0, 0.78, 0.34)), ("base_metalness", "float", 1.0),
+                                                            ("specular_roughness", "float", 0.3),
+                                                            ("specular_color", "color3", (0.4, 0.6, 1.0))])]
+    return [("S", "open_pbr_surface", "surfaceshader", [("base_color", "color3", USD_RED), ("specular_roughness", "float", 0.2),
+                                                        ("coat_weight", "float", 1.0), ("coat_roughness", "float", 0.4)])]
 
 
 def usd_nodedef(category, kind, inputs):
@@ -985,6 +1008,7 @@ def usd_material_rows(here):
         "network-mtlx": [usd_document_material("network-mtlx", k, "usd_materials.mtlx", "network") for k in range(4)],
         "library": [usd_network_material("library", k, usd_library_nodes(k)) for k in range(4)],
         "library-mtlx": [usd_document_material("library-mtlx", k, "usd_materials.mtlx", "library") for k in range(4)],
+        "optical": [usd_network_material("optical", k, usd_optical_nodes(k)) for k in range(4)],
     }
     written = []
     (here / "usd_materials").mkdir(exist_ok=True)

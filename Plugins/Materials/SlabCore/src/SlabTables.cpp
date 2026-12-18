@@ -128,6 +128,7 @@ namespace slab {
 	SlabTables BuildSlabTables(uint32_t grid, uint32_t momentSteps) {
 		SlabTables t;
 		t.ggx.resize(size_t(t.roughnessCount) * t.muCount);
+		t.ggxF82.resize(t.ggx.size());
 		t.average.resize(t.roughnessCount);
 		t.fon.resize(size_t(t.sigmaCount) * t.muCount);
 		t.fuzz = BuildFuzzTable(t.fuzzRoughnessCount, t.fuzzMuCount);
@@ -148,6 +149,7 @@ namespace slab {
 			for (uint32_t m = 0; m < t.muCount; ++m) {
 				const GgxAlbedoTerms terms = GgxDirectionalAlbedoTermsDirect(alpha, TableMu(t, m), grid);
 				t.ggx[size_t(r) * t.muCount + m] = { float(terms.a), float(terms.b) };
+				t.ggxF82[size_t(r) * t.muCount + m] = float(terms.c);
 			}
 			double moments[2] = {};
 			for (uint32_t i = 0; i < momentSteps; ++i) {
@@ -174,6 +176,11 @@ namespace slab {
 			const double v10 = t.ggx[base + t.muCount][c], v11 = t.ggx[base + t.muCount + 1][c];
 			const double v = (v00 + (v01 - v00) * tm) + ((v10 + (v11 - v10) * tm) - (v00 + (v01 - v00) * tm)) * tr;
 			(c == 0 ? result.a : result.b) = v;
+		}
+		if (!t.ggxF82.empty()) {
+			const double v00 = t.ggxF82[base], v01 = t.ggxF82[base + 1];
+			const double v10 = t.ggxF82[base + t.muCount], v11 = t.ggxF82[base + t.muCount + 1];
+			result.c = (v00 + (v01 - v00) * tm) + ((v10 + (v11 - v10) * tm) - (v00 + (v01 - v00) * tm)) * tr;
 		}
 		return result;
 	}

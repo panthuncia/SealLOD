@@ -407,7 +407,8 @@ namespace USDLoader {
 			return true;
 		}
 
-		// Recorded, not yet rendered (Phase 6): the material graph conversion reports them as gaps (MaterialDescriptionGraph), so a
+		// Recorded, not yet rendered on the description path: the material graph conversion reports them (MaterialDescriptionGraph's
+		// optical_inputs_ignored, D131), so a
 		// material that needs them is visible as a fallback rather than silently plain.
 		struct Scalar { const char* name; float OpenPBRMaterialParameters::*field; };
 		static constexpr Scalar kRecordedScalars[] = {

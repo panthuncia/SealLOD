@@ -1,14 +1,15 @@
 #include "SlabCore/SlabKinds.h"
 
-// The materials module's glTF extension kinds (OP9.5b; SlabKinds.h): THIN_FILM (Fresnel) and ANISOTROPY (Frame). Their HLSL twins
-// are the module's shaders/include/slabExtensionThinFilm.hlsli and slabExtensionAnisotropy.hlsli; Encode is in float arithmetic
-// so both write the same bits.
+// The materials module's own extension kinds (OP9.5b; SlabKinds.h): THIN_FILM (Fresnel) and ANISOTROPY (Frame) for glTF, and F82
+// (Fresnel, OP10.2). Their HLSL twins are the module's shaders/include/slabExtensionThinFilm.hlsli, slabExtensionAnisotropy.hlsli
+// and slabExtensionF82.hlsli; Encode is in float arithmetic so both write the same bits.
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 
 #include "SlabCore/SlabSurface.h"
+#include "SlabCore/SlabTables.h"
 #include "SlabKindMath.h"
 
 namespace slab {
@@ -194,6 +195,10 @@ namespace slab {
 				return anisotropic / isotropic;
 			}
 
+			std::array<double, 2> LobeAlphas(const SurfaceExtension& e, double alpha) const override {
+				return AnisotropicAlphas(alpha, std::clamp(e.payload[0], 0.0, 1.0));
+			}
+
 			// The anisotropic lobe at strength s baked into the roughness: alpha moves toward sqrt((alpha_t^2 + alpha_b^2) / 2).
 			SlabParameters Bake(const SurfaceExtension& e, double strength, const SlabParameters& p) const override {
 				const double roughness = std::clamp(p.roughness, 0.0, 1.0);
@@ -227,8 +232,114 @@ namespace slab {
 			}
 		};
 
+		// ---- F82 ----
+
+		inline constexpr float kF82MinExponent = 1.0f;
+		inline constexpr float kF82MaxExponent = 20.0f;
+		// 1 / (mu (1 - mu)^6) at OpenPBR's mu = 1/7, where the tint is specified.
+		inline constexpr double kF82CosineFactor = 1.0 / ((1.0 / 7.0) * 0.3965694566039659); // (6/7)^6
+
+		// Ten bits per channel, round half up of 1023 x, in float arithmetic (slabExtensionF82.hlsli SlabF82EncodeTint).
+		uint32_t EncodeTint(float r, float g, float b) {
+			const auto unorm = [](float x) { return uint32_t(std::floor((std::min)((std::max)(x, 0.0f), 1.0f) * 1023.0f + 0.5f)); };
+			return unorm(r) | (unorm(g) << 10) | (unorm(b) << 20);
+		}
+
+		// The F82 term's weight a (SlabKinds.h F82Fresnel).
+		Vec3 F82Weight(Vec3 f0, Vec3 f90, Vec3 tint, double exponent) {
+			const double edge = std::pow(6.0 / 7.0, exponent);
+			Vec3 a;
+			for (int c = 0; c < 3; ++c) a[c] = (f0[c] + (f90[c] - f0[c]) * edge) * (1.0 - tint[c]) * kF82CosineFactor;
+			return a;
+		}
+
+		class F82ExtensionModel final : public ExtensionKindModel {
+		public:
+			ExtensionKind Id() const override { return static_cast<ExtensionKind>(kF82ExtensionId); }
+			std::string_view Name() const override { return "F82"; }
+			std::string_view HlslType() const override { return "SlabExtensionF82"; }
+			std::string_view HlslInclude() const override { return "MaterialsShaders/include/slabExtensionF82.hlsli"; }
+			ExtensionInterface Interface() const override { return ExtensionInterface::Fresnel; }
+			uint32_t Units() const override { return 1; }
+
+			static Vec3 Tint(const SurfaceExtension& e) { return { e.payload[0], e.payload[1], e.payload[2] }; }
+
+			Vec3 FresnelFactor(const SurfaceExtension& e, Vec3 f0, Vec3 f90, double cosTheta) const override {
+				const Vec3 a = Clamp01(f0), b = Clamp01(f90);
+				const Vec3 f = F82Fresnel(a, b, Tint(e), e.payload[3], cosTheta);
+				const Vec3 s = Schlick(a, b, cosTheta);
+				Vec3 r;
+				for (int c = 0; c < 3; ++c) r[c] = (std::max)(f[c], 0.0) / (std::max)(s[c], 1.0e-6);
+				return r;
+			}
+
+			// The split sum's F82 albedo over Schlick's (OpenPBR eq. 67's directional form): F0 A + F90 B - a c, the tables' (a, b, c)
+			// at (roughness, muV), the exponent's change to the Schlick part taken at the mirror direction.
+			Vec3 ImageFactor(const SurfaceExtension& e, Vec3 f0, Vec3 f90, double muV, double roughness) const override {
+				const Vec3 a0 = Clamp01(f0), b0 = Clamp01(f90);
+				const GgxAlbedoTerms g = LookupGgx(BakedSlabTables(), roughness, muV);
+				const double exponent = e.payload[3];
+				const double m = 1.0 - std::clamp(muV, 0.0, 1.0);
+				const double m5 = (m * m) * (m * m) * m;
+				const Vec3 weight = F82Weight(a0, b0, Tint(e), exponent);
+				Vec3 r;
+				for (int c = 0; c < 3; ++c) {
+					const double schlick = a0[c] * g.a + b0[c] * g.b;
+					const double atMirror = a0[c] + (b0[c] - a0[c]) * m5;
+					const double general = a0[c] + (b0[c] - a0[c]) * std::pow(m, exponent);
+					const double scaled = schlick * (general / (std::max)(atMirror, 1.0e-6));
+					r[c] = (std::max)(scaled - weight[c] * g.c, 0.0) / (std::max)(schlick, 1.0e-6);
+				}
+				return r;
+			}
+
+			// The cosine-weighted average of F (Gauss-Legendre, eight points; OpenPBR's closed form F0 + (1 - F0) / 21 - a / 126 at
+			// p = 5), matched by Schlick's average F0 + (F90 - F0) / 21.
+			SlabParameters Bake(const SurfaceExtension& e, double strength, const SlabParameters& p) const override {
+				static constexpr double kNodes[8] = { -0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+					0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363 };
+				static constexpr double kWeights[8] = { 0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
+					0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763 };
+				const Vec3 f0 = Clamp01(p.f0), f90 = Clamp01(p.f90);
+				const double s = std::clamp(strength, 0.0, 1.0);
+				Vec3 average;
+				for (int k = 0; k < 8; ++k) {
+					const double mu = 0.5 * (kNodes[k] + 1.0);
+					const Vec3 schlick = Schlick(f0, f90, mu);
+					const Vec3 factor = FresnelFactor(e, f0, f90, mu);
+					Vec3 f;
+					for (int c = 0; c < 3; ++c) f[c] = schlick[c] * (1.0 + s * (factor[c] - 1.0));
+					average += f * (kWeights[k] * mu);
+				}
+				SlabParameters out = p;
+				out.f0 = Clamp01((average * 21.0 - f90) * (1.0 / 20.0));
+				return out;
+			}
+
+			std::vector<KindRecordInput> ParameterInputs() const override {
+				return { { "color82", 3, true, { 1.0, 1.0, 1.0, 0.0 } }, { "exponent", 1, false, { 5.0, 0.0, 0.0, 0.0 } } };
+			}
+
+			// parameters: the tint (white when absent) clamped to [0, 1] in ten bits a channel, the exponent (5) clamped to [1, 20].
+			KindWords Encode(std::span<const double> p) const override {
+				const auto at = [&](size_t i, float fallback) { return i < p.size() ? float(p[i]) : fallback; };
+				const float exponent = (std::min)((std::max)(at(3, 5.0f), kF82MinExponent), kF82MaxExponent);
+				return { 0u, EncodeTint(at(0, 1.0f), at(1, 1.0f), at(2, 1.0f)), std::bit_cast<uint32_t>(exponent), 0u, 0u, 0u, 0u, 0u };
+			}
+
+			KindPayload PayloadOf(const KindWords& w) const override {
+				const auto channel = [&](uint32_t shift) { return double(float((w[1] >> shift) & 1023u) * (1.0f / 1023.0f)); };
+				return { channel(0), channel(10), channel(20), double(std::bit_cast<float>(w[2])), 0, 0, 0, 0, 0, 0, 0, 0 };
+			}
+
+			std::vector<SurfaceExtension> ExampleExtensions() const override {
+				return { MakeF82Extension({ 0.6, 0.8, 0.9 }), MakeF82Extension({ 0.2, 0.3, 0.5 }, 5.0), MakeF82Extension({ 0.9, 0.7, 0.5 }, 3.0) };
+			}
+		};
+
 		const ThinFilmExtensionModel kThinFilm;
 		const AnisotropyExtensionModel kAnisotropy;
+		const F82ExtensionModel kF82;
 
 	} // namespace
 
@@ -281,6 +392,27 @@ namespace slab {
 
 	const ExtensionKindModel& ThinFilmExtension() { return kThinFilm; }
 	const ExtensionKindModel& AnisotropyExtension() { return kAnisotropy; }
+	const ExtensionKindModel& F82Extension() { return kF82; }
+
+	Vec3 F82Fresnel(Vec3 f0, Vec3 f90, Vec3 tint, double exponent, double mu) {
+		const double x = std::clamp(mu, 0.0, 1.0);
+		const double m = 1.0 - x;
+		const double m6 = (m * m * m) * (m * m * m);
+		const double general = std::pow(m, exponent);
+		const Vec3 a = F82Weight(f0, f90, tint, exponent);
+		Vec3 f;
+		for (int c = 0; c < 3; ++c) f[c] = f0[c] + (f90[c] - f0[c]) * general - a[c] * x * m6;
+		return f;
+	}
+
+	SurfaceExtension MakeF82Extension(Vec3 tint, double exponent, uint32_t closure, double strength) {
+		SurfaceExtension e;
+		e.kind = kF82.Id();
+		e.payload = kF82.PayloadOf(kF82.Encode(std::vector<double>{ tint.x, tint.y, tint.z, exponent }));
+		e.closure = closure;
+		e.strength = strength;
+		return e;
+	}
 
 	SurfaceExtension MakeThinFilmExtension(double factor, double thicknessNm, double ior, uint32_t closure, double strength) {
 		SurfaceExtension e;

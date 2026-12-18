@@ -130,11 +130,11 @@ own kinds (`SlabExtensionKindFresnelFactor`, `SlabExtensionKindTangentFrame`, `S
 AVBOIT, the path tracer): a Frame extension turns the closure's frame before anything reads directions in it, and a Fresnel
 extension's factor scales the specular per channel (the single-scattering lobe; the multiple-scattering lobe, the diffuse, the sampler and
 image-based light take the closure with each Fresnel and Frame extension baked in by `Bake`). Without a registered
-Fresnel or Frame kind that code compiles out. The CPU twin is `SlabSurfaceModel::Evaluate`. The module's own two such kinds
-are the glTF ones, `THIN_FILM` (id 26, Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`) and `ANISOTROPY` (id 27,
-Frame, `KHR_materials_anisotropy`, node `br_ext_anisotropy`), registered by `materials::RegisterGltfExtensionKinds()`. They are
-opt-in, as any kind: BasicRenderer's demo registers them (`BR_DEMO_GLTF_EXTENSION_KINDS=0` turns that off), SARP does not
-(W128), and a glTF material using them then loads its base with a warning.
+Fresnel or Frame kind that code compiles out. The CPU twin is `SlabSurfaceModel::Evaluate`. The module's own three such kinds
+are built in (OP10 Q2): `THIN_FILM` (id 26, Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`), `ANISOTROPY` (id 27,
+Frame, `KHR_materials_anisotropy`, node `br_ext_anisotropy`) and `F82` (id 28, Fresnel, OpenPBR's metal edge tint and MaterialX's
+`color82` and exponent, node `br_ext_f82`). `materials::RegisterShaderRoots` registers them for every host
+(`materials::RegisterBuiltInExtensionKinds()`).
 
 Provider libraries (`include/Materials/ProviderLibrary.h`; plan §11.4, OP8.2) are how a module that does not link this one
 declares its providers: a MaterialX document of `nodedef`s with `brhlsl` implementations and `br_external` declarations, the

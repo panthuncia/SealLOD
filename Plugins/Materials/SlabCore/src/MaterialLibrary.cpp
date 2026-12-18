@@ -251,11 +251,29 @@ namespace slab::mg::library {
 				}
 				const Port metal = Mul(BaseType::Float, P("metalness", BaseType::Float, Value::Float(0.0)),
 					Channel(Image("metalness_file", tMetalness), tMetalness.channels[0]));
-				const Port rough = Mul(BaseType::Float, P("roughness", BaseType::Float, Value::Float(0.5)),
+				Port rough = Mul(BaseType::Float, P("roughness", BaseType::Float, Value::Float(0.5)),
 					Channel(Image("roughness_file", tRoughness), tRoughness.channels[0]));
-				const Port dielectric = P("specular_f0", BaseType::Color3, Value::Color3(0.04, 0.04, 0.04));
+				Port dielectric = P("specular_f0", BaseType::Color3, Value::Color3(0.04, 0.04, 0.04));
 				const Port metalScale = P("metal_f0_scale", BaseType::Float, Value::Float(1.0));
 				const Port diffuse = Mul(BaseType::Color3, base, Op2("subtract", BaseType::Float, fb.Float(1.0), metal));
+				// OpenPBR's coat over the base (OP10.2, OpenPBRSurfaceArguments::dielectricF0UnderCoat): the base's dielectric F0
+				// against the coat and its roughening under a rough coat, both by the coat's weight.
+				std::optional<Port> coatWeightEarly, coatRoughEarly;
+				if (a.coat && a.dielectricF0UnderCoat) {
+					coatWeightEarly = CoatWeight(tCoatWeight);
+					coatRoughEarly = CoatRoughness(tCoatRoughness);
+					const Port under = P("specular_f0_under_coat", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0));
+					dielectric = B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", dielectric), Arg("fg", under), Arg("mix", *coatWeightEarly) }));
+					// x = 1 - min(eta, 1 / eta) = 2 sqrt(F0) / (1 + sqrt(F0)) from the coat's F0.
+					const Port s = B::Out(fb.Node("sqrt", BaseType::Float, { Arg("in", P("coat_f0", BaseType::Float, Value::Float(IorToF0(1.6)))) }));
+					const Port x = Op2("divide", BaseType::Float, Mul(BaseType::Float, fb.Float(2.0), s), Add(BaseType::Float, fb.Float(1.0), s));
+					const Port r2 = Mul(BaseType::Float, rough, rough);
+					const Port c2 = Mul(BaseType::Float, *coatRoughEarly, *coatRoughEarly);
+					const Port sum = Add(BaseType::Float, Mul(BaseType::Float, r2, r2), Mul(BaseType::Float, Mul(BaseType::Float, fb.Float(2.0), x), Mul(BaseType::Float, c2, c2)));
+					const Port r4 = Op2("min", BaseType::Float, sum, fb.Float(1.0));
+					const Port roughened = B::Out(fb.Node("sqrt", BaseType::Float, { Arg("in", B::Out(fb.Node("sqrt", BaseType::Float, { Arg("in", r4) }))) }));
+					rough = B::Out(fb.Node("mix", BaseType::Float, { Arg("bg", rough), Arg("fg", roughened), Arg("mix", *coatWeightEarly) }));
+				}
 				const Port f0 = B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", dielectric), Arg("fg", Mul(BaseType::Color3, base, metalScale)), Arg("mix", metal) }));
 				const Port emission = Mul(BaseType::Color3, P("emission", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0)),
 					Rgb(Image("emission_file", tEmission), tEmission));
@@ -286,20 +304,26 @@ namespace slab::mg::library {
 					}
 					surface = B::Out(fb.Closure("br_slab", baseArgs, "base"));
 				}
+				// OpenPBR's metal edge tint (OP10.2): the F82 extension over the base, tint mix(1, specular_color, metalness), so a
+				// dielectric keeps Schlick's edge.
+				if (a.metalEdgeTint && F82Available()) {
+					const Port tint = B::Out(fb.Node("mix", BaseType::Color3,
+						{ Arg("bg", fb.Color(1.0, 1.0, 1.0)), Arg("fg", P("metal_edge_tint", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0))), Arg("mix", metal) }));
+					surface = B::Out(fb.Extension(RegisteredExtensionNodeName(F82Extension().Name()), surface,
+						{ Arg("color82", tint), Arg("exponent", 5.0) }, "edge tint"));
+				}
 
 				if (a.coat) {
 					const Port coatF0 = Mul(BaseType::Color3, fb.Color(1.0, 1.0, 1.0), P("coat_f0", BaseType::Float, Value::Float(IorToF0(1.6))));
 					const Port coatColor = Mul(BaseType::Color3, P("coat_color", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)),
 						Rgb(Image("coat_color_file", tCoatColor), tCoatColor));
 					const Port coatTransmittance = B::Out(fb.Node("power", BaseType::Color3, { Arg("in1", coatColor), Arg("in2", 0.5) })); // sqrt: stdlib has no colour sqrt
-					const Port coatRough = Mul(BaseType::Float, P("coat_roughness", BaseType::Float, Value::Float(0.0)),
-						Channel(Image("coat_roughness_file", tCoatRoughness), tCoatRoughness.channels[0]));
+					const Port coatRough = coatRoughEarly ? *coatRoughEarly : CoatRoughness(tCoatRoughness);
 					const Port coat = B::Out(fb.Closure("br_slab",
 						{ Arg("diffuse_albedo", Value::Color3(0.0, 0.0, 0.0)), Arg("f0", coatF0), Arg("roughness", coatRough), Arg("medium", Value::Boolean(true)),
 							Arg("medium_transmittance", coatTransmittance), Arg("medium_distance", kCoatThicknessMeters) },
 						"coat"));
-					const Port coatWeight = Mul(BaseType::Float, P("coat_weight", BaseType::Float, Value::Float(0.0)),
-						Channel(Image("coat_weight_file", tCoatWeight), tCoatWeight.channels[0]));
+					const Port coatWeight = coatWeightEarly ? *coatWeightEarly : CoatWeight(tCoatWeight);
 					surface = B::Out(fb.Layer(B::Out(fb.Weight(coat, coatWeight, "coat weight")), surface, kCoatThicknessMeters, 1.0, "coat layer"));
 				}
 
@@ -419,6 +443,13 @@ namespace slab::mg::library {
 
 			Port P(const std::string& name, BaseType type, Value defaultValue, bool uniform = false) {
 				return fb.Parameter(name, Plain(type), std::move(defaultValue), uniform);
+			}
+			// The coat's weight and roughness, parameter times texel (OpenPBR's surface; built before the base when the coat changes it).
+			Port CoatWeight(const TextureSlot& t) {
+				return Mul(BaseType::Float, P("coat_weight", BaseType::Float, Value::Float(0.0)), Channel(Image("coat_weight_file", t), t.channels[0]));
+			}
+			Port CoatRoughness(const TextureSlot& t) {
+				return Mul(BaseType::Float, P("coat_roughness", BaseType::Float, Value::Float(0.0)), Channel(Image("coat_roughness_file", t), t.channels[0]));
 			}
 			Port Op2(const char* op, BaseType type, Port a, Port b) { return B::Out(fb.Node(op, type, { Arg("in1", a), Arg("in2", b) })); }
 			Port Mul(BaseType type, Port a, Port b) { return Op2("multiply", type, a, b); }
@@ -908,8 +939,14 @@ namespace slab::mg::library {
 			args.emplace_back("glint_micro_roughness", a.glintMicroRoughness);
 			args.emplace_back("glint_filter_width", a.glintFilterWidth);
 		}
+		if (a.metalEdgeTint && F82Available()) {
+			args.emplace_back("metal_edge_tint", Color(*a.metalEdgeTint));
+		}
 		if (a.coat) {
 			args.emplace_back("coat_f0", coatF0);
+			if (a.dielectricF0UnderCoat) {
+				args.emplace_back("specular_f0_under_coat", Color(*a.dielectricF0UnderCoat));
+			}
 			args.emplace_back("coat_color", Color(a.coatColor));
 			args.emplace_back("coat_color_file", Value::Filename(a.coatColorTexture.file));
 			args.emplace_back("coat_roughness", a.coatRoughness);
@@ -1019,6 +1056,7 @@ namespace slab::mg::library {
 
 	bool GltfIridescenceAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(ThinFilmExtension().Name())) != kInvalid; }
 	bool GltfAnisotropyAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(AnisotropyExtension().Name())) != kInvalid; }
+	bool F82Available() { return FindExtensionSchema(RegisteredExtensionNodeName(F82Extension().Name())) != kInvalid; }
 
 	UvTransform GltfUvTransform(const GltfTextureTransform& t) {
 		const double c = std::cos(t.rotation);

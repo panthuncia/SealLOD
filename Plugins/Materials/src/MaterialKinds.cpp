@@ -83,6 +83,14 @@ void RegisterGltfExtensionKinds()
     }
 }
 
+void RegisterBuiltInExtensionKinds()
+{
+    RegisterGltfExtensionKinds();
+    if (slab::FindExtensionKind(slab::F82Extension().Name()) == nullptr) {
+        RegisterExtensionKind(slab::F82Extension(), {});
+    }
+}
+
 bool GltfExtensionKindsRegistered()
 {
     return slab::FindExtensionKind(slab::ThinFilmExtension().Name()) == &slab::ThinFilmExtension()

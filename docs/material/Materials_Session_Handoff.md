@@ -23,7 +23,7 @@ once, then work from the plan.
   Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
   decals will be revisited later").
-- **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: OP10 (optical features)**, planned in the plan's §11.7 on 2026-12-17 (owner questions open), §8; Skyrim content is now OP11
+- **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: OP10 (optical features)**, planned in the plan's §11.7 on 2026-12-17 (owner questions answered as recommended); **OP10.1 and OP10.2 are done** (2026-12-17, §11.7 "As built, OP10.1" and "As built, OP10.2"), next OP10.3, §8; Skyrim content is now OP11
   below: a §11.7 with its stage table and owner questions, before any code.
 - **OP9.1, OP9.2 and OP9.3 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
   texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
@@ -45,7 +45,7 @@ once, then work from the plan.
   (`Material::CreateFromGraphSource`). **OP9.5b is done** (2026-12-16, §17 row; §11.5 "As built, OP9.5b"):
   Fresnel and Frame extension kinds accepted (a dispatch per extension interface, applied in every lighting path when a Fresnel or Frame kind is
   registered, CPU twin, bake fit move); `THIN_FILM` and `ANISOTROPY` kinds in the Materials module, registered by the demo
-  only (W128); `KHR_materials_iridescence` and `KHR_materials_anisotropy` through `br_gltf_material` and the importer
+  only then (built in for every host since OP10.1); `KHR_materials_iridescence` and `KHR_materials_anisotropy` through `br_gltf_material` and the importer
   (scene cache version 6). SaveLab's `EvaluateMaterialGroupsPass` +3.8%/+5.1% was launch spread (identical DXIL). The gate's
   `build` step now builds every test executable ctest runs, and the kind-mix brush row's bound is 0.75 (per-pixel at
   OP9.8). **OP9.5c is done and OP9.5 closed** (2026-12-16, §17 rows; §11.5 "As built, OP9.5c"):
@@ -80,7 +80,7 @@ once, then work from the plan.
 - **CS3e is done** (2026-12-17, §17 row; plan §11.6 "As built, CS3e"): Streamline's frame index per viewport (no more duplicated DLSS constants), evaluation buffers read through `Materials::Slot::Evaluation::*`, option A for the path tracer's provider resources (its library names the registered provider interfaces; 64 of 64 root-constant slots with the demo's example providers, so no headroom).
 - **CS4 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS4"): new casters' missing sun shadows after a scene change fixed (CLod's moved and settled casters are reported against the instance transforms the frame's published object buffers hold, `BrCLodInstanceChanges::BeginFrame`; the publication trails the scene by about two frames, so keying on ECS marks left new casters unshadowed). Three workarounds removed; W118 and W119 kept. Opened: D128 (a rebuild of the VSM epoch resets the shadow cache), D129 (the frame placement rebuild after a configuration change, needed by ORG's design).
 - **CS5 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS5"): the upscaler's ahead allocation now succeeds for every configuration (Streamline 2.14.16 reads frame 0's constants slot, empty before a plugin's first evaluation; `PrepareFeature` fills all three slots); single-frame `capture.hdr` no longer stalls the render thread (large readbacks copied on a worker, capture conversions and writes outside the job's lock). D128 attempted and reverted (a continued page cache loses most of `record-list-coverage`'s card shadow; lead: the graph placing the atlas's pages anew; patch kept in the CS5 scratch folder `cs5/vsm_d128/`). W119 attempted again and reverted (+12% census, +18% terrain). W10 kept with new data. Every fixed and closed D/W/C row is removed from the docs.
-- **Next free numbers:** **D132** and **W166** (also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
+- **Next free numbers:** **D133** and **W172** (also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
 - **Deployed state.** CS5 (2026-12-17): the deployed SARP host is CS5's final working tree and the SaveLab store is fully preprocessed for it (run 20261217_172743: 46 programs, 0 gaps; its SaveLab census launch compiled nothing, `EvaluateMaterialGroupsPass` 1.121 ms, +1.7% against the stage start). Before that: the deployed SARP host and the SaveLab shader store were at OP9.5d and preprocessed (OP9.5d's
   preprocess, run 20261216_020700: 39 programs, 0 gaps). SARP's environment cache holds the new
   `sky_prefiltered_hdr_2048_bc6h.dds`, written by OP9.5d's first SaveLab launch (that launch compiled the BC6H compressor
@@ -231,8 +231,10 @@ Materials_Cutover.md §7 has each row's reason and exit. Grouped:
   `upscaled-hdr` is reported, not judged (D48); `terrain-rays` stays bimodal (D50, D51).
 - **OP9.5-OP9.8's, by owner decision:** W146 (accepted open), W147 (deferred, ORG), D83 and W140 (a lighting stage), W133 and W136 (accepted), W134 (deferred), D90 (counts as a range). For OP11: W138, W139, the NIF payload's
   source. Outside materials: D95. OP9.8's: D96, W154. The plan's §11.5 open-rows table has the rest.
-- **OP10's (planning, 2026-12-17):** D131. OP10.1 takes W134 and W157, OP10.2 W140's `openpbr` row, OP10.5 OP9 Q3's
-  `diffuse_transmission` refusal and OP10.9 its `dispersion` one (plan §11.7).
+- **OP10's:** OP10.1 retired W134, W128 and W157's sampling part and closed D131 by its report (the bit
+  `optical_inputs_ignored`; lowering the dropped inputs is OP10.9's). Opened by OP10.1 and OP10.2: W166-W171 and D132. W140's
+  `openpbr` gold now reads 1.29 against path tracing's 1.39 of the base (err 0.080, was 0.103); its allowance stays. OP10.5
+  takes OP9 Q3's `diffuse_transmission` refusal and OP10.9 its `dispersion` one (plan §11.7).
 - **CS2's:** W157 (isotropic sampling of anisotropic lobes; the film's l . h and averaged-F0 diffuse), W158 (proxy row keeps the first transform), W159 (signed and grey-alpha two-channel normals read as authored), W160 (description coverage reads both textures on one set), W161 (unreadable headers keep the rgb-output rule), W162 (the repeated-name scan is a small tokenizer).
 - **From OP7:** W59-W65 and W75 (the path tracer composes nothing; reflection hits not composed), W61, W68, W69, W76
   (compose cost), W70-W74 (the depth push), D42, D43, D46, D49.
@@ -255,8 +257,8 @@ Q1-Q12. A research pass on 2026-12-17 added §11.7's "References" (one primary r
 glint paper and the subsurface talk) and changed the stages accordingly: spherical-cap VNDF sampling and Cocco et al. 2024's
 major-axis IBL for anisotropy, OpenPBR's formulas for F82 and the coat, OpenPBR's planned haze inputs, glints and sheen in IBL
 added to OP10.3, a table (not a closed form) for the thin medium, Xie et al. 2020's adaptive sampling for screen-space SSS,
-OpenPBR's subsurface conversion. Each stage reads its rows there first. **The first step is to put Q1-Q12 to the owner**; then OP10.1 (anisotropy and thin film completed) and OP10.2 (Fresnel
-and coat corrections), which are independent. OP10.4 (the interior contract) is the risky stage: its gate is an
+OpenPBR's subsurface conversion. Each stage reads its rows there first. **The owner answered Q1-Q12 on 2026-12-17, all as recommended** (plan §13); OP10.1 (anisotropy and thin film completed) and OP10.2 (Fresnel
+and coat corrections) are done (2026-12-17); next is OP10.3. OP10.4 (the interior contract) is the risky stage: its gate is an
 identical-image A/B. D131 (USD's description path drops optical inputs silently) is OP10's to fix.
 
 OP11 follows OP10's close-out. Its first step is to plan it, a §11.x in the plan as §11.4, §11.5 and §11.7 were, with its stage

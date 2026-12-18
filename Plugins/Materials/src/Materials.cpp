@@ -23,9 +23,17 @@ namespace {
 std::span<const LookupTable> LookupTables() {
     static const std::array<LookupTable, 4> tables = [] {
         const slab::SlabTables& baked = slab::BakedSlabTables();
+        // GgxAlbedo's texels: the split (a, b) and the F82 term c (OP10.2), w unused.
+        static const std::vector<std::array<float, 4>> ggx = [&] {
+            std::vector<std::array<float, 4>> texels(baked.ggx.size());
+            for (size_t i = 0; i < texels.size(); ++i) {
+                texels[i] = { baked.ggx[i][0], baked.ggx[i][1], baked.ggxF82[i], 0.0f };
+            }
+            return texels;
+        }();
         return std::array<LookupTable, 4>{
-            LookupTable{ res::Slab::GgxAlbedo, "Slab GGX Albedo", baked.muCount, baked.roughnessCount, TableFormat::R32G32_Float, 2,
-                Texels(baked.ggx) },
+            LookupTable{ res::Slab::GgxAlbedo, "Slab GGX Albedo", baked.muCount, baked.roughnessCount, TableFormat::R32G32B32A32_Float, 4,
+                Texels(ggx) },
             LookupTable{ res::Slab::FonAlbedo, "Slab FON Albedo", baked.muCount, baked.sigmaCount, TableFormat::R32_Float, 1,
                 Texels(baked.fon) },
             LookupTable{ res::Slab::SpecularMoments, "Slab Specular Moments", baked.roughnessCount, 1, TableFormat::R32G32_Float, 2,

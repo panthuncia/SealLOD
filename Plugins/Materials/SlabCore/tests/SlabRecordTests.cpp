@@ -4,6 +4,7 @@
 // came from (NormalFormModel), with registered closure kinds of both record sizes and extensions of both sizes (test-only
 // kinds registered here), with and without the extension table. Prints the bound table and the record sizes the doc quotes. CPU only, about a second.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -103,6 +104,7 @@ namespace {
 		// The materials module's Fresnel and Frame extensions (OP9.5b, SlabKinds.h).
 		RegisterExtensionKind(ThinFilmExtension());
 		RegisterExtensionKind(AnisotropyExtension());
+		RegisterExtensionKind(F82Extension());
 	}
 
 	// The bounds the doc states (Materials_Storage_Layout.md §6). Each check records the worst value seen.
@@ -861,6 +863,148 @@ namespace {
 				refused = true;
 			}
 			Require(refused, "a Frame extension on a Fuzz closure is refused");
+		}
+		{
+			// OP10.1 (W157): the surface samples an anisotropic lobe's own visible normals (bounded spherical caps in the turned
+			// frame). The pdf integrates to 1, the samples estimate the quadrature albedo, and at equal samples the variance falls
+			// against the sampler it replaces (Heitz's isotropic visible normals at the RMS-baked roughness).
+			SlabParameters metal;
+			metal.diffuseAlbedo = Splat(0.0);
+			metal.f0 = Splat(0.9);
+			metal.f90 = Splat(1.0);
+			const Vec3 n{ 0.0, 0.0, 1.0 };
+			double worstNorm = 0.0, worstBias = 0.0, worstRatio = 0.0, bestRatio = 1.0e9;
+			std::mt19937_64 rng(1234);
+			std::uniform_real_distribution<double> uniform(0.0, 1.0);
+			for (const double roughness : { 0.3, 0.6, 0.9 }) {
+				for (const double strength : { 0.5, 0.9 }) {
+					metal.roughness = roughness;
+					const SlabSurfaceModel model = surfaceOf(metal, n, { words(AnisotropyExtension(), { strength, 1.0, 0.3, 0.0 }, 1.0) });
+					const SurfaceClosure baked = model.BakedClosure(0);
+					const double bakedRoughness = KindOf(baked).Shape(model.Tables(), baked).roughness;
+					const double alphaRms = bakedRoughness * bakedRoughness;
+					const LocalFrame frame = MakeLocalFrame(n);
+					for (const double mu : { 0.3, 0.7, 0.95 }) {
+						for (const double azimuth : { 0.0, 1.3 }) {
+							const double st = std::sqrt(1.0 - mu * mu);
+							const Vec3 v{ st * std::cos(azimuth), st * std::sin(azimuth), mu };
+							constexpr int kZ = 512, kPhi = 1024;
+							double norm = 0.0, quadrature = 0.0;
+							for (int a = 0; a < kZ; ++a) {
+								for (int b = 0; b < kPhi; ++b) {
+									const double z = 1.0 - 2.0 * (a + 0.5) / kZ, phi = 2.0 * kPi * (b + 0.5) / kPhi;
+									const double r = std::sqrt((std::max)(1.0 - z * z, 0.0));
+									const Vec3 l{ r * std::cos(phi), r * std::sin(phi), z };
+									norm += model.Pdf(l, v);
+									if (z > 0.0) quadrature += model.Evaluate(l, v).Total().x;
+								}
+							}
+							const double cell = 4.0 * kPi / (double(kZ) * kPhi);
+							norm *= cell;
+							quadrature *= cell;
+							worstNorm = (std::max)(worstNorm, std::abs(norm - 1.0));
+							constexpr int kSamples = 8192;
+							double sumNew = 0.0, sumSqNew = 0.0, sumOld = 0.0, sumSqOld = 0.0;
+							for (int k = 0; k < kSamples; ++k) {
+								const Vec3 u{ uniform(rng), uniform(rng), uniform(rng) };
+								const SurfaceSample s = model.Sample(v, u);
+								const double w = s.valid ? s.value.x : 0.0;
+								sumNew += w;
+								sumSqNew += w * w;
+								const Vec3 vl = frame.ToLocal(v);
+								const Vec3 h = SampleGgxVisibleNormal(vl, alphaRms, u.x, u.y);
+								const Vec3 ll = h * (2.0 * Dot(vl, h)) - vl;
+								const double pdf = GgxReflectionPdf(alphaRms, ll, vl);
+								const double old = ll.z > 0.0 && pdf > 0.0 ? model.Evaluate(frame.ToWorld(ll), v).Total().x / pdf : 0.0;
+								sumOld += old;
+								sumSqOld += old * old;
+							}
+							const double meanNew = sumNew / kSamples, varNew = sumSqNew / kSamples - meanNew * meanNew;
+							const double meanOld = sumOld / kSamples, varOld = sumSqOld / kSamples - meanOld * meanOld;
+							worstBias = (std::max)(worstBias, std::abs(meanNew - quadrature) / (std::sqrt(varNew / kSamples) * 4.0 + 2.0e-3));
+							if (strength >= 0.9) {
+								const double ratio = varNew / (std::max)(varOld, 1.0e-12);
+								worstRatio = (std::max)(worstRatio, ratio);
+								if (std::getenv("SLAB_SAMPLING_TABLE")) std::printf("  r %.1f s %.1f mu %.2f az %.1f: E %.4f var new %.4g old %.4g\n", roughness, strength, mu, azimuth, quadrature, varNew, varOld);
+								bestRatio = (std::min)(bestRatio, ratio);
+							}
+						}
+					}
+				}
+			}
+			std::printf("anisotropic sampling: |1 - int pdf| %.4f, bias %.3f of 4 sigma + 0.002, variance against the isotropic match at "
+						"strength 0.9 %.3f to %.3fx\n", worstNorm, worstBias, bestRatio, worstRatio);
+			Within("the anisotropic sampler's pdf integrates to 1", worstNorm, 1.0e-2, "the sphere grid");
+			Within("the anisotropic sampler estimates the albedo", worstBias, 1.0, "4 sigma");
+			Within("the anisotropic sampler lowers the variance", worstRatio, 1.0, "the isotropic match's variance");
+		}
+		// F82 (OP10.2): the model's definition (the tint at mu = 1/7, OpenPBR eq. 67's closed-form average), Bake's average, and image
+		// light's factor from the table's pre-integrated term against a quadrature of the lobe; the lobe-filtered factor THIN_FILM
+		// uses (the interface's default) is measured beside it, the reason F82 has a table term of its own.
+		{
+			const ExtensionKindModel& f82 = F82Extension();
+			double worstDefinition = 0.0, worstAverage = 0.0, worstImage = 0.0, worstFiltered = 0.0;
+			const Vec3 golds[] = { { 1.0, 0.71, 0.29 }, { 0.95, 0.64, 0.54 }, { 0.3, 0.3, 0.3 } };
+			const Vec3 tints[] = { { 0.6, 0.8, 0.9 }, { 0.2, 0.3, 0.5 }, { 1.0, 1.0, 1.0 } };
+			for (const Vec3& f0 : golds)
+				for (const Vec3& tintIn : tints) {
+					const SurfaceExtension e = MakeF82Extension(tintIn);
+					const Vec3 tint{ e.payload[0], e.payload[1], e.payload[2] };
+					const Vec3 at = F82Fresnel(f0, Splat(1.0), tint, 5.0, 1.0 / 7.0);
+					const double m = 6.0 / 7.0, m5 = m * m * m * m * m;
+					double average[3] = {};
+					constexpr int kSteps = 20000;
+					for (int i = 0; i < kSteps; ++i) {
+						const double mu = (i + 0.5) / kSteps;
+						const Vec3 f = F82Fresnel(f0, Splat(1.0), tint, 5.0, mu);
+						for (int c = 0; c < 3; ++c) average[c] += 2.0 * f[c] * mu / kSteps;
+					}
+					SlabParameters p;
+					p.f0 = f0;
+					p.f90 = Splat(1.0);
+					p.roughness = 0.5;
+					const SlabParameters baked = f82.Bake(e, 1.0, p);
+					for (int c = 0; c < 3; ++c) {
+						worstDefinition = (std::max)(worstDefinition, std::abs(at[c] - tint[c] * (f0[c] + (1.0 - f0[c]) * m5)));
+						const double a = (f0[c] + (1.0 - f0[c]) * m5) * (1.0 - tint[c]) * 7.0 / (m5 * m);
+						const double closed = f0[c] + (1.0 - f0[c]) / 21.0 - a / 126.0;
+						worstAverage = (std::max)({ worstAverage, std::abs(average[c] - closed), std::abs(baked.f0[c] + (1.0 - baked.f0[c]) / 21.0 - closed) });
+					}
+					for (double roughness : { 0.1, 0.3, 0.6, 0.9 })
+						for (double muV : { 0.1, 0.3, 0.6, 0.95 }) {
+							const double alpha = PerceptualRoughnessToAlpha(roughness);
+							const Vec3 v = DirectionFromCosine(muV);
+							const double g1v = SmithG1(alpha, v.z);
+							Vec3 exact, schlick;
+							constexpr uint32_t kGrid = 256;
+							for (uint32_t j = 0; j < kGrid; ++j)
+								for (uint32_t i = 0; i < kGrid; ++i) {
+									const double t = (i + 0.5) / kGrid, rim = 1.0 - t;
+									const Vec3 h = SampleGgxVisibleNormal(v, alpha, 1.0 - rim * rim * rim * rim, (j + 0.5) / kGrid);
+									const double vh = Dot(v, h);
+									const Vec3 l = h * (2.0 * vh) - v;
+									if (l.z <= 0.0) continue;
+									const double w = SmithG2HeightCorrelated(alpha, l.z, v.z) / g1v * 4.0 * rim * rim * rim;
+									exact += F82Fresnel(f0, Splat(1.0), tint, 5.0, vh) * w;
+									const double q = 1.0 - std::clamp(vh, 0.0, 1.0);
+									schlick += (f0 + (Splat(1.0) - f0) * ((q * q) * (q * q) * q)) * w;
+								}
+							const double n = double(kGrid) * kGrid;
+							const Vec3 image = f82.ImageFactor(e, f0, Splat(1.0), muV, roughness);
+							const Vec3 filtered = f82.ExtensionKindModel::ImageFactor(e, f0, Splat(1.0), muV, roughness);
+							for (int c = 0; c < 3; ++c) {
+								// As albedo: the factor's error times Schlick's albedo.
+								const double s = schlick[c] / n, x = exact[c] / n;
+								worstImage = (std::max)(worstImage, std::abs(image[c] * s - x));
+								worstFiltered = (std::max)(worstFiltered, std::abs(filtered[c] * s - x));
+							}
+						}
+				}
+			std::printf("F82: tint at 1/7 %.2g, average against OpenPBR eq. 67 %.2g, image albedo %.4f (the lobe-filtered factor: %.4f)\n",
+				worstDefinition, worstAverage, worstImage, worstFiltered);
+			Within("F82's tint is F at 1/7 over Schlick's", worstDefinition, 1.0e-12, "exact");
+			Within("F82's average and Bake match OpenPBR eq. 67", worstAverage, 1.0e-4, "quadrature");
+			Within("F82's image factor matches the lobe's quadrature", worstImage, 2.0e-3, "the table's bilinear error");
 		}
 		std::printf("typed extensions: %d cases (thin film, anisotropy, both, with a glint)\n", cases);
 	}

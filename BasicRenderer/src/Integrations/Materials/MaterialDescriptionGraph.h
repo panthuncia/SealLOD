@@ -38,6 +38,9 @@ namespace br::materials {
 			KindAsBase = 1u << 0,          // a registered closure kind its schema cannot state as the fixed path writes it (stage 4e):
 			                               // the base renders as its Slab, as an unknown kind does
 			AdditionalTexturesIgnored = 1u << 1, // extra texture roles the library has no slot for (no importer fills them)
+			OpticalInputsIgnored = 1u << 2, // OpenPBR inputs the USD importer records and the description path does not lower (D131,
+			                               // OP10.1): subsurface, transmission (dispersion included), thin film, the roughness
+			                               // anisotropies. A network the surface mapping reads lowers them where it can.
 		};
 	}
 
@@ -133,7 +136,7 @@ namespace br::materials {
 
 	// "height object_triplanar ..." for the set bits, in bit order.
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps);
-	// The approximations' names: kind_as_base, additional_textures_ignored.
+	// The approximations' names: kind_as_base, additional_textures_ignored, optical_inputs_ignored.
 	std::string DescribeDescriptionGraphApproximations(uint32_t approximations);
 
 } // namespace br::materials

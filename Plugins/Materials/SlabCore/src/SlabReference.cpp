@@ -315,6 +315,7 @@ namespace slab {
 		const double g1v = SmithG1(alpha, v.z);
 		double a = 0.0;
 		double b = 0.0;
+		double c = 0.0;
 		for (uint32_t j = 0; j < gridSize; ++j) {
 			for (uint32_t i = 0; i < gridSize; ++i) {
 				// The visible-normal disk's radius parameter u1 warped toward its rim, u1 = 1 - (1 - t)^4 (Jacobian 4 (1 - t)^3):
@@ -337,10 +338,11 @@ namespace slab {
 				const double m5 = (m * m) * (m * m) * m;
 				a += (1.0 - m5) * weight;
 				b += m5 * weight;
+				c += (1.0 - m) * (m5 * m) * weight;
 			}
 		}
 		const double n = double(gridSize) * double(gridSize);
-		return { a / n, b / n };
+		return { a / n, b / n, c / n };
 	}
 
 	GgxAlbedoTerms GgxDirectionalAlbedoTerms(double alpha, double mu) {

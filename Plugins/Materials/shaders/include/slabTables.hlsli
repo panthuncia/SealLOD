@@ -5,6 +5,8 @@
 // includer says where they live by defining three loaders, so the same code serves the renderer's bindings and the tests'
 // buffers:
 //   SLAB_TABLE_GGX(index)     float2: GGX single-scattering albedo split (a, b) at [roughness][mu]
+//   SLAB_TABLE_GGX_F82(index) float:  the F82 term c at [roughness][mu] (OP10.2; SlabCore GgxAlbedoTerms::c), optional: an
+//                             includer without it reads zero (no F82 correction in image-based light)
 //   SLAB_TABLE_FON(index)     float:  E_FON(sigma, mu) at [sigma][mu]
 //   SLAB_TABLE_AVERAGE(index) float2: per roughness, 2 x the mu-weighted moments of a and b (their sum is Ess_avg)
 //   SLAB_TABLE_FUZZ(index)    float4: the fuzz LTC lobe's (aInv, bInv), its albedo R and the reciprocal lobe's albedo A at
@@ -54,6 +56,27 @@ float SlabRoughnessToAlpha(float roughness)
 float SlabGgxComplement(float2 node)
 {
     return (1.0f - node.x) - node.y;
+}
+
+#ifndef SLAB_TABLE_GGX_F82
+#define SLAB_TABLE_GGX_F82(i) 0.0f
+#endif
+
+// The F82 term c (bilinear, as SlabLookupGgx): the GGX albedo with F = (v . h)(1 - v . h)^6.
+float SlabLookupGgxF82(float roughness, float mu)
+{
+    uint r0;
+    float tr;
+    uint m0;
+    float tm;
+    SlabTableCell(SlabClampRoughness(roughness), SLAB_MIN_ROUGHNESS, 1.0f, SLAB_TABLE_ROUGHNESS, r0, tr);
+    SlabTableCell(mu, 0.0f, 1.0f, SLAB_TABLE_MU, m0, tm);
+    const uint base = r0 * SLAB_TABLE_MU + m0;
+    const float v00 = SLAB_TABLE_GGX_F82(base);
+    const float v01 = SLAB_TABLE_GGX_F82(base + 1u);
+    const float v10 = SLAB_TABLE_GGX_F82(base + SLAB_TABLE_MU);
+    const float v11 = SLAB_TABLE_GGX_F82(base + SLAB_TABLE_MU + 1u);
+    return lerp(lerp(v00, v01, tm), lerp(v10, v11, tm), tr);
 }
 
 SlabGgxAlbedo SlabLookupGgx(float roughness, float mu)

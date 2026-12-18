@@ -128,9 +128,8 @@ The example modules are opt-in, because their shader prefixes must be registered
 | `BR_DEMO_EXAMPLE_CONTRIBUTOR=1` | Registers the example contributor's shaders, view interface and pass (`contributor-coat`); `example.contributor` then switches it. |
 | `BR_DEMO_SPLATS=1` | Registers the demo record list `demo.splats` (its provider library and its upload pass) at startup (`record-list`, `record-list-pt`, `record-list-coverage`, `-rays`); `demo.splats` then switches it. |
 
-The example closure kinds (`Plugins/ExampleMaterialKinds`) need no switch: the demo registers them at startup, and the
-materials module's glTF extension kinds `THIN_FILM` and `ANISOTROPY` too (OP9.5b; `BR_DEMO_GLTF_EXTENSION_KINDS=0` turns those
-off, and a glTF material using them then loads its base with a warning). `BR_TERRAIN_FORM=custom|land` picks the terrain
+The example closure kinds (`Plugins/ExampleMaterialKinds`) need no switch: the demo registers them at startup. The materials
+module's extension kinds `THIN_FILM`, `ANISOTROPY` and `F82` are built in for every host (OP10.1, OP10.2). `BR_TERRAIN_FORM=custom|land` picks the terrain
 material's form for a run (default `custom`, the terrain module's custom node; `land` its fold, OP9.4); the preprocess
 compiles both. `terrain-examples` (`TerrainExamples.cs`) binds each form and example of `terrain_examples.mtlx` to the demo
 terrain with `material.program`.

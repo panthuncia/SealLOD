@@ -50,7 +50,11 @@ void RegisterExtensionKind(const slab::ExtensionKindModel& kind, KindShaderRoot 
 // (and a second extension slot), one that does not keeps its shaders as they were and the glTF importer keeps those
 // materials' base. Idempotent; before the host closes registration.
 void RegisterGltfExtensionKinds();
-// Whether both are registered.
+// The module's built-in extension kinds (OP10 Q2): the two glTF ones and F82 (Fresnel, OP10.2: OpenPBR's F82-tint with Hoffman
+// 2023's exponent, node br_ext_f82). materials::RegisterShaderRoots registers them for every host. Idempotent; before the host
+// closes registration.
+void RegisterBuiltInExtensionKinds();
+// Whether THIN_FILM and ANISOTROPY are registered.
 bool GltfExtensionKindsRegistered();
 
 // The shader roots registered with kinds, in registration order (one per distinct prefix).

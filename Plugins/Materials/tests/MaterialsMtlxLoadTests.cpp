@@ -925,6 +925,11 @@ namespace {
 			const double dielectric = std::min(f * f * 0.8, 0.9999);
 			a.dielectricF0 = { 0.9 * dielectric, 1.0 * dielectric, 0.8 * dielectric };
 			a.metalF0Scale = 0.8;
+			// OP10.2: the metal's edge tint (specular_color) and, under the coat, the dielectric's IOR relative to the coat's.
+			a.metalEdgeTint = std::array<double, 3>{ 0.9, 1.0, 0.8 };
+			const double g = (1.7 / 1.6 - 1.0) / (1.7 / 1.6 + 1.0);
+			const double underCoat = std::min(g * g * 0.8, 0.9999);
+			a.dielectricF0UnderCoat = std::array<double, 3>{ 0.9 * underCoat, 1.0 * underCoat, 0.8 * underCoat };
 			a.roughness = 0.4;
 			a.emission = { 0.6, 0.4, 0.2 };
 			a.coat = true;

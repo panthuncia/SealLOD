@@ -59,6 +59,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -155,6 +156,9 @@ namespace slab::mg::library {
 		double diffuseRoughness = 0.0;
 		std::array<double, 3> dielectricF0{ 0.04, 0.04, 0.04 };
 		double metalF0Scale = 1.0;
+		// OpenPBR's metal edge tint (specular_color, OP10.2): the F82 extension over the base with the tint mix(1, tint, metalness).
+		// Absent: Schlick's edge.
+		std::optional<std::array<double, 3>> metalEdgeTint;
 
 		std::array<double, 3> emission{ 0.0, 0.0, 0.0 };
 		TextureSlot emissionTexture; // multiplies `emission`
@@ -172,6 +176,11 @@ namespace slab::mg::library {
 		double coatRoughness = 0.0;
 		TextureSlot coatRoughnessTexture;
 		double coatIor = 1.6;
+		// OpenPBR's coat over the base (OP10.2; OpenPBR 1.1 §5): with the coat's weight w, the base's dielectric F0 is
+		// mix(dielectricF0, dielectricF0UnderCoat, w) (its IOR relative to the coat's), and its roughness
+		// mix(r, min(1, r^4 + 2 x rc^4)^(1/4), w), x = 1 - min(coat IOR, 1 / coat IOR), rc the coat's roughness. Absent: glTF's
+		// clearcoat, which leaves the base as it is.
+		std::optional<std::array<double, 3>> dielectricF0UnderCoat;
 
 		bool fuzz = false;
 		double fuzzWeight = 0.0;
@@ -380,6 +389,9 @@ namespace slab::mg::library {
 	// registered (materials::RegisterGltfExtensionKinds). Without them those arguments build no node and the base renders alone.
 	bool GltfIridescenceAvailable();
 	bool GltfAnisotropyAvailable();
+	// Whether the F82 Fresnel extension's node (br_ext_f82, OP10.2) is registered (materials::RegisterBuiltInExtensionKinds): a
+	// metal's edge tint (OpenPBR specular_color) builds it, else the metal keeps Schlick's edge.
+	bool F82Available();
 
 	// The schema node of the kind a glTF material names, when the kind is registered and its schema states the base as the
 	// kind's own record does (every Slab-role input the base sets, glint inputs for a glint, and the record the schema's inputs

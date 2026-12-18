@@ -29,10 +29,11 @@ struct MaterialsSamplingLobes
 };
 
 // Closure i as the sampler sees it: with registered Fresnel or Frame kinds, the closure with those extensions baked
-// (MaterialsLightingImageClosure), so a lobe's probability follows the modified lobe's albedo and the
-// specular lobe samples the visible normals of its matched roughness (a Frame extension's RMS roughness). The kinds' sampling is
-// isotropic: an anisotropic lobe is sampled through its isotropic match, an unbiased estimate (the pdf is the one sampled) whose
-// variance grows with the anisotropy. Without such kinds, the closure.
+// (MaterialsLightingImageClosure), so a lobe's probability follows the modified lobe's albedo (a Fresnel extension's filtered
+// over the lobe at the view, MaterialsLightingImageAlbedo). A Slab closure samples its specular by bounded spherical caps
+// (slabSurface.hlsli SlabSampleGgxVisibleNormalBounded) of its lobe, a Frame extension's anisotropic one in the turned frame
+// (MaterialsLightingClosureLobe, OP10.1); other kinds by their own sampler.
+// Without such kinds, the closure.
 SlabSurfaceClosure MaterialsSamplingClosure(MaterialsLightingSurface s, uint i)
 {
 #if MATERIALS_LIGHTING_TYPED_EXTENSIONS
@@ -77,7 +78,11 @@ MaterialsSamplingLobes MaterialsSamplingPrepare(MaterialsLightingSurface s, floa
         {
             continue;
         }
+#if MATERIALS_LIGHTING_TYPED_EXTENSIONS
+        const SlabSurfaceResponse albedo = MaterialsLightingImageAlbedo(s, i, closure, muV);
+#else
         const SlabSurfaceResponse albedo = SlabClosureKindAlbedo(closure, muV);
+#endif
         float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
         MaterialsLightingCoverTransmission(s, reflect(-v, closure.normal), tauL);
         const float3 specularTransfer = MaterialsLightingTransfer(s, i, tauL).specular;
@@ -116,6 +121,33 @@ bool MaterialsSamplingAny(MaterialsSamplingLobes lobes)
     return total > 0.0f;
 }
 
+// A Slab closure's specular density as MaterialsSamplingSample draws it (OP10.1; SlabCore SlabSurfaceModel::SpecularPdf): bounded
+// spherical caps of its lobe; a Frame lobe mixed with its baked (RMS) isotropic lobe at `share` (MaterialsSamplingSpecularMixture),
+// which covers the compensation lobe an anisotropic lobe's narrow axis misses (variance 0.07-0.52x the isotropic match's at
+// anisotropy 0.9; without the share up to 10x at roughness 0.3).
+float MaterialsSamplingSpecularMixture(SlabSurfaceClosure baked, bool shaped, float3 v)
+{
+    if (!shaped)
+    {
+        return 0.0f;
+    }
+    const SlabGgxAlbedo ggx = SlabLookupGgx(SlabClosureSlabRoughness(baked), dot(baked.normal, v));
+    return clamp(1.0f - (ggx.a + ggx.b), SLAB_SURFACE_SPECULAR_MIXTURE_MIN, SLAB_SURFACE_SPECULAR_MIXTURE_MAX);
+}
+
+float MaterialsSamplingSpecularPdf(SlabSurfaceClosure baked, bool shaped, SlabFrame lobeFrame, float2 alphas, float3 l, float3 v)
+{
+    const float anisotropic = SlabGgxBoundedReflectionPdf(alphas, SlabToLocal(lobeFrame, l), SlabToLocal(lobeFrame, v));
+    const float share = MaterialsSamplingSpecularMixture(baked, shaped, v);
+    if (!(share > 0.0f))
+    {
+        return anisotropic;
+    }
+    const SlabFrame frame = SlabMakeFrame(baked.normal);
+    const float alpha = SlabRoughnessToAlpha(SlabClosureSlabRoughness(baked));
+    return (1.0f - share) * anisotropic + share * SlabGgxBoundedReflectionPdf(alpha.xx, SlabToLocal(frame, l), SlabToLocal(frame, v));
+}
+
 float MaterialsSamplingPdf(MaterialsLightingSurface s, MaterialsSamplingLobes lobes, float3 l, float3 v)
 {
     float pdf = 0.0f;
@@ -134,7 +166,18 @@ float MaterialsSamplingPdf(MaterialsLightingSurface s, MaterialsSamplingLobes lo
         const float3 vl = SlabToLocal(frame, v);
         if (ps > 0.0f)
         {
-            pdf += ps * SlabClosureKindPdfLocal(closure, ll, vl, SLAB_LOBE_SPECULAR);
+            SlabFrame lobeFrame;
+            float2 alphas;
+            const bool shaped = MaterialsLightingClosureLobe(s, i, lobeFrame, alphas);
+            [branch]
+            if (closure.kind == SLAB_CLOSURE_KIND_SLAB)
+            {
+                pdf += ps * MaterialsSamplingSpecularPdf(closure, shaped, lobeFrame, alphas, l, v);
+            }
+            else
+            {
+                pdf += ps * SlabClosureKindPdfLocal(closure, ll, vl, SLAB_LOBE_SPECULAR);
+            }
         }
         if (pd > 0.0f)
         {
@@ -169,6 +212,34 @@ bool MaterialsSamplingSample(MaterialsLightingSurface s, MaterialsSamplingLobes 
     if (lobe == MATERIALS_SAMPLING_LOBES)
     {
         return false;
+    }
+    SlabFrame lobeFrame;
+    float2 alphas;
+    const bool shaped = MaterialsLightingClosureLobe(s, lobe / 2u, lobeFrame, alphas);
+    [branch]
+    if (lobe % 2u == SLAB_LOBE_SPECULAR && MaterialsLightingClosureAt(s, lobe / 2u).kind == SLAB_CLOSURE_KIND_SLAB)
+    {
+        // Where u.z falls inside the lobe's interval picks the Frame mixture's part.
+        float before = 0.0f;
+        float width = 0.0f;
+        [unroll]
+        for (uint j = 0; j < MATERIALS_SAMPLING_LOBES; ++j)
+        {
+            before += j < lobe ? lobes.p[j] : 0.0f;
+            width = j == lobe ? lobes.p[j] : width;
+        }
+        const SlabSurfaceClosure baked = MaterialsSamplingClosureAt(s, lobe / 2u);
+        if (saturate((u.z - before) / max(width, 1.0e-30f)) < MaterialsSamplingSpecularMixture(baked, shaped, v))
+        {
+            lobeFrame = SlabMakeFrame(baked.normal);
+            alphas = SlabRoughnessToAlpha(SlabClosureSlabRoughness(baked)).xx;
+        }
+        // A Slab closure's specular: bounded spherical caps of its lobe, a Frame extension's anisotropic lobe in its turned frame
+        // (OP10.1).
+        const float3 vl = SlabToLocal(lobeFrame, v);
+        const float3 h = SlabSampleGgxVisibleNormalBounded(vl, alphas, u.xy);
+        l = normalize(SlabToWorld(lobeFrame, h * (2.0f * dot(vl, h)) - vl));
+        return all(isfinite(l));
     }
     const SlabSurfaceClosure closure = MaterialsSamplingClosureAt(s, lobe / 2u);
     const SlabFrame frame = SlabMakeFrame(closure.normal);

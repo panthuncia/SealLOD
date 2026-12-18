@@ -299,6 +299,7 @@ int main() {
 			for (size_t i = 0; i < fresh.ggx.size(); ++i) {
 				worst = (std::max)({ worst, double(std::abs(fresh.ggx[i][0] - tables.ggx[i][0])), double(std::abs(fresh.ggx[i][1] - tables.ggx[i][1])) });
 			}
+			for (size_t i = 0; i < fresh.ggxF82.size(); ++i) worst = (std::max)(worst, double(std::abs(fresh.ggxF82[i] - tables.ggxF82[i])));
 			for (size_t i = 0; i < fresh.fon.size(); ++i) worst = (std::max)(worst, double(std::abs(fresh.fon[i] - tables.fon[i])));
 			for (size_t i = 0; i < fresh.average.size(); ++i) {
 				for (int c = 0; c < 2; ++c) worst = (std::max)(worst, double(std::abs(fresh.average[i][c] - tables.average[i][c])));

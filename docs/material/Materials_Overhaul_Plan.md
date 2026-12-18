@@ -2433,6 +2433,59 @@ work for the least Skyrim content, and SSS does not need refraction (the talk's 
 must change nothing. The demo references are retaken at the end of each stage that changes them, as OP9.5d did (owner Q8).
 SaveLab's references are retaken only if its programs change; they are not expected to before OP11.
 
+#### As built, OP10.1 (anisotropy and thin film completed)
+
+- **Sampling.** The path tracer samples a Frame extension's anisotropic lobe (W157's sampling part retired): the Frame
+  interface gains `LobeAlphas` (the lobe's alphas along its turned frame), and `SpecularMixture` (SlabCore `SlabSurface`,
+  HLSL `surfaceSampling.hlsli`) picks between the anisotropic VNDF and the baked RMS isotropic lobe, the isotropic share
+  clamp(1 - Ess, 0.1, 0.5); the pdf is the mixture's. CPU (SlabRecordTests): variance 0.067-0.516x of the isotropic match,
+  pdf integral error 0.0001. The VNDF draw is the bounded spherical cap (Dupuy and Benyoub 2023; Eto and Tokuyoshi 2023),
+  kept because it lowered variance (0.15-0.71x isotropic, 0.84-0.99x anisotropic, against unbounded caps), its pdf zeroed
+  outside the cap. The kind's `SampleLocal` stays Heitz: `AlbedoThroughput`'s fixed points depend on it.
+- **Image-based light.** Cocco, Zanni and Chermain 2024: four taps along the lobe's major axis
+  (`prefilteredRadianceAnisotropic`, IBL.hlsli), the probe roughness from the minor width (W134 retired). The stochastic
+  guide reads the same shaped closure (`MaterialsLightingImageClosure`). Under the sky alone the sweep moves the other way
+  from path tracing by under 2% of the sphere (W171, allowance 0.13).
+- **Thin film over the lobe.** The Fresnel interface gains `ImageFactor` (the factor averaged over the lobe for image-based
+  light); the thin film's is four taps (weights 1/3, 1/6, 1/6, 1/3), and the path tracer evaluates the film per sample.
+- **Surface shaders.** OpenPBR's `specular_roughness_anisotropy` with `geometry_tangent`, standard_surface's
+  `specular_anisotropy`, `specular_rotation` and `tangent`, and both thin films (`thin_film_*`) lower to the
+  `ANISOTROPY` and `THIN_FILM` kinds (MaterialSurfaceShaders.cpp); coat anisotropy is not lowered (W166). `br_slab` has no
+  anisotropy inputs yet (W167).
+- **Built in (Q2, W128 retired).** `materials::RegisterBuiltInExtensionKinds` registers `THIN_FILM`, `ANISOTROPY` and
+  (OP10.2) `F82` in every host; the demo's opt-out is gone. Cost: SaveLab pre/post/pre/post
+  (run 20261217_221854, kept): every pass within the pre launches' spread or under 3% (terrain-rays'
+  `EvaluateMaterialGroupsPass` +1.2%, its reflections' sum +2.4%), counts equal. The kinds' own per-pixel cost (Q5's 1% of
+  lighting) has no profiler case and is not measured.
+- **Retakes.** The bounded caps sample every Slab closure, so every path traced image changes its noise, unbiased (signed
+  mean within 0.05% in the demo, -0.08% in SaveLab's `terrain-pt`; the outlier tiles are moved fireflies). The demo's 14
+  path traced references were retaken (backed up first): baselines, instance-pt, growth-pt, coverage-program,
+  coverage-streams, terrain-pt (run 20261217_214753; verified run 215100). SaveLab's `terrain-pt` reference was not: it
+  is outside the pre-approved retakes, and its check fails (lit-hdr mean_rel 10% against 0.35% noise) until the owner
+  approves one.
+- **D131 (report).** A description path that drops optical inputs it cannot lower sets the approximation bit
+  `optical_inputs_ignored` (`MaterialDescriptionGraph`); lowering them stays with OP10.9.
+
+#### As built, OP10.2 (Fresnel and coat corrections)
+
+- **F82.** Kind `F82` (id 28, `slabExtensionF82.hlsli`, SlabCore `F82Extension`): F = mix(F0, F90, (1-μ)^p) - a·μ(1-μ)^6,
+  a from the tint at μ = 1/7 (OpenPBR eq. 67; Hoffman 2023's exponent p, MaterialX `generalized_schlick` `color82` and
+  `exponent`, br_ext_f82). `Bake` is the 8-point Gauss-Legendre average. Image-based light reads one more pre-integrated
+  term, ∫ f·vh(1-vh)^6, as the GGX table's third channel (`GgxAlbedo` is R32G32B32A32_Float; `SlabLookupGgxF82`): the
+  filtered factor alone erred up to 30-39% at grazing (Python study), the table 0.0005 against quadrature. Payload: a
+  10-bit unorm tint and the exponent (1-20). `generalized_schlick_bsdf` stays excluded as a node (pbrlib BSDFs are).
+- **Metal edge tint.** OpenPBR's metal `specular_color` (dropped before) is `F82` with color82 = mix(1, specular_color,
+  metalness) (W168), in the MaterialX surface shader and the description path (`metalEdgeTint`).
+- **Coat.** OpenPBR §5: the base's dielectric F0 against the coat (F0 of specular_ior/coat_ior, symmetric) mixed by coat
+  weight, and roughening r' = mix(r, min(1, r^4 + 2x·rc^4)^(1/4), w). Darkening was already OpenPBR's (the cover
+  interreflection, `SlabCoverInterreflection`). standard_surface's `coat_affect_roughness` and `coat_affect_color` follow
+  the MaterialX node graph (W168 for partial metalness).
+- **Limits.** Two extensions per closure (W169); the F82 `Bake` calls a free function (W170, a DXC crash).
+- **Proof.** The demo's `usd-materials` gains an `optical` row (anisotropic metals, an F82 gold, a coated dielectric),
+  raster against path traced err 0.078 (allowance 0.06, W140). OpenPBR's metal `specular_color` moved the `openpbr`
+  row's gold from 1.56 to 1.29 of the base against path tracing's 1.39 (err 0.103 to 0.080). Cost: as OP10.1's (SaveLab
+  has no F82 material; no per-feature profiler case).
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and
@@ -2483,9 +2536,9 @@ are formulas over existing fields, and the interior extension carries transmissi
 tables: one split-sum channel (F82), the dielectric E tables (OP10.9), the thin-medium table (OP10.5), and 2× probe memory
 only if Q12 picks Kneiphof 2025.
 
-**Owner questions (OP10).**
+**Owner questions (OP10).** Answered by the owner on 2026-12-17: Q1-Q12 all **as recommended** (§13).
 
-| ID | Question | Recommendation |
+| ID | Question | Recommendation (owner 2026-12-17: every question answered as recommended) |
 |---|---|---|
 | Q1 | Naming: this phase as **OP10 Optical features**, Skyrim content renumbered **OP11** (done in the docs on 2026-12-17), or another name. | As done. |
 | Q2 | Make `ANISOTROPY` and `THIN_FILM` built-in kinds, so every host (SARP included) gets them, instead of opt-in through `RegisterGltfExtensionKinds` (W128). The cost is the Fresnel and Frame dispatch compiled into every lighting path. | Built in, once OP10.1 measures the dispatch's cost on SaveLab and finds it under the 1% rule; tiles without extensions already skip it by classification. |
@@ -2573,6 +2626,7 @@ only if Q12 picks Kneiphof 2025.
 | OP9.1 follow-ups (2026-12-15) | What OP9.1 left: the energy-correct `Sink` (W67), the single baked table set and Slab's Turquin compensation, the remaining reciprocity error | Decided 2026-12-15 by the orchestrator under the owner's delegation, at OP9.2's start: (1) W67's energy-correct `Sink` is done in OP9.3, alongside `fold`, whose `Mix(Exact)` combine is brought to budget by the same fit; (2) the single baked table set compiled into SlabCore is kept; (3) replacing Slab's Turquin compensation with a reciprocal one (reciprocal Kulla-Conty, the rest of the reciprocity error) is held for the owner (decided 2026-12-15: replaced, row "Reciprocal compensation"). W67 was attempted in OP9.3 and not landed (Cutover W67). |
 | OP9 Q1-Q4 (2026-12-15) | The OP9 owner questions (§11.5) | Answered by the owner 2026-12-15: Q1 (c) scoped: only the Materials module links MaterialX at run time (`ORGMaterialsMtlx`), `.mtlx` documents load directly, no offline node-table format; every other module and library stays free of MaterialX; amends OD14; the provider libraries' XML subset reader moves onto MaterialX in OP9.7. Q2 (b): content caches store the material's source; the program set is a separate archive keyed by program identity and generator version; amends OD9. Q3 (a): today's eight extensions plus iridescence and anisotropy; `dispersion` and `diffuse_transmission` refused with a diagnostic; `KHR_materials_variants` out of scope. Q4: both terrain forms are kept; OP9.4 delivers a somewhat complex example of each and records LS6's measurement without deleting either. |
 | Reciprocal compensation (2026-12-15) | Slab's Turquin multiple-scattering term, the remaining reciprocity error (0.08 at roughness 0.3 up to 0.56 at 1 on rough metals) | Decided by the owner 2026-12-15: replace it with a reciprocal energy-compensation term (Kulla-Conty style). New stage OP9.3b, before OP9.4, so that the demo and SaveLab references are retaken once before the terrain work. |
+| OP10 Q1-Q12 (2026-12-17) | The OP10 owner questions (§11.7) | Answered by the owner 2026-12-17: all twelve as recommended. Q1 the naming as done; Q2 `ANISOTROPY` and `THIN_FILM` built in once OP10.1 measures the dispatch under the 1% rule; Q3 haze (a) first; Q4 local fallback; Q5 the budgets accepted; Q6 OpenPBR, standard_surface and glTF mappings, OpenPBR first, a `BR_` subsurface glTF extension for fixtures only; Q7 dispersion lifted in OP10.9; Q8 references retaken per stage; Q9 as listed; Q10 Burley plus thickness; Q11 retroreflection left until OpenPBR ships it; Q12 (a) as a bounded prototype, then (b), (c) the fallback. |
 
 ## 14. Risks
 
@@ -2745,7 +2799,9 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | CS3e (DLSS constants, evaluation slots, union-independent closest hits) | Done 2026-12-17, uncommitted | §11.6 "As built, CS3e". **Built:** the DLSS constants error fixed at its cause; evaluation slots; union-independent closest hits (option A). **Found:** the upscaler's ahead allocation failing (fixed in CS5). **Read, open:** new casters' missing sun shadows (fixed in CS4). **Checks:** build (all and the demo), ctest 195 of 195, demo preprocess (88 programs, 0 gaps), the full default demo set once (fails only on the missing-shadow signature, `gltf-extensions` and `usd-materials` base steps; both pass alone), 37 path traced launches of the DLSS-constants scenarios without the error (the race itself did not recur), cost twice interleaved (one 2 microsecond flag per run, on different passes each time: noise at the cost step's 0.005 ms floor), SARP full preprocess (the content fingerprint covers `ShaderArtifactCompilation.cpp`; 924 s, 0 gaps) and one SaveLab census launch (0 compiled; `EvaluateMaterialGroupsPass` +5.4% against the stage start of 2026-12-16, from another session, the unattributed drift the brief names; no interleaved pre/post possible with the fingerprint changed). |
 | CS4 (missing sun shadows after a scene change, workarounds) | Done 2026-12-17 | §11.6 "As built, CS4". **Built:** moved and settled casters reported against the published instance transforms; three workarounds removed (CLod pick record host words, the codegen test's host defines, the land form's RVT bake variant left to first use). **Kept:** W118, W119. **Opened:** D128, D129. **Checks:** build (demo and 116 test executables), ctest 195 of 195, `MaterialsCodegenGpuTests` on the hardware GPU and on WARP (uncached, 86 of 86), demo preprocess (88 programs, 0 gaps), a deterministic repro of the missing shadows (run 20261217_133146), the full default demo set twice (20261217_134755: one A/A-noise miss in `custom-surface` w1 against ground, p99_abs 0.06503 against 0.065, a scenario with no moving object; 20261217_141404: 115 of 115), SARP deploy and full preprocess (20261217_143909: 48 programs, 0 gaps) and SaveLab (20261217_144154: 0 compiled in every pose; `EvaluateMaterialGroupsPass` within session drift, no interleaved pre/post). |
 | CS5 (upscaler ahead allocation, capture stalls, VSM history, row cleanup) | Done 2026-12-17 | §11.6 "As built, CS5". **Built:** the upscaler's stand-in constants set on all three Streamline frame slots (every configuration allocates ahead; a failure names the options, tags and constants results); large readbacks copied on a worker and capture conversions and writes outside the job's lock; every fixed and closed D/W/C row removed from the docs, the code's citations of them restated inline or dropped. **Attempted, reverted:** D128 (a continued VSM page cache loses most of `record-list-coverage`'s card shadow), W119 (one per-layer body with scalar context: +12% census, +18% terrain, interleaved, run 20261217_155840). **Kept:** W10 (one launch of 52 with slow answers, behind a 443 ms submission). **Checks:** build (demo and 116 test executables), ctest 195 of 195 (twice: after the comment edits and on the final tree, run 20261217_172124), demo preprocess (88 programs, 0 gaps, 0 compiled after the comment edits), the full default demo set with the D128 attempt (20261217_161144 and 20261217_165939: every check but `record-list-coverage`'s shadow comparison), the final tree's VSM and readback scenarios (20261217_172124: 13 of 13, `record-list-coverage` 229 against 238, no slow answers, no ahead-allocation failure), SARP deploy, full preprocess and SaveLab (see the handoff's deployed state). |
-| OP10 staging (optical features) | Planned 2026-12-17; references researched 2026-12-17 (§11.7 "References"); owner questions OP10 Q1-Q12 open (§11.7) | Ordered ahead of Skyrim content by the owner (2026-12-17). Nine stages in §11.7: OP10.1 anisotropy and thin film completed; OP10.2 Fresnel and coat corrections (F82, the coat's effect on the base); OP10.3 specular haze, glints and sheen in IBL; OP10.4 the interior contract (transmission lobe, interior extension, layout 9, the path tracer through surfaces; identical-image A/B); OP10.5 thin-walled, diffuse transmission, thin scattering medium; OP10.6 subsurface parameters, local fallback and the path-traced random-walk reference; OP10.7 subsurface on hardware ray tracing (Zhang and d'Eon 2025); OP10.8 screen-space subsurface without it; OP10.9 specular transmission, volume, dispersion and the close-out. The survey found §11's claim that optical extensions need no storage or compiler work wrong for transmission, thin-walled translucency and subsurface (§11.7). Opened D131 (USD description path drops optical inputs silently). |
+| OP10 staging (optical features) | Planned 2026-12-17; references researched 2026-12-17 (§11.7 "References"); owner questions OP10 Q1-Q12 answered 2026-12-17, all as recommended (§13) | Ordered ahead of Skyrim content by the owner (2026-12-17). Nine stages in §11.7: OP10.1 anisotropy and thin film completed; OP10.2 Fresnel and coat corrections (F82, the coat's effect on the base); OP10.3 specular haze, glints and sheen in IBL; OP10.4 the interior contract (transmission lobe, interior extension, layout 9, the path tracer through surfaces; identical-image A/B); OP10.5 thin-walled, diffuse transmission, thin scattering medium; OP10.6 subsurface parameters, local fallback and the path-traced random-walk reference; OP10.7 subsurface on hardware ray tracing (Zhang and d'Eon 2025); OP10.8 screen-space subsurface without it; OP10.9 specular transmission, volume, dispersion and the close-out. The survey found §11's claim that optical extensions need no storage or compiler work wrong for transmission, thin-walled translucency and subsurface (§11.7). Opened D131 (USD description path drops optical inputs silently). |
+| OP10.1 (anisotropy and thin film completed) | Done 2026-12-17, uncommitted | §11.7 "As built, OP10.1". **Built:** anisotropic VNDF sampling by bounded spherical caps mixed with the baked isotropic lobe; Cocco 2024 anisotropic image-based light and guide; the thin film filtered over the lobe (`ImageFactor`); OpenPBR and standard_surface anisotropy and thin film; `THIN_FILM`, `ANISOTROPY` built in; D131's report bit. **Retired:** W128, W134, W157's sampling part, D131. **Opened:** W166, W167, W171, D132. **Retakes:** the demo's 14 path traced references (sampler noise, unbiased); SaveLab's `terrain-pt` awaits the owner. |
+| OP10.2 (Fresnel and coat corrections) | Done 2026-12-17, uncommitted | §11.7 "As built, OP10.2". **Built:** kind `F82` (OpenPBR/Hoffman, `color82`, `exponent`) with the GGX table's third channel for image-based light; OpenPBR's metal `specular_color` as an F82 edge tint; OpenPBR coat F0 and roughening; standard_surface `coat_affect_*`; the demo's `optical` USD row. **Opened:** W168, W169, W170. D131's lowering is OP10.9's (the description path's dropped inputs, not this stage's importer code). |
 | OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
 
 Open issues (not blocking a gate):

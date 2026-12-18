@@ -234,7 +234,8 @@ float3 LightingSurfaceEmission(FormSurface s, float3 v)
 // the screen-space or ray traced reflection sample instead when the caller has one. AO: the diffuse AO with Jimenez's
 // multi-bounce on the diffuse, Lagarde's specular occlusion with multi-bounce on F0.
 void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albedo, SlabSurfaceResponse through, bool bend, bool traced, float3 v, float3 bentNormal,
-    float diffuseAO, uint environmentIndex, bool diffuse, bool specular, bool hasTracedSample, float3 tracedSample, inout SlabLightingResponse result)
+    float diffuseAO, uint environmentIndex, bool diffuse, bool specular, bool hasTracedSample, float3 tracedSample, bool shaped, SlabFrame lobeFrame, float2 lobeAlphas,
+    inout SlabLightingResponse result)
 {
     const float muV = dot(closure.normal, v);
     if (muV <= 0.0f)
@@ -262,6 +263,12 @@ void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albed
         else if (closure.kind == SLAB_CLOSURE_KIND_FUZZ)
         {
             radiance = SlabSheenPrefilteredRadiance(closure, v, environments[environmentIndex].prefilteredCubemapDescriptorIndex);
+        }
+        else if (shaped)
+        {
+            // A Frame extension's anisotropic lobe (OP10.1, W134 retired): taps along its major axis (IBL.hlsli).
+            radiance = prefilteredRadianceAnisotropic(lobeFrame.t, lobeFrame.b, lobeFrame.n, v, lobeAlphas,
+                environments[environmentIndex].prefilteredCubemapDescriptorIndex);
         }
         else
         {
@@ -298,8 +305,11 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
             {
                 continue;
             }
+            SlabFrame lobeFrame;
+            float2 lobeAlphas;
+            const bool shaped = MaterialsLightingClosureLobe(s.lit, i, lobeFrame, lobeAlphas);
             FormSurfaceClosureIBL(closure, MaterialsLightingImageAlbedo(s.lit, i, closure, dot(closure.normal, v)), FormSurfaceImageTransfer(s.lit, i, v, tauMean), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
-                bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, result);
+                bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, shaped, lobeFrame, lobeAlphas, result);
         }
         return result;
     }
@@ -307,12 +317,13 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     SlabSurfaceResponse one;
     one.diffuse = 1.0f.xxx;
     one.specular = 1.0f.xxx;
-    FormSurfaceClosureIBL(s.simple, SlabClosureKindAlbedo(s.simple, dot(s.simple.normal, v)), one, true, true, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample,
+    FormSurfaceClosureIBL(s.simple, SlabClosureKindAlbedo(s.simple, dot(s.simple.normal, v)), one, true, true, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, false, SlabMakeFrame(s.simple.normal), 0.0f.xx,
         result);
     return result;
 }
 
-// The stochastic guide's importance proxy (SlabSurfaceMakeGuide's, per closure: directional albedos at V with the transfer).
+// The stochastic guide's importance proxy (SlabSurfaceMakeGuide's, per closure: directional albedos at V with the transfer). A closure
+// with Fresnel or Frame extensions is read baked (MaterialsLightingImageClosure, OP10.1): an anisotropic lobe at its RMS roughness.
 struct FormSurfaceGuide
 {
     SlabSurfaceGuideClosure closures[FORM_SURFACE_MAX_CLOSURES];
@@ -349,7 +360,7 @@ FormSurfaceGuide FormSurfaceMakeGuide(FormSurface s, float3 v)
         [loop]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            const SlabSurfaceGuideClosure g = FormSurfaceGuideClosure(MaterialsLightingClosureAt(s.lit, i), FormSurfaceAlbedoTransfer(s.lit, i, v), v);
+            const SlabSurfaceGuideClosure g = FormSurfaceGuideClosure(MaterialsLightingImageClosure(s.lit, i), FormSurfaceAlbedoTransfer(s.lit, i, v), v);
             [unroll]
             for (uint k = 0; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
             {

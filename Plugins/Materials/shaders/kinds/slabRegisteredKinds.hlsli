@@ -172,6 +172,15 @@ float3 SlabRegisteredExtensionKindFresnelFactor(SlabSurfaceExtension e, float3 f
     }
 }
 
+float3 SlabRegisteredExtensionKindImageFactor(SlabSurfaceExtension e, float3 f0, float3 f90, float muV, float roughness)
+{
+    switch (e.kind)
+    {
+    default:
+        return 1.0f.xxx;
+    }
+}
+
 SlabFrame SlabRegisteredExtensionKindTangentFrame(SlabSurfaceExtension e, SlabFrame frame)
 {
     switch (e.kind)
@@ -187,6 +196,15 @@ float SlabRegisteredExtensionKindFrameModulation(SlabSurfaceExtension e, float a
     {
     default:
         return 1.0f;
+    }
+}
+
+float2 SlabRegisteredExtensionKindLobeAlphas(SlabSurfaceExtension e, float alpha)
+{
+    switch (e.kind)
+    {
+    default:
+        return alpha.xx;
     }
 }
 

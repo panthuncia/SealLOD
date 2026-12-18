@@ -92,4 +92,67 @@ float3 prefilteredRadiance(float3 reflection, float roughness, unsigned int pref
     return specularSample.rgb;
 }
 
+#define IBL_ANISOTROPIC_TAPS 4
+
+// The prefiltered environment over an anisotropic GGX lobe (OP10.1): Cocco, Zanni and Chermain, "Anisotropic Specular
+// Image-Based Lighting Based on BRDF Major Axis Sampling", CGF 43(7), 2024, ported from the authors' shader (AnisotropyEditor
+// src/Render/Shaders/fast.frag, MIT). The lobe's slope-space confidence ellipse (radii alpha / sqrt 2 along t and b) gives,
+// analytically, the half vectors at its major axis' ends and its minor axis' width; IBL_ANISOTROPIC_TAPS reflections spaced along
+// the major axis read the existing prefiltered probe at a roughness from the minor width and the taps' spacing. The authors map
+// that width to a mip by sqrt; here it becomes the probe's perceptual roughness, scaled so an isotropic lobe at normal
+// incidence reads its own roughness. t, b, n: the lobe's turned frame; v the view (world); alphas along t and b.
+float3 prefilteredRadianceAnisotropic(float3 t, float3 b, float3 n, float3 v, float2 alphas, unsigned int prefilteredEnvironmentDescriptorIndex)
+{
+    const float3 wo = float3(dot(v, t), dot(v, b), dot(v, n));
+    const float2 elp = max(alphas, 1.0e-4f) * 0.70710678f;
+    // The major axis' angle on the ellipse: the roots of the distance to the reflection's centre.
+    const float r2x = elp.x * elp.x;
+    const float r2y = elp.y * elp.y;
+    const float2 wo2 = wo.xy * wo.xy;
+    const float p0 = 2.0f * wo.x * wo.y * elp.x * elp.y;
+    const float p1 = wo2.x * (r2x * r2y + r2y) - wo2.y * (r2x * r2y + r2x) + r2x - r2y;
+    const float p2 = -p0 * (r2y + 1.0f);
+    const float p3 = p0 * p2 * (r2x + 1.0f);
+    const float disc = sqrt(max(p1 * p1 - p3, 0.0f));
+    const float root0 = p2 == 0.0f ? step(0.0f, p1) * (PI / 2.0f) : atan((p1 + disc) / p2);
+    const float root1 = p2 == 0.0f ? root0 + PI / 2.0f : atan((p1 - disc) / p2);
+    const float2 a0 = elp * float2(cos(root1), sin(root1));
+    float3 wm0 = normalize(float3(-a0, 1.0f));
+    float3 wm1 = normalize(float3(a0, 1.0f));
+    // Keep the taps' reflections above the horizon.
+    {
+        const float q0 = wm1.x * wo.x + wm1.y * wo.y;
+        const float q1 = max(wo.z * (1.0f - wm1.z * wm1.z), 1.0e-8f);
+        const float q2 = sqrt(max(q0 * q0 + wo.z * q1, 0.0f));
+        const float t0 = max(0.5f + wm1.z * (q0 - q2) / (2.0f * q1), 0.0f);
+        const float t1 = min(0.5f + wm1.z * (q0 + q2) / (2.0f * q1), 1.0f);
+        const float3 first = wm0;
+        wm0 = normalize(lerp(wm0, wm1, t0));
+        wm1 = normalize(lerp(first, wm1, t1));
+        const float angleDelta = (t0 > 0.0f ? t0 : t1 - 1.0f) * (root0 - root1);
+        const float min0t = root0 + angleDelta;
+        const float min1t = root0 - angleDelta + PI;
+        const float3 min0Normal = normalize(float3(-elp * float2(cos(min0t), sin(min0t)), 1.0f));
+        const float3 min1Normal = normalize(float3(-elp * float2(cos(min1t), sin(min1t)), 1.0f));
+        const float minLength = length(reflect(-wo, min0Normal) - reflect(-wo, min1Normal));
+        const float maxLength = max(length(reflect(-wo, wm0) - reflect(-wo, wm1)), 1.0e-6f);
+        // Shift the major axis' ends inward by the minor width, which the probe's filter covers.
+        const float ratio = saturate((maxLength - minLength) / maxLength);
+        const float3 wc = normalize(wm0 + wm1);
+        wm0 = normalize(wc + ratio * (wm0 - wc));
+        wm1 = normalize(wc + ratio * (wm1 - wc));
+        const float sampleWidth = 0.5f * max(minLength, 2.3f * maxLength / float(IBL_ANISOTROPIC_TAPS));
+        const float roughness = saturate(sqrt(sampleWidth * 0.70710678f));
+        float3 sum = 0.0f.xxx;
+        [unroll]
+        for (uint k = 0; k < IBL_ANISOTROPIC_TAPS; ++k)
+        {
+            const float3 wm = normalize(lerp(wm0, wm1, float(k) / float(IBL_ANISOTROPIC_TAPS - 1)));
+            const float3 wi = reflect(-wo, wm);
+            sum += prefilteredRadiance(normalize(t * wi.x + b * wi.y + n * wi.z), roughness, prefilteredEnvironmentDescriptorIndex);
+        }
+        return sum * (1.0f / float(IBL_ANISOTROPIC_TAPS));
+    }
+}
+
 #endif // __IBL_HLSLI__

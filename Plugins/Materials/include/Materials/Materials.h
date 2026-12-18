@@ -30,7 +30,7 @@ inline constexpr std::string_view kResourcePrefix = "Materials::";
 namespace res {
     namespace Slab {
         // The lookup tables (LookupTables()): directional albedos and moments the closures read. Persistent, read-only.
-        inline constexpr std::string_view GgxAlbedo = "Materials::Slab::GgxAlbedo";             // R32G32_Float
+        inline constexpr std::string_view GgxAlbedo = "Materials::Slab::GgxAlbedo";             // R32G32B32A32_Float: a, b, F82 c, 0
         inline constexpr std::string_view FonAlbedo = "Materials::Slab::FonAlbedo";             // R32_Float
         inline constexpr std::string_view SpecularMoments = "Materials::Slab::SpecularMoments"; // R32G32_Float
         inline constexpr std::string_view FuzzTable = "Materials::Slab::FuzzTable";             // R32G32B32A32_Float

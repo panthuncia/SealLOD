@@ -18,6 +18,13 @@ float2 SlabLightingLoadGgx(uint i)
     return table.Load(int3(i % SLAB_TABLE_MU, i / SLAB_TABLE_MU, 0));
 }
 
+// GgxAlbedo's z: the F82 term (OP10.2; the texture is R32G32B32A32, a, b, c, 0).
+float SlabLightingLoadGgxF82(uint i)
+{
+    Texture2D<float4> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::GgxAlbedo)];
+    return table.Load(int3(i % SLAB_TABLE_MU, i / SLAB_TABLE_MU, 0)).z;
+}
+
 float SlabLightingLoadFon(uint i)
 {
     Texture2D<float> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::FonAlbedo)];
@@ -37,6 +44,7 @@ float4 SlabLightingLoadFuzz(uint i)
 }
 
 #define SLAB_TABLE_GGX(i) SlabLightingLoadGgx(i)
+#define SLAB_TABLE_GGX_F82(i) SlabLightingLoadGgxF82(i)
 #define SLAB_TABLE_FON(i) SlabLightingLoadFon(i)
 #define SLAB_TABLE_AVERAGE(i) SlabLightingLoadAverage(i)
 #define SLAB_TABLE_FUZZ(i) SlabLightingLoadFuzz(i)
