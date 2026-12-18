@@ -1,8 +1,9 @@
 #include "SlabCore/SlabKinds.h"
 
 // The materials module's own extension kinds (OP9.5b; SlabKinds.h): THIN_FILM (Fresnel) and ANISOTROPY (Frame) for glTF, F82
-// (Fresnel, OP10.2) and INTERIOR (Interior, OP10.4). Their HLSL twins are the module's shaders/include/slabExtensionThinFilm.hlsli,
-// slabExtensionAnisotropy.hlsli, slabExtensionF82.hlsli and slabExtensionInterior.hlsli; Encode is in float or integer arithmetic
+// (Fresnel, OP10.2), INTERIOR and DIFFUSE_TRANSMISSION (Interior, OP10.4 and OP10.5). Their HLSL twins are the module's
+// shaders/include/slabExtensionThinFilm.hlsli, slabExtensionAnisotropy.hlsli, slabExtensionF82.hlsli, slabExtensionInterior.hlsli
+// and slabExtensionDiffuseTransmission.hlsli; Encode is in float or integer arithmetic
 // so both write the same bits.
 
 #include <algorithm>
@@ -405,10 +406,60 @@ namespace slab {
 			}
 		};
 
+		// ---- DIFFUSE_TRANSMISSION (OP10.5) ----
+
+		// A colour clamped to [0, 1] in ten bits a channel, red low (slabExtensionDiffuseTransmission.hlsli SlabDiffuseTransmissionEncodeColor).
+		uint32_t EncodeColor10(float r, float g, float b) {
+			const auto q = [](float x) { return uint32_t(std::floor(std::clamp(x, 0.0f, 1.0f) * 1023.0f + 0.5f)); };
+			return q(r) | (q(g) << 10) | (q(b) << 20);
+		}
+
+		class DiffuseTransmissionExtensionModel final : public ExtensionKindModel {
+		public:
+			ExtensionKind Id() const override { return static_cast<ExtensionKind>(kDiffuseTransmissionExtensionId); }
+			std::string_view Name() const override { return "DIFFUSE_TRANSMISSION"; }
+			std::string_view HlslType() const override { return "SlabExtensionDiffuseTransmission"; }
+			std::string_view HlslInclude() const override { return "MaterialsShaders/include/slabExtensionDiffuseTransmission.hlsli"; }
+			ExtensionInterface Interface() const override { return ExtensionInterface::Interior; }
+			uint32_t Units() const override { return 1; }
+
+			// A thin sheet with no medium: the path continues outside, on the far side. Its diffuse transmission at full strength.
+			SurfaceInterior Interior(const SurfaceExtension& e) const override {
+				SurfaceInterior m;
+				m.thinWalled = true;
+				const double t = std::clamp(e.payload[3], 0.0, 1.0);
+				m.diffuseTransmissionWeight = t;
+				m.diffuseTransmission = Vec3{ e.payload[0], e.payload[1], e.payload[2] } * t;
+				return m;
+			}
+
+			std::vector<KindRecordInput> ParameterInputs() const override {
+				return { { "weight", 1, false, { 0.0, 0.0, 0.0, 0.0 } }, { "color", 3, true, { 1.0, 1.0, 1.0, 0.0 } } };
+			}
+
+			// parameters: the weight (0) clamped to [0, 1] as a unorm16, the colour (white) clamped to [0, 1] in ten bits a channel.
+			KindWords Encode(std::span<const double> p) const override {
+				const auto at = [&](size_t i, float fallback) { return i < p.size() ? float(p[i]) : fallback; };
+				const uint32_t weight = uint32_t(std::floor(std::clamp(at(0, 0.0f), 0.0f, 1.0f) * 65535.0f + 0.5f));
+				return { 0u, weight, EncodeColor10(at(1, 1.0f), at(2, 1.0f), at(3, 1.0f)), 0u, 0u, 0u, 0u, 0u };
+			}
+
+			KindPayload PayloadOf(const KindWords& w) const override {
+				const auto channel = [&](uint32_t shift) { return double(float((w[2] >> shift) & 1023u) * (1.0f / 1023.0f)); };
+				return { channel(0), channel(10), channel(20), double(float(w[1] & 0xffffu) * (1.0f / 65535.0f)), 0, 0, 0, 0, 0, 0, 0, 0 };
+			}
+
+			std::vector<SurfaceExtension> ExampleExtensions() const override {
+				return { MakeDiffuseTransmissionExtension(0.5, { 0.4, 0.8, 0.2 }), MakeDiffuseTransmissionExtension(1.0, { 1.0, 1.0, 1.0 }),
+					MakeDiffuseTransmissionExtension(0.3, { 0.9, 0.6, 0.3 }, 0, 0.5) };
+			}
+		};
+
 		const ThinFilmExtensionModel kThinFilm;
 		const AnisotropyExtensionModel kAnisotropy;
 		const F82ExtensionModel kF82;
 		const InteriorExtensionModel kInterior;
+		const DiffuseTransmissionExtensionModel kDiffuseTransmission;
 
 	} // namespace
 
@@ -474,11 +525,24 @@ namespace slab {
 		return e;
 	}
 
+	const ExtensionKindModel& DiffuseTransmissionExtension() { return kDiffuseTransmission; }
+
+	SurfaceExtension MakeDiffuseTransmissionExtension(double weight, Vec3 color, uint32_t closure, double strength) {
+		SurfaceExtension e;
+		e.kind = kDiffuseTransmission.Id();
+		e.payload = kDiffuseTransmission.PayloadOf(kDiffuseTransmission.Encode(std::vector<double>{ weight, color.x, color.y, color.z }));
+		e.closure = closure;
+		e.strength = strength;
+		return e;
+	}
+
 	SurfaceInterior ScaledInterior(const SurfaceExtension& e) {
 		SurfaceInterior m = KindOf(e).Interior(e);
 		const double s = std::clamp(e.strength, 0.0, 1.0);
 		m.sigmaA = m.sigmaA * s;
 		m.sigmaS = m.sigmaS * s;
+		m.diffuseTransmission = m.diffuseTransmission * s;
+		m.diffuseTransmissionWeight *= s;
 		return m;
 	}
 

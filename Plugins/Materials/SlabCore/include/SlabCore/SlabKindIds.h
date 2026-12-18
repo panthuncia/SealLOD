@@ -40,6 +40,9 @@ namespace slab {
 	// INTERIOR (OP10.4): the interior extension, the medium beneath a closure (ExtensionInterface::Interior). Registered with the
 	// three above.
 	inline constexpr uint32_t kInteriorExtensionId = 29;
+	// DIFFUSE_TRANSMISSION (OP10.5): a thin-walled interior that scatters diffusely, the Slab closure's diffuse transmission (an
+	// Interior extension). Registered with the four above.
+	inline constexpr uint32_t kDiffuseTransmissionExtensionId = 30;
 
 	// An extension's parameters as its node passes them to Encode: at most this many floats (two float4 per extension in a material
 	// program, MATERIALS_EXTENSION_PARAMETER_VECTORS), whatever its stored size (Units()).

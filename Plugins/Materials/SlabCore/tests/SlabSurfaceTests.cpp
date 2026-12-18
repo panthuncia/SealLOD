@@ -634,6 +634,50 @@ namespace {
 	// slabKinds.hlsli is GenerateKindsHlsl's output (line endings aside), and the materials module's stub
 	// slabRegisteredKinds.hlsli GenerateRegisteredKindsHlsl's with nothing registered (this test registers nothing);
 	// SLAB_WRITE_KINDS_HLSL=1 rewrites both.
+	// Diffuse transmission (OP10.5): a Slab closure with a DIFFUSE_TRANSMISSION extension's fold (FoldDiffuseTransmission; this test
+	// registers no kinds, so it folds by hand: SlabRecordTests checks the model folds the extension the same way).
+	// Over the whole sphere: the closed-form albedo (reflection plus transmission) against quadrature, the white furnace (rho 1 and
+	// colour 1 at any weight conserve energy: the reflection's 1 - t plus the transmission's t), the pdf's normalization and sampling.
+	void TestDiffuseTransmission() {
+		const auto leaf = [](SlabParameters p, double weight, Vec3 color) {
+			EvaluatedSurface s = Single(p);
+			s.closures[0] = FoldDiffuseTransmission(s.closures[0], weight, color * weight);
+			return s;
+		};
+		const std::vector<NamedSurface> surfaces = {
+			{ "leaf", leaf(Params({ 0.35, 0.6, 0.2 }, Splat(0.04), 0.45), 0.5, { 0.5, 0.8, 0.25 }) },
+			{ "lampshade", leaf(Params({ 0.9, 0.85, 0.75 }, Splat(0.04), 0.8, 0.6), 0.7, { 1.0, 0.8, 0.55 }) },
+			{ "white 0.5", leaf(Params(Splat(1.0), Splat(0.04), 0.5), 0.5, Splat(1.0)) },
+			{ "white 1 metal-ish", leaf(Params(Splat(1.0), Splat(0.5), 0.3), 1.0, Splat(1.0)) },
+		};
+		double worstAlbedo = 0.0, worstFurnace = 0.0, worstNorm = 0.0, worstSampling = 0.0;
+		std::string where;
+		for (const NamedSurface& named : surfaces) {
+			const SlabSurfaceModel model(Tables(), named.surface);
+			const bool white = named.name.rfind("white", 0) == 0;
+			for (Vec3 v : Views()) {
+				const SurfaceResponse closed = model.DirectionalAlbedo(v);
+				Require(MinComponent(closed.transmission) > 0.0, named.name + ": no transmission albedo");
+				const Vec3 quadrature = SphereIntegral([&](Vec3 l) { return model.Evaluate(l, v).Total(); }, 768, 384);
+				const double error = MaxRelative(closed.Total(), quadrature, 1.0e-2);
+				if (error > worstAlbedo) { worstAlbedo = error; where = named.name; }
+				if (white) worstFurnace = (std::max)(worstFurnace, std::abs(quadrature.x - 1.0));
+				const double norm = SphereIntegral([&](Vec3 l) { return model.Pdf(l, v); }, 1024, 384);
+				worstNorm = (std::max)(worstNorm, std::abs(norm - 1.0));
+				worstSampling = (std::max)(worstSampling, MaxRelative(SampledAlbedo(model, v, 128), quadrature, 1.0e-2));
+				const SurfaceSample s = model.Sample(v, { 0.3, 0.7, 0.95 });
+				if (s.valid) Require(std::abs(s.pdf - model.Pdf(s.l, v)) <= 1.0e-12 * (std::max)(1.0, s.pdf), "sample pdf is the marginal");
+			}
+		}
+		std::printf("diffuse transmission: closed-form albedo vs sphere quadrature worst %.3g (%s), white furnace worst |1 - albedo| %.3g, "
+					"pdf normalization worst %.3g, sampled vs quadrature worst %.3g\n",
+			worstAlbedo, where.c_str(), worstFurnace, worstNorm, worstSampling);
+		Require(worstAlbedo < 1.0e-2, "diffuse transmission albedo approximation outside its bound");
+		Require(worstFurnace < 1.5e-2, "the diffuse transmission white furnace is not 1");
+		Require(worstNorm < 5.0e-3, "the mixture pdf does not integrate to 1 over the sphere");
+		Require(worstSampling < 3.0e-3, "sampling does not estimate the sphere integral of Evaluate");
+	}
+
 	void TestKindsHlslCurrent() {
 		Require(!HasRegisteredKinds(), "SlabSurfaceTests registers no kinds");
 		CheckGeneratedFile(SLAB_KINDS_HLSL_PATH, GenerateKindsHlsl(), "GenerateKindsHlsl");
@@ -653,6 +697,7 @@ int main() {
 		{ "CoverInterreflection", TestCoverInterreflection },
 		{ "FuzzFurnace", TestFuzzFurnace },
 		{ "ComposerMatchesKinds", TestComposerMatchesKinds },
+		{ "DiffuseTransmission", TestDiffuseTransmission },
 		{ "KindsHlslCurrent", TestKindsHlslCurrent },
 	};
 	(void)Tables(); // built once, in parallel, before the tests share it

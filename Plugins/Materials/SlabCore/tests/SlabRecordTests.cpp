@@ -106,6 +106,7 @@ namespace {
 		RegisterExtensionKind(AnisotropyExtension());
 		RegisterExtensionKind(F82Extension());
 		RegisterExtensionKind(InteriorExtension());
+		RegisterExtensionKind(DiffuseTransmissionExtension());
 	}
 
 	// The bounds the doc states (Materials_Storage_Layout.md §6). Each check records the worst value seen.
@@ -1066,6 +1067,60 @@ namespace {
 				}
 			}
 			std::printf("interior: %d cases (alone, with F82, at strength 0.5; F82 alone has no interior bit)\n", interiors);
+		}
+		// DIFFUSE_TRANSMISSION (OP10.5): the interior bit, a words round trip, weight within unorm16 and colour within its 10-bit codes,
+		// and the model folding it as FoldDiffuseTransmission does by hand (rho_t = strength * weight * colour; the diffuse times
+		// 1 - strength * weight), above and below the horizon.
+		{
+			int transmissions = 0;
+			const double weight = 0.6;
+			const Vec3 color{ 0.5, 0.8, 0.25 };
+			for (const SlabParameters& p : { metal, dielectric }) {
+				for (double strength : { 1.0, 0.5 }) {
+					const RecordExtension x = words(DiffuseTransmissionExtension(), { weight, color.x, color.y, color.z }, strength);
+					RecordSurface s;
+					NormalFormClosure c;
+					c.parameters = p;
+					c.weight = 1.0;
+					s.form.closures = { c };
+					s.extras.resize(1);
+					s.extras[0].normal = normal;
+					s.extras[0].extensions = { x };
+					const EncodedSurface e = EncodeSurface(s);
+					Require(DecodeRecordHeader(e.header).interior, "diffuse transmission: the interior bit");
+					const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+					Require(d.extras.size() == 1 && d.extras[0].extensions.size() == 1, "diffuse transmission: count round trip");
+					KindWords expected = x.words;
+					expected[0] &= 0x03ffffffu;
+					Require(d.extras[0].extensions[0].kind == x.kind && d.extras[0].extensions[0].words == expected, "diffuse transmission: words round trip");
+					SurfaceExtension se;
+					se.kind = x.kind;
+					se.payload = DiffuseTransmissionExtension().PayloadOf(d.extras[0].extensions[0].words);
+					se.strength = d.extras[0].extensions[0].strength;
+					const SurfaceInterior m = ScaledInterior(se);
+					Require(m.thinWalled, "diffuse transmission: thin-walled");
+					Within("diffuse transmission: weight", std::abs(m.diffuseTransmissionWeight - se.strength * weight), 1.0 / 65535.0 + 1.0e-3,
+						"unorm16 and the 6-bit strength");
+					for (int ch = 0; ch < 3; ++ch) {
+						Within("diffuse transmission: colour", std::abs(m.diffuseTransmission[ch] / (std::max)(m.diffuseTransmissionWeight, 1.0e-9) - color[ch]),
+							0.5 / 1023.0 + 1.0e-6, "10-bit codes");
+					}
+					const SlabSurfaceModel folded = surfaceOf(p, normal, { d.extras[0].extensions[0] }); // at the decoded strength
+					EvaluatedSurface byHand;
+					byHand.closures.push_back(FoldDiffuseTransmission(MakeSlabClosure(p, normal), m.diffuseTransmissionWeight, m.diffuseTransmission));
+					const SlabSurfaceModel reference(tables, byHand);
+					double w = worst(folded, reference);
+					for (double lz : { -0.9, -0.4, -0.1 }) {
+						const Vec3 l = Normalize({ 0.3, -0.2, lz }), v = Normalize({ -0.1, 0.4, 0.8 });
+						const Vec3 a = folded.Evaluate(l, v).Total(), b = reference.Evaluate(l, v).Total();
+						for (int ch = 0; ch < 3; ++ch) w = (std::max)(w, std::abs(a[ch] - b[ch]) / (std::max)(std::abs(b[ch]), 1.0e-3));
+						Require(p.diffuseAlbedo.x == 0.0 || MinComponent(b) > 0.0, "diffuse transmission: light below the horizon passes");
+					}
+					Within("diffuse transmission: the model folds the extension", w, 1.0e-12, "exact");
+					++transmissions;
+				}
+			}
+			std::printf("diffuse transmission: %d cases (metal and dielectric bases, strength 1 and 0.5)\n", transmissions);
 		}
 		std::printf("typed extensions: %d cases (thin film, anisotropy, both, with a glint)\n", cases);
 	}

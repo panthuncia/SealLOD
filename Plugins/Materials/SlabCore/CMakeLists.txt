@@ -47,6 +47,7 @@ add_library(SlabCore STATIC
     "include/SlabCore/SlabStorage.h"
     "include/SlabCore/SlabSurface.h"
     "include/SlabCore/SlabTables.h"
+    "include/SlabCore/SlabThinMedium.h"
     "include/SlabCore/SlabValidate.h"
     "src/MaterialCompiler.cpp"
     "src/MaterialCoverage.cpp"
@@ -89,6 +90,7 @@ add_library(SlabCore STATIC
     "src/SlabStorage.cpp"
     "src/SlabSurface.cpp"
     "src/SlabTables.cpp"
+    "src/SlabThinMedium.cpp"
     "src/SlabTablesBaked.cpp"
     "src/SlabTablesBaked.inc"
     "src/SlabValidate.cpp"
@@ -136,6 +138,10 @@ target_link_libraries(SlabRecordTests PRIVATE SlabCore)
 add_executable(SlabGlintTests "tests/SlabGlintTests.cpp")
 target_link_libraries(SlabGlintTests PRIVATE SlabCore)
 
+# The thin scattering medium (OP10.5): the slab random walk, its 4D table and the Kubelka-Munk tier.
+add_executable(SlabThinMediumTests "tests/SlabThinMediumTests.cpp")
+target_link_libraries(SlabThinMediumTests PRIVATE SlabCore)
+
 add_executable(SlabSurfaceTests "tests/SlabSurfaceTests.cpp")
 target_link_libraries(SlabSurfaceTests PRIVATE SlabCore)
 # The generated kinds file SlabSurfaceTests checks against GenerateKindsHlsl (and rewrites under SLAB_WRITE_KINDS_HLSL=1).
@@ -177,7 +183,7 @@ target_link_libraries(SlabReferenceTool PRIVATE SlabCore)
 add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
 target_link_libraries(SlabTablesBake PRIVATE SlabCore)
 
-foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests MaterialDerivativeTests MaterialFitCompileTests MaterialLibraryTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabSurfaceTests SlabReferenceTool SlabTablesBake)
+foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests MaterialDerivativeTests MaterialFitCompileTests MaterialLibraryTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabThinMediumTests SlabSurfaceTests SlabReferenceTool SlabTablesBake)
     set_target_properties(${_slab_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_slab_target} PRIVATE NOMINMAX)
     if(MSVC)
@@ -192,6 +198,7 @@ add_test(NAME SlabNormalFormTests COMMAND SlabNormalFormTests)
 add_test(NAME SlabFitTests COMMAND SlabFitTests)
 add_test(NAME SlabRecordTests COMMAND SlabRecordTests)
 add_test(NAME SlabGlintTests COMMAND SlabGlintTests)
+add_test(NAME SlabThinMediumTests COMMAND SlabThinMediumTests)
 add_test(NAME SlabSurfaceTests COMMAND SlabSurfaceTests)
 add_test(NAME MaterialGraphTests COMMAND MaterialGraphTests)
 add_test(NAME MaterialReferenceTests COMMAND MaterialReferenceTests)

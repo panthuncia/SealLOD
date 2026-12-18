@@ -1,7 +1,7 @@
 #ifndef TEST_KINDS_TEST_RIPPLE_HLSLI
 #define TEST_KINDS_TEST_RIPPLE_HLSLI
 
-// TEST_RIPPLE (SLAB_EXTENSION_KIND_TEST_RIPPLE, id 30): a test-only two-unit Distribution extension, S(h) = 1 + a cos(k phi_h).
+// TEST_RIPPLE (SLAB_EXTENSION_KIND_TEST_RIPPLE, id 23): a test-only two-unit Distribution extension, S(h) = 1 + a cos(k phi_h).
 // CPU twin: ../TestKinds.h TestRippleExtension. Payload p0 = (a, k); stored words: word 1 holds a, word 4 k (floats).
 
 struct SlabExtensionTestRipple : ISlabDistributionExtension

@@ -28,6 +28,8 @@
 #define FORM_SURFACE_CLASS DEFERRED_FORM_CLASS
 #if DEFERRED_FORM_CLASS == 2
 #define SLAB_SURFACE_MAX_CLOSURES 1
+// The simple class's closure comes from the guide targets, which hold no transmission (OP10.5).
+#define SLAB_SURFACE_TRANSMISSION 0
 #endif
 #endif
 #include "include/vertex.hlsli"

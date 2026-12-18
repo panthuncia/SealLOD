@@ -6,6 +6,7 @@
 // Materials_Program_Bins.md). Each pixel adds once. Undefined: one draw lights every pixel.
 #if defined(SPECULAR_IBL_CLASS) && SPECULAR_IBL_CLASS == 2
 #define FORM_SURFACE_CLASS 2
+#define SLAB_SURFACE_TRANSMISSION 0
 #endif
 #if defined(SPECULAR_IBL_CLASS) && SPECULAR_IBL_CLASS == 5
 #define MATERIALS_FORM_MAX_CLOSURES 4

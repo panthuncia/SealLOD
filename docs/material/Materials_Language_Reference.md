@@ -409,17 +409,21 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   drops one; a merge makes room for one (Materials_Fit.md). Where a plan still merges two closures with interiors, the
   values merge as any extension's (`MergeExtensions`: the first's medium, the strengths area-weighted; Materials_Cutover.md
   W178).
-- **Interior (OP10.4).** The fourth interface: the medium beneath a closure, which its transmission lobe enters. Lighting
-  never reads it (no reflection changes); the path tracer's interior (OP10.5, OP10.6, OP10.9) will. The closure contract has
-  a third lobe for it, `SLAB_LOBE_TRANSMISSION` (`EvaluateLocal` over the sphere of l, `Albedo` with a transmission
-  channel, `ClosureKindModel::Transmits`); no shipped kind transmits yet, so the lobe compiles out
-  (`SLAB_SURFACE_TRANSMISSION`) and every image is as before.
+- **Interior (OP10.4).** The fourth interface: the medium beneath a closure, which its transmission lobe enters. The closure
+  contract has a third lobe for it, `SLAB_LOBE_TRANSMISSION` (`EvaluateLocal` over the sphere of l, `Albedo` with a
+  transmission channel, `ClosureKindModel::Transmits`). Lighting reads one Interior kind, `DIFFUSE_TRANSMISSION` (OP10.5): the
+  Slab kind transmits since OP10.5, its lobe a Lambert across the surface, f_t = rho_t / pi (1 - E(mu_v)) (1 - E(|mu_l|)) /
+  (1 - E_avg), so a pixel with it is lit from both sides (deferred, stochastic, forward and image-based light on -N; the light's
+  shadow is looked up from the lit side) and the path tracer samples it and continues across the wall. `INTERIOR`'s media wait
+  for the path tracer's interior (OP10.6, OP10.9).
 - **Kinds.** `THIN_FILM` (Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`), `ANISOTROPY` (Frame,
   `KHR_materials_anisotropy`, node `br_ext_anisotropy`; its direction is in its payload, W125) and `F82` (Fresnel, node
   `br_ext_f82`: OpenPBR's F82-tint with Hoffman 2023's exponent, inputs `color82` and `exponent`, as MaterialX's
   `generalized_schlick_bsdf` states them; OP10.2) and `INTERIOR` (Interior, node `br_ext_interior`, OP10.4: inputs
   `absorption` and `scattering` (color3, 1/m), `anisotropy` (Henyey-Greenstein g) and `thin_walled`; 16 B, Storage
-  Layout §5.6). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
+  Layout §5.6) and `DIFFUSE_TRANSMISSION` (Interior, node `br_ext_diffuse_transmission`, OP10.5: inputs `weight` (float, 0)
+  and `color` (color3, 1); weight t of the closure's diffuse goes through the surface as a Lambert lobe of colour c, the rest
+  reflects; thin-walled; 16 B, Storage Layout §5.6). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
   registers them for every host (`materials::RegisterBuiltInExtensionKinds()`, `Materials/MaterialKinds.h`).
   `br_gltf_material` puts the glTF ones over the base, before the coat and sheen.
 - **Surface shaders (OP10.1, OP10.2).** OpenPBR `specular_roughness_anisotropy` (along `geometry_tangent`) and standard_surface
@@ -428,7 +432,14 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   to `THIN_FILM`. OpenPBR's metal `specular_color` is its edge tint, `F82` with `color82` = mix(1, specular_color,
   base_metalness). Under an OpenPBR coat the base dielectric's IOR is relative to the coat's and its roughness rises
   (min(1, r^4 + 2 x rc^4)^(1/4)), both by the coat's weight; standard_surface's `coat_affect_roughness` and `coat_affect_color`
-  are MaterialX's. The coats' own anisotropy is not lowered (Materials_Cutover.md W166). A closure holds two extensions: a third
+  are MaterialX's. The coats' own anisotropy is not lowered (Materials_Cutover.md W166). Thin-walled subsurface (OP10.5)
+  lowers to `DIFFUSE_TRANSMISSION` over the base: OpenPBR (`geometry_thin_walled` true, `subsurface_weight` w,
+  `subsurface_color` S, `subsurface_scatter_anisotropy` g) transmits t = w (1 + g) / 2 of colour S and reflects the rest, the
+  base colour rewritten so the reflection is (1 - w) base + w S (1 - g) / 2 (OpenPBR §7's thin lobe; the radius means nothing
+  on a thin wall); standard_surface (`thin_walled` true) transmits t = `subsurface` of colour `subsurface_color` (its
+  `translucent_bsdf`). Both scale the colour by 1 - metalness. A connected `thin_walled` selects no structure; a volumetric
+  subsurface (thin_walled false) is OP10.6 and is refused until then. glTF `KHR_materials_diffuse_transmission` lowers the
+  same way (the colour times 1 - metallic). A closure holds two extensions: a third
   (anisotropy, a film and an edge tint together) is dropped by the compiler with a warning.
 
 ### 1.11 Provider libraries and the program-set archive (OP9.7)

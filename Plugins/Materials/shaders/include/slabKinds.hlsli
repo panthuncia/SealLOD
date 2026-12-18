@@ -22,7 +22,7 @@
 #define SLAB_EXTENSION_INTERFACE_INTERIOR 3u
 // Closure kinds among these whose transmission lobe can scatter (ClosureKindModel::Transmits); slabSurface.hlsli adds the
 // registered ones' (SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT) and compiles the lobe only when some exist.
-#define SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT 0u
+#define SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT 1u
 
 // A closure kind: a BSDF with three lobes, SLAB_LOBE_SPECULAR answering in the specular channel, SLAB_LOBE_DIFFUSE in the diffuse
 // and SLAB_LOBE_TRANSMISSION (l below the horizon, OP10.4) in the transmission channel.

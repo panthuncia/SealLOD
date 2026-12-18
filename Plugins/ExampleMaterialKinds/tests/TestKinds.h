@@ -1,5 +1,5 @@
 #pragma once
-// Test-only slab kinds (OP8.1): TEST_RIPPLE (id 30), a two-unit Distribution extension (S = 1 + a cos(k phi_h), mean 1 under any
+// Test-only slab kinds (OP8.1): TEST_RIPPLE (id 23; 26-30 are the materials module's built-in extensions), a two-unit Distribution extension (S = 1 + a cos(k phi_h), mean 1 under any
 // isotropic D), and TEST_VEIL (id 31), a closure kind with a 32-byte record and its own cover role (a grey veil transmitting T
 // one way). TEST_VEIL's BSDF is the Slab kind's on its base, so it reads the GGX tables (the CPU reference evaluates kinds with
 // the baked tables). SlabKindGenericTests checks them on the CPU; BasicRenderer's SlabKindGenericGpuTests and MaterialsSurfaceGpuTests
@@ -23,7 +23,7 @@ namespace test_kinds {
 	// strength bits are the encoder's, so a is stored in word 1).
 	class TestRippleExtension final : public ExtensionKindModel {
 	public:
-		ExtensionKind Id() const override { return static_cast<ExtensionKind>(30); }
+		ExtensionKind Id() const override { return static_cast<ExtensionKind>(23); }
 		std::string_view Name() const override { return "TEST_RIPPLE"; }
 		std::string_view HlslType() const override { return "SlabExtensionTestRipple"; }
 		std::string_view HlslInclude() const override { return "TestKinds/testRipple.hlsli"; }

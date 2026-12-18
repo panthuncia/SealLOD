@@ -1129,6 +1129,36 @@ namespace {
 		Require(a.Ok() && b.Ok() && a.program->hash == b.program->hash, "unregistered glTF extensions change the program");
 	}
 
+	// KHR_materials_diffuse_transmission (OP10.5) with DIFFUSE_TRANSMISSION registered: builds, compiles, evaluates as its source and
+	// generates HLSL, textured or not; the base closure carries the extension at the material's weight.
+	void TestGltfDiffuseTransmission() {
+		Require(DiffuseTransmissionAvailable(), "the diffuse transmission kind is not registered");
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		GltfMaterialArguments g = GltfTextured();
+		g.name = "gltf diffuse transmission";
+		g.diffuseTransmission = true;
+		g.diffuseTransmissionFactor = 0.6;
+		g.diffuseTransmissionColorFactor = { 0.5, 0.8, 0.25 };
+		GltfMaterialArguments textured = g;
+		textured.name = "gltf diffuse transmission textured";
+		textured.diffuseTransmissionTexture = Slot("dt.png");
+		textured.diffuseTransmissionTexture.channels[0] = 3;
+		textured.diffuseTransmissionColorTexture = Slot("dt_color.png");
+		for (const GltfMaterialArguments* m : { &g, &textured }) {
+			const MaterialGraph graph = BuildGltfMaterial(*m);
+			const CompileResult r = CompileMaterial(graph, Host(), options);
+			Require(r.Ok() && !HasErrors(r.diagnostics), m->name + ": does not compile:\n" + FormatDiagnostics(r.diagnostics) + DumpMaterialGraph(graph));
+			RequireEquivalent(graph, r, m->name);
+			Require(GenerateProgramHlsl(*r.program, Host()).ok, m->name + ": no HLSL");
+		}
+		const ReferenceMaterial e = Evaluate(BuildGltfMaterial(g), Inputs());
+		Require(!e.closures.empty() && e.closures[0].extensions.size() == 1 && uint32_t(e.closures[0].extensions[0].kind) == kDiffuseTransmissionExtensionId,
+			"the base closure does not carry the diffuse transmission");
+		const SurfaceInterior m = ScaledInterior(e.closures[0].extensions[0]);
+		Require(m.thinWalled && std::abs(m.diffuseTransmissionWeight - 0.6) < 1e-4, "the diffuse transmission's weight");
+	}
+
 	// With THIN_FILM and ANISOTROPY registered: the extensions build, compile, evaluate as their source and generate HLSL, textured
 	// or not; the base closure carries both (inner first) with the stated payloads, the direction the rotated tangent; the
 	// extensions are structure (a new program), their values are not; factor and strength 0 leave the lighting factors 1.
@@ -1561,13 +1591,14 @@ int main() {
 		std::printf("[FAIL] gltf extensions unregistered: %s\n", e.what());
 		return EXIT_FAILURE;
 	}
-	for (const ExtensionKindModel* kind : { &ThinFilmExtension(), &AnisotropyExtension() }) {
+	for (const ExtensionKindModel* kind : { &ThinFilmExtension(), &AnisotropyExtension(), &DiffuseTransmissionExtension() }) {
 		RegisterExtensionKind(*kind);
 		RegisterExtensionSchema(RegisteredExtensionSchema(*kind)); // as materials::RegisterExtensionKind
 	}
 	const TestCase tests[] = {
 		{ "gltf", TestGltf },
 		{ "gltf extensions", TestGltfExtensions },
+		{ "gltf diffuse transmission", TestGltfDiffuseTransmission },
 		{ "gltf per-slot transforms", TestGltfPerSlotTransforms },
 		{ "gltf procedurals", TestGltfProcedurals },
 		{ "gltf procedural images", TestProceduralImages },

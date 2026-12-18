@@ -294,6 +294,16 @@ as a 6-bit unorm in word 0 bits 26-31, which `Encode` must leave 0. The GPU deco
 the widest registered kind's units, so a 32-byte interior would double every closure's extension words in lighting
 (Materials_Cutover.md W177).
 
+**DIFFUSE_TRANSMISSION (id 30, 1 unit, OP10.5).** A thin-walled interior whose medium scatters diffusely: weight t of its
+closure's diffuse goes through the surface with colour c (`SlabCore` `DiffuseTransmissionExtension`,
+`slabExtensionDiffuseTransmission.hlsli`). Word 0 bits 0-25 0 (26-31 the strength); word 1 the weight as a unorm16 (bits 0-15);
+word 2 the colour clamped to [0, 1], ten bits a channel, red low (`round(1023 c)`); word 3 0. The strength scales the weight
+and the colour's product (`ScaledInterior`). Its Interior bit sets header bit 24 like `INTERIOR`'s. Lighting folds it into
+the Slab closure before anything reads the closure (`MaterialsLightingPrepare`; the CPU's `SlabSurfaceModel`): the diffuse
+albedo times 1 - t, and the transmission albedo rho_t = t c in the closure's p2.w as three 8-bit codes of sqrt(rho_t), red low,
+an integer-valued float (`SlabPackTransmission`; 0 is none). p2.w is unused in storage: the fold happens after decoding, so
+no stored layout changes.
+
 ## 6. Precision bounds
 
 Rounded to nearest. "Bound" is the analytic bound; `SlabRecordTests` checks every field against it over 2000 simple and

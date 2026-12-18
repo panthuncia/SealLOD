@@ -11,6 +11,7 @@
 #include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 #include "include/clodRayTracingHits.hlsli"
 #include "include/lightModel.hlsli"
+#include "MaterialsShaders/include/surfaceHeader.hlsli"
 
 #define CLOD_RT_SHADOW_MAX_DISTANCE 100000.0f
 
@@ -49,10 +50,16 @@ void CLodRtShadowTraceCS(uint3 id : SV_DispatchThreadID)
 
     Texture2D<float4> normals = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::NormalRoughness)];
     const float3 normal = normalize(normals[id.xy].xyz);
-    const float3 shadingNormal = all(isfinite(normal)) ? normal : sun;
+    float3 shadingNormal = all(isfinite(normal)) ? normal : sun;
     if (dot(shadingNormal, sun) <= 0.0f) {
-        output[id.xy] = 1.0f; // Facing away: dark regardless, and tracing it would only add acne.
-        return;
+        // Facing away: dark regardless, and tracing it would only add acne; unless the pixel transmits the sun (OP10.5: a
+        // closure with an Interior extension, MATERIALS_HEADER_INTERIOR, e.g. diffuse transmission), whose ray starts on the far side.
+        Texture2D<uint> headers = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
+        if ((headers[id.xy] & MATERIALS_HEADER_INTERIOR) == 0u) {
+            output[id.xy] = 1.0f;
+            return;
+        }
+        shadingNormal = -shadingNormal;
     }
 
     // A direction in the sun's disc (the light's sourceHalfAngleDegrees), different for each pixel and frame. Temporal

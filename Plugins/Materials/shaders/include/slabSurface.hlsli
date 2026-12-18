@@ -51,14 +51,11 @@
 #define SLAB_LOBE_DIFFUSE 1u
 #define SLAB_LOBE_TRANSMISSION 2u
 #define SLAB_LOBES_PER_CLOSURE_NUMBERED 3u
-// No built-in kind transmits before OP10.5: slabKinds.hlsli's SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT is 0 (SlabSurfaceTests
-// checks the generated file).
+// The Slab kind transmits since OP10.5 (diffuse transmission; slabKinds.hlsli's SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT is 1),
+// so the lobe is compiled unless an includer that never meets a transmitting closure defines SLAB_SURFACE_TRANSMISSION 0 first
+// (the simple class's lighting permutations: one Slab closure from the guide targets, which hold no transmission).
 #ifndef SLAB_SURFACE_TRANSMISSION
-#if SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT > 0
 #define SLAB_SURFACE_TRANSMISSION 1
-#else
-#define SLAB_SURFACE_TRANSMISSION 0
-#endif
 #endif
 #if SLAB_SURFACE_TRANSMISSION
 #define SLAB_SURFACE_LOBES_PER_CLOSURE 3u
@@ -137,6 +134,7 @@ struct SlabSurfaceInterior
     float3 sigmaS;
     float g;
     bool thinWalled;
+    float4 diffuseTransmission; // OP10.5: the thin sheet's diffuse transmission albedo (rgb, t times its colour) and weight t
 };
 
 SlabSurfaceInterior SlabSurfaceInteriorNone()
@@ -146,7 +144,23 @@ SlabSurfaceInterior SlabSurfaceInteriorNone()
     m.sigmaS = 0.0f.xxx;
     m.g = 0.0f;
     m.thinWalled = false;
+    m.diffuseTransmission = 0.0f.xxxx;
     return m;
+}
+
+// A Slab closure's diffuse transmission albedo in its payload's p2.w (OP10.5; SlabCore PackSlabTransmission): three 8-bit codes of
+// sqrt(albedo), red low, as an integer-valued float (exact); 0 is none. Only lighting sets it (the fold below); storage never holds it.
+float SlabPackTransmission(float3 albedo)
+{
+    const uint3 q = uint3(floor(sqrt(saturate(albedo)) * 255.0f + 0.5f));
+    return float(q.x | (q.y << 8) | (q.z << 16));
+}
+
+float3 SlabUnpackTransmission(float packed)
+{
+    const uint code = packed > 0.0f ? uint(packed) : 0u;
+    const float3 x = float3(float(code & 255u), float((code >> 8) & 255u), float((code >> 16) & 255u)) * (1.0f / 255.0f);
+    return x * x;
 }
 
 // What lighting asks of a closure beyond its BSDF (ISlabClosureKind.Shape).
@@ -199,6 +213,7 @@ struct SlabSurfaceGuideClosure
     float3 diffuse;   // directional albedos at V, weight and cover included
     float3 specular;
     float inverseEss; // 1 / Ess(mu_v)
+    float transmission; // OP10.5: the transmission albedo's luminance at V, view-side throughput included (Lambert below)
 };
 
 struct SlabSurfaceGuide
@@ -373,8 +388,46 @@ bool SlabExtensionInterfaceShapesSpecular(uint face)
 // for the Dielectric kind, which derives it). A cover sees each closure beneath it by its area within the cover's Layer,
 // through the mean round trip of the covers between them, without their interreflection (SlabCore
 // ResolveCoverInterreflection).
+// A Slab closure with diffuse transmission folded in (OP10.5; SlabCore FoldDiffuseTransmission): `transmission` is its Interior
+// extensions' diffuse transmission at their strengths (albedo rgb, weight w); the diffuse albedo times 1 - w, the albedo packed in
+// p2.w. Other kinds, and a closure without one, as they are.
+SlabSurfaceClosure SlabFoldDiffuseTransmission(SlabSurfaceClosure c, float4 transmission)
+{
+    if (c.kind != SLAB_CLOSURE_KIND_SLAB || !(transmission.w > 0.0f || any(transmission.rgb > 0.0f)))
+    {
+        return c;
+    }
+    c.p0.rgb *= 1.0f - saturate(transmission.w);
+    c.p2.w = SlabPackTransmission(transmission.rgb);
+    return c;
+}
+
+// Every closure's Interior extensions folded in (SlabCore SlabSurfaceModel's FoldInteriors); SlabSurfaceResolveCovers runs it first.
+void SlabSurfaceFoldInteriors(inout SlabSurface s)
+{
+    [unroll]
+    for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
+    {
+        float4 transmission = 0.0f.xxxx;
+        [unroll]
+        for (uint k = 0; k < SLAB_SURFACE_MAX_EXTENSIONS; ++k)
+        {
+            const SlabSurfaceExtension e = s.extensions[k];
+            if (k < s.extensionCount && e.closure == i && SlabExtensionKindInterface(e.kind) == SLAB_EXTENSION_INTERFACE_INTERIOR)
+            {
+                transmission += SlabExtensionKindInterior(e).diffuseTransmission * saturate(e.strength);
+            }
+        }
+        if (i < s.closureCount)
+        {
+            s.closures[i] = SlabFoldDiffuseTransmission(s.closures[i], transmission);
+        }
+    }
+}
+
 void SlabSurfaceResolveCovers(inout SlabSurface s)
 {
+    SlabSurfaceFoldInteriors(s);
     float3 belowDiffuse[SLAB_SURFACE_MAX_COVERS];
     float3 belowSpecular[SLAB_SURFACE_MAX_COVERS];
     [unroll]
@@ -986,6 +1039,7 @@ SlabSurfaceGuide SlabSurfaceMakeGuide(SlabSurface s, float3 v)
         g.diffuse = 0.0f.xxx;
         g.specular = 0.0f.xxx;
         g.inverseEss = 1.0f;
+        g.transmission = 0.0f;
         if (i < s.closureCount)
         {
             const SlabSurfaceClosure closure = s.closures[i];
@@ -999,6 +1053,9 @@ SlabSurfaceGuide SlabSurfaceMakeGuide(SlabSurface s, float3 v)
                 g.diffuse = a.diffuse * through.diffuse;
                 g.specular = a.specular * through.specular;
                 g.inverseEss = SlabClosureKindGuideInverseEss(closure, muV);
+#if SLAB_SURFACE_TRANSMISSION
+                g.transmission = SlabLuminance(a.transmission * SlabSurfaceTransmissionThroughput(s, closure, v));
+#endif
             }
         }
         guide.closures[i] = g;
@@ -1021,6 +1078,10 @@ float SlabSurfaceGuideImportance(SlabSurfaceGuide guide, float3 l, float3 v)
         const SlabFrame frame = SlabMakeFrame(g.normal);
         const float3 ll = SlabToLocal(frame, l);
         const float3 vl = SlabToLocal(frame, v);
+#if SLAB_SURFACE_TRANSMISSION
+        // Below the horizon, the transmission lobe's Lambert (OP10.5).
+        importance += vl.z > 0.0f && ll.z < 0.0f ? g.transmission * -ll.z * SLAB_INV_PI : 0.0f;
+#endif
         if (ll.z <= 0.0f || vl.z <= 0.0f)
         {
             continue;

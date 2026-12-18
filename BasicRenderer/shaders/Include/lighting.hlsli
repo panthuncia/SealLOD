@@ -266,8 +266,19 @@ void AccumulateDirectLight(
     {
         return;
     }
-    // One visibility query per light, shared by every closure: they lie on the same geometric surface (TG 9.3).
-    const float occlusion = EvaluateLightOcclusion(light, lightIndex, fragmentInfo, mainCamera, options, result);
+    // One visibility query per light, shared by every closure: they lie on the same geometric surface (TG 9.3). A light behind a
+    // surface that transmits it (OP10.5) is looked up from that side: the receiver's normal offset turned toward the light, so
+    // the surface does not shadow its own back. Its lookup is the sun's hard one, without the soft shadow's rays (SMRT): what
+    // passes through is a diffuse lobe that blurs a penumbra anyway, and the rays cost a whole lit surface's shadow (5 ms on a
+    // full-screen back-lit card) for content that, facing away, cost nothing before.
+    FragmentInfo occlusionFragment = fragmentInfo;
+    LightInfo occlusionLight = light;
+    if (LightingSurfaceBackLit(surface, lightData.lightToFrag))
+    {
+        occlusionFragment.normalWS = -fragmentInfo.normalWS;
+        occlusionLight.sourceHalfAngleDegrees = 0.0f;
+    }
+    const float occlusion = EvaluateLightOcclusion(occlusionLight, lightIndex, occlusionFragment, mainCamera, options, result);
     // Full occlusion makes every direct-light term exactly zero.
     if (occlusion >= 1.0f)
     {

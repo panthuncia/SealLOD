@@ -452,6 +452,11 @@ namespace {
 			// Reciprocity of the closure alone and under each cover kind's examples (SlabSurfaceModel's Evaluate is f cos).
 			Worst& reciprocity = g_reciprocity;
 			reciprocity.Add(Asymmetry([&](Vec3 l, Vec3 v) { return kind.EvaluateLocal(t, c, l, v).Total(); }), name);
+			// Under transmission (OP10.5) f_t(l, v) = f_t(-v, -l): with the light mirrored below, swapping the two is that exchange
+			// turned half a turn about the normal, which an isotropic kind does not see.
+			if (kind.Transmits())
+				reciprocity.Add(Asymmetry([&](Vec3 l, Vec3 v) { return kind.EvaluateLocal(t, c, { l.x, l.y, -l.z }, v).Total(); }),
+					name + " transmission");
 			for (const CoverKindModel* coverKind : CoverKinds()) {
 				for (const SurfaceCover& cover : coverKind->ExampleCovers()) {
 					EvaluatedSurface s;
@@ -669,6 +674,7 @@ int main() {
 		RegisterExtensionKind(AnisotropyExtension());
 		RegisterExtensionKind(F82Extension());
 		RegisterExtensionKind(InteriorExtension());
+		RegisterExtensionKind(DiffuseTransmissionExtension());
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
@@ -708,7 +714,7 @@ int main() {
 			++extensions;
 		}
 		Check(closures == 6, "the built-in closure kinds, the example kinds, TEST_VEIL and TEST_TRANSLUCENT");
-		Check(extensions == 7, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82 and INTERIOR");
+		Check(extensions == 8, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR and DIFFUSE_TRANSMISSION");
 		{
 			// THIN_FILM against the glTF sample renderer's evalIridescence (an independent float64 transcription), at fixture values:
 			// (ior, thickness nm, f0, cos theta) -> I.

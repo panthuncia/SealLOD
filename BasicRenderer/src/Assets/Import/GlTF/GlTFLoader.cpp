@@ -1493,9 +1493,38 @@ struct GltfSceneDescriber {
             }
         }
 
-        // KHR_materials_dispersion and KHR_materials_diffuse_transmission are refused (Materials_Overhaul_Plan.md OP9.5, Q3): the
-        // material keeps its base, which is what each extension's surface is without the effect.
-        for (const char* refused : { "KHR_materials_dispersion", "KHR_materials_diffuse_transmission" }) {
+        // KHR_materials_diffuse_transmission (OP10.5; br_ext_diffuse_transmission): weight diffuseTransmissionFactor x
+        // diffuseTransmissionTexture.a, colour diffuseTransmissionColorFactor x diffuseTransmissionColorTexture.rgb (sRGB). A weight
+        // of 0 is none. Rendered when the host registered the kind (materials::RegisterBuiltInExtensionKinds). With
+        // KHR_materials_transmission, which renders opaque until OP10.9, the diffuse part keeps it.
+        if (const json* dt = unlit ? nullptr : extension("KHR_materials_diffuse_transmission")) {
+            const float factor = std::clamp(dt->value("diffuseTransmissionFactor", 0.0f), 0.0f, 1.0f);
+            if (factor > 0.0f || dt->contains("diffuseTransmissionTexture")) {
+                g.diffuseTransmission = true;
+                g.diffuseTransmissionFactor = factor;
+                if (dt->contains("diffuseTransmissionColorFactor")) {
+                    g.diffuseTransmissionColorFactor = f3(ReadFloat3((*dt)["diffuseTransmissionColorFactor"], { 1.0f, 1.0f, 1.0f }));
+                }
+                if (dt->contains("diffuseTransmissionTexture")) {
+                    const json& info = (*dt)["diffuseTransmissionTexture"];
+                    bind(g.diffuseTransmissionTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
+                        slab::mg::ColorSpace::Data, { 3, 1, 2, 3 });
+                }
+                if (dt->contains("diffuseTransmissionColorTexture")) {
+                    const json& info = (*dt)["diffuseTransmissionColorTexture"];
+                    bind(g.diffuseTransmissionColorTexture, info, Texture(info.at("index").get<size_t>(), true, TextureSemantic::OpenPBRColor, false),
+                        slab::mg::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
+                }
+                if (!slab::mg::library::DiffuseTransmissionAvailable()) {
+                    spdlog::warn("glTF material '{}': KHR_materials_diffuse_transmission needs the diffuse transmission extension kind, which "
+                        "this host did not register (materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
+                }
+            }
+        }
+
+        // KHR_materials_dispersion is refused (Materials_Overhaul_Plan.md OP9.5, Q3): the material keeps its base, which is what
+        // the extension's surface is without the effect.
+        for (const char* refused : { "KHR_materials_dispersion" }) {
             if (extension(refused)) {
                 spdlog::warn("glTF material '{}': {} is not supported; the material renders as its base without it", g.name, refused);
             }

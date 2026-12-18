@@ -359,6 +359,17 @@ namespace slab::mg::library {
 		double anisotropyRotation = 0.0;
 		TextureSlot anisotropyTexture; // channels r, g (direction) and b (strength), linear
 
+		// KHR_materials_diffuse_transmission (OP10.5): the base's diffuse partly transmitted, Lambert across a thin surface,
+		// br_ext_diffuse_transmission (the DIFFUSE_TRANSMISSION Interior extension, folded into the base's Slab closure): weight
+		// diffuseTransmissionFactor x diffuseTransmissionTexture.a, colour diffuseTransmissionColorFactor x
+		// diffuseTransmissionColorTexture.rgb (sRGB) times 1 - metallic (only the dielectric's diffuse transmits; the colour is not
+		// the base colour's, as the extension states). Rendered when the kind is registered (DiffuseTransmissionAvailable).
+		bool diffuseTransmission = false;
+		double diffuseTransmissionFactor = 0.0;
+		TextureSlot diffuseTransmissionTexture; // channels[0] (alpha)
+		std::array<double, 3> diffuseTransmissionColorFactor{ 1.0, 1.0, 1.0 };
+		TextureSlot diffuseTransmissionColorTexture; // sRGB
+
 		// KHR_materials_transmission and KHR_materials_volume: recorded, not rendered (the surface stays opaque).
 		double transmissionFactor = 0.0;
 		std::array<double, 3> attenuationColor{ 1.0, 1.0, 1.0 };
@@ -392,6 +403,10 @@ namespace slab::mg::library {
 	// Whether the F82 Fresnel extension's node (br_ext_f82, OP10.2) is registered (materials::RegisterBuiltInExtensionKinds): a
 	// metal's edge tint (OpenPBR specular_color) builds it, else the metal keeps Schlick's edge.
 	bool F82Available();
+	// Whether the DIFFUSE_TRANSMISSION Interior extension's node (br_ext_diffuse_transmission, OP10.5) is registered
+	// (materials::RegisterBuiltInExtensionKinds): KHR_materials_diffuse_transmission, OpenPBR's thin-walled subsurface and
+	// standard_surface's thin-walled subsurface build it; otherwise the surface's diffuse reflects all of it.
+	bool DiffuseTransmissionAvailable();
 
 	// The schema node of the kind a glTF material names, when the kind is registered and its schema states the base as the
 	// kind's own record does (every Slab-role input the base sets, glint inputs for a glint, and the record the schema's inputs

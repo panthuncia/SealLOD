@@ -62,6 +62,14 @@ namespace slab::mg {
 			SurfaceShaderInputDef{ "thin_film_weight", BaseType::Float, "0.0", "" },
 			SurfaceShaderInputDef{ "thin_film_thickness", BaseType::Float, "0.5", "" },
 			SurfaceShaderInputDef{ "thin_film_ior", BaseType::Float, "1.4", "" },
+			// OP10.5: the thin-walled subsurface (the DIFFUSE_TRANSMISSION Interior extension on the base); the radius is read and
+			// means nothing on a thin wall.
+			SurfaceShaderInputDef{ "subsurface_weight", BaseType::Float, "0", "" },
+			SurfaceShaderInputDef{ "subsurface_color", BaseType::Color3, "0.8, 0.8, 0.8", "" },
+			SurfaceShaderInputDef{ "subsurface_radius", BaseType::Float, "1.0", "" },
+			SurfaceShaderInputDef{ "subsurface_radius_scale", BaseType::Color3, "1.0, 0.5, 0.25", "" },
+			SurfaceShaderInputDef{ "subsurface_scatter_anisotropy", BaseType::Float, "0.0", "" },
+			SurfaceShaderInputDef{ "geometry_thin_walled", BaseType::Boolean, "false", "" },
 		};
 		// ND_standard_surface_surfaceshader (version 1.0.1); the 1.0.0 definition (_100) differs in base and base_color only.
 #define BR_STANDARD_SURFACE_INPUTS(BASE, BASE_COLOR)                                                                                         \
@@ -79,7 +87,10 @@ namespace slab::mg {
 		SurfaceShaderInputDef{ "specular_anisotropy", BaseType::Float, "0", "" }, SurfaceShaderInputDef{ "specular_rotation", BaseType::Float, "0", "" }, \
 		SurfaceShaderInputDef{ "tangent", BaseType::Vector3, "", "Tworld" }, SurfaceShaderInputDef{ "thin_film_thickness", BaseType::Float, "0", "" }, \
 		SurfaceShaderInputDef{ "thin_film_IOR", BaseType::Float, "1.5", "" }, SurfaceShaderInputDef{ "coat_affect_color", BaseType::Float, "0", "" }, \
-		SurfaceShaderInputDef{ "coat_affect_roughness", BaseType::Float, "0", "" }
+		SurfaceShaderInputDef{ "coat_affect_roughness", BaseType::Float, "0", "" },                                                       \
+		SurfaceShaderInputDef{ "subsurface", BaseType::Float, "0", "" }, SurfaceShaderInputDef{ "subsurface_color", BaseType::Color3, "1, 1, 1", "" }, \
+		SurfaceShaderInputDef{ "subsurface_radius", BaseType::Color3, "1, 1, 1", "" }, SurfaceShaderInputDef{ "subsurface_scale", BaseType::Float, "1", "" }, \
+		SurfaceShaderInputDef{ "subsurface_anisotropy", BaseType::Float, "0", "" }, SurfaceShaderInputDef{ "thin_walled", BaseType::Boolean, "false", "" }
 		constexpr std::array kStandardSurfaceInputs{ BR_STANDARD_SURFACE_INPUTS("1", "0.8, 0.8, 0.8") };
 		constexpr std::array kStandardSurface100Inputs{ BR_STANDARD_SURFACE_INPUTS("0.8", "1, 1, 1") };
 #undef BR_STANDARD_SURFACE_INPUTS
@@ -200,6 +211,19 @@ namespace slab::mg {
 							 node + "/edge_tint"),
 					0 };
 			}
+			// The DIFFUSE_TRANSMISSION Interior extension (OP10.5) on the base closure: weight t of its diffuse goes through the surface
+			// with colour `color` (Lambert across a thin wall), the rest reflects.
+			Port DiffuseTransmission(Port surface, Port weight, Port color) {
+				return { b.Extension(RegisteredExtensionNodeName(DiffuseTransmissionExtension().Name()), surface, { Arg("weight", weight), Arg("color", color) },
+							 node + "/diffuse_transmission"),
+					0 };
+			}
+			// Whether a boolean input is a literal true (a connected one selects no structure: the graph cannot branch on it).
+			bool LiteralTrue(const std::string& name) {
+				const SurfaceShaderInput in = Get(name, BaseType::Boolean);
+				return in.kind == SurfaceShaderInput::Kind::Literal && in.value.b;
+			}
+			Port Clamp01(BaseType type, Port x) { return Op2("min", type, Op2("max", type, x, F(0.0)), F(1.0)); }
 			Port Mix(BaseType type, Port bg, Port fg, Port amount) {
 				return { b.Node("mix", type, { Arg("bg", bg), Arg("fg", fg), Arg("mix", amount) }), 0 };
 			}
@@ -281,8 +305,34 @@ namespace slab::mg {
 					const Port ax = Mul(BaseType::Float, Mul(BaseType::Float, r, r), Op1("sqrt", BaseType::Float, Op2("divide", BaseType::Float, F(2.0), denom)));
 					anisotropy = AnisotropyArgs(baseArgs, "specular_roughness", ax, Mul(BaseType::Float, inv, ax), Tangent("geometry_tangent"));
 				}
+				// Thin-walled subsurface (OP10.5, OpenPBR §7): the dielectric's diffuse is mix(diffuse(base), thin(S), w) where the thin
+				// lobe reflects S (1 - g) / 2 and transmits S (1 + g) / 2 (S subsurface_color, w subsurface_weight, g the scatter
+				// anisotropy; the radius means nothing on a thin wall). The DIFFUSE_TRANSMISSION extension takes t = w (1 + g) / 2 of the
+				// closure's diffuse through with colour S (1 - metalness), and the base colour becomes the reflection over 1 - t, so the
+				// fold's diffuse x (1 - t) is (1 - w) base + w S (1 - g) / 2. base_weight is folded into it (the metal's colour keeps
+				// base_weight x base_color by the metalness mix, exact at metalness 0 and 1). A volumetric subsurface (no thin wall) is OP10.6.
+				const bool thinWalled = LiteralTrue("geometry_thin_walled");
+				std::optional<std::pair<Port, Port>> transmission;
+				if (thinWalled && Present("subsurface_weight", BaseType::Float, 0.0) && library::DiffuseTransmissionAvailable()) {
+					Get("subsurface_radius", BaseType::Float), Get("subsurface_radius_scale", BaseType::Color3);
+					const Port w = Clamp01(BaseType::Float, P("subsurface_weight", BaseType::Float));
+					const Port s = Op2("max", BaseType::Color3, P("subsurface_color", BaseType::Color3), b.Color(0.0, 0.0, 0.0));
+					const Port g = Op2("min", BaseType::Float, Op2("max", BaseType::Float, P("subsurface_scatter_anisotropy", BaseType::Float), F(-1.0)), F(1.0));
+					const Port forward = Mul(BaseType::Float, Op2("add", BaseType::Float, F(1.0), g), F(0.5));
+					const Port backward = Mul(BaseType::Float, Op2("subtract", BaseType::Float, F(1.0), g), F(0.5));
+					const Port t = Mul(BaseType::Float, w, forward);
+					const Port metalness = P("base_metalness", BaseType::Float);
+					const Port base = Mul(BaseType::Color3, P("base_color", BaseType::Color3), P("base_weight", BaseType::Float));
+					const Port reflection = Op2("add", BaseType::Color3, Mul(BaseType::Color3, base, Op2("subtract", BaseType::Float, F(1.0), w)),
+						Mul(BaseType::Color3, s, Mul(BaseType::Float, w, backward)));
+					const Port diffuse = Op2("divide", BaseType::Color3, reflection, Op2("max", BaseType::Float, Op2("subtract", BaseType::Float, F(1.0), t), F(1.0e-4)));
+					SetArg(baseArgs, "base_weight", F(1.0));
+					SetArg(baseArgs, "base_color", Mix(BaseType::Color3, diffuse, base, metalness));
+					transmission.emplace(t, Mul(BaseType::Color3, s, Op2("subtract", BaseType::Float, F(1.0), metalness)));
+				}
 				Port surface = Call("ND_br_open_pbr_base", std::move(baseArgs), "base");
 				if (anisotropy) surface = Anisotropy(surface, *anisotropy);
+				if (transmission) surface = DiffuseTransmission(surface, transmission->first, transmission->second);
 				// Inputs that only qualify others: read, so a document or network setting them alone is not refused for them.
 				Get("geometry_tangent", BaseType::Vector3), Get("thin_film_thickness", BaseType::Float), Get("thin_film_ior", BaseType::Float);
 				// The thin film (OP10.1): thin_film_weight, thin_film_thickness in micrometres, thin_film_ior; on the base, under the coat.
@@ -357,8 +407,24 @@ namespace slab::mg {
 					}
 					anisotropy = AnisotropyArgs(baseArgs, "specular_roughness", Op2("divide", BaseType::Float, r2, aspect), Mul(BaseType::Float, r2, aspect), direction);
 				}
+				// Thin-walled subsurface (OP10.5): standard_surface's translucent_bsdf, mix(diffuse, translucent(subsurface_color),
+				// subsurface), all of the subsurface weight through the surface: the DIFFUSE_TRANSMISSION extension with t = subsurface and
+				// colour subsurface_color (1 - metalness), raised as the diffuse colour is by coat_affect_color. The radius, scale and
+				// anisotropy mean nothing to the translucent lobe. A volumetric subsurface (no thin wall) is OP10.6.
+				std::optional<std::pair<Port, Port>> transmission;
+				if (LiteralTrue("thin_walled") && Present("subsurface", BaseType::Float, 0.0) && library::DiffuseTransmissionAvailable()) {
+					Get("subsurface_radius", BaseType::Color3), Get("subsurface_scale", BaseType::Float), Get("subsurface_anisotropy", BaseType::Float);
+					Port s = Op2("max", BaseType::Color3, P("subsurface_color", BaseType::Color3), b.Color(0.0, 0.0, 0.0));
+					if (coat && Present("coat_affect_color", BaseType::Float, 0.0)) {
+						const Port c = Op2("min", BaseType::Float, Op2("max", BaseType::Float, P("coat", BaseType::Float), F(0.0)), F(1.0));
+						s = Op2("power", BaseType::Color3, s, Op2("add", BaseType::Float, Mul(BaseType::Float, c, P("coat_affect_color", BaseType::Float)), F(1.0)));
+					}
+					transmission.emplace(Clamp01(BaseType::Float, P("subsurface", BaseType::Float)),
+						Mul(BaseType::Color3, s, Op2("subtract", BaseType::Float, F(1.0), P("metalness", BaseType::Float))));
+				}
 				Port surface = Call("ND_br_standard_surface_base", std::move(baseArgs), "base");
 				if (anisotropy) surface = Anisotropy(surface, *anisotropy);
+				if (transmission) surface = DiffuseTransmission(surface, transmission->first, transmission->second);
 				Get("specular_rotation", BaseType::Float), Get("tangent", BaseType::Vector3), Get("thin_film_IOR", BaseType::Float);
 				// thin_film_thickness (nm; 0, the default, is no film) and thin_film_IOR (OP10.1): a film of full factor on the base.
 				if (Present("thin_film_thickness", BaseType::Float, 0.0) && library::GltfIridescenceAvailable()) {

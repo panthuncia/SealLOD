@@ -53,8 +53,8 @@ namespace slab {
 
 	inline constexpr int kSurfaceNoCover = -1;
 	// Every closure kind has three lobes (OP10.4): the specular and the diffuse reflect, the transmission lobe crosses the surface
-	// (l below the closure's horizon). A kind whose transmission lobe can scatter says so (ClosureKindModel::Transmits); no
-	// built-in kind does yet (OP10.5 gives the Slab kind diffuse transmission).
+	// (l below the closure's horizon). A kind whose transmission lobe can scatter says so (ClosureKindModel::Transmits): the Slab
+	// kind does since OP10.5 (diffuse transmission, a Lambert across the surface; SlabClosureTransmission).
 	inline constexpr uint32_t kLobesPerClosure = 3;
 	inline constexpr uint32_t kSpecularLobe = 0;
 	inline constexpr uint32_t kDiffuseLobe = 1;
@@ -109,11 +109,19 @@ namespace slab {
 	// and scattering coefficients per channel (1/m), a Henyey-Greenstein anisotropy g, and whether the closure is thin-walled (the
 	// medium has no depth: light crossing the surface leaves through the same surface's other side, OpenPBR §7). Its mean free path
 	// is 1 / (sigmaA + sigmaS) per channel. A closure without one has no interior: transmission into it is not continued.
+	//
+	// OP10.5: an interior may also be a thin sheet that scatters diffusely (thin-walled diffuse transmission, the
+	// DIFFUSE_TRANSMISSION extension; OpenPBR §7's thin-walled subsurface, KHR_materials_diffuse_transmission). Then
+	// diffuseTransmissionWeight t is the share of the closure's diffuse that crosses the surface instead of reflecting, and
+	// diffuseTransmission its albedo across, t times the transmission colour: the surface scales the Slab closure's diffuse albedo
+	// by 1 - t and gives it a Lambertian transmission lobe of albedo diffuseTransmission (SlabSurfaceModel, FoldDiffuseTransmission).
 	struct SurfaceInterior {
 		Vec3 sigmaA;
 		Vec3 sigmaS;
 		double g = 0.0;
 		bool thinWalled = false;
+		Vec3 diffuseTransmission;
+		double diffuseTransmissionWeight = 0.0;
 	};
 
 	// What lighting asks of a closure beyond its BSDF: the perceptual roughness of its specular lobe (the guide's shape, the
@@ -351,6 +359,15 @@ namespace slab {
 	// EON diffuse scaled by the specular's energy complement). Payload: (diffuseAlbedo, roughness) (f0, diffuseRoughness) (f90, 0).
 	SurfaceClosure MakeSlabClosure(const SlabParameters& p, Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0, int cover = kSurfaceNoCover);
 	SlabParameters SlabClosureParameters(const SurfaceClosure& c);
+	// A Slab closure's diffuse transmission albedo (OP10.5) lives in its payload's p2.w, which the Slab payload leaves unused: three
+	// 8-bit codes of sqrt(albedo), red low, as one integer-valued float (exact in float32, so the GPU's packing is the same; 0 is
+	// none). The surface sets it from the closure's Interior extensions (FoldDiffuseTransmission); storage never holds it.
+	double PackSlabTransmission(Vec3 albedo);
+	Vec3 UnpackSlabTransmission(double packed);
+	Vec3 SlabClosureTransmission(const SurfaceClosure& c);
+	// A Slab closure with its Interior extensions' diffuse transmission folded in: the diffuse albedo times 1 - t, the transmission
+	// albedo in p2.w (both at the extensions' strengths). Other kinds are returned as they are.
+	SurfaceClosure FoldDiffuseTransmission(const SurfaceClosure& c, double weight, Vec3 albedo);
 
 	// The Dielectric cover kind: a clear or tinted dielectric interface (P3.5's cover summary). Payload: (transmittance T(1),
 	// roughness) (f0, 0) (f90, 0); the IOR is the one whose normal-incidence Fresnel is mean(f0).
@@ -420,10 +437,19 @@ namespace slab {
 	const ExtensionKindModel& ThinFilmExtension();
 	const ExtensionKindModel& AnisotropyExtension();
 	const ExtensionKindModel& F82Extension();
+	//
+	// DIFFUSE_TRANSMISSION (OP10.5), a one-unit Interior extension: a thin-walled interior that scatters diffusely, the closure's
+	// diffuse transmission (SurfaceInterior's diffuseTransmission). Parameters (node br_ext_diffuse_transmission): weight (t, the
+	// share of the diffuse that crosses, [0, 1]), color (the transmitted light's colour, [0, 1]). Stored words: 1 the weight as a
+	// unorm16 in bits 0-15, 2 the colour as three 10-bit unorms of sqrt(c), red low. Payload p0 = (colour, weight). Its interior
+	// is thin-walled with no medium: a path through it continues on the far side, outside.
 	const ExtensionKindModel& InteriorExtension();
+	const ExtensionKindModel& DiffuseTransmissionExtension();
+	SurfaceExtension MakeDiffuseTransmissionExtension(double weight, Vec3 color, uint32_t closure = 0, double strength = 1.0);
 	SurfaceExtension MakeF82Extension(Vec3 tint, double exponent = 5.0, uint32_t closure = 0, double strength = 1.0);
 	SurfaceExtension MakeInteriorExtension(const SurfaceInterior& interior, uint32_t closure = 0, double strength = 1.0);
-	// An Interior extension's medium at its strength: the coefficients times the strength, g and thin-walled as they are.
+	// An Interior extension's medium at its strength: the coefficients and the diffuse transmission times the strength, g and
+	// thin-walled as they are.
 	SurfaceInterior ScaledInterior(const SurfaceExtension& e);
 	// The F82 model's F at mu (unclamped below: an extreme tint can take it slightly under zero, which the factor clamps).
 	Vec3 F82Fresnel(Vec3 f0, Vec3 f90, Vec3 tint, double exponent, double mu);

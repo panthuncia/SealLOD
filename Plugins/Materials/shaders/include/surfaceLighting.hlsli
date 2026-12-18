@@ -645,14 +645,66 @@ struct MaterialsLightingSurface
     uint extensionList[MATERIALS_LIGHTING_MAX_CLOSURES]; // each closure's MaterialsClosureExtensionList: the slots' kinds
 #endif
     uint coverMask; // closures some term's state holds: their tau(L) is needed per light
+    uint transmitting; // OP10.5: closures with a transmission lobe (a Slab closure's folded diffuse transmission, p2.w)
     float3 termDiffuse[MATERIALS_LIGHTING_MAX_TERMS];  // P(S) prod tau_c(V) g_c, diffuse
     float3 termSpecular[MATERIALS_LIGHTING_MAX_TERMS]; // the same with the specular g
 };
+
+#if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+// Closure c's Interior extensions' diffuse transmission at their strengths (OP10.5): albedo rgb, weight w (SlabSurfaceInterior's).
+float4 MaterialsTreeDiffuseTransmission(MaterialsTree t, uint c)
+{
+    float4 sum = 0.0f.xxxx;
+    const uint list = MaterialsClosureExtensionList(t.closures[c]);
+    [unroll]
+    for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
+    {
+        const uint kind = MaterialsExtensionListKind(list, k);
+        [branch]
+        if (k < MaterialsExtensionListCount(list) && MaterialsExtensionIsInterior(kind))
+        {
+            const uint4 words0 = t.extensionWords[c][k * MATERIALS_EXTENSION_SLOT_UNITS];
+#if MATERIALS_EXTENSION_SLOT_UNITS > 1
+            const uint4 words1 = t.extensionWords[c][k * MATERIALS_EXTENSION_SLOT_UNITS + 1u];
+#else
+            const uint4 words1 = uint4(0u, 0u, 0u, 0u);
+#endif
+            SlabSurfaceExtension e = SlabExtensionKindPayloadOf(kind, words0, words1);
+            e.kind = kind;
+            e.closure = c;
+            e.strength = t.extensionStrength[c][k];
+            sum += SlabExtensionKindInterior(e).diffuseTransmission * saturate(e.strength);
+        }
+    }
+    return sum;
+}
+#endif
 
 // The per-pixel part, for a canonical tree (MaterialsDecodeTree).
 MaterialsLightingSurface MaterialsLightingPrepare(MaterialsTree t, float3 v)
 {
     MaterialsLightingSurface s = (MaterialsLightingSurface)0;
+#if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+    // Diffuse transmission (OP10.5): each Slab closure's Interior extensions fold in before anything reads its albedos (SlabCore
+    // SlabSurfaceModel's FoldInteriors): the diffuse albedo times 1 - t here, so the covers' interreflection sees the reflected
+    // share alone, and the transmission albedo in the kind closure's p2.w below.
+    float transmissionPacked[MATERIALS_LIGHTING_MAX_CLOSURES];
+    [unroll]
+    for (uint f = 0; f < MATERIALS_LIGHTING_MAX_CLOSURES; ++f)
+    {
+        transmissionPacked[f] = 0.0f;
+        [branch]
+        if (f < t.count && t.closures[f].kind == SLAB_CLOSURE_KIND_SLAB && MaterialsClosureExtensionList(t.closures[f]) != 0u)
+        {
+            const float4 transmission = MaterialsTreeDiffuseTransmission(t, f);
+            if (transmission.w > 0.0f || any(transmission.rgb > 0.0f))
+            {
+                t.closures[f].diffuseAlbedo *= 1.0f - saturate(transmission.w);
+                transmissionPacked[f] = SlabPackTransmission(transmission.rgb);
+            }
+        }
+    }
+#endif
     const MaterialsTreeChain d = MaterialsTreeChainPrepare(t);
     float3 tauV[MATERIALS_LIGHTING_MAX_CLOSURES];
     [unroll]
@@ -661,6 +713,12 @@ MaterialsLightingSurface MaterialsLightingPrepare(MaterialsTree t, float3 v)
         const bool alive = c < t.count;
         const float w = alive ? t.weight[c] : 0.0f;
         s.closures[c] = MaterialsKindClosure(t.closures[c], w);
+#if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+        s.closures[c].p2.w = transmissionPacked[c];
+#endif
+#if SLAB_SURFACE_TRANSMISSION
+        s.transmitting |= w > 0.0f && SlabClosureKindLobeEligible(s.closures[c], SLAB_LOBE_TRANSMISSION) ? 1u << c : 0u;
+#endif
         s.covers[c] = MaterialsLeafCover(t.closures[c], w);
         s.extensionWords[c] = t.extensionWords[c];
         s.extensionStrength[c] = t.extensionStrength[c];
@@ -751,14 +809,6 @@ SlabSurfaceResponse MaterialsLightingClosure(SlabSurfaceClosure closure, float3 
     const SlabFrame frame = SlabMakeFrame(closure.normal);
     const float3 ll = SlabToLocal(frame, l);
     const float3 vl = SlabToLocal(frame, v);
-#if SLAB_SURFACE_TRANSMISSION
-    // A transmitting kind's lobe below the horizon (OP10.4): its transmission term times |cos|, the reflection terms 0.
-    if (closure.weight > 0.0f && ll.z < 0.0f && vl.z > 0.0f)
-    {
-        r.transmission = SlabClosureKindEvaluateLocal(closure, ll, vl).transmission * -ll.z;
-        return r;
-    }
-#endif
     if (closure.weight <= 0.0f || ll.z <= 0.0f || vl.z <= 0.0f)
     {
         return r;
@@ -769,6 +819,21 @@ SlabSurfaceResponse MaterialsLightingClosure(SlabSurfaceClosure closure, float3 
     r.transmission = 0.0f.xxx;
     return r;
 }
+
+#if SLAB_SURFACE_TRANSMISSION
+// One closure's transmission lobe times |cos| for l below its horizon (OP10.4); 0 otherwise.
+float3 MaterialsLightingClosureTransmission(SlabSurfaceClosure closure, float3 l, float3 v)
+{
+    const SlabFrame frame = SlabMakeFrame(closure.normal);
+    const float3 ll = SlabToLocal(frame, l);
+    const float3 vl = SlabToLocal(frame, v);
+    if (!(closure.weight > 0.0f) || ll.z >= 0.0f || vl.z <= 0.0f)
+    {
+        return 0.0f.xxx;
+    }
+    return SlabClosureKindEvaluateLocal(closure, ll, vl).transmission * -ll.z;
+}
+#endif
 
 // Registered Fresnel, Frame or Interior extension kinds exist (OP9.5b, OP10.4): lighting dispatches on each extension's interface, the factor on a
 // closure's specular is per channel and a Frame extension turns its closure's frame. Without them the code below is the
@@ -1240,12 +1305,25 @@ SlabSurfaceResponse MaterialsLightingEvaluate(MaterialsLightingSurface s, float3
         const SlabSurfaceResponse a = MaterialsLightingTransfer(s, i, tauL);
         sum.diffuse += f.diffuse * a.diffuse;
         sum.specular += f.specular * modulation[i] * a.specular;
-#if SLAB_SURFACE_TRANSMISSION
-        // Transmission (OP10.4): light below the surface crosses no cover on its side, so only the view side's attenuation
-        // and the weight apply (MaterialsLightingTransmissionTransfer).
-        sum.transmission += f.transmission * MaterialsLightingTransmissionTransfer(s, i);
-#endif
     }
+#if SLAB_SURFACE_TRANSMISSION
+    // Transmission (OP10.4, OP10.5): the closures with a transmission lobe (s.transmitting; a pixel without one skips this), for l
+    // below their horizon. Light from below crosses no cover on its side, so only the view side's attenuation and the weight
+    // apply (MaterialsLightingTransmissionTransfer). No extension modulates it.
+    [branch]
+    if (s.transmitting != 0u)
+    {
+        [unroll]
+        for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
+        {
+            [branch]
+            if ((s.transmitting & (1u << i)) != 0u)
+            {
+                sum.transmission += MaterialsLightingClosureTransmission(MaterialsLightingClosureAt(s, i), l, v) * MaterialsLightingTransmissionTransfer(s, i);
+            }
+        }
+    }
+#endif
     return sum;
 }
 

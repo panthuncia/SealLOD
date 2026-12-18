@@ -194,8 +194,9 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
         { "PathTraceGeneralRadiance", "PathTraceUnboundClosestHit", "PathTraceRadianceAnyHit" },
         { "PathTraceGeneralShadow", "", "PathTraceShadowAnyHit" },
     };
-    // pathTrace.lib.hlsl: PathTracePayload, 23 words.
-    state->recipe.maxPayloadBytes = 92u;
+    // pathTrace.lib.hlsl: PathTracePayload, 23 words, 27 when a registered kind transmits (SLAB_SURFACE_TRANSMISSION: the Slab
+    // kind does since OP10.5). A maximum, so the larger size serves both.
+    state->recipe.maxPayloadBytes = 108u;
     // The BVH's alpha-tested CLAS may carry opacity micromaps (ICLodRayTracingSystem::RequestOpacityMicromaps), where the
     // device has them: a pipeline that allows them can't be created below ray tracing tier 1.2.
     if (DeviceManager::GetInstance().GetRayTracingFeatures().opacityMicromap) {

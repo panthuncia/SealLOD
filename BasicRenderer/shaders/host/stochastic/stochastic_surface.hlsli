@@ -48,6 +48,8 @@
 // The module's simple-class permutation (Options::surfaceClasses) loads the simple class only (formSurface.hlsli).
 #if defined(STOCHASTIC_SURFACE_CLASS) && STOCHASTIC_SURFACE_CLASS == 1 && !defined(FORM_SURFACE_CLASS)
 #define FORM_SURFACE_CLASS 2
+// The simple class's closure holds no transmission (OP10.5).
+#define SLAB_SURFACE_TRANSMISSION 0
 #endif
 // The complex class keeps 3 closures: holding 4 doubled the guide and made selection 1.6x slower on full-screen complex pixels.
 // A compiled program's 4-closure pixels go to selection's wide class (STOCHASTIC_SURFACE_CLASS 3), with 4: selection's surface

@@ -2588,6 +2588,73 @@ SaveLab's references are retaken only if its programs change; they are not expec
   list 95, stochastic shade 48; runs 20261218_052630 and 052709). The path tracer is 2-4% slower on all five cases (D136,
   open: the extension parameters' size is ruled out; without `INTERIOR` registered the metal card's share went away but the slab's did not; its cause is not found).
 
+#### As built, OP10.5 (thin-walled and diffuse transmission; the thin medium's offline half)
+
+- **Diffuse transmission is the Slab kind's transmission lobe.** f_t = rho_t / pi (1 - E(mu_v)) (1 - E(|mu_l|)) / (1 - E_avg):
+  a Lambert across the surface scaled at both directions by the specular's energy complement, as the diffuse is; its albedo is
+  rho_t (1 - E(mu_v)), it is reciprocal between the sides, and it samples a cosine on the lower hemisphere (SlabCore
+  `SlabKinds.cpp`, HLSL `slabClosureSlab.hlsli`). The Slab kind now transmits, so `SLAB_BUILTIN_TRANSMITTING_CLOSURE_KIND_COUNT`
+  is 1 and the lobe compiles into every complex lighting permutation; the simple class's permutations (deferred, stochastic,
+  specular IBL) define `SLAB_SURFACE_TRANSMISSION 0`, since their one Slab closure comes from guide targets that hold none.
+  Kind tests: albedo against sphere quadrature 2.9e-4, white furnace 1.7e-3, pdf normalisation 1.2e-5, sampling 1.9e-3
+  (`SlabSurfaceTests`), reciprocity under transmission with l mirrored (`SlabKindGenericTests`).
+- **The extension.** `DIFFUSE_TRANSMISSION`, built-in Interior kind id 30 (node `br_ext_diffuse_transmission`: `weight`,
+  `color`), registered in every host with the other built-ins. Its unit stores the weight as unorm16 and the colour at 10 bits
+  a channel; the strength is the slot's. Lighting folds it into its Slab closure before anything reads the closure (GPU
+  `MaterialsLightingPrepare`, CPU `SlabSurfaceModel` `FoldInteriors`): the diffuse albedo times 1 - t, rho_t = t c packed in the
+  kind closure's p2.w (three 8-bit codes of sqrt(rho_t)). No storage layout change: header bit 24 (any Interior) marks the
+  pixel. `TEST_RIPPLE` moved from id 30 to 23 (ExampleMaterialKinds' test kinds).
+- **Lighting.** Deferred and stochastic light a transmitting closure from behind (`LightingSurfaceFacesLight` counts a
+  transmitting closure as facing every light; raster's two lobes take the transmission as diffuse). The shadow lookup for a light
+  behind starts on that side (the normal offset flipped) and, for the sun's virtual shadow map, is the hard lookup without SMRT
+  (W198). Ray-traced sun shadows trace from the flipped normal for an Interior pixel facing away from the sun (W195); stochastic
+  lighting's trace does the same, and its per-light selection weighs the back lobe (the far field does not, W188). Image-based
+  lighting adds the irradiance on -N through the lobe's albedo. The path tracer samples the lobe and crosses with a new event,
+  `PATH_TRACE_INTERIOR_THIN`: the next ray starts across the surface with no change of interior depth, when every transmitting
+  closure is the Slab kind (W190). Its payload grows to 27 words (`PathTracePass` recipe 108 bytes).
+- **Mappings.** glTF `KHR_materials_diffuse_transmission` (factor, texture from alpha, colour factor and sRGB texture; OP9 Q3's
+  refusal lifted; the scene cache's material version 9 to 10), colour times 1 - metallic. OpenPBR thin-walled subsurface:
+  t = w (1 + g) / 2 of colour S (1 - m), base colour rewritten so the reflected share keeps OpenPBR's (mix(reflection / (1 - t),
+  base, metalness)). standard_surface `thin_walled`: t = subsurface, colour subsurface_color (with coat_affect_color's gamma) times
+  1 - metalness. Thick subsurface stays OP10.6's. A material with KHR transmission and diffuse transmission keeps the diffuse
+  only (W192).
+- **The thin medium's offline half (the cover kind is D139).** SlabCore `SlabThinMedium.h`: Kubelka-Munk (K = 2 (1 - a) tau,
+  S = a tau), a slab random walk with a Henyey-Greenstein phase, and the 4D reflectance and transmittance table over albedo
+  (axis 1 - sqrt(1 - a), capped at 0.999), optical thickness (axis tau / (1 + tau), capped at 64) and the two cosines, read
+  quadrilinearly (16 taps). Checks (`SlabThinMediumTests`): the walk's scattering orders against the closed-form unscattered
+  and single-scattered energy (worst 1.66 sigma), the semi-infinite limit against Chandrasekhar's H-function (worst 0.53%),
+  reciprocity on a dedicated table (0.035 against 0.05; W193), interpolation 0.0043, Kubelka-Munk within 0.086 of the walk
+  (albedo 0, tau 0.85; the low tier). Size and cost: 16^4 entries, 262144 bytes as half floats (R and T), built in 1.0 s at
+  40000 paths an entry; CPU lookup 41 ns, Kubelka-Munk 13 ns. Bitterli and d'Eon 2022 are not compared directly (W196).
+- **Fixtures.** Demo scenario `translucency` (`Translucency.cs`, `make_fixtures.py translucency`): a leaf card backlit by the
+  sun and a lampshade with a point light inside, each with its opaque twin, under a black environment; deferred_vsm,
+  stochastic, deferred with ray-traced shadows (`translucency-rt`) and path traced (`translucency-pt`). The gate judges each
+  object's light and its gain over the opaque twin, raster against path traced (`check_translucency`, allowance 0.10; the
+  path-traced leaf must gain at least half again). The blended leaf drew nothing in either path (D141) and was dropped (W199);
+  the tinted film waits for D139. `optical_cost/translucent.mtlx` is OpenPBR thin-walled subsurface for the cost step.
+- **A path-tracer hang and its workaround.** With the lobe compiled in, glTF's unlit program hung the GPU in the path tracer
+  (D140, cause not found); `PathTraceShadeForm` now ends a path with no lobe before the light sample and the BSDF sample, with
+  its emission alone (W197). An exit after the light sample still hung at the default bounce count.
+- **A scenario that never settled.** `ObjectManager` scheduled its deferred-retire drain every frame with an empty queue, and a
+  script's `WaitUntilStable` counts a queued background task as pending: the translucency scene's stochastic captures took 36 s
+  to settle, then never did within 60 s (D142, fixed: the drain is scheduled only with ranges waiting).
+- **A stale stochastic image.** Stochastic lighting kept moved objects' material surfaces from before the move (D143, open);
+  `Translucency.cs` switches it off and on after each move (W200).
+- **Results** (runs 20261218_175155, the op10_5 profile, and 20261218_182829, the translucency scenarios after W200). Against
+  path traced, allowance 0.10 on each object's light and on its gain over the opaque twin: deferred_vsm leaf 0.002/0.002,
+  lampshade 0.001/0.001; stochastic leaf 0.002/0.002, lampshade 0.003/0.002; deferred with ray-traced shadows leaf 0.002/0.002,
+  lampshade 0.008/0.008. Path traced lampshade 6.85x its opaque twin; raster 6.81-6.86x. glTF's `diffuse_transmission` row
+  against path traced is outside its bound (D144, open). The rest of the demo set passed with 0 launch compiles, ctest 53/53,
+  SaveLab census pre and post equal.
+- **Cost.** Content without transmission, raster, pre against post: optical-slab and optical-metal unchanged, anisotropy
+  deferred 3.227 to 3.301 ms (+2.3%) and stochastic 1.565 to 1.593 (+1.8%), coverage cards unchanged; the path tracer 2-5%
+  slower (D136, not judged). A full-screen translucent card (OpenPBR thin-walled subsurface) against the Slab card: deferred
+  shading 4.43 against 1.51 ms (the one-closure anisotropic card costs 3.30), stochastic 1.61 against 0.55, stochastic shade
+  +0.08, material evaluation +0.26. Q5's 0.1 ms is missed on a full screen: the complex class plus the sun's hard lookup on
+  back-lit pixels, which skipped the light before. Registers (NVPerf, average per thread): deferred_vsm shading 252 on both
+  cards; stochastic, both cards: shading 73, shade 48, select 138.5, trace 113.7. The one-closure list's 95 was not measured
+  apart.
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and
@@ -2906,6 +2973,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10.2 (Fresnel and coat corrections) | Done 2026-12-17, uncommitted | §11.7 "As built, OP10.2". **Built:** kind `F82` (OpenPBR/Hoffman, `color82`, `exponent`) with the GGX table's third channel for image-based light; OpenPBR's metal `specular_color` as an F82 edge tint; OpenPBR coat F0 and roughening; standard_surface `coat_affect_*`; the demo's `optical` USD row. **Opened:** W168, W169, W170. D131's lowering is OP10.9's (the description path's dropped inputs, not this stage's importer code). |
 | OP10.3 (haze; glints and sheen in IBL) | Done 2026-12-18, uncommitted | §11.7 "As built, OP10.3". **Built:** W171's cause (the four taps; `IBL_ANISOTROPIC_REFERENCE`), `br_haze` and `br_haze_gloss`, glint image-based light (Q12 (b), off by default for its cost), the `haze-mtlx` and `glint-ibl` checks, the optical cost cases. **D133 fixed:** one-closure complex pixels get their own pixel list and a permutation sized for one closure (deferred variant 7): anisotropy and F82 2.0x cheaper in deferred_vsm, 2.9-3.3x in stochastic on a full-screen card; Q5's budget still missed there (W176); Q3 (b) estimated at about half of (a)'s cost, (a) kept. **Not adopted:** single-lookup sheen (W133). **Corrected:** the glint image term does not move `fold`'s `M_fold_argmax` (0.0523-0.0525 on and off); `haze-mtlx`'s allowance is 0.12 under the gate's final logic (W174). **Gate:** demo (22 scenarios, `baselines` exact), optical cost, full build, ctest 195/195, deploy, full preprocess, SaveLab pre/post (runs 20261218_002536, 015513, 021057, 004611, 022338): all pass but `terrain-pt`'s capture (OP10.1's sampler noise, the owner's retake decision) and `terrain`'s layers step (D134, on the pre side too). Rows: W172-W176 and D134 opened, D133 fixed, D132 closed (growth-pt judged by tile_share); W136, W133, W171, W174, W175 updated. **Owner, 2026-12-18:** the raster against path traced gap on rough and hazy lobes (W174, run 20261217_232835 `haze-mtlx`) is deferred to the later lighting stage, with D83 and W140. |
 | OP10.4 (the interior contract) | Done 2026-12-18, uncommitted; D136 open | §11.7 "As built, OP10.4". **Built:** the closure contract's transmission lobe (compiled only with a transmitting kind; none ships), the Interior interface and built-in `INTERIOR` extension (16 B, W177), header bit 24 and storage layout 9 (generator version 19), the fit's interior rules, the path tracer's continuation through surfaces (compiled out until a kind transmits). **A/B:** every judged demo image identical or within its noise (run 20261218_052833; the whole set in 20261218_050213), SaveLab census matched pre, ctest 52/52; `terrain`'s layers step is D134's (byte-identical pre and post). **Cost:** shading, evaluation and registers unchanged; the path tracer 2-4% slower on unused content, cause not found (D136). **Rows:** W177-W183 opened (OP10.4), D136 opened, D134 updated. Gate: `scripts/gates/op10_4.json`; the optical cost cases now run on both sides and are judged. |
+| OP10.5 (thin-walled and diffuse transmission) | Done 2026-12-18, uncommitted; D139, D140, D141, D143, D144 open | §11.7 "As built, OP10.5". **Built:** the Slab kind's diffuse transmission lobe and the built-in `DIFFUSE_TRANSMISSION` Interior extension (id 30; no layout change), lit from behind in deferred, stochastic, image-based light and the path tracer (`PATH_TRACE_INTERIOR_THIN`, payload 108 bytes); KHR_materials_diffuse_transmission, OpenPBR thin-walled subsurface and standard_surface `thin_walled`; the thin medium's offline half (Kubelka-Munk, slab walk, 16^4 table, 256 KiB, CPU lookup 41 ns; the cover kind is D139); the `translucency` scenario and check. **Fixed:** D142 (a retire drain every frame kept scripts from settling). **A/B:** leaf and lampshade within 0.008 of path traced in deferred_vsm, stochastic and RT shadows; D144's glTF row outside its bound. **Cost:** content without transmission within 3% in raster; a full-screen translucent card +2.9 ms deferred, +1.1 ms stochastic (Q5 missed); registers unchanged. **Rows:** D139-D144, W188-W200. Gate: `scripts/gates/op10_5.json`. |
 | OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
 
 Open issues (not blocking a gate):

@@ -122,6 +122,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabCoverDielectric.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabCoverFuzz.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionAnisotropy.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionDiffuseTransmission.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionF82.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionGlint.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionInterior.hlsli"

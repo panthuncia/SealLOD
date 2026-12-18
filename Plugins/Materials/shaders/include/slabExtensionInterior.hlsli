@@ -29,7 +29,7 @@ struct SlabExtensionInterior : ISlabInteriorExtension
 {
     SlabSurfaceInterior Interior(SlabSurfaceExtension e)
     {
-        SlabSurfaceInterior m;
+        SlabSurfaceInterior m = SlabSurfaceInteriorNone();
         m.sigmaA = e.p0.rgb;
         m.g = e.p0.w;
         m.sigmaS = e.p1.rgb;

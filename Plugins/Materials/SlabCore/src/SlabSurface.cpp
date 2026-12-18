@@ -43,8 +43,28 @@ namespace slab {
 		return scales;
 	}
 
+	namespace {
+		// Each Slab closure with its Interior extensions' diffuse transmission folded in (OP10.5, FoldDiffuseTransmission), before
+		// anything reads its albedos: the covers' interreflection sees the reflected share alone. surfaceLighting.hlsli's
+		// MaterialsLightingPrepare and slabSurface.hlsli's SlabSurfaceResolveCovers do the same.
+		EvaluatedSurface FoldInteriors(EvaluatedSurface s) {
+			for (size_t i = 0; i < s.closures.size(); ++i) {
+				double weight = 0.0;
+				Vec3 albedo;
+				for (const SurfaceExtension& e : s.extensions) {
+					if (e.closure != i || KindOf(e).Interface() != ExtensionInterface::Interior) continue;
+					const SurfaceInterior m = ScaledInterior(e);
+					weight += m.diffuseTransmissionWeight;
+					albedo += m.diffuseTransmission;
+				}
+				s.closures[i] = FoldDiffuseTransmission(s.closures[i], weight, albedo);
+			}
+			return s;
+		}
+	}
+
 	SlabSurfaceModel::SlabSurfaceModel(const SlabTables& tables, EvaluatedSurface surface)
-		: m_tables(tables), m_surface(std::move(surface)), m_coverScales(ResolveCoverInterreflection(tables, m_surface)) {
+		: m_tables(tables), m_surface(FoldInteriors(std::move(surface))), m_coverScales(ResolveCoverInterreflection(tables, m_surface)) {
 	}
 
 	Vec3 SlabSurfaceModel::CoverTransmission(const SurfaceCover& cover, double mu) const {
@@ -199,6 +219,7 @@ namespace slab {
 		if (!baked) return closure;
 		SurfaceClosure result = closure;
 		result.payload = MakeSlabClosure(p, closure.normal, closure.weight, closure.cover).payload;
+		result.payload[11] = closure.payload[11]; // its diffuse transmission (OP10.5)
 		return result;
 	}
 
@@ -416,6 +437,7 @@ namespace slab {
 				g.diffuse = a.diffuse * through.diffuse;
 				g.specular = a.specular * through.specular;
 				g.inverseEss = kind.GuideInverseEss(m_tables, closure, muV);
+				if (kind.Transmits()) g.transmission = Luminance(a.transmission * TransmissionThroughput(closure, v));
 			}
 			guide.closures.push_back(g);
 		}
@@ -427,7 +449,10 @@ namespace slab {
 		for (const SurfaceGuideClosure& g : guide.closures) {
 			const LocalFrame frame = MakeLocalFrame(g.normal);
 			const Vec3 ll = frame.ToLocal(l), vl = frame.ToLocal(v);
-			if (ll.z <= 0.0 || vl.z <= 0.0) continue;
+			if (vl.z <= 0.0) continue;
+			// Below the horizon, the transmission lobe's Lambert (OP10.5).
+			if (ll.z < 0.0) importance += g.transmission * -ll.z * kInvPi;
+			if (ll.z <= 0.0) continue;
 			const double alpha = g.roughness * g.roughness;
 			const Vec3 h = Normalize(ll + vl);
 			const double shape = GgxDLocal(alpha, h) / (1.0 + Lambda(alpha, ll.z) + Lambda(alpha, vl.z)) / (4.0 * vl.z);

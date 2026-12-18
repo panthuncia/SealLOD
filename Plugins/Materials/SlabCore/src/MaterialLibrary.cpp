@@ -184,6 +184,23 @@ namespace slab::mg::library {
 						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(AnisotropyExtension().Name()), surface,
 							{ Arg("strength", strength), Arg("direction", direction) }, "anisotropy"));
 					}
+					// KHR_materials_diffuse_transmission (OP10.5): the base closure's diffuse, partly through the surface. The extension's
+					// colour is the dielectric's: 1 - metallic of it (the metal has no diffuse to transmit).
+					if (g.diffuseTransmission && DiffuseTransmissionAvailable()) {
+						Port weight = P("diffuse_transmission", BaseType::Float, Value::Float(0.0));
+						if (g.diffuseTransmissionTexture.Present()) {
+							weight = Mul(BaseType::Float, weight,
+								Channel(Image("diffuse_transmission_file", g.diffuseTransmissionTexture), g.diffuseTransmissionTexture.channels[0]));
+						}
+						Port color = P("diffuse_transmission_color", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0));
+						if (g.diffuseTransmissionColorTexture.Present()) {
+							color = Mul(BaseType::Color3, color,
+								Rgb(Image("diffuse_transmission_color_file", g.diffuseTransmissionColorTexture), g.diffuseTransmissionColorTexture));
+						}
+						color = Mul(BaseType::Color3, color, Op2("subtract", BaseType::Float, fb.Float(1.0), metallic));
+						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(DiffuseTransmissionExtension().Name()), surface,
+							{ Arg("weight", weight), Arg("color", color) }, "diffuse transmission"));
+					}
 					if (g.clearcoat) {
 						const Port weight = Mul(BaseType::Float, P("clearcoat", BaseType::Float, Value::Float(0.0)),
 							Channel(Image("clearcoat_file", tClearcoat), tClearcoat.channels[0]));
@@ -1051,11 +1068,12 @@ namespace slab::mg::library {
 	std::vector<TextureSlot*> GltfTextureSlots(GltfMaterialArguments& g) {
 		return { &g.baseColorTexture, &g.metallicTexture, &g.roughnessTexture, &g.normal.texture, &g.occlusionTexture, &g.emissiveTexture,
 			&g.clearcoatTexture, &g.clearcoatRoughnessTexture, &g.sheenColorTexture, &g.sheenRoughnessTexture, &g.iridescenceTexture,
-			&g.iridescenceThicknessTexture, &g.anisotropyTexture };
+			&g.iridescenceThicknessTexture, &g.anisotropyTexture, &g.diffuseTransmissionTexture, &g.diffuseTransmissionColorTexture };
 	}
 
 	bool GltfIridescenceAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(ThinFilmExtension().Name())) != kInvalid; }
 	bool GltfAnisotropyAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(AnisotropyExtension().Name())) != kInvalid; }
+	bool DiffuseTransmissionAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(DiffuseTransmissionExtension().Name())) != kInvalid; }
 	bool F82Available() { return FindExtensionSchema(RegisteredExtensionNodeName(F82Extension().Name())) != kInvalid; }
 
 	UvTransform GltfUvTransform(const GltfTextureTransform& t) {
@@ -1392,6 +1410,16 @@ namespace slab::mg::library {
 				args.emplace_back("anisotropy_sin", std::sin(rotation));
 				if (g.anisotropyTexture.Present()) {
 					file("anisotropy_file", g.anisotropyTexture);
+				}
+			}
+			if (g.diffuseTransmission && DiffuseTransmissionAvailable()) {
+				args.emplace_back("diffuse_transmission", g.diffuseTransmissionFactor);
+				if (g.diffuseTransmissionTexture.Present()) {
+					file("diffuse_transmission_file", g.diffuseTransmissionTexture);
+				}
+				args.emplace_back("diffuse_transmission_color", Color(g.diffuseTransmissionColorFactor));
+				if (g.diffuseTransmissionColorTexture.Present()) {
+					file("diffuse_transmission_color_file", g.diffuseTransmissionColorTexture);
 				}
 			}
 			if (g.sheen) {

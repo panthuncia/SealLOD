@@ -47,11 +47,36 @@ namespace slab {
 				eon.f0 = Splat(0.04);
 				eon.roughness = 0.6;
 				eon.diffuseRoughness = 0.8;
-				return { MakeSlabClosure(dielectric), MakeSlabClosure(metal), MakeSlabClosure(eon) };
+				// A leaf (OP10.5): half of its diffuse goes through the surface, colour (0.5, 0.8, 0.25) (DIFFUSE_TRANSMISSION folded:
+				// FoldDiffuseTransmission takes rho_t = weight * colour).
+				SlabParameters leaf;
+				leaf.diffuseAlbedo = { 0.35, 0.6, 0.2 };
+				leaf.f0 = Splat(0.04);
+				leaf.roughness = 0.45;
+				return { MakeSlabClosure(dielectric), MakeSlabClosure(metal), MakeSlabClosure(eon),
+					FoldDiffuseTransmission(MakeSlabClosure(leaf), 0.5, { 0.25, 0.4, 0.125 }) };
 			}
+
+			// Diffuse transmission (OP10.5): a closure whose payload carries a transmission albedo rho_t (SlabClosureTransmission)
+			// transmits it Lambertian across the surface, scaled as the diffuse is by the specular's energy complement at both
+			// directions (l's taken at |mu_l|): f_t = rho_t / pi (1 - E(mu_v)) (1 - E(|mu_l|)) / (1 - E_avg), so its albedo is
+			// rho_t (1 - E(mu_v)) and it is reciprocal between the sides.
+			bool Transmits() const override { return true; }
 
 			SurfaceResponse EvaluateLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v) const override {
 				SurfaceResponse r;
+				if (l.z < 0.0 && v.z > 0.0) {
+					const Vec3 rho = SlabClosureTransmission(c);
+					if (MaxComponent(rho) <= 0.0) return r;
+					const SlabParameters p = SlabClosureParameters(c);
+					const Vec3 f0 = Clamp01(p.f0), f90 = Clamp01(p.f90);
+					const GgxAlbedoTerms ggxAverage = LookupGgxAverage(t, p.roughness);
+					const Vec3 average = LookupSpecularAverage(t, f0, f90, p.roughness);
+					const Vec3 averageComplement = { (std::max)(1.0 - average.x, 1.0e-6), (std::max)(1.0 - average.y, 1.0e-6), (std::max)(1.0 - average.z, 1.0e-6) };
+					r.transmission = rho * kInvPi * (Splat(1.0) - SpecularAlbedo(f0, f90, LookupGgx(t, p.roughness, -l.z), ggxAverage))
+						* (Splat(1.0) - SpecularAlbedo(f0, f90, LookupGgx(t, p.roughness, v.z), ggxAverage)) / averageComplement;
+					return r;
+				}
 				if (l.z <= 0.0 || v.z <= 0.0) return r;
 				const SlabParameters p = SlabClosureParameters(c);
 				const double alpha = Alpha(t, p.roughness);
@@ -104,16 +129,19 @@ namespace slab {
 					eon += rho * rho * fonAverage / (Splat(1.0) - rho * averageComplement) * (1.0 - fonV);
 				}
 				r.diffuse = eon * (Splat(1.0) - specular);
+				r.transmission = SlabClosureTransmission(c) * (Splat(1.0) - specular);
 				return r;
 			}
 
 			SurfaceResponse AverageAlbedo(const SlabTables& t, const SurfaceClosure& c) const override {
 				const SlabParameters p = SlabClosureParameters(c);
-				const LobeValues a = AverageLobeAlbedo(p, LookupSpecularAverage(t, Clamp01(p.f0), Clamp01(p.f90), p.roughness));
-				return { a.diffuse, a.specular };
+				const Vec3 average = LookupSpecularAverage(t, Clamp01(p.f0), Clamp01(p.f90), p.roughness);
+				const LobeValues a = AverageLobeAlbedo(p, average);
+				return { a.diffuse, a.specular, SlabClosureTransmission(c) * (Splat(1.0) - Clamp01(average)) };
 			}
 
 			bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const override {
+				if (lobe == kTransmissionLobe) return MaxComponent(SlabClosureTransmission(c)) > 0.0;
 				return lobe == kSpecularLobe || (lobe == kDiffuseLobe && MaxComponent(PayloadVec3(c.payload, 0)) > 0.0);
 			}
 
@@ -126,11 +154,13 @@ namespace slab {
 					const Vec3 h = SampleGgxVisibleNormal(v, Alpha(t, PayloadW(c.payload, 0)), u0, u1);
 					return h * (2.0 * Dot(v, h)) - v;
 				}
-				return SampleCosine(u0, u1);
+				const Vec3 l = SampleCosine(u0, u1);
+				return lobe == kTransmissionLobe ? Vec3{ l.x, l.y, -l.z } : l;
 			}
 
 			double PdfLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v, uint32_t lobe) const override {
 				if (lobe == kSpecularLobe) return GgxReflectionPdf(Alpha(t, PayloadW(c.payload, 0)), l, v);
+				if (lobe == kTransmissionLobe) return (std::max)(-l.z, 0.0) * kInvPi;
 				return (std::max)(l.z, 0.0) * kInvPi;
 			}
 
@@ -948,6 +978,35 @@ namespace slab {
 		c.weight = weight;
 		c.cover = cover;
 		return c;
+	}
+
+	double PackSlabTransmission(Vec3 albedo) {
+		// In float, as the GPU computes it (surfaceLighting.hlsli MaterialsPackSlabTransmission).
+		const auto q = [](double x) { return uint32_t(std::floor(std::sqrt(std::clamp(float(x), 0.0f, 1.0f)) * 255.0f + 0.5f)); };
+		return double(q(albedo.x) | (q(albedo.y) << 8) | (q(albedo.z) << 16));
+	}
+
+	Vec3 UnpackSlabTransmission(double packed) {
+		const uint32_t code = packed > 0.0 ? uint32_t(packed) : 0u;
+		const auto c = [&](uint32_t shift) {
+			const double x = double(float((code >> shift) & 255u) * (1.0f / 255.0f));
+			return x * x;
+		};
+		return { c(0), c(8), c(16) };
+	}
+
+	Vec3 SlabClosureTransmission(const SurfaceClosure& c) {
+		if (c.kind != ClosureKind::Slab) return {};
+		return UnpackSlabTransmission(c.payload[11]);
+	}
+
+	SurfaceClosure FoldDiffuseTransmission(const SurfaceClosure& c, double weight, Vec3 albedo) {
+		if (c.kind != ClosureKind::Slab || !(weight > 0.0 || MaxComponent(albedo) > 0.0)) return c;
+		SurfaceClosure out = c;
+		const double keep = 1.0 - std::clamp(weight, 0.0, 1.0);
+		for (int k = 0; k < 3; ++k) out.payload[size_t(k)] *= keep;
+		out.payload[11] = PackSlabTransmission(albedo);
+		return out;
 	}
 
 	SlabParameters SlabClosureParameters(const SurfaceClosure& c) {

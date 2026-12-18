@@ -203,7 +203,13 @@ bool LightingSurfaceFacesLight(FormSurface s, float3 l, float3 v)
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
             const float3 n = s.lit.closures[i].normal;
-            faces = faces || (s.lit.closures[i].weight > 0.0f && dot(n, l) > 0.0f && dot(n, v) > 0.0f);
+            // A closure with a transmission lobe (OP10.5) also sees a light behind it.
+#if SLAB_SURFACE_TRANSMISSION
+            const bool lit = dot(n, l) > 0.0f || (s.lit.transmitting & (1u << i)) != 0u;
+#else
+            const bool lit = dot(n, l) > 0.0f;
+#endif
+            faces = faces || (s.lit.closures[i].weight > 0.0f && lit && dot(n, v) > 0.0f);
         }
         return faces;
     }
@@ -217,10 +223,37 @@ SlabSurfaceResponse LightingSurfaceEvaluate(FormSurface s, float3 l, float3 v)
     [branch]
     if (FormSurfaceIsComplex(s))
     {
-        return MaterialsLightingEvaluate(s.lit, l, v);
+        SlabSurfaceResponse r = MaterialsLightingEvaluate(s.lit, l, v);
+#if SLAB_SURFACE_TRANSMISSION
+        // Raster's lobes are two: transmission (OP10.5, diffuse) joins the diffuse, which the light loop and stochastic
+        // lighting's demodulation take.
+        r.diffuse += r.transmission;
+        r.transmission = 0.0f.xxx;
+#endif
+        return r;
     }
 #endif
     return MaterialsLightingSimple(s.simple, l, v);
+}
+
+// Whether the surface lights l from behind (OP10.5): some closure with a transmission lobe has l below its horizon. The light's
+// shadow lookup then starts on that side (lighting.hlsli AccumulateDirectLight).
+bool LightingSurfaceBackLit(FormSurface s, float3 l)
+{
+#if FORM_SURFACE_COMPLEX && SLAB_SURFACE_TRANSMISSION
+    [branch]
+    if (FormSurfaceIsComplex(s) && s.lit.transmitting != 0u)
+    {
+        bool front = false;
+        [unroll]
+        for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
+        {
+            front = front || (s.lit.closures[i].weight > 0.0f && dot(s.lit.closures[i].normal, l) > 0.0f);
+        }
+        return !front;
+    }
+#endif
+    return false;
 }
 
 float3 LightingSurfaceEmission(FormSurface s, float3 v)
@@ -364,7 +397,17 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
                 glint = FormSurfaceGlintImageFactor(s.lit, glintBit, closure, v, environments[environmentIndex].prefilteredCubemapDescriptorIndex);
             }
 #endif
-            FormSurfaceClosureIBL(closure, MaterialsLightingImageAlbedo(s.lit, i, closure, dot(closure.normal, v)), FormSurfaceImageTransfer(s.lit, i, v, tauMean), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
+            const SlabSurfaceResponse imageAlbedo = MaterialsLightingImageAlbedo(s.lit, i, closure, dot(closure.normal, v));
+#if SLAB_SURFACE_TRANSMISSION
+            // Diffuse transmission (OP10.5): the irradiance from behind, on -N, through its albedo and the view side's attenuation.
+            [branch]
+            if (diffuse && (s.lit.transmitting & (1u << i)) != 0u && dot(closure.normal, v) > 0.0f)
+            {
+                result.diffuse += max(irradianceSH(-closure.normal, environmentIndex), 0.0f) * Fd_Lambert() * imageAlbedo.transmission
+                    * MaterialsLightingTransmissionTransfer(s.lit, i);
+            }
+#endif
+            FormSurfaceClosureIBL(closure, imageAlbedo, FormSurfaceImageTransfer(s.lit, i, v, tauMean), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
                 bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, shaped, lobeFrame, lobeAlphas, glint, result);
         }
         return result;
@@ -395,6 +438,7 @@ SlabSurfaceGuideClosure FormSurfaceGuideClosure(SlabSurfaceClosure closure, Slab
     g.diffuse = 0.0f.xxx;
     g.specular = 0.0f.xxx;
     g.inverseEss = 1.0f;
+    g.transmission = 0.0f;
     const float muV = dot(closure.normal, v);
     if (muV > 0.0f && closure.weight > 0.0f)
     {
@@ -402,6 +446,9 @@ SlabSurfaceGuideClosure FormSurfaceGuideClosure(SlabSurfaceClosure closure, Slab
         g.diffuse = a.diffuse * through.diffuse;
         g.specular = a.specular * through.specular;
         g.inverseEss = SlabClosureKindGuideInverseEss(closure, muV);
+#if SLAB_SURFACE_TRANSMISSION
+        g.transmission = SlabLuminance(a.transmission * through.transmission);
+#endif
     }
     return g;
 }
@@ -417,7 +464,16 @@ FormSurfaceGuide FormSurfaceMakeGuide(FormSurface s, float3 v)
         [loop]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            const SlabSurfaceGuideClosure g = FormSurfaceGuideClosure(MaterialsLightingImageClosure(s.lit, i), FormSurfaceAlbedoTransfer(s.lit, i, v), v);
+            SlabSurfaceResponse through = FormSurfaceAlbedoTransfer(s.lit, i, v);
+#if SLAB_SURFACE_TRANSMISSION
+            // The transmission lobe's view-side attenuation (OP10.5), for the closures that have one.
+            [branch]
+            if ((s.lit.transmitting & (1u << i)) != 0u)
+            {
+                through.transmission = MaterialsLightingTransmissionTransfer(s.lit, i);
+            }
+#endif
+            const SlabSurfaceGuideClosure g = FormSurfaceGuideClosure(MaterialsLightingImageClosure(s.lit, i), through, v);
             [unroll]
             for (uint k = 0; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
             {
@@ -454,6 +510,10 @@ float FormSurfaceGuideImportance(FormSurfaceGuide guide, float3 l, float3 v)
         const SlabFrame frame = SlabMakeFrame(g.normal);
         const float3 ll = SlabToLocal(frame, l);
         const float3 vl = SlabToLocal(frame, v);
+#if SLAB_SURFACE_TRANSMISSION
+        // Below the horizon, the transmission lobe's Lambert (OP10.5): the stochastic selection weighs lights behind it.
+        importance += vl.z > 0.0f && ll.z < 0.0f ? g.transmission * -ll.z * SLAB_INV_PI : 0.0f;
+#endif
         if (ll.z <= 0.0f || vl.z <= 0.0f)
         {
             continue;

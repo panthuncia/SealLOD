@@ -88,7 +88,8 @@ parameter over the base material (BASE_ROW: (0.6, 0.45, 0.3), roughness 0.35). T
                              values (one program) and through tiledimage. No twin: material.program binds procedural
                              textures, not files (MaterialsMtlxLoadTests ProceduralImageTwin compares the two builds)
     dispersion.glb           KHR_materials_dispersion 0, 1/3, 2/3, 1 (refused, Q3 (a): the base at every value)
-    diffuse_transmission.glb KHR_materials_diffuse_transmission 0, 1/3, 2/3, 1 (refused: the base at every value)
+    diffuse_transmission.glb KHR_materials_diffuse_transmission 0, 1/3, 2/3, 1 (rendered since OP10.5: the diffuse partly through
+                             the sphere's wall)
 
 USD materials through the library (OP9.6b; UsdMaterials.cs): usd_materials/<row>.usda, each a row of four spheres at the same
 places, materials /<row>/Looks/M0 to M3: base and same (grey UsdPreviewSurface), preview (UsdPreviewSurface with UsdUVTexture and
@@ -98,6 +99,7 @@ usd_material_rows.
 """
 
 import json
+import sys
 import math
 import struct
 import zlib
@@ -138,6 +140,51 @@ def quad(width, height, upright=True):
         normal = [0.0, 1.0, 0.0]
     uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
     return positions, [normal] * 4, uvs, [0, 1, 2, 0, 2, 3]
+
+
+def open_cylinder(radius, height, segments=64):
+    """An open tube about the Y axis from y = 0 to height, normals outward (a lampshade: double-sided, no caps)."""
+    positions, normals, uvs, indices = [], [], [], []
+    for segment in range(segments + 1):
+        phi = 2.0 * math.pi * segment / segments
+        n = [math.cos(phi), 0.0, math.sin(phi)]
+        for y in (0.0, height):
+            positions.append([radius * n[0], y, radius * n[2]])
+            normals.append(n)
+            uvs.append([segment / segments, 1.0 - y / height])
+    for segment in range(segments):
+        a = 2 * segment
+        indices += [a, a + 1, a + 2, a + 1, a + 3, a + 2]
+    return positions, normals, uvs, indices
+
+
+def translucency_fixtures(here):
+    """OP10.5's thin-walled diffuse transmission (Translucency.cs): translucency/<object>.glb and <object>_opaque.glb, the same
+    object without KHR_materials_diffuse_transmission. leaf: an upright double-sided card, green, diffuseTransmissionFactor 0.6
+    of colour (0.6, 0.9, 0.25); lampshade: an open double-sided
+    tube, cream, 0.7 of colour (1, 0.8, 0.55)."""
+    out = here / "translucency"
+    out.mkdir(exist_ok=True)
+    written = []
+    dt = "KHR_materials_diffuse_transmission"
+    objects = {
+        "leaf": (quad(0.9, 0.9), pbr((0.25, 0.5, 0.1), 0.5, 0.0), None, (0.6, (0.6, 0.9, 0.25))),
+        "lampshade": (open_cylinder(0.35, 0.55), pbr((0.9, 0.85, 0.75), 0.8, 0.0), None, (0.7, (1.0, 0.8, 0.55))),
+    }
+    for name, (mesh, material, alpha, (factor, colour)) in objects.items():
+        for opaque in (True, False):
+            m = json.loads(json.dumps(material))
+            m["doubleSided"] = True
+            if alpha:
+                m["alphaMode"] = alpha
+            used = ()
+            if not opaque:
+                m["extensions"] = {dt: {"diffuseTransmissionFactor": factor, "diffuseTransmissionColorFactor": list(colour)}}
+                used = (dt,)
+            file = f"{name}_opaque.glb" if opaque else f"{name}.glb"
+            write_glb(out / file, Path(file).stem, mesh, m, extensions_used=used)
+            written.append(f"translucency/{file}")
+    return written
 
 
 def checker_png(size=64, cells=8):
@@ -1205,9 +1252,15 @@ def main():
     write_disc_hdr(here / "disc.hdr")
     written.append("disc.hdr")
     written += usd_material_rows(here)
+    written += translucency_fixtures(here)
     for file in written:
         print(here / file, (here / file).stat().st_size, "bytes")
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["translucency"]:
+        # OP10.5's fixtures alone, without rewriting the rest.
+        for file in translucency_fixtures(Path(__file__).resolve().parent):
+            print(file)
+    else:
+        main()

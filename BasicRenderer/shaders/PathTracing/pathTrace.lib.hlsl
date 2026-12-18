@@ -140,7 +140,24 @@ struct PathTracePayload
 #define PATH_TRACE_INTERIOR_ENTER 0x1u
 #define PATH_TRACE_INTERIOR_EXIT 0x2u
 #define PATH_TRACE_INTERIOR_SHADOW_THROUGH 0x4u
+// OP10.5: the next ray crosses a thin-walled surface (a Slab closure's diffuse transmission): it starts across the surface and
+// the depth stays, as nothing was entered.
+#define PATH_TRACE_INTERIOR_THIN 0x8u
 #define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
+
+// Whether every closure that transmits is thin-walled: a Slab closure transmits only through its folded diffuse transmission,
+// which is thin (DIFFUSE_TRANSMISSION); a registered kind's transmission enters its object (OP10.4). A surface mixing the two
+// crosses as the thick one does.
+bool PathTraceThinTransmission(MaterialsLightingSurface s)
+{
+    [unroll]
+    for (uint c = 0u; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c) {
+        if ((s.transmitting & (1u << c)) != 0u && s.closures[c].kind != SLAB_CLOSURE_KIND_SLAB) {
+            return false;
+        }
+    }
+    return true;
+}
 #endif
 
 struct PathTraceShadowPayload
@@ -539,7 +556,10 @@ void PathTraceRayGen()
         }
         ray.Origin = payload.nextOrigin;
 #if SLAB_SURFACE_TRANSMISSION
-        if ((payload.interiorEvent & (PATH_TRACE_INTERIOR_ENTER | PATH_TRACE_INTERIOR_EXIT)) != 0u) {
+        if ((payload.interiorEvent & PATH_TRACE_INTERIOR_THIN) != 0u) {
+            ray.Origin = payload.throughOrigin;
+        }
+        else if ((payload.interiorEvent & (PATH_TRACE_INTERIOR_ENTER | PATH_TRACE_INTERIOR_EXIT)) != 0u) {
             ray.Origin = payload.throughOrigin;
             interiorDepth = (payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u ? min(interiorDepth + 1u, PATH_TRACE_INTERIOR_MAX_DEPTH)
                                                                                      : (interiorDepth > 0u ? interiorDepth - 1u : 0u);
@@ -690,6 +710,15 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     payload.interiorEvent = 0u;
 #endif
 
+    // A form with no lobe to sample (glTF's unlit program: every BSDF input a literal zero) ends its path here, with its emission
+    // and nothing else: it reflects no light, so the light sample would add nothing either. A workaround (OP10.5, W197; D140 for
+    // the cause): with the transmission lobe compiled in, that program's closest hit hung the GPU (DXGI device hung, inside
+    // PathTracePass's dispatch) when it went on to the light sample's BSDF terms or to PathBsdfSample; ending before both does not.
+    [branch]
+    if (all(context.lobeProbabilities == 0.0f)) {
+        payload.hitT = -1.0f;
+        return (PathLightSample)0;
+    }
     const bool environmentLit = (CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) == 0u;
     PathLightSample light = PathSampleOneLight(position, environmentLit, rng);
     if (!environmentLit && light.distance < 1e29f) {
@@ -723,8 +752,9 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
         payload.nextDirection = PathTracePackDirection(nextDirection);
 #if SLAB_SURFACE_TRANSMISSION
         if (dot(facingNormal, nextDirection) < 0.0f) {
-            // Through the surface: into the object from its front side, out of it from its back.
-            payload.interiorEvent |= dot(geometricNormalWS, -rayDirection) >= 0.0f ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT;
+            // Through the surface: across a thin wall (OP10.5), or into the object from its front side, out of it from its back.
+            payload.interiorEvent |= PathTraceThinTransmission(context.lit) ? PATH_TRACE_INTERIOR_THIN
+                : (dot(geometricNormalWS, -rayDirection) >= 0.0f ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT);
         }
 #endif
         payload.coneWidth = coneWidth;

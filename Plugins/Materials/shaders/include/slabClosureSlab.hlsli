@@ -5,7 +5,13 @@
 // over EON diffuse scaled by the specular's energy complement (slabClosureEval.hlsli). CPU twin: SlabCore SlabKinds.cpp
 // SlabClosureKindModel. Included by slabKinds.hlsli; needs slabSurface.hlsli's types and helpers.
 //
-// Payload: p0 = (diffuse albedo, perceptual roughness), p1 = (F0, EON sigma), p2 = (F90, unused).
+// Payload: p0 = (diffuse albedo, perceptual roughness), p1 = (F0, EON sigma), p2 = (F90, diffuse transmission). p2.w is 0 except in
+// lighting, where the surface folds a closure's Interior extensions' diffuse transmission into it (OP10.5, SlabPackTransmission;
+// slabSurface.hlsli SlabFoldDiffuseTransmission).
+//
+// Diffuse transmission (OP10.5): a Lambertian lobe across the surface of albedo rho_t, scaled as the diffuse is by the specular's
+// energy complement at both directions (l's at |mu_l|): f_t = rho_t / pi (1 - E(mu_v)) (1 - E(|mu_l|)) / (1 - E_avg). Its albedo is
+// rho_t (1 - E(mu_v)) and it is reciprocal between the sides. Compiled with SLAB_SURFACE_TRANSMISSION.
 
 SlabSurfaceClosure SlabMakeSlabClosure(float3 diffuseAlbedo, float roughness, float3 f0, float diffuseRoughness, float3 f90, float3 normal,
     float weight, int cover)
@@ -63,6 +69,21 @@ SlabSurfaceResponse SlabClosureSlabEvaluateExtended(SlabSurfaceClosure c, SlabSu
     return r;
 }
 
+#if SLAB_SURFACE_TRANSMISSION
+// f_t (not times the cosine) for l below the horizon and v above it; 0 without a transmission albedo.
+float3 SlabClosureSlabEvaluateTransmission(SlabSurfaceClosure c, float3 l, float3 v)
+{
+    const float3 rho = SlabUnpackTransmission(c.p2.w);
+    const SlabClosure closure = SlabClosureSlabParameters(c);
+    const float roughness = SlabClosureSlabRoughness(c);
+    const SlabGgxAlbedo average = SlabLookupGgxAverage(roughness);
+    const float3 complementL = 1.0f - SlabSpecularAlbedo(closure, SlabLookupGgx(roughness, -l.z), average);
+    const float3 complementV = 1.0f - SlabSpecularAlbedo(closure, SlabLookupGgx(roughness, v.z), average);
+    const float3 averageComplement = max(1.0f - SlabSpecularAverageOf(closure.f0, closure.f90, average), 1.0e-6f);
+    return rho * SLAB_INV_PI * complementL * complementV / averageComplement;
+}
+#endif
+
 struct SlabClosureSlab : ISlabClosureKind
 {
     SlabSurfaceResponse EvaluateLocal(SlabSurfaceClosure c, float3 l, float3 v)
@@ -71,6 +92,16 @@ struct SlabClosureSlab : ISlabClosureKind
         r.diffuse = 0.0f.xxx;
         r.specular = 0.0f.xxx;
         r.transmission = 0.0f.xxx;
+#if SLAB_SURFACE_TRANSMISSION
+        if (l.z < 0.0f && v.z > 0.0f)
+        {
+            if (c.p2.w > 0.0f)
+            {
+                r.transmission = SlabClosureSlabEvaluateTransmission(c, l, v);
+            }
+            return r;
+        }
+#endif
         if (l.z <= 0.0f || v.z <= 0.0f)
         {
             return r;
@@ -108,6 +139,9 @@ struct SlabClosureSlab : ISlabClosureKind
             eon += rho * rho * fonAverage / (1.0f - rho * averageComplement) * (1.0f - fonV);
         }
         r.diffuse = eon * (1.0f - specular);
+#if SLAB_SURFACE_TRANSMISSION
+        r.transmission = SlabUnpackTransmission(c.p2.w) * (1.0f - specular);
+#endif
         return r;
     }
 
@@ -122,11 +156,20 @@ struct SlabClosureSlab : ISlabClosureKind
         a.specular = saturate(SlabSpecularAverage(closure.f0, closure.f90, SlabClosureSlabRoughness(c)));
         a.diffuse = (rho * fonAverage + multiple * (1.0f - fonAverage)) * (1.0f - a.specular);
         a.transmission = 0.0f.xxx;
+#if SLAB_SURFACE_TRANSMISSION
+        a.transmission = SlabUnpackTransmission(c.p2.w) * (1.0f - a.specular);
+#endif
         return a;
     }
 
     bool LobeEligible(SlabSurfaceClosure c, uint lobe)
     {
+#if SLAB_SURFACE_TRANSMISSION
+        if (lobe == SLAB_LOBE_TRANSMISSION)
+        {
+            return c.p2.w > 0.0f;
+        }
+#endif
         return lobe == SLAB_LOBE_SPECULAR || (lobe == SLAB_LOBE_DIFFUSE && max(c.p0.x, max(c.p0.y, c.p0.z)) > 0.0f);
     }
 
@@ -140,7 +183,8 @@ struct SlabClosureSlab : ISlabClosureKind
             const float3 h = SlabSampleGgxVisibleNormal(v, SlabRoughnessToAlpha(SlabClosureSlabRoughness(c)), u);
             return h * (2.0f * dot(v, h)) - v;
         }
-        return SlabSampleCosine(u);
+        const float3 l = SlabSampleCosine(u);
+        return lobe == SLAB_LOBE_TRANSMISSION ? float3(l.xy, -l.z) : l;
     }
 
     float PdfLocal(SlabSurfaceClosure c, float3 l, float3 v, uint lobe)
@@ -149,7 +193,7 @@ struct SlabClosureSlab : ISlabClosureKind
         {
             return SlabGgxReflectionPdf(SlabRoughnessToAlpha(SlabClosureSlabRoughness(c)), l, v);
         }
-        return max(l.z, 0.0f) * SLAB_INV_PI;
+        return max(lobe == SLAB_LOBE_TRANSMISSION ? -l.z : l.z, 0.0f) * SLAB_INV_PI;
     }
 
     SlabClosureShape Shape(SlabSurfaceClosure c)

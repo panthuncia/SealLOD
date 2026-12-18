@@ -88,6 +88,8 @@ namespace br::import
 			v("iridescence", g.iridescence); v("iridescenceFactor", g.iridescenceFactor); v("iridescenceIor", g.iridescenceIor);
 			v("iridescenceThicknessMinimum", g.iridescenceThicknessMinimum); v("iridescenceThicknessMaximum", g.iridescenceThicknessMaximum);
 			v("anisotropy", g.anisotropy); v("anisotropyStrength", g.anisotropyStrength); v("anisotropyRotation", g.anisotropyRotation);
+			v("diffuseTransmission", g.diffuseTransmission); v("diffuseTransmissionFactor", g.diffuseTransmissionFactor);
+			v("diffuseTransmissionColorFactor", g.diffuseTransmissionColorFactor);
 		}
 
 		template <typename Arguments, typename Visit>
@@ -98,7 +100,8 @@ namespace br::import
 			v("clearcoatTexture", g.clearcoatTexture); v("clearcoatRoughnessTexture", g.clearcoatRoughnessTexture);
 			v("sheenColorTexture", g.sheenColorTexture); v("sheenRoughnessTexture", g.sheenRoughnessTexture);
 			v("iridescenceTexture", g.iridescenceTexture); v("iridescenceThicknessTexture", g.iridescenceThicknessTexture);
-			v("anisotropyTexture", g.anisotropyTexture);
+			v("anisotropyTexture", g.anisotropyTexture); v("diffuseTransmissionTexture", g.diffuseTransmissionTexture);
+			v("diffuseTransmissionColorTexture", g.diffuseTransmissionColorTexture);
 		}
 
 		json Material(const SceneCacheMaterial& material)

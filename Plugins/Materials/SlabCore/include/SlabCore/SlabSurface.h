@@ -67,6 +67,7 @@ namespace slab {
 		Vec3 diffuse;  // directional albedos at V, weight and cover included
 		Vec3 specular;
 		double inverseEss = 1.0; // 1 / Ess(mu_v): normalizes the specular shape D G2 / (4 mu_v) to integrate to 1
+		double transmission = 0.0; // OP10.5: the transmission albedo's luminance at V, view-side throughput included (Lambert below)
 	};
 
 	struct SurfaceGuide {

@@ -1401,7 +1401,9 @@ void ObjectManager::PublishDeferredRetireCompletedFrame(std::uint64_t completedF
 			std::memory_order_acquire)) {
 	}
 	if (completedFrame >= observed) {
-		ScheduleDeferredRetireDrain();
+		// Only with ranges waiting: a drain scheduled every frame for an empty queue kept a background task pending at most
+		// frames, which a script's WaitUntilStable counts as unsettled (OP10.5, D142). An enqueue schedules its own drain.
+		if (m_deferredRetireQueueDepth.load(std::memory_order_relaxed) != 0) ScheduleDeferredRetireDrain();
 		br::render::DesiredBufferStateReadyCallback readyCallback;
 		{
 			std::lock_guard lock(m_desiredBufferStateReadyCallbackMutex);
