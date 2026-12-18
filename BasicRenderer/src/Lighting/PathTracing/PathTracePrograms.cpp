@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <exception>
 #include <format>
+#include <map>
 #include <thread>
 #include <unordered_set>
 
@@ -104,65 +105,107 @@ namespace br::render {
 		return out;
 	}
 
-	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
-		const std::vector<bool>& proxy, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets,
-		const std::vector<std::pair<std::wstring, std::wstring>>& leading) {
+	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<PathTraceProgramUnion>& unions,
+		const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets) {
 		PathTracePrecompile result;
-		if (binDefines.empty()) return result;
-		std::vector<std::vector<std::pair<std::wstring, std::wstring>>> mains{ {} };
-		mains.insert(mains.end(), mainDefineSets.begin(), mainDefineSets.end());
-		for (auto& main : mains) main.insert(main.begin(), leading.begin(), leading.end());
-		std::vector<ShaderLibraryBundle> libraries(mains.size());
-		for (size_t m = 0; m < mains.size(); ++m) {
+		// Each union's main libraries: the default library, then one per lens set, each with the union's leading defines first.
+		struct Main {
+			size_t unionIndex = 0;
+			size_t lensSet = 0;
+			std::vector<std::pair<std::wstring, std::wstring>> defines;
+			ShaderLibraryBundle library;
+			bool failed = false;
+		};
+		std::vector<Main> mains;
+		for (size_t u = 0; u < unions.size(); ++u) {
+			if (unions[u].binDefines.empty()) continue;
+			for (size_t m = 0; m <= mainDefineSets.size(); ++m) {
+				Main& main = mains.emplace_back();
+				main.unionIndex = u;
+				main.lensSet = m;
+				main.defines = unions[u].leading;
+				if (m > 0) main.defines.insert(main.defines.end(), mainDefineSets[m - 1].begin(), mainDefineSets[m - 1].end());
+			}
+		}
+		if (mains.empty()) return result;
+		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries main", mains.size(), [&](std::size_t i) {
+			Main& main = mains[i];
 			try {
-				const auto defines = DxcDefines(mains[m]);
-				libraries[m] = PSOManager::GetInstance().CompileShaderLibrary(ShaderLibraryInfo(kPathTraceLibrary, kPathTraceTarget), defines);
-				// The root-constant budget the provider interfaces share with the library's own names (BrProviderResources.h).
-				if (const auto& slots = libraries[m].slotNames) {
-					spdlog::info("Path tracer program closest hits: library {} of {} uses {} of {} descriptor slots", m + 1, mains.size(),
-						slots->mandatory.size() + slots->optional.size(), org::shaderapi::kNumResourceDescriptorIndicesRootConstants);
-				}
+				const auto defines = DxcDefines(main.defines);
+				main.library = PSOManager::GetInstance().CompileShaderLibrary(ShaderLibraryInfo(kPathTraceLibrary, kPathTraceTarget), defines);
 			} catch (const std::exception& error) {
-				spdlog::error("Path tracer program closest hits: the path tracer's library ({} defines) did not compile: {}", mains[m].size(), error.what());
-				result.failed.push_back(std::format("the path tracer's library ({} defines)", mains[m].size()));
+				spdlog::error("Path tracer program closest hits: the path tracer's library ({} defines) did not compile: {}", main.defines.size(), error.what());
+				main.failed = true;
+			}
+		});
+		for (const Main& main : mains) {
+			if (main.failed) {
+				result.failed.push_back(std::format("the path tracer's library ({} defines)", main.defines.size()));
+				continue;
+			}
+			// The root-constant budget the provider interfaces share with the library's own names (BrProviderResources.h).
+			if (const auto& slots = main.library.slotNames) {
+				spdlog::info("Path tracer program closest hits: union {} of {}, library {} of {} uses {} of {} descriptor slots", main.unionIndex + 1,
+					unions.size(), main.lensSet + 1, mainDefineSets.size() + 1, slots->mandatory.size() + slots->optional.size(),
+					org::shaderapi::kNumResourceDescriptorIndicesRootConstants);
 			}
 		}
 		// A closest hit's store key holds its main library's slot lists, not the main's defines: mains whose lists are equal (a lens
-		// that adds no slot) give the same closest hits. Each program compiles once per distinct list and counts for every main
-		// with it; before, the workers on the other mains waited for that compile in flight, holding their share of the loop.
+		// that adds no slot, or two unions that name the same slots) give the same closest hits. Each program compiles once per
+		// distinct list and counts for every main with it whose union holds the program; workers on a second copy would only wait
+		// for the first's compile in flight, holding their share of the loop.
 		std::vector<std::vector<size_t>> sharing; // per distinct slot list: the mains with it, the first compiling
 		for (size_t m = 0; m < mains.size(); ++m) {
-			const auto& slots = libraries[m].slotNames;
-			if (!slots) continue;
+			const auto& slots = mains[m].library.slotNames;
+			if (mains[m].failed || !slots) continue;
 			const auto same = std::ranges::find_if(sharing, [&](const std::vector<size_t>& group) {
-				const auto& other = *libraries[group.front()].slotNames;
+				const auto& other = *mains[group.front()].library.slotNames;
 				return other.mandatory == slots->mandatory && other.optional == slots->optional;
 			});
 			if (same != sharing.end()) same->push_back(m);
 			else sharing.push_back({ m });
 		}
+		// The work: each distinct closest hit per slot list, in union order (the order the unions compiled in before D138).
+		struct Work {
+			size_t group = 0;
+			PathTraceProgramLibrary library;
+			std::vector<size_t> mains; // the mains it counts for
+		};
+		std::vector<Work> work;
+		for (size_t g = 0; g < sharing.size(); ++g) {
+			std::map<std::vector<std::pair<std::wstring, std::wstring>>, size_t> byDefines;
+			for (const size_t m : sharing[g]) {
+				const PathTraceProgramUnion& programUnion = unions[mains[m].unionIndex];
+				for (size_t index = 0; index < programUnion.binDefines.size(); ++index) {
+					PathTraceProgramLibrary library = MakePathTraceProgramLibrary(programUnion.binDefines[index],
+						index < programUnion.proxy.size() && programUnion.proxy[index]);
+					if (library.library.path.empty()) continue;
+					const auto [found, added] = byDefines.try_emplace(library.library.defines, work.size());
+					if (added) work.push_back({ g, std::move(library), {} });
+					work[found->second].mains.push_back(m);
+				}
+			}
+		}
 		std::atomic<size_t> compiled{ 0 };
 		std::mutex failedMutex;
-		const size_t count = binDefines.size() * sharing.size();
 		// Each lane takes the next closest hit until none is left: their compiles take from seconds to minutes, so a lane that
-		// drew a long one holds no other back.
+		// drew a long one holds no other back, and no union waits for another's slowest (D138).
 		std::atomic<size_t> next{ 0 };
-		const size_t lanes = (std::min)(count, size_t{ 4 } * (std::max)(1u, std::thread::hardware_concurrency()));
+		const size_t lanes = (std::min)(work.size(), size_t{ 4 } * (std::max)(1u, std::thread::hardware_concurrency()));
 		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries", lanes, [&](std::size_t) {
-			for (size_t work = next.fetch_add(1, std::memory_order_relaxed); work < count; work = next.fetch_add(1, std::memory_order_relaxed)) {
-				const size_t index = work % binDefines.size();
-				const std::vector<size_t>& group = sharing[work / binDefines.size()];
-				const ShaderLibraryBundle& main = libraries[group.front()];
-				const PathTraceProgramLibrary library = MakePathTraceProgramLibrary(binDefines[index], index < proxy.size() && proxy[index]);
-				if (library.library.path.empty()) continue;
+			for (size_t item = next.fetch_add(1, std::memory_order_relaxed); item < work.size(); item = next.fetch_add(1, std::memory_order_relaxed)) {
+				const Work& hit = work[item];
+				const ShaderLibraryBundle& main = mains[sharing[hit.group].front()].library;
 				try {
-					CompileProgramLibrary(kPathTraceLibrary, kPathTraceTarget, {}, main.slotNames.get(), library.library);
-					compiled.fetch_add(group.size(), std::memory_order_relaxed);
+					CompileProgramLibrary(kPathTraceLibrary, kPathTraceTarget, {}, main.slotNames.get(), hit.library.library);
+					compiled.fetch_add(hit.mains.size(), std::memory_order_relaxed);
 				} catch (const std::exception& error) {
-					spdlog::error("Path tracer program closest hits: {} did not compile: {}", library.hitGroup, error.what());
+					spdlog::error("Path tracer program closest hits: {} did not compile: {}", hit.library.hitGroup, error.what());
 					std::scoped_lock lock(failedMutex);
-					for (const size_t lensSet : group)
-						result.failed.push_back(library.hitGroup + (lensSet == 0 ? std::string() : std::format(" (lens set {})", lensSet)));
+					for (const size_t m : hit.mains) {
+						const size_t lensSet = mains[m].lensSet;
+						result.failed.push_back(hit.library.hitGroup + (lensSet == 0 ? std::string() : std::format(" (lens set {})", lensSet)));
+					}
 				}
 			}
 		});

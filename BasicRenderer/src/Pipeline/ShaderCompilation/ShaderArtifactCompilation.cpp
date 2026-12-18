@@ -797,25 +797,27 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 
 	// Each program's and the proxy's path tracer closest hit (stage 9: compiled at runtime when the program appears,
 	// PathTracePrograms.h), against the path tracer's default library and against its library for each polynomial lens, which
-	// a setting turns on at runtime (stage 10), each with the coverage dispatch's defines first (OP6.3c2).
+	// a setting turns on at runtime (stage 10), each with the coverage dispatch's defines first (OP6.3c2). Every union's
+	// closest hits compile in one parallel loop (D138): one loop per union waited on each union's slowest closest hit.
 	if (!pathTraceDefines.empty()) {
 		InitializeShaderArtifactCompiler();
+		std::vector<br::render::PathTraceProgramUnion> unions;
 		for (std::size_t u = 0; u < pathTraceLeadings.size(); ++u) {
-			std::vector<std::vector<org::modules::PipelineShaderDefine>> unionDefines;
-			std::vector<bool> unionProxy;
+			br::render::PathTraceProgramUnion programUnion;
 			for (std::size_t i = 0; i < pathTraceDefines.size(); ++i) {
 				const bool covered = std::ranges::all_of(pathTraceResources[i], [&](const std::string& set) {
 					return std::ranges::find(pathTraceUnions[u], set) != pathTraceUnions[u].end(); });
 				if (!covered) continue;
-				unionDefines.push_back(pathTraceDefines[i]);
-				unionProxy.push_back(pathTraceProxy[i]);
+				programUnion.binDefines.push_back(pathTraceDefines[i]);
+				programUnion.proxy.push_back(pathTraceProxy[i]);
 			}
-			if (unionDefines.empty()) continue;
-			auto pathTrace = br::render::PrecompilePathTraceProgramLibraries(unionDefines, unionProxy,
-				br::lens::LensManager::PolynomialShaderDefineSets(), pathTraceLeadings[u]);
-			result.pathTraceHits += pathTrace.compiled;
-			for (auto& failure : pathTrace.failed) result.derivedFailures.push_back("path tracer closest hit " + std::move(failure));
+			if (programUnion.binDefines.empty()) continue;
+			programUnion.leading = pathTraceLeadings[u];
+			unions.push_back(std::move(programUnion));
 		}
+		auto pathTrace = br::render::PrecompilePathTraceProgramLibraries(unions, br::lens::LensManager::PolynomialShaderDefineSets());
+		result.pathTraceHits += pathTrace.compiled;
+		for (auto& failure : pathTrace.failed) result.derivedFailures.push_back("path tracer closest hit " + std::move(failure));
 	}
 
 	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every

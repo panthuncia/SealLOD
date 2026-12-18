@@ -42,19 +42,24 @@ namespace br::render {
 	};
 	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy);
 
-	// The preprocess: each program's closest hit compiled against the path tracer's library, as the runtime asks for it: the
-	// default library, then the library with each of mainDefineSets (the polynomial lenses' defines, LensManager::
-	// PolynomialShaderDefineSets), each library's defines after `leading` (the ray hit defines, CLodRtHitDefines: the coverage
-	// dispatch, OP6.3c2), as MakePathTraceState puts them first. Returns the libraries that compiled and the hit groups that did not (each also logged as an
-	// error): a closest hit that does not compile leaves its program without a hit group at runtime, so the preprocess fails on
-	// any.
+	// The preprocess: each program's closest hit compiled against the path tracer's library, as the runtime asks for it: for each
+	// union (a provider-resource union's programs, D138), the default library, then the library with each of mainDefineSets (the
+	// polynomial lenses' defines, LensManager::PolynomialShaderDefineSets), each library's defines after the union's `leading` (the
+	// ray hit defines, CLodRtHitDefines: the coverage dispatch, OP6.3c2, then its provider resource slots), as MakePathTraceState
+	// puts them first. Every union's closest hits compile in one parallel loop, so no union waits for another's slowest. Returns
+	// the libraries that compiled and the hit groups that did not (each also logged as an error): a closest hit that does not
+	// compile leaves its program without a hit group at runtime, so the preprocess fails on any.
 	struct PathTracePrecompile {
 		size_t compiled = 0;
 		std::vector<std::string> failed;
 	};
-	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<std::vector<org::modules::PipelineShaderDefine>>& binDefines,
-		const std::vector<bool>& proxy, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets = {},
-		const std::vector<std::pair<std::wstring, std::wstring>>& leading = {});
+	struct PathTraceProgramUnion {
+		std::vector<std::vector<org::modules::PipelineShaderDefine>> binDefines;
+		std::vector<bool> proxy;
+		std::vector<std::pair<std::wstring, std::wstring>> leading;
+	};
+	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<PathTraceProgramUnion>& unions,
+		const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets = {});
 
 	class PathTracePrograms {
 	public:
