@@ -53,8 +53,6 @@
 #include <Materials/MaterialKinds.h>
 #include <Materials/ProviderLibrary.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
-#include "Pipeline/PipelineState/PSOManager.h"
-#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include "Integrations/CLod/BrCLodBindings.h"
@@ -2212,18 +2210,16 @@ int RunPartialDemoPreprocess(const std::string& filter, bool listOnly, std::chro
     int exitCode = 0;
     try {
         if (listOnly) {
-            br::render::RestoreArchivedMaterialProgramSources();
-            PSOManager::GetInstance().ListRecordedShaderBundles(filter);
+            br::assets::ListRecordedShaderArtifactsMatching(filter);
             // Keeps what a dep: term read or absorbed from the store.
             spdlog::info("Demo preprocess: {}", br::assets::FinishShaderArtifactBatch("demo preprocess (list)"));
         }
         else {
             WriteDemoPreprocessState("partial\t" + filter);
-            const std::size_t restored = br::render::RestoreArchivedMaterialProgramSources();
-            const auto replay = PSOManager::GetInstance().PrecompileRecordedShaderBundles({}, filter);
+            const auto replay = br::assets::PrecompileRecordedShaderArtifactsMatching(filter);
             spdlog::info("Demo preprocess: only '{}': {} lines resolved, {} failed, {} not archived, {} unmatched lines kept; {} archived program "
                 "files restored. The other pipelines are as the store holds them: a launch compiles any the edit made stale.",
-                filter, replay.resolved, replay.failed, replay.sourceMissing, replay.unmatched, restored);
+                filter, replay.resolved, replay.failed, replay.sourceNotArchived, replay.unmatched, replay.restoredProgramSources);
             if (replay.failed != 0u) exitCode = 1;
             spdlog::info("Demo preprocess: {}", br::assets::FinishShaderArtifactBatch("demo preprocess (only)"));
         }
