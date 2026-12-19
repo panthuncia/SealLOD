@@ -2509,11 +2509,13 @@ std::size_t PSOManager::PrecompileRecordedShaderBundlesWithAddedDefines(const st
             if (alreadyRecorded && recorded && !recorded->library && recorded->bundle.computeShader)
                 recordedBundles.insert(SerializeShaderBundle(recorded->bundle));
             if (!recorded || recorded->library || !recorded->bundle.computeShader || !select(*recorded->bundle.computeShader)) continue;
-            bool has = false;
-            for (const auto& define : recorded->bundle.defines)
-                for (const auto& [name, value] : defines) has = has || (define.Name && name == define.Name);
-            if (has) continue;
             // The define's strings are recorded->strings[2i], [2i + 1] (ParseManifestDefines): rebuilt with the new ones first or last.
+            // A recorded bundle that already names one of the added defines (a launch's earlier coverage dispatch, whose generated
+            // file this preprocess may no longer write) takes the new values in their place (D148: a pass that only ever ran with a
+            // dispatch, such as RtSubsurfaceTraceCS, had no line without it and compiled at the next launch after a new dispatch).
+            const auto added = [&](const wchar_t* name) {
+                return name && std::ranges::any_of(defines, [&](const auto& define) { return define.first == name; });
+            };
             std::vector<std::wstring> strings;
             strings.reserve((defines.size() + recorded->bundle.defines.size()) * 2);
             const auto addNew = [&] {
@@ -2524,6 +2526,7 @@ std::size_t PSOManager::PrecompileRecordedShaderBundlesWithAddedDefines(const st
             };
             if (leading) addNew();
             for (std::size_t index = 0; index < recorded->bundle.defines.size(); ++index) {
+                if (added(recorded->bundle.defines[index].Name)) continue;
                 strings.push_back(recorded->strings[index * 2]);
                 strings.push_back(recorded->strings[index * 2 + 1]);
             }
