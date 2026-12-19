@@ -66,6 +66,7 @@
 #include "Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
 #include "Lighting/Subsurface/RenderPasses/RayTracedSubsurfacePass.h"
 #include "Lighting/Subsurface/RenderPasses/ScreenSpaceSubsurfacePass.h"
+#include "Lighting/Transmission/RenderPasses/TransmissionBackgroundPass.h"
 #include "Integrations/Stochastic/BrStochastic.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include <Materials/MaterialsModule.h>
@@ -1916,6 +1917,9 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
             if (subsurface) BuildRayTracedSubsurfacePasses(&graph, m_clodRayTracingSystem, in.clodSlabs);
             if (screenSpace) BuildScreenSpaceSubsurfacePass(&graph, std::move(screenSpaceResources));
             m_rayTracedSubsurfaceBuilt.store(subsurface, std::memory_order_release);
+            // D160: the opaque background raster's forward bucket refracts through, for CLod's transparent geometry only
+            // (TransmissionBackgroundPass.h).
+            if (!pathTraced && recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>()) BuildTransmissionBackgroundPasses(&graph);
         }
         break;
     case Reflections: {

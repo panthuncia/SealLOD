@@ -652,13 +652,15 @@ struct MaterialsLightingSurface
 
 #if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
 // Closure c's Interior extensions' diffuse transmission at their strengths (OP10.5): albedo rgb, weight w (SlabSurfaceInterior's).
-// OP10.9: their specular transmission likewise in `specular`, its dispersion, and whether one of them is a volume (thick).
-float4 MaterialsTreeDiffuseTransmission(MaterialsTree t, uint c, out float4 specular, out float dispersion, out bool volume)
+// OP10.9: their specular transmission likewise in `specular`, its dispersion, and whether one of them is a volume (thick), with the
+// volume's absorption sigma_a (1/m; D160's raster Beer-Lambert).
+float4 MaterialsTreeTransmissionTerms(MaterialsTree t, uint c, out float4 specular, out float dispersion, out bool volume, out float3 sigmaA)
 {
     float4 sum = 0.0f.xxxx;
     specular = 0.0f.xxxx;
     dispersion = 0.0f;
     volume = false;
+    sigmaA = 0.0f.xxx;
     const uint list = MaterialsClosureExtensionList(t.closures[c]);
     [unroll]
     for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
@@ -682,33 +684,76 @@ float4 MaterialsTreeDiffuseTransmission(MaterialsTree t, uint c, out float4 spec
             specular += m.specularTransmission * saturate(e.strength);
             dispersion = max(dispersion, m.dispersion);
             volume = volume || m.hasVolume;
+            if (m.hasVolume)
+            {
+                sigmaA = max(sigmaA, m.sigmaA);
+            }
         }
     }
     return sum;
 }
 
-// OP10.9: what a forward (blended) tree's specular transmission passes straight through toward v, per channel: each Slab
-// closure's area weight times its albedo times 1 - its specular albedo. Raster adds it to the tree's Q (clodHostShade.hlsli);
-// thick ones pass straight through too, unrefracted (screen-space refraction is Materials_Cutover.md D160).
+float4 MaterialsTreeDiffuseTransmission(MaterialsTree t, uint c, out float4 specular, out float dispersion, out bool volume)
+{
+    float3 sigmaA;
+    return MaterialsTreeTransmissionTerms(t, c, specular, dispersion, volume, sigmaA);
+}
+
+// OP10.9 (D160): closure f's specular transmission as raster's forward (blended) bucket passes it toward v: `through` the closure's
+// area weight times its albedo times 1 - its specular albedo, per channel (0 without one); thick with an INTERIOR volume beneath (it
+// refracts, clodHostShade.hlsli), else thin (straight through, in the tree's Q); the interface's IOR (from the mean F0, as the path
+// tracer takes it, W229), clamped roughness and normal, the dispersion and the volume's absorption.
+struct MaterialsSpecularThrough
+{
+    float3 through;
+    bool thick;
+    float ior;
+    float roughness;
+    float dispersion;
+    float3 sigmaA;
+    float3 normal;
+};
+
+MaterialsSpecularThrough MaterialsTreeClosureSpecularThrough(MaterialsTree t, uint f, float3 v)
+{
+    MaterialsSpecularThrough r = (MaterialsSpecularThrough)0;
+    [branch]
+    if (f < t.count && t.closures[f].kind == SLAB_CLOSURE_KIND_SLAB && MaterialsClosureExtensionList(t.closures[f]) != 0u)
+    {
+        float4 specular;
+        float dispersion;
+        bool volume;
+        float3 sigmaA;
+        MaterialsTreeTransmissionTerms(t, f, specular, dispersion, volume, sigmaA);
+        [branch]
+        if (any(specular.rgb > 0.0f))
+        {
+            const SlabSurfaceClosure c = MaterialsKindClosure(t.closures[f], 1.0f);
+            r.through = t.weight[f] * SlabClosureSlabStraightThrough(c, saturate(specular.rgb), abs(dot(c.normal, v)));
+            r.thick = volume;
+            const float3 f0 = saturate(c.p1.rgb);
+            r.ior = SlabDielectricIorFromF0((f0.r + f0.g + f0.b) * (1.0f / 3.0f));
+            r.roughness = SlabClampRoughness(SlabClosureSlabRoughness(c));
+            r.dispersion = dispersion;
+            r.sigmaA = sigmaA;
+            r.normal = c.normal;
+        }
+    }
+    return r;
+}
+
+// What the tree's thin specular transmissions pass straight through toward v (their `through`, summed): raster adds it to the tree's
+// Q (clodHostShade.hlsli). Thick ones refract instead (ClodHostRefractedBackground).
 float3 MaterialsTreeSpecularThrough(MaterialsTree t, float3 v)
 {
     float3 through = 0.0f.xxx;
     [unroll]
     for (uint f = 0; f < MATERIALS_LIGHTING_MAX_CLOSURES; ++f)
     {
-        [branch]
-        if (f < t.count && t.closures[f].kind == SLAB_CLOSURE_KIND_SLAB && MaterialsClosureExtensionList(t.closures[f]) != 0u)
+        const MaterialsSpecularThrough s = MaterialsTreeClosureSpecularThrough(t, f, v);
+        if (!s.thick)
         {
-            float4 specular;
-            float dispersion;
-            bool volume;
-            MaterialsTreeDiffuseTransmission(t, f, specular, dispersion, volume);
-            [branch]
-            if (any(specular.rgb > 0.0f))
-            {
-                const SlabSurfaceClosure c = MaterialsKindClosure(t.closures[f], 1.0f);
-                through += t.weight[f] * SlabClosureSlabStraightThrough(c, saturate(specular.rgb), abs(dot(c.normal, v)));
-            }
+            through += s.through;
         }
     }
     return through;

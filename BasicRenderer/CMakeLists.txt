@@ -458,6 +458,7 @@ set(SOURCES
     "src/Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
     "src/Lighting/Subsurface/RenderPasses/RayTracedSubsurfacePass.h"
     "src/Lighting/Subsurface/RenderPasses/ScreenSpaceSubsurfacePass.h"
+    "src/Lighting/Transmission/RenderPasses/TransmissionBackgroundPass.h"
     "src/Diagnostics/RenderPasses/DebugSpheresPass.h"
     "src/Diagnostics/RenderPasses/DebugSkeletonPass.h"
     "src/Runtime/Frame/RenderPasses/PresentPass.h"

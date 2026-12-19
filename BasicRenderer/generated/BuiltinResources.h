@@ -43,6 +43,7 @@ struct Builtin {
   struct Color {
     inline static constexpr std::string_view HDRColorTarget = "Builtin::Color::HDRColorTarget";
     inline static constexpr std::string_view SRGBColorTarget = "Builtin::Color::SRGBColorTarget";
+    inline static constexpr std::string_view TransmissionBackground = "Builtin::Color::TransmissionBackground";
   };
   inline static constexpr std::string_view CullingCameraBuffer = "Builtin::CullingCameraBuffer";
   inline static constexpr std::string_view DebugTexture = "Builtin::DebugTexture";

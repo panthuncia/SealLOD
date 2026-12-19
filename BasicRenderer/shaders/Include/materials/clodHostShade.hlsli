@@ -29,9 +29,25 @@
 #include "include/materials/clodHostResolve.hlsli"
 #define LIGHTING_FORM_SURFACES 1
 #define LIGHTING_SLAB_SURFACES 1
+// D160: a specular transmission's background comes from the screen here (thin: straight through in Q; thick: refracted), so the
+// image-based light through its lobe is left out (formSurface.hlsli).
+#define FORM_SURFACE_SPECULAR_THROUGH_SCREEN 1
 #define SLAB_LIGHTING_NO_STORAGE 1
 #include "include/lighting.hlsli"
 #include "include/utilities.hlsli"
+
+// D160: specular transmission's background (straight through and refracted) only in programs whose closures carry registered
+// extensions (materialKernel.hlsli's MATERIALS_KERNEL_PROGRAM_EXTENSIONS): the others' shade skips the code (+0.09 ms, 3.7%, on
+// the `avboit` cost case's sheets without it). A shade without a fitted program keeps it.
+#if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+#if defined(MATERIALS_KERNEL_PROGRAM_EXTENSIONS)
+#define CLOD_HOST_SPECULAR_THROUGH MATERIALS_KERNEL_PROGRAM_EXTENSIONS
+#else
+#define CLOD_HOST_SPECULAR_THROUGH 1
+#endif
+#else
+#define CLOD_HOST_SPECULAR_THROUGH 0
+#endif
 
 typedef DirectLightingOptions ClodHostShadingOptions;
 
@@ -43,12 +59,82 @@ ClodHostShadingOptions ClodHostMakeShadingOptions(bool shadowMap, bool punctualL
 float3 ClodHostSurfaceThrough(ClodHostSurface surface)
 {
     float3 through = MaterialsTreeThroughput(surface.tree);
-#if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
-    // OP10.9: specular transmission passes the background straight through (surfaceLighting.hlsli MaterialsTreeSpecularThrough).
+#if CLOD_HOST_SPECULAR_THROUGH
+    // OP10.9: a thin specular transmission passes the background straight through (surfaceLighting.hlsli
+    // MaterialsTreeSpecularThrough); a thick one refracts it (ClodHostRefractedBackground).
     through += MaterialsTreeSpecularThrough(surface.tree, surface.viewWS);
 #endif
     return through;
 }
+
+#if CLOD_HOST_SPECULAR_THROUGH
+// D160's thick specular transmission (Materials_Overhaul_Plan.md §11.7, OP10.9; KHR's sample viewer's screen-space refraction): the
+// opaque background (Builtin::Color::TransmissionBackground, TransmissionBackgroundPass.h: the HDR image after deferred shading, a its
+// linear depth) at the point the refracted ray reaches. The ray refracts once, through the front interface at the closure's IOR,
+// and runs to the opaque depth behind the pixel (raster has no thickness: the depth behind stands for it, capped at
+// CLOD_HOST_REFRACTION_MAX_PATH; W239); Beer-Lambert along that path with the volume's sigma_a. The mip blurs a rough interface:
+// log2(width) x roughness x clamp(2 ior - 2, 0, 1), at most the 11 mips the pass writes. With dispersion (Q7) three taps, one IOR per
+// channel.
+#define CLOD_HOST_REFRACTION_MAX_PATH 1.0f
+
+float3 ClodHostRefractionTap(ClodHostSurface surface, Camera camera, float3 n, float ior, float behind, float lod, uint2 size,
+    out float path)
+{
+    const float3 r0 = refract(-surface.viewWS, n, 1.0f / max(ior, 1.0f));
+    const float3 r = dot(r0, r0) > 0.0f ? r0 : -surface.viewWS;
+    // The camera's depth axis, signed so that the linear depth grows along it.
+    const float3 forward = float3(camera.view._13, camera.view._23, camera.view._33) * (surface.positionVS.z < 0.0f ? -1.0f : 1.0f);
+    path = min(behind / max(dot(r, forward), 0.25f), CLOD_HOST_REFRACTION_MAX_PATH);
+    const float4 clip = mul(float4(surface.positionWS + r * path, 1.0f), camera.viewProjection);
+    const float2 ndc = clip.xy / max(clip.w, 1.0e-6f);
+    const float2 uv = saturate(float2(0.5f + 0.5f * ndc.x, 0.5f - 0.5f * ndc.y));
+    Texture2D<float4> background = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::TransmissionBackground)];
+    return background.SampleLevel(g_linearClamp, uv, lod).rgb;
+}
+
+float3 ClodHostRefractedBackground(ClodHostSurface surface, Camera camera, uint2 pixel)
+{
+    float3 sum = 0.0f.xxx;
+    [unroll]
+    for (uint f = 0; f < MATERIALS_LIGHTING_MAX_CLOSURES; ++f)
+    {
+        const MaterialsSpecularThrough s = MaterialsTreeClosureSpecularThrough(surface.tree, f, surface.viewWS);
+        [branch]
+        if (s.thick && any(s.through > 0.0f))
+        {
+            Texture2D<float4> background = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::TransmissionBackground)];
+            uint width;
+            uint height;
+            uint levels;
+            background.GetDimensions(0u, width, height, levels);
+            const float behind = max(background.Load(int3(min(pixel, uint2(width, height) - 1u), 0)).a - surface.linearDepth, 0.0f);
+            const float lod = min(log2(float(width)) * s.roughness * saturate(2.0f * s.ior - 2.0f), float(min(levels, 11u) - 1u));
+            float path;
+            float3 seen;
+            [branch]
+            if (s.dispersion > 0.0f)
+            {
+                // Three taps, the IOR at each channel's wavelength (slabDielectric.hlsli SlabDispersionIor, the Abbe number's definition).
+                float pathG;
+                float pathB;
+                seen.r = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 610.0f), behind, lod,
+                    uint2(width, height), path).r;
+                seen.g = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 550.0f), behind, lod,
+                    uint2(width, height), pathG).g;
+                seen.b = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 465.0f), behind, lod,
+                    uint2(width, height), pathB).b;
+                path = pathG;
+            }
+            else
+            {
+                seen = ClodHostRefractionTap(surface, camera, s.normal, s.ior, behind, lod, uint2(width, height), path);
+            }
+            sum += s.through * exp(-s.sigmaA * path) * seen;
+        }
+    }
+    return sum;
+}
+#endif
 
 float3 ClodHostShadeSurface(ClodHostSurface surface, Camera camera, uint2 pixel, bool isFrontFace, ClodHostShadingOptions options)
 {
@@ -62,7 +148,11 @@ float3 ClodHostShadeSurface(ClodHostSurface surface, Camera camera, uint2 pixel,
     fragment.diffuseAmbientOcclusion = surface.tree.occlusion;
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     const FormSurface lit = FormSurfaceFromTree(surface.tree, surface.viewWS);
-    return lightFragmentSurface(fragment, lit, camera, perFrame.activeEnvironmentIndex, options).lighting;
+    float3 radiance = lightFragmentSurface(fragment, lit, camera, perFrame.activeEnvironmentIndex, options).lighting;
+#if CLOD_HOST_SPECULAR_THROUGH
+    radiance += ClodHostRefractedBackground(surface, camera, pixel);
+#endif
+    return radiance;
 }
 
 #endif // BR_CLOD_HOST_SHADE_HLSLI

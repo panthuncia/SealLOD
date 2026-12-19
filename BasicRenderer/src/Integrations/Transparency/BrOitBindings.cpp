@@ -30,6 +30,8 @@ namespace br::render {
 	org::ExternalInsertPoint BrTransparentTailInsertPoint() {
 		auto insertPoint = org::ExternalInsertPoint::After("LightCullingPass");
 		insertPoint.AlsoAfterIfPresent("Vsm::ClearDirtyBitsPass");
+		// D160: the shade refracts through the opaque background, which the last transmission background pass finishes.
+		insertPoint.AlsoAfterIfPresent("TransmissionBackgroundDownsamplePass2");
 		insertPoint.AlsoBeforeIfPresent("Screen-Space Reflections Pass");
 		insertPoint.AlsoBeforeIfPresent("UpscalingPass");
 		insertPoint.AlsoBeforeIfPresent("luminanceHistogramPass");

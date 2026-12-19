@@ -31,8 +31,9 @@
 namespace slab::mg {
 
 	// Bumped when the compiler's canonical form or identity serialisation changes (every program hash changes with it).
-	// 2: OP2 stage 2 (derivative plans, budget fits in the identity, static numerics marked in the canonical graph).
-	inline constexpr uint32_t kMaterialCompilerVersion = 2;
+	// 2: OP2 stage 2 (derivative plans, budget fits in the identity, static numerics marked in the canonical graph). 3: D160 (an opaque
+	// graph with a specular transmission whose weight is not a literal 0 compiles blended, RenderedAlphaMode).
+	inline constexpr uint32_t kMaterialCompilerVersion = 3;
 	// Bumped when PackConstantLayout or the block encoding changes.
 	inline constexpr uint32_t kConstantLayoutVersion = 1;
 

@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "SlabCore/MaterialFold.h"
+#include "SlabCore/MaterialRow.h"
 #include "SlabCore/MaterialValidate.h"
 #include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabNormalForm.h"
@@ -1695,7 +1696,9 @@ namespace slab::mg {
 				}
 				// Outputs.
 				const MaterialOutputs &so = f.g.outputs;
-				cg.outputs.alphaMode = so.alphaMode;
+				// A specular transmission renders blended (RenderedAlphaMode, D160), as the material's row does.
+				const AlphaMode renderedAlphaMode = RenderedAlphaMode(f.g);
+				cg.outputs.alphaMode = renderedAlphaMode;
 				cg.outputs.twoSided = so.twoSided;
 				const auto port = [&](const WOut &o) -> Port {
 					if (!o.set || !o.ref.connected || index[o.ref.node] == kInvalid) {
@@ -1718,7 +1721,7 @@ namespace slab::mg {
 						cg.outputs.blend.push_back({o.name.substr(6), port(o)});
 					}
 				}
-				p.alphaMode = so.alphaMode;
+				p.alphaMode = renderedAlphaMode;
 				p.twoSided = so.twoSided;
 
 				// Slices and slot classes.

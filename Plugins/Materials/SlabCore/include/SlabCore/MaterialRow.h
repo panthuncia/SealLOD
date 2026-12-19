@@ -46,6 +46,13 @@ namespace slab::mg {
 	// The row traits of `graph` (no compile; the graph is not validated).
 	MaterialRowTraits DeriveMaterialRowTraits(const MaterialGraph& graph);
 
+	// Whether `graph` has a specular transmission (an extension node of SPECULAR_TRANSMISSION, OP10.9, in any body).
+	bool GraphHasSpecularTransmission(const MaterialGraph& graph);
+	// The alpha mode a material renders with (Materials_Cutover.md D160): the graph's, except that an opaque graph with a specular
+	// transmission (its weight not a literal 0) is blended, so raster draws it in the forward bucket, the only place the background shows through it. Its surface
+	// keeps weight 1 (no coverage). The row (DeriveMaterialRowTraits) and the program (Program::alphaMode) both take this.
+	AlphaMode RenderedAlphaMode(const MaterialGraph& graph);
+
 	// Whether an opacity micromap bake may answer for a program's coverage row: the program is alpha tested (Mask), its coverage
 	// is not programmable (class 3 runs the program at every candidate hit, OP6.3c), and the row has at most kMaxCoverageReads
 	// reads. A constant mask (class Opaque, untested row) is eligible: it bakes all opaque, keeping the any-hit off. A host

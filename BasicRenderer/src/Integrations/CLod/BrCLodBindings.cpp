@@ -229,6 +229,8 @@ namespace br::render {
 				Srv(Builtin::Light::GridCells),
 				Srv(Builtin::Light::GridIndices),
 				Srv(Builtin::Noise::BlueNoise2D),
+				// D160: the opaque background a thick specular transmission refracts (TransmissionBackgroundPass.h).
+				Srv(Builtin::Color::TransmissionBackground),
 			});
 			// Surfaces are lit through the shared slab closure API (include/materials/clodHostShade.hlsli): the closure tables.
 			for (const std::string_view table : ::materials::ClosureTableNames()) shade.resources.push_back(Srv(table));

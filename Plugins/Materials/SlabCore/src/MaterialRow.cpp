@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "SlabCore/MaterialNodeDefs.h"
+#include "SlabCore/SlabKindIds.h"
 
 namespace slab::mg {
 
@@ -30,9 +31,31 @@ namespace slab::mg {
 
 	} // namespace
 
+	bool GraphHasSpecularTransmission(const MaterialGraph& graph) {
+		const ExtensionSchemaId schema = FindExtensionSchema(static_cast<ExtensionKind>(kSpecularTransmissionExtensionId));
+		if (schema == kInvalid) return false;
+		// A node whose weight (input 1, after `in`) is a literal at most 0 transmits nothing: it stays in its bucket (glTF's
+		// KHR_materials_transmission at factor 0 is the base material).
+		const auto has = [&](const GraphBody& body) {
+			return std::any_of(body.nodes.begin(), body.nodes.end(), [&](const Node& node) {
+				if (node.cls != NodeClass::Extension || node.def != schema) return false;
+				if (node.inputCount < 2) return true;
+				const Input& weight = body.inputs[node.firstInput + 1];
+				return weight.source != InputSource::Literal || weight.literal >= graph.literals.size() || graph.literals[weight.literal].f[0] > 0.0;
+			});
+		};
+		if (has(graph.body)) return true;
+		return std::any_of(graph.functions.begin(), graph.functions.end(), [&](const auto& function) { return has(function.body); });
+	}
+
+	AlphaMode RenderedAlphaMode(const MaterialGraph& graph) {
+		if (graph.outputs.alphaMode == AlphaMode::Opaque && GraphHasSpecularTransmission(graph)) return AlphaMode::Blend;
+		return graph.outputs.alphaMode;
+	}
+
 	MaterialRowTraits DeriveMaterialRowTraits(const MaterialGraph& graph) {
 		MaterialRowTraits traits;
-		traits.alphaMode = graph.outputs.alphaMode;
+		traits.alphaMode = RenderedAlphaMode(graph);
 		traits.twoSided = graph.outputs.twoSided;
 		traits.displacement = graph.outputs.displacement.Valid();
 		const auto scan = [&](const GraphBody& body) {

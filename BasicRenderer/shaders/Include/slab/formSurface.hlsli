@@ -487,6 +487,10 @@ void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albed
     }
 }
 
+// D160: 1 where a specular transmission's background comes from the screen (CLod's forward bucket, clodHostShade.hlsli).
+#ifndef FORM_SURFACE_SPECULAR_THROUGH_SCREEN
+#define FORM_SURFACE_SPECULAR_THROUGH_SCREEN 0
+#endif
 // A glint's image-based light (OP10.3, W136; owner OP10 Q12 (b)), off by default: on the optical-glint profiler case (a glinty
 // card filling the screen) it raises deferred shading from 4.1 to 14.7 ms and stochastic's from 2.5 to 14.0 ms (run
 // 20261217_235433), for glint-ibl's sparse sphere sparkling 0.163 against path tracing's 0.310 (0.001 off); fold's M_fold_argmax
@@ -571,8 +575,14 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
             const SlabSurfaceResponse imageAlbedo = MaterialsLightingImageAlbedo(s.lit, i, closure, dot(closure.normal, v));
 #if SLAB_SURFACE_TRANSMISSION
             // Diffuse transmission (OP10.5): the irradiance from behind, on -N, through its albedo and the view side's attenuation.
+            // A specular transmission (p2.w < 0, OP10.9) takes it here too, except where its background comes from the screen
+            // (FORM_SURFACE_SPECULAR_THROUGH_SCREEN: CLod's forward bucket, clodHostShade.hlsli; D160).
             [branch]
-            if (diffuse && (s.lit.transmitting & (1u << i)) != 0u && dot(closure.normal, v) > 0.0f)
+            if (diffuse && (s.lit.transmitting & (1u << i)) != 0u && dot(closure.normal, v) > 0.0f
+#if FORM_SURFACE_SPECULAR_THROUGH_SCREEN
+                && closure.p2.w >= 0.0f
+#endif
+                )
             {
                 result.diffuse += max(irradianceSH(-closure.normal, environmentIndex), 0.0f) * Fd_Lambert() * imageAlbedo.transmission
                     * MaterialsLightingTransmissionTransfer(s.lit, i);
