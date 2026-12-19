@@ -1,4 +1,4 @@
-// Storage layout 9 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
+// Storage layout 10 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
 // the guide targets, the record and the pool addressing, encoded and decoded on the CPU. Checks every precision bound the doc
 // states, that a simple pixel's texels are today's, and that a decoded record lights within tolerance of the normal form it
 // came from (NormalFormModel), with registered closure kinds of both record sizes and extensions of both sizes (test-only
@@ -19,6 +19,7 @@
 #include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabNormalForm.h"
 #include "SlabCore/SlabRecord.h"
+#include "SlabCore/SlabSubsurface.h"
 #include "SlabCore/SlabStorage.h"
 #include "SlabCore/SlabSurface.h"
 #include "SlabCore/SlabTables.h"
@@ -107,6 +108,7 @@ namespace {
 		RegisterExtensionKind(F82Extension());
 		RegisterExtensionKind(InteriorExtension());
 		RegisterExtensionKind(DiffuseTransmissionExtension());
+		RegisterExtensionKind(SubsurfaceExtension());
 	}
 
 	// The bounds the doc states (Materials_Storage_Layout.md §6). Each check records the worst value seen.
@@ -331,21 +333,23 @@ namespace {
 			h.opaqueCover = b();
 			h.written = b();
 			h.interior = b();
+			h.subsurface = b();
 			const RecordHeader d = DecodeRecordHeader(EncodeRecordHeader(h));
 			Require(EncodeRecordHeader(d) == EncodeRecordHeader(h) && d.closureCount == h.closureCount && d.coverCount == h.coverCount
 					&& d.extraBases == h.extraBases && d.simple == h.simple && d.domain == h.domain && d.overlay == h.overlay && d.stateSum == h.stateSum
 					&& d.extensions == h.extensions && d.extensionTable == h.extensionTable && d.registeredClosure == h.registeredClosure && d.written == h.written
-					&& d.interior == h.interior,
+					&& d.interior == h.interior && d.subsurface == h.subsurface,
 				"header round trip");
-			Require((EncodeRecordHeader(h) & 0x7e000000u) == 0u, "reserved header bits 25-30 must be 0");
+			Require((EncodeRecordHeader(h) & 0x7c000000u) == 0u, "reserved header bits 26-30 must be 0");
 			Require(((EncodeRecordHeader(h) >> 24) & 1u) == (h.interior ? 1u : 0u), "the interior bit is bit 24 (layout 9)");
+			Require(((EncodeRecordHeader(h) >> 25) & 1u) == (h.subsurface ? 1u : 0u), "the subsurface bit is bit 25 (layout 10)");
 		}
 		// Bit positions, as the doc's table states them.
 		RecordHeader simple;
 		simple.closureCount = 1;
 		simple.simple = true;
 		simple.slabClosure = true;
-		Require(EncodeRecordHeader(simple) == 0x80011019u, Fmt("simple header 0x%08x", EncodeRecordHeader(simple)));
+		Require(EncodeRecordHeader(simple) == 0x8001101Au, Fmt("simple header 0x%08x", EncodeRecordHeader(simple)));
 		Require(ClassifyHeader(0u) == LightingClass::Background, "0 is background");
 		Require(ClassifyHeader(EncodeRecordHeader(simple)) == LightingClass::Simple, "simple class");
 		RecordHeader domain;
@@ -1036,7 +1040,7 @@ namespace {
 					s.extras[0].extensions = extensions;
 					const EncodedSurface e = EncodeSurface(s);
 					Require(DecodeRecordHeader(e.header).interior == (variant != 2), "the interior bit exactly when a closure carries an interior");
-					Require(DecodeRecordHeader(e.header).layoutVersion == kRecordLayoutVersion && kRecordLayoutVersion == 9u, "interior: layout 9");
+					Require(DecodeRecordHeader(e.header).layoutVersion == kRecordLayoutVersion && kRecordLayoutVersion == 10u, "interior: layout 10");
 					const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
 					Require(d.extras.size() == 1 && d.extras[0].extensions.size() == extensions.size(), "interior: count round trip");
 					for (size_t x = 0; x < extensions.size(); ++x) {
@@ -1067,6 +1071,51 @@ namespace {
 				}
 			}
 			std::printf("interior: %d cases (alone, with F82, at strength 0.5; F82 alone has no interior bit)\n", interiors);
+		}
+		// SUBSURFACE (OP10.6): the interior and subsurface bits, a words round trip, the medium against SlabSubsurface.h's double
+		// conversion (OpenPBR's, within the 16-bit codes and float arithmetic), the weight within unorm9, A recovered from the stored
+		// coefficients, and the lighting unchanged by it (the local fallback is the closure's own diffuse albedo).
+		{
+			int subsurfaces = 0;
+			const Vec3 albedo{ 0.8, 0.45, 0.3 };
+			const Vec3 meanFreePath{ 0.01, 0.004, 0.002 };
+			for (const SlabParameters& p : { metal, dielectric }) {
+				for (const double g : { 0.0, 0.6 }) {
+					const RecordExtension x = words(SubsurfaceExtension(), { 0.7, albedo.x, albedo.y, albedo.z, meanFreePath.x, meanFreePath.y, meanFreePath.z, g }, 1.0);
+					RecordSurface s;
+					NormalFormClosure c;
+					c.parameters = p;
+					c.weight = 1.0;
+					s.form.closures = { c };
+					s.extras.resize(1);
+					s.extras[0].normal = normal;
+					s.extras[0].extensions = { x };
+					const EncodedSurface e = EncodeSurface(s);
+					Require(DecodeRecordHeader(e.header).interior && DecodeRecordHeader(e.header).subsurface, "subsurface: the interior and subsurface bits");
+					const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
+					Require(d.extras.size() == 1 && d.extras[0].extensions.size() == 1, "subsurface: count round trip");
+					KindWords expected = x.words;
+					expected[0] &= 0x03ffffffu;
+					Require(d.extras[0].extensions[0].words == expected, "subsurface: words round trip");
+					SurfaceExtension se;
+					se.kind = x.kind;
+					se.payload = SubsurfaceExtension().PayloadOf(d.extras[0].extensions[0].words);
+					se.strength = d.extras[0].extensions[0].strength;
+					const SurfaceInterior m = SubsurfaceExtension().Interior(se);
+					for (int ch = 0; ch < 3; ++ch) {
+						const SubsurfaceMedium want = SubsurfaceMediumFromOpenPbr(albedo[ch], meanFreePath[ch], g);
+						Within("subsurface: scattering", std::abs(m.sigmaS[ch] - want.sigmaS) / want.sigmaS, 2.5e-3, "16-bit codes: 0.2%");
+						Within("subsurface: absorption", std::abs(m.sigmaA[ch] - want.sigmaA) / want.sigmaA, 5.0e-3, "16-bit codes of a difference");
+						Within("subsurface: A from the coefficients", std::abs(m.subsurfaceAlbedo[ch] - albedo[ch]), 5.0e-3, "the codes through van de Hulst");
+					}
+					Within("subsurface: weight", std::abs(m.subsurfaceWeight - 0.7), 0.5 / 511.0, "unorm9");
+					Within("subsurface: anisotropy", std::abs(m.g - g), 1.0 / 32767.0, "16 bits");
+					Require(!m.thinWalled, "subsurface: not thin-walled");
+					Within("subsurface: the lighting is the surface's without it", worst(surfaceOf(p, normal, { x }), surfaceOf(p, normal, {})), 1.0e-12, "exact");
+					++subsurfaces;
+				}
+			}
+			std::printf("subsurface: %d cases\n", subsurfaces);
 		}
 		// DIFFUSE_TRANSMISSION (OP10.5): the interior bit, a words round trip, weight within unorm16 and colour within its 10-bit codes,
 		// and the model folding it as FoldDiffuseTransmission does by hand (rho_t = strength * weight * colour; the diffuse times

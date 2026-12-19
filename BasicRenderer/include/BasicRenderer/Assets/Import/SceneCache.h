@@ -72,8 +72,8 @@ namespace br::import
 	// 6: KHR_materials_iridescence and KHR_materials_anisotropy in those arguments (OP9.5b). 7: KHR_texture_procedurals (OP9.5c):
 	// the material's procedural graphs, and the slots that read them. 8: a KHR_texture_transform per slot (CS2), not one
 	// per material. 9: a procedural graph's image files as scene texture keys, with their colour spaces (CS3). 10:
-	// KHR_materials_diffuse_transmission in those arguments (OP10.5).
-	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 10;
+	// KHR_materials_diffuse_transmission in those arguments (OP10.5). 11: BR_materials_subsurface in those arguments (OP10.6).
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 11;
 
 	struct SceneCacheMaterial
 	{

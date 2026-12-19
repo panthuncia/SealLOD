@@ -177,6 +177,8 @@ struct PathTraceState {
 
 // The material programs' group table's root constant (pathTrace.lib.hlsl: PATH_TRACE_PROGRAM_GROUPS).
 inline constexpr uint32_t kPathTraceProgramGroupsSlot = 21u;
+// pathTrace.lib.hlsl PATH_TRACE_FLAG_SUBSURFACE_FALLBACK (OP10.6): BasicRenderer's own bit of CLOD_RT_PT_FLAGS, above CLod's.
+inline constexpr uint32_t kPathTraceFlagSubsurfaceFallback = 1u << 16;
 
 inline std::shared_ptr<PathTraceState> MakePathTraceState() {
     auto state = std::make_shared<PathTraceState>();
@@ -194,9 +196,9 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
         { "PathTraceGeneralRadiance", "PathTraceUnboundClosestHit", "PathTraceRadianceAnyHit" },
         { "PathTraceGeneralShadow", "", "PathTraceShadowAnyHit" },
     };
-    // pathTrace.lib.hlsl: PathTracePayload, 23 words, 27 when a registered kind transmits (SLAB_SURFACE_TRANSMISSION: the Slab
-    // kind does since OP10.5). A maximum, so the larger size serves both.
-    state->recipe.maxPayloadBytes = 108u;
+    // pathTrace.lib.hlsl: PathTracePayload, 23 words, 31 when a registered kind transmits (SLAB_SURFACE_TRANSMISSION: the Slab
+    // kind does since OP10.5; OP10.6's subsurface medium added 4). A maximum, so the larger size serves both.
+    state->recipe.maxPayloadBytes = 124u;
     // The BVH's alpha-tested CLAS may carry opacity micromaps (ICLodRayTracingSystem::RequestOpacityMicromaps), where the
     // device has them: a pipeline that allows them can't be created below ray tracing tier 1.2.
     if (DeviceManager::GetInstance().GetRayTracingFeatures().opacityMicromap) {
@@ -570,6 +572,13 @@ public:
         // A reference image can't lean on these, and a denoiser handles what they'd clean up.
         if (bindings.hasAccumulation) flags |= CLOD_RT_PT_FLAG_ACCUMULATE;
         if (!bindings.hasRayReconstructionGuides && !bindings.hasAccumulation) flags |= CLOD_RT_PT_FLAG_FIREFLY_CLAMP | CLOD_RT_PT_FLAG_ROULETTE;
+        // BR_PT_SUBSURFACE_FALLBACK=1 (OP10.6): subsurface shades as its local fallback, not the random walk (pathTrace.lib.hlsl
+        // PATH_TRACE_FLAG_SUBSURFACE_FALLBACK, a bit above CLod's flags).
+        static const bool subsurfaceFallback = [] {
+            const char* value = std::getenv("BR_PT_SUBSURFACE_FALLBACK");
+            return value != nullptr && value[0] == '1';
+        }();
+        if (subsurfaceFallback) flags |= kPathTraceFlagSubsurfaceFallback;
         constants[CLOD_RT_PT_FLAGS] = flags;
         constants[CLOD_RT_PT_ACCUMULATION_UAV] = bindings.hasAccumulation ? recording.Index(bindings.accumulation) : CLOD_RT_PT_NO_DESCRIPTOR;
         constants[CLOD_RT_PT_BASE_COLOR_UAV] = recording.Index(bindings.baseColor);

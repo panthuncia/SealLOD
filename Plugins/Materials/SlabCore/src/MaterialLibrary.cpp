@@ -115,6 +115,15 @@ namespace slab::mg::library {
 					const Port specular = P("specular", BaseType::Float, Value::Float(1.0));
 					const Port specularColor = P("specular_color", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0));
 					const Port ior = P("ior", BaseType::Float, Value::Float(1.5));
+					// BR_materials_subsurface (OP10.6): the dielectric's diffuse becomes the local fallback, the base colour mixed toward
+					// the subsurface's albedo by w (1 - metallic) (exact at metallic 0 and 1); the extension carries the medium below.
+					std::optional<Port> subsurfaceWeight;
+					if (g.subsurface && SubsurfaceAvailable()) {
+						subsurfaceWeight = Mul(BaseType::Float, P("subsurface_weight", BaseType::Float, Value::Float(0.0)),
+							Op2("subtract", BaseType::Float, fb.Float(1.0), metallic));
+						base = B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", base),
+							Arg("fg", P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8))), Arg("mix", *subsurfaceWeight) }));
+					}
 					if (a.normal.texture.Present()) {
 						normal = Normal();
 					}
@@ -200,6 +209,13 @@ namespace slab::mg::library {
 						color = Mul(BaseType::Color3, color, Op2("subtract", BaseType::Float, fb.Float(1.0), metallic));
 						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(DiffuseTransmissionExtension().Name()), surface,
 							{ Arg("weight", weight), Arg("color", color) }, "diffuse transmission"));
+					}
+					if (subsurfaceWeight) {
+						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(SubsurfaceExtension().Name()), surface,
+							{ Arg("weight", *subsurfaceWeight), Arg("color", P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8))),
+								Arg("radius", P("subsurface_radius", BaseType::Color3, Value::Color3(1.0, 0.5, 0.25))),
+								Arg("anisotropy", P("subsurface_anisotropy", BaseType::Float, Value::Float(0.0))) },
+							"subsurface"));
 					}
 					if (g.clearcoat) {
 						const Port weight = Mul(BaseType::Float, P("clearcoat", BaseType::Float, Value::Float(0.0)),
@@ -1075,6 +1091,7 @@ namespace slab::mg::library {
 	bool GltfAnisotropyAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(AnisotropyExtension().Name())) != kInvalid; }
 	bool DiffuseTransmissionAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(DiffuseTransmissionExtension().Name())) != kInvalid; }
 	bool F82Available() { return FindExtensionSchema(RegisteredExtensionNodeName(F82Extension().Name())) != kInvalid; }
+	bool SubsurfaceAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(SubsurfaceExtension().Name())) != kInvalid; }
 
 	UvTransform GltfUvTransform(const GltfTextureTransform& t) {
 		const double c = std::cos(t.rotation);
@@ -1421,6 +1438,12 @@ namespace slab::mg::library {
 				if (g.diffuseTransmissionColorTexture.Present()) {
 					file("diffuse_transmission_color_file", g.diffuseTransmissionColorTexture);
 				}
+			}
+			if (g.subsurface && SubsurfaceAvailable()) {
+				args.emplace_back("subsurface_weight", g.subsurfaceWeight);
+				args.emplace_back("subsurface_color", Color(g.subsurfaceColor));
+				args.emplace_back("subsurface_radius", Color(g.subsurfaceRadius));
+				args.emplace_back("subsurface_anisotropy", g.subsurfaceAnisotropy);
 			}
 			if (g.sheen) {
 				args.emplace_back("sheen_color", Color(g.sheenColorFactor));

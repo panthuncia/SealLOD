@@ -122,6 +122,13 @@ namespace slab {
 		bool thinWalled = false;
 		Vec3 diffuseTransmission;
 		double diffuseTransmissionWeight = 0.0;
+		// OP10.6: a volumetric subsurface (the SUBSURFACE extension): w of the closure's diffuse is subsurface scattering in the medium
+		// above (sigmaA, sigmaS, g from OpenPBR's conversion of the multiple-scattering albedo A, the mean free path and g). The
+		// closure's diffuse albedo already holds the local fallback, mix(base, A, w) (the lowering sets it); subsurfaceAlbedo is A,
+		// recovered from the coefficients (SubsurfaceMultipleScatteringAlbedo), so the path tracer's random walk can take w A out of
+		// the diffuse and send w into the medium instead. 0 for every other interior.
+		double subsurfaceWeight = 0.0;
+		Vec3 subsurfaceAlbedo;
 	};
 
 	// What lighting asks of a closure beyond its BSDF: the perceptual roughness of its specular lobe (the guide's shape, the
@@ -448,6 +455,14 @@ namespace slab {
 	SurfaceExtension MakeDiffuseTransmissionExtension(double weight, Vec3 color, uint32_t closure = 0, double strength = 1.0);
 	SurfaceExtension MakeF82Extension(Vec3 tint, double exponent = 5.0, uint32_t closure = 0, double strength = 1.0);
 	SurfaceExtension MakeInteriorExtension(const SurfaceInterior& interior, uint32_t closure = 0, double strength = 1.0);
+	// SUBSURFACE (OP10.6), a one-unit Interior extension: a volumetric subsurface under a Slab closure. Parameters (node
+	// br_ext_subsurface): weight (w, [0, 1]), color (A, the multiple-scattering albedo, OpenPBR's subsurface_color), radius (the mean
+	// free path per channel, metres: OpenPBR's subsurface_radius x subsurface_radius_scale), anisotropy (g). Encode converts them
+	// (SubsurfaceMediumFromOpenPbr, its HLSL twin in slabExtensionSubsurface.hlsli) and stores INTERIOR's words (sigma_a, sigma_s, g;
+	// thin-walled clear) with w as a unorm9 in word 0's bits 17-25 (26-31 are the slot's strength in storage). Payload as INTERIOR's, p1.w = w. Lighting skips it (an Interior
+	// extension): the local fallback is the closure's diffuse albedo, which the lowering mixed.
+	const ExtensionKindModel& SubsurfaceExtension();
+	SurfaceExtension MakeSubsurfaceExtension(double weight, Vec3 albedo, Vec3 meanFreePath, double g, uint32_t closure = 0, double strength = 1.0);
 	// An Interior extension's medium at its strength: the coefficients and the diffuse transmission times the strength, g and
 	// thin-walled as they are.
 	SurfaceInterior ScaledInterior(const SurfaceExtension& e);

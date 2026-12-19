@@ -1522,6 +1522,24 @@ struct GltfSceneDescriber {
             }
         }
 
+        // BR_materials_subsurface (BasicRenderer's vendor extension for the demo's fixtures, OP10.6 and the owner's OP10 Q6: no Khronos
+        // extension exists): OpenPBR's volumetric subsurface on the base, {"weight", "color" (the multiple-scattering albedo),
+        // "radius" (the mean free path per channel, metres), "anisotropy"}, as the library's br_ext_subsurface takes them. No textures.
+        if (const json* ss = unlit ? nullptr : extension("BR_materials_subsurface")) {
+            const float weight = std::clamp(ss->value("weight", 0.0f), 0.0f, 1.0f);
+            if (weight > 0.0f) {
+                g.subsurface = true;
+                g.subsurfaceWeight = weight;
+                if (ss->contains("color")) g.subsurfaceColor = f3(ReadFloat3((*ss)["color"], { 0.8f, 0.8f, 0.8f }));
+                if (ss->contains("radius")) g.subsurfaceRadius = f3(ReadFloat3((*ss)["radius"], { 1.0f, 0.5f, 0.25f }));
+                g.subsurfaceAnisotropy = std::clamp(ss->value("anisotropy", 0.0f), -1.0f, 1.0f);
+                if (!slab::mg::library::SubsurfaceAvailable()) {
+                    spdlog::warn("glTF material '{}': BR_materials_subsurface needs the subsurface extension kind, which this host did not "
+                        "register (materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
+                }
+            }
+        }
+
         // KHR_materials_dispersion is refused (Materials_Overhaul_Plan.md OP9.5, Q3): the material keeps its base, which is what
         // the extension's surface is without the effect.
         for (const char* refused : { "KHR_materials_dispersion" }) {
@@ -1534,7 +1552,7 @@ struct GltfSceneDescriber {
             static constexpr const char* kRead[] = { "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior",
                 "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume",
                 "KHR_materials_dispersion", "KHR_materials_diffuse_transmission", "KHR_materials_iridescence", "KHR_materials_anisotropy",
-                "BR_materials_glint", "BR_materials_kind" };
+                "BR_materials_glint", "BR_materials_kind", "BR_materials_subsurface" };
             for (const auto& [name, value] : extensions->items()) {
                 if (std::find_if(std::begin(kRead), std::end(kRead), [&](const char* known) { return name == known; }) == std::end(kRead)) {
                     notRead.push_back(name);

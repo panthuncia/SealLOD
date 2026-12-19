@@ -30,6 +30,7 @@ namespace slab {
 		constexpr uint32_t kOpaqueCoverBit = 22;
 		constexpr uint32_t kExtensionTableBit = 23;
 		constexpr uint32_t kInteriorBit = 24; // layout 9 (OP10.4)
+		constexpr uint32_t kSubsurfaceBit = 25; // layout 10 (OP10.6)
 		constexpr uint32_t kWrittenBit = 31;
 
 		// --- Record fields (§4, §5) ---------------------------------------------------------------------------------------
@@ -344,7 +345,7 @@ namespace slab {
 			| Bit(h.domain, kDomainBit) | Bit(h.overlay, kOverlayBit) | Bit(h.stateSum, kStateSumBit) | Bit(h.slabClosure, kSlabClosureBit)
 			| Bit(h.fuzzClosure, kFuzzClosureBit) | Bit(h.registeredClosure, kRegisteredClosureBit) | Bit(h.extensions, kExtensionsBit)
 			| Bit(h.dielectricCover, kDielectricCoverBit) | Bit(h.fuzzCover, kFuzzCoverBit) | Bit(h.opaqueCover, kOpaqueCoverBit)
-			| Bit(h.extensionTable, kExtensionTableBit) | Bit(h.interior, kInteriorBit) | Bit(h.written, kWrittenBit);
+			| Bit(h.extensionTable, kExtensionTableBit) | Bit(h.interior, kInteriorBit) | Bit(h.subsurface, kSubsurfaceBit) | Bit(h.written, kWrittenBit);
 	}
 
 	RecordHeader DecodeRecordHeader(uint32_t bits) {
@@ -366,6 +367,7 @@ namespace slab {
 		h.fuzzCover = Field(bits, kFuzzCoverBit, 1) != 0;
 		h.opaqueCover = Field(bits, kOpaqueCoverBit, 1) != 0;
 		h.interior = Field(bits, kInteriorBit, 1) != 0;
+		h.subsurface = Field(bits, kSubsurfaceBit, 1) != 0;
 		h.written = Field(bits, kWrittenBit, 1) != 0;
 		return h;
 	}
@@ -608,6 +610,7 @@ namespace slab {
 				}
 				table = table || e.kind != ExtensionKind::Glint;
 				h.interior = h.interior || KindOf(e.kind).Interface() == ExtensionInterface::Interior;
+				h.subsurface = h.subsurface || e.kind == static_cast<ExtensionKind>(kSubsurfaceExtensionId);
 				entries.push_back({ static_cast<uint32_t>(i), &e });
 			}
 		}

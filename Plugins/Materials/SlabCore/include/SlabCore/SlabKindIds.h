@@ -43,6 +43,10 @@ namespace slab {
 	// DIFFUSE_TRANSMISSION (OP10.5): a thin-walled interior that scatters diffusely, the Slab closure's diffuse transmission (an
 	// Interior extension). Registered with the four above.
 	inline constexpr uint32_t kDiffuseTransmissionExtensionId = 30;
+	// SUBSURFACE (OP10.6): a volumetric subsurface beneath a Slab closure, OpenPBR's subsurface_* converted to the INTERIOR record's
+	// coefficients (SlabSubsurface.h) with its weight (an Interior extension). Registered with the five above. Extension ids are
+	// their own space: 31 is a test closure kind's id too (TEST_VEIL), not an extension's.
+	inline constexpr uint32_t kSubsurfaceExtensionId = 31;
 
 	// An extension's parameters as its node passes them to Encode: at most this many floats (two float4 per extension in a material
 	// program, MATERIALS_EXTENSION_PARAMETER_VECTORS), whatever its stored size (Units()).

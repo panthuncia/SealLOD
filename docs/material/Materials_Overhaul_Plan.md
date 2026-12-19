@@ -2674,6 +2674,68 @@ SaveLab's references are retaken only if its programs change; they are not expec
   cards; stochastic, both cards: shading 73, shade 48, select 138.5, trace 113.7. The one-closure list's 95 was not measured
   apart.
 
+#### As built, OP10.6 (subsurface: parameters, local fallback, path-traced reference)
+
+- **The extension.** `SUBSURFACE`, built-in Interior kind id 31 (node `br_ext_subsurface`: `weight`, `color` (A, default
+  0.8), `radius` (mean free path, default 1, 0.5, 0.25) and `anisotropy`), registered in every host with the other built-ins
+  (`SlabExtensionsGltf.cpp` `SubsurfaceExtensionModel`, `slabExtensionSubsurface.hlsli`). It stores `INTERIOR`'s words (the
+  converted medium, thin-walled 0) and the weight as unorm9 in word 0 bits 17-25 (bits 26-31 are the slot's strength). Its
+  `Interior()` gives the medium, g, the weight and A (`SurfaceInterior::subsurfaceWeight`, `subsurfaceAlbedo`). Storage layout
+  10: header bit 25 (`MATERIALS_HEADER_SUBSURFACE`), set by both encoders; nothing else moved, and the HLSL generator version
+  is unchanged (no program's text changes).
+- **The conversion** (SlabCore `SlabSubsurface.h`, HLSL `SlabSubsurfaceSingleScatteringAlbedo`): OpenPBR §3.1.2, s the stable
+  root of van de Hulst's 0.139 s^2 - (1.139 + 1.17 A) s + (1 - A) = 0 (2c / (b + sqrt(b^2 - 0.556 c))), alpha = (1 - s^2) /
+  (1 - g s^2), sigma_t = 1 / max(mfp, 1e-5), sigma_s = alpha sigma_t. The forward map (A from alpha* = alpha (1 - g) / (1 -
+  alpha g)) round-trips within 6e-14 on the CPU; the GPU's encode is bit for bit the CPU's (`SlabKindGenericGpuTests`).
+  Against the CPU Monte Carlo of a semi-infinite slab (`SlabSubsurfaceTests`, diffuse incidence, index-matched): |R - A| at
+  most 0.0018 for g 0 (allowance 0.0025), 0.0006 for g 0.5 (0.0012), 0.0013 for g 0.8 (0.005). Burley's normalized diffusion
+  against the walk's radial profile, as CDF distance: at most 0.028 for A up to 0.8 (allowance 0.035), 0.093 at A 0.95 (0.10;
+  Burley's tail is too short there), 0.079 at worst for diffuse incidence (0.10). **Kulla-Conty, the talk's fit, against
+  OpenPBR's:** its reflectance is 3-5% below A for A of 0.9 and above, and its extinction (sigma_t = 1 / (mfp s)) is 3.82x
+  OpenPBR's at A 0.05 and 1.03x at A 0.95: the two agree on energy except at high albedo and disagree on scale at low albedo.
+  OpenPBR's printed constants differ from the fit's by 1.95e-5. Run time 10.1 s.
+- **Mappings.** OpenPBR (`geometry_thin_walled` false, `subsurface_weight` w): base_weight 1, base colour mix(mix(base_weight
+  base_color, S, w), base_color, metalness), the extension's weight w (1 - metalness), colour S, radius `subsurface_radius`
+  times `subsurface_radius_scale`, g `subsurface_scatter_anisotropy`. standard_surface (`thin_walled` false): the same with
+  `subsurface`, `subsurface_color` (coat_affect_color's gamma), `subsurface_radius` times `subsurface_scale`,
+  `subsurface_anisotropy`. glTF: `BR_materials_subsurface` (owner OP10 Q6, the demo's fixtures only: `weight`, `color`,
+  `radius`, `anisotropy`), base colour mixed with the colour by weight (1 - metallic), the extension before the coat (scene
+  cache material version 11). The description path drops it (W208).
+- **The local fallback** is in the lowering: the base colour is A where the subsurface is, so every raster consumer shades a
+  diffuse of albedo A with no shader change, and lighting skips the extension as an Interior one. Raster's subsurface
+  object against its fallback twin (a plain diffuse of colour A): within 0.0025 of its light in deferred_vsm and stochastic.
+- **The path tracer's random walk.** At a front-face hit on a Slab closure with the extension (`PathTraceFindSubsurface`;
+  unless `BR_PT_SUBSURFACE_FALLBACK=1`), the closure's diffuse loses w A and gains a transmission lobe of albedo w
+  (`PathTraceSubsurfaceFold`), so the specular and the rest reflect as before and the crossing enters the medium
+  (`PATH_TRACE_INTERIOR_SUBSURFACE`, the medium's words in the payload). Ray generation walks: a free flight in one channel
+  picked by a CDF over the throughput (one-sample spectral MIS), a miss is a scattering (sigma_s T / sum p sigma_t T, then a
+  Henyey-Greenstein direction), a hit the exit (T(d) / sum p T(d)); segments carry `PATH_TRACE_INTERIOR_WALK`, so the miss
+  shader returns at once and the closest hit shades the exit (`PathTraceShadeWalkExit`): diffuse transmission out, (1 - E(mu))
+  / (1 - E_avg) / pi of the closure's specular, a light sample (MIS against the cosine) and a cosine sample on. The entry,
+  the walk and the exit are one bounce; at most 256 scatterings, roulette below 0.05 (W206). The payload grows to 31 words
+  (124 bytes). The exit spawns 2 cm outside along the geometric normal (W205); covers keep their fallback weights (W204).
+- **Fixtures and checks.** Demo scenario `subsurface` (`Subsurface.cs`, `make_fixtures.py subsurface`): a thick slab (0.8 x
+  0.45 x 0.6, A 0.8, 0.5, 0.3, mfp 6, 3, 1.5 mm, g 0) and a sphere (radius 0.3, A 0.9, 0.6, 0.4, mfp 120, 60, 30 mm, g 0.3),
+  each with its fallback twin, under the sun and a point light, black environment; deferred_vsm and stochastic, path traced at
+  one bounce (`subsurface-pt`). `check_subsurface`: raster subsurface against its twin within 0.01 (measured 0.0025);
+  path-traced walk against the path-traced fallback on the slab within 0.05 (measured 0.988, err 0.012: the fallback's energy
+  is the walk's total reflectance on a thick slab); raster's fallback against path traced within 0.10 (0.003); the sphere's
+  walk over fallback 1.171, recorded (light crosses it: its mean free path is a tenth of its radius). With
+  `BR_PT_SUBSURFACE_FALLBACK=1` the path-traced subsurface objects equal their twins (1.000). `optical_cost/subsurface.mtlx`
+  (OpenPBR, subsurface_weight 1, radius 1 cm) is the cost case.
+- **Cost.** Content without subsurface, raster, pre against post (interleaved): within 3% on every pass (optical-slab,
+  coverage; StochasticTrace 0.06 ms read +5% once and within the pre spread on the rerun). Deferred shading registers 252.0
+  pre, 252.3 post on the slab card (NVPerf, average per thread). The path tracer is 14-16% slower on content without
+  subsurface (coverage 7.0-7.9 to 8.1-9.1 ms, optical-slab 9.36 to 10.7 ms; the payload's 4 words and the walk's loop; D136,
+  not judged; D147). A full-screen subsurface card over the Slab card: deferred shading 3.21 against 1.52 ms (+1.69),
+  stochastic 1.53 against 0.55 (+0.98), material evaluation +0.27 and +0.40, deferred registers 256.8: the extension puts the
+  pixel in the complex lighting class though raster reads nothing of it (D149). Path traced 96.9 against 10.7 ms (the card is
+  a semi-infinite medium to the walk).
+- **D146** (the boundary audit): the demo's partial preprocess and list moved behind the public API,
+  `br::assets::PrecompileRecordedShaderArtifactsMatching` and `ListRecordedShaderArtifactsMatching`
+  (`ShaderArtifactCompilation.h`, returning `FilteredShaderArtifacts`); `BasicRenderer.cpp` includes no private header, no
+  exception added. `RendererBoundaryAudit` passes; `--preprocess-list` and `--preprocess-only` work as before.
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and
@@ -2993,6 +3055,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10.3 (haze; glints and sheen in IBL) | Done 2026-12-18, uncommitted | §11.7 "As built, OP10.3". **Built:** W171's cause (the four taps; `IBL_ANISOTROPIC_REFERENCE`), `br_haze` and `br_haze_gloss`, glint image-based light (Q12 (b), off by default for its cost), the `haze-mtlx` and `glint-ibl` checks, the optical cost cases. **D133 fixed:** one-closure complex pixels get their own pixel list and a permutation sized for one closure (deferred variant 7): anisotropy and F82 2.0x cheaper in deferred_vsm, 2.9-3.3x in stochastic on a full-screen card; Q5's budget still missed there (W176); Q3 (b) estimated at about half of (a)'s cost, (a) kept. **Not adopted:** single-lookup sheen (W133). **Corrected:** the glint image term does not move `fold`'s `M_fold_argmax` (0.0523-0.0525 on and off); `haze-mtlx`'s allowance is 0.12 under the gate's final logic (W174). **Gate:** demo (22 scenarios, `baselines` exact), optical cost, full build, ctest 195/195, deploy, full preprocess, SaveLab pre/post (runs 20261218_002536, 015513, 021057, 004611, 022338): all pass but `terrain-pt`'s capture (OP10.1's sampler noise, the owner's retake decision) and `terrain`'s layers step (D134, on the pre side too). Rows: W172-W176 and D134 opened, D133 fixed, D132 closed (growth-pt judged by tile_share); W136, W133, W171, W174, W175 updated. **Owner, 2026-12-18:** the raster against path traced gap on rough and hazy lobes (W174, run 20261217_232835 `haze-mtlx`) is deferred to the later lighting stage, with D83 and W140. |
 | OP10.4 (the interior contract) | Done 2026-12-18, uncommitted; D136 open | §11.7 "As built, OP10.4". **Built:** the closure contract's transmission lobe (compiled only with a transmitting kind; none ships), the Interior interface and built-in `INTERIOR` extension (16 B, W177), header bit 24 and storage layout 9 (generator version 19), the fit's interior rules, the path tracer's continuation through surfaces (compiled out until a kind transmits). **A/B:** every judged demo image identical or within its noise (run 20261218_052833; the whole set in 20261218_050213), SaveLab census matched pre, ctest 52/52; `terrain`'s layers step is D134's (byte-identical pre and post). **Cost:** shading, evaluation and registers unchanged; the path tracer 2-4% slower on unused content, cause not found (D136). **Rows:** W177-W183 opened (OP10.4), D136 opened, D134 updated. Gate: `scripts/gates/op10_4.json`; the optical cost cases now run on both sides and are judged. |
 | OP10.5 (thin-walled and diffuse transmission) | Done 2026-12-18; D139, D140, D141 open (D143 and D144 fixed after it, D145 opened) | §11.7 "As built, OP10.5". **Built:** the Slab kind's diffuse transmission lobe and the built-in `DIFFUSE_TRANSMISSION` Interior extension (id 30; no layout change), lit from behind in deferred, stochastic, image-based light and the path tracer (`PATH_TRACE_INTERIOR_THIN`, payload 108 bytes); KHR_materials_diffuse_transmission, OpenPBR thin-walled subsurface and standard_surface `thin_walled`; the thin medium's offline half (Kubelka-Munk, slab walk, 16^4 table, 256 KiB, CPU lookup 41 ns; the cover kind is D139); the `translucency` scenario and check. **Fixed:** D142 (a retire drain every frame kept scripts from settling). **A/B:** leaf and lampshade within 0.008 of path traced in deferred_vsm, stochastic and RT shadows; D144's glTF row outside its bound (since recorded, not judged: W203). **Cost:** content without transmission within 3% in raster; a full-screen translucent card +2.9 ms deferred, +1.1 ms stochastic (Q5 missed); registers unchanged. **Rows:** D139-D144, W188-W200. Gate: `scripts/gates/op10_5.json`. |
+| OP10.6 (subsurface: parameters, local fallback, path-traced reference) | Built 2026-12-18; D146 fixed; D147-D151 opened; **the full gate fails on D150** (contributor-coat loses the device) | §11.7 "As built, OP10.6". **Built:** the built-in `SUBSURFACE` Interior extension (id 31; OpenPBR §3.1.2 conversion on the CPU and GPU, bit for bit; storage layout 10, header bit 25); OpenPBR and standard_surface volumetric subsurface and glTF `BR_materials_subsurface` (scene cache material version 11); the local fallback in the lowering (base colour A, every raster consumer); the path tracer's random walk (HG phase, channel CDF, diffuse exit; payload 124 bytes; `BR_PT_SUBSURFACE_FALLBACK`); `SlabSubsurfaceTests` (Monte Carlo slab, Burley, Kulla-Conty recorded); the `subsurface` scenario and check. **Fixed:** D146 (the demo's partial preprocess behind `ShaderArtifactCompilation.h`; the boundary audit passes, no exception). **A/B:** walk against fallback on the thick slab 0.988; raster fallback within 0.003 of path traced; raster subsurface within 0.0025 of its twin. **Cost:** content without subsurface within 3% in raster, deferred registers 252.0 to 252.3; path tracer 14-16% slower (D147, not judged); a full-screen subsurface card +1.69 ms deferred, +0.98 stochastic (general class, D149). **Full gate** (run 20261218_223901; its pre side was not HEAD): post demo, SaveLab and cost pass but for D150, D151, terrain's layers steps (D134) and SaveLab terrain-pt (awaits the owner). **Rows:** D147-D151, W204-W209. Gate: `scripts/gates/op10_6.json`. |
 | OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
 
 Open issues (not blocking a gate):

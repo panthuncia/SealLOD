@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 
+#include "SlabCore/SlabSubsurface.h"
 #include "SlabCore/SlabSurface.h"
 #include "SlabCore/SlabTables.h"
 #include "SlabKindMath.h"
@@ -455,11 +456,86 @@ namespace slab {
 			}
 		};
 
+		// ---- SUBSURFACE (OP10.6) ----
+
+		// OpenPBR's conversion of one channel in float, as slabExtensionSubsurface.hlsli does it (SlabSubsurface.h's double twin is
+		// SubsurfaceSingleScatteringAlbedo): van de Hulst's quadratic for s (the stable root), the reduced albedo 1 - s^2, the
+		// similarity relation for g.
+		float SubsurfaceAlbedoFloat(float A, float g) {
+			const float a = std::clamp(A, 1.0e-3f, 1.0f);
+			const float b = 1.139f + 1.17f * a;
+			const float c = 1.0f - a;
+			const float s = 2.0f * c / (b + std::sqrt((std::max)(b * b - 0.556f * c, 0.0f)));
+			const float s2 = s * s;
+			return std::clamp((1.0f - s2) / (1.0f - g * s2), 0.0f, 1.0f);
+		}
+
+		class SubsurfaceExtensionModel final : public ExtensionKindModel {
+		public:
+			ExtensionKind Id() const override { return static_cast<ExtensionKind>(kSubsurfaceExtensionId); }
+			std::string_view Name() const override { return "SUBSURFACE"; }
+			std::string_view HlslType() const override { return "SlabExtensionSubsurface"; }
+			std::string_view HlslInclude() const override { return "MaterialsShaders/include/slabExtensionSubsurface.hlsli"; }
+			ExtensionInterface Interface() const override { return ExtensionInterface::Interior; }
+			uint32_t Units() const override { return 1; }
+
+			SurfaceInterior Interior(const SurfaceExtension& e) const override {
+				SurfaceInterior m;
+				m.sigmaA = { e.payload[0], e.payload[1], e.payload[2] };
+				m.g = e.payload[3];
+				m.sigmaS = { e.payload[4], e.payload[5], e.payload[6] };
+				m.subsurfaceWeight = std::clamp(e.payload[7], 0.0, 1.0);
+				for (int c = 0; c < 3; ++c) {
+					const double t = m.sigmaA[c] + m.sigmaS[c];
+					m.subsurfaceAlbedo[c] = t > 0.0 ? SubsurfaceMultipleScatteringAlbedo(m.sigmaS[c] / t, m.g) : 0.0;
+				}
+				return m;
+			}
+
+			std::vector<KindRecordInput> ParameterInputs() const override {
+				return { { "weight", 1, false, { 0.0, 0.0, 0.0, 0.0 } }, { "color", 3, true, { 0.8, 0.8, 0.8, 0.0 } },
+					{ "radius", 3, true, { 1.0, 0.5, 0.25, 0.0 } }, { "anisotropy", 1, false, { 0.0, 0.0, 0.0, 0.0 } } };
+			}
+
+			// parameters: weight (clamped to [0, 1], unorm9), colour A (3), mean free path (3, metres, floored at
+			// kSubsurfaceMinMeanFreePath), g (clamped to +-kSubsurfaceMaxAnisotropy). Stored as INTERIOR's words, w a unorm9 in word 0's bits 17-25 (26-31 are the slot's strength).
+			KindWords Encode(std::span<const double> p) const override {
+				const auto at = [&](size_t i, float fallback) { return i < p.size() ? float(p[i]) : fallback; };
+				const float w = std::clamp(at(0, 0.0f), 0.0f, 1.0f);
+				const float g = std::clamp(at(7, 0.0f), -float(kSubsurfaceMaxAnisotropy), float(kSubsurfaceMaxAnisotropy));
+				uint32_t a[3], sc[3];
+				for (size_t k = 0; k < 3; ++k) {
+					const float albedo = SubsurfaceAlbedoFloat(at(1 + k, 0.8f), g);
+					const float sigmaT = 1.0f / (std::max)(at(4 + k, k == 0 ? 1.0f : (k == 1 ? 0.5f : 0.25f)), float(kSubsurfaceMinMeanFreePath));
+					const float sigmaS = albedo * sigmaT;
+					sc[k] = EncodeCoefficient(sigmaS);
+					a[k] = EncodeCoefficient(sigmaT - sigmaS);
+				}
+				const uint32_t gCode = uint32_t(int32_t(std::floor(g * 32767.0f + 0.5f)) + 32767) & 0xffffu;
+				const uint32_t wCode = uint32_t(std::floor(w * 511.0f + 0.5f)) & 0x1ffu;
+				return { (gCode << 1) | (wCode << 17), a[0] | (a[1] << 16), a[2] | (sc[0] << 16), sc[1] | (sc[2] << 16), 0u, 0u, 0u, 0u };
+			}
+
+			KindPayload PayloadOf(const KindWords& w) const override {
+				const double g = (double(int32_t((w[0] >> 1) & 0xffffu)) - 32767.0) / 32767.0;
+				return { DecodeCoefficient(w[1]), DecodeCoefficient(w[1] >> 16), DecodeCoefficient(w[2]), g, DecodeCoefficient(w[2] >> 16),
+					DecodeCoefficient(w[3]), DecodeCoefficient(w[3] >> 16), double(float((w[0] >> 17) & 0x1ffu) * (1.0f / 511.0f)), 0, 0, 0, 0 };
+			}
+
+			std::vector<SurfaceExtension> ExampleExtensions() const override {
+				// Skin-like (OpenPBR's default radius scale, millimetres), a pale wax at g 0.5, a half-weight jade, strength 0.5.
+				return { MakeSubsurfaceExtension(1.0, { 0.8, 0.5, 0.35 }, { 0.004, 0.002, 0.001 }, 0.0),
+					MakeSubsurfaceExtension(0.8, { 0.9, 0.85, 0.7 }, { 0.02, 0.015, 0.01 }, 0.5),
+					MakeSubsurfaceExtension(0.5, { 0.4, 0.8, 0.5 }, { 0.05, 0.08, 0.05 }, -0.2, 0, 0.5) };
+			}
+		};
+
 		const ThinFilmExtensionModel kThinFilm;
 		const AnisotropyExtensionModel kAnisotropy;
 		const F82ExtensionModel kF82;
 		const InteriorExtensionModel kInterior;
 		const DiffuseTransmissionExtensionModel kDiffuseTransmission;
+		const SubsurfaceExtensionModel kSubsurface;
 
 	} // namespace
 
@@ -536,6 +612,18 @@ namespace slab {
 		return e;
 	}
 
+	const ExtensionKindModel& SubsurfaceExtension() { return kSubsurface; }
+
+	SurfaceExtension MakeSubsurfaceExtension(double weight, Vec3 albedo, Vec3 meanFreePath, double g, uint32_t closure, double strength) {
+		SurfaceExtension e;
+		e.kind = kSubsurface.Id();
+		e.payload = kSubsurface.PayloadOf(kSubsurface.Encode(std::vector<double>{ weight, albedo.x, albedo.y, albedo.z, meanFreePath.x, meanFreePath.y,
+			meanFreePath.z, g }));
+		e.closure = closure;
+		e.strength = strength;
+		return e;
+	}
+
 	SurfaceInterior ScaledInterior(const SurfaceExtension& e) {
 		SurfaceInterior m = KindOf(e).Interior(e);
 		const double s = std::clamp(e.strength, 0.0, 1.0);
@@ -543,6 +631,7 @@ namespace slab {
 		m.sigmaS = m.sigmaS * s;
 		m.diffuseTransmission = m.diffuseTransmission * s;
 		m.diffuseTransmissionWeight *= s;
+		m.subsurfaceWeight *= s; // A is the medium's colour: the strength thins the medium, not its albedo
 		return m;
 	}
 

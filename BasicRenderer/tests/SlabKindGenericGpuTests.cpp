@@ -155,6 +155,7 @@ int main() {
 		RegisterExtensionKind(F82Extension());
 		RegisterExtensionKind(InteriorExtension());
 		RegisterExtensionKind(DiffuseTransmissionExtension());
+		RegisterExtensionKind(SubsurfaceExtension());
 		CloseKindRegistration();
 		// The registered kinds' dispatch and the example kind's HLSL under the prefixes the generated file includes them by.
 		const std::filesystem::path generated = std::filesystem::temp_directory_path() / ("SlabKindGenericGpuTests-" + std::to_string(GetCurrentProcessId()));
@@ -447,7 +448,7 @@ int main() {
 			}
 		}
 		Require(registeredClosureKinds == 3, "the example kinds (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE) and TEST_VEIL are registered");
-		Require(registeredExtensionKinds == 7, "EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR and DIFFUSE_TRANSMISSION are registered");
+		Require(registeredExtensionKinds == 8, "EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR, DIFFUSE_TRANSMISSION and SUBSURFACE are registered");
 
 		const std::vector<std::wstring> includes = { generated.wstring(), SLAB_GPU_TEST_INCLUDE_DIR };
 		const auto shader = CompileComputeShader(SLAB_KIND_GENERIC_TEST_SHADER, includes, {});

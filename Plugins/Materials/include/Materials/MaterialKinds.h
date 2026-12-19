@@ -52,7 +52,8 @@ void RegisterExtensionKind(const slab::ExtensionKindModel& kind, KindShaderRoot 
 void RegisterGltfExtensionKinds();
 // The module's built-in extension kinds (OP10 Q2): the two glTF ones, F82 (Fresnel, OP10.2: OpenPBR's F82-tint with Hoffman
 // 2023's exponent, node br_ext_f82), INTERIOR (Interior, OP10.4: the medium beneath a closure, node br_ext_interior) and
-// DIFFUSE_TRANSMISSION (Interior, OP10.5: thin-walled Lambert transmission, node br_ext_diffuse_transmission).
+// DIFFUSE_TRANSMISSION (Interior, OP10.5: thin-walled Lambert transmission, node br_ext_diffuse_transmission) and SUBSURFACE
+// (Interior, OP10.6: a volumetric subsurface, OpenPBR's parameters converted, node br_ext_subsurface).
 // materials::RegisterShaderRoots registers them for every host. Idempotent; before the host closes registration.
 void RegisterBuiltInExtensionKinds();
 // Whether THIN_FILM and ANISOTROPY are registered.

@@ -1,11 +1,11 @@
 #ifndef MATERIALS_SURFACE_HEADER_HLSLI
 #define MATERIALS_SURFACE_HEADER_HLSLI
 
-// The layout-9 header (docs/material/Materials_Storage_Layout.md §3) and the lighting classes it selects (plan §6.3). Apart
+// The layout-10 header (docs/material/Materials_Storage_Layout.md §3) and the lighting classes it selects (plan §6.3). Apart
 // from surfaceRecord.hlsli so a pass that only classifies pixels (tile classification, domain checks) needs no closure
 // tables.
 
-#define MATERIALS_RECORD_LAYOUT_VERSION 9u
+#define MATERIALS_RECORD_LAYOUT_VERSION 10u
 
 // Header bits (§3).
 #define MATERIALS_HEADER_SIMPLE (1u << 12)
@@ -22,6 +22,9 @@
 #define MATERIALS_HEADER_EXTENSION_TABLE (1u << 23)
 // Layout 9 (OP10.4): some closure carries an Interior extension (the medium beneath it): the pixels the interior passes touch.
 #define MATERIALS_HEADER_INTERIOR (1u << 24)
+// Layout 10 (OP10.6): some closure carries a SUBSURFACE extension (a volumetric subsurface): the pixels the subsurface passes
+// (OP10.7, OP10.8) touch. Set with MATERIALS_HEADER_INTERIOR.
+#define MATERIALS_HEADER_SUBSURFACE (1u << 25)
 #define MATERIALS_HEADER_WRITTEN (1u << 31)
 
 // The two headers a writer can emit without an encoder: a simple slab (one Slab closure in the guide targets) and a domain

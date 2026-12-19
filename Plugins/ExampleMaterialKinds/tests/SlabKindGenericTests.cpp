@@ -623,10 +623,26 @@ namespace {
 				Check(std::isfinite(m.g) && m.g >= -1.0 && m.g <= 1.0, name + ": interior anisotropy outside [-1, 1]");
 				std::vector<double> parameters = { m.sigmaA[0], m.sigmaA[1], m.sigmaA[2], m.sigmaS[0], m.sigmaS[1], m.sigmaS[2], m.g,
 					m.thinWalled ? 1.0 : 0.0 };
+				// A subsurface (OP10.6) takes OpenPBR's parameters, not the coefficients: its weight, A, the mean free path and g.
+				if (m.subsurfaceWeight > 0.0) {
+					parameters = { m.subsurfaceWeight, m.subsurfaceAlbedo[0], m.subsurfaceAlbedo[1], m.subsurfaceAlbedo[2],
+						1.0 / (m.sigmaA[0] + m.sigmaS[0]), 1.0 / (m.sigmaA[1] + m.sigmaS[1]), 1.0 / (m.sigmaA[2] + m.sigmaS[2]), m.g };
+				}
 				parameters.resize(defaults.size(), 0.0);
 				SurfaceExtension back = d;
 				back.payload = kind.PayloadOf(kind.Encode(parameters));
 				const SurfaceInterior r = kind.Interior(back);
+				if (m.subsurfaceWeight > 0.0) {
+					// Near albedo 1, sigma_a is a small difference of the coded sigma_t and sigma_s: what round-trips is A and sigma_t.
+					for (int c = 0; c < 3; ++c) {
+						const double t = m.sigmaA[c] + m.sigmaS[c], rt = r.sigmaA[c] + r.sigmaS[c];
+						Check(std::abs(rt - t) <= 4.0e-3 * t && std::abs(r.subsurfaceAlbedo[c] - m.subsurfaceAlbedo[c]) <= 5.0e-3,
+							name + ": subsurface extinction or albedo does not round-trip");
+					}
+					Check(std::abs(r.subsurfaceWeight - m.subsurfaceWeight) <= 1.0 / 511.0 && std::abs(r.g - m.g) <= 1.0 / 32767.0 && !r.thinWalled,
+						name + ": subsurface weight, anisotropy or thin-walled does not round-trip");
+					continue;
+				}
 				for (int c = 0; c < 3; ++c) {
 					Check(std::abs(r.sigmaA[c] - m.sigmaA[c]) <= 2.0e-3 * m.sigmaA[c] + 1.0e-30 && std::abs(r.sigmaS[c] - m.sigmaS[c]) <= 2.0e-3 * m.sigmaS[c] + 1.0e-30,
 						name + ": interior coefficients do not round-trip within 0.2%");
@@ -675,6 +691,7 @@ int main() {
 		RegisterExtensionKind(F82Extension());
 		RegisterExtensionKind(InteriorExtension());
 		RegisterExtensionKind(DiffuseTransmissionExtension());
+		RegisterExtensionKind(SubsurfaceExtension());
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
@@ -714,7 +731,7 @@ int main() {
 			++extensions;
 		}
 		Check(closures == 6, "the built-in closure kinds, the example kinds, TEST_VEIL and TEST_TRANSLUCENT");
-		Check(extensions == 8, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR and DIFFUSE_TRANSMISSION");
+		Check(extensions == 9, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR, DIFFUSE_TRANSMISSION and SUBSURFACE");
 		{
 			// THIN_FILM against the glTF sample renderer's evalIridescence (an independent float64 transcription), at fixture values:
 			// (ior, thickness nm, f0, cos theta) -> I.

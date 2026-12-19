@@ -135,6 +135,7 @@ struct SlabSurfaceInterior
     float g;
     bool thinWalled;
     float4 diffuseTransmission; // OP10.5: the thin sheet's diffuse transmission albedo (rgb, t times its colour) and weight t
+    float subsurface; // OP10.6: the SUBSURFACE weight w (the medium above is its random walk's; the diffuse albedo holds the fallback)
 };
 
 SlabSurfaceInterior SlabSurfaceInteriorNone()
@@ -145,6 +146,7 @@ SlabSurfaceInterior SlabSurfaceInteriorNone()
     m.g = 0.0f;
     m.thinWalled = false;
     m.diffuseTransmission = 0.0f.xxxx;
+    m.subsurface = 0.0f;
     return m;
 }
 

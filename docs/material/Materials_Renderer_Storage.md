@@ -68,6 +68,11 @@ interior is one 16-byte extension unit, as every registered extension is today, 
 words (only the version nibble moves to 9). Lighting skips Interior extensions (`surfaceLighting.hlsli`'s extension
 bitmask leaves them out), so a pixel with one lights as without it. The interior passes (OP10.5, OP10.6) will read it.
 
+**Layout 10 (OP10.6, 2026-12-18).** Header bit 25 (`MATERIALS_HEADER_SUBSURFACE`) marks a pixel with a `SUBSURFACE`
+extension, set by the same writer when the kind is registered (built in, every host). Nothing reads it yet: raster shades the
+local fallback from the base colour, and the path tracer finds the extension in the closure's list. The screen-space and
+ray-traced subsurface passes (OP10.7, OP10.8) are its readers. Pool sizes do not change.
+
 ## 3. Lighting classes and permutations
 
 `shaders/Include/slab/formSurface.hlsli` defines `FormSurface`. `FormSurfaceLoad` takes the header and the fragment:

@@ -484,6 +484,9 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
             const uint kind = MaterialsExtensionListKind(list, k);
 #if SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
             header |= MaterialsExtensionIsInterior(kind) ? MATERIALS_HEADER_INTERIOR : 0u;
+#if defined(SLAB_EXTENSION_KIND_SUBSURFACE)
+            header |= kind == SLAB_EXTENSION_KIND_SUBSURFACE ? MATERIALS_HEADER_SUBSURFACE : 0u;
+#endif
 #endif
             const uint strengthWord = kind == 0u ? 1u : 0u;
             const uint strength = MaterialsUnorm(t.extensionStrength[i][k], 6u) << 26;

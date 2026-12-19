@@ -187,6 +187,52 @@ def translucency_fixtures(here):
     return written
 
 
+def box(width, height, depth):
+    """A closed box, bottom face at y = 0, flat outward normals, counter-clockwise from outside."""
+    w, h, d = width / 2.0, height / 2.0, depth / 2.0
+    centre = [0.0, h, 0.0]
+    faces = (([1, 0, 0], [0, 0, -1], [0, 1, 0], w, d, h), ([-1, 0, 0], [0, 0, 1], [0, 1, 0], w, d, h),
+             ([0, 1, 0], [1, 0, 0], [0, 0, -1], h, w, d), ([0, -1, 0], [1, 0, 0], [0, 0, 1], h, w, d),
+             ([0, 0, 1], [1, 0, 0], [0, 1, 0], d, w, h), ([0, 0, -1], [-1, 0, 0], [0, 1, 0], d, w, h))
+    positions, normals, uvs, indices = [], [], [], []
+    for n, u, v, out, su, sv in faces:
+        base = len(positions)
+        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            positions.append([centre[k] + n[k] * out + u[k] * a * su + v[k] * b * sv for k in range(3)])
+            normals.append(list(map(float, n)))
+            uvs.append([(a + 1) / 2.0, (1 - b) / 2.0])
+        indices += [base, base + 1, base + 2, base, base + 2, base + 3]
+    return positions, normals, uvs, indices
+
+
+def subsurface_fixtures(here):
+    """OP10.6's volumetric subsurface (Subsurface.cs): subsurface/<object>.glb with BR_materials_subsurface (weight 1), and
+    <object>_fallback.glb, the same object with the local fallback as a plain material (base colour A, the subsurface's albedo).
+    Closed, single-sided meshes (the path tracer's random walk runs inside them). slab: a thick box, 0.8 x 0.45 x 0.6 m, A (0.8,
+    0.5, 0.3), mean free path (6, 3, 1.5) mm: thick against its mean free path, so the walk's energy is the fallback's (the
+    stage's energy check); sphere: radius 0.3 m, A (0.9, 0.6, 0.4), mean free path (120, 60, 30) mm, g 0.3: light spreads through
+    it (recorded, not judged against the fallback)."""
+    out = here / "subsurface"
+    out.mkdir(exist_ok=True)
+    written = []
+    ext = "BR_materials_subsurface"
+    objects = {
+        "slab": (box(0.8, 0.45, 0.6), (0.8, 0.5, 0.3), (0.006, 0.003, 0.0015), 0.0, 0.5),
+        "sphere": (sphere(0.3), (0.9, 0.6, 0.4), (0.12, 0.06, 0.03), 0.3, 0.4),
+    }
+    for name, (mesh, albedo, radius, g, roughness) in objects.items():
+        for fallback in (True, False):
+            m = pbr(albedo if fallback else (0.5, 0.5, 0.5), roughness, 0.0)
+            used = ()
+            if not fallback:
+                m["extensions"] = {ext: {"weight": 1.0, "color": list(albedo), "radius": list(radius), "anisotropy": g}}
+                used = (ext,)
+            file = f"{name}_fallback.glb" if fallback else f"{name}.glb"
+            write_glb(out / file, Path(file).stem, mesh, m, extensions_used=used)
+            written.append(f"subsurface/{file}")
+    return written
+
+
 def checker_png(size=64, cells=8):
     """RGBA PNG: white, alpha 1 and 0 in a checker."""
     rows = []
@@ -1253,12 +1299,17 @@ def main():
     written.append("disc.hdr")
     written += usd_material_rows(here)
     written += translucency_fixtures(here)
+    written += subsurface_fixtures(here)
     for file in written:
         print(here / file, (here / file).stat().st_size, "bytes")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["translucency"]:
+    if sys.argv[1:] == ["subsurface"]:
+        # OP10.6's fixtures alone.
+        for file in subsurface_fixtures(Path(__file__).resolve().parent):
+            print(file)
+    elif sys.argv[1:] == ["translucency"]:
         # OP10.5's fixtures alone, without rewriting the rest.
         for file in translucency_fixtures(Path(__file__).resolve().parent):
             print(file)

@@ -370,6 +370,16 @@ namespace slab::mg::library {
 		std::array<double, 3> diffuseTransmissionColorFactor{ 1.0, 1.0, 1.0 };
 		TextureSlot diffuseTransmissionColorTexture; // sRGB
 
+		// BR_materials_subsurface (OP10.6; the demo's fixtures, OP10 Q6): a volumetric subsurface on the base, br_ext_subsurface (the
+		// SUBSURFACE Interior extension) with weight subsurfaceWeight x (1 - metallic), colour (the multiple-scattering albedo A),
+		// radius (the mean free path per channel, metres) and anisotropy; the base colour becomes the local fallback,
+		// mix(baseColor, colour, weight (1 - metallic)). Rendered when the kind is registered (SubsurfaceAvailable). No textures.
+		bool subsurface = false;
+		double subsurfaceWeight = 0.0;
+		std::array<double, 3> subsurfaceColor{ 0.8, 0.8, 0.8 };
+		std::array<double, 3> subsurfaceRadius{ 1.0, 0.5, 0.25 };
+		double subsurfaceAnisotropy = 0.0;
+
 		// KHR_materials_transmission and KHR_materials_volume: recorded, not rendered (the surface stays opaque).
 		double transmissionFactor = 0.0;
 		std::array<double, 3> attenuationColor{ 1.0, 1.0, 1.0 };
@@ -407,6 +417,10 @@ namespace slab::mg::library {
 	// (materials::RegisterBuiltInExtensionKinds): KHR_materials_diffuse_transmission, OpenPBR's thin-walled subsurface and
 	// standard_surface's thin-walled subsurface build it; otherwise the surface's diffuse reflects all of it.
 	bool DiffuseTransmissionAvailable();
+	// Whether the SUBSURFACE Interior extension's node (br_ext_subsurface, OP10.6) is registered (materials::
+	// RegisterBuiltInExtensionKinds): OpenPBR's and standard_surface's volumetric subsurface and BR_materials_subsurface build it with
+	// their local fallback (the diffuse albedo's mix); otherwise the base renders alone.
+	bool SubsurfaceAvailable();
 
 	// The schema node of the kind a glTF material names, when the kind is registered and its schema states the base as the
 	// kind's own record does (every Slab-role input the base sets, glint inputs for a glint, and the record the schema's inputs

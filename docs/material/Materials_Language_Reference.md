@@ -414,8 +414,9 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   transmission channel, `ClosureKindModel::Transmits`). Lighting reads one Interior kind, `DIFFUSE_TRANSMISSION` (OP10.5): the
   Slab kind transmits since OP10.5, its lobe a Lambert across the surface, f_t = rho_t / pi (1 - E(mu_v)) (1 - E(|mu_l|)) /
   (1 - E_avg), so a pixel with it is lit from both sides (deferred, stochastic, forward and image-based light on -N; the light's
-  shadow is looked up from the lit side) and the path tracer samples it and continues across the wall. `INTERIOR`'s media wait
-  for the path tracer's interior (OP10.6, OP10.9).
+  shadow is looked up from the lit side) and the path tracer samples it and continues across the wall. `SUBSURFACE` (OP10.6)
+  is a medium raster never reads: its local fallback is in the lowering (below), and the path tracer walks it. `INTERIOR`'s
+  media wait for the path tracer's interior (OP10.9).
 - **Kinds.** `THIN_FILM` (Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`), `ANISOTROPY` (Frame,
   `KHR_materials_anisotropy`, node `br_ext_anisotropy`; its direction is in its payload, W125) and `F82` (Fresnel, node
   `br_ext_f82`: OpenPBR's F82-tint with Hoffman 2023's exponent, inputs `color82` and `exponent`, as MaterialX's
@@ -423,7 +424,11 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `absorption` and `scattering` (color3, 1/m), `anisotropy` (Henyey-Greenstein g) and `thin_walled`; 16 B, Storage
   Layout §5.6) and `DIFFUSE_TRANSMISSION` (Interior, node `br_ext_diffuse_transmission`, OP10.5: inputs `weight` (float, 0)
   and `color` (color3, 1); weight t of the closure's diffuse goes through the surface as a Lambert lobe of colour c, the rest
-  reflects; thin-walled; 16 B, Storage Layout §5.6). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
+  reflects; thin-walled; 16 B, Storage Layout §5.6) and `SUBSURFACE` (Interior, node `br_ext_subsurface`, OP10.6: inputs `weight`
+  (float, 0), `color` (color3, 0.8: the multiple-scattering albedo A), `radius` (color3, 1, 0.5, 0.25: the mean free path in
+  scene units) and `anisotropy` (Henyey-Greenstein g); it stores INTERIOR's medium, converted from A, radius and g by OpenPBR
+  §3.1.2 (van de Hulst inverted, then the similarity relation), and the weight as unorm9; the record's header bit 25 marks the
+  pixel; 16 B, Storage Layout §5.6). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
   registers them for every host (`materials::RegisterBuiltInExtensionKinds()`, `Materials/MaterialKinds.h`).
   `br_gltf_material` puts the glTF ones over the base, before the coat and sheen.
 - **Surface shaders (OP10.1, OP10.2).** OpenPBR `specular_roughness_anisotropy` (along `geometry_tangent`) and standard_surface
@@ -438,7 +443,15 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   base colour rewritten so the reflection is (1 - w) base + w S (1 - g) / 2 (OpenPBR §7's thin lobe; the radius means nothing
   on a thin wall); standard_surface (`thin_walled` true) transmits t = `subsurface` of colour `subsurface_color` (its
   `translucent_bsdf`). Both scale the colour by 1 - metalness. A connected `thin_walled` selects no structure; a volumetric
-  subsurface (thin_walled false) is OP10.6 and is refused until then. glTF `KHR_materials_diffuse_transmission` lowers the
+  subsurface (thin_walled false, OP10.6) lowers to `SUBSURFACE` over the base, with the local fallback in the base colour:
+  OpenPBR's base colour becomes mix(mix(base_weight base_color, S, w), base_color, metalness) with base_weight 1, the
+  extension's weight w (1 - metalness), colour S, radius `subsurface_radius` times `subsurface_radius_scale`, anisotropy g;
+  standard_surface's the same with `subsurface`, `subsurface_color` (coat_affect_color's gamma), `subsurface_radius` times
+  `subsurface_scale` and `subsurface_anisotropy`. Every raster consumer so shades a diffuse of albedo A, which leaves the
+  surface as the walk's light leaves it; the path tracer takes w A out of the diffuse and walks the medium instead
+  (`BR_PT_SUBSURFACE_FALLBACK=1` keeps the fallback). The glTF extension `BR_materials_subsurface` (the demo's fixtures only,
+  owner OP10 Q6: `weight`, `color`, `radius`, `anisotropy`) lowers the same way in `br_gltf_material`.
+  glTF `KHR_materials_diffuse_transmission` lowers the
   same way (the colour times 1 - metallic). A closure holds two extensions: a third
   (anisotropy, a film and an edge tint together) is dropped by the compiler with a warning.
 

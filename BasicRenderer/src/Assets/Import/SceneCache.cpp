@@ -90,6 +90,8 @@ namespace br::import
 			v("anisotropy", g.anisotropy); v("anisotropyStrength", g.anisotropyStrength); v("anisotropyRotation", g.anisotropyRotation);
 			v("diffuseTransmission", g.diffuseTransmission); v("diffuseTransmissionFactor", g.diffuseTransmissionFactor);
 			v("diffuseTransmissionColorFactor", g.diffuseTransmissionColorFactor);
+			v("subsurface", g.subsurface); v("subsurfaceWeight", g.subsurfaceWeight); v("subsurfaceColor", g.subsurfaceColor);
+			v("subsurfaceRadius", g.subsurfaceRadius); v("subsurfaceAnisotropy", g.subsurfaceAnisotropy);
 		}
 
 		template <typename Arguments, typename Visit>

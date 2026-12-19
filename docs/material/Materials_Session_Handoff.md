@@ -23,7 +23,7 @@ once, then work from the plan.
   Nothing is pushed. Never push.
 - **Done:** OP0-OP5, OP5c, OP6, OP6b, OP7, OP8. Deferred by the owner: decals as geometry (plan §11.2, §13; "the approach to
   decals will be revisited later").
-- **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: OP10 (optical features)**, planned in the plan's §11.7 on 2026-12-17 (owner questions answered as recommended); **OP10.1 to OP10.5 are done** (2026-12-17/18, §11.7 "As built, OP10.1" to "OP10.5"; OP10.3 also fixed D133, the one-closure complex pixels' cost, with a fourth deferred pixel list; OP10.4 left D136 open, the path tracer 2-4% slower on unused content; OP10.5 added diffuse and thin-walled transmission and left D139-D141 open; its follow-up fixed D143 and D144 and opened D145), next OP10.6, §8; Skyrim content is now OP11
+- **OP9 is closed** (OP9.8, 2026-12-16; §17's OP9.8 and OP9 close-out rows). **Next: OP10 (optical features)**, planned in the plan's §11.7 on 2026-12-17 (owner questions answered as recommended); **OP10.1 to OP10.6 are done** (2026-12-17/18, §11.7 "As built, OP10.1" to "OP10.6"; OP10.3 also fixed D133, the one-closure complex pixels' cost, with a fourth deferred pixel list; OP10.4 left D136 open, the path tracer 2-4% slower on unused content; OP10.5 added diffuse and thin-walled transmission and left D139-D141 open; its follow-up fixed D143 and D144 and opened D145; OP10.6 fixed D146, added volumetric subsurface (the `SUBSURFACE` extension, the local fallback in the base colour, the path tracer's random walk; layout 10) and opened D147-D151; D150, demo `contributor-coat` losing the device once the kind is registered, fails its full gate and is open), next OP10.7 once D150 is settled, §8; Skyrim content is now OP11
   below: a §11.7 with its stage table and owner questions, before any code.
 - **OP9.1, OP9.2 and OP9.3 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
   texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
@@ -141,7 +141,10 @@ commits and talks to the owner.
     changes how Skyrim content becomes materials: the NIF converter, SARP's asset bridge, the lowering, recipes.
   - The full gate at a phase's close-out (`--profile full`): `pre-snapshot --git-head` first; then deploy, preprocess,
     full-build, ctest, the demo set, SaveLab `--sides pre,post,pre,post` on every pose (`terrain-grass` included), cost,
-    hdr-noise; always `--keep-runs 20` or more.
+    hdr-noise; always `--keep-runs 20` or more. The pre-snapshot copies the **deployed** host and the built demo into the
+    pre bundle and reverts only shader and module trees to HEAD: with a stage's work built and not yet committed, add
+    `--keep-exes` (keeps the bundle's HEAD exes), or the pre side is the stage's exes on HEAD's shaders (OP10.6's full run
+    20261218_223901 did this; its pre/post lines are not a comparison).
 - **Debugging one shader (2026-12-18).** After a shader edit, recompile only the pipelines you are debugging instead of the
   full demo recompile (about 10.5 minutes). The demo preprocess takes a filter over the compile manifest (every pipeline a
   launch has compiled):
@@ -160,6 +163,13 @@ commits and talks to the owner.
     pipeline that reads the file (`dep:`, 816 lines, 696 compiled) 474 s. A launch of `translucency`, `translucency-pt` and
     `kind-mix-pt` then compiled nothing. A full demo preprocess afterwards (402 s) compiled 147 path tracer closest hits that no
     launch had recorded, all in the program phase, and none of the partial runs' artifacts: the keys are the same.
+  - A path tracer closest hit that only the program phase compiles (none recorded by a launch, W201) cannot be filtered.
+    OP10.6 checked one with DXC directly (2026-12-18): a scratch folder of junctions for the include prefixes (`MaterialsHost`,
+    `CLodHost`, `VsmHost`, `OitHost`, `TerrainHost`, `StochasticHost` to `shaders/host/*`; `MaterialsKinds` and
+    `MaterialsPrograms` to the runtime's `generated/`; `ORGModuleServices` to `VsmShaders/ORGModuleServices`), first on the
+    include path (the runtime root's `MaterialsKinds/` is the stub), then the runtime's `shaders`, `shaders/include` and root,
+    with the defines from the failure's log line. Resource names (`Builtin::`, `Materials::` ...) stay undeclared without the
+    renderer's preprocessor; every other error is real. `-P` shows which guards are on.
   - What it skips: every unmatched line, the switchable variants, documents, imports and the whole program phase. So a
     pipeline no launch has recorded is not covered, including variants whose generated include keeps them out of the
     manifest (W201). Skipped pipelines stay stale in the store, and a launch compiles any it uses. A `dep:` filter is only

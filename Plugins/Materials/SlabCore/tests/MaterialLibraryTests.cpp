@@ -1159,6 +1159,36 @@ namespace {
 		Require(m.thinWalled && std::abs(m.diffuseTransmissionWeight - 0.6) < 1e-4, "the diffuse transmission's weight");
 	}
 
+	// BR_materials_subsurface (OP10.6) with SUBSURFACE registered: builds, compiles, evaluates as its source and generates HLSL; the
+	// base closure carries the extension with the material's weight (times 1 - metallic), its A and mean free path back from the
+	// converted coefficients.
+	void TestGltfSubsurface() {
+		Require(SubsurfaceAvailable(), "the subsurface kind is not registered");
+		CompileOptions options = Options();
+		options.families.push_back(GltfMaterialFamily());
+		GltfMaterialArguments g = GltfTextured();
+		g.name = "gltf subsurface";
+		g.subsurface = true;
+		g.subsurfaceWeight = 0.75;
+		g.subsurfaceColor = { 0.9, 0.5, 0.3 };
+		g.subsurfaceRadius = { 0.01, 0.005, 0.002 };
+		g.subsurfaceAnisotropy = 0.3;
+		const MaterialGraph graph = BuildGltfMaterial(g);
+		const CompileResult r = CompileMaterial(graph, Host(), options);
+		Require(r.Ok() && !HasErrors(r.diagnostics), g.name + ": does not compile:\n" + FormatDiagnostics(r.diagnostics) + DumpMaterialGraph(graph));
+		RequireEquivalent(graph, r, g.name);
+		Require(GenerateProgramHlsl(*r.program, Host()).ok, g.name + ": no HLSL");
+		const ReferenceMaterial e = Evaluate(graph, Inputs());
+		Require(!e.closures.empty() && e.closures[0].extensions.size() == 1 && uint32_t(e.closures[0].extensions[0].kind) == kSubsurfaceExtensionId,
+			"the base closure does not carry the subsurface");
+		const SurfaceInterior m = ScaledInterior(e.closures[0].extensions[0]);
+		Require(m.subsurfaceWeight > 0.0 && m.subsurfaceWeight <= 0.75 + 1.0e-3 && !m.thinWalled, "the subsurface's weight");
+		for (int c = 0; c < 3; ++c) {
+			Require(std::abs(m.subsurfaceAlbedo[c] - g.subsurfaceColor[c]) < 5.0e-3, "the subsurface's albedo back from its coefficients");
+			Require(std::abs(1.0 / (m.sigmaA[c] + m.sigmaS[c]) - g.subsurfaceRadius[c]) < 5.0e-3 * g.subsurfaceRadius[c], "the subsurface's mean free path");
+		}
+	}
+
 	// With THIN_FILM and ANISOTROPY registered: the extensions build, compile, evaluate as their source and generate HLSL, textured
 	// or not; the base closure carries both (inner first) with the stated payloads, the direction the rotated tangent; the
 	// extensions are structure (a new program), their values are not; factor and strength 0 leave the lighting factors 1.
@@ -1591,7 +1621,7 @@ int main() {
 		std::printf("[FAIL] gltf extensions unregistered: %s\n", e.what());
 		return EXIT_FAILURE;
 	}
-	for (const ExtensionKindModel* kind : { &ThinFilmExtension(), &AnisotropyExtension(), &DiffuseTransmissionExtension() }) {
+	for (const ExtensionKindModel* kind : { &ThinFilmExtension(), &AnisotropyExtension(), &DiffuseTransmissionExtension(), &SubsurfaceExtension() }) {
 		RegisterExtensionKind(*kind);
 		RegisterExtensionSchema(RegisteredExtensionSchema(*kind)); // as materials::RegisterExtensionKind
 	}
@@ -1599,6 +1629,7 @@ int main() {
 		{ "gltf", TestGltf },
 		{ "gltf extensions", TestGltfExtensions },
 		{ "gltf diffuse transmission", TestGltfDiffuseTransmission },
+		{ "gltf subsurface", TestGltfSubsurface },
 		{ "gltf per-slot transforms", TestGltfPerSlotTransforms },
 		{ "gltf procedurals", TestGltfProcedurals },
 		{ "gltf procedural images", TestProceduralImages },

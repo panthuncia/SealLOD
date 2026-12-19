@@ -1,4 +1,4 @@
-# Storage layout 9: guide targets, header and record
+# Storage layout 10: guide targets, header and record
 
 Status: normative for OP4, 2026-12-09. It settles [overhaul plan](Materials_Overhaul_Plan.md) §16 items 7 and 17 and
 gives OD5 its byte numbers (section 7). Section 9 lists the plan changes. It stores the
@@ -29,6 +29,9 @@ anisotropy direction is in its payload, not the basis table (Materials_Cutover.m
 Layout 9 (OP10.4, 2026-12-18) adds one header bit to layout 8: bit 24, set when some closure carries an Interior extension
 (`INTERIOR`, id 29, section 5.6), so the interior passes can find those pixels without decoding records. Nothing else moved:
 a pixel without an interior has layout 8's bytes and bits, only the version field differs.
+
+Layout 10 (OP10.6, 2026-12-18) adds header bit 25, set when some closure carries a `SUBSURFACE` extension (id 31, section
+5.6), so the subsurface passes (OP10.7, OP10.8) can find those pixels without decoding records. Nothing else moved.
 
 ## 1. What a covered pixel stores
 
@@ -130,10 +133,11 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 | 22 | cover: opaque | An opaque closure lies in a top (it transmits nothing). |
 | 23 | extension table | The record lists its extensions in a table word (section 4.4): some extension is not a glint, or a closure carries two. |
 | 24 | interior | Some closure carries an Interior extension (section 5.6; layout 9, OP10.4). Both encoders set it from the extension table. |
-| 25-30 | reserved | 0. |
+| 25 | subsurface | Some closure carries a `SUBSURFACE` extension (section 5.6; layout 10, OP10.6). Both encoders set it from the extension table. Bit 24 is set with it. |
+| 26-30 | reserved | 0. |
 | 31 | written | As today. |
 
-A simple slab's header is `0x80011018`.
+A simple slab's header is `0x8001101A` (layout 10).
 
 **Classification** (plan §6.3), per pixel, from the header alone:
 
@@ -303,6 +307,15 @@ the Slab closure before anything reads the closure (`MaterialsLightingPrepare`; 
 albedo times 1 - t, and the transmission albedo rho_t = t c in the closure's p2.w as three 8-bit codes of sqrt(rho_t), red low,
 an integer-valued float (`SlabPackTransmission`; 0 is none). p2.w is unused in storage: the fold happens after decoding, so
 no stored layout changes.
+
+**SUBSURFACE (id 31, 1 unit, OP10.6).** A volumetric subsurface medium (`SlabCore` `SubsurfaceExtension`,
+`slabExtensionSubsurface.hlsli`), stored as `INTERIOR`'s words (thin-walled 0) with its weight w in word 0 bits 17-25 as a
+unorm9 (`round(511 w)`). The parameters are OpenPBR's: `weight`, `color` (the multiple-scattering albedo A), `radius` (the
+mean free path, scene units) and `anisotropy` g; `Encode` converts them to the medium by OpenPBR §3.1.2, on the CPU and in
+HLSL bit for bit: s the stable root of van de Hulst's 0.139 s^2 - (1.139 + 1.17 A) s + (1 - A) = 0, the single-scattering
+albedo alpha = (1 - s^2) / (1 - g s^2) (the similarity relation), sigma_t = 1 / max(radius, 1e-5), sigma_s = alpha sigma_t,
+sigma_a = sigma_t - sigma_s. The strength scales the weight (`ScaledInterior`). It sets header bits 24 and 25. Raster reads no
+word of it (the fallback is in the base colour, Language Reference §1.10); the path tracer decodes the medium and walks it.
 
 ## 6. Precision bounds
 

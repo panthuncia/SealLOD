@@ -86,7 +86,8 @@ void RegisterGltfExtensionKinds()
 void RegisterBuiltInExtensionKinds()
 {
     RegisterGltfExtensionKinds();
-    for (const slab::ExtensionKindModel* kind : { &slab::F82Extension(), &slab::InteriorExtension(), &slab::DiffuseTransmissionExtension() }) {
+    for (const slab::ExtensionKindModel* kind : { &slab::F82Extension(), &slab::InteriorExtension(), &slab::DiffuseTransmissionExtension(),
+        &slab::SubsurfaceExtension() }) {
         if (slab::FindExtensionKind(kind->Name()) == nullptr) {
             RegisterExtensionKind(*kind, {});
         }

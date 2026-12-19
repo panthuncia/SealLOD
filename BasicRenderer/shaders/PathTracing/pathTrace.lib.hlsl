@@ -128,7 +128,9 @@ struct PathTracePayload
     // Only when some registered kind transmits (OP10.4): every library of the state object compiles against the same registered
     // kinds, so they agree on the layout.
     float3 throughOrigin; // Out: the spawn point across the surface, for a next or shadow ray that crosses it.
-    uint interiorEvent;   // Out: PATH_TRACE_INTERIOR_* bits.
+    uint interiorEvent;   // In: PATH_TRACE_INTERIOR_WALK on a random walk's segment. Out: PATH_TRACE_INTERIOR_* bits.
+    uint4 medium;         // Out, with PATH_TRACE_INTERIOR_SUBSURFACE: the SUBSURFACE extension's words (sigma_a, sigma_s, g; OP10.6).
+                          // A walk's exit: x is asuint of the hit's distance.
 #endif
 };
 
@@ -145,6 +147,10 @@ struct PathTracePayload
 // culled), so crossing its wall also enters it (front face) or leaves it (back face): the rays inside a closed thin-walled object
 // see its back faces (D144: they left through the far wall, culled, while the light samples' shadow rays stopped at it).
 #define PATH_TRACE_INTERIOR_THIN 0x8u
+// OP10.6: the next ray enters a volumetric subsurface (a Slab closure's SUBSURFACE extension, its medium in payload.medium): ray
+// generation runs the random walk inside, then the hit that ends a segment is the walk's exit (PATH_TRACE_INTERIOR_WALK, in).
+#define PATH_TRACE_INTERIOR_SUBSURFACE 0x10u
+#define PATH_TRACE_INTERIOR_WALK 0x20u
 #define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
 
 // Whether every closure that transmits is thin-walled: a Slab closure transmits only through its folded diffuse transmission,
@@ -161,6 +167,140 @@ bool PathTraceThinTransmission(MaterialsLightingSurface s)
     return true;
 }
 #endif
+
+// ---- The subsurface random walk (OP10.6; Materials_Overhaul_Plan.md §11.7, "Subsurface: the design") ----------------------
+// The path tracer's reference for volumetric subsurface: a Slab closure with a SUBSURFACE extension of weight w is lit, by default,
+// as the random walk inside its mesh. Its diffuse albedo holds the local fallback mix(base, A, w) (the lowering's), so the walk takes
+// w A out of it and gives the closure a diffuse transmission lobe of albedo w (OP10.5's lobe: entry weight w (1 - E(mu_v)), the
+// direction inward by (1 - E(mu)) mu). Inside, ray generation walks the homogeneous medium (sigma_a, sigma_s from OpenPBR's
+// conversion, Henyey-Greenstein g), sampling each free flight in one channel picked by a CDF over the path's throughput, with the
+// one-sample spectral MIS weight; the walk's scatterings take no bounce. The surface hit that ends a segment is the exit: diffuse
+// transmission out of the medium, (1 - E(mu_l)) / (1 - E_avg) cos / pi (its albedo over the hemisphere is 1), with a light
+// sample there. For a thick object the walk's energy is w (1 - E(mu_v)) R, R the medium's diffuse reflectance, which is A by the
+// conversion: the fallback's own (SlabSubsurfaceTests measure R against A). PATH_TRACE_FLAG_SUBSURFACE_FALLBACK (the host's
+// BR_PT_SUBSURFACE_FALLBACK=1) shades the fallback instead. Light behind an entry point does not cross it (it walks).
+#define PATH_TRACE_FLAG_SUBSURFACE_FALLBACK (1u << 16) // BasicRenderer's own bit of CLOD_RT_PT_FLAGS (PathTracePass.h)
+#define PATH_TRACE_WALK_MAX_SCATTERS 256u
+#if SLAB_SURFACE_TRANSMISSION
+#include "MaterialsShaders/include/slabExtensionInterior.hlsli"
+// The SUBSURFACE (INTERIOR) words' medium: what ray generation's walk reads from payload.medium.
+void PathTraceDecodeMedium(uint4 words, out float3 sigmaA, out float3 sigmaS, out float g)
+{
+    sigmaA = float3(SlabInteriorDecodeCoefficient(words.y), SlabInteriorDecodeCoefficient(words.y >> 16), SlabInteriorDecodeCoefficient(words.z));
+    sigmaS = float3(SlabInteriorDecodeCoefficient(words.z >> 16), SlabInteriorDecodeCoefficient(words.w), SlabInteriorDecodeCoefficient(words.w >> 16));
+    g = (float((words.x >> 1) & 0xffffu) - 32767.0f) / 32767.0f;
+}
+
+#endif
+#if SLAB_SURFACE_TRANSMISSION && defined(SLAB_EXTENSION_KIND_SUBSURFACE) && MATERIALS_REGISTERED_EXTENSIONS
+#define PATH_TRACE_SUBSURFACE 1
+#include "MaterialsShaders/include/slabExtensionSubsurface.hlsli"
+
+// The surface's first Slab closure with a SUBSURFACE extension: its index, the extension's words and its weight (times the slot's
+// strength). False for none.
+bool PathTraceFindSubsurface(MaterialsLightingSurface s, out uint closure, out uint4 words, out float weight)
+{
+    closure = 0u;
+    words = 0u.xxxx;
+    weight = 0.0f;
+    [unroll]
+    for (uint c = 0u; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c) {
+        const uint list = s.extensionList[c];
+        [unroll]
+        for (uint k = 0u; k < MATERIALS_EXTENSION_SLOTS; ++k) {
+            if (weight == 0.0f && s.closures[c].weight > 0.0f && s.closures[c].kind == SLAB_CLOSURE_KIND_SLAB && k < MaterialsExtensionListCount(list)
+                && MaterialsExtensionListKind(list, k) == SLAB_EXTENSION_KIND_SUBSURFACE) {
+                closure = c;
+                words = s.extensionWords[c][k * MATERIALS_EXTENSION_SLOT_UNITS];
+                weight = float((words.x >> 17) & 0x1ffu) * (1.0f / 511.0f) * saturate(s.extensionStrength[c][k]);
+            }
+        }
+    }
+    return weight > 0.0f;
+}
+
+// The walk's entry: closure c's diffuse loses w A (A from the medium, the conversion's inverse) and gains a transmission lobe of
+// albedo w; the sampler is prepared again. Only for a hit from outside.
+void PathTraceSubsurfaceFold(inout PathBsdfContext context, uint c, uint4 words, float weight)
+{
+    float3 sigmaA, sigmaS;
+    float g;
+    PathTraceDecodeMedium(words, sigmaA, sigmaS, g);
+    const float3 sigmaT = sigmaA + sigmaS;
+    const float3 A = SlabSubsurfaceMultipleScatteringAlbedo(sigmaS / max(sigmaT, 1.0e-20f), g);
+    [unroll]
+    for (uint i = 0u; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i) {
+        if (i == c) {
+            context.lit.closures[i].p0.rgb = max(context.lit.closures[i].p0.rgb - weight * A, 0.0f.xxx);
+            context.lit.closures[i].p2.w = SlabPackTransmission(weight.xxx);
+            context.lit.transmitting |= 1u << i;
+        }
+    }
+    context.lobes = MaterialsSamplingPrepare(context.lit, context.viewDir);
+    context.lobeProbabilities = float4(MaterialsSamplingAny(context.lobes) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+// (1 - E(mu)) / (1 - E_avg) of a Slab closure's specular (as SlabClosureSlabEvaluateTransmission scales the lobe): the exit's factor.
+float3 PathTraceSubsurfaceExitFactor(SlabSurfaceClosure c, float mu)
+{
+    const SlabClosure closure = SlabClosureSlabParameters(c);
+    const float roughness = SlabClosureSlabRoughness(c);
+    const SlabGgxAlbedo average = SlabLookupGgxAverage(roughness);
+    const float3 complement = 1.0f - SlabSpecularAlbedo(closure, SlabLookupGgx(roughness, saturate(mu)), average);
+    return complement / max(1.0f - SlabSpecularAverageOf(closure.f0, closure.f90, average), 1.0e-6f);
+}
+#else
+#define PATH_TRACE_SUBSURFACE 0
+#endif
+
+// A free flight in the walk's medium: one channel picked by the CDF over the path's throughput (channelP, kept for the MIS
+// weight), its exponential distance.
+float PathTraceWalkDistance(float3 sigmaT, float3 throughput, inout PathRng rng, out float3 channelP)
+{
+    const float3 positive = max(throughput, 0.0f.xxx);
+    const float sum = positive.x + positive.y + positive.z;
+    channelP = sum > 0.0f ? positive / sum : (1.0f / 3.0f).xxx;
+    const float u = PathRngNext1(rng);
+    const float sigma = u < channelP.x ? sigmaT.x : (u < channelP.x + channelP.y ? sigmaT.y : sigmaT.z);
+    return -log(max(1.0f - PathRngNext1(rng), 1.0e-30f)) / max(sigma, 1.0e-20f);
+}
+
+// An orthonormal basis around n (Duff et al. 2017).
+void PathTraceBasis(float3 n, out float3 t, out float3 b)
+{
+    const float sign = n.z >= 0.0f ? 1.0f : -1.0f;
+    const float a = -1.0f / (sign + n.z);
+    const float c = n.x * n.y * a;
+    t = float3(1.0f + sign * n.x * n.x * a, sign * c, -sign * n.x);
+    b = float3(c, sign + n.y * n.y * a, -n.y);
+}
+
+float3 PathTraceCosineAround(float3 n, float2 u)
+{
+    float3 t, b;
+    PathTraceBasis(n, t, b);
+    const float r = sqrt(u.x);
+    const float phi = 6.28318530718f * u.y;
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(1.0f - u.x, 0.0f)));
+}
+
+// Henyey-Greenstein around the propagation direction w (g > 0 forward).
+float3 PathTraceSampleHg(float3 w, float g, float2 u)
+{
+    float cosTheta;
+    if (abs(g) < 1.0e-3f) {
+        cosTheta = 1.0f - 2.0f * u.x;
+    }
+    else {
+        const float q = (1.0f - g * g) / (1.0f - g + 2.0f * g * u.x);
+        cosTheta = clamp((1.0f + g * g - q * q) / (2.0f * g), -1.0f, 1.0f);
+    }
+    const float sinTheta = sqrt(max(1.0f - cosTheta * cosTheta, 0.0f));
+    const float phi = 6.28318530718f * u.y;
+    float3 t, b;
+    PathTraceBasis(w, t, b);
+    return normalize(t * (sinTheta * cos(phi)) + b * (sinTheta * sin(phi)) + w * cosTheta);
+}
 
 struct PathTraceShadowPayload
 {
@@ -448,8 +588,16 @@ void PathTraceRayGen()
     float bsdfPdf = 0.0f;
 #if SLAB_SURFACE_TRANSMISSION
     uint interiorDepth = 0u;
+    // The subsurface random walk (OP10.6): inside a medium, each traced segment ends at a sampled scattering (a miss) or at the
+    // surface (the exit, shaded by the closest hit). Its scatterings take no bounce: the entry, the walk and the exit are one.
+    bool inWalk = false;
+    uint walkScatters = 0u;
+    float3 walkSigmaT = 0.0f.xxx;
+    float3 walkSigmaS = 0.0f.xxx;
+    float walkG = 0.0f;
+    float3 walkP = 0.0f.xxx;
 #endif
-    for (uint bounce = 0u; bounce < maxBounces; ++bounce) {
+    for (uint bounce = 0u; bounce < maxBounces;) {
         PathTracePayload payload = (PathTracePayload)0;
         payload.rngState = rng.state;
         payload.rngIncrement = rng.increment;
@@ -458,12 +606,15 @@ void PathTraceRayGen()
         payload.alphaConeSpread = pixelSpread;
         payload.bounce = bounce;
         payload.bsdfPdf = bsdfPdf;
+#if SLAB_SURFACE_TRANSMISSION
+        payload.interiorEvent = inWalk ? PATH_TRACE_INTERIOR_WALK : 0u;
+#endif
 
         const uint twoStateFlag = bounce == 0u ? CLOD_RT_PT_FLAG_OMM_2_STATE_PRIMARY : CLOD_RT_PT_FLAG_OMM_2_STATE_SECONDARY;
         const uint ommFlags = (CLOD_RT_PT_FLAGS & twoStateFlag) != 0u ? RAY_FLAG_FORCE_OMM_2_STATE : 0u;
 #if SLAB_SURFACE_TRANSMISSION
         // Inside an object the ray leaves through a back face.
-        const uint cullFlags = interiorDepth > 0u ? 0u : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+        const uint cullFlags = interiorDepth > 0u || inWalk ? 0u : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
 #else
         const uint cullFlags = RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
 #endif
@@ -485,6 +636,34 @@ void PathTraceRayGen()
 
         rng.state = payload.rngState;
         rng.increment = payload.rngIncrement;
+#if SLAB_SURFACE_TRANSMISSION
+        if (inWalk) {
+            if (!hit.IsHit()) {
+                // A scattering at the segment's end: sigma_s T(t) over the flight's density, one-sample spectral MIS.
+                const float3 transmittance = exp(-walkSigmaT * ray.TMax);
+                throughput *= walkSigmaS * transmittance / max(dot(walkP, walkSigmaT * transmittance), 1.0e-30f);
+                ++walkScatters;
+                const float survival = min(1.0f, max(throughput.x, max(throughput.y, throughput.z)));
+                if (walkScatters >= PATH_TRACE_WALK_MAX_SCATTERS || !(survival > 0.0f)) {
+                    break;
+                }
+                if (survival < 0.05f) {
+                    if (PathRngNext1(rng) >= survival) {
+                        break;
+                    }
+                    throughput /= survival;
+                }
+                ray.Origin += ray.Direction * ray.TMax;
+                ray.Direction = PathTraceSampleHg(ray.Direction, walkG, PathRngNext2(rng));
+                ray.TMax = PathTraceWalkDistance(walkSigmaT, throughput, rng, walkP);
+                continue;
+            }
+            // The exit, at the hit's distance: T(d) over the probability of flying past it.
+            const float3 transmittance = exp(-walkSigmaT * asfloat(payload.medium.x));
+            throughput *= transmittance / max(dot(walkP, transmittance), 1.0e-30f);
+            inWalk = false;
+        }
+#endif
         bsdfPdf = payload.bsdfPdf;
 
         float3 contribution = payload.emitted;
@@ -572,6 +751,23 @@ void PathTraceRayGen()
         ray.TMax = 1e20f;
         coneWidth = payload.coneWidth;
         coneSpread = payload.coneSpread;
+#if SLAB_SURFACE_TRANSMISSION
+        if ((payload.interiorEvent & PATH_TRACE_INTERIOR_SUBSURFACE) != 0u) {
+            // Into the medium (OP10.6): the walk starts across the surface; this bounce goes on until it exits.
+            float3 sigmaA;
+            PathTraceDecodeMedium(payload.medium, sigmaA, walkSigmaS, walkG);
+            walkSigmaT = sigmaA + walkSigmaS;
+            if (!all(walkSigmaT > 0.0f)) {
+                break;
+            }
+            ray.Origin = payload.throughOrigin;
+            ray.TMax = PathTraceWalkDistance(walkSigmaT, throughput, rng, walkP);
+            inWalk = true;
+            walkScatters = 0u;
+            continue;
+        }
+#endif
+        ++bounce;
     }
 
     if (guidesOnly && CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
@@ -616,6 +812,11 @@ void PathTraceRayGen()
 void PathTraceRadianceMiss(inout PathTracePayload payload)
 {
     payload.hitT = -1.0f;
+#if SLAB_SURFACE_TRANSMISSION
+    if ((payload.interiorEvent & PATH_TRACE_INTERIOR_WALK) != 0u) {
+        return; // a walk's segment that ends inside the medium: a scattering, not the sky (ray generation)
+    }
+#endif
     // The environment as it is, its own sun included, and the sun light's disc: both are also sampled as lights at the hit
     // before (PathSampleOneLight), and the two strategies are weighted against each other (BF-11).
     payload.emitted = PathMissRadiance(WorldRayDirection(), payload.bounce > 0u ? payload.bsdfPdf : 0.0f,
@@ -773,6 +974,74 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     return light;
 }
 
+#if SLAB_SURFACE_TRANSMISSION
+// A random walk's exit (OP10.6): the segment that ray generation traced from inside the medium hit the surface. Diffuse
+// transmission out, f = (1 - E(mu_l)) / (1 - E_avg) / pi on the outer side (E the subsurface closure's specular albedo; 1 without
+// one), which transmits all of the energy: a light sample from the outer side and a cosine sample for the next ray. No emission,
+// no guides (the path's primary hit wrote them).
+void PathTraceShadeWalkExit(inout PathTracePayload payload, PathBsdfContext context, bool subsurface, uint closure, float3 position, float t,
+    float3 rayDirection, float3 geometricNormalWS, float coneWidth)
+{
+    PathRng rng;
+    rng.state = payload.rngState;
+    rng.increment = payload.rngIncrement;
+    payload.emitted = 0.0f.xxx;
+    payload.interiorEvent = 0u;
+    payload.medium = uint4(asuint(t), 0u, 0u, 0u);
+    const float3 outward = dot(geometricNormalWS, rayDirection) >= 0.0f ? geometricNormalWS : -geometricNormalWS;
+    const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
+    payload.nextOrigin = position + outward * max(0.02f, magnitude * 3e-7f);
+    payload.throughOrigin = payload.nextOrigin;
+    SlabSurfaceClosure exitClosure = context.lit.closures[0];
+    [unroll]
+    for (uint i = 1u; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i) {
+        if (i == closure) {
+            exitClosure = context.lit.closures[i];
+        }
+    }
+    const bool scaled = subsurface && exitClosure.kind == SLAB_CLOSURE_KIND_SLAB;
+#if PATH_TRACE_SUBSURFACE
+#define PATH_TRACE_EXIT_FACTOR(mu) (scaled ? PathTraceSubsurfaceExitFactor(exitClosure, (mu)) : 1.0f.xxx)
+#else
+#define PATH_TRACE_EXIT_FACTOR(mu) 1.0f.xxx
+#endif
+    const bool environmentLit = (CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) == 0u;
+    PathLightSample light = PathSampleOneLight(payload.nextOrigin, environmentLit, rng);
+    if (!environmentLit && light.distance < 1e29f) {
+        light.valid = false;
+    }
+    const float muL = dot(outward, light.direction);
+    if (light.valid && muL > 0.0f) {
+        float misWeight = 1.0f;
+        if (light.lightPdf > 0.0f && payload.bounce + 1u < CLOD_RT_PT_MAX_BOUNCES) {
+            misWeight = light.lightPdf / (light.lightPdf + muL * SLAB_INV_PI);
+        }
+        const float3 unoccluded = PATH_TRACE_EXIT_FACTOR(muL) * (muL * SLAB_INV_PI) * light.radiance / light.pdf * misWeight;
+        if (any(unoccluded > 0.0f)) {
+            payload.unoccluded = unoccluded;
+            payload.shadowDirection = PathTracePackDirection(light.direction);
+            payload.shadowTMax = light.distance;
+        }
+    }
+    const float3 next = PathTraceCosineAround(outward, PathRngNext2(rng));
+    const float muN = dot(outward, next);
+    if (muN > 0.0f) {
+        payload.hitT = t;
+        payload.bsdfPdf = muN * SLAB_INV_PI;
+        payload.weight = PATH_TRACE_EXIT_FACTOR(muN);
+        payload.nextDirection = PathTracePackDirection(next);
+        payload.coneWidth = coneWidth;
+        payload.coneSpread += 1.0f;
+    }
+    else {
+        payload.hitT = -1.0f;
+    }
+#undef PATH_TRACE_EXIT_FACTOR
+    payload.rngState = rng.state;
+    payload.rngIncrement = rng.increment;
+}
+#endif
+
 #if !defined(PATH_TRACE_PROGRAM)
 // The general radiance group's closest hit: a hit whose row has neither a program hit group nor the proxy's in the bound
 // table (PathTraceProgramGroup returned 0). There is no fixed material shade (stage 14c), so the path ends here, as a
@@ -907,13 +1176,52 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
         }
         return;
     }
-    const PathBsdfContext context = PathBsdfMakeContextFromTree(hit.tree, hit.geometricNormalWS, -rayDirection);
+    PathBsdfContext context = PathBsdfMakeContextFromTree(hit.tree, hit.geometricNormalWS, -rayDirection);
+#if SLAB_SURFACE_TRANSMISSION
+    // The subsurface random walk (OP10.6): a segment from inside ends here, at the medium's exit; a hit from outside on a closure
+    // with a SUBSURFACE extension enters the medium through its diffuse transmission instead of reflecting the fallback's share.
+    uint subsurfaceClosure = 0u;
+    uint4 subsurfaceWords = 0u.xxxx;
+    float subsurfaceWeight = 0.0f;
+    bool subsurface = false;
+#if PATH_TRACE_SUBSURFACE
+    subsurface = (CLOD_RT_PT_FLAGS & PATH_TRACE_FLAG_SUBSURFACE_FALLBACK) == 0u
+        && PathTraceFindSubsurface(context.lit, subsurfaceClosure, subsurfaceWords, subsurfaceWeight);
+#endif
+    if ((payload.interiorEvent & PATH_TRACE_INTERIOR_WALK) != 0u) {
+        PathTraceShadeWalkExit(payload, context, subsurface, subsurfaceClosure, position, t, rayDirection, hit.geometricNormalWS, coneWidth);
+        return;
+    }
+    const bool walkEntry = subsurface && HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE;
+#if PATH_TRACE_SUBSURFACE
+    if (walkEntry) {
+        PathTraceSubsurfaceFold(context, subsurfaceClosure, subsurfaceWords, subsurfaceWeight);
+    }
+#endif
+#endif
     // A single-sided material's wall closes its mesh (PATH_TRACE_INTERIOR_THIN): crossing it at a front face enters, at a back face
     // leaves. By the hit's face: a back face's geometric normal is turned to the ray.
     const bool closedWall = (ClodHostLoadCoverage(ClodHostRasterMaterial(hit.materialSlot)).rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) == 0u;
     const uint closedWallEvent = !closedWall ? 0u : (HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT);
     const PathLightSample light = PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth,
         context.guideRoughness, closedWallEvent);
+#if SLAB_SURFACE_TRANSMISSION
+    if (walkEntry) {
+        // Light behind the entry point reaches it through the medium, by the walk: no thin crossing for the light sample.
+        if ((payload.interiorEvent & PATH_TRACE_INTERIOR_SHADOW_THROUGH) != 0u) {
+            payload.shadowTMax = 0.0f;
+            payload.unoccluded = 0.0f.xxx;
+        }
+        const uint crossing = PATH_TRACE_INTERIOR_ENTER | PATH_TRACE_INTERIOR_EXIT | PATH_TRACE_INTERIOR_THIN;
+        payload.interiorEvent = (payload.interiorEvent & crossing) != 0u ? PATH_TRACE_INTERIOR_SUBSURFACE : 0u;
+        payload.medium = subsurfaceWords;
+        // The walk starts just under the surface: the 2 cm of an ordinary crossing would skip a millimetre medium's near-surface
+        // light. A segment from here moves away from the entry face, so it cannot hit it.
+        const float3 inward = dot(hit.geometricNormalWS, rayDirection) <= 0.0f ? -hit.geometricNormalWS : hit.geometricNormalWS;
+        const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
+        payload.throughOrigin = position + inward * max(1.0e-4f, magnitude * 3e-7f);
+    }
+#endif
     if (PathWatchEnabled()) {
         PathTraceWatchProgramHit(payload, context, hit, light, t);
     }
