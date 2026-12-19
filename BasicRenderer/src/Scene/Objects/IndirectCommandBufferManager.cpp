@@ -78,15 +78,28 @@ void IndirectCommandBufferManager::UnregisterBuffers(uint64_t viewID) {
             }
         }
         ++m_desiredMutationRevision;
-    }
-    if (m_rendererStateRequests) {
-        for (const auto& address : retiredAddresses) m_rendererStateRequests->Release(address);
-    }
-    {
-        std::lock_guard lock(m_submissionCacheMutex);
-        for (const auto& address : retiredAddresses) m_submittedArtifacts.erase(address);
+        // Released once a root of this revision or later is published (ReleaseRetiredViews).
+        m_pendingViewReleases.push_back({ m_desiredMutationRevision, std::move(retiredAddresses) });
     }
     ScheduleDesiredBuild();
+}
+
+void IndirectCommandBufferManager::ReleaseRetiredViews(std::uint64_t publishedRootRevision) {
+    std::vector<br::render::ArtifactAddress> released;
+    {
+        std::lock_guard lock(m_desiredMutex);
+        std::erase_if(m_pendingViewReleases, [&](PendingViewRelease& pending) {
+            if (pending.revision > publishedRootRevision) return false;
+            released.insert(released.end(), pending.addresses.begin(), pending.addresses.end());
+            return true;
+        });
+    }
+    if (released.empty()) return;
+    if (m_rendererStateRequests) {
+        for (const auto& address : released) m_rendererStateRequests->Release(address);
+    }
+    std::lock_guard lock(m_submissionCacheMutex);
+    for (const auto& address : released) m_submittedArtifacts.erase(address);
 }
 
 void IndirectCommandBufferManager::UpdateBuffersForWorkload(const DrawWorkloadKey& workloadKey, unsigned int numDraws) {
@@ -235,6 +248,8 @@ void IndirectCommandBufferManager::PublishDesiredState(
 			}
 		}
 	}
+	// A removed view's artifacts, once no published root names it.
+	if (publishedState) ReleaseRetiredViews(m_publishedRootRevision.load(std::memory_order_acquire));
 	const auto materialRevision = publishedState
 		? publishedState->materials.revision : 0u;
     bool changed = false;

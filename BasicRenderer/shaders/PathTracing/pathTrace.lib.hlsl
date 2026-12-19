@@ -140,8 +140,10 @@ struct PathTracePayload
 #define PATH_TRACE_INTERIOR_ENTER 0x1u
 #define PATH_TRACE_INTERIOR_EXIT 0x2u
 #define PATH_TRACE_INTERIOR_SHADOW_THROUGH 0x4u
-// OP10.5: the next ray crosses a thin-walled surface (a Slab closure's diffuse transmission): it starts across the surface and
-// the depth stays, as nothing was entered.
+// OP10.5: the next ray crosses a thin-walled surface (a Slab closure's diffuse transmission): it starts across the surface. On a
+// double-sided surface the depth stays, as nothing was entered. A single-sided surface's mesh is closed (why its back faces are
+// culled), so crossing its wall also enters it (front face) or leaves it (back face): the rays inside a closed thin-walled object
+// see its back faces (D144: they left through the far wall, culled, while the light samples' shadow rays stopped at it).
 #define PATH_TRACE_INTERIOR_THIN 0x8u
 #define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
 
@@ -559,7 +561,7 @@ void PathTraceRayGen()
         if ((payload.interiorEvent & PATH_TRACE_INTERIOR_THIN) != 0u) {
             ray.Origin = payload.throughOrigin;
         }
-        else if ((payload.interiorEvent & (PATH_TRACE_INTERIOR_ENTER | PATH_TRACE_INTERIOR_EXIT)) != 0u) {
+        if ((payload.interiorEvent & (PATH_TRACE_INTERIOR_ENTER | PATH_TRACE_INTERIOR_EXIT)) != 0u) {
             ray.Origin = payload.throughOrigin;
             interiorDepth = (payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u ? min(interiorDepth + 1u, PATH_TRACE_INTERIOR_MAX_DEPTH)
                                                                                      : (interiorDepth > 0u ? interiorDepth - 1u : 0u);
@@ -681,7 +683,7 @@ void PathTraceWritePrimarySurface(uint2 pixel, float2 motionVector, float3 world
 // one BSDF sample for the next ray. Both kinds of closest hit end here. motionVector is the primary hit's; lobeSpread is what the
 // sampled lobe adds to the cone's spread. Returns the light sample, for the pixel watch.
 PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfContext context, float3 position, float t, float3 rayDirection,
-    float3 geometricNormalWS, float2 motionVector, float coneWidth, float lobeSpread)
+    float3 geometricNormalWS, float2 motionVector, float coneWidth, float lobeSpread, uint closedWallEvent)
 {
     const bool isPrimary = payload.bounce == 0u;
     if (isPrimary) {
@@ -753,7 +755,7 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
 #if SLAB_SURFACE_TRANSMISSION
         if (dot(facingNormal, nextDirection) < 0.0f) {
             // Through the surface: across a thin wall (OP10.5), or into the object from its front side, out of it from its back.
-            payload.interiorEvent |= PathTraceThinTransmission(context.lit) ? PATH_TRACE_INTERIOR_THIN
+            payload.interiorEvent |= PathTraceThinTransmission(context.lit) ? PATH_TRACE_INTERIOR_THIN | closedWallEvent
                 : (dot(geometricNormalWS, -rayDirection) >= 0.0f ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT);
         }
 #endif
@@ -906,8 +908,12 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
         return;
     }
     const PathBsdfContext context = PathBsdfMakeContextFromTree(hit.tree, hit.geometricNormalWS, -rayDirection);
+    // A single-sided material's wall closes its mesh (PATH_TRACE_INTERIOR_THIN): crossing it at a front face enters, at a back face
+    // leaves. By the hit's face: a back face's geometric normal is turned to the ray.
+    const bool closedWall = (ClodHostLoadCoverage(ClodHostRasterMaterial(hit.materialSlot)).rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) == 0u;
+    const uint closedWallEvent = !closedWall ? 0u : (HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT);
     const PathLightSample light = PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth,
-        context.guideRoughness);
+        context.guideRoughness, closedWallEvent);
     if (PathWatchEnabled()) {
         PathTraceWatchProgramHit(payload, context, hit, light, t);
     }

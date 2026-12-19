@@ -68,13 +68,6 @@ public sealed class Translucency : Scenario
             SetMode(ctx, mode, spp);
             foreach (string step in new[] { "empty", "opaque", "translucent" }) {
                 Show(step);
-                if (mode == "stochastic") {
-                    // Stochastic lighting keeps a moved object's material surfaces from before the move until its graph is rebuilt
-                    // (D143); switching it off and on rebuilds it (W200).
-                    ctx.Settings.Set("enableStochasticLighting", false);
-                    await ctx.Frames(5);
-                    ctx.Settings.Set("enableStochasticLighting", true);
-                }
                 await Capture(ctx, Path.Combine(root, mode, step), $"{mode}: {step}");
             }
         }

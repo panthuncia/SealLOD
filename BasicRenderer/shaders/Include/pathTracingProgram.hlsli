@@ -65,7 +65,9 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
         hit.motionVector = ClodFetchPathHitMotionVector(input.geo);
     }
     input.geo.positionWS = worldPosition; // the ray's
-    MaterialsHostTwoSidedFlip(input.geo, MATERIAL_PROGRAM::kTwoSided, input.geo.isBackface);
+    // A ray meets a single-sided material's back face only from inside its object (outside, back faces are culled; D144): its normal
+    // turns to the ray as a two-sided material's does, or the view-facing turn leaves it at grazing.
+    MaterialsHostTwoSidedFlip(input.geo, 1u, input.geo.isBackface);
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], -rayDirection, 0u);
     hit.tree = MaterialsTreeFromForm(form);

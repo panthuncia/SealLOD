@@ -138,6 +138,16 @@ private:
     std::mutex m_submissionCacheMutex;
     std::unordered_map<br::render::ArtifactAddress, SubmittedArtifact,
         br::render::ArtifactAddress::Hasher> m_submittedArtifacts;
+    // A removed view's lifetime and argument artifacts, kept until an indirect root built without the view is published
+    // (D143): the published root and any admitted one still name them, and releasing them under those roots left the
+    // workload node rebuilding the published root and never building the admitted one, so indirect state, and with it every
+    // object buffer publication (transforms, new objects), stopped. Guarded by m_desiredMutex.
+    struct PendingViewRelease {
+        std::uint64_t revision = 0; // the first desired revision without the view
+        std::vector<br::render::ArtifactAddress> addresses;
+    };
+    std::vector<PendingViewRelease> m_pendingViewReleases;
+    void ReleaseRetiredViews(std::uint64_t publishedRootRevision);
 
     void OnActiveDrawSetMutation(const DrawWorkloadKey& workloadKey, bool replace,
         std::uint64_t revision,
