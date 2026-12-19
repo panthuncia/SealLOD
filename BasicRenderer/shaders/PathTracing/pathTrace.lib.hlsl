@@ -151,6 +151,10 @@ struct PathTracePayload
 // generation runs the random walk inside, then the hit that ends a segment is the walk's exit (PATH_TRACE_INTERIOR_WALK, in).
 #define PATH_TRACE_INTERIOR_SUBSURFACE 0x10u
 #define PATH_TRACE_INTERIOR_WALK 0x20u
+// OP10.7: with WALK, the segment is the hybrid estimator's probe ray, cast from outside the object back onto it: its hit is the
+// exit of the multiple-scattering profile's sample (outward toward the ray's origin); payload.medium.y returns the exit's geometric
+// normal (packed).
+#define PATH_TRACE_INTERIOR_PROBE 0x40u
 #define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
 
 // Whether every closure that transmits is thin-walled: a Slab closure transmits only through its folded diffuse transmission,
@@ -180,6 +184,12 @@ bool PathTraceThinTransmission(MaterialsLightingSurface s)
 // conversion: the fallback's own (SlabSubsurfaceTests measure R against A). PATH_TRACE_FLAG_SUBSURFACE_FALLBACK (the host's
 // BR_PT_SUBSURFACE_FALLBACK=1) shades the fallback instead. Light behind an entry point does not cross it (it walks).
 #define PATH_TRACE_FLAG_SUBSURFACE_FALLBACK (1u << 16) // BasicRenderer's own bit of CLOD_RT_PT_FLAGS (PathTracePass.h)
+// OP10.7: the hybrid estimator (Zhang and d'Eon 2025; slabSubsurfaceHybrid.hlsli) is the default. At the entry, one branch per path:
+// with probability P (the multiple-scattering profile's share of the energy, in [0.1, 0.9]) a radius from the profile, projected
+// onto the object by a probe ray along one of three axes (n, t, b), its hit x the exit, weight R(|x - p|) over the density of all
+// three projections (SlabSubsurfaceProbeDensity) and P; otherwise the walk traces orders 0 and 1 (it ends at its second scattering),
+// weight 1 / (1 - P). The flag (the host's BR_PT_SUBSURFACE_WALK=1) runs the full walk instead: the reference.
+#define PATH_TRACE_FLAG_SUBSURFACE_WALK (1u << 17)
 #define PATH_TRACE_WALK_MAX_SCATTERS 256u
 #if SLAB_SURFACE_TRANSMISSION
 #include "MaterialsShaders/include/slabExtensionInterior.hlsli"
@@ -195,6 +205,7 @@ void PathTraceDecodeMedium(uint4 words, out float3 sigmaA, out float3 sigmaS, ou
 #if SLAB_SURFACE_TRANSMISSION && defined(SLAB_EXTENSION_KIND_SUBSURFACE) && MATERIALS_REGISTERED_EXTENSIONS
 #define PATH_TRACE_SUBSURFACE 1
 #include "MaterialsShaders/include/slabExtensionSubsurface.hlsli"
+#include "MaterialsShaders/include/slabSubsurfaceHybrid.hlsli"
 
 // The surface's first Slab closure with a SUBSURFACE extension: its index, the extension's words and its weight (times the slot's
 // strength). False for none.
@@ -596,6 +607,18 @@ void PathTraceRayGen()
     float3 walkSigmaS = 0.0f.xxx;
     float walkG = 0.0f;
     float3 walkP = 0.0f.xxx;
+    // The hybrid (OP10.7): the probe's segment, its object and weight; the traced branch's cap.
+    bool walkProbe = false;
+    bool walkTracedOnly = false;
+    uint walkInstance = 0u;
+    float3 walkEntry = 0.0f.xxx;
+    float3 walkFrameN = 0.0f.xxx;
+    float3 walkFrameT = 0.0f.xxx;
+    float3 walkFrameB = 0.0f.xxx;
+    float3 walkQ = 0.0f.xxx;
+    float3 walkProfileD = 0.0f.xxx;
+    float3 walkProfileEnergy = 0.0f.xxx;
+    float walkMultipleP = 1.0f;
 #endif
     for (uint bounce = 0u; bounce < maxBounces;) {
         PathTracePayload payload = (PathTracePayload)0;
@@ -607,14 +630,14 @@ void PathTraceRayGen()
         payload.bounce = bounce;
         payload.bsdfPdf = bsdfPdf;
 #if SLAB_SURFACE_TRANSMISSION
-        payload.interiorEvent = inWalk ? PATH_TRACE_INTERIOR_WALK : 0u;
+        payload.interiorEvent = inWalk ? (PATH_TRACE_INTERIOR_WALK | (walkProbe ? PATH_TRACE_INTERIOR_PROBE : 0u)) : 0u;
 #endif
 
         const uint twoStateFlag = bounce == 0u ? CLOD_RT_PT_FLAG_OMM_2_STATE_PRIMARY : CLOD_RT_PT_FLAG_OMM_2_STATE_SECONDARY;
         const uint ommFlags = (CLOD_RT_PT_FLAGS & twoStateFlag) != 0u ? RAY_FLAG_FORCE_OMM_2_STATE : 0u;
 #if SLAB_SURFACE_TRANSMISSION
-        // Inside an object the ray leaves through a back face.
-        const uint cullFlags = interiorDepth > 0u || inWalk ? 0u : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+        // Inside an object the ray leaves through a back face. The hybrid's probe comes from outside.
+        const uint cullFlags = (interiorDepth > 0u || inWalk) && !walkProbe ? 0u : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
 #else
         const uint cullFlags = RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
 #endif
@@ -626,6 +649,12 @@ void PathTraceRayGen()
                 hit.SetShaderTableIndex(programGroup);
             }
         }
+#if SLAB_SURFACE_TRANSMISSION
+        // The hybrid's probe exits only on the object it entered: another object's surface (or none) ends the path.
+        if (walkProbe && (!hit.IsHit() || hit.GetInstanceIndex() != walkInstance)) {
+            break;
+        }
+#endif
         const bool reorder = (flags & (bounce == 0u ? CLOD_RT_PT_FLAG_REORDER_PRIMARY : CLOD_RT_PT_FLAG_REORDER_SECONDARY)) != 0u;
         if (reorder) {
             // After the hit group, rays heading the same way are likely to touch the same memory next.
@@ -637,12 +666,28 @@ void PathTraceRayGen()
         rng.state = payload.rngState;
         rng.increment = payload.rngIncrement;
 #if SLAB_SURFACE_TRANSMISSION
-        if (inWalk) {
+        if (walkProbe) {
+#if PATH_TRACE_SUBSURFACE
+            // The probe's exit x: the profile at |x - p| over the three projections' density there.
+            SlabSubsurfaceProfile profile;
+            profile.d = walkProfileD;
+            profile.energy = walkProfileEnergy;
+            const float3 offset = ray.Origin + ray.Direction * asfloat(payload.medium.x) - walkEntry;
+            throughput *= SlabSubsurfaceProbeWeight(offset, PathTraceUnpackDirection(payload.medium.y), walkFrameN, walkFrameT, walkFrameB,
+                profile, walkQ) / walkMultipleP;
+#endif
+            inWalk = false;
+            walkProbe = false;
+        }
+        else if (inWalk) {
             if (!hit.IsHit()) {
                 // A scattering at the segment's end: sigma_s T(t) over the flight's density, one-sample spectral MIS.
                 const float3 transmittance = exp(-walkSigmaT * ray.TMax);
                 throughput *= walkSigmaS * transmittance / max(dot(walkP, walkSigmaT * transmittance), 1.0e-30f);
                 ++walkScatters;
+                if (walkTracedOnly && walkScatters >= 2u) {
+                    break; // the hybrid's traced branch: orders 2 and up are the profile's
+                }
                 const float survival = min(1.0f, max(throughput.x, max(throughput.y, throughput.z)));
                 if (walkScatters >= PATH_TRACE_WALK_MAX_SCATTERS || !(survival > 0.0f)) {
                     break;
@@ -761,9 +806,53 @@ void PathTraceRayGen()
                 break;
             }
             ray.Origin = payload.throughOrigin;
-            ray.TMax = PathTraceWalkDistance(walkSigmaT, throughput, rng, walkP);
             inWalk = true;
             walkScatters = 0u;
+            walkProbe = false;
+            walkTracedOnly = false;
+#if PATH_TRACE_SUBSURFACE
+            if ((CLOD_RT_PT_FLAGS & PATH_TRACE_FLAG_SUBSURFACE_WALK) == 0u) {
+                // The hybrid (OP10.7). The entry's outward normal: the reflection's spawn point sits along it outside, the walk's start
+                // inside (PathTraceShadeForm and the entry in the closest hit), centimetres apart.
+                const SlabSubsurfaceProfile profile = SlabSubsurfaceMultipleProfile(walkSigmaS, walkSigmaT, walkG);
+                const float3 albedo = SlabSubsurfaceMultipleScatteringAlbedo(walkSigmaS / walkSigmaT, walkG);
+                const float multipleP = SlabSubsurfaceMultipleBranchProbability(throughput, profile, albedo);
+                if (PathRngNext1(rng) < multipleP) {
+                    walkFrameN = normalize(payload.nextOrigin - payload.throughOrigin);
+                    PathTraceBasis(walkFrameN, walkFrameT, walkFrameB);
+                    walkEntry = payload.throughOrigin;
+                    const float3 positive = max(throughput * profile.energy, 0.0f.xxx);
+                    const float sum = positive.x + positive.y + positive.z;
+                    walkQ = sum > 0.0f ? positive / sum : (1.0f / 3.0f).xxx;
+                    const float u = PathRngNext1(rng);
+                    const float d = u < walkQ.x ? profile.d.x : (u < walkQ.x + walkQ.y ? profile.d.y : profile.d.z);
+                    const float r = SlabSubsurfaceSampleRadius(d, PathRngNext2(rng));
+                    const float2 axisAndAngle = PathRngNext2(rng);
+                    const float phi = 6.28318530718f * axisAndAngle.y;
+                    // The axis (SLAB_SUBSURFACE_PROBE_AXIS_N, then t and b) and the plane across it.
+                    float3 axis = walkFrameN, across0 = walkFrameT, across1 = walkFrameB;
+                    if (axisAndAngle.x >= SLAB_SUBSURFACE_PROBE_AXIS_N) {
+                        const bool tangent = axisAndAngle.x < 0.5f * (1.0f + SLAB_SUBSURFACE_PROBE_AXIS_N);
+                        axis = tangent ? walkFrameT : walkFrameB;
+                        across0 = tangent ? walkFrameB : walkFrameN;
+                        across1 = tangent ? walkFrameN : walkFrameT;
+                    }
+                    const float height = r + 1.0e-3f;
+                    ray.Origin = walkEntry + (across0 * cos(phi) + across1 * sin(phi)) * r + axis * height;
+                    ray.Direction = -axis;
+                    ray.TMax = 2.0f * height;
+                    walkProfileD = profile.d;
+                    walkProfileEnergy = profile.energy;
+                    walkMultipleP = multipleP;
+                    walkProbe = true;
+                    walkInstance = hit.GetInstanceIndex();
+                    continue;
+                }
+                throughput /= 1.0f - multipleP;
+                walkTracedOnly = true;
+            }
+#endif
+            ray.TMax = PathTraceWalkDistance(walkSigmaT, throughput, rng, walkP);
             continue;
         }
 #endif
@@ -986,9 +1075,12 @@ void PathTraceShadeWalkExit(inout PathTracePayload payload, PathBsdfContext cont
     rng.state = payload.rngState;
     rng.increment = payload.rngIncrement;
     payload.emitted = 0.0f.xxx;
+    const bool probe = (payload.interiorEvent & PATH_TRACE_INTERIOR_PROBE) != 0u;
     payload.interiorEvent = 0u;
-    payload.medium = uint4(asuint(t), 0u, 0u, 0u);
-    const float3 outward = dot(geometricNormalWS, rayDirection) >= 0.0f ? geometricNormalWS : -geometricNormalWS;
+    payload.medium = uint4(asuint(t), PathTracePackDirection(geometricNormalWS), 0u, 0u);
+    // A walk's segment arrives from inside (outward along the ray); the hybrid's probe from outside (outward against it).
+    const bool along = dot(geometricNormalWS, rayDirection) >= 0.0f;
+    const float3 outward = along != probe ? geometricNormalWS : -geometricNormalWS;
     const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
     payload.nextOrigin = position + outward * max(0.02f, magnitude * 3e-7f);
     payload.throughOrigin = payload.nextOrigin;

@@ -179,6 +179,8 @@ struct PathTraceState {
 inline constexpr uint32_t kPathTraceProgramGroupsSlot = 21u;
 // pathTrace.lib.hlsl PATH_TRACE_FLAG_SUBSURFACE_FALLBACK (OP10.6): BasicRenderer's own bit of CLOD_RT_PT_FLAGS, above CLod's.
 inline constexpr uint32_t kPathTraceFlagSubsurfaceFallback = 1u << 16;
+// pathTrace.lib.hlsl PATH_TRACE_FLAG_SUBSURFACE_WALK (OP10.7): the full random walk (the reference) instead of the hybrid estimator.
+inline constexpr uint32_t kPathTraceFlagSubsurfaceWalk = 1u << 17;
 
 inline std::shared_ptr<PathTraceState> MakePathTraceState() {
     auto state = std::make_shared<PathTraceState>();
@@ -579,6 +581,12 @@ public:
             return value != nullptr && value[0] == '1';
         }();
         if (subsurfaceFallback) flags |= kPathTraceFlagSubsurfaceFallback;
+        // BR_PT_SUBSURFACE_WALK=1 (OP10.7): subsurface runs the full random walk, the reference, not the hybrid estimator.
+        static const bool subsurfaceWalk = [] {
+            const char* value = std::getenv("BR_PT_SUBSURFACE_WALK");
+            return value != nullptr && value[0] == '1';
+        }();
+        if (subsurfaceWalk) flags |= kPathTraceFlagSubsurfaceWalk;
         constants[CLOD_RT_PT_FLAGS] = flags;
         constants[CLOD_RT_PT_ACCUMULATION_UAV] = bindings.hasAccumulation ? recording.Index(bindings.accumulation) : CLOD_RT_PT_NO_DESCRIPTOR;
         constants[CLOD_RT_PT_BASE_COLOR_UAV] = recording.Index(bindings.baseColor);

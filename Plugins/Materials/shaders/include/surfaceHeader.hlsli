@@ -25,6 +25,9 @@
 // Layout 10 (OP10.6): some closure carries a SUBSURFACE extension (a volumetric subsurface): the pixels the subsurface passes
 // (OP10.7, OP10.8) touch. Set with MATERIALS_HEADER_INTERIOR.
 #define MATERIALS_HEADER_SUBSURFACE (1u << 25)
+// The SUBSURFACE kind's id (SlabCore SlabKindIds.h kSubsurfaceExtensionId): the encoders test it rather than
+// SLAB_EXTENSION_KIND_SUBSURFACE, which the registered kinds' file defines after this header in some programs (D152).
+#define MATERIALS_SUBSURFACE_EXTENSION_ID 31u
 #define MATERIALS_HEADER_WRITTEN (1u << 31)
 
 // The two headers a writer can emit without an encoder: a simple slab (one Slab closure in the guide targets) and a domain

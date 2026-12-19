@@ -67,6 +67,14 @@ namespace slab {
 		return 1.85 - A + 7.0 * x * x * x;
 	}
 	inline double BurleyShapeDiffuse(double A) { return 1.9 - A + 3.5 * (A - 0.8) * (A - 0.8); }
+	// OP10.7, the multiple-scattering-only profile (Zhang and d'Eon 2025, slides 71-77): the hybrid estimator traces orders 0
+	// and 1 and takes orders 2 and up from normalized diffusion with its own shape factor, refitted to the walk's order >= 2
+	// exits under diffuse incidence (SlabSubsurfaceTests TestMultipleProfile), and its own energy: the share of A that scattered
+	// twice or more. Burley's full profile added to traced single scattering would count single scattering twice (slide 71).
+	// d_ms = mfp_r / BurleyShapeMultiple(A, g), mfp_r the reduced mean free path 1 / (sigma_t - g sigma_s); the profile's energy is
+	// A * SubsurfaceMultipleScatteringShare(A, g). HLSL twin: slabSubsurfaceHybrid.hlsli.
+	double BurleyShapeMultiple(double A, double g = 0.0);
+	double SubsurfaceMultipleScatteringShare(double A, double g = 0.0);
 	// R(r) = A (e^{-r/d} + e^{-r/(3d)}) / (8 pi d r): integrates to A over the plane.
 	double BurleyProfile(double r, double A, double d);
 	// The fraction of R within radius r: 1 - e^{-r/d}/4 - 3 e^{-r/(3d)}/4.
@@ -80,10 +88,13 @@ namespace slab {
 	struct SubsurfaceWalkResult {
 		double reflectance = 0.0;       // energy back out of the face, all orders (beyond maxRadius included)
 		double singleScattering = 0.0;  // the part that scattered exactly once
+		double multipleScattering = 0.0; // the part that scattered twice or more (reflectance - singleScattering - unscattered: 0 here)
 		double standardError = 0.0;     // the Monte Carlo standard error of `reflectance`
 		uint32_t radiusBins = 0;        // uniform over [0, maxRadius]
 		double maxRadius = 0.0;
 		std::vector<double> radial;     // per bin, energy out at that exit radius
+		std::vector<double> radialMultiple; // the same for the paths that scattered twice or more (OP10.7's multiple-scattering profile)
+		double beyondMultiple = 0.0;    // their energy out beyond maxRadius
 		double beyond = 0.0;            // energy out beyond maxRadius
 		double cut = 0.0;               // energy dropped by the step cap (should be negligible)
 		uint64_t paths = 0;

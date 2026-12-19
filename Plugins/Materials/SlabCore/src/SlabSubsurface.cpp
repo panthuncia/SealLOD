@@ -61,8 +61,8 @@ namespace slab {
 		}
 
 		struct WalkBlock {
-			std::vector<double> radial;
-			double reflectance = 0.0, reflectanceSq = 0.0, single = 0.0, beyond = 0.0, cut = 0.0;
+			std::vector<double> radial, radialMultiple;
+			double reflectance = 0.0, reflectanceSq = 0.0, single = 0.0, multiple = 0.0, beyondMultiple = 0.0, beyond = 0.0, cut = 0.0;
 			uint64_t cutPaths = 0;
 		};
 	}
@@ -103,6 +103,24 @@ namespace slab {
 		return A * (std::exp(-r / d) + std::exp(-r / (3.0 * d))) / (8.0 * kPi * d * r);
 	}
 
+	// OP10.7's fits to the walk's order >= 2 exits under diffuse incidence (SlabSubsurfaceTests MultipleProfile, 2^20 paths per
+	// albedo at 0.05..0.98). At g 0: the optimum Burley shape (within 0.8 % of the golden-section optimum) and the share of the
+	// reflectance that scattered more than once (within 0.002, fitted in sqrt(A)). Anisotropy (g 0.3, 0.6, 0.85): the
+	// single-scattering share falls as (1 - g)^k(A), k = 1.0762 - 0.8342 e^{-A / 0.1906} (share within 0.027), and the shape in
+	// reduced mean free paths grows by 1 + 0.4 g A (within 8 %). Twins in slabSubsurfaceHybrid.hlsli.
+	double BurleyShapeMultiple(double A, double g) {
+		A = std::clamp(A, 0.0, 1.0);
+		return (((-0.6168 * A + 1.4518) * A - 2.3512) * A + 2.0159) * (1.0 + 0.4 * std::clamp(g, -1.0, 1.0) * A);
+	}
+
+	double SubsurfaceMultipleScatteringShare(double A, double g) {
+		A = std::clamp(A, 0.0, 1.0);
+		const double x = std::sqrt(A);
+		const double share0 = std::clamp((((1.1714 * x - 3.2239) * x + 2.5354) * x + 0.3622) * x - 0.0484, 0.0, 1.0);
+		const double k = 1.0762 - 0.8342 * std::exp(-A / 0.1906);
+		return std::clamp(1.0 - (1.0 - share0) * std::pow(1.0 - std::clamp(g, -0.999, 0.999), k), 0.0, 1.0);
+	}
+
 	double BurleyRadialCdf(double r, double d) { return 1.0 - 0.25 * std::exp(-r / d) - 0.75 * std::exp(-r / (3.0 * d)); }
 
 	double SubsurfaceWalkResult::RadialCdf(uint32_t bin) const {
@@ -118,6 +136,7 @@ namespace slab {
 		r.radiusBins = (std::max)(radiusBins, 1u);
 		r.maxRadius = maxRadius > 0.0 ? maxRadius : 1.0;
 		r.radial.assign(r.radiusBins, 0.0);
+		r.radialMultiple.assign(r.radiusBins, 0.0);
 		r.paths = paths;
 		if (paths == 0) return r;
 		alpha = std::clamp(alpha, 0.0, 1.0);
@@ -129,6 +148,7 @@ namespace slab {
 		ParallelFor(blocks, [&](size_t b) {
 			WalkBlock& part = parts[b];
 			part.radial.assign(r.radiusBins, 0.0);
+			part.radialMultiple.assign(r.radiusBins, 0.0);
 			Rng rng{ (seed * 0x632be59bd9b4e019ull + 1u) ^ (uint64_t(b) * 0xd1b54a32d192ed03ull) };
 			const uint64_t first = uint64_t(b) * kWalkBlock, count = (std::min)(kWalkBlock, paths - first);
 			for (uint64_t p = 0; p < count; ++p) {
@@ -152,9 +172,15 @@ namespace slab {
 						part.reflectance += w;
 						part.reflectanceSq += w * w;
 						if (order == 1) part.single += w;
+						if (order >= 2) part.multiple += w;
 						const double bin = radius * binScale;
-						if (bin < double(r.radiusBins)) part.radial[uint32_t(bin)] += w;
-						else part.beyond += w;
+						if (bin < double(r.radiusBins)) {
+							part.radial[uint32_t(bin)] += w;
+							if (order >= 2) part.radialMultiple[uint32_t(bin)] += w;
+						} else {
+							part.beyond += w;
+							if (order >= 2) part.beyondMultiple += w;
+						}
 						break;
 					}
 					x += dx * t;
@@ -180,18 +206,26 @@ namespace slab {
 			sum += part.reflectance;
 			sumSq += part.reflectanceSq;
 			r.singleScattering += part.single;
+			r.multipleScattering += part.multiple;
+			r.beyondMultiple += part.beyondMultiple;
 			r.beyond += part.beyond;
 			r.cut += part.cut;
 			r.cutPaths += part.cutPaths;
-			for (uint32_t k = 0; k < r.radiusBins; ++k) r.radial[k] += part.radial[k];
+			for (uint32_t k = 0; k < r.radiusBins; ++k) {
+				r.radial[k] += part.radial[k];
+				r.radialMultiple[k] += part.radialMultiple[k];
+			}
 		}
 		const double inv = 1.0 / double(paths);
 		r.reflectance = sum * inv;
 		r.standardError = std::sqrt((std::max)(0.0, sumSq * inv - r.reflectance * r.reflectance) * inv);
 		r.singleScattering *= inv;
+		r.multipleScattering *= inv;
+		r.beyondMultiple *= inv;
 		r.beyond *= inv;
 		r.cut *= inv;
 		for (double& v : r.radial) v *= inv;
+		for (double& v : r.radialMultiple) v *= inv;
 		return r;
 	}
 

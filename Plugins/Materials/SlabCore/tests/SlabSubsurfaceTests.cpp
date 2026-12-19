@@ -23,6 +23,11 @@ namespace {
 	constexpr double kPi = 3.14159265358979323846;
 	constexpr uint64_t kSeed = 0x5b5u;
 	const double kAlbedos[] = { 0.05, 0.2, 0.4, 0.6, 0.8, 0.9, 0.95 };
+	// OP10.7's multiple-scattering profile fit (TestMultipleProfile). Measured 2026-12-19: share error 0.0015, CDF distance
+	// 0.075 (A <= 0.9; the Burley form's own limit, the golden-section optimum is 0.042..0.076), 0.041 (A > 0.9).
+	constexpr double kAllowMultipleShare = 0.005, kAllowMultipleCdf = 0.085, kAllowMultipleCdfHigh = 0.05;
+	// Anisotropic (g 0.3, 0.6, 0.85), measured 2026-12-19: share 0.027, shape (against the optimum's s) 0.079.
+	constexpr double kAllowMultipleShareAnisotropic = 0.035, kAllowMultipleShapeAnisotropic = 0.10;
 
 	void Require(bool ok, const std::string& what) {
 		if (!ok) throw std::runtime_error(what);
@@ -182,6 +187,81 @@ namespace {
 		Require(worstDf < kAllowDiffuse, Fmt("diffuse CDF distance %.4f", worstDf));
 	}
 
+	// The multiple-scattering CDF distance of the walk's order >= 2 exits against normalized diffusion of length d.
+	double MultipleCdfDistance(const SubsurfaceWalkResult& w, double d, double& at) {
+		const double total = w.multipleScattering;
+		double cum = 0.0, worst = 0.0;
+		for (uint32_t k = 0; k < w.radiusBins; ++k) {
+			cum += w.radialMultiple[k];
+			const double edge = (k + 1) * w.maxRadius / w.radiusBins, diff = std::abs(cum / total - BurleyRadialCdf(edge, d));
+			if (diff > worst) {
+				worst = diff;
+				at = edge;
+			}
+		}
+		return worst;
+	}
+
+	void TestMultipleProfile() {
+		// OP10.7: the multiple-scattering-only profile (Zhang and d'Eon 2025, slides 71-77) against the walk's order >= 2 exits
+		// under diffuse incidence. The fitted shape (BurleyShapeMultiple) and share (SubsurfaceMultipleScatteringShare) are the
+		// hybrid estimator's; the test prints the optimum d per albedo for refitting.
+		const uint64_t n = 1u << 20;
+		const double As[] = { 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 0.98 };
+		double worstShare = 0.0, worstCdf = 0.0, worstCdfHigh = 0.0;
+		for (double A : As) {
+			const double alpha = SubsurfaceSingleScatteringAlbedo(A, 0.0);
+			const SubsurfaceWalkResult w = SubsurfaceSemiInfiniteWalk(alpha, 0.0, SubsurfaceIncidence::Diffuse, n, 1024, 64.0, kSeed + 301 + uint64_t(A * 1000));
+			// The optimum: golden section on log d.
+			double lo = std::log(0.02), hi = std::log(40.0), at = 0.0;
+			for (int it = 0; it < 80; ++it) {
+				const double m1 = lo + (hi - lo) * 0.381966, m2 = lo + (hi - lo) * 0.618034;
+				if (MultipleCdfDistance(w, std::exp(m1), at) < MultipleCdfDistance(w, std::exp(m2), at)) hi = m2;
+				else lo = m1;
+			}
+			const double dBest = std::exp(0.5 * (lo + hi)), best = MultipleCdfDistance(w, dBest, at);
+			const double dFit = 1.0 / BurleyShapeMultiple(A);
+			double atFit = 0.0;
+			const double fit = MultipleCdfDistance(w, dFit, atFit);
+			const double share = w.multipleScattering / w.reflectance, shareFit = SubsurfaceMultipleScatteringShare(A);
+			std::printf("MS profile A %.2f: walk R %.5f (single %.5f, multiple %.5f, share %.4f, fit %.4f); best d %.5f mfp (s %.5f, CDF %.4f), fit d %.5f (CDF %.4f "
+						"at r %.2f); beyond r 64: %.2g\n",
+				A, w.reflectance, w.singleScattering, w.multipleScattering, share, shareFit, dBest, 1.0 / dBest, best, dFit, fit, atFit, w.beyondMultiple);
+			worstShare = (std::max)(worstShare, std::abs(share - shareFit));
+			if (A <= 0.9) worstCdf = (std::max)(worstCdf, fit);
+			else worstCdfHigh = (std::max)(worstCdfHigh, fit);
+		}
+		// Anisotropic media (g 0.3, 0.6, 0.85): the share and the optimum d in reduced mean free paths (1 / (sigma_t - g sigma_s)),
+		// against the fits' anisotropy terms.
+		double worstShareG = 0.0, worstShapeG = 0.0;
+		for (double g : { 0.3, 0.6, 0.85 }) {
+			for (double A : { 0.1, 0.3, 0.5, 0.7, 0.9, 0.98 }) {
+				const double alpha = SubsurfaceSingleScatteringAlbedo(A, g);
+				const SubsurfaceWalkResult w = SubsurfaceSemiInfiniteWalk(alpha, g, SubsurfaceIncidence::Diffuse, n, 1024, 64.0, kSeed + 401 + uint64_t(A * 1000) + uint64_t(g * 100));
+				const double reduced = 1.0 - g * alpha;
+				double lo = std::log(0.02), hi = std::log(40.0), at = 0.0;
+				for (int it = 0; it < 80; ++it) {
+					const double m1 = lo + (hi - lo) * 0.381966, m2 = lo + (hi - lo) * 0.618034;
+					if (MultipleCdfDistance(w, std::exp(m1), at) < MultipleCdfDistance(w, std::exp(m2), at)) hi = m2;
+					else lo = m1;
+				}
+				const double dBest = std::exp(0.5 * (lo + hi)), best = MultipleCdfDistance(w, dBest, at);
+				const double share = w.multipleScattering / w.reflectance, sBest = 1.0 / (dBest * reduced);
+				std::printf("MS profile g %.2f A %.2f: walk R %.5f, share %.4f (fit %.4f); best d %.5f reduced mfp (s %.5f, fit %.5f, CDF %.4f)\n", g, A,
+					w.reflectance, share, SubsurfaceMultipleScatteringShare(A, g), dBest * reduced, sBest, BurleyShapeMultiple(A, g), best);
+				worstShareG = (std::max)(worstShareG, std::abs(share - SubsurfaceMultipleScatteringShare(A, g)));
+				worstShapeG = (std::max)(worstShapeG, std::abs(BurleyShapeMultiple(A, g) / sBest - 1.0));
+			}
+		}
+		std::printf("MS profile anisotropic: max share error %.4f, max shape error %.4f\n", worstShareG, worstShapeG);
+		Require(worstShareG < kAllowMultipleShareAnisotropic, Fmt("anisotropic multiple-scattering share error %.4f", worstShareG));
+		Require(worstShapeG < kAllowMultipleShapeAnisotropic, Fmt("anisotropic multiple-scattering shape error %.4f", worstShapeG));
+		std::printf("MS profile: max share error %.4f, max CDF distance %.4f (A <= 0.9), %.4f (A > 0.9)\n", worstShare, worstCdf, worstCdfHigh);
+		Require(worstShare < kAllowMultipleShare, Fmt("multiple-scattering share error %.4f", worstShare));
+		Require(worstCdf < kAllowMultipleCdf, Fmt("multiple-scattering CDF distance %.4f", worstCdf));
+		Require(worstCdfHigh < kAllowMultipleCdfHigh, Fmt("multiple-scattering CDF distance at high albedo %.4f", worstCdfHigh));
+	}
+
 	void TestKullaConty() {
 		const uint64_t n = 1u << 20;
 		for (double A : kAlbedos) {
@@ -213,7 +293,7 @@ namespace {
 
 int main() {
 	struct Test { const char* name; void (*fn)(); };
-	const Test tests[] = { { "RoundTrip", TestRoundTrip }, { "Walk", TestWalk }, { "Albedo", TestAlbedo }, { "Burley", TestBurley },
+	const Test tests[] = { { "RoundTrip", TestRoundTrip }, { "Walk", TestWalk }, { "Albedo", TestAlbedo }, { "Burley", TestBurley }, { "MultipleProfile", TestMultipleProfile },
 		{ "KullaConty", TestKullaConty }, { "Medium", TestMedium } };
 	int failures = 0;
 	for (const Test& t : tests) {

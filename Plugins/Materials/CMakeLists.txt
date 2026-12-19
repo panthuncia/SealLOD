@@ -127,6 +127,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionGlint.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionInterior.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionSubsurface.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabSubsurfaceHybrid.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabExtensionThinFilm.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabGlint.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabKinds.hlsli"

@@ -2736,6 +2736,48 @@ SaveLab's references are retaken only if its programs change; they are not expec
   (`ShaderArtifactCompilation.h`, returning `FilteredShaderArtifacts`); `BasicRenderer.cpp` includes no private header, no
   exception added. `RendererBoundaryAudit` passes; `--preprocess-list` and `--preprocess-only` work as before.
 
+#### As built, OP10.7 (subsurface on hardware ray tracing; partial, 2026-12-19)
+
+- **D150 first** (OP10.6's full gate): demo `contributor-coat` lost the device at the material overlay's form pass
+  (`ComposeFormCS`) once the `SUBSURFACE` kind was registered. Launching the pipeline was enough (an early return before any
+  work still failed; skipping the dispatch passed); removing the interpreted fit-op loop passed, removing any one op kind's case
+  did not, and DXIL local-array sizes did not order the variants. Fixed by capping the pass's occupancy with an unused 17 KiB
+  groupshared reservation (W210, a driver heuristic's workaround). Full gate 20261219_004614 (pre HEAD 06c51518, `--keep-exes`):
+  `contributor-coat` passes; its failures are D151 (displacement and terrain base colour, byte-identical on HEAD's pre: pre-existing,
+  not bisected), D155 (SaveLab `terrain-pt` against its reference, pre and post), and flakes passing on retry (locked link outputs,
+  `OpenRenderGraphRangePoolTests` under -j, `blend`, `custom-surface` and `kind-mix-pt` steps; run 20261219_012920).
+- **The profile** (SlabCore `BurleyShapeMultiple(A, g)`, `SubsurfaceMultipleScatteringShare(A, g)`; `SlabSubsurfaceTests`
+  `MultipleProfile`): Burley's normalized diffusion fitted to the walk's exits of order 2 and up under diffuse incidence, 2^20 paths
+  per albedo. At g 0: s_ms(A) a cubic (d = mfp / s_ms; CDF distance at most 0.077 for A up to 0.9, 0.041 above, the Burley form's
+  own limit being 0.042-0.076), the share of A that scattered twice or more a quartic in sqrt(A) (within 0.0014; 0.13 at A 0.05,
+  0.79 at 0.98). Anisotropy (g 0.3, 0.6, 0.85): the single-scattering share falls as (1 - g)^k(A) (share within 0.027) and the shape
+  in reduced mean free paths (1 / (sigma_t - g sigma_s)) grows by 1 + 0.4 g A (within 9%). The g 0 fit alone left the g 0.3 sphere
+  at 0.69 of the walk's light; with g, 0.75.
+- **The library** (`Plugins/Materials/shaders/include/slabSubsurfaceHybrid.hlsli`, the CPU fits' twin): the profile per channel
+  (d from the reduced extinction, energy A share), Burley's area density, radius sampling (the mixture of two exponentials),
+  the branch probability (the profile's share of the expected energy, in [0.1, 0.9]) and the probe's density and weight over up to
+  three axes (normal-only by default, W211).
+- **The path tracer** (`pathTrace.lib.hlsl`): the hybrid is the default, the walk the reference behind `BR_PT_SUBSURFACE_WALK=1`
+  (bit 17 of `CLOD_RT_PT_FLAGS`, `PathTracePass.h`). At the walk's start, one branch per path: with probability P a radius from
+  the channel picked by the throughput times the energy, a probe ray along -n from r + 1 mm above the tangent plane (TMax twice
+  that, back faces culled, `PATH_TRACE_INTERIOR_PROBE`), its hit on the entered instance the exit (`PathTraceShadeWalkExit`, the
+  outward side toward the probe's origin; the exit's geometric normal returned in `payload.medium.y`), weight R(|x - p|) over the
+  density and P; otherwise the walk with weight 1 / (1 - P), ended at its second scattering (W213). The entry normal is the
+  direction from the walk's start to the reflection's spawn point. No payload growth.
+- **D152 fixed**: the GPU encoders' header bit 25 tested `SLAB_EXTENSION_KIND_SUBSURFACE`, which the registered kinds' file defines
+  after `surfaceRecord.hlsli` in some programs, so the bit was compiled out; they test `MATERIALS_SUBSURFACE_EXTENSION_ID` (31,
+  `surfaceHeader.hlsli`). No layout change.
+- **Checks** (`scripts/gates/op10_7.json`, `check_subsurface_hybrid`; run 20261219_015409): hybrid against walk per object, the thick
+  slab 0.970 (range 0.95-1.05), the sphere 0.754 (0.70-1.05; W212); the sweep of the sphere's scale 0.83, 0.74, 0.75, 0.87 at
+  0.25-2 (floors), 0.92 at 4 and 0.96 at 8 (converging, run outside the gate); the slab against its fallback 0.958 (OP10.6's check,
+  now the hybrid); noise, error of 4 samples against 64 in the same launch (an accumulation restarts the same sequence), hybrid 0.78
+  against the walk's 0.58 (D153); 0 compiles after a full demo preprocess; raster's fallback checks unchanged.
+- **Cost** (statistical profiler, the full-screen subsurface card, path traced, post only, D136 not judged): the hybrid 18.3 ms
+  against the walk's 131.4 ms (OP10.6 recorded 96.9 for the walk; the Slab card is 10.7). At the fixtures' noise that is about four
+  times the walk's quality per millisecond. Raster costs are unchanged (it shades the fallback).
+- **Not built** (D154): the deferred and stochastic subsurface pass, ReSTIR on the refraction direction, albedo demodulation, the
+  animated-fixture temporal check; Q5's raster budget is therefore not measured. D149 waits on that pass.
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and

@@ -9,6 +9,11 @@
 //   fallback    the fallback twins
 //   subsurface  the subsurface objects (raster shades the local fallback; path traced, the random walk)
 // SARP scripts/materials_gate.py (check_subsurface) judges each object's light.
+// OP10.7 (the hybrid estimator; BR_PT_SUBSURFACE_WALK=1 runs the walk instead, the reference): SUBSURFACE_SWEEP (a comma list of
+// scales) captures only steps sweep_<scale>, the subsurface sphere alone at that scale (the scale sweep: object size over mean free
+// path); SUBSURFACE_NOISE_SPP (samples n) captures only steps noise_a, the subsurface objects at n samples, and noise_b at 16 n (an
+// accumulation restarts the same sample sequence, so the noise is noise_a's error against the converged noise_b).
+// check_subsurface_hybrid judges them.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/Subsurface.cs --script-exit
@@ -34,6 +39,10 @@ public sealed class Subsurface : Scenario
             if (m is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown SUBSURFACE_MODES entry '{m}'");
         }
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("SUBSURFACE_PT_SPP"), out var n) && n > 0 ? n : 64u;
+        string[] sweep = (Environment.GetEnvironmentVariable("SUBSURFACE_SWEEP") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        uint noiseSpp = uint.TryParse(Environment.GetEnvironmentVariable("SUBSURFACE_NOISE_SPP"), out var ns) && ns > 0 ? ns : 0u;
+        string[] steps = sweep.Length > 0 ? sweep.Select(x => "sweep_" + x.Trim()).ToArray()
+            : noiseSpp > 0 ? new[] { "noise_a", "noise_b" } : new[] { "empty", "fallback", "subsurface" };
 
         var scene = ctx.Scene;
         // From above, to the side and in front of the objects (their lit faces toward the camera); a point light behind the sphere.
@@ -58,16 +67,21 @@ public sealed class Subsurface : Scenario
 
         void Show(string step)
         {
+            bool swept = step.StartsWith("sweep_");
+            bool shown = step == "subsurface" || step.StartsWith("noise_");
+            float scale = swept ? float.Parse(step.Substring(6), System.Globalization.CultureInfo.InvariantCulture) : 1f;
             for (int i = 0; i < Objects.Length; i++) {
                 fallback[Objects[i]].Position = step == "fallback" ? Places[i] : Parked(2 * i);
-                subsurface[Objects[i]].Position = step == "subsurface" ? Places[i] : Parked(2 * i + 1);
+                subsurface[Objects[i]].Position = shown || (swept && Objects[i] == "sphere") ? Places[i] : Parked(2 * i + 1);
+                subsurface[Objects[i]].Scaled(Objects[i] == "sphere" ? scale : 1f);
             }
         }
 
         foreach (string mode in modes) {
-            SetMode(ctx, mode, spp);
-            foreach (string step in new[] { "empty", "fallback", "subsurface" }) {
+            SetMode(ctx, mode, noiseSpp > 0 ? noiseSpp : spp);
+            foreach (string step in steps) {
                 Show(step);
+                if (step == "noise_b") SetMode(ctx, mode, 16u * noiseSpp);
                 await Capture(ctx, Path.Combine(root, mode, step), $"{mode}: {step}");
             }
         }
