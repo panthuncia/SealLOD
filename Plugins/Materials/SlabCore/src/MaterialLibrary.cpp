@@ -305,7 +305,35 @@ namespace slab::mg::library {
 					Channel(Image("roughness_file", tRoughness), tRoughness.channels[0]));
 				Port dielectric = P("specular_f0", BaseType::Color3, Value::Color3(0.04, 0.04, 0.04));
 				const Port metalScale = P("metal_f0_scale", BaseType::Float, Value::Float(1.0));
-				const Port diffuse = Mul(BaseType::Color3, base, Op2("subtract", BaseType::Float, fb.Float(1.0), metal));
+				const Port dielectricShare = Op2("subtract", BaseType::Float, fb.Float(1.0), metal);
+				Port diffuse = Mul(BaseType::Color3, base, dielectricShare);
+				// OpenPBR's optical inputs (D161), as the open_pbr_surface mapping lowers them (MaterialSurfaceShaders.cpp). The base's
+				// colour stays the metal's F0; only the dielectric's diffuse changes.
+				const bool optical = a.kindNode.empty();
+				const auto sqrtOf = [&](Port in) { return B::Out(fb.Node("sqrt", BaseType::Float, { Arg("in", in) })); };
+				std::optional<std::pair<Port, Port>> thinTransmission; // DIFFUSE_TRANSMISSION's weight and colour
+				std::optional<Port> subsurfaceWeight;                  // SUBSURFACE's weight
+				if (optical && a.subsurface && a.thinWalled && DiffuseTransmissionAvailable()) {
+					// Thin-walled (OpenPBR §7): the thin lobe reflects S (1 - g) / 2 and transmits S (1 + g) / 2 of weight w; the extension
+					// takes t = w (1 + g) / 2 of the diffuse through, so the diffuse is ((1 - w) B + w S (1 - g) / 2) / (1 - t).
+					const Port w = P("subsurface_weight", BaseType::Float, Value::Float(0.0));
+					const Port s = P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8));
+					const Port g = P("subsurface_anisotropy", BaseType::Float, Value::Float(0.0));
+					const Port t = Mul(BaseType::Float, w, Mul(BaseType::Float, Add(BaseType::Float, fb.Float(1.0), g), fb.Float(0.5)));
+					const Port back = Mul(BaseType::Float, Op2("subtract", BaseType::Float, fb.Float(1.0), g), fb.Float(0.5));
+					const Port reflection = Add(BaseType::Color3, Mul(BaseType::Color3, base, Op2("subtract", BaseType::Float, fb.Float(1.0), w)),
+						Mul(BaseType::Color3, s, Mul(BaseType::Float, w, back)));
+					const Port thin = Op2("divide", BaseType::Color3, reflection,
+						Op2("max", BaseType::Float, Op2("subtract", BaseType::Float, fb.Float(1.0), t), fb.Float(1.0e-4)));
+					diffuse = Mul(BaseType::Color3, thin, dielectricShare);
+					thinTransmission.emplace(t, Mul(BaseType::Color3, s, dielectricShare));
+				} else if (optical && a.subsurface && !a.thinWalled && SubsurfaceAvailable()) {
+					// Volumetric (OpenPBR §4.3): the local fallback mix(B, S, w) as the diffuse; the extension carries the medium.
+					const Port w = P("subsurface_weight", BaseType::Float, Value::Float(0.0));
+					const Port s = P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8));
+					diffuse = Mul(BaseType::Color3, B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", base), Arg("fg", s), Arg("mix", w) })), dielectricShare);
+					subsurfaceWeight = Mul(BaseType::Float, w, dielectricShare);
+				}
 				// OpenPBR's coat over the base (OP10.2, OpenPBRSurfaceArguments::dielectricF0UnderCoat): the base's dielectric F0
 				// against the coat and its roughening under a rough coat, both by the coat's weight.
 				std::optional<Port> coatWeightEarly, coatRoughEarly;
@@ -336,11 +364,31 @@ namespace slab::mg::library {
 					m_glintCoordinate = GlintCoordinate(tBaseColor);
 				}
 
+				// Anisotropy (D161): OpenPBR's alpha_x = r^2 sqrt(2 / (1 + (1 - a)^2)), alpha_y = (1 - a) alpha_x, carried exactly by the
+				// ANISOTROPY extension (the base takes roughness sqrt(alpha_y), the extension s = sqrt((alpha_x - alpha_y) / (1 - alpha_y))).
+				Port baseRough = rough;
+				std::optional<std::pair<Port, Port>> anisotropy; // strength, direction
+				if (optical && a.anisotropy && GltfAnisotropyAvailable()) {
+					const Port inv = Op2("subtract", BaseType::Float, fb.Float(1.0), P("specular_roughness_anisotropy", BaseType::Float, Value::Float(0.0)));
+					const Port denom = Add(BaseType::Float, Mul(BaseType::Float, inv, inv), fb.Float(1.0));
+					const Port ax = Op2("min", BaseType::Float,
+						Mul(BaseType::Float, Mul(BaseType::Float, rough, rough), sqrtOf(Op2("divide", BaseType::Float, fb.Float(2.0), denom))), fb.Float(1.0));
+					const Port ay = Op2("min", BaseType::Float, Op2("max", BaseType::Float, Mul(BaseType::Float, inv, ax), fb.Float(1.0e-6)), ax);
+					baseRough = sqrtOf(ay);
+					const Port excess = Op2("max", BaseType::Float, Op2("subtract", BaseType::Float, ax, ay), fb.Float(0.0));
+					const Port room = Op2("max", BaseType::Float, Op2("subtract", BaseType::Float, fb.Float(1.0), ay), fb.Float(1.0e-6));
+					const int32_t frameSet = static_cast<int32_t>(a.normal.texture.Present() ? a.normal.texture.uvSet : 0u);
+					const Port direction = Add(BaseType::Vector3,
+						Mul(BaseType::Vector3, Geometric("tangent", frameSet), P("anisotropy_cos", BaseType::Float, Value::Float(1.0))),
+						Mul(BaseType::Vector3, Geometric("bitangent", frameSet), P("anisotropy_sin", BaseType::Float, Value::Float(0.0))));
+					anisotropy.emplace(sqrtOf(Op2("divide", BaseType::Float, excess, room)), direction);
+				}
+
 				Port surface;
 				if (!a.kindNode.empty()) {
 					surface = KindBase(diffuse, f0, rough, emission, normal);
 				} else {
-					std::vector<Arg> baseArgs{ Arg("diffuse_albedo", diffuse), Arg("f0", f0), Arg("roughness", rough),
+					std::vector<Arg> baseArgs{ Arg("diffuse_albedo", diffuse), Arg("f0", f0), Arg("roughness", baseRough),
 						Arg("diffuse_roughness", P("diffuse_roughness", BaseType::Float, Value::Float(0.0))), Arg("emission", emission) };
 					if (normal) {
 						baseArgs.emplace_back("normal", *normal);
@@ -361,6 +409,47 @@ namespace slab::mg::library {
 						{ Arg("bg", fb.Color(1.0, 1.0, 1.0)), Arg("fg", P("metal_edge_tint", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0))), Arg("mix", metal) }));
 					surface = B::Out(fb.Extension(RegisteredExtensionNodeName(F82Extension().Name()), surface,
 						{ Arg("color82", tint), Arg("exponent", 5.0) }, "edge tint"));
+				}
+				// The optical extensions on the base closure (D161), in the open_pbr_surface mapping's order. The transmission takes the
+				// Interior slot from a thin-walled subsurface; a thick one under a volumetric subsurface stays thin (W232).
+				if (anisotropy) {
+					surface = B::Out(fb.Extension(RegisteredExtensionNodeName(AnisotropyExtension().Name()), surface,
+						{ Arg("strength", anisotropy->first), Arg("direction", anisotropy->second) }, "anisotropy"));
+				}
+				const bool specularTransmission = optical && a.transmission && SpecularTransmissionAvailable();
+				if (thinTransmission && !specularTransmission) {
+					surface = B::Out(fb.Extension(RegisteredExtensionNodeName(DiffuseTransmissionExtension().Name()), surface,
+						{ Arg("weight", thinTransmission->first), Arg("color", thinTransmission->second) }, "diffuse transmission"));
+				}
+				if (subsurfaceWeight) {
+					surface = B::Out(fb.Extension(RegisteredExtensionNodeName(SubsurfaceExtension().Name()), surface,
+						{ Arg("weight", *subsurfaceWeight), Arg("color", P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8))),
+							Arg("radius", P("subsurface_radius", BaseType::Color3, Value::Color3(1.0, 0.5, 0.25))),
+							Arg("anisotropy", P("subsurface_anisotropy", BaseType::Float, Value::Float(0.0))) },
+						"subsurface"));
+				}
+				if (specularTransmission) {
+					const Port weight = Mul(BaseType::Float, P("transmission_weight", BaseType::Float, Value::Float(0.0)), dielectricShare);
+					surface = B::Out(fb.Extension(RegisteredExtensionNodeName(SpecularTransmissionExtension().Name()), surface,
+						{ Arg("weight", weight), Arg("color", P("transmission_color", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0))),
+							Arg("dispersion", P("transmission_dispersion", BaseType::Float, Value::Float(0.0))) },
+						"transmission"));
+					if (!a.thinWalled && !subsurfaceWeight && InteriorAvailable()) {
+						std::vector<Arg> volume{ Arg("thin_walled", fb.Float(0.0)) };
+						if (a.transmissionVolume) {
+							volume.emplace_back("absorption", P("transmission_absorption", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0)));
+							volume.emplace_back("scattering", P("transmission_scattering", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0)));
+							volume.emplace_back("anisotropy", P("transmission_anisotropy", BaseType::Float, Value::Float(0.0)));
+						}
+						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(InteriorExtension().Name()), surface, std::move(volume), "volume"));
+					}
+				}
+				if (optical && a.thinFilm && GltfIridescenceAvailable()) {
+					surface = B::Out(fb.Extension(RegisteredExtensionNodeName(ThinFilmExtension().Name()), surface,
+						{ Arg("factor", P("thin_film_weight", BaseType::Float, Value::Float(0.0))),
+							Arg("thickness", P("thin_film_thickness", BaseType::Float, Value::Float(500.0))),
+							Arg("ior", P("thin_film_ior", BaseType::Float, Value::Float(1.4))) },
+						"thin film"));
 				}
 
 				if (a.coat) {
@@ -991,6 +1080,38 @@ namespace slab::mg::library {
 		}
 		if (a.metalEdgeTint && F82Available()) {
 			args.emplace_back("metal_edge_tint", Color(*a.metalEdgeTint));
+		}
+		// The optical inputs (D161): the parameters of the extensions Body::Build placed, by the same conditions.
+		if (a.kindNode.empty()) {
+			if (a.anisotropy && GltfAnisotropyAvailable()) {
+				args.emplace_back("specular_roughness_anisotropy", std::clamp(a.specularRoughnessAnisotropy, 0.0, 1.0));
+				args.emplace_back("anisotropy_cos", a.anisotropyRotationCosSin[0]);
+				args.emplace_back("anisotropy_sin", a.anisotropyRotationCosSin[1]);
+			}
+			const bool thinSubsurface = a.subsurface && a.thinWalled && DiffuseTransmissionAvailable();
+			const bool volumeSubsurface = a.subsurface && !a.thinWalled && SubsurfaceAvailable();
+			if (thinSubsurface || volumeSubsurface) {
+				args.emplace_back("subsurface_weight", std::clamp(a.subsurfaceWeight, 0.0, 1.0));
+				args.emplace_back("subsurface_color", Value::Color3(std::clamp(a.subsurfaceColor[0], 0.0, 1.0), std::clamp(a.subsurfaceColor[1], 0.0, 1.0),
+					std::clamp(a.subsurfaceColor[2], 0.0, 1.0)));
+				args.emplace_back("subsurface_anisotropy", std::clamp(a.subsurfaceAnisotropy, -1.0, 1.0));
+				if (volumeSubsurface) args.emplace_back("subsurface_radius", Color(a.subsurfaceRadius));
+			}
+			if (a.transmission && SpecularTransmissionAvailable()) {
+				args.emplace_back("transmission_weight", std::clamp(a.transmissionWeight, 0.0, 1.0));
+				args.emplace_back("transmission_color", Color(a.transmissionColor));
+				args.emplace_back("transmission_dispersion", (std::max)(a.transmissionDispersion, 0.0));
+				if (!a.thinWalled && !volumeSubsurface && InteriorAvailable() && a.transmissionVolume) {
+					args.emplace_back("transmission_absorption", Color(a.transmissionAbsorption));
+					args.emplace_back("transmission_scattering", Color(a.transmissionScattering));
+					args.emplace_back("transmission_anisotropy", std::clamp(a.transmissionAnisotropy, -1.0, 1.0));
+				}
+			}
+			if (a.thinFilm && GltfIridescenceAvailable()) {
+				args.emplace_back("thin_film_weight", std::clamp(a.thinFilmWeight, 0.0, 1.0));
+				args.emplace_back("thin_film_thickness", (std::max)(a.thinFilmThicknessNm, 0.0));
+				args.emplace_back("thin_film_ior", (std::max)(a.thinFilmIor, 1.0));
+			}
 		}
 		if (a.coat) {
 			args.emplace_back("coat_f0", coatF0);

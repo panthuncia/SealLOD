@@ -407,9 +407,9 @@ namespace USDLoader {
 			return true;
 		}
 
-		// Recorded, not yet rendered on the description path: the material graph conversion reports them (MaterialDescriptionGraph's
-		// optical_inputs_ignored, D131), so a
-		// material that needs them is visible as a fallback rather than silently plain.
+		// The optical inputs: the description path lowers them as the open_pbr_surface mapping does (MaterialDescriptionGraph's
+		// OpticalArguments, D161); what it cannot (the coat's anisotropy, or no registered extension) it reports as
+		// optical_inputs_ignored (D131), so a material that needs them is visible as a fallback rather than silently plain.
 		struct Scalar { const char* name; float OpenPBRMaterialParameters::*field; };
 		static constexpr Scalar kRecordedScalars[] = {
 			{ "subsurfaceweight", &OpenPBRMaterialParameters::subsurfaceWeight },

@@ -196,13 +196,71 @@ namespace br::materials {
 				if (!m_desc.additionalTextures.empty()) {
 					approximations |= DescriptionGraphApproximation::AdditionalTexturesIgnored;
 				}
-				// OpenPBR inputs recorded from USD that this path does not lower (D131): reported per material, as glTF warns.
-				const auto& o = m_desc.openPBR;
-				if (o.subsurfaceWeight > 0.0f || o.transmissionWeight > 0.0f || o.transmissionDispersionScale > 0.0f || o.thinFilmWeight > 0.0f
-					|| o.specularRoughnessAnisotropy > 0.0f || o.coatRoughnessAnisotropy > 0.0f) {
-					approximations |= DescriptionGraphApproximation::OpticalInputsIgnored;
+				// OpenPBR inputs recorded from USD that this path does not lower: the coat's anisotropy (the open_pbr_surface mapping
+				// has none either), and every optical input over a registered kind's base or whose extension no host registered
+				// (OpticalArguments lowers the rest, D161). Reported per material, as glTF warns.
+				if (m_desc.materialModel == MaterialModel::OpenPBR) {
+					const auto& o = m_desc.openPBR;
+					const bool kindBase = m_kindNodeBase; // a registered kind's closure as the base: no extensions over it
+					const auto dropped = [&](bool present, bool available) { return present && (kindBase || !available); };
+					if ((o.coatRoughnessAnisotropy > 0.0f && o.coatWeight > 0.0f)
+						|| dropped(o.subsurfaceWeight > 0.0f,
+							o.geometryThinWalled ? library::DiffuseTransmissionAvailable() : library::SubsurfaceAvailable())
+						|| dropped(o.transmissionWeight > 0.0f, library::SpecularTransmissionAvailable())
+						|| dropped(o.thinFilmWeight > 0.0f, library::GltfIridescenceAvailable())
+						|| dropped(o.specularRoughnessAnisotropy > 0.0f, library::GltfAnisotropyAvailable())) {
+						approximations |= DescriptionGraphApproximation::OpticalInputsIgnored;
+					}
 				}
 				return approximations;
+			}
+
+			// OpenPBR's optical inputs (D161, D131's lowering; W208's subsurface): the arguments BuildOpenPBRSurface lowers as the
+			// open_pbr_surface mapping does (MaterialSurfaceShaders.cpp). Constants only: the description path has no textures for them.
+			static void OpticalArguments(library::OpenPBRSurfaceArguments& a, const OpenPBRMaterialParameters& o) {
+				a.thinWalled = o.geometryThinWalled;
+				if (o.specularRoughnessAnisotropy > 0.0f) {
+					a.anisotropy = true;
+					a.specularRoughnessAnisotropy = Clamp01(o.specularRoughnessAnisotropy);
+					a.anisotropyRotationCosSin = { o.specularAnisotropyRotationCosSin.x, o.specularAnisotropyRotationCosSin.y };
+				}
+				if (o.thinFilmWeight > 0.0f) {
+					a.thinFilm = true;
+					a.thinFilmWeight = Clamp01(o.thinFilmWeight);
+					a.thinFilmThicknessNm = (std::max)(static_cast<double>(o.thinFilmThickness), 0.0) * 1000.0; // micrometres
+					a.thinFilmIor = o.thinFilmIor;
+				}
+				if (o.subsurfaceWeight > 0.0f) {
+					a.subsurface = true;
+					a.subsurfaceWeight = Clamp01(o.subsurfaceWeight);
+					a.subsurfaceColor = Rgb(o.subsurfaceColor);
+					a.subsurfaceRadius = { o.subsurfaceRadiusScale.x * o.subsurfaceRadius, o.subsurfaceRadiusScale.y * o.subsurfaceRadius,
+						o.subsurfaceRadiusScale.z * o.subsurfaceRadius };
+					a.subsurfaceAnisotropy = o.subsurfaceScatterAnisotropy;
+				}
+				if (o.transmissionWeight > 0.0f) {
+					a.transmission = true;
+					a.transmissionWeight = Clamp01(o.transmissionWeight);
+					const std::array<double, 3> color{ Clamp01(o.transmissionColor.x), Clamp01(o.transmissionColor.y), Clamp01(o.transmissionColor.z) };
+					a.transmissionColor = color;
+					if (o.transmissionDispersionScale > 0.0f) {
+						a.transmissionDispersion = o.transmissionDispersionScale * 20.0 / (std::max)(static_cast<double>(o.transmissionDispersionAbbeNumber), 1.0e-3);
+					}
+					// Thick with a depth: a volume of colour C after depth d, sigma_t = -ln(C) / d, split by the scatter (W231) into
+					// sigma_s = scatter sigma_t and sigma_a = sigma_t - sigma_s; the interface then untinted.
+					const bool volumeSubsurface = a.subsurface && !a.thinWalled;
+					if (!a.thinWalled && !volumeSubsurface && o.transmissionDepth > 0.0f) {
+						a.transmissionVolume = true;
+						a.transmissionColor = { 1.0, 1.0, 1.0 };
+						const std::array<double, 3> scatter{ Clamp01(o.transmissionScatter.x), Clamp01(o.transmissionScatter.y), Clamp01(o.transmissionScatter.z) };
+						for (int c = 0; c < 3; ++c) {
+							const double sigmaT = -std::log((std::max)(color[c], 1.0e-4)) / (std::max)(static_cast<double>(o.transmissionDepth), 1.0e-6);
+							a.transmissionScattering[c] = scatter[c] * sigmaT;
+							a.transmissionAbsorption[c] = sigmaT - a.transmissionScattering[c];
+						}
+						a.transmissionAnisotropy = o.transmissionScatterAnisotropy;
+					}
+				}
 			}
 
 			// A registered closure kind (stage 4e): the base becomes the kind's closure through its schema, the description's
@@ -249,6 +307,7 @@ namespace br::materials {
 			const MaterialDescription& m_desc;
 			MaterialDescriptionGraph m_result;
 			bool m_kindAsBase = false;
+			bool m_kindNodeBase = false; // the base is a registered kind's closure (a.kindNode): the optical extensions are not applied
 		};
 
 		bool AnyBound(std::initializer_list<const TextureAndConstant*> slots) {
@@ -336,6 +395,10 @@ namespace br::materials {
 			a.glintMicroRoughness = m_desc.glint.microRoughness;
 			a.glintFilterWidth = m_desc.glint.filterWidth;
 			KindArguments(a);
+			m_kindNodeBase = !a.kindNode.empty();
+			if (isOpenPBR) {
+				OpticalArguments(a, canonical);
+			}
 
 			// Coverage: the transparency policy picks the mode; coverage is the geometry opacity times the base colour's alpha
 			// times the opacity texture's channel (alpha unless the slot names one).

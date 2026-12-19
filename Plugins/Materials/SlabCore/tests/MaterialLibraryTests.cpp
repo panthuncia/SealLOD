@@ -1189,6 +1189,64 @@ namespace {
 		}
 	}
 
+	// D161: br_openpbr_surface lowers OpenPBR's optical inputs (the description path's, from USD) as the open_pbr_surface mapping
+	// does: each case builds, compiles, evaluates as its source and generates HLSL, and the base closure carries the extensions
+	// the case names; a registered kind's base takes none.
+	void TestOpenPBROptical() {
+		Require(SubsurfaceAvailable() && DiffuseTransmissionAvailable() && SpecularTransmissionAvailable() && InteriorAvailable() &&
+					GltfIridescenceAvailable() && GltfAnisotropyAvailable(),
+			"the optical extension kinds are not registered");
+		const auto check = [&](OpenPBRSurfaceArguments a, std::vector<uint32_t> kinds) {
+			const MaterialGraph graph = BuildOpenPBRSurface(a);
+			const CompileResult r = CompileMaterial(graph, Host(), Options());
+			Require(r.Ok() && !HasErrors(r.diagnostics), a.name + ": does not compile:\n" + FormatDiagnostics(r.diagnostics) + DumpMaterialGraph(graph));
+			RequireEquivalent(graph, r, a.name);
+			Require(GenerateProgramHlsl(*r.program, Host()).ok, a.name + ": no HLSL");
+			const ReferenceMaterial e = Evaluate(graph, Inputs());
+			Require(!e.closures.empty(), a.name + ": no closure");
+			std::vector<uint32_t> found;
+			for (const auto& x : e.closures[0].extensions) found.push_back(uint32_t(x.kind));
+			std::sort(found.begin(), found.end());
+			std::sort(kinds.begin(), kinds.end());
+			std::string list;
+			for (uint32_t k : found) list += " " + std::to_string(k);
+			Require(found == kinds, a.name + ": the base closure's extensions are not the case's (found" + list + ")");
+		};
+		OpenPBRSurfaceArguments glass = Textured();
+		glass.name = "openpbr thick transmission";
+		glass.transmission = true;
+		glass.transmissionWeight = 1.0;
+		glass.transmissionDispersion = 0.5;
+		glass.transmissionVolume = true;
+		glass.transmissionAbsorption = { 0.5, 1.0, 2.0 };
+		glass.transmissionScattering = { 0.1, 0.1, 0.1 };
+		check(glass, { kSpecularTransmissionExtensionId, kInteriorExtensionId });
+		OpenPBRSurfaceArguments brushed = Textured();
+		brushed.name = "openpbr anisotropy and thin film";
+		brushed.anisotropy = true;
+		brushed.specularRoughnessAnisotropy = 0.5;
+		brushed.anisotropyRotationCosSin = { 0.6, 0.8 };
+		brushed.thinFilm = true;
+		brushed.thinFilmWeight = 0.7;
+		brushed.thinFilmThicknessNm = 400.0;
+		check(brushed, { kAnisotropyExtensionId, kThinFilmExtensionId });
+		OpenPBRSurfaceArguments leaf = Textured();
+		leaf.name = "openpbr thin subsurface";
+		leaf.thinWalled = true;
+		leaf.subsurface = true;
+		leaf.subsurfaceWeight = 0.6;
+		leaf.subsurfaceAnisotropy = 0.2;
+		check(leaf, { kDiffuseTransmissionExtensionId });
+		OpenPBRSurfaceArguments skin = Textured();
+		skin.name = "openpbr volumetric subsurface";
+		skin.subsurface = true;
+		skin.subsurfaceWeight = 0.8;
+		skin.subsurfaceRadius = { 0.01, 0.005, 0.002 };
+		skin.transmission = true; // stays thin under the volumetric subsurface (W232): no INTERIOR
+		skin.transmissionWeight = 0.3;
+		check(skin, { kSubsurfaceExtensionId, kSpecularTransmissionExtensionId });
+	}
+
 	// With THIN_FILM and ANISOTROPY registered: the extensions build, compile, evaluate as their source and generate HLSL, textured
 	// or not; the base closure carries both (inner first) with the stated payloads, the direction the rotated tangent; the
 	// extensions are structure (a new program), their values are not; factor and strength 0 leave the lighting factors 1.
@@ -1631,6 +1689,7 @@ int main() {
 		{ "gltf extensions", TestGltfExtensions },
 		{ "gltf diffuse transmission", TestGltfDiffuseTransmission },
 		{ "gltf subsurface", TestGltfSubsurface },
+		{ "openpbr optical", TestOpenPBROptical },
 		{ "gltf per-slot transforms", TestGltfPerSlotTransforms },
 		{ "gltf procedurals", TestGltfProcedurals },
 		{ "gltf procedural images", TestProceduralImages },

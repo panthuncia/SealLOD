@@ -195,6 +195,38 @@ namespace slab::mg::library {
 		double glintMicroRoughness = 0.02;
 		double glintFilterWidth = 1.0;
 
+		// OpenPBR's optical inputs (D161, D131's lowering), as the open_pbr_surface mapping lowers them (MaterialSurfaceShaders.cpp),
+		// on the base closure. Each bool is structure; the values are call arguments. Not applied over a registered kind's base.
+		// Anisotropy: OpenPBR's alpha_x = r^2 sqrt(2 / (1 + (1 - a)^2)) along the tangent turned by (cos, sin), alpha_y = (1 - a) alpha_x.
+		bool anisotropy = false;
+		double specularRoughnessAnisotropy = 0.0;
+		std::array<double, 2> anisotropyRotationCosSin{ 1.0, 0.0 };
+		// The thin film (thickness in nanometres).
+		bool thinFilm = false;
+		double thinFilmWeight = 0.0;
+		double thinFilmThicknessNm = 500.0;
+		double thinFilmIor = 1.4;
+		// Subsurface: thin-walled (thinWalled), the DIFFUSE_TRANSMISSION extension (OpenPBR §7); else the volumetric SUBSURFACE
+		// extension with the local fallback mix(base, colour, weight) as the diffuse. radius: subsurface_radius x _radius_scale.
+		bool thinWalled = false;
+		bool subsurface = false;
+		double subsurfaceWeight = 0.0;
+		std::array<double, 3> subsurfaceColor{ 0.8, 0.8, 0.8 };
+		std::array<double, 3> subsurfaceRadius{ 1.0, 0.5, 0.25 };
+		double subsurfaceAnisotropy = 0.0;
+		// Specular transmission (SPECULAR_TRANSMISSION; OP10.9): weight x (1 - metalness), tinted by transmissionColor, dispersion
+		// 20 x scale / Abbe number. Thick (not thin-walled, no volumetric subsurface: W232) adds an INTERIOR volume: with
+		// transmissionVolume its absorption and scattering per metre (from transmission_color at transmission_depth, the tint
+		// then white), else none.
+		bool transmission = false;
+		double transmissionWeight = 0.0;
+		std::array<double, 3> transmissionColor{ 1.0, 1.0, 1.0 };
+		double transmissionDispersion = 0.0;
+		bool transmissionVolume = false;
+		std::array<double, 3> transmissionAbsorption{ 0.0, 0.0, 0.0 };
+		std::array<double, 3> transmissionScattering{ 0.0, 0.0, 0.0 };
+		double transmissionAnisotropy = 0.0;
+
 		// Parallax (stage 4b). A present texture marches its channels[0]: a height map, or the base colour's file with channel 3
 		// for height from base alpha. Every texture in its UV set reads at the marched coordinate.
 		TextureSlot heightTexture;
