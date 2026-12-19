@@ -758,6 +758,38 @@ ShaderStoreKeys MakeShaderStoreKeys(
     return keys;
 }
 
+// A bundle's stages in the order they were always preprocessed and compiled in, which its store key holds.
+std::vector<PSOManagerShaderBuild::Slot> BundleStoreSlots(const ShaderInfoBundle& info)
+{
+    std::vector<PSOManagerShaderBuild::Slot> slots;
+    const auto addSlot = [&](br::shaderstore::StageKind kind, const std::optional<ShaderInfo>& shader) {
+        if (shader) slots.push_back({ kind, *shader, {} });
+    };
+    addSlot(br::shaderstore::StageKind::Amplification, info.amplificationShader);
+    addSlot(br::shaderstore::StageKind::Mesh, info.meshShader);
+    addSlot(br::shaderstore::StageKind::Pixel, info.pixelShader);
+    addSlot(br::shaderstore::StageKind::Vertex, info.vertexShader);
+    addSlot(br::shaderstore::StageKind::Compute, info.computeShader);
+    return slots;
+}
+
+// A library's defines as its store key holds them. A fixed-slot library's rewrite depends on its slot list and roots: they
+// join the key as one more define, BR_LIBRARY_FIXED_SLOTS, whose value is `slotKey`'s text (keep it alive with the defines).
+std::vector<DxcDefine> LibraryStoreDefines(const ShaderLibraryInfo& libraryInfo, const std::vector<DxcDefine>& defines, std::wstring& slotKey)
+{
+    std::vector<DxcDefine> keyedDefines = defines;
+    if (libraryInfo.fixedSlots) {
+        std::vector<std::string> combined = libraryInfo.fixedSlots->mandatory;
+        combined.push_back("|");
+        combined.insert(combined.end(), libraryInfo.fixedSlots->optional.begin(), libraryInfo.fixedSlots->optional.end());
+        combined.push_back("|");
+        combined.insert(combined.end(), libraryInfo.roots.begin(), libraryInfo.roots.end());
+        slotKey = std::to_wstring(org::services::slots::HashSlotList(combined));
+        keyedDefines.push_back({ L"BR_LIBRARY_FIXED_SLOTS", slotKey.c_str() });
+    }
+    return keyedDefines;
+}
+
 struct StoredShaders {
     std::vector<std::byte> binary;
     // Set when the bytecode came from the store rather than this compile: the artifact a rejecting device should drop.
@@ -1593,17 +1625,8 @@ ShaderLibraryBundle PSOManager::CompileShaderLibraryForBackend(const ShaderLibra
 	std::vector<PSOManagerShaderBuild::Slot> slots;
 	slots.push_back({ br::shaderstore::StageKind::Library, ShaderInfo(libraryInfo.filename, L"", libraryInfo.target), {} });
 	// A fixed-slot library's rewrite depends on its slot list and roots: they join the key as one more define.
-	std::vector<DxcDefine> keyedDefines = defines;
 	std::wstring slotKey;
-	if (libraryInfo.fixedSlots) {
-		std::vector<std::string> combined = libraryInfo.fixedSlots->mandatory;
-		combined.push_back("|");
-		combined.insert(combined.end(), libraryInfo.fixedSlots->optional.begin(), libraryInfo.fixedSlots->optional.end());
-		combined.push_back("|");
-		combined.insert(combined.end(), libraryInfo.roots.begin(), libraryInfo.roots.end());
-		slotKey = std::to_wstring(org::services::slots::HashSlotList(combined));
-		keyedDefines.push_back({ L"BR_LIBRARY_FIXED_SLOTS", slotKey.c_str() });
-	}
+	const std::vector<DxcDefine> keyedDefines = LibraryStoreDefines(libraryInfo, defines, slotKey);
 	const ShaderStoreKeys keys = MakeShaderStoreKeys(slots, keyedDefines, format, true, false, true);
 	// A miss alone pays preprocessing, the BRSL rewrite and compilation (as a library target, without an entry point).
 	PSOManagerShaderBuild build(*this, std::move(slots), keyedDefines, emitSpirv, true, libraryInfo.fixedSlots, libraryInfo.roots);
@@ -1918,19 +1941,333 @@ void CompileRecordedLibrary(const RecordedShaderBundle& recorded, const Compile&
     compile(info, recorded.bundle.defines);
 }
 
-} // namespace
+// ---------------------------------------------------------------------------
+// Which manifest lines a filter selects (the demo's --preprocess-only and --preprocess-list): recompiling a few pipelines after a
+// shader edit, to debug one, instead of the whole replay. A filter is alternatives separated by ';', each a list of terms
+// separated by ',' that must all hold. A term is one of
+//   file:TEXT      a stage's file, or the library's
+//   entry:TEXT     a stage's entry point
+//   define:NAME    a define of exactly that name; define:NAME=TEXT, one whose value holds TEXT
+//   program:TEXT   a material program: a define whose value names a MaterialsPrograms/ file and holds TEXT
+//   dep:TEXT       a file the line's last compile read (the store's dependency record) whose path holds TEXT
+//   id:HEX         the line whose id (--preprocess-list prints it) starts with HEX
+//   TEXT           anywhere in the line as --preprocess-list prints it
+// and '!' before a term negates it. TEXT matches without case, '\' as '/'. A line names files, entry points and defines, not
+// the graph's pass or pipeline names.
+struct RecordedLineFilter {
+    enum class Kind { Text, File, Entry, Define, Program, Dependency, Id };
+    struct Term {
+        Kind kind = Kind::Text;
+        std::string text; // folded (FoldForMatch); for Define, the value's
+        std::string name; // Define: the define's name, as written
+        bool hasValue = false;
+        bool negate = false;
+    };
+    std::vector<std::vector<Term>> alternatives;
+};
 
-PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress)
+std::string FoldForMatch(std::string_view text)
+{
+    std::string folded(text);
+    for (char& c : folded) {
+        if (c == '\\') c = '/';
+        else if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return folded;
+}
+
+std::string_view TrimFilterText(std::string_view text)
+{
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
+    return text;
+}
+
+RecordedLineFilter ParseRecordedLineFilter(std::string_view text)
+{
+    RecordedLineFilter filter;
+    for (const std::string& alternativeText : SplitManifest(std::string(text), ';')) {
+        std::vector<RecordedLineFilter::Term> terms;
+        for (const std::string& termText : SplitManifest(alternativeText, ',')) {
+            std::string_view rest = TrimFilterText(termText);
+            if (rest.empty()) continue;
+            RecordedLineFilter::Term term;
+            if (rest.front() == '!') {
+                term.negate = true;
+                rest = TrimFilterText(rest.substr(1));
+            }
+            static constexpr std::pair<std::string_view, RecordedLineFilter::Kind> kPrefixes[] = {
+                { "file:", RecordedLineFilter::Kind::File }, { "entry:", RecordedLineFilter::Kind::Entry },
+                { "define:", RecordedLineFilter::Kind::Define }, { "program:", RecordedLineFilter::Kind::Program },
+                { "dep:", RecordedLineFilter::Kind::Dependency }, { "id:", RecordedLineFilter::Kind::Id } };
+            for (const auto& [prefix, kind] : kPrefixes) {
+                if (!rest.starts_with(prefix)) continue;
+                term.kind = kind;
+                rest.remove_prefix(prefix.size());
+                break;
+            }
+            if (term.kind == RecordedLineFilter::Kind::Define) {
+                const auto equals = rest.find('=');
+                term.name = std::string(rest.substr(0, equals));
+                term.hasValue = equals != std::string_view::npos;
+                if (term.hasValue) rest = rest.substr(equals + 1);
+                if (term.name.empty()) throw std::invalid_argument("filter term '" + termText + "' names no define");
+            }
+            else if (rest.empty()) {
+                throw std::invalid_argument("filter term '" + termText + "' has no text");
+            }
+            term.text = FoldForMatch(rest);
+            terms.push_back(std::move(term));
+        }
+        if (!terms.empty()) filter.alternatives.push_back(std::move(terms));
+    }
+    if (filter.alternatives.empty()) throw std::invalid_argument("the filter '" + std::string(text) + "' has no terms");
+    return filter;
+}
+
+// What a filter matches a line against, and how a list prints it.
+struct RecordedLineFacts {
+    std::string id;      // the line's FNV-1a hash, 16 hex digits
+    std::string summary; // its files, entries and defines, as the list prints them
+    std::string group;   // what the list's counts group by: the stages, or the library and whether it is a closest hit
+    std::string folded;  // FoldForMatch(summary)
+    std::vector<std::string> files, entries;                  // folded
+    std::vector<std::pair<std::string, std::string>> defines; // name as is, value folded
+};
+
+RecordedLineFacts DescribeRecordedLine(const std::string& line, const RecordedShaderBundle& recorded)
+{
+    RecordedLineFacts facts;
+    uint64_t hash = 14695981039346656037ull;
+    for (const unsigned char c : line) hash = (hash ^ c) * 1099511628211ull;
+    facts.id = std::format("{:016x}", hash);
+    if (recorded.library) {
+        const std::string file = ws2s(recorded.library->filename);
+        facts.files.push_back(FoldForMatch(file));
+        facts.group = "lib " + file;
+        if (recorded.library->fixedSlots) {
+            facts.group += " (on another library's slots)";
+            facts.summary = "lib " + file + " on the slots of " + SplitManifest(recorded.library->fixedSlots->source, kManifestField).front() + ":";
+        }
+        else {
+            facts.summary = "lib " + file + ":";
+        }
+    }
+    else {
+        const std::optional<ShaderInfo>* stages[] = { &recorded.bundle.amplificationShader, &recorded.bundle.meshShader, &recorded.bundle.pixelShader,
+            &recorded.bundle.vertexShader, &recorded.bundle.computeShader };
+        for (const auto* stage : stages) {
+            if (!*stage) continue;
+            const std::string file = ws2s((*stage)->filename), entry = ws2s((*stage)->entryPoint);
+            facts.files.push_back(FoldForMatch(file));
+            facts.entries.push_back(FoldForMatch(entry));
+            facts.group += (facts.group.empty() ? "" : " + ") + file + ":" + entry;
+        }
+        facts.summary = facts.group;
+        if (recorded.bundle.enableDebugInfo) facts.summary += " (debug info)";
+    }
+    for (const auto& define : recorded.bundle.defines) {
+        const std::string name = ws2s(define.Name ? define.Name : L""), value = ws2s(define.Value ? define.Value : L"");
+        facts.summary += " " + name + (value.empty() ? "" : "=" + value);
+        facts.defines.emplace_back(name, FoldForMatch(value));
+    }
+    facts.folded = FoldForMatch(facts.summary);
+    return facts;
+}
+
+// Whether a term holds for a line. `dependencies` (folded) is null when they are not known: a dep term then does not hold.
+bool RecordedLineTermHolds(const RecordedLineFilter::Term& term, const RecordedLineFacts& facts, const std::vector<std::string>* dependencies)
+{
+    const auto holds = [&term](const std::string& text) { return text.find(term.text) != std::string::npos; };
+    bool result = false;
+    switch (term.kind) {
+    case RecordedLineFilter::Kind::Text: result = holds(facts.folded); break;
+    case RecordedLineFilter::Kind::File: result = std::ranges::any_of(facts.files, holds); break;
+    case RecordedLineFilter::Kind::Entry: result = std::ranges::any_of(facts.entries, holds); break;
+    case RecordedLineFilter::Kind::Define:
+        result = std::ranges::any_of(facts.defines, [&](const auto& define) { return define.first == term.name && (!term.hasValue || holds(define.second)); });
+        break;
+    case RecordedLineFilter::Kind::Program:
+        result = std::ranges::any_of(facts.defines, [&](const auto& define) { return define.second.find("materialsprograms/") != std::string::npos && holds(define.second); });
+        break;
+    case RecordedLineFilter::Kind::Dependency: result = dependencies && std::ranges::any_of(*dependencies, holds); break;
+    case RecordedLineFilter::Kind::Id: result = facts.id.starts_with(term.text); break;
+    }
+    return result != term.negate;
+}
+
+// The files the store recorded for the line's key at its last compile, folded; nullopt when the store has no record of the key.
+// A library on another's slots needs those slots (`sourceSlots`, from that library compiled or read from the store): they are in
+// its key.
+std::optional<std::vector<std::string>> RecordedLineDependencies(const RecordedShaderBundle& recorded, const std::shared_ptr<const ShaderLibrarySlots>& sourceSlots)
+{
+    const uint8_t format = GetShaderStoreFormat(rhi::Backend::D3D12);
+    ShaderStoreKeys keys;
+    if (recorded.library) {
+        ShaderLibraryInfo info = *recorded.library;
+        if (info.fixedSlots) {
+            if (!sourceSlots) return std::nullopt;
+            info.fixedSlots = sourceSlots;
+        }
+        std::wstring slotKey;
+        const std::vector<DxcDefine> keyedDefines = LibraryStoreDefines(info, recorded.bundle.defines, slotKey);
+        std::vector<PSOManagerShaderBuild::Slot> slots;
+        slots.push_back({ br::shaderstore::StageKind::Library, ShaderInfo(info.filename, L"", info.target), {} });
+        keys = MakeShaderStoreKeys(slots, keyedDefines, format, true, false, true);
+    }
+    else {
+        keys = MakeShaderStoreKeys(BundleStoreSlots(recorded.bundle), recorded.bundle.defines, format, false, recorded.bundle.enableDebugInfo,
+            recorded.bundle.warningsAsErrors);
+    }
+    std::vector<std::string> files;
+    const bool found = br::shaderstore::Store().ForEachDependency(keys.variant, [&files](const std::filesystem::path& file) {
+        files.push_back(FoldForMatch(file.generic_string()));
+    });
+    if (!found) return std::nullopt;
+    return files;
+}
+
+struct RecordedLineSelection {
+    std::vector<uint8_t> matched; // per line
+    std::vector<std::unique_ptr<RecordedShaderBundle>> parsed; // per line; null when the line does not parse
+    std::vector<RecordedLineFacts> facts; // per line that parses
+    std::size_t retired = 0;
+    std::size_t unparsed = 0;
+    std::size_t noDependencyRecord = 0; // lines a dep term was asked about whose key the store has no record of
+};
+
+// The lines `filter` matches, retired ones (RetiredGeneratedIncludes) never. A dep term reads the store's dependency record of the
+// line's key; for a library on another's slots that key needs the other library's slot list, so those libraries are compiled or
+// read from the store first, in parallel (`compileLibrary` is PSOManager::CompileShaderLibraryForBackend).
+template<typename Compile>
+RecordedLineSelection SelectRecordedLines(const std::vector<std::string>& lines, const RecordedLineFilter& filter, RetiredGeneratedIncludes& retiredIncludes,
+    const Compile& compileLibrary)
+{
+    RecordedLineSelection selection;
+    selection.matched.assign(lines.size(), 0);
+    selection.parsed.resize(lines.size());
+    selection.facts.resize(lines.size());
+    const auto isDependency = [](const RecordedLineFilter::Term& term) { return term.kind == RecordedLineFilter::Kind::Dependency; };
+    // First every term but dep: a line some alternative still holds for once its dep terms are known needs its dependencies.
+    std::vector<uint8_t> needsDependencies(lines.size(), 0);
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        auto recorded = ParseShaderBundle(lines[index]);
+        if (!recorded) {
+            ++selection.unparsed;
+            continue;
+        }
+        std::string retired = retiredIncludes.Find(*recorded);
+        if (retired.empty()) {
+            if (const auto source = RecordedSlotsLibrary(*recorded)) retired = retiredIncludes.Find(*source);
+        }
+        if (!retired.empty()) {
+            ++selection.retired;
+            continue;
+        }
+        selection.facts[index] = DescribeRecordedLine(lines[index], *recorded);
+        for (const auto& terms : filter.alternatives) {
+            const bool others = std::ranges::all_of(terms, [&](const auto& term) {
+                return isDependency(term) || RecordedLineTermHolds(term, selection.facts[index], nullptr);
+            });
+            if (!others) continue;
+            if (std::ranges::any_of(terms, isDependency)) needsDependencies[index] = 1;
+            else selection.matched[index] = 1;
+        }
+        selection.parsed[index] = std::move(recorded);
+    }
+    // The slot lists of the libraries that the lines needing dependencies are on.
+    std::map<std::string, std::shared_ptr<const ShaderLibrarySlots>> sourceSlots;
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        if (needsDependencies[index] && !selection.matched[index] && selection.parsed[index]->library && selection.parsed[index]->library->fixedSlots)
+            sourceSlots.emplace(selection.parsed[index]->library->fixedSlots->source, nullptr);
+    }
+    std::vector<std::map<std::string, std::shared_ptr<const ShaderLibrarySlots>>::iterator> sources;
+    for (auto it = sourceSlots.begin(); it != sourceSlots.end(); ++it) sources.push_back(it);
+    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::SelectRecordedLines::Slots", sources.size(), [&](std::size_t index) {
+        try {
+            const auto source = ParseShaderBundle(std::string(kManifestLibrary) + kManifestField + sources[index]->first);
+            if (source && source->library) sources[index]->second = compileLibrary(*source->library, source->bundle.defines).slotNames;
+        }
+        catch (const std::exception& error) {
+            spdlog::warn("Recorded shader selection: a closest hit's main library does not compile ({}); its closest hits match no dep term", error.what());
+        }
+    });
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        if (!needsDependencies[index] || selection.matched[index]) continue;
+        const auto& recorded = *selection.parsed[index];
+        std::shared_ptr<const ShaderLibrarySlots> slots;
+        if (recorded.library && recorded.library->fixedSlots) slots = sourceSlots[recorded.library->fixedSlots->source];
+        const auto dependencies = RecordedLineDependencies(recorded, slots);
+        if (!dependencies) ++selection.noDependencyRecord;
+        for (const auto& terms : filter.alternatives) {
+            if (std::ranges::all_of(terms, [&](const auto& term) { return RecordedLineTermHolds(term, selection.facts[index], dependencies ? &*dependencies : nullptr); })) {
+                selection.matched[index] = 1;
+                break;
+            }
+        }
+    }
+    return selection;
+}
+
+std::vector<std::string> ReadCompileManifestLines()
 {
     std::vector<std::string> lines;
-    {
-        std::ifstream in(ShaderBundleManifestPath(), std::ios::binary);
-        for (std::string line; std::getline(in, line);) {
-            if (!line.empty()) lines.push_back(std::move(line));
-        }
+    std::ifstream in(ShaderBundleManifestPath(), std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty()) lines.push_back(std::move(line));
     }
     std::ranges::sort(lines);
     lines.erase(std::ranges::unique(lines).begin(), lines.end());
+    return lines;
+}
+
+} // namespace
+
+std::size_t PSOManager::ListRecordedShaderBundles(std::string_view filterText)
+{
+    const RecordedLineFilter filter = ParseRecordedLineFilter(filterText);
+    const std::vector<std::string> lines = ReadCompileManifestLines();
+    RetiredGeneratedIncludes retiredIncludes;
+    const auto compileLibrary = [this](const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines) {
+        return CompileShaderLibraryForBackend(info, defines, rhi::Backend::D3D12);
+    };
+    const RecordedLineSelection selection = SelectRecordedLines(lines, filter, retiredIncludes, compileLibrary);
+    std::map<std::string, std::size_t> groups;
+    std::size_t matched = 0;
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        if (!selection.matched[index]) continue;
+        ++matched;
+        ++groups[selection.facts[index].group];
+        spdlog::info("Preprocess list: [{}] {}", selection.facts[index].id, selection.facts[index].summary);
+    }
+    // One line (an id: term): the files its last compile read, which a dep: term matches against.
+    if (matched == 1u) {
+        const auto index = static_cast<std::size_t>(std::ranges::find(selection.matched, uint8_t{ 1 }) - selection.matched.begin());
+        const RecordedShaderBundle& recorded = *selection.parsed[index];
+        std::shared_ptr<const ShaderLibrarySlots> slots;
+        try {
+            if (const auto source = RecordedSlotsLibrary(recorded)) slots = compileLibrary(*source->library, source->bundle.defines).slotNames;
+        }
+        catch (const std::exception& error) {
+            spdlog::warn("Preprocess list: its main library does not compile: {}", error.what());
+        }
+        const auto dependencies = RecordedLineDependencies(recorded, slots);
+        if (!dependencies) spdlog::info("Preprocess list: the store has no record of its key (never compiled, or evicted)");
+        else for (const auto& file : *dependencies) spdlog::info("Preprocess list: reads {}", file);
+    }
+    std::vector<std::pair<std::size_t, std::string>> counts;
+    for (const auto& [group, count] : groups) counts.emplace_back(count, group);
+    std::ranges::sort(counts, std::greater<>{});
+    for (const auto& [count, group] : counts) spdlog::info("Preprocess list: {} x {}", count, group);
+    spdlog::info("Preprocess list: '{}' matches {} of {} recorded lines ({} skipped as retired, {} unparsed, {} with no dependency record in the store)",
+        filterText, matched, lines.size(), selection.retired, selection.unparsed, selection.noDependencyRecord);
+    return matched;
+}
+
+PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress,
+    std::string_view only)
+{
+    const std::vector<std::string> lines = ReadCompileManifestLines();
     std::atomic<std::size_t> completed{ 0 };
     std::atomic<std::size_t> resolved{ 0 };
     std::atomic<std::size_t> failed{ 0 };
@@ -1943,11 +2280,26 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
     const auto compileLibrary = [this](const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines) {
         return CompileShaderLibraryForBackend(info, defines, rhi::Backend::D3D12);
     };
+    // With a filter, the lines it selects alone; the others are kept as they are.
+    std::vector<uint8_t> selected(lines.size(), 1);
+    std::size_t unmatched = 0;
+    if (!only.empty()) {
+        const RecordedLineSelection selection = SelectRecordedLines(lines, ParseRecordedLineFilter(only), retiredIncludes, compileLibrary);
+        selected = selection.matched;
+        for (std::size_t index = 0; index < lines.size(); ++index) {
+            if (selected[index]) continue;
+            keep[index] = 1;
+            ++unmatched;
+        }
+        spdlog::info("Compile manifest replay: only '{}': {} of {} recorded lines match ({} retired, {} with no dependency record in the store)", only,
+            lines.size() - unmatched, lines.size(), selection.retired, selection.noDependencyRecord);
+    }
     // The libraries others take their slots from, each once and first: the workers below then read them from the store.
     {
         std::unordered_set<std::string> sources;
-        for (const std::string& line : lines) {
-            const auto recorded = ParseShaderBundle(line);
+        for (std::size_t index = 0; index < lines.size(); ++index) {
+            if (!selected[index]) continue;
+            const auto recorded = ParseShaderBundle(lines[index]);
             if (!recorded || !recorded->library || !recorded->library->fixedSlots || !sources.insert(recorded->library->fixedSlots->source).second) continue;
             try {
                 const auto source = RecordedSlotsLibrary(*recorded);
@@ -1963,8 +2315,11 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
     // Ray tracing libraries first: a closest hit with its material program inlined is the longest compile here (one to three
     // minutes under load), and started last it ran alone after every other line was done. Each lane takes the next line in that
     // order until none is left, so a lane that drew a long compile holds no other line back.
-    std::vector<std::size_t> order(lines.size());
-    std::iota(order.begin(), order.end(), std::size_t{ 0 });
+    std::vector<std::size_t> order;
+    order.reserve(lines.size());
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        if (selected[index]) order.push_back(index);
+    }
     const std::string libraryLine = std::string(kManifestLibrary) + kManifestField;
     std::ranges::stable_partition(order, [&](std::size_t index) { return lines[index].starts_with(libraryLine); });
     const auto replayLine = [&](std::size_t index) {
@@ -2012,10 +2367,10 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
             }
         }
         const auto done = completed.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (progress) progress(done, lines.size());
+        if (progress) progress(done, order.size());
     };
     std::atomic<std::size_t> next{ 0 };
-    const std::size_t lanes = (std::min)(lines.size(), std::size_t{ 4 } * (std::max)(1u, std::thread::hardware_concurrency()));
+    const std::size_t lanes = (std::min)(order.size(), std::size_t{ 4 } * (std::max)(1u, std::thread::hardware_concurrency()));
     TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::PrecompileRecordedShaderBundles", lanes, [&](std::size_t) {
         for (std::size_t taken = next.fetch_add(1, std::memory_order_relaxed); taken < order.size(); taken = next.fetch_add(1, std::memory_order_relaxed))
             replayLine(order[taken]);
@@ -2035,7 +2390,7 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
         spdlog::info("Compile manifest replay: {} of {} recorded lines skipped: they name generated files this build no longer makes (such as '{}')",
             retired.load(), lines.size(), firstRetired);
     }
-    return { resolved.load(), sourceMissing.load(), failed.load(), retired.load() };
+    return { resolved.load(), sourceMissing.load(), failed.load(), retired.load(), unmatched };
 }
 
 std::size_t PSOManager::PrecompileRecordedShaderBundlesWithDefine(const std::wstring& name, const std::wstring& value)
@@ -2214,15 +2569,7 @@ ShaderBundle PSOManager::CompileShadersForBackend(const ShaderInfoBundle& info, 
 	if (backend == rhi::Backend::D3D12) RecordShaderBundle(info);
 
 	// The order the stages were always preprocessed and compiled in.
-	std::vector<PSOManagerShaderBuild::Slot> slots;
-	const auto addSlot = [&](br::shaderstore::StageKind kind, const std::optional<ShaderInfo>& shader) {
-		if (shader) slots.push_back({ kind, *shader, {} });
-	};
-	addSlot(br::shaderstore::StageKind::Amplification, info.amplificationShader);
-	addSlot(br::shaderstore::StageKind::Mesh, info.meshShader);
-	addSlot(br::shaderstore::StageKind::Pixel, info.pixelShader);
-	addSlot(br::shaderstore::StageKind::Vertex, info.vertexShader);
-	addSlot(br::shaderstore::StageKind::Compute, info.computeShader);
+	std::vector<PSOManagerShaderBuild::Slot> slots = BundleStoreSlots(info);
 	if (slots.empty()) throw std::runtime_error("Shader compilation requested for a bundle with no stages");
 
 	const ShaderStoreKeys keys = MakeShaderStoreKeys(slots, info.defines, format, false, info.enableDebugInfo, info.warningsAsErrors);

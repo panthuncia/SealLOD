@@ -116,8 +116,19 @@ public:
         // Lines skipped, not compiled, because a generated include they name is one this build no longer makes
         // (br::RegisterRetiredSourceCheck): kept in the manifest.
         std::size_t retired = 0;
+        // With a filter (`only`): lines it did not match, neither compiled nor dropped.
+        std::size_t unmatched = 0;
     };
-    RecordedShaderReplay PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {});
+    // `only`, when not empty, replays just the lines it matches (the demo's --preprocess-only; ParseRecordedLineFilter in the
+    // .cpp has the syntax) and keeps every other line as it is. Throws std::invalid_argument for a malformed filter.
+    RecordedShaderReplay PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {},
+        std::string_view only = {});
+    // Logs every non-retired line `filter` matches (an id, its files, entries and defines), then counts by shader: what
+    // PrecompileRecordedShaderBundles with the same filter would compile or read. Compiles nothing, except that a `dep:` term
+    // resolves the path tracer's main libraries through the store (a closest hit's key holds its main library's slot list).
+    // When it matches one line, logs the files that line's last compile read. Returns the lines matched. Throws
+    // std::invalid_argument for a malformed filter.
+    std::size_t ListRecordedShaderBundles(std::string_view filter);
     // Compiles again, with `value`, every recorded bundle that has the define `name`: a generated include the host replaces
     // as content changes (the program table's displacement dispatch, MATERIALS_DISPLACEMENT_DISPATCH), so the runtime that
     // starts with the new value finds its pipelines compiled. Returns the bundles compiled; failures are logged, not dropped.

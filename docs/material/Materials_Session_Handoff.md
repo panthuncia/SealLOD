@@ -142,6 +142,31 @@ commits and talks to the owner.
   - The full gate at a phase's close-out (`--profile full`): `pre-snapshot --git-head` first; then deploy, preprocess,
     full-build, ctest, the demo set, SaveLab `--sides pre,post,pre,post` on every pose (`terrain-grass` included), cost,
     hdr-noise; always `--keep-runs 20` or more.
+- **Debugging one shader (2026-12-18).** After a shader edit, recompile only the pipelines you are debugging instead of the
+  full demo recompile (about 10.5 minutes). The demo preprocess takes a filter over the compile manifest (every pipeline a
+  launch has compiled):
+  - `python scripts/materials_gate.py demo-preprocess --preprocess-list "dep:slabStorage.hlsli"` lists the recorded
+    pipelines whose last compile read that file, with an id each and counts by shader. It compiles nothing, except a stale
+    path tracer main library that a closest hit's key needs. A filter matching one line (`id:HEX`) also lists the files it read.
+  - `... demo-preprocess --preprocess-only "<filter>"` recompiles only the matched lines, then launch the scenario as usual.
+    Directly: `BasicRenderer.exe --preprocess --preprocess-only "<filter>"` from the runtime folder (log in
+    `BASICRENDERER_LOG_PATH`).
+  - Filter terms: `file:`, `entry:`, `define:NAME[=TEXT]`, `program:` (a material program's file), `dep:FILE`, `id:HEX`, or
+    plain text. `,` is AND, `;` is OR, and `!` negates. Matching ignores case and treats `\` as `/`. Lines name files, entries
+    and defines, not graph pass names. For example, `dep:slabClosureEval.hlsli,file:deferred.hlsl` gives the deferred
+    permutations that read the edited include, and `program:p_0ad8eddd,file:materialEvaluate` gives one program's evaluation.
+  - Measured with an unused `static const` in `slabClosureEval.hlsli`: one deferred permutation 8 s, one material program's
+    2 evaluation pipelines 5 s, one path tracer closest hit 90 s (its main library 2 s, the hit 88 s), and every recorded
+    pipeline that reads the file (`dep:`, 816 lines, 696 compiled) 474 s. A launch of `translucency`, `translucency-pt` and
+    `kind-mix-pt` then compiled nothing. A full demo preprocess afterwards (402 s) compiled 147 path tracer closest hits that no
+    launch had recorded, all in the program phase, and none of the partial runs' artifacts: the keys are the same.
+  - What it skips: every unmatched line, the switchable variants, documents, imports and the whole program phase. So a
+    pipeline no launch has recorded is not covered, including variants whose generated include keeps them out of the
+    manifest (W201). Skipped pipelines stay stale in the store, and a launch compiles any it uses. A `dep:` filter is only
+    as complete as the store's records: the list reports lines with no record.
+  - A partial run writes `partial` to `cache/shaders/demo_preprocess_state.txt`. A full run writes `running`, then `full` or
+    `failed`. The gate's demo and cost steps check it (`demo-preprocess state`; a profile's judge patterns cannot demote
+    it), so judged runs need a full `demo-preprocess` after a partial one.
 - **Known non-materials errors are judged run-wide (owner, 2026-12-15; W87).** A post launch's error counts as pre-existing
   only if the same normalised message appears on a pre launch of the same run and it is a known non-materials error: D60's
   static-streaming messages (`RUN_WIDE_KNOWN_ERRORS`). Post-only, or a post rate above 2x pre's, fails. Every occurrence is
@@ -325,7 +350,8 @@ retaken once, as OP9.3b did).
   when a library registers it; the preprocess registers the same libraries first, so a warm run compiles nothing.
 - **Generator bumps make the preprocess cold.** OP8.1-OP8.4's generator changes (12 to 15) each cost a cold preprocess
   (669-939 s). A comment-only shader edit recompiles nothing.
-- **A full demo recompile is about 10.5 minutes** (D137, D138; 2026-12-18): an edit that changes a header every material includes
+- **A full demo recompile is about 10.5 minutes** (D137, D138; 2026-12-18; to recompile only the pipelines being debugged, see
+  "Debugging one shader" in §3): an edit that changes a header every material includes
   recompiles 783 shaders in the demo preprocess (636 s: manifest replay 375 s at 24 in flight, program phase 260 s, every provider
   union's path tracer closest hits in one loop and its tail the slowest few, 107-195 s each; it was 813 s with one loop per union). It was 33-35 minutes while the replay compiled every earlier generator's programs; those lines are now
   skipped ("Compile manifest replay: N of M recorded lines skipped" in the log). A comment-only edit, or going back to a state the
