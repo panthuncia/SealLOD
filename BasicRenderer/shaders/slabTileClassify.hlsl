@@ -7,7 +7,7 @@
 // They also list the complex pixels of one closure (single: a closure with extensions, a lone glint or fuzz, whatever its class)
 // apart, for the general permutation sized for one closure: sized for 3, such a pixel cost 3.4x (D133, OP10.3).
 //
-// Builtin::SlabTiles::TileArgs (uint[22]):
+// Builtin::SlabTiles::TileArgs (uint[26]):
 //   [0..2]   complex tiles: groups, 1, 1
 //   [3..5]   simple tiles: groups, 1, 1
 //   [6..8]   small pixels: groups of 64, 1, 1
@@ -18,10 +18,14 @@
 //   [17]     general4 pixel count
 //   [18..20] single pixels: groups of 64, 1, 1
 //   [21]     single pixel count
+//   [22..24] subsurface pixels: groups of 64, 1, 1 (OP10.8)
+//   [25]     subsurface pixel count
 // Builtin::SlabTiles::TileList: complex tiles from 0, simple tiles from the tile count (root constant 1), each x | y << 16.
 // Builtin::SlabTiles::PixelList: small pixels from 0, general pixels from the general base (root constant 2 here, 0 in finalize),
-// general4 pixels from twice it, single pixels from three times it, x | y << 16, each list padded with SLAB_TILE_LIST_END to a
-// multiple of 64.
+// general4 pixels from twice it, single pixels from three times it, subsurface pixels from four times it, x | y << 16, each list
+// padded with SLAB_TILE_LIST_END to a multiple of 64. The subsurface list (OP10.8) holds every pixel whose header has a SUBSURFACE
+// extension (MATERIALS_HEADER_SUBSURFACE), whatever its class and in every mode: the subsurface passes after lighting
+// (RayTracedSubsurfacePass.h, ScreenSpaceSubsurfacePass.h) dispatch over it, so content without subsurface costs them nothing.
 //
 // Modes (root constant 0): SLAB_TILE_MODE_TILES, a tile with any complex pixel goes to the complex list whole, every other
 // tile to the simple list; SLAB_TILE_MODE_PIXELS, complex pixels go to their class's pixel list one by one and every tile
@@ -37,11 +41,13 @@
 #define SLAB_TILE_MODE_PIXELS 2u
 #define SLAB_TILE_LIST_END 0xFFFFFFFFu
 
-#define SLAB_TILE_ARGS_UINTS 22u
+#define SLAB_TILE_ARGS_UINTS 26u
 #define SLAB_TILE_GENERAL_CLOSURES 3u
 
 groupshared uint g_singleCount;
 groupshared uint g_singleBase;
+groupshared uint g_subsurfaceCount;
+groupshared uint g_subsurfaceBase;
 groupshared uint g_smallCount;
 groupshared uint g_generalCount;
 groupshared uint g_simpleCount;
@@ -56,9 +62,9 @@ void SlabTileResetCS(uint3 id : SV_DispatchThreadID)
     RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileArgs)];
     if (id.x < SLAB_TILE_ARGS_UINTS)
     {
-        // Counts (0, 3, 6, 9, 10, 13, 14, 17, 18, 21) zero; the dispatches' y and z one.
+        // Counts (0, 3, 6, 9, 10, 13, 14, 17, 18, 21, 22, 25) zero; the dispatches' y and z one.
         const bool count = id.x == 0u || id.x == 3u || id.x == 6u || id.x == 9u || id.x == 10u || id.x == 13u || id.x == 14u || id.x == 17u
-            || id.x == 18u || id.x == 21u;
+            || id.x == 18u || id.x == 21u || id.x == 22u || id.x == 25u;
         args[id.x] = count ? 0u : 1u;
     }
 }
@@ -77,6 +83,7 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
         g_simpleCount = 0u;
         g_general4Count = 0u;
         g_singleCount = 0u;
+        g_subsurfaceCount = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -92,6 +99,13 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     // Listed in both modes: the tiles mode's any-class tile surface holds 3 closures, so it skips these pixels.
     const bool general4 = pixelClass == MATERIALS_LIGHTING_GENERAL && MaterialsHeaderClosures(header) > SLAB_TILE_GENERAL_CLOSURES;
     const bool general = pixelClass == MATERIALS_LIGHTING_GENERAL && !general4 && !single;
+    // The subsurface list (OP10.8): any class, both modes.
+    const bool subsurface = inside && (header & MATERIALS_HEADER_SUBSURFACE) != 0u;
+    uint subsurfaceSlot = 0u;
+    if (subsurface)
+    {
+        InterlockedAdd(g_subsurfaceCount, 1u, subsurfaceSlot);
+    }
     uint slot = 0u;
     if (single)
     {
@@ -120,6 +134,21 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileArgs)];
     RWStructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileList)];
     const uint packedTile = groupId.x | (groupId.y << 16u);
+    if (groupIndex == 0u)
+    {
+        uint subsurfaceBase = 0u;
+        if (g_subsurfaceCount > 0u)
+        {
+            InterlockedAdd(args[25], g_subsurfaceCount, subsurfaceBase);
+        }
+        g_subsurfaceBase = 4u * generalBase + subsurfaceBase;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (subsurface)
+    {
+        RWStructuredBuffer<uint> subsurfacePixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
+        subsurfacePixels[g_subsurfaceBase + subsurfaceSlot] = pixel.x | (pixel.y << 16u);
+    }
     if (mode == SLAB_TILE_MODE_PIXELS)
     {
         if (groupIndex == 0u)
@@ -212,8 +241,11 @@ void SlabTileFinalizeCS(uint3 id : SV_DispatchThreadID)
     const uint general4Groups = (general4Count + 63u) / 64u;
     const uint singleCount = args[21];
     const uint singleGroups = (singleCount + 63u) / 64u;
+    const uint subsurfaceCount = args[25];
+    const uint subsurfaceGroups = (subsurfaceCount + 63u) / 64u;
     if (id.x == 0u)
     {
+        args[22] = subsurfaceGroups;
         args[6] = smallGroups;
         args[10] = generalGroups;
         args[14] = general4Groups;
@@ -234,5 +266,9 @@ void SlabTileFinalizeCS(uint3 id : SV_DispatchThreadID)
     if (singleCount + id.x < singleGroups * 64u)
     {
         pixels[3u * generalBase + singleCount + id.x] = SLAB_TILE_LIST_END;
+    }
+    if (subsurfaceCount + id.x < subsurfaceGroups * 64u)
+    {
+        pixels[4u * generalBase + subsurfaceCount + id.x] = SLAB_TILE_LIST_END;
     }
 }

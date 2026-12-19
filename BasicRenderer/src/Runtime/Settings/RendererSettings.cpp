@@ -498,6 +498,11 @@ void Renderer::SetSettings() {
         if (std::strcmp(subsurface, "0") == 0) m_rayTracedSubsurface = false;
         if (std::strcmp(subsurface, "1") == 0) m_rayTracedSubsurfaceForced = true;
     }
+    // OP10.8: the screen-space subsurface pass runs where the ray traced one is not built (no clustered ray tracing, the ray traced
+    // pass off, or deferred with shadow maps and no BVH); BR_SS_SUBSURFACE=0 leaves raster on the local fallback there.
+    if (const char* screenSpace = std::getenv("BR_SS_SUBSURFACE")) {
+        if (std::strcmp(screenSpace, "0") == 0) m_screenSpaceSubsurface = false;
+    }
     if (ReadTruthyEnvironmentFlag("SARP_RT_PRIMARY")) m_rayTracedPrimaryVisibilityMode = 1u;
     if (ReadTruthyEnvironmentFlag("SARP_RT_PRIMARY_COMPARE")) m_rayTracedPrimaryVisibilityMode = 2u;
     // Stochastic direct lighting (docs/stochastic_lighting.md): every light, the sun included, sampled stochastically and
@@ -644,6 +649,8 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<bool>("enableRayTracedReflections", m_rayTracedReflections);
     // OP10.7: the ray traced subsurface pass in raster (RayTracedSubsurfacePass.h); off, raster shades the local fallback.
     settingsManager.registerSetting<bool>("enableRayTracedSubsurface", m_rayTracedSubsurface);
+    // OP10.8: the screen-space subsurface pass (ScreenSpaceSubsurfacePass.h) where the ray traced one is not in the graph.
+    settingsManager.registerSetting<bool>("enableScreenSpaceSubsurface", m_screenSpaceSubsurface);
     // 0 raster, 1 raytraced where the BVH can represent the draw, 2 raster with per-pixel agreement counted against rays.
     settingsManager.registerSetting<uint32_t>("rayTracedPrimaryVisibilityMode", m_rayTracedPrimaryVisibilityMode);
     settingsManager.registerSetting<bool>("enableRayTracedShadows", m_rayTracedShadows);
@@ -1091,6 +1098,10 @@ void Renderer::SetSettings() {
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableRayTracedSubsurface", [this](const bool& newValue) {
         m_rayTracedSubsurface = newValue;
         RequestGraphRebuild(std::string("setting ") + "enableRayTracedSubsurface", VisibilityShadingEpochs());
+        }));
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableScreenSpaceSubsurface", [this](const bool& newValue) {
+        m_screenSpaceSubsurface = newValue;
+        RequestGraphRebuild(std::string("setting ") + "enableScreenSpaceSubsurface", VisibilityShadingEpochs());
         }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableRayTracedReflections", [this](const bool& newValue) {
         m_rayTracedReflections = newValue;

@@ -42,6 +42,12 @@
 #include "include/outputTypes.hlsli"
 #include "include/debugPayload.hlsli"
 #include "include/materials/materialDebugViews.hlsli"
+#include "PerPassRootConstants/screenSpaceSubsurfaceRootConstants.h"
+#if FORM_SURFACE_SUBSURFACE_ANY
+#include "MaterialsShaders/include/slabSubsurfaceHybrid.hlsli"
+#include "include/screenSpaceSubsurface.hlsli"
+
+#endif
 
 // The module's surface views (materialDebug.hlsli) from the stored guide targets, for every writer's pixels
 // (MaterialsDebugViewFromSurface; Materials_Cutover.md stage 14b).
@@ -68,6 +74,84 @@ uint DeferredShadowingMode()
     return GetRootShadowingMode();
 #endif
 }
+
+#if FORM_SURFACE_SUBSURFACE_ANY
+#if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
+// The thickness toward the sun at a receiver (OP10.8; Golubev 2018's thick-object transmission): its depth in the virtual shadow
+// map's light view less the nearest occluder's there, both of the clipmap the lookup sampled. False where the map has no depth.
+bool DeferredSubsurfaceSunThickness(float3 positionWS, float3 normalWS, out float thickness)
+{
+    thickness = 0.0f;
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::ClipmapInfo)];
+    ConstantBuffer<VsmFrameInfo> vsmFrame = VsmFrameBuffer();
+    StructuredBuffer<VsmSliceCamera> sliceCameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::SliceCameras)];
+    StructuredBuffer<VsmPhysicalPageInfo> physicalPageInfo = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PhysicalPageInfo)];
+    Texture2DArray<uint> pageTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PageTable)];
+    Texture2D<uint> physicalPages = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PhysicalPages)];
+    const uint clipmaps = min(vsmFrame.directionalClipmapCount, kVsmClipmapCount);
+    VsmReceiverDebugInfo debugInfo;
+    const VsmReceiverLookupResult lookup = VsmReceiverLookupDirectionalOcclusion(positionWS, normalWS, clipmaps, clipmapInfos, vsmFrame.primary,
+        sliceCameras, physicalPageInfo, pageTable, physicalPages, float2(0.0f, 0.0f), debugInfo);
+    if (lookup.valid == 0u || lookup.depthAvailable == 0u || lookup.sampledClipmapIndex >= clipmaps)
+    {
+        return false;
+    }
+    const float depth = -mul(float4(positionWS, 1.0f), sliceCameras[lookup.sampledClipmapIndex].view).z;
+    thickness = max(depth - lookup.closestDepth, 0.0f);
+    return true;
+}
+#endif
+
+// OP10.8: the screen-space subsurface's split (ScreenSpaceSubsurfacePass.h). Lighting shaded the SUBSURFACE closure's local fallback,
+// a diffuse of albedo p0 holding w A. The pass replaces its multiple scattering, w E_ms (E_ms = A x the profile's share), lit at the
+// pixel by the same light spread over the profile: so this writes the pixel's diffuse light per unit albedo, E = D (w A / p0) / (w A)
+// (D the diffuse lobes' light), and the profile the pass reads. Single scattering stays local in lighting. With the virtual shadow
+// map, the sun from behind adds its transmission through the thickness to the sun (the profile's slab transmittance, Golubev 2018):
+// into E, so the pass spreads it, and its local share w E_ms E_t to the light here, which the pass's local term takes back out.
+float3 DeferredScreenSpaceSubsurface(uint2 pixel, uint header, FormSurface surface, FragmentInfo fragment, float3 diffuse)
+{
+    RWTexture2D<float4> irradiance = ResourceDescriptorHeap[SS_SUBSURFACE_IRRADIANCE_UAV];
+    RWTexture2D<uint4> parameters = ResourceDescriptorHeap[SS_SUBSURFACE_PARAMETERS_UAV];
+    SlabSurfaceClosure closure;
+    uint4 words;
+    float w;
+    if (!FormSurfaceSubsurfaceOf(surface, header, pixel, closure, words, w))
+    {
+        irradiance[pixel] = 0.0f.xxxx;
+        parameters[pixel] = 0u.xxxx;
+        return 0.0f.xxx;
+    }
+    float3 sigmaA, sigmaS;
+    float g;
+    FormSurfaceDecodeSubsurface(words, sigmaA, sigmaS, g);
+    const float3 A = SlabSubsurfaceMultipleScatteringAlbedo(sigmaS / max(sigmaA + sigmaS, 1.0e-20f), g);
+    const SlabSubsurfaceProfile profile = SlabSubsurfaceMultipleProfile(sigmaS, sigmaA + sigmaS, g);
+    const float3 share = w * A;
+    const float3 n = normalize(closure.normal);
+    float3 E = diffuse * saturate(share / max(closure.p0.rgb, 1.0e-4f.xxx)) / max(share, 1.0e-4f.xxx);
+    float3 added = 0.0f.xxx;
+#if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    if (DeferredShadowingMode() == SHADOWING_MODE_VIRTUAL_SHADOW_MAPS && GetRootEnablePunctualLights() && perFrame.sunLightIndex != 0xFFFFFFFFu)
+    {
+        StructuredBuffer<LightInfo> lights = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::InfoBuffer)];
+        const LightInfo sun = lights[perFrame.sunLightIndex];
+        const LightFragmentData light = EvaluateLightAtPoint(sun, fragment.fragPosWorldSpace);
+        const float back = saturate(-dot(n, light.lightToFrag));
+        float thickness;
+        if (back > 0.0f && DeferredSubsurfaceSunThickness(fragment.fragPosWorldSpace, -n, thickness))
+        {
+            const float3 transmitted = ScreenSpaceSubsurfaceTransmittance(thickness, profile.d) * LightIncidentRadiance(light) * (back / 3.14159265359f);
+            E += transmitted;
+            added = w * profile.energy * transmitted;
+        }
+    }
+#endif
+    irradiance[pixel] = float4(E, 1.0f);
+    parameters[pixel] = ScreenSpaceSubsurfacePack(w * profile.energy, profile.d, n);
+    return added;
+}
+#endif
 
 // The pixel this thread shades, or false when it shades none.
 bool DeferredPixel(uint3 dispatchThreadId, uint3 groupId, uint3 groupThreadId, out uint2 pixel)
@@ -227,6 +311,21 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         stochasticLighting = stochasticDiffuse[pixel].rgb + stochasticSpecular[pixel].rgb;
         lighting += stochasticLighting;
     }
+
+#if FORM_SURFACE_SUBSURFACE_ANY
+    // OP10.8: the screen-space subsurface's split (its pass runs after this one).
+    [branch]
+    if (SS_SUBSURFACE_IRRADIANCE_UAV != 0xFFFFFFFFu && (header & MATERIALS_HEADER_SUBSURFACE) != 0u)
+    {
+        float3 diffuse = lightingOutput.diffuse;
+        if (DeferredShadowingMode() == SHADOWING_MODE_STOCHASTIC)
+        {
+            Texture2D<float4> stochasticDiffuse = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::StochasticLighting::Diffuse)];
+            diffuse += stochasticDiffuse[pixel].rgb;
+        }
+        lighting += DeferredScreenSpaceSubsurface(pixel, header, surface, fragmentInfo, diffuse);
+    }
+#endif
 
     RWTexture2D<float4> hdrTarget = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
     

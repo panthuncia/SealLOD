@@ -1,4 +1,4 @@
-# Storage layout 10: guide targets, header and record
+# Storage layout 11: guide targets, header and record
 
 Status: normative for OP4, 2026-12-09. It settles [overhaul plan](Materials_Overhaul_Plan.md) §16 items 7 and 17 and
 gives OD5 its byte numbers (section 7). Section 9 lists the plan changes. It stores the
@@ -33,14 +33,21 @@ a pixel without an interior has layout 8's bytes and bits, only the version fiel
 Layout 10 (OP10.6, 2026-12-18) adds header bit 25, set when some closure carries a `SUBSURFACE` extension (id 31, section
 5.6), so the subsurface passes (OP10.7, OP10.8) can find those pixels without decoding records. Nothing else moved.
 
+Layout 11 (OP10.8, 2026-12-19; D149) lets a **simple subsurface** pixel stay simple: one Slab closure that is simple but for
+exactly one extension, `SUBSURFACE` (an Interior, which surface lighting skips). Its header is a simple pixel's with bits 24
+and 25 set; it stores a record offset and a 4-word record, the `SUBSURFACE` unit with the slot's strength in word 0's bits 26-31,
+as a complex record stores it (section 5.6). Lighting classifies it simple (`MaterialsClassifyHeader` looks at bit 12 first), so
+the subsurface material shades in the simple class instead of the general one; the subsurface passes read the unit from the
+record (`formSurface.hlsli` `FormSurfaceSubsurfaceOf`). Every other pixel is bit-identical to layout 10's but for the version.
+
 ## 1. What a covered pixel stores
 
 | Part | Where | Who has it |
 |---|---|---|
 | Guide targets | V1 targets, formats unchanged | Every covered pixel |
 | Header | `br.surface.slab-header`, R32_UInt | Every covered pixel. 0 is background. |
-| Record offset | `materials.surface.record-offset`, R32_UInt (new) | Complex pixels only (header not simple, not domain) |
-| Record | `materials.surface.record-pool`, a structured buffer of uint (new) | Complex pixels only |
+| Record offset | `materials.surface.record-offset`, R32_UInt (new) | Complex pixels, and simple subsurface pixels (layout 11) |
+| Record | `materials.surface.record-pool`, a structured buffer of uint (new) | Complex pixels, and simple subsurface pixels' 4 words (layout 11) |
 
 A **simple** pixel stores exactly what it stores today: the guide targets and the header. A **complex** pixel adds 4 B
 of offset and its record. A **domain** pixel (a contributor's own BSDF) stores the guide targets and the header. A
@@ -88,7 +95,7 @@ A pixel is **simple** when its form, after the fit and the root normalization, i
 
 - exactly one closure, of kind `Slab`;
 - with `F90 = saturate(50 F0)` per channel (`SlabF90FromF0`, within 1e-6);
-- with no extension (no glint, no registered extension);
+- with no extension (no glint, no registered extension), except one lone `SUBSURFACE` (layout 11: the record holds its unit);
 - isotropic (layout 8 has no tangent; anisotropy is an extension, `ANISOTROPY` since OP9.5b, so the rule above already
   excludes it).
 
@@ -120,7 +127,7 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 | 4-6 | closure count `n` | 0-4 (0 only for domain pixels). Layout 8 stores at most 4 closures. |
 | 7-9 | cover count | Closures that lie in some `Layer`'s top (OD5's "covers"). |
 | 10-11 | extra bases | Bases stored in the record beyond basis 0, 0-3. |
-| 12 | simple | One Slab closure in the guide targets; no record, no offset. |
+| 12 | simple | One Slab closure in the guide targets; no record, no offset (layout 11: a simple subsurface pixel, bits 24 and 25 set, has a 4-word record with its `SUBSURFACE` unit). |
 | 13 | domain | A contributor's own BSDF lights the pixel (layout 5's meaning). |
 | 14 | overlay | Composed at run time; the record has the budget cap's size. Informational. |
 | 15 | state sum | Some node inside a top (the top's root included) has `f < 1`. Clear: N5's product form is exact for every closure. |
@@ -137,7 +144,7 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 | 26-30 | reserved | 0. |
 | 31 | written | As today. |
 
-A simple slab's header is `0x8001101A` (layout 10).
+A simple slab's header is `0x8001101B` (layout 11).
 
 **Classification** (plan §6.3), per pixel, from the header alone:
 

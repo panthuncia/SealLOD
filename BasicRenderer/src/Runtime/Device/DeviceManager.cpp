@@ -394,6 +394,12 @@ void DeviceManager::CheckGPUFeatures() {
             rayTracingFeatures.maxClusterVertices,
             rayTracingFeatures.maxClusterTriangles);
     }
+    // OP10.8: BR_DISABLE_CLOD_RAY_TRACING=1 runs as on a GPU without clustered ray tracing (the no-RT launch of the materials gate:
+    // screen-space subsurface, no path tracer, no ray traced shadows or reflections).
+    if (const char* disable = std::getenv("BR_DISABLE_CLOD_RAY_TRACING"); disable && std::string(disable) == "1" && m_clodRayTracingSupported) {
+        m_clodRayTracingSupported = false;
+        spdlog::info("DeviceManager clustered ray tracing disabled by BR_DISABLE_CLOD_RAY_TRACING");
+    }
 
     if (m_backend != rhi::Backend::D3D12) m_pathTracingUnsupportedReason = "needs the D3D12 backend";
     else if (!m_clodRayTracingSupported) m_pathTracingUnsupportedReason = "needs clustered ray tracing (DXR 2 clusters)";

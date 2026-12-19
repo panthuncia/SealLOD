@@ -16,6 +16,8 @@
 // check_subsurface_hybrid judges them.
 // OP10.7 (raster's ray traced subsurface pass, RayTracedSubsurfacePass.h, on by default where ray tracing is): raster's subsurface
 // step is the pass's; step local is the same with enableRayTracedSubsurface off (the local fallback, OP10.6's check).
+// OP10.8: step local also turns enableScreenSpaceSubsurface off (the screen-space pass runs where the ray traced one is not built);
+// with BR_RT_SUBSURFACE=0 the subsurface step is the screen-space pass's. The script restores both settings as it found them.
 // SUBSURFACE_MOTION=1 captures only steps motion_fallback and motion_subsurface: the twins, then the subsurface objects, turning
 // SUBSURFACE_MOTION_DEGREES (default 2) about the vertical every frame, the HDR before the upscaler at two consecutive frames (a_ and
 // b_ prefixes): their change on the subsurface objects beyond the twins' is the pass's temporal instability.
@@ -25,7 +27,8 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/Subsurface.cs --script-exit
 //
 // Environment: SUBSURFACE_DIR (default captures/subsurface), SUBSURFACE_MODES (comma list of deferred_vsm, stochastic,
-// pathtraced; default deferred_vsm), SUBSURFACE_PT_SPP (default 64). Per mode and step: <dir>/<mode>/<step>/: raster surface and
+// pathtraced; default deferred_vsm), SUBSURFACE_PT_SPP (default 64), SUBSURFACE_STEPS (comma list of the plain steps to take; default
+// empty,fallback,subsurface,local). Per mode and step: <dir>/<mode>/<step>/: raster surface and
 // hdr at a deterministic frame, and the HDR before the upscaler; path traced accumulation.dds.
 using System.IO;
 using System.Linq;
@@ -53,6 +56,7 @@ public sealed class Subsurface : Scenario
         string[] steps = sweep.Length > 0 ? sweep.Select(x => "sweep_" + x.Trim()).ToArray()
             : noiseSpp > 0 ? new[] { "noise_a", "noise_b" }
             : motion ? new[] { "motion_fallback", "motion_subsurface" }
+            : Environment.GetEnvironmentVariable("SUBSURFACE_STEPS") is { Length: > 0 } only ? only.Split(',', StringSplitOptions.RemoveEmptyEntries)
             : new[] { "empty", "fallback", "subsurface", "local" };
 
         var scene = ctx.Scene;
@@ -88,6 +92,9 @@ public sealed class Subsurface : Scenario
             }
         }
 
+        // The settings as the launch set them (BR_RT_SUBSURFACE, BR_SS_SUBSURFACE): steps other than local keep them.
+        bool rayTracedSetting = ctx.Settings.GetBool("enableRayTracedSubsurface");
+        bool screenSpaceSetting = ctx.Settings.GetBool("enableScreenSpaceSubsurface");
         bool rayTraced = true;
         foreach (string mode in modes) {
             SetMode(ctx, mode, noiseSpp > 0 ? noiseSpp : spp);
@@ -97,7 +104,11 @@ public sealed class Subsurface : Scenario
                 // Raster's local fallback: the ray traced subsurface pass off for this step (a graph rebuild).
                 if (mode != "pathtraced" && rayTraced != (step != "local")) {
                     rayTraced = step != "local";
-                    ctx.Settings.Set("enableRayTracedSubsurface", rayTraced);
+                    // Screen space first going to local and last coming back, so no graph between the two has the screen-space pass
+                    // where the ray traced one was.
+                    if (!rayTraced) ctx.Settings.Set("enableScreenSpaceSubsurface", false);
+                    ctx.Settings.Set("enableRayTracedSubsurface", rayTraced && rayTracedSetting);
+                    if (rayTraced) ctx.Settings.Set("enableScreenSpaceSubsurface", screenSpaceSetting);
                 }
                 if (step.StartsWith("motion_")) {
                     await CaptureMotion(ctx, Path.Combine(root, mode, step), step == "motion_fallback" ? fallback.Values : subsurface.Values, motionDegrees);
@@ -107,7 +118,8 @@ public sealed class Subsurface : Scenario
             }
             if (!rayTraced) {
                 rayTraced = true;
-                ctx.Settings.Set("enableRayTracedSubsurface", true);
+                ctx.Settings.Set("enableRayTracedSubsurface", rayTracedSetting);
+                ctx.Settings.Set("enableScreenSpaceSubsurface", screenSpaceSetting);
             }
         }
         ctx.Log($"subsurface: captured ({string.Join(",", modes)}); programs {ctx.Commands.Invoke("material.programs")}");

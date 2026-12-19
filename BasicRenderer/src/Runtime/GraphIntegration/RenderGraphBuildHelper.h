@@ -225,7 +225,7 @@ inline void BuildLinearDepthHistoryCopyPass(org::RenderGraph* graph, br::render:
 }
 
 inline void BuildPrimaryPass(org::RenderGraph* graph, Environment* currentEnvironment, bool hasBoundEnvironment = false,
-    bool stochasticLighting = false) {
+    bool stochasticLighting = false, std::shared_ptr<ScreenSpaceSubsurfaceResources> screenSpaceSubsurface = nullptr) {
 
 	bool gtaoEnabled = SettingsManager::GetInstance().getSettingGetter<bool>("enableGTAO")();
 	// Uses existing GBuffer resources
@@ -241,7 +241,7 @@ inline void BuildPrimaryPass(org::RenderGraph* graph, Environment* currentEnviro
             TagPassTechnique(graph, pass, "Lighting::Primary Shading");
         }
     }
-    graph->BuildPass<DeferredShadingPass>("DeferredShadingPass", renderSkybox, stochasticLighting, dispatch);
+    graph->BuildPass<DeferredShadingPass>("DeferredShadingPass", renderSkybox, stochasticLighting, dispatch, std::move(screenSpaceSubsurface));
     TagPassTechnique(graph, "DeferredShadingPass", "Lighting::Primary Shading");
 
     // DeferredShading's background branch renders the skybox using the same

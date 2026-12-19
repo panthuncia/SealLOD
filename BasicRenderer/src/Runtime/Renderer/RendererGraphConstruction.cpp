@@ -65,6 +65,7 @@
 #include "Lighting/PathTracing/RenderPasses/PathTracePass.h"
 #include "Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
 #include "Lighting/Subsurface/RenderPasses/RayTracedSubsurfacePass.h"
+#include "Lighting/Subsurface/RenderPasses/ScreenSpaceSubsurfacePass.h"
 #include "Integrations/Stochastic/BrStochastic.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include <Materials/MaterialsModule.h>
@@ -1173,6 +1174,7 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
     in.frameInterface = *m_frameInterface;
     in.rayTracedReflections = m_rayTracedReflections && rayTracingSupported;
     in.rayTracedSubsurface = m_rayTracedSubsurface && rayTracingSupported;
+    in.screenSpaceSubsurface = m_screenSpaceSubsurface;
     in.screenSpaceReflections = m_screenSpaceReflections;
     in.lensFlareRayQuery = m_pipelineRecipe.Contains<PathTracingTechnique>() && m_clodRayTracingSystem
         && m_clodRayTracingSystem->IsInitialized() && rayTracingSupported;
@@ -1896,14 +1898,20 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
             graph.BuildPass<RayTracedShadowPass>("RayTracedShadowFilterPass", m_clodRayTracingSystem, in.clodSlabs, working, true);
             graph.SetPassTechnique("RayTracedShadowFilterPass", "Lighting::Ray Traced Shadows");
         }
-        BuildPrimaryPass(&graph, nullptr,
-            in.hasEnvironment || recipe.Bindings().Contains(Builtin::Environment::CurrentCubemap), in.stochasticLightingActive);
         {
             // OP10.7: the ray traced subsurface after lighting, deferred or stochastic (RayTracedSubsurfacePass.h). Lighting leaves the
             // local fallback out of the diffuse while this graph has the pass (PerFrameCB::subsurfaceRayTraced).
-            const bool subsurface = in.rayTracingReady && in.rayTracedSubsurface && m_clodRayTracingSystem
-                && !recipe.Contains<br::pipeline::PathTracingTechnique>();
+            // OP10.8: where it is not built (no clustered ray tracing, the pass off, or deferred with shadow maps and no BVH), the
+            // screen-space subsurface (ScreenSpaceSubsurfacePass.h): deferred shading writes its split, the pass spreads it.
+            const bool pathTraced = recipe.Contains<br::pipeline::PathTracingTechnique>();
+            const bool subsurface = in.rayTracingReady && in.rayTracedSubsurface && m_clodRayTracingSystem && !pathTraced;
+            const bool screenSpace = !subsurface && in.screenSpaceSubsurface && !pathTraced;
+            auto screenSpaceResources = screenSpace ? MakeScreenSpaceSubsurfaceResources() : nullptr;
+            BuildPrimaryPass(&graph, nullptr,
+                in.hasEnvironment || recipe.Bindings().Contains(Builtin::Environment::CurrentCubemap), in.stochasticLightingActive,
+                screenSpaceResources);
             if (subsurface) BuildRayTracedSubsurfacePasses(&graph, m_clodRayTracingSystem, in.clodSlabs);
+            if (screenSpace) BuildScreenSpaceSubsurfacePass(&graph, std::move(screenSpaceResources));
             m_rayTracedSubsurfaceBuilt.store(subsurface, std::memory_order_release);
         }
         break;

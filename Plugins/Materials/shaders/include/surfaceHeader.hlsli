@@ -1,11 +1,11 @@
 #ifndef MATERIALS_SURFACE_HEADER_HLSLI
 #define MATERIALS_SURFACE_HEADER_HLSLI
 
-// The layout-10 header (docs/material/Materials_Storage_Layout.md §3) and the lighting classes it selects (plan §6.3). Apart
+// The layout-11 header (docs/material/Materials_Storage_Layout.md §3) and the lighting classes it selects (plan §6.3). Apart
 // from surfaceRecord.hlsli so a pass that only classifies pixels (tile classification, domain checks) needs no closure
 // tables.
 
-#define MATERIALS_RECORD_LAYOUT_VERSION 10u
+#define MATERIALS_RECORD_LAYOUT_VERSION 11u
 
 // Header bits (§3).
 #define MATERIALS_HEADER_SIMPLE (1u << 12)
@@ -24,6 +24,9 @@
 #define MATERIALS_HEADER_INTERIOR (1u << 24)
 // Layout 10 (OP10.6): some closure carries a SUBSURFACE extension (a volumetric subsurface): the pixels the subsurface passes
 // (OP10.7, OP10.8) touch. Set with MATERIALS_HEADER_INTERIOR.
+// Layout 11 (OP10.8, D149): also on a simple pixel (MATERIALS_HEADER_SIMPLE), a lone Slab closure whose only extension is
+// SUBSURFACE: lit from the guide targets, and its record is the extension's one unit (four words; surfaceRecord.hlsli
+// MaterialsSimpleSubsurfaceWords).
 #define MATERIALS_HEADER_SUBSURFACE (1u << 25)
 // The SUBSURFACE kind's id (SlabCore SlabKindIds.h kSubsurfaceExtensionId): the encoders test it rather than
 // SLAB_EXTENSION_KIND_SUBSURFACE, which the registered kinds' file defines after this header in some programs (D152).

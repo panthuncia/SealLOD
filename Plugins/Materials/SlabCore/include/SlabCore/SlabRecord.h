@@ -30,7 +30,7 @@
 
 namespace slab {
 
-	inline constexpr uint32_t kRecordLayoutVersion = 10;
+	inline constexpr uint32_t kRecordLayoutVersion = 11;
 	inline constexpr uint32_t kRecordMaxClosures = 4;   // one shape word holds at most 4 closures
 	inline constexpr uint32_t kRecordMaxExtraBases = 3; // basis 0 is the guide normal; 1-3 are stored in the record
 	inline constexpr uint32_t kRecordBlockRecords = 32; // records per block; bin bases are aligned to it
@@ -56,7 +56,7 @@ namespace slab {
 		uint32_t closureCount = 0;
 		uint32_t coverCount = 0; // closures that lie in some Layer's top
 		uint32_t extraBases = 0; // bases beyond basis 0 (the guide normal)
-		bool simple = false;     // one Slab closure in the guide targets, no record
+		bool simple = false;     // one Slab closure in the guide targets, no record (layout 11: SUBSURFACE's one unit)
 		bool domain = false;     // a contributor's own BSDF (layout 5's meaning)
 		bool overlay = false;    // composed at run time (MixOver / LayerOver); the record has the budget cap's size
 		bool stateSum = false;   // some top on a chain is partially present: N4's joint state sum, not the product form

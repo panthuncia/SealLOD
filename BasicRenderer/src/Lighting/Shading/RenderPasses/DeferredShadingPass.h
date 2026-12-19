@@ -23,6 +23,7 @@
 #include <Materials/ClosureLighting.h>
 #include "Integrations/Materials/BrSurfaceNames.h"
 #include <Materials/Materials.h>
+#include "Lighting/Subsurface/RenderPasses/ScreenSpaceSubsurfacePass.h"
 
 // The deferred pipelines are the graph's: its shadowing mode and the global PSO flags at build. A setting that changes either
 // rebuilds the graph (docs/renderer-architecture.md, "Pipelines").
@@ -31,6 +32,9 @@ struct DeferredShadingBindings {
 	br::render::slab_tiles::DeferredDispatch dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
 	org::ResourceBindingToken tileArgs;
 	br::CommandSignatureState signature;
+	// OP10.8: the screen-space subsurface's split targets (ScreenSpaceSubsurfacePass.h), when the graph has that pass.
+	bool screenSpaceSubsurface = false;
+	org::DeclaredViewToken subsurfaceIrradiance, subsurfaceParameters;
 };
 
 struct DeferredShadingFrame {
@@ -67,8 +71,10 @@ struct DeferredShadingFrame {
 class DeferredShadingPass : public org::TypedRenderGraphPass<DeferredShadingPass, DeferredShadingFrame, DeferredShadingBindings> {
 public:
 	explicit DeferredShadingPass(bool skyboxEnabled = false, bool stochasticLighting = false,
-		br::render::slab_tiles::DeferredDispatch dispatch = br::render::slab_tiles::DeferredDispatch::Grid)
-		: m_skyboxEnabled(skyboxEnabled), m_stochasticLighting(stochasticLighting), m_dispatch(dispatch) {
+		br::render::slab_tiles::DeferredDispatch dispatch = br::render::slab_tiles::DeferredDispatch::Grid,
+		std::shared_ptr<ScreenSpaceSubsurfaceResources> screenSpaceSubsurface = nullptr)
+		: m_screenSpaceSubsurface(std::move(screenSpaceSubsurface)), m_skyboxEnabled(skyboxEnabled), m_stochasticLighting(stochasticLighting),
+		  m_dispatch(dispatch) {
 		auto& settingsManager = SettingsManager::GetInstance();
 		m_imageBasedLightingEnabled = settingsManager.getSettingGetter<bool>("enableImageBasedLighting")();
 		m_punctualLightingEnabled = settingsManager.getSettingGetter<bool>("enablePunctualLighting")();
@@ -134,6 +140,11 @@ public:
 
 		builder.ConstantBuffer(Builtin::PerFrameBuffer);
 		builder.PreferQueue(org::QueueKind::Compute);
+		if (m_screenSpaceSubsurface) {
+			bindings.screenSpaceSubsurface = true;
+			bindings.subsurfaceIrradiance = builder.UnorderedAccess(m_screenSpaceSubsurface->irradiance).View();
+			bindings.subsurfaceParameters = builder.UnorderedAccess(m_screenSpaceSubsurface->parameters).View();
+		}
 
 		// The variants this graph runs: its shadowing mode at the global flags of the build's settings. Declared, so the build
 		// waits for them on its own thread while the old graph renders; a frame never compiles or switches variants. A setting
@@ -214,6 +225,8 @@ public:
 		constants[MiscScreenSpaceAOMode] = static_cast<uint32_t>(frame.screenSpaceAO);
 		constants[MiscEnableSkybox] = frame.skybox ? 1u : 0u;
 		constants[MiscEnableRayTracedSunShadow] = frame.rayTracedSunShadow ? 1u : 0u;
+		constants[SS_SUBSURFACE_IRRADIANCE_UAV] = bindings.screenSpaceSubsurface ? context.Index(bindings.subsurfaceIrradiance) : ~0u;
+		constants[SS_SUBSURFACE_PARAMETERS_UAV] = bindings.screenSpaceSubsurface ? context.Index(bindings.subsurfaceParameters) : ~0u;
 		using namespace br::render::slab_tiles;
 		if (bindings.dispatch == DeferredDispatch::Grid) {
 			br::render::DispatchCompute(context, frame.pipeline, constants, frame.groupsX, frame.groupsY);
@@ -276,6 +289,7 @@ private:
 		return flags;
 	}
 	std::array<br::PipelineState, 5> m_pipelines; // the declared variants, in Variants()' order
+	std::shared_ptr<ScreenSpaceSubsurfaceResources> m_screenSpaceSubsurface; // OP10.8: the split's targets, when the graph has the pass
 	br::render::slab_tiles::DeferredDispatch m_dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
 
 	bool m_imageBasedLightingEnabled = true;

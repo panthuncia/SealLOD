@@ -35,7 +35,7 @@
 #include "PerPassRootConstants/rayTracedSubsurfaceRootConstants.h"
 #include "include/rayTracedSubsurfaceReservoir.hlsli"
 
-#if FORM_SURFACE_SUBSURFACE
+#if FORM_SURFACE_SUBSURFACE_ANY
 #include "MaterialsShaders/include/slabSubsurfaceHybrid.hlsli"
 #endif
 
@@ -43,7 +43,7 @@
 // The target's floor: thick media transmit nothing to any exit, and their directions are then picked by the cosine alone.
 #define RT_SUBSURFACE_TARGET_FLOOR 0.1f
 
-#if FORM_SURFACE_SUBSURFACE
+#if FORM_SURFACE_SUBSURFACE_ANY
 // A triangle hit's geometric normal, world space, unoriented (as the alpha test fetches the triangle: clodRayTracingHits.hlsli).
 float3 RtSubsurfaceHitNormal(StructuredBuffer<CLodRtClasInfo> clasInfo, CLodRtHit hit)
 {
@@ -153,7 +153,7 @@ void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 gro
     RWStructuredBuffer<uint4> reservoirs = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_RESERVOIR1_UAV : RT_SUBSURFACE_RESERVOIR0_UAV];
     const uint index = id.y * perFrame.screenResX + id.x;
 
-#if FORM_SURFACE_SUBSURFACE
+#if FORM_SURFACE_SUBSURFACE_ANY
     // Only the pixels whose header has a SUBSURFACE extension are written (the resolve reads the header too): a frame without
     // subsurface costs a header read per pixel.
     const uint header = FormSurfaceHeader(id.xy);
@@ -183,22 +183,16 @@ void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 gro
     FragmentInfo fragment = (FragmentInfo)0;
     fragment.pixelCoords = float2(id.xy);
     fragment.viewWS = -primary.Direction;
-    FormSurface surface;
-    if (!FormSurfaceLoad(fragment, header, surface) || !FormSurfaceIsComplex(surface)) {
-        return;
+    if ((header & MATERIALS_HEADER_SIMPLE) != 0u) {
+        // Layout 11 (OP10.8, D149): a simple SUBSURFACE pixel's closure is the guide targets'.
+        FormSurfaceSimpleFragment(fragment);
     }
-    uint c;
+    FormSurface surface;
+    SlabSurfaceClosure entryClosure;
     uint4 words;
     float w;
-    if (!FormSurfaceFindSubsurface(surface.lit, c, words, w)) {
+    if (!FormSurfaceLoad(fragment, header, surface) || !FormSurfaceSubsurfaceOf(surface, header, id.xy, entryClosure, words, w)) {
         return;
-    }
-    SlabSurfaceClosure entryClosure = surface.lit.closures[0];
-    [unroll]
-    for (uint i = 1u; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i) {
-        if (i == c) {
-            entryClosure = surface.lit.closures[i];
-        }
     }
     float3 sigmaA, sigmaS;
     float g;

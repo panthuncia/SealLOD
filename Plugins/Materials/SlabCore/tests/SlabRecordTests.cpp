@@ -1,4 +1,4 @@
-// Storage layout 10 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
+// Storage layout 11 (docs/material/Materials_Storage_Layout.md; Materials_Overhaul_Plan.md §16 items 7 and 17): the header,
 // the guide targets, the record and the pool addressing, encoded and decoded on the CPU. Checks every precision bound the doc
 // states, that a simple pixel's texels are today's, and that a decoded record lights within tolerance of the normal form it
 // came from (NormalFormModel), with registered closure kinds of both record sizes and extensions of both sizes (test-only
@@ -349,7 +349,7 @@ namespace {
 		simple.closureCount = 1;
 		simple.simple = true;
 		simple.slabClosure = true;
-		Require(EncodeRecordHeader(simple) == 0x8001101Au, Fmt("simple header 0x%08x", EncodeRecordHeader(simple)));
+		Require(EncodeRecordHeader(simple) == 0x8001101Bu, Fmt("simple header %.0f", static_cast<double>(EncodeRecordHeader(simple))));
 		Require(ClassifyHeader(0u) == LightingClass::Background, "0 is background");
 		Require(ClassifyHeader(EncodeRecordHeader(simple)) == LightingClass::Simple, "simple class");
 		RecordHeader domain;
@@ -1040,7 +1040,7 @@ namespace {
 					s.extras[0].extensions = extensions;
 					const EncodedSurface e = EncodeSurface(s);
 					Require(DecodeRecordHeader(e.header).interior == (variant != 2), "the interior bit exactly when a closure carries an interior");
-					Require(DecodeRecordHeader(e.header).layoutVersion == kRecordLayoutVersion && kRecordLayoutVersion == 10u, "interior: layout 10");
+					Require(DecodeRecordHeader(e.header).layoutVersion == kRecordLayoutVersion && kRecordLayoutVersion == 11u, "interior: layout 11");
 					const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
 					Require(d.extras.size() == 1 && d.extras[0].extensions.size() == extensions.size(), "interior: count round trip");
 					for (size_t x = 0; x < extensions.size(); ++x) {
@@ -1077,6 +1077,7 @@ namespace {
 		// coefficients, and the lighting unchanged by it (the local fallback is the closure's own diffuse albedo).
 		{
 			int subsurfaces = 0;
+			int simples = 0;
 			const Vec3 albedo{ 0.8, 0.45, 0.3 };
 			const Vec3 meanFreePath{ 0.01, 0.004, 0.002 };
 			for (const SlabParameters& p : { metal, dielectric }) {
@@ -1092,6 +1093,15 @@ namespace {
 					s.extras[0].extensions = { x };
 					const EncodedSurface e = EncodeSurface(s);
 					Require(DecodeRecordHeader(e.header).interior && DecodeRecordHeader(e.header).subsurface, "subsurface: the interior and subsurface bits");
+					// Layout 11 (OP10.8, D149): a lone Slab closure whose only extension is SUBSURFACE is simple when the closure is,
+					// its record the extension's one unit.
+					RecordSurface plain = s;
+					plain.extras[0].extensions.clear();
+					Require(DecodeRecordHeader(e.header).simple == IsSimpleSurface(plain), "subsurface: simple exactly when the closure alone is");
+					Require(!DecodeRecordHeader(e.header).simple || (e.record.size() == 4 && ClassifyHeader(e.header) == LightingClass::Simple),
+						"subsurface: a simple pixel's record is the extension's one unit");
+					Require(RecordWordCount(e.header, e.record) == e.record.size(), "subsurface: RecordWordCount reads the whole record");
+					simples += DecodeRecordHeader(e.header).simple ? 1 : 0;
 					const RecordSurface d = DecodeSurface(e.header, e.guide, e.record);
 					Require(d.extras.size() == 1 && d.extras[0].extensions.size() == 1, "subsurface: count round trip");
 					KindWords expected = x.words;
@@ -1115,7 +1125,8 @@ namespace {
 					++subsurfaces;
 				}
 			}
-			std::printf("subsurface: %d cases\n", subsurfaces);
+			std::printf("subsurface: %d cases, %d simple (layout 11)\n", subsurfaces, simples);
+			Require(simples > 0, "subsurface: some case is a simple pixel");
 		}
 		// DIFFUSE_TRANSMISSION (OP10.5): the interior bit, a words round trip, weight within unorm16 and colour within its 10-bit codes,
 		// and the model folding it as FoldDiffuseTransmission does by hand (rho_t = strength * weight * colour; the diffuse times

@@ -41,14 +41,13 @@
 #endif
 #endif
 
-#if FORM_SURFACE_COMPLEX
+// Every class reads the pool: a complex pixel's record, and layout 11's simple SUBSURFACE pixel's one unit (OP10.8).
 uint FormSurfacePoolLoad(uint address)
 {
     StructuredBuffer<uint> pool = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::RecordPool)];
     return pool[address];
 }
 #define MATERIALS_RECORD_POOL_LOAD(address) FormSurfacePoolLoad(address)
-#endif
 #include "MaterialsShaders/include/surfaceRecord.hlsli"
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
 #if FORM_SURFACE_COMPLEX
@@ -57,9 +56,42 @@ uint FormSurfacePoolLoad(uint address)
 #define FORM_SURFACE_MAX_CLOSURES 1
 #endif
 
-#if FORM_SURFACE_COMPLEX && MATERIALS_REGISTERED_EXTENSIONS
-#define FORM_SURFACE_SUBSURFACE 1
+#if MATERIALS_REGISTERED_EXTENSIONS && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+// OP10.8: a SUBSURFACE pixel of any class (layout 11's simple ones in every permutation).
+#define FORM_SURFACE_SUBSURFACE_ANY 1
 #include "MaterialsShaders/include/slabExtensionSubsurface.hlsli"
+
+// The SUBSURFACE (INTERIOR) words' medium (slabExtensionInterior.hlsli's coefficients).
+void FormSurfaceDecodeSubsurface(uint4 words, out float3 sigmaA, out float3 sigmaS, out float g)
+{
+    sigmaA = float3(SlabInteriorDecodeCoefficient(words.y), SlabInteriorDecodeCoefficient(words.y >> 16), SlabInteriorDecodeCoefficient(words.z));
+    sigmaS = float3(SlabInteriorDecodeCoefficient(words.z >> 16), SlabInteriorDecodeCoefficient(words.w), SlabInteriorDecodeCoefficient(words.w >> 16));
+    g = (float((words.x >> 1) & 0xffffu) - 32767.0f) / 32767.0f;
+}
+
+// The multiple-scattering albedo A of a SUBSURFACE's words (the local fallback's colour).
+float3 FormSurfaceSubsurfaceAlbedo(uint4 words)
+{
+    float3 sigmaA, sigmaS;
+    float g;
+    FormSurfaceDecodeSubsurface(words, sigmaA, sigmaS, g);
+    return SlabSubsurfaceMultipleScatteringAlbedo(sigmaS / max(sigmaA + sigmaS, 1.0e-20f), g);
+}
+
+// A simple SUBSURFACE pixel's words (layout 11: its record's one unit) and their weight, the slot's strength included.
+uint4 FormSurfaceSimpleSubsurfaceWords(uint2 pixel, out float weight)
+{
+    Texture2D<uint> offsets = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::RecordOffset)];
+    const uint4 words = MaterialsSimpleSubsurfaceWords(offsets[pixel]);
+    weight = float((words.x >> 17) & 0x1ffu) * (1.0f / 511.0f) * MaterialsFromUnorm(words.x >> 26, 6u);
+    return words;
+}
+#else
+#define FORM_SURFACE_SUBSURFACE_ANY 0
+#endif
+
+#if FORM_SURFACE_COMPLEX && FORM_SURFACE_SUBSURFACE_ANY
+#define FORM_SURFACE_SUBSURFACE 1
 // The surface's first Slab closure with a SUBSURFACE extension (OP10.6/OP10.7): its index, the extension's words and its weight
 // (times the slot's strength). False for none. The id is tested rather than SLAB_EXTENSION_KIND_SUBSURFACE (D152).
 bool FormSurfaceFindSubsurface(MaterialsLightingSurface s, out uint closure, out uint4 words, out float weight)
@@ -81,14 +113,6 @@ bool FormSurfaceFindSubsurface(MaterialsLightingSurface s, out uint closure, out
         }
     }
     return weight > 0.0f;
-}
-
-// The SUBSURFACE (INTERIOR) words' medium (slabExtensionInterior.hlsli's coefficients).
-void FormSurfaceDecodeSubsurface(uint4 words, out float3 sigmaA, out float3 sigmaS, out float g)
-{
-    sigmaA = float3(SlabInteriorDecodeCoefficient(words.y), SlabInteriorDecodeCoefficient(words.y >> 16), SlabInteriorDecodeCoefficient(words.z));
-    sigmaS = float3(SlabInteriorDecodeCoefficient(words.z >> 16), SlabInteriorDecodeCoefficient(words.w), SlabInteriorDecodeCoefficient(words.w >> 16));
-    g = (float((words.x >> 1) & 0xffffu) - 32767.0f) / 32767.0f;
 }
 
 // OP10.7: while the ray traced subsurface pass runs (PerFrameBuffer.subsurfaceRayTraced, RayTracedSubsurfacePass.h), the local
@@ -207,10 +231,88 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
     }
     s.lightingClass = MATERIALS_LIGHTING_SIMPLE;
 #endif
-    s.simple = SlabMakeSlabClosure(f.diffuseColor, f.perceptualRoughnessUnclamped, f.F0, f.baseDiffuseRoughness, SlabF90FromF0(f.F0), f.normalWS,
+    float3 diffuse = f.diffuseColor;
+#if FORM_SURFACE_SUBSURFACE_ANY
+    // Layout 11 (OP10.8, D149): a simple SUBSURFACE pixel. While the ray traced subsurface pass runs, its local fallback's share
+    // leaves the diffuse (as FormSurfaceFoldSubsurface takes it from a complex pixel's closure).
+    [branch]
+    if ((header & (MATERIALS_HEADER_SIMPLE | MATERIALS_HEADER_SUBSURFACE)) == (MATERIALS_HEADER_SIMPLE | MATERIALS_HEADER_SUBSURFACE))
+    {
+        ConstantBuffer<PerFrameBuffer> subsurfaceFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+        if (subsurfaceFrame.subsurfaceRayTraced != 0u)
+        {
+            float weight;
+            const uint4 words = FormSurfaceSimpleSubsurfaceWords(uint2(f.pixelCoords), weight);
+            diffuse = max(diffuse - weight * FormSurfaceSubsurfaceAlbedo(words), 0.0f.xxx);
+        }
+    }
+#endif
+    s.simple = SlabMakeSlabClosure(diffuse, f.perceptualRoughnessUnclamped, f.F0, f.baseDiffuseRoughness, SlabF90FromF0(f.F0), f.normalWS,
         1.0f, SLAB_SURFACE_NO_COVER);
     return true;
 }
+
+#if FORM_SURFACE_SUBSURFACE_ANY
+// A pass that builds its own fragment (only pixelCoords and viewWS) before FormSurfaceLoad: a simple pixel's closure fields from
+// the guide targets, as GetFragmentInfoCanonicalSurface reads them.
+void FormSurfaceSimpleFragment(inout FragmentInfo f)
+{
+    const uint2 pixel = uint2(f.pixelCoords);
+    Texture2D<float4> baseColorOpacity = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::BaseColorOpacity)];
+    Texture2D<float4> normalRoughness = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::NormalRoughness)];
+    Texture2D<float4> specularAo = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SpecularAo)];
+    Texture2D<float4> emissive = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
+    const float4 nr = normalRoughness[pixel];
+    const float3 sq = specularAo[pixel].rgb;
+    f.diffuseColor = baseColorOpacity[pixel].rgb;
+    f.F0 = sq * sq;
+    f.perceptualRoughnessUnclamped = nr.w;
+    f.baseDiffuseRoughness = saturate(emissive[pixel].a);
+    f.normalWS = normalize(nr.xyz);
+    const float nv = dot(f.normalWS, f.viewWS);
+    f.normalWS = normalize(f.normalWS + max(0.0f, -nv + MIN_N_DOT_V) * f.viewWS);
+}
+
+// OP10.7/OP10.8: the SUBSURFACE a loaded pixel carries (header bit 25): the closure it is on (the entry's specular and normal),
+// its words and its weight (the slot's strength included). A simple pixel's (layout 11) from the guide targets and its record's
+// one unit; a complex pixel's from its tree (FormSurfaceFindSubsurface; a permutation without one finds none). False for none.
+bool FormSurfaceSubsurfaceOf(FormSurface s, uint header, uint2 pixel, out SlabSurfaceClosure closure, out uint4 words, out float weight)
+{
+    closure = s.simple;
+    words = 0u.xxxx;
+    weight = 0.0f;
+    if ((header & MATERIALS_HEADER_SUBSURFACE) == 0u)
+    {
+        return false;
+    }
+    if ((header & MATERIALS_HEADER_SIMPLE) != 0u)
+    {
+        words = FormSurfaceSimpleSubsurfaceWords(pixel, weight);
+        return weight > 0.0f;
+    }
+#if FORM_SURFACE_SUBSURFACE
+    if (s.lightingClass > MATERIALS_LIGHTING_SIMPLE)
+    {
+        uint c;
+        if (!FormSurfaceFindSubsurface(s.lit, c, words, weight))
+        {
+            return false;
+        }
+        closure = s.lit.closures[0];
+        [unroll]
+        for (uint i = 1u; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
+        {
+            if (i == c)
+            {
+                closure = s.lit.closures[i];
+            }
+        }
+        return true;
+    }
+#endif
+    return false;
+}
+#endif
 
 // Every closure and cover on one normal (the stochastic guide's geometric-normal sum). A complex pixel's prepared terms keep
 // their view-side values: an approximation the guide's importance tolerates.

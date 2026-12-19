@@ -56,8 +56,8 @@ bool RtSubsurfaceSimilar(RtSubsurfaceReservoir r, float depth, float3 normal)
     return r.depth > 0.0f && isfinite(r.depth) && abs(r.depth - depth) <= 0.05f * depth && dot(r.normal, normal) > 0.9f;
 }
 
-// The pixel a thread takes: one of the deferred classification's complex pixel lists (Builtin::SlabTiles::PixelList; a pixel with
-// a SUBSURFACE extension is never simple), 64 to a group, or the grid when RT_SUBSURFACE_LIST_BASE is ~0u.
+// The pixel a thread takes: the deferred classification's subsurface pixel list (Builtin::SlabTiles::PixelList from 4x the general
+// base: every SUBSURFACE pixel, any class; OP10.8), 64 to a group, or the grid when RT_SUBSURFACE_LIST_BASE is ~0u.
 bool RtSubsurfaceThreadPixel(uint3 groupId, uint3 groupThreadId, uint3 dispatchThreadId, out uint2 pixel)
 {
     if (RT_SUBSURFACE_LIST_BASE == 0xFFFFFFFFu) {

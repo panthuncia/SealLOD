@@ -1,13 +1,13 @@
 #ifndef MATERIALS_SURFACE_RECORD_HLSLI
 #define MATERIALS_SURFACE_RECORD_HLSLI
 
-// Storage layout 9 on the GPU (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Surface_Gpu.md §3):
+// Storage layout 11 on the GPU (docs/material/Materials_Storage_Layout.md, the normative text; Materials_Surface_Gpu.md §3):
 // the twin of SlabCore's SlabRecord.cpp, bit for bit. A covered pixel is:
 //   - the guide targets: BaseColorOpacity (unorm8: diffuse, coverage), NormalRoughness (half: basis 0, roughness), SpecularAo
 //     (unorm8: sqrt F0, occlusion), Emissive (half: emission, EON sigma). The encoder returns them as floats; the targets
 //     quantize. The decoder takes them as the targets return them.
 //   - the header (R32_UInt);
-//   - a record in the per-frame pool, complex pixels only. Word k of the record whose offset target holds O is at pool word
+//   - a record in the per-frame pool, complex pixels only (and layout 11's simple SUBSURFACE pixels, one unit). Word k of the record whose offset target holds O is at pool word
 //     O + 32 k (MaterialsRecordOffset). The includer defines the pool's accessors:
 //         MATERIALS_RECORD_POOL_STORE(address, value)   (encoder)
 //         MATERIALS_RECORD_POOL_LOAD(address)           (decoder; a uint)
@@ -286,7 +286,17 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
     uint header = MATERIALS_RECORD_LAYOUT_VERSION | MATERIALS_HEADER_WRITTEN | (t.overlay ? MATERIALS_HEADER_OVERLAY : 0u);
     const MaterialsClosure first = t.closures[0];
     const float3 f90Error = abs(first.f90 - MaterialsF90FromF0(first.f0));
-    const bool simple = n == 1u && first.kind == 0u && MaterialsClosureExtensionList(first) == 0u && max(f90Error.x, max(f90Error.y, f90Error.z)) <= 1.0e-6f;
+    const uint firstList = MaterialsClosureExtensionList(first);
+    // Layout 11 (OP10.8, D149): a lone Slab closure whose only extension is SUBSURFACE (an Interior, which lighting skips) is simple
+    // too, lit from the guide targets; its record is the extension's one unit (MaterialsSimpleSubsurfaceWords). Only a writer that
+    // allocated a record passes a tree with an extension (every writer counts one as complex), so the offset is the pixel's.
+#if MATERIALS_REGISTERED_EXTENSIONS && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+    const bool simpleSubsurface = n == 1u && MaterialsExtensionListCount(firstList) == 1u
+        && MaterialsExtensionListKind(firstList, 0u) == MATERIALS_SUBSURFACE_EXTENSION_ID;
+#else
+    const bool simpleSubsurface = false;
+#endif
+    const bool simple = n == 1u && first.kind == 0u && (firstList == 0u || simpleSubsurface) && max(f90Error.x, max(f90Error.y, f90Error.z)) <= 1.0e-6f;
     if (n == 0u || simple)
     {
         if (n == 0u)
@@ -295,6 +305,19 @@ MaterialsEncodedSurface MaterialsEncodeTree(MaterialsTree t, uint offset)
             result.specularAo.rgb = 0.0f.xxx;
         }
         result.header = header | (1u << 4) | MATERIALS_HEADER_SIMPLE | MATERIALS_HEADER_SLAB;
+#if MATERIALS_REGISTERED_EXTENSIONS && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+        if (n == 1u && simpleSubsurface)
+        {
+            uint4 g = t.extensionWords[0][0];
+            g.x = (g.x & ~(63u << 26)) | (MaterialsUnorm(t.extensionStrength[0][0], 6u) << 26);
+            MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, 0u), g.x);
+            MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, 1u), g.y);
+            MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, 2u), g.z);
+            MATERIALS_RECORD_POOL_STORE(MaterialsRecordAddress(offset, 3u), g.w);
+            result.header |= MATERIALS_HEADER_INTERIOR | MATERIALS_HEADER_SUBSURFACE;
+            result.recordWords = 4u;
+        }
+#endif
         return result;
     }
     header |= n << 4;
@@ -537,6 +560,16 @@ MaterialsEncodedSurface MaterialsEncodeSurface(MaterialsForm f, uint offset)
 
 // --- Decoder ---------------------------------------------------------------------------------------------------------------
 
+#ifdef MATERIALS_RECORD_POOL_LOAD
+// Layout 11 (OP10.8): a simple pixel's SUBSURFACE words (header MATERIALS_HEADER_SIMPLE and MATERIALS_HEADER_SUBSURFACE), its
+// record's one unit at `offset`, the slot's strength still in word 0's bits 26-31 (as a complex record stores it).
+uint4 MaterialsSimpleSubsurfaceWords(uint offset)
+{
+    return uint4(MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 0u)), MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 1u)),
+        MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 2u)), MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 3u)));
+}
+#endif
+
 // The canonical tree a pixel stores: guide values as the targets return them, the record read at `offset` (complex pixels).
 // Returns an empty tree (count 0) for background and domain pixels; their emission, coverage and occlusion are still read.
 // The tree code is parsed per token, each token at a constant index, so the result stays in registers.
@@ -567,6 +600,20 @@ MaterialsTree MaterialsDecodeTree(uint header, float4 baseColorOpacity, float4 n
         t.closures[0] = c;
         t.count = 1u;
         t.weight[0] = 1.0f;
+#if MATERIALS_REGISTERED_EXTENSIONS && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+        // Layout 11: a simple pixel's SUBSURFACE, its record's one unit.
+        if ((header & MATERIALS_HEADER_SUBSURFACE) != 0u)
+        {
+            uint4 g;
+            g.x = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 0u));
+            g.y = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 1u));
+            g.z = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 2u));
+            g.w = MATERIALS_RECORD_POOL_LOAD(MaterialsRecordAddress(offset, 3u));
+            t.extensionStrength[0][0] = MaterialsFromUnorm(g.x >> 26, 6u);
+            t.extensionWords[0][0] = uint4(g.x & ~(63u << 26), g.y, g.z, g.w);
+            MaterialsClosureSetExtensionList(t.closures[0], MaterialsExtensionListAppend(0u, MATERIALS_SUBSURFACE_EXTENSION_ID));
+        }
+#endif
         return t;
     }
 

@@ -43,6 +43,7 @@ struct DirectLightContribution
 
 struct LightingOutput { // Lighting + debug info
     float3 lighting;
+    float3 diffuse; // the diffuse lobes' share of lighting, image-based and direct (OP10.8: the screen-space subsurface split)
     uint2 shadowDebugPayload;
 #if defined(PSO_IMAGE_BASED_LIGHTING)
     float3 diffuseIBL;
@@ -330,6 +331,7 @@ LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, LIGHTING_SURFACE 
 {
     ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     LightingOutput output;
+    output.diffuse = 0.0f.xxx;
     float3 lighting = float3(0.0, 0.0, 0.0);
 #if defined(PSO_IMAGE_BASED_LIGHTING)
     // Specular IBL here only when no reflection pass composites it (PSO_SPECULAR_IBL; specularIBL.hlsl otherwise).
@@ -341,12 +343,14 @@ LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, LIGHTING_SURFACE 
     const SlabLightingResponse ibl = LightingSurfaceIBL(surface, fragmentInfo.viewWS, fragmentInfo.bentNormalWS,
         fragmentInfo.diffuseAmbientOcclusion, activeEnvironmentIndex, true, specularIBL, false, 0.0f.xxx);
     lighting += ibl.diffuse + ibl.specular;
+    output.diffuse = ibl.diffuse;
     output.diffuseIBL = ibl.diffuse;
     output.specularIBL = ibl.specular;
 #endif
 
     const DirectLightingResult direct = EvaluateDirectLightingSurface(fragmentInfo, surface, mainCamera, options);
     lighting += direct.lighting;
+    output.diffuse += direct.diffuse;
     output.shadowDebugPayload = VirtualShadowDebugPayload(direct, perFrameBuffer.outputType);
 #if defined(PSO_CLUSTERED_LIGHTING)
     output.clusterIndex = direct.clusterIndex;

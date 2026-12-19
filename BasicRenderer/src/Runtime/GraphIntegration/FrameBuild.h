@@ -188,6 +188,7 @@ struct FrameBuildInputs {
     bool rayTracedSunShadow = false;
     bool rayTracedReflections = false;
     bool rayTracedSubsurface = false; // OP10.7: RayTracedSubsurfacePass.h
+    bool screenSpaceSubsurface = false; // OP10.8: ScreenSpaceSubsurfacePass.h, where the ray traced pass is not built
     bool screenSpaceReflections = false;
     bool lensFlareRayQuery = false;
     // The directional virtual shadow map's renderer-owned resources when the build makes the shadow variant (null otherwise):

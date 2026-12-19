@@ -233,6 +233,11 @@ namespace slab {
 
 		Vec3 ExtrasNormal(const RecordSurface& s, size_t i) { return s.extras.empty() ? Vec3{ 0.0, 0.0, 1.0 } : Normalize(s.extras[i].normal); }
 		bool ExtrasExtended(const RecordSurface& s, size_t i) { return !s.extras.empty() && !s.extras[i].extensions.empty(); }
+		// A closure's extensions are exactly one SUBSURFACE (layout 11's simple subsurface pixel).
+		bool SimpleSubsurface(const RecordSurface& s) {
+			return !s.extras.empty() && s.extras[0].extensions.size() == 1
+				&& s.extras[0].extensions[0].kind == static_cast<ExtensionKind>(kSubsurfaceExtensionId);
+		}
 
 		size_t GuideNormalClosure(const RecordSurface& s, const GuideSets& sets) {
 			size_t best = 0;
@@ -396,7 +401,9 @@ namespace slab {
 			return false;
 		}
 		const SlabParameters& p = s.form.closures[0].parameters;
-		if (p.kind != ClosureKind::Slab || ExtrasExtended(s, 0)) {
+		// Layout 11 (OP10.8, D149): a lone SUBSURFACE extension (an Interior, which lighting skips) keeps the closure simple; its
+		// record is the extension's one unit.
+		if (p.kind != ClosureKind::Slab || (ExtrasExtended(s, 0) && !SimpleSubsurface(s))) {
 			return false;
 		}
 		const Vec3 d = p.f90 - F90FromF0(p.f0);
@@ -485,6 +492,15 @@ namespace slab {
 		if (IsSimpleSurface(s)) {
 			h.simple = true;
 			h.slabClosure = true;
+			if (SimpleSubsurface(s)) {
+				// Layout 11: the SUBSURFACE words with the slot's strength, as a complex record stores them.
+				const RecordExtension& e = s.extras[0].extensions[0];
+				std::array<uint32_t, 8> w = e.words;
+				w[0] = (w[0] & ~kStrengthMask) | (Unorm(e.strength, 6) << kStrengthShift);
+				out.record.insert(out.record.end(), w.begin(), w.begin() + ExtensionWords(kSubsurfaceExtensionId));
+				h.interior = true;
+				h.subsurface = true;
+			}
 			out.header = EncodeRecordHeader(h);
 			return out;
 		}
@@ -640,7 +656,10 @@ namespace slab {
 
 	uint32_t RecordWordCount(uint32_t header, std::span<const uint32_t> record) {
 		const RecordHeader h = DecodeRecordHeader(header);
-		if (h.simple || h.domain || h.closureCount == 0) {
+		if (h.simple) {
+			return h.subsurface ? ExtensionWords(kSubsurfaceExtensionId) : 0; // layout 11: a simple pixel's SUBSURFACE
+		}
+		if (h.domain || h.closureCount == 0) {
 			return 0;
 		}
 		const uint32_t n = h.closureCount;
@@ -667,7 +686,7 @@ namespace slab {
 	RecordSurface DecodeSurface(uint32_t header, const GuideTexels& g, std::span<const uint32_t> record) {
 		const RecordHeader h = DecodeRecordHeader(header);
 		if (h.layoutVersion != kRecordLayoutVersion) {
-			throw std::invalid_argument("DecodeSurface: not a layout 9 header");
+			throw std::invalid_argument("DecodeSurface: not a layout 11 header");
 		}
 		RecordSurface s;
 		s.emission = { FromHalf(g.emissive[0]), FromHalf(g.emissive[1]), FromHalf(g.emissive[2]) };
@@ -692,6 +711,21 @@ namespace slab {
 			p.emission = Splat(0.0);
 			s.form.closures.push_back(c);
 			s.extras.push_back({ basis0 });
+			if (h.subsurface) {
+				// Layout 11: the record is the SUBSURFACE extension's one unit.
+				const uint32_t words = ExtensionWords(kSubsurfaceExtensionId);
+				if (record.size() < words) {
+					throw std::invalid_argument("DecodeSurface: a simple subsurface pixel with a short record");
+				}
+				RecordExtension e;
+				e.kind = static_cast<ExtensionKind>(kSubsurfaceExtensionId);
+				for (uint32_t k = 0; k < words; ++k) {
+					e.words[k] = record[k];
+				}
+				e.strength = FromUnorm(e.words[0] >> kStrengthShift, 6);
+				e.words[0] &= ~kStrengthMask;
+				s.extras[0].extensions.push_back(e);
+			}
 			return s;
 		}
 

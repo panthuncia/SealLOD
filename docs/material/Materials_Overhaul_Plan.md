@@ -2810,6 +2810,54 @@ SaveLab's references are retaken only if its programs change; they are not expec
   grid); deferred with shadow maps builds no BVH for them unless forced. Raster passes pre against post (06c51518) pass the 3% rule;
   the path tracer is 13-15% slower on content without subsurface (D156, from the path-tracer half).
 
+#### As built, OP10.8 (subsurface without hardware ray tracing; 2026-12-19)
+
+- **D149 first, by storage layout 11** (`Materials_Storage_Layout.md`): a lone Slab closure that is simple but for one
+  `SUBSURFACE` extension stays simple: header bits 12, 24 and 25, a record offset and a 4-word record (the extension's unit with
+  the slot's strength in word 0's bits 26-31). Encoders: `surfaceRecord.hlsli` (`simpleSubsurface`) and SlabCore `SlabRecord.cpp`
+  (`SimpleSubsurface`); the decoder appends the extension, so the overlay compose and the CPU twin keep it. `kRecordLayoutVersion`
+  11 is in the program identity hash: every program recompiles once (the demo's cold preprocess took 1460 s). The subsurface
+  passes read the unit from the record (`formSurface.hlsli` `FormSurfaceSubsurfaceOf`, `FormSurfaceSimpleFragment` for a simple
+  pixel's closure from the guide targets). The full-screen subsurface card over the Slab card, local fallback: deferred shading
+  +0.045 ms (+2.9%), stochastic -0.003 (D149 measured +1.69 and +0.98); with the ray traced pass's fold +0.37 / +0.13 ms.
+- **The subsurface pixel list.** The deferred classification (`slabTileClassify.hlsl`) appends every `SUBSURFACE` pixel, any
+  class, to a fifth list (`kSubsurfacePixelsArgsOffset` 88, `kArgsUints` 26, the pixel list 5 x `GeneralPixelListBase`) in every
+  classified dispatch mode. Both subsurface passes dispatch once over it (the ray traced pass dispatched over the four complex
+  lists, which a simple subsurface pixel is no longer in).
+- **The screen-space pass** (`ScreenSpaceSubsurfacePass.h`, `screenSpaceSubsurface.hlsl`, `screenSpaceSubsurface.hlsli`,
+  `screenSpaceSubsurfaceRootConstants.h`). Deferred lighting is not folded in this mode (`subsurfaceRayTraced` stays 0): it
+  shades the local fallback and, for each `SUBSURFACE` pixel, writes its diffuse light per unit albedo E = D / max(p0, w A)
+  (`LightingOutput.diffuse`, with the stochastic shade's diffuse in stochastic mode; W222) to an RGBA16F target and the
+  multiple-scattering profile (w x its share, d per channel, the normal) to an RGBA32_UINT target (root constants 30 and 31; ~0u
+  without the pass). In deferred with virtual shadow maps the sun from behind adds its transmission through the thickness to the
+  sun (the receiver's light-view depth less the clipmap's nearest occluder, T(t) = (e^-t/d + 3 e^-t/3d) / 4, Golubev 2018) into
+  E and its local share to the light (W223). The pass, after lighting: taps on a disc facing the view at the pixel's depth, a
+  channel by its energy share, the radius from that channel's profile (`SlabSubsurfaceSampleRadius`, the profile's inverse CDF,
+  OP10.7's profile, not forked), golden-angle angles turned per pixel and frame; each tap weighted by the profile at
+  sqrt(r^2 + dz^2) over the sampling density (depth-aware), normalized per channel over the taps that landed on subsurface pixels;
+  4 to 64 taps from the per-tap relative variance the temporal moments hold (Xie et al. 2020; 64 without history; the floor is 4,
+  not 8: W226); temporal accumulation up to 16 frames by the motion vectors where last frame's depth is within 2% (W224). It adds
+  w E_ms (diffusion - E(x)) to the HDR target: single scattering stays local in lighting.
+- **Choice.** The ray traced pass where it is built (clustered ray tracing, `enableRayTracedSubsurface`, and the BVH: deferred
+  with shadow maps needs `BR_RT_SUBSURFACE=1`, W214); otherwise the screen-space pass (`enableScreenSpaceSubsurface`, default on,
+  `BR_SS_SUBSURFACE=0` off); never under the path tracer. `BR_RT_SUBSURFACE=0` selects the screen-space pass for comparison;
+  `BR_DISABLE_CLOD_RAY_TRACING=1` (DeviceManager) runs as on a GPU without clustered ray tracing (W225). Subsurface.cs's local
+  step turns both settings off and restores them as the launch set them; `SUBSURFACE_STEPS` picks plain steps.
+- **Checks** (`scripts/gates/op10_8.json`, `check_subsurface_raster` technique "ss"; run 20261219_053026): the screen-space pass
+  against the walk, deferred / stochastic: slab 1.009 / 1.008, sphere 0.884 / 0.876 (allowed slab 0.90-1.10, sphere 0.75-1.10);
+  against OP10.7's pass on the same frames: slab 1.046, sphere 1.18 (the screen-space pass is nearer the walk on the sphere, where
+  the ray traced pass is 0.746 of it; allowed 0.95-1.10 and 1.05-1.30); the scale sweep 0.76, 0.81, 0.88, 0.97 at x0.25-x2
+  (floors 0.65, 0.70, 0.75, 0.85: thin geometry loses most, the light carried round a small sphere's back is off screen); the
+  turning fixtures 0.001-0.009 over their twins (at most 0.03); the no ray tracing launch equal to the comparison launch (slab
+  1.000, sphere 1.000, L1 0.016) with 0 compiles; baselines, translucency and the ray traced pass's checks unchanged (slab 0.965,
+  sphere 0.747). One failure: `subsurface`'s stochastic `empty` step captures the previous step's objects (D159, reproduced 4 of 4
+  on this tree, also with the screen-space pass off; not with the settings left alone).
+- **Cost** (statistical profiler, the full-screen card at 2560x1600): the pass 1.54-1.57 ms (2.41 with the 8-tap floor, 16.7 at
+  64 taps), the split in deferred shading +1.22 ms with virtual shadow maps (0.64 of it the transmission lookup) and +0.35 in
+  stochastic: 2.8 ms and 1.9 ms in all, about 0.7 and 0.5 ms at owner Q5's 1080p half covered (budget 1.5; OP10.7's pass is
+  7.7 + 1.3 ms, D157). On content without subsurface the pass costs 0.003 ms (an empty list); raster passes pre against post
+  (the pre bundle is c942ebd, OP10.6) pass the 3% rule (deferred shading -0.4 to +1.0%); `PathTrace` +12.7-12.9% is D156's.
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and
@@ -3131,6 +3179,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10.5 (thin-walled and diffuse transmission) | Done 2026-12-18; D139, D140, D141 open (D143 and D144 fixed after it, D145 opened) | §11.7 "As built, OP10.5". **Built:** the Slab kind's diffuse transmission lobe and the built-in `DIFFUSE_TRANSMISSION` Interior extension (id 30; no layout change), lit from behind in deferred, stochastic, image-based light and the path tracer (`PATH_TRACE_INTERIOR_THIN`, payload 108 bytes); KHR_materials_diffuse_transmission, OpenPBR thin-walled subsurface and standard_surface `thin_walled`; the thin medium's offline half (Kubelka-Munk, slab walk, 16^4 table, 256 KiB, CPU lookup 41 ns; the cover kind is D139); the `translucency` scenario and check. **Fixed:** D142 (a retire drain every frame kept scripts from settling). **A/B:** leaf and lampshade within 0.008 of path traced in deferred_vsm, stochastic and RT shadows; D144's glTF row outside its bound (since recorded, not judged: W203). **Cost:** content without transmission within 3% in raster; a full-screen translucent card +2.9 ms deferred, +1.1 ms stochastic (Q5 missed); registers unchanged. **Rows:** D139-D144, W188-W200. Gate: `scripts/gates/op10_5.json`. |
 | OP10.6 (subsurface: parameters, local fallback, path-traced reference) | Built 2026-12-18; D146 fixed; D147-D151 opened; **the full gate fails on D150** (contributor-coat loses the device) | §11.7 "As built, OP10.6". **Built:** the built-in `SUBSURFACE` Interior extension (id 31; OpenPBR §3.1.2 conversion on the CPU and GPU, bit for bit; storage layout 10, header bit 25); OpenPBR and standard_surface volumetric subsurface and glTF `BR_materials_subsurface` (scene cache material version 11); the local fallback in the lowering (base colour A, every raster consumer); the path tracer's random walk (HG phase, channel CDF, diffuse exit; payload 124 bytes; `BR_PT_SUBSURFACE_FALLBACK`); `SlabSubsurfaceTests` (Monte Carlo slab, Burley, Kulla-Conty recorded); the `subsurface` scenario and check. **Fixed:** D146 (the demo's partial preprocess behind `ShaderArtifactCompilation.h`; the boundary audit passes, no exception). **A/B:** walk against fallback on the thick slab 0.988; raster fallback within 0.003 of path traced; raster subsurface within 0.0025 of its twin. **Cost:** content without subsurface within 3% in raster, deferred registers 252.0 to 252.3; path tracer 14-16% slower (D147, not judged); a full-screen subsurface card +1.69 ms deferred, +0.98 stochastic (general class, D149). **Full gate** (run 20261218_223901; its pre side was not HEAD): post demo, SaveLab and cost pass but for D150, D151, terrain's layers steps (D134) and SaveLab terrain-pt (awaits the owner). **Rows:** D147-D151, W204-W209. Gate: `scripts/gates/op10_6.json`. |
 | OP10.7 (subsurface on hardware ray tracing) | Built 2026-12-19; D150, D152 and D154 fixed; D153 and D155-D159 open | §11.7 "As built, OP10.7". **Built:** the multiple-scattering-only Burley profile fitted to the walk (g included), `slabSubsurfaceHybrid.hlsli`, the path tracer's hybrid (the walk behind `BR_PT_SUBSURFACE_WALK=1`), raster's ray traced subsurface pass in deferred and stochastic (ReSTIR on the refraction direction, albedo demodulation, a 5x5 bilateral filter and bilinear temporal accumulation, over the classification's complex pixel lists). **Gate:** `op10_7.json` run 20261219_035910: raster and path-traced hybrids against the walk per fixture, the scale sweep, the turning fixtures, 0 compiles; cost recorded against Q5 (D157, over budget) and the 3% rule (raster unchanged; the path tracer's D156). SaveLab skipped (D155 at OP10.9's close-out). |
+| OP10.8 (subsurface without hardware ray tracing) | Built 2026-12-19; D149 fixed (layout 11); D159 recurs (open) | §11.7 "As built, OP10.8". **Built:** storage layout 11 (simple subsurface pixels), the classification's subsurface pixel list, the screen-space pass (split in deferred, Burley disc importance-sampled by OP10.7's profile, depth-aware, 4-64 adaptive taps, temporal accumulation, VSM sun transmission), chosen where the ray traced pass is not built; `BR_DISABLE_CLOD_RAY_TRACING=1`. **Gate:** `scripts/gates/op10_8.json`, run 20261219_053026: walk slab 1.009 / sphere 0.884, sweep 0.76-0.97, motion excess <= 0.009, no-RT launch equal with 0 compiles; fails only on D159 (subsurface stochastic empty step), RendererBuildInputAudit (the new pass header untracked) and PathTrace (D156). **Cost:** pass 1.55 ms + split 1.22 / 0.35 ms on the full-screen card. W222-W226. |
 | OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
 
 Open issues (not blocking a gate):

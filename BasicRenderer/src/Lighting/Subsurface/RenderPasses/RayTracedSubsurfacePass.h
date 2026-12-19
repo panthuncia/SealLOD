@@ -51,8 +51,8 @@ struct RayTracedSubsurfaceFrame {
 struct RayTracedSubsurfaceBindings {
 	bool resolve = false;
 	uint32_t flags = 0u;
-	// The deferred classification's pixel lists (pixels modes): the passes dispatch over the complex lists only, so content
-	// without subsurface (or without complex pixels) costs nearly nothing; otherwise the grid.
+	// The deferred classification's subsurface pixel list (OP10.8; every classified mode): content without subsurface costs nearly
+	// nothing; otherwise the grid.
 	bool lists = false;
 	org::ResourceBindingToken tileArgs;
 	br::CommandSignatureState signature;
@@ -97,7 +97,7 @@ public:
 		{
 			using br::render::slab_tiles::DeferredDispatch;
 			const auto dispatch = br::render::slab_tiles::ReadDeferredDispatch();
-			bindings.lists = dispatch == DeferredDispatch::Pixels || dispatch == DeferredDispatch::PixelsGrid;
+			bindings.lists = dispatch != DeferredDispatch::Grid;
 			if (bindings.lists) {
 				bindings.tileArgs = builder.IndirectArguments(Builtin::SlabTiles::TileArgs);
 				bindings.signature = br::render::DeclareCommandSignature(br::render::RawDispatchCommandSignature());
@@ -166,17 +166,13 @@ public:
 			br::render::DispatchCompute(recording, bindings.pipeline, constants, (frame.width + 7u) / 8u, (frame.height + 7u) / 8u);
 			return;
 		}
-		// The small, general, general4 and single pixel lists (SlabTileClassificationPasses.h, GeneralPixelListBase).
+		// The subsurface pixel list (OP10.8: every SUBSURFACE pixel, any class; SlabTileClassificationPasses.h, GeneralPixelListBase).
 		using namespace br::render::slab_tiles;
 		const auto grid = TileGrid({ frame.width, frame.height });
 		const uint32_t base = GeneralPixelListBase(std::max(grid.x * grid.y, 1u));
 		constants[RT_SUBSURFACE_LIST_SRV] = recording.Index(bindings.pixelList);
-		const std::array<std::pair<uint64_t, uint32_t>, 4> listed{ { { kSmallPixelsArgsOffset, 0u }, { kGeneralPixelsArgsOffset, base },
-			{ kGeneral4PixelsArgsOffset, 2u * base }, { kSinglePixelsArgsOffset, 3u * base } } };
-		for (const auto& [offset, first] : listed) {
-			constants[RT_SUBSURFACE_LIST_BASE] = first;
-			br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.signature, bindings.tileArgs, offset);
-		}
+		constants[RT_SUBSURFACE_LIST_BASE] = 4u * base;
+		br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.signature, bindings.tileArgs, kSubsurfacePixelsArgsOffset);
 	}
 
 private:
