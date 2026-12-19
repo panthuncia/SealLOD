@@ -198,6 +198,9 @@ def transmission_fixtures(here):
                   at 0.3 m), nested; the water's inner walls lie 5 cm inside the glass's
       pane        upright double-sided quad 0.8 x 0.8, thin-walled, roughness 0.1, base (0.8, 0.95, 1.0): straight through
       prism       sphere r 0.3, roughness 0, IOR 1.6, thick, KHR_materials_dispersion 1.0 (V_d 20): colour fringes in the path tracer
+      card        the pane's material on the coverage card's quad (1.2 x 1.2), for the gate's cost case optical-transmission-gltf
+                  (D163: the forward shade's refraction on a card that fills the view; card_opaque.glb is its baseline);
+                  Transmission.cs does not place it
     and backdrop.glb, an upright checker card behind them."""
     out = here / "transmission"
     out.mkdir(exist_ok=True)
@@ -235,6 +238,7 @@ def transmission_fixtures(here):
         "absorber": (box(0.5, 0.4, 0.4), (1.0, 1.0, 1.0), 0.05, 1.5, 0.4, ((0.9, 0.45, 0.2), 0.25), 0.0),
         "pane": (quad(0.8, 0.8), (0.8, 0.95, 1.0), 0.1, 1.5, 0.0, None, 0.0),
         "prism": (sphere(0.3), (1.0, 1.0, 1.0), 0.0, 1.6, 0.6, None, 1.0),
+        "card": (quad(1.2, 1.2), (0.8, 0.95, 1.0), 0.1, 1.5, 0.0, None, 0.0),
     }
     for name, (mesh, base, roughness, ior, thickness, attenuation, dispersion) in objects.items():
         for opaque in (True, False):
@@ -242,7 +246,7 @@ def transmission_fixtures(here):
                 m, used = pbr(base, max(roughness, 0.05), 0.0), ()
             else:
                 m, used = glass_material(base, roughness, ior, thickness, attenuation, dispersion)
-            m["doubleSided"] = name == "pane"
+            m["doubleSided"] = name in ("pane", "card")
             file = f"{name}_opaque.glb" if opaque else f"{name}.glb"
             write_glb(out / file, Path(file).stem, mesh, m, extensions_used=used)
             written.append(f"transmission/{file}")
