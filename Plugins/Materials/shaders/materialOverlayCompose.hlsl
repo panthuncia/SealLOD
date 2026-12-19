@@ -562,10 +562,31 @@ void ComposeFieldCS(uint3 id : SV_DispatchThreadID)
     MaterialsComposeStore(pixel, result == 1u, tree);
 }
 #else
+// The form pass's occupancy cap (D150, Materials_Cutover.md W210). The plan's ops index the form by run-time node ids, so the
+// form lives in local memory, and the op loop inlines every op and every registered kind's dispatch: the kernel's local memory
+// (its arrays and the driver's spills) is large, and a driver reserves it for every thread it can keep resident when the pipeline
+// launches, whether or not a thread runs. On the RTX 5070 Laptop (driver 621.14) OP10.6's SUBSURFACE kind tipped that reservation
+// over what the driver could provide: the first ExecuteIndirect of the pipeline removed the device, with no thread executing
+// (an opaque early return still did), no page fault and no breadcrumb. Reserving MATERIALS_COMPOSE_FORM_OCCUPANCY_WORDS of
+// groupshared memory caps the groups resident per SM (the driver then also allows the kernel more registers, so it spills less),
+// and the reservation shrinks with them; the form region is a few pixels, so its occupancy does not matter. The words are read and
+// written only on a dispatch no host issues (a count of 0xFFFFFFFF), which keeps the compiler from dropping them.
+#define MATERIALS_COMPOSE_FORM_OCCUPANCY_WORDS 4352u // 17 KiB: two groups per SM where 48 KiB is shared between them
+groupshared uint MaterialsComposeFormOccupancy[MATERIALS_COMPOSE_FORM_OCCUPANCY_WORDS];
+
 [shader("compute")]
 [numthreads(MATERIALS_COMPOSE_LIST_GROUP, 1, 1)]
 void ComposeFormCS(uint3 id : SV_DispatchThreadID)
 {
+    if (IndirectCommandSignatureRootConstant1 == 0xFFFFFFFFu)
+    {
+        MaterialsComposeFormOccupancy[id.x % MATERIALS_COMPOSE_FORM_OCCUPANCY_WORDS] = id.x;
+        GroupMemoryBarrierWithGroupSync();
+        if (MaterialsComposeFormOccupancy[(id.x + 1u) % MATERIALS_COMPOSE_FORM_OCCUPANCY_WORDS] == 0u)
+        {
+            return;
+        }
+    }
     uint entry;
     const bool listed = MaterialsComposeEntry(id.x, entry);
     MaterialsTree tree = MaterialsTreeEmpty();
