@@ -543,6 +543,32 @@ void Renderer::Update(float elapsedSeconds) {
 			(void)m_sceneIngestionServices.sceneAssetRequests->ActivatePublishedTerrainState(
 				m_context.publishedRendererState);
 		}
+		// CLod's transparent geometry on demand (SetCLodAlphaOnDemand, D141): once, when the published scene first has a CLod
+		// transparent workload.
+		if (m_clodAlphaOnDemand && m_context.publishedRendererState) {
+			const auto indirect = m_context.publishedRendererState->indirectWorkloads.payload.Get<br::render::PublishedIndirectState>();
+			const bool transparent = indirect && std::ranges::any_of(indirect->workloads, [](const br::render::PublishedIndirectWorkload& w) {
+				return w.count != 0u && w.key.renderPhase == Engine::Primary::CLodTransparentPass;
+			});
+			if (transparent) {
+				m_clodAlphaOnDemand = false;
+				spdlog::info("Renderer: the scene has blended CLod geometry; adding CLod's transparent geometry (ClusterLodAlphaTechnique)");
+				const auto add = [](br::pipeline::PipelineRecipe& recipe) {
+					if (recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>()) return false;
+					recipe.AddAfter<br::pipeline::ClusterLodAlphaTechnique, br::pipeline::ClusterLodTechnique>(
+						recipe.Options<br::pipeline::ClusterLodTechnique>());
+					return true;
+				};
+				if (m_pathTracing) {
+					// The path-traced recipe has no transparent geometry (MakePathTracedRecipe): the raster recipe waiting for raster to
+					// come back gets it, as the shadows setting edits it.
+					if (m_rasterRecipeBeforePathTracing) add(*m_rasterRecipeBeforePathTracing);
+				} else {
+					auto recipe = GetPipelineRecipeForMutation();
+					if (add(recipe)) RequestPipelineReplacement(std::move(recipe));
+				}
+			}
+		}
     });
 
 	// Final material bindings are published only after the reusable frame slot is

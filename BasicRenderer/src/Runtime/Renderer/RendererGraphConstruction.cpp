@@ -1738,6 +1738,9 @@ uint32_t Renderer::RecipeChangeHostEpochs(const br::pipeline::PipelineRecipe& be
         else mask = br::render::FrameRevisions::kAllEpochs;
         if (id == PathTracing) mask |= br::render::HostEpochMaskOf({ br::render::kPostEpoch });
         if (id == Bloom) mask |= br::render::HostEpochMaskOf({ br::render::kOverlayEpoch });
+        // CLod's transparent geometry changes other techniques' declarations (the light grid's forward runs,
+        // BuildLightClusteringPipeline) and the CLod context the other epochs share: every epoch (D141's on-demand add).
+        if (id == ClusterLodAlpha) mask = br::render::FrameRevisions::kAllEpochs;
     };
     const auto find = [](const br::pipeline::PipelineRecipe& recipe, br::pipeline::TechniqueId id) -> const br::pipeline::TechniqueEntry* {
         for (const auto& entry : recipe.Techniques()) if (entry.id == id) return &entry;

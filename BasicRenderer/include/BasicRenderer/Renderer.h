@@ -347,6 +347,10 @@ public:
     bool RequestCLodInspectionFrame(std::function<void(CLodInspectionFrame&&)> done) { return StartCLodInspectionFrame(std::move(done)) != nullptr; }
     const org::RenderGraph* GetRenderGraph() const { return currentRenderGraph; }
     bool RequestPipelineReplacement(br::pipeline::PipelineRecipe recipe);
+    // CLod's transparent geometry on demand (Materials_Cutover.md D141): the recipe gains ClusterLodAlphaTechnique, with the
+    // opaque CLod technique's options, the first frame the published scene has a CLod transparent workload. Without it a blended
+    // object has no pass that draws it; with it always on, a scene without blended content pays its empty passes (~0.35 ms).
+    void SetCLodAlphaOnDemand(bool onDemand) { m_clodAlphaOnDemand = onDemand; }
     void StartAsyncStateGraphTrace(br::render::AsyncStateGraphTraceConfig config = {});
     [[nodiscard]] bool AsyncStateGraphTraceActive() const;
     br::render::AsyncStateGraphTraceReport StopAsyncStateGraphTraceAndWriteReport(
@@ -952,6 +956,7 @@ private:
 	bool m_gtaoEnabled = true;
 	bool m_occlusionCulling = true;
     bool m_bloom = false;
+    bool m_clodAlphaOnDemand = false; // SetCLodAlphaOnDemand
     bool m_jitter = true;
 	bool m_screenSpaceReflections = false;
     bool m_rayTracedReflections = false;

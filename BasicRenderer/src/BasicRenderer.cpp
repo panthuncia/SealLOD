@@ -2559,9 +2559,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (exampleContributor) spdlog::info("Demo: example surface contributor");
     if (demoPreprocess) return RunDemoPreprocess(commandLine, exampleProvidersShaders);
     const auto hairRuntime = std::make_shared<br::hair::HairRuntime>();
-    // Opt-in: BR_DEMO_CLOD_ALPHA=1 adds CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode).
+    // CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode): BR_DEMO_CLOD_ALPHA=1 from the start, =0 never;
+    // unset, on demand: added when the scene first has blended CLod geometry (Renderer::SetCLodAlphaOnDemand; Materials_Cutover.md
+    // D141: without it blended objects draw nothing in raster).
     br::pipeline::DemoPipelineOptions demoPipelineOptions;
-    if (const char* alpha = std::getenv("BR_DEMO_CLOD_ALPHA")) demoPipelineOptions.clodAlpha = alpha[0] == '1';
+    const char* clodAlphaSwitch = std::getenv("BR_DEMO_CLOD_ALPHA");
+    if (clodAlphaSwitch) demoPipelineOptions.clodAlpha = clodAlphaSwitch[0] == '1';
     // Opt-in: BR_DEMO_TERRAIN_RVT=1 adds terrain RVT, which CLod's Reyes passes need.
     if (const char* rvt = std::getenv("BR_DEMO_TERRAIN_RVT")) demoPipelineOptions.terrainRvt = rvt[0] == '1';
     auto pipelineRecipe = br::pipeline::MakeBasicRendererDemoPipeline(demoPipelineOptions);
@@ -2582,7 +2585,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         spdlog::info("Demo: ProceduralWind added (strength {}, gust {}, direction {} {}).", strength, gust, x, y);
     }
     // Opt-in: BR_DEMO_OIT_SAMPLE="x,y,z[,ringRadius]" adds the transparency module's sample provider (a ring of glass spheres
-    // there, composited through AVBOIT beside CLod's transparent geometry). Needs BR_DEMO_CLOD_ALPHA=1, which brings the
+    // there, composited through AVBOIT beside CLod's transparent geometry). Needs CLod's transparent geometry (BR_DEMO_CLOD_ALPHA=1), which brings the
     // transparency module in.
     if (const char* sample = std::getenv("BR_DEMO_OIT_SAMPLE")) {
         OitSampleSpheresOptions sampleOptions;
@@ -2607,6 +2610,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         if (!br::example_contributor::AddBrExampleContributorExtension(pipelineRecipe, &moduleHost, &error))
             spdlog::error("Demo: the example surface contributor is not added: {}", error);
     }
+    renderer.SetCLodAlphaOnDemand(clodAlphaSwitch == nullptr);
     renderer.Initialize(hwnd, x_res, y_res, std::move(pipelineRecipe));
     hairRuntime->Initialize(std::make_shared<br::hair::BrHairSceneSource>(renderer), &moduleHost);
     spdlog::info("Renderer initialized.");

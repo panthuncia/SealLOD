@@ -334,6 +334,16 @@ public:
         return *this;
     }
 
+    // Add, placed right after TAfter's entry (at the end without one): where a recipe built with it would have it, for a
+    // technique the graph declares in recipe order (Renderer::SetCLodAlphaOnDemand).
+    template<typename TTechnique, typename TAfter>
+    PipelineRecipe& AddAfter(typename TTechnique::Options options = {}) {
+        Add<TTechnique>(std::move(options));
+        const auto after = std::find_if(m_techniques.begin(), m_techniques.end(), [](const TechniqueEntry& entry) { return entry.id == TAfter::Id; });
+        if (after != m_techniques.end()) std::rotate(after + 1, m_techniques.end() - 1, m_techniques.end());
+        return *this;
+    }
+
     PipelineRecipe& AddTechnique(std::shared_ptr<const IRenderTechnique> technique);
 
     template<typename TTechnique>
@@ -413,7 +423,8 @@ namespace Slots {
 
 // The demo's optional stages.
 struct DemoPipelineOptions {
-    // CLod's transparent geometry (ClusterLodAlphaTechnique: deep visibility or the transparency module's AVBOIT).
+    // CLod's transparent geometry (ClusterLodAlphaTechnique: deep visibility or the transparency module's AVBOIT) from the start.
+    // Without it a blended object has no pass that draws it, unless the renderer adds it on demand (Renderer::SetCLodAlphaOnDemand).
     bool clodAlpha = false;
     // Terrain RVT (TerrainRvtTechnique). CLod's Reyes passes read its resources, so a demo run with Reyes (the
     // clodDisableReyesRasterization setting off) needs it.
