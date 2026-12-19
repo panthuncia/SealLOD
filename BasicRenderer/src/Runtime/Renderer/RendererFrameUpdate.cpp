@@ -589,6 +589,7 @@ void Renderer::Update(float elapsedSeconds) {
         if (const auto* textureStreaming = m_pMaterialManager ? m_pMaterialManager->GetTextureStreamingManager() : nullptr)
             resourceManager.SetTextureImageTableDescriptorIndex(
                 textureStreaming->PublishedImageTableDescriptorIndex(m_context.publishedRendererState));
+        resourceManager.SetSubsurfaceRayTraced(m_rayTracedSubsurfaceBuilt.load(std::memory_order_acquire));
         const uint32_t requestedDebugLight = settings.getSettingGetter<uint32_t>(VsmDebugLightSettingName)();
         const uint32_t vsmDebugLightIndex =
             std::ranges::find(debugLightIndices, requestedDebugLight) != debugLightIndices.end() ? requestedDebugLight : sun.lightIndex;

@@ -57,6 +57,8 @@ public:
 	void SetActiveEnvironmentIndex(unsigned int index) { perFrameCBData.activeEnvironmentIndex = index; }
 	void SetOutputType(unsigned int type) { perFrameCBData.outputType = type; }
 	void SetTextureImageTableDescriptorIndex(unsigned int index) { perFrameCBData.textureImageTableDescriptorIndex = index; }
+	// OP10.7: whether the graph runs the ray traced subsurface pass (PerFrameCB::subsurfaceRayTraced).
+	void SetSubsurfaceRayTraced(bool enabled) { perFrameCBData.subsurfaceRayTraced = enabled ? 1u : 0u; }
 	// Any thread: holds material programs' `time` at `seconds` (scenarios that compare frames), or lets it run again from there.
 	void HoldMaterialTime(std::optional<double> seconds) {
 		m_materialTimeHold.store(seconds.value_or(-1.0), std::memory_order_release);

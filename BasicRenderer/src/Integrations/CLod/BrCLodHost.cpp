@@ -143,7 +143,7 @@ namespace br::render {
 	}
 
 	bool CLodRtHitShader(const std::wstring& file, const std::wstring& target) {
-		static const std::array<std::wstring_view, 6> files{ L"Shaders/Lighting/rayTracedShadows.hlsl",
+		static const std::array<std::wstring_view, 7> files{ L"Shaders/Lighting/rayTracedShadows.hlsl", L"Shaders/Lighting/rayTracedSubsurface.hlsl",
 			L"Shaders/Reflections/rayTracedReflections.hlsl", L"Shaders/PostProcessing/lensFlareSources.hlsl",
 			L"StochasticShaders/stochasticTrace.hlsl", L"StochasticShaders/stochasticReference.hlsl", L"CLodShaders/rayTracedVisibility.hlsl" };
 		return target == L"cs_6_10" && std::find(files.begin(), files.end(), file) != files.end();

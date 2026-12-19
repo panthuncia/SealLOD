@@ -955,6 +955,9 @@ private:
     bool m_jitter = true;
 	bool m_screenSpaceReflections = false;
     bool m_rayTracedReflections = false;
+    bool m_rayTracedSubsurface = true; // OP10.7: enableRayTracedSubsurface
+    bool m_rayTracedSubsurfaceForced = false; // OP10.7: BR_RT_SUBSURFACE=1, the BVH for the subsurface pass alone
+    std::atomic<bool> m_rayTracedSubsurfaceBuilt{ false }; // The latest graph built the subsurface pass (PerFrameCB::subsurfaceRayTraced).
     bool m_pathTracing = false;
     std::shared_ptr<PathTraceState> m_pathTraceState; // The current graph's, when it path traces.
     std::shared_ptr<br::lens::LensManager> m_lensManager; // The path tracer's physical lens.

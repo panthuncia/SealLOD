@@ -105,4 +105,49 @@ float3 SlabSubsurfaceProbeWeight(float3 offset, float3 nx, float3 n, float3 t, f
     return p.energy * SlabSubsurfaceBurleyArea(length(offset), p.d) / max(SlabSubsurfaceProbeDensity(offset, nx, n, t, b, p, q), 1.0e-30f);
 }
 
+// ---- The traced orders' sampling (the path tracer's walk keeps its own copies in pathTrace.lib.hlsl) ----------------------------
+
+// An orthonormal basis around n (Duff et al. 2017).
+void SlabSubsurfaceBasis(float3 n, out float3 t, out float3 b)
+{
+    const float sign = n.z >= 0.0f ? 1.0f : -1.0f;
+    const float a = -1.0f / (sign + n.z);
+    const float c = n.x * n.y * a;
+    t = float3(1.0f + sign * n.x * n.x * a, sign * c, -sign * n.x);
+    b = float3(c, sign + n.y * n.y * a, -n.y);
+}
+
+// A Henyey-Greenstein direction around w (the direction of travel), u in [0, 1)^2.
+float3 SlabSubsurfaceSampleHg(float3 w, float g, float2 u)
+{
+    float cosTheta;
+    if (abs(g) < 1.0e-3f) {
+        cosTheta = 1.0f - 2.0f * u.x;
+    }
+    else {
+        const float q = (1.0f - g * g) / (1.0f - g + 2.0f * g * u.x);
+        cosTheta = clamp((1.0f + g * g - q * q) / (2.0f * g), -1.0f, 1.0f);
+    }
+    const float sinTheta = sqrt(max(1.0f - cosTheta * cosTheta, 0.0f));
+    const float phi = 6.28318530718f * u.y;
+    float3 t, b;
+    SlabSubsurfaceBasis(w, t, b);
+    return normalize(t * (sinTheta * cos(phi)) + b * (sinTheta * sin(phi)) + w * cosTheta);
+}
+
+// The channel probabilities of one-sample spectral MIS: proportional to the positive weights, uniform without any.
+float3 SlabSubsurfaceChannelProbabilities(float3 weights)
+{
+    const float3 positive = max(weights, 0.0f.xxx);
+    const float sum = positive.x + positive.y + positive.z;
+    return sum > 0.0f ? positive / sum : (1.0f / 3.0f).xxx;
+}
+
+// A free flight in the channel picked by p (u.x), of extinction sigmaT (u.y).
+float SlabSubsurfaceFlight(float3 sigmaT, float3 p, float2 u)
+{
+    const float sigma = u.x < p.x ? sigmaT.x : (u.x < p.x + p.y ? sigmaT.y : sigmaT.z);
+    return -log(max(1.0f - u.y, 1.0e-30f)) / max(sigma, 1.0e-20f);
+}
+
 #endif // SLAB_SUBSURFACE_HYBRID_HLSLI

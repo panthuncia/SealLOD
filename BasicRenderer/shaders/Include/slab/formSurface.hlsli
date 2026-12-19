@@ -57,6 +57,66 @@ uint FormSurfacePoolLoad(uint address)
 #define FORM_SURFACE_MAX_CLOSURES 1
 #endif
 
+#if FORM_SURFACE_COMPLEX && MATERIALS_REGISTERED_EXTENSIONS
+#define FORM_SURFACE_SUBSURFACE 1
+#include "MaterialsShaders/include/slabExtensionSubsurface.hlsli"
+// The surface's first Slab closure with a SUBSURFACE extension (OP10.6/OP10.7): its index, the extension's words and its weight
+// (times the slot's strength). False for none. The id is tested rather than SLAB_EXTENSION_KIND_SUBSURFACE (D152).
+bool FormSurfaceFindSubsurface(MaterialsLightingSurface s, out uint closure, out uint4 words, out float weight)
+{
+    closure = 0u;
+    words = 0u.xxxx;
+    weight = 0.0f;
+    [unroll]
+    for (uint c = 0u; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c) {
+        const uint list = s.extensionList[c];
+        [unroll]
+        for (uint k = 0u; k < MATERIALS_EXTENSION_SLOTS; ++k) {
+            if (weight == 0.0f && s.closures[c].weight > 0.0f && s.closures[c].kind == SLAB_CLOSURE_KIND_SLAB && k < MaterialsExtensionListCount(list)
+                && MaterialsExtensionListKind(list, k) == MATERIALS_SUBSURFACE_EXTENSION_ID) {
+                closure = c;
+                words = s.extensionWords[c][k * MATERIALS_EXTENSION_SLOT_UNITS];
+                weight = float((words.x >> 17) & 0x1ffu) * (1.0f / 511.0f) * saturate(s.extensionStrength[c][k]);
+            }
+        }
+    }
+    return weight > 0.0f;
+}
+
+// The SUBSURFACE (INTERIOR) words' medium (slabExtensionInterior.hlsli's coefficients).
+void FormSurfaceDecodeSubsurface(uint4 words, out float3 sigmaA, out float3 sigmaS, out float g)
+{
+    sigmaA = float3(SlabInteriorDecodeCoefficient(words.y), SlabInteriorDecodeCoefficient(words.y >> 16), SlabInteriorDecodeCoefficient(words.z));
+    sigmaS = float3(SlabInteriorDecodeCoefficient(words.z >> 16), SlabInteriorDecodeCoefficient(words.w), SlabInteriorDecodeCoefficient(words.w >> 16));
+    g = (float((words.x >> 1) & 0xffffu) - 32767.0f) / 32767.0f;
+}
+
+// OP10.7: while the ray traced subsurface pass runs (PerFrameBuffer.subsurfaceRayTraced, RayTracedSubsurfacePass.h), the local
+// fallback's share leaves the diffuse: closure c's albedo loses w A (as the path tracer's PathTraceSubsurfaceFold takes it), and
+// the pass adds what enters the medium after lighting.
+void FormSurfaceFoldSubsurface(inout MaterialsLightingSurface lit)
+{
+    uint closure;
+    uint4 words;
+    float weight;
+    if (!FormSurfaceFindSubsurface(lit, closure, words, weight)) {
+        return;
+    }
+    float3 sigmaA, sigmaS;
+    float g;
+    FormSurfaceDecodeSubsurface(words, sigmaA, sigmaS, g);
+    const float3 A = SlabSubsurfaceMultipleScatteringAlbedo(sigmaS / max(sigmaA + sigmaS, 1.0e-20f), g);
+    [unroll]
+    for (uint i = 0u; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i) {
+        if (i == closure) {
+            lit.closures[i].p0.rgb = max(lit.closures[i].p0.rgb - weight * A, 0.0f.xxx);
+        }
+    }
+}
+#else
+#define FORM_SURFACE_SUBSURFACE 0
+#endif
+
 struct FormSurface
 {
     uint lightingClass;             // MATERIALS_LIGHTING_*: simple, small or general once loaded
@@ -134,6 +194,15 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
         s = FormSurfaceFromTree(tree, f.viewWS);
         s.lightingClass = lightingClass;
         s.emission = emission;
+#if FORM_SURFACE_SUBSURFACE
+        [branch]
+        if ((header & MATERIALS_HEADER_SUBSURFACE) != 0u) {
+            ConstantBuffer<PerFrameBuffer> subsurfaceFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+            if (subsurfaceFrame.subsurfaceRayTraced != 0u) {
+                FormSurfaceFoldSubsurface(s.lit);
+            }
+        }
+#endif
         return true;
     }
     s.lightingClass = MATERIALS_LIGHTING_SIMPLE;

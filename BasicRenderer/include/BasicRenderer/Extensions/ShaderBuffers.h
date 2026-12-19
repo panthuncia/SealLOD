@@ -123,6 +123,10 @@ struct PerFrameCB {
     // Material programs' `time` (Materials_Language_Reference.md §1.5; Materials_Cutover.md stage 3d): seconds since the renderer
     // started, the sum of the frames' deltaTime, wrapped at 16384 s (a float keeps about 1 ms there). Was trailing padding.
     float materialTimeSeconds = 0.0f;
+    // OP10.7: 1 while the ray traced subsurface pass runs (RayTracedSubsurfacePass.h): lighting leaves the SUBSURFACE extension's
+    // local fallback out of the diffuse (formSurface.hlsli FormSurfaceFoldSubsurface) and the pass adds what enters the medium.
+    // Was trailing padding.
+    unsigned int subsurfaceRayTraced = 0u;
 };
 
 static_assert(offsetof(PerFrameCB, clodNormalSpreadRoughnessCap) == 112, "PerFrameCB layout mismatch.");
@@ -145,6 +149,7 @@ static_assert(offsetof(PerFrameCB, objectParallaxHeightScale) == 176, "PerFrameC
 static_assert(offsetof(PerFrameCB, sunLightIndex) == 180, "PerFrameCB layout mismatch.");
 static_assert(offsetof(PerFrameCB, textureImageTableDescriptorIndex) == 196, "PerFrameCB layout mismatch.");
 static_assert(offsetof(PerFrameCB, materialTimeSeconds) == 200, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, subsurfaceRayTraced) == 204, "PerFrameCB layout mismatch.");
 static_assert(sizeof(PerFrameCB) == 208, "PerFrameCB layout mismatch.");
 
 // Object flags (shared with HLSL OBJECT_FLAG_* defines)

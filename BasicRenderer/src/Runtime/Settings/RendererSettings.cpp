@@ -491,6 +491,13 @@ void Renderer::SetSettings() {
     // For headless runs: these choose what the first render graph is built with.
     if (ReadTruthyEnvironmentFlag("SARP_RT_REFLECTIONS")) m_rayTracedReflections = true;
     if (ReadTruthyEnvironmentFlag("SARP_RT_SHADOWS")) m_rayTracedShadows = true;
+    // OP10.7: the ray traced subsurface pass runs where the frame ray traces anyway (stochastic lighting, ray traced shadows or
+    // reflections). BR_RT_SUBSURFACE=1 also asks for the BVH for it alone (deferred with shadow maps); BR_RT_SUBSURFACE=0 leaves
+    // raster on the SUBSURFACE extension's local fallback.
+    if (const char* subsurface = std::getenv("BR_RT_SUBSURFACE")) {
+        if (std::strcmp(subsurface, "0") == 0) m_rayTracedSubsurface = false;
+        if (std::strcmp(subsurface, "1") == 0) m_rayTracedSubsurfaceForced = true;
+    }
     if (ReadTruthyEnvironmentFlag("SARP_RT_PRIMARY")) m_rayTracedPrimaryVisibilityMode = 1u;
     if (ReadTruthyEnvironmentFlag("SARP_RT_PRIMARY_COMPARE")) m_rayTracedPrimaryVisibilityMode = 2u;
     // Stochastic direct lighting (docs/stochastic_lighting.md): every light, the sun included, sampled stochastically and
@@ -635,6 +642,8 @@ void Renderer::SetSettings() {
         SelectPathTracingUpscaler(true);
     }
     settingsManager.registerSetting<bool>("enableRayTracedReflections", m_rayTracedReflections);
+    // OP10.7: the ray traced subsurface pass in raster (RayTracedSubsurfacePass.h); off, raster shades the local fallback.
+    settingsManager.registerSetting<bool>("enableRayTracedSubsurface", m_rayTracedSubsurface);
     // 0 raster, 1 raytraced where the BVH can represent the draw, 2 raster with per-pixel agreement counted against rays.
     settingsManager.registerSetting<uint32_t>("rayTracedPrimaryVisibilityMode", m_rayTracedPrimaryVisibilityMode);
     settingsManager.registerSetting<bool>("enableRayTracedShadows", m_rayTracedShadows);
@@ -1078,6 +1087,10 @@ void Renderer::SetSettings() {
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableRayTracedShadows", [this](const bool& newValue) {
         m_rayTracedShadows = newValue;
         RequestGraphRebuild(std::string("setting ") + "enableRayTracedShadows", VisibilityShadingEpochs());
+        }));
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableRayTracedSubsurface", [this](const bool& newValue) {
+        m_rayTracedSubsurface = newValue;
+        RequestGraphRebuild(std::string("setting ") + "enableRayTracedSubsurface", VisibilityShadingEpochs());
         }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableRayTracedReflections", [this](const bool& newValue) {
         m_rayTracedReflections = newValue;

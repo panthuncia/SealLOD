@@ -107,6 +107,7 @@ struct PerFrameBuffer {
     uint numDirectionalLights; // Directional lights in the light buffer (PerFrameCB).
     uint textureImageTableDescriptorIndex; // The frame's texture image table (materialTextureBinding.hlsli); was padding.
     float materialTimeSeconds; // Material programs' `time`: seconds since start, wrapped at 16384 s (PerFrameCB); was padding.
+    uint subsurfaceRayTraced; // OP10.7: the ray traced subsurface pass runs (PerFrameCB; formSurface.hlsli FormSurfaceFoldSubsurface); was padding.
 };
 
 struct BoundingSphere {

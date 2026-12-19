@@ -2736,7 +2736,7 @@ SaveLab's references are retaken only if its programs change; they are not expec
   (`ShaderArtifactCompilation.h`, returning `FilteredShaderArtifacts`); `BasicRenderer.cpp` includes no private header, no
   exception added. `RendererBoundaryAudit` passes; `--preprocess-list` and `--preprocess-only` work as before.
 
-#### As built, OP10.7 (subsurface on hardware ray tracing; partial, 2026-12-19)
+#### As built, OP10.7 (subsurface on hardware ray tracing; 2026-12-19)
 
 - **D150 first** (OP10.6's full gate): demo `contributor-coat` lost the device at the material overlay's form pass
   (`ComposeFormCS`) once the `SUBSURFACE` kind was registered. Launching the pipeline was enough (an early return before any
@@ -2774,9 +2774,41 @@ SaveLab's references are retaken only if its programs change; they are not expec
   against the walk's 0.58 (D153); 0 compiles after a full demo preprocess; raster's fallback checks unchanged.
 - **Cost** (statistical profiler, the full-screen subsurface card, path traced, post only, D136 not judged): the hybrid 18.3 ms
   against the walk's 131.4 ms (OP10.6 recorded 96.9 for the walk; the Slab card is 10.7). At the fixtures' noise that is about four
-  times the walk's quality per millisecond. Raster costs are unchanged (it shades the fallback).
-- **Not built** (D154): the deferred and stochastic subsurface pass, ReSTIR on the refraction direction, albedo demodulation, the
-  animated-fixture temporal check; Q5's raster budget is therefore not measured. D149 waits on that pass.
+  times the walk's quality per millisecond.
+- **Raster's pass** (D154 fixed; `src/Lighting/Subsurface/RenderPasses/RayTracedSubsurfacePass.h`, `Lighting/rayTracedSubsurface.hlsl`,
+  `Lighting/rayTracedSubsurfaceResolve.hlsl`, `Include/rayTracedSubsurfaceReservoir.hlsli`, root constants
+  `rayTracedSubsurfaceRootConstants.h`): two compute passes after primary lighting in deferred and stochastic, built when ray
+  tracing is ready and the setting `enableRayTracedSubsurface` is on (default; `BR_RT_SUBSURFACE=0` off, `=1` also asks for the BVH
+  in deferred with shadow maps, W214). They dispatch indirectly over the deferred classification's complex pixel lists (small,
+  general, general4, single; the list's descriptor in a root constant, D159), since a pixel with an extension is never simple; the grid
+  when the classification is off. The trace
+  (`RtSubsurfaceTraceCS`, `CLodRtComputePipeline`, CLod's ray queries) takes pixels with header bit 25, loads the surface
+  (`FormSurfaceLoad`, `FormSurfaceFindSubsurface`), re-hits the entry in the BVH across the visibility buffer's depth (the exact
+  position and geometric normal, the walk's 0.1 mm inset; without it the slab read 0.78 of the walk), then:
+  - **ReSTIR on the refraction direction** (M = 1, target the boundary term mu (q . exp(-sigma_t t) + 0.1)): a fresh cosine candidate
+    and last frame's reservoir from a random 3x3 neighbour of the reprojected pixel (depth within 5%, normals within 0.9), both
+    traced, one kept by RIS; the reservoir (octahedral direction, W, depth, normal; 16 B) stored per parity (W217).
+  - **The hybrid** from `slabSubsurfaceHybrid.hlsli`: with probability P the profile's probe (same-object exit), otherwise orders 0
+    and 1 along the chosen direction, weight 1 / (1 - P) (W213); each exit lit by SH irradiance and one shadowed light from the path
+    tracer's sampler (W216), with the entry's closure (W215).
+  - **Demodulation**: the estimate divided by the entry albedo times its weight (`modulation`); the resolve filters the demodulated
+    signal (5x5 joint bilateral on depth and normal), accumulates it over up to 64 frames through a bilinear reprojection of the
+    same-surface history (W218), clamps fireflies at 4x the history (W217) and adds signal times modulation to the HDR target.
+    DLSS-RR is unchanged (it runs in the path tracer only).
+  - **The lighting's fold**: `PerFrameCB::subsurfaceRayTraced` (a padding word, offset 204) tells `FormSurfaceLoad` the pass runs;
+    the subsurface share w A then leaves the diffuse lobe of a complex pixel with the extension (W219). The local fallback returns
+    when the pass is off.
+- **Checks** (`scripts/gates/op10_7.json`, `check_subsurface_raster`; run 20261219_035910): raster's pass against the walk per object,
+  deferred / stochastic: slab 0.964 / 0.963, sphere 0.746 / 0.745 (allowed slab 0.90-1.10, sphere 0.65-1.10, as the path tracer's
+  hybrid, W212); the scale sweep 0.81, 0.72, 0.74, 0.86 (deferred) and 0.83, 0.74, 0.75, 0.86 (stochastic) at 0.25-2 (floors 0.70,
+  0.65, 0.65, 0.70); the turning fixtures (`subsurface-motion`, eight consecutive frames, interiors only) 0.037-0.045 over their
+  fallback twins (at most 0.06; 0.19 before the bilinear history and the 5x5 filter, 0.005 with the objects still); the local step
+  (the pass off) equal to the fallback twin; 0 compiles on warm runs.
+- **Cost** (statistical profiler, the full-screen subsurface card at 2560x1600): trace 7.6-7.9 ms, resolve 1.25-1.34 ms in both modes,
+  over owner Q5's 1.5 ms at 1080p half covered (D157, recorded); deferred shading 3.27 ms with the pass against 3.23 without
+  (D149). On content without subsurface the two passes cost 0.003 ms each in stochastic (0.15 and 0.05 when they covered the
+  grid); deferred with shadow maps builds no BVH for them unless forced. Raster passes pre against post (06c51518) pass the 3% rule;
+  the path tracer is 13-15% slower on content without subsurface (D156, from the path-tracer half).
 
 #### References (researched 2026-12-17)
 
@@ -3098,6 +3130,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10.4 (the interior contract) | Done 2026-12-18, uncommitted; D136 open | §11.7 "As built, OP10.4". **Built:** the closure contract's transmission lobe (compiled only with a transmitting kind; none ships), the Interior interface and built-in `INTERIOR` extension (16 B, W177), header bit 24 and storage layout 9 (generator version 19), the fit's interior rules, the path tracer's continuation through surfaces (compiled out until a kind transmits). **A/B:** every judged demo image identical or within its noise (run 20261218_052833; the whole set in 20261218_050213), SaveLab census matched pre, ctest 52/52; `terrain`'s layers step is D134's (byte-identical pre and post). **Cost:** shading, evaluation and registers unchanged; the path tracer 2-4% slower on unused content, cause not found (D136). **Rows:** W177-W183 opened (OP10.4), D136 opened, D134 updated. Gate: `scripts/gates/op10_4.json`; the optical cost cases now run on both sides and are judged. |
 | OP10.5 (thin-walled and diffuse transmission) | Done 2026-12-18; D139, D140, D141 open (D143 and D144 fixed after it, D145 opened) | §11.7 "As built, OP10.5". **Built:** the Slab kind's diffuse transmission lobe and the built-in `DIFFUSE_TRANSMISSION` Interior extension (id 30; no layout change), lit from behind in deferred, stochastic, image-based light and the path tracer (`PATH_TRACE_INTERIOR_THIN`, payload 108 bytes); KHR_materials_diffuse_transmission, OpenPBR thin-walled subsurface and standard_surface `thin_walled`; the thin medium's offline half (Kubelka-Munk, slab walk, 16^4 table, 256 KiB, CPU lookup 41 ns; the cover kind is D139); the `translucency` scenario and check. **Fixed:** D142 (a retire drain every frame kept scripts from settling). **A/B:** leaf and lampshade within 0.008 of path traced in deferred_vsm, stochastic and RT shadows; D144's glTF row outside its bound (since recorded, not judged: W203). **Cost:** content without transmission within 3% in raster; a full-screen translucent card +2.9 ms deferred, +1.1 ms stochastic (Q5 missed); registers unchanged. **Rows:** D139-D144, W188-W200. Gate: `scripts/gates/op10_5.json`. |
 | OP10.6 (subsurface: parameters, local fallback, path-traced reference) | Built 2026-12-18; D146 fixed; D147-D151 opened; **the full gate fails on D150** (contributor-coat loses the device) | §11.7 "As built, OP10.6". **Built:** the built-in `SUBSURFACE` Interior extension (id 31; OpenPBR §3.1.2 conversion on the CPU and GPU, bit for bit; storage layout 10, header bit 25); OpenPBR and standard_surface volumetric subsurface and glTF `BR_materials_subsurface` (scene cache material version 11); the local fallback in the lowering (base colour A, every raster consumer); the path tracer's random walk (HG phase, channel CDF, diffuse exit; payload 124 bytes; `BR_PT_SUBSURFACE_FALLBACK`); `SlabSubsurfaceTests` (Monte Carlo slab, Burley, Kulla-Conty recorded); the `subsurface` scenario and check. **Fixed:** D146 (the demo's partial preprocess behind `ShaderArtifactCompilation.h`; the boundary audit passes, no exception). **A/B:** walk against fallback on the thick slab 0.988; raster fallback within 0.003 of path traced; raster subsurface within 0.0025 of its twin. **Cost:** content without subsurface within 3% in raster, deferred registers 252.0 to 252.3; path tracer 14-16% slower (D147, not judged); a full-screen subsurface card +1.69 ms deferred, +0.98 stochastic (general class, D149). **Full gate** (run 20261218_223901; its pre side was not HEAD): post demo, SaveLab and cost pass but for D150, D151, terrain's layers steps (D134) and SaveLab terrain-pt (awaits the owner). **Rows:** D147-D151, W204-W209. Gate: `scripts/gates/op10_6.json`. |
+| OP10.7 (subsurface on hardware ray tracing) | Built 2026-12-19; D150, D152 and D154 fixed; D153 and D155-D159 open | §11.7 "As built, OP10.7". **Built:** the multiple-scattering-only Burley profile fitted to the walk (g included), `slabSubsurfaceHybrid.hlsli`, the path tracer's hybrid (the walk behind `BR_PT_SUBSURFACE_WALK=1`), raster's ray traced subsurface pass in deferred and stochastic (ReSTIR on the refraction direction, albedo demodulation, a 5x5 bilateral filter and bilinear temporal accumulation, over the classification's complex pixel lists). **Gate:** `op10_7.json` run 20261219_035910: raster and path-traced hybrids against the walk per fixture, the scale sweep, the turning fixtures, 0 compiles; cost recorded against Q5 (D157, over budget) and the 3% rule (raster unchanged; the path tracer's D156). SaveLab skipped (D155 at OP10.9's close-out). |
 | OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
 
 Open issues (not blocking a gate):

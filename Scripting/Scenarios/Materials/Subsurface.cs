@@ -14,6 +14,12 @@
 // path); SUBSURFACE_NOISE_SPP (samples n) captures only steps noise_a, the subsurface objects at n samples, and noise_b at 16 n (an
 // accumulation restarts the same sample sequence, so the noise is noise_a's error against the converged noise_b).
 // check_subsurface_hybrid judges them.
+// OP10.7 (raster's ray traced subsurface pass, RayTracedSubsurfacePass.h, on by default where ray tracing is): raster's subsurface
+// step is the pass's; step local is the same with enableRayTracedSubsurface off (the local fallback, OP10.6's check).
+// SUBSURFACE_MOTION=1 captures only steps motion_fallback and motion_subsurface: the twins, then the subsurface objects, turning
+// SUBSURFACE_MOTION_DEGREES (default 2) about the vertical every frame, the HDR before the upscaler at two consecutive frames (a_ and
+// b_ prefixes): their change on the subsurface objects beyond the twins' is the pass's temporal instability.
+// check_subsurface_raster judges raster against the walk, the sweep and the motion.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/Subsurface.cs --script-exit
@@ -41,8 +47,13 @@ public sealed class Subsurface : Scenario
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("SUBSURFACE_PT_SPP"), out var n) && n > 0 ? n : 64u;
         string[] sweep = (Environment.GetEnvironmentVariable("SUBSURFACE_SWEEP") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
         uint noiseSpp = uint.TryParse(Environment.GetEnvironmentVariable("SUBSURFACE_NOISE_SPP"), out var ns) && ns > 0 ? ns : 0u;
+        bool motion = Environment.GetEnvironmentVariable("SUBSURFACE_MOTION") == "1";
+        double motionDegrees = double.TryParse(Environment.GetEnvironmentVariable("SUBSURFACE_MOTION_DEGREES"), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var md) ? md : 2.0;
         string[] steps = sweep.Length > 0 ? sweep.Select(x => "sweep_" + x.Trim()).ToArray()
-            : noiseSpp > 0 ? new[] { "noise_a", "noise_b" } : new[] { "empty", "fallback", "subsurface" };
+            : noiseSpp > 0 ? new[] { "noise_a", "noise_b" }
+            : motion ? new[] { "motion_fallback", "motion_subsurface" }
+            : new[] { "empty", "fallback", "subsurface", "local" };
 
         var scene = ctx.Scene;
         // From above, to the side and in front of the objects (their lit faces toward the camera); a point light behind the sphere.
@@ -68,21 +79,35 @@ public sealed class Subsurface : Scenario
         void Show(string step)
         {
             bool swept = step.StartsWith("sweep_");
-            bool shown = step == "subsurface" || step.StartsWith("noise_");
+            bool shown = step is "subsurface" or "local" or "motion_subsurface" || step.StartsWith("noise_");
             float scale = swept ? float.Parse(step.Substring(6), System.Globalization.CultureInfo.InvariantCulture) : 1f;
             for (int i = 0; i < Objects.Length; i++) {
-                fallback[Objects[i]].Position = step == "fallback" ? Places[i] : Parked(2 * i);
+                fallback[Objects[i]].Position = step is "fallback" or "motion_fallback" ? Places[i] : Parked(2 * i);
                 subsurface[Objects[i]].Position = shown || (swept && Objects[i] == "sphere") ? Places[i] : Parked(2 * i + 1);
                 subsurface[Objects[i]].Scaled(Objects[i] == "sphere" ? scale : 1f);
             }
         }
 
+        bool rayTraced = true;
         foreach (string mode in modes) {
             SetMode(ctx, mode, noiseSpp > 0 ? noiseSpp : spp);
             foreach (string step in steps) {
                 Show(step);
                 if (step == "noise_b") SetMode(ctx, mode, 16u * noiseSpp);
+                // Raster's local fallback: the ray traced subsurface pass off for this step (a graph rebuild).
+                if (mode != "pathtraced" && rayTraced != (step != "local")) {
+                    rayTraced = step != "local";
+                    ctx.Settings.Set("enableRayTracedSubsurface", rayTraced);
+                }
+                if (step.StartsWith("motion_")) {
+                    await CaptureMotion(ctx, Path.Combine(root, mode, step), step == "motion_fallback" ? fallback.Values : subsurface.Values, motionDegrees);
+                    continue;
+                }
                 await Capture(ctx, Path.Combine(root, mode, step), $"{mode}: {step}");
+            }
+            if (!rayTraced) {
+                rayTraced = true;
+                ctx.Settings.Set("enableRayTracedSubsurface", true);
             }
         }
         ctx.Log($"subsurface: captured ({string.Join(",", modes)}); programs {ctx.Commands.Invoke("material.programs")}");
@@ -142,6 +167,36 @@ public sealed class Subsurface : Scenario
             ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
         }
         ctx.Log($"subsurface: {what} captured to {directory}");
+    }
+
+    // Two consecutive frames of the HDR before the upscaler while the shown objects turn every frame.
+    static async Task CaptureMotion(ScenarioContext ctx, string directory, IEnumerable<Model> turning, double degreesPerFrame)
+    {
+        var models = turning.ToArray();
+        double angle = 0.0;
+        async Task Turn(int frames)
+        {
+            for (int k = 0; k < frames; k++) {
+                angle += degreesPerFrame;
+                foreach (var m in models) m.Rotation = Quat.AxisAngle((0, 1, 0), angle);
+                await ctx.NextFrame();
+            }
+        }
+        await Turn(10);
+        await ctx.WaitUntilStable();
+        await Turn(40);
+        // Not in deterministic mode, which holds the scripted transforms still: the twins' change (motion and jitter) is the baseline.
+        var det = ctx.Commands.Invoke("renderer.deterministic", new { enabled = false });
+        ulong atFrame = det.GetProperty("frame").GetUInt64() + 30;
+        // One job over eight consecutive frames (f1..f8): the judge compares neighbours. The renderer takes scripted transforms
+        // every two to four frames, not every frame, so a pair alone may hold still; the judge averages the seven pairs.
+        var job = ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(directory, "f{frame}_hdr_pre_upscale.bin"), target = "hdr_pre_upscale",
+            frames = 8, at_frame = atFrame, timeout_seconds = 20.0 });
+        // Turn on every frame through the captured ones (the job can finish before its last frame is drawn).
+        while (ctx.Commands.Invoke("renderer.deterministic").GetProperty("frame").GetUInt64() <= atFrame + 9) await Turn(1);
+        await job;
+        foreach (var m in models) m.Rotation = Quat.AxisAngle((0, 1, 0), 0.0);
+        ctx.Log($"subsurface: motion captured to {directory}");
     }
 
     static async Task WaitForAccumulating(ScenarioContext ctx, bool accumulating)

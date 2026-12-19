@@ -64,6 +64,7 @@
 #include "Lighting/Environment/RenderPasses/SkyboxRenderPass.h"
 #include "Lighting/PathTracing/RenderPasses/PathTracePass.h"
 #include "Lighting/Shading/RenderPasses/RayTracedShadowPass.h"
+#include "Lighting/Subsurface/RenderPasses/RayTracedSubsurfacePass.h"
 #include "Integrations/Stochastic/BrStochastic.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include <Materials/MaterialsModule.h>
@@ -1171,6 +1172,7 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
     EnsureShadingInputs(in.rayTracedSunShadow, in.stochasticLightingActive);
     in.frameInterface = *m_frameInterface;
     in.rayTracedReflections = m_rayTracedReflections && rayTracingSupported;
+    in.rayTracedSubsurface = m_rayTracedSubsurface && rayTracingSupported;
     in.screenSpaceReflections = m_screenSpaceReflections;
     in.lensFlareRayQuery = m_pipelineRecipe.Contains<PathTracingTechnique>() && m_clodRayTracingSystem
         && m_clodRayTracingSystem->IsInitialized() && rayTracingSupported;
@@ -1234,7 +1236,7 @@ bool Renderer::PrepareFrameRayTracing() {
     if (!m_pipelineRecipe.Contains<ClusterLodTechnique>()) return false;
     const bool pathTraced = m_pipelineRecipe.Contains<PathTracingTechnique>();
     const bool wantsRayTracing = pathTraced || m_rayTracedPrimaryVisibilityMode != 0u || m_rayTracedReflections || m_rayTracedShadows
-        || StochasticLightingRequested();
+        || StochasticLightingRequested() || (m_rayTracedSubsurface && m_rayTracedSubsurfaceForced);
     if (!wantsRayTracing) return false;
     auto& deviceManager = DeviceManager::GetInstance();
     bool ready = false;
@@ -1896,6 +1898,14 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
         }
         BuildPrimaryPass(&graph, nullptr,
             in.hasEnvironment || recipe.Bindings().Contains(Builtin::Environment::CurrentCubemap), in.stochasticLightingActive);
+        {
+            // OP10.7: the ray traced subsurface after lighting, deferred or stochastic (RayTracedSubsurfacePass.h). Lighting leaves the
+            // local fallback out of the diffuse while this graph has the pass (PerFrameCB::subsurfaceRayTraced).
+            const bool subsurface = in.rayTracingReady && in.rayTracedSubsurface && m_clodRayTracingSystem
+                && !recipe.Contains<br::pipeline::PathTracingTechnique>();
+            if (subsurface) BuildRayTracedSubsurfacePasses(&graph, m_clodRayTracingSystem, in.clodSlabs);
+            m_rayTracedSubsurfaceBuilt.store(subsurface, std::memory_order_release);
+        }
         break;
     case Reflections: {
         if (in.rayTracedReflections) BuildRayTracedReflectionPasses(&graph, in.clodSlabs, recipe.Contains<br::pipeline::TerrainRvtTechnique>());
