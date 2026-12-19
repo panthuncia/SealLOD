@@ -34,6 +34,7 @@ struct SlabExtensionInterior : ISlabInteriorExtension
         m.g = e.p0.w;
         m.sigmaS = e.p1.rgb;
         m.thinWalled = e.p1.w > 0.5f;
+        m.hasVolume = !m.thinWalled; // OP10.9: what makes a closure's specular transmission thick
         return m;
     }
 

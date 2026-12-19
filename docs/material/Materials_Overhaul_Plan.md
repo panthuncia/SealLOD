@@ -2858,6 +2858,55 @@ SaveLab's references are retaken only if its programs change; they are not expec
   7.7 + 1.3 ms, D157). On content without subsurface the pass costs 0.003 ms (an empty list); raster passes pre against post
   (the pre bundle is c942ebd, OP10.6) pass the 3% rule (deferred shading -0.4 to +1.0%); `PathTrace` +12.7-12.9% is D156's.
 
+#### As built, OP10.9 (specular transmission, volume and dispersion; 2026-12-19)
+
+- **D159 first** (`Materials_Cutover.md` D159): a kept recording's resolvers were captured with the build-start manifest lease
+  but stored the newest lease's version hint, so polls after the attach skipped re-resolving and a step kept the previous
+  publication's transforms. `IResourceResolver::DeclarationVersionHint(const ResolverCaptureContext&)`; the published-state
+  resolver answers with the capture lease's sequence. Separately, `PSOManager::PrecompileRecordedShaderBundlesWithAddedDefines`
+  now replaces a recorded line's added defines with the current values (a line recorded with an older
+  `MATERIALS_COVERAGE_DISPATCH` compiled on first use: `RtSubsurfaceTraceCS`, D148's class).
+- **SlabCore's dielectric** (`SlabDielectric.h/.cpp`, `SlabDielectricTests`): dielectric Fresnel, Walter et al. 2007's
+  generalised half vector for refraction (flux form, W227), VNDF-sampled transmission and its pdf, a dispersion IOR from the Abbe
+  number (`KHR_materials_dispersion`'s definition), and the per-side directional albedo E_R, E_T(mu, alpha, eta) by quadrature.
+  The tables (16 IORs in [1, 3] x 16 roughnesses x 32 cosines, entering and leaving) are baked into
+  `SlabDielectricTablesBaked.inc` (written by the test under `SLAB_WRITE_DIELECTRIC_TABLES=1`) and published as the fifth closure
+  table, `Materials::Slab::DielectricAlbedo` (R32G32, 32 x 512). Off-grid interpolation: sum within 0.0034, the parts within
+  0.042 near the critical angle (leaving side).
+- **The kind** `SPECULAR_TRANSMISSION` (Interior extension id 17): weight, colour, dispersion; folded into the Slab closure's
+  transmission lobe (lobe 2, `p2.w` negative codes: colour, thin bit, dispersion) and in place of diffuse transmission (W228).
+  Outside a thick object the lobe is albedo x (1 - E_spec(mu_v)) x f_T / E_T (the compensated rough dielectric); a thin one the
+  mirrored GGX over E_ss; inside, the bare interface at 1/IOR normalised by E_R + E_T. The CPU twin's lobe matches its albedo
+  within 0.1% thick and thin, inside and out. The IOR comes from the closure's mean F0 (W229).
+- **Path tracer** (`pathTrace.lib.hlsl`): the payload grows to 32 words (`wavelength`, `PATH_TRACE_INTERIOR_ABSORB`); the hit
+  sets `g_SlabTransmissionInside` from the hit kind; entering a volume carries its sigma_a (INTERIOR's absorption, W230), the
+  raygen applies exp(-sigma_a t) per segment inside. Dispersion samples a hero wavelength at the first dispersive surface
+  (W234).
+- **Raster:** a transmitting program stays in the deferred bucket (W237): its transmission lobe lit by the lights, from
+  behind too, and by the image-based light through its albedo; nothing behind it shows. Routing it to the forward bucket (Blend)
+  made every transmitting object draw nothing in raster and path tracing alike, which is D141 (blended glTF content draws
+  nothing in scripted scenes), so that route was reverted. The forward half is written for blended transmitting content:
+  `clodHostShade.hlsli` adds `MaterialsTreeSpecularThrough` (each closure's weight x albedo x (1 - its specular albedo)) to
+  AVBOIT's throughput. Straight-through for glTF content, screen-space refraction, raster absorption, three-tap dispersion
+  and inline rays passing through are D160.
+- **Mappings:** glTF `KHR_materials_transmission` (factor and texture), `_volume` (attenuation as INTERIOR's absorption,
+  -ln(c)/d; `thicknessTexture` not read, W235), `_dispersion` (Q7 lifts OP9's refusal); OpenPBR `transmission_*` (weight x
+  (1 - metalness), colour, depth, scatter (W231), dispersion scale / Abbe); standard_surface likewise
+  (`transmission_extra_roughness` read, not applied: W233); a thick transmission under a volumetric subsurface stays thin (W232).
+  Scene cache material version 12.
+- **Not done:** D131's lowering on the description path (D161).
+- **Gate:** profile `scripts/gates/op10_9.json`; scenario `transmission` / `transmission-pt` (`Transmission.cs`,
+  `make_fixtures.py transmission`), judged by `check_transmission`; `gltf-extensions`' transmission row is a neutral row,
+  transmission and volume recorded raster against path traced (D160); cost case `optical-transmission`.
+- **Results** (gate run 20261219_075137, profile `op10_9`, kept): build, preprocess (warm, 47 s), ctest 58/58, every demo check
+  passes (baselines, transmission, transmission-pt, gltf-extensions and its PT twin, subsurface (D159's empty step), translucency).
+  Path traced furnace, object over environment: glass 0.998, frosted 0.989 (the compensated rough dielectric), prism 0.99 (allowances
+  0.01, 0.025, 0.02); absorber 0.84/0.34/0.17, water in glass 0.71/0.88/0.95, pane 0.80/0.94/1.00, each in its tint's channel
+  order. Every object changes its pixels against its opaque twin by 0.51-1.09 of their light; the prism's colour spread 15.3
+  against the clear glass's 0.22. Raster against path traced recorded (D160). Cost: raster on content without transmission within
+  the 3% rule; the path tracer +17-24% there (D162, under D136); the full-screen transmission card D163. Two full shader cycles
+  (the first's path tracer library exceeded the 64 named resources, W236).
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and
@@ -3180,6 +3229,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10.6 (subsurface: parameters, local fallback, path-traced reference) | Built 2026-12-18; D146 fixed; D147-D151 opened; **the full gate fails on D150** (contributor-coat loses the device) | §11.7 "As built, OP10.6". **Built:** the built-in `SUBSURFACE` Interior extension (id 31; OpenPBR §3.1.2 conversion on the CPU and GPU, bit for bit; storage layout 10, header bit 25); OpenPBR and standard_surface volumetric subsurface and glTF `BR_materials_subsurface` (scene cache material version 11); the local fallback in the lowering (base colour A, every raster consumer); the path tracer's random walk (HG phase, channel CDF, diffuse exit; payload 124 bytes; `BR_PT_SUBSURFACE_FALLBACK`); `SlabSubsurfaceTests` (Monte Carlo slab, Burley, Kulla-Conty recorded); the `subsurface` scenario and check. **Fixed:** D146 (the demo's partial preprocess behind `ShaderArtifactCompilation.h`; the boundary audit passes, no exception). **A/B:** walk against fallback on the thick slab 0.988; raster fallback within 0.003 of path traced; raster subsurface within 0.0025 of its twin. **Cost:** content without subsurface within 3% in raster, deferred registers 252.0 to 252.3; path tracer 14-16% slower (D147, not judged); a full-screen subsurface card +1.69 ms deferred, +0.98 stochastic (general class, D149). **Full gate** (run 20261218_223901; its pre side was not HEAD): post demo, SaveLab and cost pass but for D150, D151, terrain's layers steps (D134) and SaveLab terrain-pt (awaits the owner). **Rows:** D147-D151, W204-W209. Gate: `scripts/gates/op10_6.json`. |
 | OP10.7 (subsurface on hardware ray tracing) | Built 2026-12-19; D150, D152 and D154 fixed; D153 and D155-D159 open | §11.7 "As built, OP10.7". **Built:** the multiple-scattering-only Burley profile fitted to the walk (g included), `slabSubsurfaceHybrid.hlsli`, the path tracer's hybrid (the walk behind `BR_PT_SUBSURFACE_WALK=1`), raster's ray traced subsurface pass in deferred and stochastic (ReSTIR on the refraction direction, albedo demodulation, a 5x5 bilateral filter and bilinear temporal accumulation, over the classification's complex pixel lists). **Gate:** `op10_7.json` run 20261219_035910: raster and path-traced hybrids against the walk per fixture, the scale sweep, the turning fixtures, 0 compiles; cost recorded against Q5 (D157, over budget) and the 3% rule (raster unchanged; the path tracer's D156). SaveLab skipped (D155 at OP10.9's close-out). |
 | OP10.8 (subsurface without hardware ray tracing) | Built 2026-12-19; D149 fixed (layout 11); D159 recurs (open) | §11.7 "As built, OP10.8". **Built:** storage layout 11 (simple subsurface pixels), the classification's subsurface pixel list, the screen-space pass (split in deferred, Burley disc importance-sampled by OP10.7's profile, depth-aware, 4-64 adaptive taps, temporal accumulation, VSM sun transmission), chosen where the ray traced pass is not built; `BR_DISABLE_CLOD_RAY_TRACING=1`. **Gate:** `scripts/gates/op10_8.json`, run 20261219_053026: walk slab 1.009 / sphere 0.884, sweep 0.76-0.97, motion excess <= 0.009, no-RT launch equal with 0 compiles; fails only on D159 (subsurface stochastic empty step), RendererBuildInputAudit (the new pass header untracked) and PathTrace (D156). **Cost:** pass 1.55 ms + split 1.22 / 0.35 ms on the full-screen card. W222-W226. |
+| OP10.9 (specular transmission, volume and dispersion) | Built 2026-12-19, uncommitted; close-out pending | §11.7 "As built, OP10.9". **Built:** D159 fixed; the preprocess re-targets recorded lines with an older coverage dispatch; SlabCore `SlabDielectric` and its per-side E(mu, alpha, eta) tables (the fifth closure table); `SPECULAR_TRANSMISSION` (id 17); path traced refraction, Beer-Lambert volumes, hero-wavelength dispersion; glTF transmission, volume, dispersion and OpenPBR/standard_surface `transmission_*` mappings (scene cache material version 12); gate profile `op10_9`, scenario `transmission`. **Not built:** raster's background through transmission (D160, blocked by D141), D131's lowering (D161). **Opened:** W227-W237, D160-D163. **Close-out:** full gate, reference retakes, the OP10 close-out row. |
 | OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
 
 Open issues (not blocking a gate):

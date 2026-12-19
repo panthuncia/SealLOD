@@ -34,6 +34,8 @@ namespace res {
         inline constexpr std::string_view FonAlbedo = "Materials::Slab::FonAlbedo";             // R32_Float
         inline constexpr std::string_view SpecularMoments = "Materials::Slab::SpecularMoments"; // R32G32_Float
         inline constexpr std::string_view FuzzTable = "Materials::Slab::FuzzTable";             // R32G32B32A32_Float
+        // OP10.9: the rough dielectric's albedos (E_R, E_T): mu across, [side][ior][roughness] down (SlabCore DielectricTableTexels).
+        inline constexpr std::string_view DielectricAlbedo = "Materials::Slab::DielectricAlbedo"; // R32G32_Float
     } // namespace Slab
 } // namespace res
 
@@ -86,7 +88,7 @@ struct LookupTable {
     std::span<const float> texels; // width * height * channels floats, row-major; static storage
 };
 
-// The four closure tables (GgxAlbedo, FonAlbedo, SpecularMoments, FuzzTable), from SlabCore's baked tables.
+// The five closure tables (GgxAlbedo, FonAlbedo, SpecularMoments, FuzzTable, DielectricAlbedo), from SlabCore's baked tables.
 std::span<const LookupTable> LookupTables();
 
 } // namespace materials

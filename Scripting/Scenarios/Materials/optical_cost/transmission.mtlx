@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- OP10.9: the optical cost case's card material (SARP scripts/materials_gate.py COST_CASES "optical-*"; MaterialBaselines.cs
+       binds it to the close-up coverage card). The slab case's dielectric as OpenPBR with transmission_weight 0.8 and a dispersion
+       (the SPECULAR_TRANSMISSION Interior extension on the base): a blended program in raster's forward bucket (the background
+       straight through), refracted in the path tracer. The card is thin-walled (an open card has no interior). -->
+  <open_pbr_surface name="S" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.6, 0.45, 0.3" />
+    <input name="specular_roughness" type="float" value="0.35" />
+    <input name="transmission_weight" type="float" value="0.8" />
+    <input name="transmission_color" type="color3" value="0.8, 0.95, 1.0" />
+    <input name="transmission_dispersion_scale" type="float" value="1.0" />
+    <input name="geometry_thin_walled" type="boolean" value="true" />
+  </open_pbr_surface>
+  <surfacematerial name="M_optical_cost_transmission" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="S" />
+  </surfacematerial>
+</materialx>

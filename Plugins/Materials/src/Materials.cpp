@@ -3,6 +3,7 @@
 #include <array>
 #include <vector>
 
+#include "SlabCore/SlabDielectric.h"
 #include "SlabCore/SlabTables.h"
 
 namespace materials {
@@ -21,7 +22,7 @@ namespace {
 } // namespace
 
 std::span<const LookupTable> LookupTables() {
-    static const std::array<LookupTable, 4> tables = [] {
+    static const std::array<LookupTable, 5> tables = [] {
         const slab::SlabTables& baked = slab::BakedSlabTables();
         // GgxAlbedo's texels: the split (a, b) and the F82 term c (OP10.2), w unused.
         static const std::vector<std::array<float, 4>> ggx = [&] {
@@ -31,7 +32,9 @@ std::span<const LookupTable> LookupTables() {
             }
             return texels;
         }();
-        return std::array<LookupTable, 4>{
+        static const std::vector<std::array<float, 2>> dielectric = slab::DielectricTableTexels(slab::BakedDielectricTables());
+        const slab::DielectricTables& d = slab::BakedDielectricTables();
+        return std::array<LookupTable, 5>{
             LookupTable{ res::Slab::GgxAlbedo, "Slab GGX Albedo", baked.muCount, baked.roughnessCount, TableFormat::R32G32B32A32_Float, 4,
                 Texels(ggx) },
             LookupTable{ res::Slab::FonAlbedo, "Slab FON Albedo", baked.muCount, baked.sigmaCount, TableFormat::R32_Float, 1,
@@ -41,6 +44,9 @@ std::span<const LookupTable> LookupTables() {
             // [fuzz roughness][mu], then the averages row (fuzzRoughnessCount entries, as wide as a mu row).
             LookupTable{ res::Slab::FuzzTable, "Slab Fuzz Table", baked.fuzzMuCount, baked.fuzzRoughnessCount + 1,
                 TableFormat::R32G32B32A32_Float, 4, Texels(baked.fuzz) },
+            // OP10.9: (E_R, E_T) per [side][ior][roughness] row, mu across: entering (eta = ior), then leaving (eta = 1 / ior).
+            LookupTable{ res::Slab::DielectricAlbedo, "Slab Dielectric Albedo", d.muCount, 2 * d.iorCount * d.roughnessCount,
+                TableFormat::R32G32_Float, 2, Texels(dielectric) },
         };
     }();
     return tables;

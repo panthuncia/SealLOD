@@ -129,6 +129,14 @@ namespace slab {
 		// the diffuse and send w into the medium instead. 0 for every other interior.
 		double subsurfaceWeight = 0.0;
 		Vec3 subsurfaceAlbedo;
+		// OP10.9: specular transmission (the SPECULAR_TRANSMISSION extension): weight t of the closure's diffuse is replaced by
+		// dielectric transmission through its specular interface, tinted by its colour (specularTransmission is t times it), with
+		// dispersion 20 / V_d (0 is none). Thick when the closure also has a volume (hasVolume: an interior that is not thin-walled
+		// and is not a transmission extension itself), thin-walled otherwise.
+		Vec3 specularTransmission;
+		double specularTransmissionWeight = 0.0;
+		double dispersion = 0.0;
+		bool hasVolume = false;
 	};
 
 	// What lighting asks of a closure beyond its BSDF: the perceptual roughness of its specular lobe (the guide's shape, the
@@ -375,6 +383,22 @@ namespace slab {
 	// A Slab closure with its Interior extensions' diffuse transmission folded in: the diffuse albedo times 1 - t, the transmission
 	// albedo in p2.w (both at the extensions' strengths). Other kinds are returned as they are.
 	SurfaceClosure FoldDiffuseTransmission(const SurfaceClosure& c, double weight, Vec3 albedo);
+	// OP10.9: a Slab closure with specular transmission folded in: the diffuse albedo times 1 - weight, and p2.w = -(1 + code), the
+	// code three 6-bit sqrt(albedo) codes (red low), bit 18 thin-walled, bits 19-23 the dispersion in sixteenths (to 31 / 16).
+	// Specular transmission takes the place of diffuse transmission when a closure has both (W228). PackSlabSpecularTransmission
+	// gives p2.w; SlabClosureSpecularTransmission reads it back (albedo 0 when p2.w holds none).
+	SurfaceClosure FoldSpecularTransmission(const SurfaceClosure& c, double weight, Vec3 albedo, bool thin, double dispersion);
+	double PackSlabSpecularTransmission(Vec3 albedo, bool thin, double dispersion);
+	struct SlabSpecularTransmission {
+		Vec3 albedo;
+		bool thin = true;
+		double dispersion = 0.0;
+	};
+	SlabSpecularTransmission SlabClosureSpecularTransmission(const SurfaceClosure& c);
+	// The path tracer's side of the interface for the CPU twin (as slabClosureSlab.hlsli's g_SlabTransmissionInside): true while a
+	// thick closure is evaluated from inside its object, where it is the bare dielectric interface at 1 / ior. Per thread.
+	void SetSlabTransmissionInside(bool inside);
+	bool SlabTransmissionInside();
 
 	// The Dielectric cover kind: a clear or tinted dielectric interface (P3.5's cover summary). Payload: (transmittance T(1),
 	// roughness) (f0, 0) (f90, 0); the IOR is the one whose normal-incidence Fresnel is mean(f0).
@@ -463,6 +487,12 @@ namespace slab {
 	// extension): the local fallback is the closure's diffuse albedo, which the lowering mixed.
 	const ExtensionKindModel& SubsurfaceExtension();
 	SurfaceExtension MakeSubsurfaceExtension(double weight, Vec3 albedo, Vec3 meanFreePath, double g, uint32_t closure = 0, double strength = 1.0);
+	// SPECULAR_TRANSMISSION (OP10.9), a one-unit Interior extension: dielectric transmission through a Slab closure's specular
+	// interface. Parameters (node br_ext_specular_transmission): weight (t, [0, 1]), color (the tint, [0, 1]), dispersion (20 / V_d,
+	// [0, 31 / 16]). Stored words: 1 the weight as a unorm16 in bits 0-15 and the dispersion in sixteenths in bits 16-20, 2 the
+	// colour as three 10-bit unorms, red low. Payload p0 = (colour, weight), p1.x = dispersion.
+	const ExtensionKindModel& SpecularTransmissionExtension();
+	SurfaceExtension MakeSpecularTransmissionExtension(double weight, Vec3 color, double dispersion = 0.0, uint32_t closure = 0, double strength = 1.0);
 	// An Interior extension's medium at its strength: the coefficients and the diffuse transmission times the strength, g and
 	// thin-walled as they are.
 	SurfaceInterior ScaledInterior(const SurfaceExtension& e);

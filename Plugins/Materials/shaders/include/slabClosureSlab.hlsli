@@ -12,6 +12,15 @@
 // Diffuse transmission (OP10.5): a Lambertian lobe across the surface of albedo rho_t, scaled as the diffuse is by the specular's
 // energy complement at both directions (l's at |mu_l|): f_t = rho_t / pi (1 - E(mu_v)) (1 - E(|mu_l|)) / (1 - E_avg). Its albedo is
 // rho_t (1 - E(mu_v)) and it is reciprocal between the sides. Compiled with SLAB_SURFACE_TRANSMISSION.
+//
+// Specular transmission (OP10.9; p2.w negative, slabSurface.hlsli SlabUnpackSpecularTransmission): the share t c of the diffuse
+// that crosses through the specular interface instead. Outside, (1 - E_spec(mu_v)) t c crosses with the shape of the dielectric's
+// transmission normalised by its albedo, f_T(l, v; ior) / E_T(mu_v) (thick; slabDielectric.hlsli), or of the GGX reflection
+// mirrored under the surface over Ess(mu_v) (thin-walled: the two refractions cancel, the roughness stays). Inside a thick
+// closure's object (g_SlabTransmissionInside, the path tracer's back-face hits) the closure is the bare interface at 1 / ior:
+// reflection and refraction each over E_R + E_T there, so together they carry all the energy (the albedo tables' compensation,
+// Kulla and Conty's scheme). The IOR comes from the mean F0 (W229), per wavelength with dispersion (g_SlabTransmissionWavelength).
+#include "MaterialsShaders/include/slabDielectric.hlsli"
 
 SlabSurfaceClosure SlabMakeSlabClosure(float3 diffuseAlbedo, float roughness, float3 f0, float diffuseRoughness, float3 f90, float3 normal,
     float weight, int cover)
@@ -84,6 +93,73 @@ float3 SlabClosureSlabEvaluateTransmission(SlabSurfaceClosure c, float3 l, float
 }
 #endif
 
+#if SLAB_SURFACE_TRANSMISSION
+// The specular interface's IOR (from the mean F0, per wavelength with dispersion) and clamped roughness.
+float SlabClosureSlabIor(SlabSurfaceClosure c, SlabSpecularTransmission st)
+{
+    const float3 f0 = saturate(c.p1.rgb);
+    const float ior = SlabDielectricIorFromF0((f0.r + f0.g + f0.b) * (1.0f / 3.0f));
+    return SlabDispersionIor(ior, st.dispersion, g_SlabTransmissionWavelength);
+}
+
+// The specular transmission's response (OP10.9); `handled` false when the closure has none (the caller goes on as before).
+SlabSurfaceResponse SlabClosureSlabSpecularTransmission(SlabSurfaceClosure c, SlabSpecularTransmission st, float3 l, float3 v, out bool handled)
+{
+    SlabSurfaceResponse r;
+    r.diffuse = 0.0f.xxx;
+    r.specular = 0.0f.xxx;
+    r.transmission = 0.0f.xxx;
+    handled = false;
+    const float roughness = SlabClampRoughness(SlabClosureSlabRoughness(c));
+    const float alpha = SlabRoughnessToAlpha(roughness);
+    const float ior = SlabClosureSlabIor(c, st);
+    if (!st.thin && g_SlabTransmissionInside)
+    {
+        handled = true;
+        if (v.z <= 0.0f)
+        {
+            return r;
+        }
+        const float eta = 1.0f / ior;
+        const float2 e = SlabLookupDielectric(roughness, eta, v.z);
+        const float inverse = 1.0f / max(e.x + e.y, 1.0e-6f);
+        r.specular = (SlabDielectricReflection(alpha, eta, l, v) * inverse).xxx;
+        r.transmission = (SlabDielectricTransmission(alpha, eta, l, v) * inverse).xxx;
+        return r;
+    }
+    if (l.z >= 0.0f || v.z <= 0.0f)
+    {
+        return r;
+    }
+    handled = true;
+    const SlabClosure closure = SlabClosureSlabParameters(c);
+    const float3 complement = 1.0f - SlabSpecularAlbedo(closure, SlabLookupGgx(roughness, v.z), SlabLookupGgxAverage(roughness));
+    float shape;
+    if (st.thin)
+    {
+        const float3 lm = float3(l.xy, -l.z);
+        const SlabGgxAlbedo ess = SlabLookupGgx(roughness, v.z);
+        shape = SlabGgxD(alpha, normalize(lm + v)) * SlabSmithG2(alpha, lm.z, v.z) / (4.0f * lm.z * v.z) / max(ess.a + ess.b, 1.0e-6f);
+    }
+    else
+    {
+        shape = SlabDielectricTransmission(alpha, ior, l, v) / max(SlabLookupDielectric(roughness, ior, v.z).y, 1.0e-6f);
+    }
+    r.transmission = st.albedo * complement * shape;
+    return r;
+}
+
+// What the specular transmission passes straight through from outside at view cosine muV (OP10.9's raster forward bucket): its
+// albedo times what the specular reflection leaves, the lobe's whole integral (its shape is normalised to 1 above).
+float3 SlabClosureSlabStraightThrough(SlabSurfaceClosure c, float3 albedo, float muV)
+{
+    const float roughness = SlabClampRoughness(SlabClosureSlabRoughness(c));
+    const SlabClosure closure = SlabClosureSlabParameters(c);
+    const float mu = clamp(muV, 1.0e-3f, 1.0f);
+    return albedo * (1.0f - SlabSpecularAlbedo(closure, SlabLookupGgx(roughness, mu), SlabLookupGgxAverage(roughness)));
+}
+#endif
+
 struct SlabClosureSlab : ISlabClosureKind
 {
     SlabSurfaceResponse EvaluateLocal(SlabSurfaceClosure c, float3 l, float3 v)
@@ -93,6 +169,16 @@ struct SlabClosureSlab : ISlabClosureKind
         r.specular = 0.0f.xxx;
         r.transmission = 0.0f.xxx;
 #if SLAB_SURFACE_TRANSMISSION
+        [branch]
+        if (c.p2.w < 0.0f)
+        {
+            bool handled;
+            const SlabSurfaceResponse t = SlabClosureSlabSpecularTransmission(c, SlabUnpackSpecularTransmission(c.p2.w), l, v, handled);
+            if (handled)
+            {
+                return t;
+            }
+        }
         if (l.z < 0.0f && v.z > 0.0f)
         {
             if (c.p2.w > 0.0f)
@@ -141,6 +227,21 @@ struct SlabClosureSlab : ISlabClosureKind
         r.diffuse = eon * (1.0f - specular);
 #if SLAB_SURFACE_TRANSMISSION
         r.transmission = SlabUnpackTransmission(c.p2.w) * (1.0f - specular);
+        [branch]
+        if (c.p2.w < 0.0f)
+        {
+            const SlabSpecularTransmission st = SlabUnpackSpecularTransmission(c.p2.w);
+            r.transmission = st.albedo * (1.0f - specular);
+            if (!st.thin && g_SlabTransmissionInside)
+            {
+                // Inside: the bare interface's albedos over their sum (SlabCore SlabClosureKindModel::Albedo).
+                const float2 e = SlabLookupDielectric(SlabClampRoughness(SlabClosureSlabRoughness(c)), 1.0f / SlabClosureSlabIor(c, st), muV);
+                const float inverse = 1.0f / max(e.x + e.y, 1.0e-6f);
+                r.diffuse = 0.0f.xxx;
+                r.specular = (e.x * inverse).xxx;
+                r.transmission = (e.y * inverse).xxx;
+            }
+        }
 #endif
         return r;
     }
@@ -157,7 +258,7 @@ struct SlabClosureSlab : ISlabClosureKind
         a.diffuse = (rho * fonAverage + multiple * (1.0f - fonAverage)) * (1.0f - a.specular);
         a.transmission = 0.0f.xxx;
 #if SLAB_SURFACE_TRANSMISSION
-        a.transmission = SlabUnpackTransmission(c.p2.w) * (1.0f - a.specular);
+        a.transmission = (c.p2.w < 0.0f ? SlabUnpackSpecularTransmission(c.p2.w).albedo : SlabUnpackTransmission(c.p2.w)) * (1.0f - a.specular);
 #endif
         return a;
     }
@@ -167,7 +268,7 @@ struct SlabClosureSlab : ISlabClosureKind
 #if SLAB_SURFACE_TRANSMISSION
         if (lobe == SLAB_LOBE_TRANSMISSION)
         {
-            return c.p2.w > 0.0f;
+            return c.p2.w != 0.0f;
         }
 #endif
         return lobe == SLAB_LOBE_SPECULAR || (lobe == SLAB_LOBE_DIFFUSE && max(c.p0.x, max(c.p0.y, c.p0.z)) > 0.0f);
@@ -178,6 +279,24 @@ struct SlabClosureSlab : ISlabClosureKind
     // SlabClosureKindModel::SampleLocal); the diffuse: cosine.
     float3 SampleLocal(SlabSurfaceClosure c, float3 v, float2 u, uint lobe)
     {
+#if SLAB_SURFACE_TRANSMISSION
+        [branch]
+        if (lobe == SLAB_LOBE_TRANSMISSION && c.p2.w < 0.0f)
+        {
+            // Specular transmission (OP10.9): a visible normal refracted (thick; NaN under total internal reflection, a failed
+            // sample), or the mirrored reflection (thin-walled).
+            const SlabSpecularTransmission st = SlabUnpackSpecularTransmission(c.p2.w);
+            const float alpha = SlabRoughnessToAlpha(SlabClosureSlabRoughness(c));
+            if (st.thin)
+            {
+                const float3 h = SlabSampleGgxVisibleNormal(v, alpha, u);
+                const float3 l = h * (2.0f * dot(v, h)) - v;
+                return float3(l.xy, -l.z);
+            }
+            const float ior = SlabClosureSlabIor(c, st);
+            return SlabDielectricSampleTransmission(alpha, g_SlabTransmissionInside ? 1.0f / ior : ior, v, u);
+        }
+#endif
         if (lobe == SLAB_LOBE_SPECULAR)
         {
             const float3 h = SlabSampleGgxVisibleNormal(v, SlabRoughnessToAlpha(SlabClosureSlabRoughness(c)), u);
@@ -189,6 +308,20 @@ struct SlabClosureSlab : ISlabClosureKind
 
     float PdfLocal(SlabSurfaceClosure c, float3 l, float3 v, uint lobe)
     {
+#if SLAB_SURFACE_TRANSMISSION
+        [branch]
+        if (lobe == SLAB_LOBE_TRANSMISSION && c.p2.w < 0.0f)
+        {
+            const SlabSpecularTransmission st = SlabUnpackSpecularTransmission(c.p2.w);
+            const float alpha = SlabRoughnessToAlpha(SlabClosureSlabRoughness(c));
+            if (st.thin)
+            {
+                return l.z < 0.0f ? SlabGgxReflectionPdf(alpha, float3(l.xy, -l.z), v) : 0.0f;
+            }
+            const float ior = SlabClosureSlabIor(c, st);
+            return SlabDielectricTransmissionPdf(alpha, g_SlabTransmissionInside ? 1.0f / ior : ior, l, v);
+        }
+#endif
         if (lobe == SLAB_LOBE_SPECULAR)
         {
             return SlabGgxReflectionPdf(SlabRoughnessToAlpha(SlabClosureSlabRoughness(c)), l, v);

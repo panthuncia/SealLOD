@@ -136,6 +136,11 @@ struct SlabSurfaceInterior
     bool thinWalled;
     float4 diffuseTransmission; // OP10.5: the thin sheet's diffuse transmission albedo (rgb, t times its colour) and weight t
     float subsurface; // OP10.6: the SUBSURFACE weight w (the medium above is its random walk's; the diffuse albedo holds the fallback)
+    // OP10.9: specular transmission (SPECULAR_TRANSMISSION): rgb t times its tint, w the weight t; the dispersion 20 / V_d; and
+    // whether this interior is a volume (an INTERIOR that is not thin-walled), which makes the closure's specular transmission thick.
+    float4 specularTransmission;
+    float dispersion;
+    bool hasVolume;
 };
 
 SlabSurfaceInterior SlabSurfaceInteriorNone()
@@ -147,6 +152,9 @@ SlabSurfaceInterior SlabSurfaceInteriorNone()
     m.thinWalled = false;
     m.diffuseTransmission = 0.0f.xxxx;
     m.subsurface = 0.0f;
+    m.specularTransmission = 0.0f.xxxx;
+    m.dispersion = 0.0f;
+    m.hasVolume = false;
     return m;
 }
 
@@ -164,6 +172,42 @@ float3 SlabUnpackTransmission(float packed)
     const float3 x = float3(float(code & 255u), float((code >> 8) & 255u), float((code >> 16) & 255u)) * (1.0f / 255.0f);
     return x * x;
 }
+
+// A Slab closure's specular transmission in p2.w (OP10.9; SlabCore PackSlabSpecularTransmission): -(1 + code), the code three 6-bit
+// codes of sqrt(albedo) (red low), bit 18 thin-walled, bits 19-23 the dispersion in sixteenths. Negative, so diffuse transmission's
+// positive codes and its unpacking never see it.
+float SlabPackSpecularTransmission(float3 albedo, bool thin, float dispersion)
+{
+    const uint3 q = uint3(floor(sqrt(saturate(albedo)) * 63.0f + 0.5f));
+    const uint d = uint(floor(clamp(dispersion, 0.0f, 31.0f / 16.0f) * 16.0f + 0.5f));
+    const uint code = q.x | (q.y << 6) | (q.z << 12) | (thin ? 1u << 18 : 0u) | (d << 19);
+    return -float(code + 1u);
+}
+
+struct SlabSpecularTransmission
+{
+    float3 albedo; // t times the tint; 0 when p2.w holds none
+    bool thin;
+    float dispersion;
+};
+
+SlabSpecularTransmission SlabUnpackSpecularTransmission(float packed)
+{
+    SlabSpecularTransmission st;
+    const uint code = packed < 0.0f ? uint(-packed) - 1u : 0u;
+    const float3 x = float3(float(code & 63u), float((code >> 6) & 63u), float((code >> 12) & 63u)) * (1.0f / 63.0f);
+    st.albedo = packed < 0.0f ? x * x : 0.0f.xxx;
+    st.thin = ((code >> 18) & 1u) != 0u;
+    st.dispersion = float((code >> 19) & 31u) * (1.0f / 16.0f);
+    return st;
+}
+
+// The path tracer's side of a thick closure's interface (OP10.9): true while its closest hit shades a back face of the closure's
+// closed object, from inside, where a Slab closure with thick specular transmission is the bare dielectric interface at 1 / ior.
+// g_SlabTransmissionWavelength: the path's wavelength (nm) once a dispersive refraction has chosen one (0 before; the IOR then is
+// the d line's). Static per invocation: raster never sets them.
+static bool g_SlabTransmissionInside = false;
+static float g_SlabTransmissionWavelength = 0.0f;
 
 // What lighting asks of a closure beyond its BSDF (ISlabClosureKind.Shape).
 struct SlabClosureShape
@@ -404,6 +448,19 @@ SlabSurfaceClosure SlabFoldDiffuseTransmission(SlabSurfaceClosure c, float4 tran
     return c;
 }
 
+// OP10.9 (SlabCore FoldSpecularTransmission): specular transmission (albedo rgb, weight w) folded the same way, thin-walled unless
+// the closure's interiors give it a volume; it takes the place of diffuse transmission (W228).
+SlabSurfaceClosure SlabFoldSpecularTransmission(SlabSurfaceClosure c, float4 transmission, bool thin, float dispersion)
+{
+    if (c.kind != SLAB_CLOSURE_KIND_SLAB || !(transmission.w > 0.0f || any(transmission.rgb > 0.0f)))
+    {
+        return c;
+    }
+    c.p0.rgb *= 1.0f - saturate(transmission.w);
+    c.p2.w = SlabPackSpecularTransmission(transmission.rgb, thin, dispersion);
+    return c;
+}
+
 // Every closure's Interior extensions folded in (SlabCore SlabSurfaceModel's FoldInteriors); SlabSurfaceResolveCovers runs it first.
 void SlabSurfaceFoldInteriors(inout SlabSurface s)
 {
@@ -411,18 +468,33 @@ void SlabSurfaceFoldInteriors(inout SlabSurface s)
     for (uint i = 0; i < SLAB_SURFACE_MAX_CLOSURES; ++i)
     {
         float4 transmission = 0.0f.xxxx;
+        float4 specular = 0.0f.xxxx;
+        float dispersion = 0.0f;
+        bool volume = false;
         [unroll]
         for (uint k = 0; k < SLAB_SURFACE_MAX_EXTENSIONS; ++k)
         {
             const SlabSurfaceExtension e = s.extensions[k];
             if (k < s.extensionCount && e.closure == i && SlabExtensionKindInterface(e.kind) == SLAB_EXTENSION_INTERFACE_INTERIOR)
             {
-                transmission += SlabExtensionKindInterior(e).diffuseTransmission * saturate(e.strength);
+                const SlabSurfaceInterior m = SlabExtensionKindInterior(e);
+                transmission += m.diffuseTransmission * saturate(e.strength);
+                specular += m.specularTransmission * saturate(e.strength);
+                dispersion = max(dispersion, m.dispersion);
+                volume = volume || m.hasVolume;
             }
         }
         if (i < s.closureCount)
         {
-            s.closures[i] = SlabFoldDiffuseTransmission(s.closures[i], transmission);
+            // An if, not ?: (struct operands need HLSL 2021).
+            if (specular.w > 0.0f || any(specular.rgb > 0.0f))
+            {
+                s.closures[i] = SlabFoldSpecularTransmission(s.closures[i], specular, !volume, dispersion);
+            }
+            else
+            {
+                s.closures[i] = SlabFoldDiffuseTransmission(s.closures[i], transmission);
+            }
         }
     }
 }

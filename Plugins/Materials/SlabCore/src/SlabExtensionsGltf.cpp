@@ -366,6 +366,7 @@ namespace slab {
 				m.g = e.payload[3];
 				m.sigmaS = { e.payload[4], e.payload[5], e.payload[6] };
 				m.thinWalled = e.payload[7] > 0.5;
+				m.hasVolume = !m.thinWalled; // OP10.9: what makes a closure's specular transmission thick
 				return m;
 			}
 
@@ -530,12 +531,60 @@ namespace slab {
 			}
 		};
 
+		// ---- SPECULAR_TRANSMISSION (OP10.9) ----
+
+		class SpecularTransmissionExtensionModel final : public ExtensionKindModel {
+		public:
+			ExtensionKind Id() const override { return static_cast<ExtensionKind>(kSpecularTransmissionExtensionId); }
+			std::string_view Name() const override { return "SPECULAR_TRANSMISSION"; }
+			std::string_view HlslType() const override { return "SlabExtensionSpecularTransmission"; }
+			std::string_view HlslInclude() const override { return "MaterialsShaders/include/slabExtensionSpecularTransmission.hlsli"; }
+			ExtensionInterface Interface() const override { return ExtensionInterface::Interior; }
+			uint32_t Units() const override { return 1; }
+
+			// Thin-walled unless the closure's INTERIOR gives it a volume (the fold decides): no medium of its own.
+			SurfaceInterior Interior(const SurfaceExtension& e) const override {
+				SurfaceInterior m;
+				const double t = std::clamp(e.payload[3], 0.0, 1.0);
+				m.specularTransmissionWeight = t;
+				m.specularTransmission = Vec3{ e.payload[0], e.payload[1], e.payload[2] } * t;
+				m.dispersion = e.payload[4];
+				return m;
+			}
+
+			std::vector<KindRecordInput> ParameterInputs() const override {
+				return { { "weight", 1, false, { 0.0, 0.0, 0.0, 0.0 } }, { "color", 3, true, { 1.0, 1.0, 1.0, 0.0 } },
+					{ "dispersion", 1, false, { 0.0, 0.0, 0.0, 0.0 } } };
+			}
+
+			// parameters: the weight (0) clamped to [0, 1] as a unorm16, the colour (white) in ten bits a channel, the dispersion (0)
+			// in sixteenths clamped to [0, 31] (bits 16-20 of word 1).
+			KindWords Encode(std::span<const double> p) const override {
+				const auto at = [&](size_t i, float fallback) { return i < p.size() ? float(p[i]) : fallback; };
+				const uint32_t weight = uint32_t(std::floor(std::clamp(at(0, 0.0f), 0.0f, 1.0f) * 65535.0f + 0.5f));
+				const uint32_t dispersion = uint32_t(std::floor(std::clamp(at(4, 0.0f), 0.0f, 31.0f / 16.0f) * 16.0f + 0.5f));
+				return { 0u, weight | (dispersion << 16), EncodeColor10(at(1, 1.0f), at(2, 1.0f), at(3, 1.0f)), 0u, 0u, 0u, 0u, 0u };
+			}
+
+			KindPayload PayloadOf(const KindWords& w) const override {
+				const auto channel = [&](uint32_t shift) { return double(float((w[2] >> shift) & 1023u) * (1.0f / 1023.0f)); };
+				return { channel(0), channel(10), channel(20), double(float(w[1] & 0xffffu) * (1.0f / 65535.0f)),
+					double(float((w[1] >> 16) & 31u) * (1.0f / 16.0f)), 0, 0, 0, 0, 0, 0, 0 };
+			}
+
+			std::vector<SurfaceExtension> ExampleExtensions() const override {
+				return { MakeSpecularTransmissionExtension(1.0, { 1.0, 1.0, 1.0 }), MakeSpecularTransmissionExtension(0.6, { 0.9, 0.5, 0.3 }, 0.5),
+					MakeSpecularTransmissionExtension(0.8, { 0.7, 0.9, 1.0 }, 1.0, 0, 0.5) };
+			}
+		};
+
 		const ThinFilmExtensionModel kThinFilm;
 		const AnisotropyExtensionModel kAnisotropy;
 		const F82ExtensionModel kF82;
 		const InteriorExtensionModel kInterior;
 		const DiffuseTransmissionExtensionModel kDiffuseTransmission;
 		const SubsurfaceExtensionModel kSubsurface;
+		const SpecularTransmissionExtensionModel kSpecularTransmission;
 
 	} // namespace
 
@@ -624,6 +673,17 @@ namespace slab {
 		return e;
 	}
 
+	const ExtensionKindModel& SpecularTransmissionExtension() { return kSpecularTransmission; }
+
+	SurfaceExtension MakeSpecularTransmissionExtension(double weight, Vec3 color, double dispersion, uint32_t closure, double strength) {
+		SurfaceExtension e;
+		e.kind = kSpecularTransmission.Id();
+		e.payload = kSpecularTransmission.PayloadOf(kSpecularTransmission.Encode(std::vector<double>{ weight, color.x, color.y, color.z, dispersion }));
+		e.closure = closure;
+		e.strength = strength;
+		return e;
+	}
+
 	SurfaceInterior ScaledInterior(const SurfaceExtension& e) {
 		SurfaceInterior m = KindOf(e).Interior(e);
 		const double s = std::clamp(e.strength, 0.0, 1.0);
@@ -632,6 +692,8 @@ namespace slab {
 		m.diffuseTransmission = m.diffuseTransmission * s;
 		m.diffuseTransmissionWeight *= s;
 		m.subsurfaceWeight *= s; // A is the medium's colour: the strength thins the medium, not its albedo
+		m.specularTransmission = m.specularTransmission * s;
+		m.specularTransmissionWeight *= s;
 		return m;
 	}
 

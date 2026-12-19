@@ -49,15 +49,23 @@ namespace slab {
 		// MaterialsLightingPrepare and slabSurface.hlsli's SlabSurfaceResolveCovers do the same.
 		EvaluatedSurface FoldInteriors(EvaluatedSurface s) {
 			for (size_t i = 0; i < s.closures.size(); ++i) {
-				double weight = 0.0;
-				Vec3 albedo;
+				double weight = 0.0, specularWeight = 0.0, dispersion = 0.0;
+				Vec3 albedo, specular;
+				bool volume = false;
 				for (const SurfaceExtension& e : s.extensions) {
 					if (e.closure != i || KindOf(e).Interface() != ExtensionInterface::Interior) continue;
 					const SurfaceInterior m = ScaledInterior(e);
 					weight += m.diffuseTransmissionWeight;
 					albedo += m.diffuseTransmission;
+					specularWeight += m.specularTransmissionWeight;
+					specular += m.specularTransmission;
+					dispersion = (std::max)(dispersion, m.dispersion);
+					volume = volume || m.hasVolume;
 				}
-				s.closures[i] = FoldDiffuseTransmission(s.closures[i], weight, albedo);
+				// OP10.9: specular transmission, thick with a volume; it takes the place of diffuse transmission (W228).
+				s.closures[i] = specularWeight > 0.0 || MaxComponent(specular) > 0.0
+					? FoldSpecularTransmission(s.closures[i], specularWeight, specular, !volume, dispersion)
+					: FoldDiffuseTransmission(s.closures[i], weight, albedo);
 			}
 			return s;
 		}

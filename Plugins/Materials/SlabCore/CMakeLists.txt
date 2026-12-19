@@ -34,6 +34,7 @@ add_library(SlabCore STATIC
     "include/SlabCore/ParallelFor.h"
     "include/SlabCore/SlabCompiler.h"
     "include/SlabCore/SlabCompose.h"
+    "include/SlabCore/SlabDielectric.h"
     "include/SlabCore/SlabFit.h"
     "include/SlabCore/SlabGlint.h"
     "include/SlabCore/SlabGraph.h"
@@ -78,6 +79,8 @@ add_library(SlabCore STATIC
     "src/MaterialValidate.cpp"
     "src/SlabCompiler.cpp"
     "src/SlabCompose.cpp"
+    "src/SlabDielectric.cpp"
+    "src/SlabDielectricTablesBaked.inc"
     "src/SlabExtensionsGltf.cpp"
     "src/SlabFit.cpp"
     "src/SlabGlint.cpp"
@@ -147,6 +150,12 @@ target_link_libraries(SlabThinMediumTests PRIVATE SlabCore)
 add_executable(SlabSubsurfaceTests "tests/SlabSubsurfaceTests.cpp")
 target_link_libraries(SlabSubsurfaceTests PRIVATE SlabCore)
 
+# The rough dielectric interface (OP10.9): the BTDF, its sampler and the albedo tables E_R, E_T per side, which it also bakes
+# into src/SlabDielectricTablesBaked.inc under SLAB_WRITE_DIELECTRIC_TABLES=1.
+add_executable(SlabDielectricTests "tests/SlabDielectricTests.cpp")
+target_link_libraries(SlabDielectricTests PRIVATE SlabCore)
+target_compile_definitions(SlabDielectricTests PRIVATE "SLAB_DIELECTRIC_BAKED_PATH=\"${CMAKE_CURRENT_LIST_DIR}/src/SlabDielectricTablesBaked.inc\"")
+
 add_executable(SlabSurfaceTests "tests/SlabSurfaceTests.cpp")
 target_link_libraries(SlabSurfaceTests PRIVATE SlabCore)
 # The generated kinds file SlabSurfaceTests checks against GenerateKindsHlsl (and rewrites under SLAB_WRITE_KINDS_HLSL=1).
@@ -188,7 +197,7 @@ target_link_libraries(SlabReferenceTool PRIVATE SlabCore)
 add_executable(SlabTablesBake "tools/SlabTablesBake.cpp")
 target_link_libraries(SlabTablesBake PRIVATE SlabCore)
 
-foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests MaterialDerivativeTests MaterialFitCompileTests MaterialLibraryTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabThinMediumTests SlabSubsurfaceTests SlabSurfaceTests SlabReferenceTool SlabTablesBake)
+foreach(_slab_target SlabCore MaterialGraphTests MaterialReferenceTests MaterialCompilerTests MaterialDerivativeTests MaterialFitCompileTests MaterialLibraryTests SlabCoreTests SlabComposeTests SlabCompilerTests SlabNormalFormTests SlabFitTests SlabRecordTests SlabGlintTests SlabThinMediumTests SlabSubsurfaceTests SlabDielectricTests SlabSurfaceTests SlabReferenceTool SlabTablesBake)
     set_target_properties(${_slab_target} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
     target_compile_definitions(${_slab_target} PRIVATE NOMINMAX)
     if(MSVC)
@@ -205,6 +214,7 @@ add_test(NAME SlabRecordTests COMMAND SlabRecordTests)
 add_test(NAME SlabGlintTests COMMAND SlabGlintTests)
 add_test(NAME SlabThinMediumTests COMMAND SlabThinMediumTests)
 add_test(NAME SlabSubsurfaceTests COMMAND SlabSubsurfaceTests)
+add_test(NAME SlabDielectricTests COMMAND SlabDielectricTests)
 add_test(NAME SlabSurfaceTests COMMAND SlabSurfaceTests)
 add_test(NAME MaterialGraphTests COMMAND MaterialGraphTests)
 add_test(NAME MaterialReferenceTests COMMAND MaterialReferenceTests)

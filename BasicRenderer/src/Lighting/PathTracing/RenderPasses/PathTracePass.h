@@ -31,6 +31,7 @@
 #include <cstring>
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
 #include <Materials/ClosureLighting.h>
+#include <Materials/Materials.h>
 #include "Lighting/PathTracing/PathTracePrograms.h"
 #include <spdlog/spdlog.h>
 
@@ -177,6 +178,9 @@ struct PathTraceState {
 
 // The material programs' group table's root constant (pathTrace.lib.hlsl: PATH_TRACE_PROGRAM_GROUPS).
 inline constexpr uint32_t kPathTraceProgramGroupsSlot = 21u;
+// OP10.9: the dielectric table's descriptor (pathTrace.lib.hlsl SLAB_TABLE_DIELECTRIC_DESCRIPTOR): the library already names 64
+// resources, the root constants' limit, so this one travels as a descriptor index.
+inline constexpr uint32_t kPathTraceDielectricTableSlot = 22u;
 // pathTrace.lib.hlsl PATH_TRACE_FLAG_SUBSURFACE_FALLBACK (OP10.6): BasicRenderer's own bit of CLOD_RT_PT_FLAGS, above CLod's.
 inline constexpr uint32_t kPathTraceFlagSubsurfaceFallback = 1u << 16;
 // pathTrace.lib.hlsl PATH_TRACE_FLAG_SUBSURFACE_WALK (OP10.7): the full random walk (the reference) instead of the hybrid estimator.
@@ -198,9 +202,9 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
         { "PathTraceGeneralRadiance", "PathTraceUnboundClosestHit", "PathTraceRadianceAnyHit" },
         { "PathTraceGeneralShadow", "", "PathTraceShadowAnyHit" },
     };
-    // pathTrace.lib.hlsl: PathTracePayload, 23 words, 31 when a registered kind transmits (SLAB_SURFACE_TRANSMISSION: the Slab
-    // kind does since OP10.5; OP10.6's subsurface medium added 4). A maximum, so the larger size serves both.
-    state->recipe.maxPayloadBytes = 124u;
+    // pathTrace.lib.hlsl: PathTracePayload, 23 words, 32 when a registered kind transmits (SLAB_SURFACE_TRANSMISSION: the Slab
+    // kind does since OP10.5; OP10.6's subsurface medium added 4; OP10.9's wavelength 1, 32). A maximum, so the larger size serves both.
+    state->recipe.maxPayloadBytes = 128u;
     // The BVH's alpha-tested CLAS may carry opacity micromaps (ICLodRayTracingSystem::RequestOpacityMicromaps), where the
     // device has them: a pipeline that allows them can't be created below ray tracing tier 1.2.
     if (DeviceManager::GetInstance().GetRayTracingFeatures().opacityMicromap) {
@@ -333,6 +337,7 @@ struct PathTraceBindings {
     org::ResourceBindingToken arguments;
     org::DeclaredViewToken output, baseColor, normalRoughness, motion, projectedDepth, accumulation, specularAlbedo, specularHitDistance;
     org::DeclaredViewToken programGroups; // PathTracePrograms' group table.
+    org::DeclaredViewToken dielectricTable; // Materials::Slab::DielectricAlbedo (kPathTraceDielectricTableSlot).
     bool hasAccumulation = false;
     bool hasRayReconstructionGuides = false;
     // The RVT is declared only when the pipeline recipe has terrain RVT. Without it the terrain program's RVT slots bind as
@@ -394,6 +399,7 @@ public:
         // Material programs' hit groups: the selection in ray generation and their closest hits (PathTracePrograms.h).
         br::render::PathTracePrograms::Declare(builder);
         bindings.programGroups = builder.ShaderResource(m_state->programs->Groups()).View();
+        bindings.dielectricTable = builder.ShaderResource(::materials::res::Slab::DielectricAlbedo).View();
         bindings.output = builder.UnorderedAccess(Builtin::Color::HDRColorTarget).View();
         bindings.baseColor = builder.UnorderedAccess(Builtin::Surface::BaseColorOpacity).View();
         bindings.normalRoughness = builder.UnorderedAccess(Builtin::Surface::NormalRoughness).View();
@@ -604,6 +610,7 @@ public:
         constants[CLOD_RT_PT_WATCH_PICK2] = picks[2];
         constants[CLOD_RT_PT_WATCH_PICK3] = picks[3];
         constants[kPathTraceProgramGroupsSlot] = frame.programs ? recording.Index(bindings.programGroups) : CLOD_RT_PT_NO_DESCRIPTOR;
+        constants[kPathTraceDielectricTableSlot] = recording.Index(bindings.dielectricTable);
         frame.system->RecordPixelWatchBegin(recording, bindings.clearPipeline);
         recording.Retain(frame.table);
         static constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };

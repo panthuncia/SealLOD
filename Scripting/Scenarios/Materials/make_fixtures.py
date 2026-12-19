@@ -187,6 +187,84 @@ def translucency_fixtures(here):
     return written
 
 
+def transmission_fixtures(here):
+    """OP10.9's specular transmission (Transmission.cs): transmission/<object>.glb with KHR_materials_transmission (and
+    KHR_materials_volume, KHR_materials_dispersion), and <object>_opaque.glb, the same object without them. Closed, single-sided
+    meshes for the thick ones (the path tracer enters and leaves them).
+      glass       sphere r 0.3, clear, roughness 0, IOR 1.5, thick (thicknessFactor 0.6, no attenuation)
+      frosted     sphere r 0.3, roughness 0.4, IOR 1.5, thick: the rough dielectric and its compensation (the furnace)
+      absorber    box 0.5 x 0.4 x 0.4, roughness 0.05, thick, attenuation colour (0.9, 0.45, 0.2) at 0.25 m (Beer-Lambert)
+      water_glass a glass box 0.5 x 0.5 x 0.5 (IOR 1.5) around a water box 0.4 x 0.4 x 0.4 (IOR 1.33, attenuation (0.7, 0.9, 0.97)
+                  at 0.3 m), nested; the water's inner walls lie 5 cm inside the glass's
+      pane        upright double-sided quad 0.8 x 0.8, thin-walled, roughness 0.1, base (0.8, 0.95, 1.0): straight through
+      prism       sphere r 0.3, roughness 0, IOR 1.6, thick, KHR_materials_dispersion 1.0 (V_d 20): colour fringes in the path tracer
+    and backdrop.glb, an upright checker card behind them."""
+    out = here / "transmission"
+    out.mkdir(exist_ok=True)
+    written = []
+    tr, vol, disp = "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_dispersion"
+
+    def glass_material(base, roughness, ior, thickness, attenuation=None, dispersion=0.0, factor=1.0):
+        m = pbr(base, roughness, 0.0)
+        ext = {tr: {"transmissionFactor": factor}, "KHR_materials_ior": {"ior": ior}}
+        used = [tr, "KHR_materials_ior"]
+        if thickness > 0.0:
+            v = {"thicknessFactor": thickness}
+            if attenuation:
+                v["attenuationColor"] = list(attenuation[0])
+                v["attenuationDistance"] = attenuation[1]
+            ext[vol] = v
+            used.append(vol)
+        if dispersion > 0.0:
+            ext[disp] = {"dispersion": dispersion}
+            used.append(disp)
+        m["extensions"] = ext
+        return m, tuple(used)
+
+    def shifted(mesh, dy):
+        positions, normals, uvs, indices = mesh
+        return [[p[0], p[1] + dy, p[2]] for p in positions], normals, uvs, indices
+
+    def merged(a, b):
+        base = len(a[0])
+        return a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + [i + base for i in b[3]]
+
+    objects = {
+        "glass": (sphere(0.3), (1.0, 1.0, 1.0), 0.0, 1.5, 0.6, None, 0.0),
+        "frosted": (sphere(0.3), (1.0, 1.0, 1.0), 0.4, 1.5, 0.6, None, 0.0),
+        "absorber": (box(0.5, 0.4, 0.4), (1.0, 1.0, 1.0), 0.05, 1.5, 0.4, ((0.9, 0.45, 0.2), 0.25), 0.0),
+        "pane": (quad(0.8, 0.8), (0.8, 0.95, 1.0), 0.1, 1.5, 0.0, None, 0.0),
+        "prism": (sphere(0.3), (1.0, 1.0, 1.0), 0.0, 1.6, 0.6, None, 1.0),
+    }
+    for name, (mesh, base, roughness, ior, thickness, attenuation, dispersion) in objects.items():
+        for opaque in (True, False):
+            if opaque:
+                m, used = pbr(base, max(roughness, 0.05), 0.0), ()
+            else:
+                m, used = glass_material(base, roughness, ior, thickness, attenuation, dispersion)
+            m["doubleSided"] = name == "pane"
+            file = f"{name}_opaque.glb" if opaque else f"{name}.glb"
+            write_glb(out / file, Path(file).stem, mesh, m, extensions_used=used)
+            written.append(f"transmission/{file}")
+    # Water in glass: two closed boxes, one file each (a node per material), placed together by the scenario.
+    for name, mesh, args in (("water_glass_outer", box(0.5, 0.5, 0.5), ((1.0, 1.0, 1.0), 0.0, 1.5, 0.5, None)),
+                             ("water_glass_inner", shifted(box(0.4, 0.4, 0.4), 0.05), ((1.0, 1.0, 1.0), 0.0, 1.33, 0.4, ((0.7, 0.9, 0.97), 0.3)))):
+        m, used = glass_material(*args)
+        m["doubleSided"] = False
+        write_glb(out / f"{name}.glb", name, mesh, m, extensions_used=used)
+        written.append(f"transmission/{name}.glb")
+    m = pbr((0.8, 0.8, 0.8), 0.5, 0.0)
+    write_glb(out / "water_glass_opaque.glb", "water_glass_opaque", box(0.5, 0.5, 0.5), m)
+    written.append("transmission/water_glass_opaque.glb")
+    # The backdrop the objects refract: an upright checker card 3.6 x 1.6, double-sided, rough.
+    card = pbr((1.0, 1.0, 1.0), 0.8, 0.0)
+    card["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+    card["doubleSided"] = True
+    write_glb(out / "backdrop.glb", "backdrop", quad(3.6, 1.6), card, image=checker_png())
+    written.append("transmission/backdrop.glb")
+    return written
+
+
 def box(width, height, depth):
     """A closed box, bottom face at y = 0, flat outward normals, counter-clockwise from outside."""
     w, h, d = width / 2.0, height / 2.0, depth / 2.0
@@ -1300,6 +1378,7 @@ def main():
     written += usd_material_rows(here)
     written += translucency_fixtures(here)
     written += subsurface_fixtures(here)
+    written += transmission_fixtures(here)
     for file in written:
         print(here / file, (here / file).stat().st_size, "bytes")
 
@@ -1308,6 +1387,10 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["subsurface"]:
         # OP10.6's fixtures alone.
         for file in subsurface_fixtures(Path(__file__).resolve().parent):
+            print(file)
+    elif sys.argv[1:] == ["transmission"]:
+        # OP10.9's fixtures alone.
+        for file in transmission_fixtures(Path(__file__).resolve().parent):
             print(file)
     elif sys.argv[1:] == ["translucency"]:
         # OP10.5's fixtures alone, without rewriting the rest.

@@ -692,6 +692,7 @@ int main() {
 		RegisterExtensionKind(InteriorExtension());
 		RegisterExtensionKind(DiffuseTransmissionExtension());
 		RegisterExtensionKind(SubsurfaceExtension());
+		RegisterExtensionKind(SpecularTransmissionExtension());
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
@@ -731,7 +732,7 @@ int main() {
 			++extensions;
 		}
 		Check(closures == 6, "the built-in closure kinds, the example kinds, TEST_VEIL and TEST_TRANSLUCENT");
-		Check(extensions == 9, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR, DIFFUSE_TRANSMISSION and SUBSURFACE");
+		Check(extensions == 10, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR, DIFFUSE_TRANSMISSION, SUBSURFACE and SPECULAR_TRANSMISSION");
 		{
 			// THIN_FILM against the glTF sample renderer's evalIridescence (an independent float64 transcription), at fixture values:
 			// (ior, thickness nm, f0, cos theta) -> I.

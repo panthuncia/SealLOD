@@ -231,6 +231,40 @@ namespace slab::mg {
 							 { Arg("weight", a.weight), Arg("color", a.color), Arg("radius", a.radius), Arg("anisotropy", a.anisotropy) }, node + "/subsurface"),
 					0 };
 			}
+			// Specular transmission (OP10.9) on the base closure: the SPECULAR_TRANSMISSION Interior extension (weight t of the diffuse
+			// through the specular interface, tinted, with dispersion 20 / V_d) and, for a thick one, an INTERIOR (its volume:
+			// absorption, scattering and anisotropy per metre; thin_walled clear) that makes it thick.
+			struct TransmissionArgs {
+				Port weight, color, dispersion;
+				bool thick = false;
+				std::optional<Port> absorption, scattering, anisotropy;
+			};
+			Port Transmission(Port surface, const TransmissionArgs& a) {
+				surface = { b.Extension(RegisteredExtensionNodeName(SpecularTransmissionExtension().Name()), surface,
+								{ Arg("weight", a.weight), Arg("color", a.color), Arg("dispersion", a.dispersion) }, node + "/transmission"),
+					0 };
+				if (!a.thick) return surface;
+				std::vector<Arg> args{ Arg("thin_walled", F(0.0)) };
+				if (a.absorption) args.emplace_back("absorption", *a.absorption);
+				if (a.scattering) args.emplace_back("scattering", *a.scattering);
+				if (a.anisotropy) args.emplace_back("anisotropy", *a.anisotropy);
+				return { b.Extension(RegisteredExtensionNodeName(InteriorExtension().Name()), surface, std::move(args), node + "/volume"), 0 };
+			}
+			// The volume of a medium whose colour is `color` after `depth` metres (OpenPBR's transmission_color at transmission_depth):
+			// sigma_t = -ln(color) / depth; `scatter` (the single-scattering albedo, W231) splits it into sigma_s = scatter sigma_t and
+			// sigma_a = sigma_t - sigma_s.
+			void TransmissionVolume(TransmissionArgs& t, Port color, Port depth, std::optional<Port> scatter, std::optional<Port> anisotropy) {
+				const Port lnColor = Op1("ln", BaseType::Color3, Op2("max", BaseType::Color3, color, b.Color(1.0e-4, 1.0e-4, 1.0e-4)));
+				const Port sigmaT = Op2("divide", BaseType::Color3, Mul(BaseType::Color3, lnColor, F(-1.0)), Op2("max", BaseType::Float, depth, F(1.0e-6)));
+				if (scatter) {
+					const Port sigmaS = Mul(BaseType::Color3, sigmaT, *scatter);
+					t.scattering = sigmaS;
+					t.absorption = Op2("subtract", BaseType::Color3, sigmaT, sigmaS);
+					t.anisotropy = anisotropy;
+				} else {
+					t.absorption = sigmaT;
+				}
+			}
 			// Whether a boolean input is a literal true (a connected one selects no structure: the graph cannot branch on it).
 			bool LiteralTrue(const std::string& name) {
 				const SurfaceShaderInput in = Get(name, BaseType::Boolean);
@@ -347,7 +381,7 @@ namespace slab::mg {
 				// is the base's diffuse with the subsurface's albedo mixed in, (1 - w) base_weight base_color + w S, kept by the metalness
 				// mix for the metal (exact at metalness 0 and 1); the SUBSURFACE extension takes w (1 - metalness), S, the mean free path
 				// subsurface_radius x subsurface_radius_scale and the scatter anisotropy, converted at encode (OpenPBR's §3.1.2).
-				// transmission_weight, which OpenPBR puts above it, is not rendered yet (OP10.9).
+				// transmission_weight, which OpenPBR puts above it: below.
 				std::optional<SubsurfaceArgs> subsurface;
 				if (!thinWalled && Present("subsurface_weight", BaseType::Float, 0.0) && library::SubsurfaceAvailable()) {
 					const Port w = Clamp01(BaseType::Float, P("subsurface_weight", BaseType::Float));
@@ -360,10 +394,39 @@ namespace slab::mg {
 						Mul(BaseType::Color3, P("subsurface_radius_scale", BaseType::Color3), P("subsurface_radius", BaseType::Float)),
 						P("subsurface_scatter_anisotropy", BaseType::Float) };
 				}
+				// Transmission (OP10.9, OpenPBR §4.2's translucent base, mix(opaque base, translucent base, transmission_weight)): the
+				// dielectric's share (1 - metalness) through the base's specular interface. Thin-walled (geometry_thin_walled), the BTDF is
+				// tinted by transmission_color; thick, a volume of colour transmission_color after transmission_depth (with scattering
+				// from transmission_scatter, W231), or the colour at the interface when the depth is 0. Dispersion
+				// transmission_dispersion_scale x 20 / transmission_dispersion_abbe_number. A thick transmission under a volumetric
+				// subsurface stays thin (three extensions would exceed the closure's two, W232).
+				Get("transmission_color", BaseType::Color3), Get("transmission_depth", BaseType::Float), Get("transmission_scatter", BaseType::Color3),
+					Get("transmission_scatter_anisotropy", BaseType::Float), Get("transmission_dispersion_abbe_number", BaseType::Float);
+				std::optional<TransmissionArgs> specularTransmission;
+				if (Present("transmission_weight", BaseType::Float, 0.0) && library::SpecularTransmissionAvailable()) {
+					const Port metalness = P("base_metalness", BaseType::Float);
+					const Port color = Clamp01(BaseType::Color3, P("transmission_color", BaseType::Color3));
+					TransmissionArgs t{ Mul(BaseType::Float, Clamp01(BaseType::Float, P("transmission_weight", BaseType::Float)),
+										   Op2("subtract", BaseType::Float, F(1.0), metalness)),
+						color, F(0.0) };
+					if (Present("transmission_dispersion_scale", BaseType::Float, 0.0)) {
+						t.dispersion = Op2("divide", BaseType::Float, Mul(BaseType::Float, P("transmission_dispersion_scale", BaseType::Float), F(20.0)),
+							Op2("max", BaseType::Float, P("transmission_dispersion_abbe_number", BaseType::Float), F(1.0e-3)));
+					}
+					t.thick = !thinWalled && !subsurface && library::InteriorAvailable();
+					if (t.thick && Present("transmission_depth", BaseType::Float, 0.0)) {
+						t.color = b.Color(1.0, 1.0, 1.0);
+						std::optional<Port> scatter;
+						if (Present("transmission_scatter", BaseType::Color3, 0.0)) scatter = Clamp01(BaseType::Color3, P("transmission_scatter", BaseType::Color3));
+						TransmissionVolume(t, color, P("transmission_depth", BaseType::Float), scatter, P("transmission_scatter_anisotropy", BaseType::Float));
+					}
+					specularTransmission = t;
+				}
 				Port surface = Call("ND_br_open_pbr_base", std::move(baseArgs), "base");
 				if (anisotropy) surface = Anisotropy(surface, *anisotropy);
-				if (transmission) surface = DiffuseTransmission(surface, transmission->first, transmission->second);
+				if (transmission && !specularTransmission) surface = DiffuseTransmission(surface, transmission->first, transmission->second);
 				if (subsurface) surface = Subsurface(surface, *subsurface);
+				if (specularTransmission) surface = Transmission(surface, *specularTransmission);
 				// Inputs that only qualify others: read, so a document or network setting them alone is not refused for them.
 				Get("geometry_tangent", BaseType::Vector3), Get("thin_film_thickness", BaseType::Float), Get("thin_film_ior", BaseType::Float);
 				// The thin film (OP10.1): thin_film_weight, thin_film_thickness in micrometres, thin_film_ior; on the base, under the coat.
@@ -477,10 +540,35 @@ namespace slab::mg {
 						Mul(BaseType::Color3, P("subsurface_radius", BaseType::Color3), P("subsurface_scale", BaseType::Float)),
 						P("subsurface_anisotropy", BaseType::Float) };
 				}
+				// Transmission (OP10.9; standard_surface's dielectric_transmission): as OpenPBR's (MaterialX's standard_surface_to_open_pbr):
+				// transmission x (1 - metalness), transmission_color at transmission_depth, transmission_scatter (W231), and
+				// transmission_dispersion the Abbe number (0 none). transmission_extra_roughness is read and not applied (W233).
+				Get("transmission_color", BaseType::Color3), Get("transmission_depth", BaseType::Float), Get("transmission_scatter", BaseType::Color3),
+					Get("transmission_scatter_anisotropy", BaseType::Float), Get("transmission_dispersion", BaseType::Float),
+					Get("transmission_extra_roughness", BaseType::Float);
+				std::optional<TransmissionArgs> specularTransmission;
+				if (Present("transmission", BaseType::Float, 0.0) && library::SpecularTransmissionAvailable()) {
+					const Port metalness = P("metalness", BaseType::Float);
+					const Port color = Clamp01(BaseType::Color3, P("transmission_color", BaseType::Color3));
+					TransmissionArgs t{ Mul(BaseType::Float, Clamp01(BaseType::Float, P("transmission", BaseType::Float)), Op2("subtract", BaseType::Float, F(1.0), metalness)),
+						color, F(0.0) };
+					if (Present("transmission_dispersion", BaseType::Float, 0.0)) {
+						t.dispersion = Op2("divide", BaseType::Float, F(20.0), Op2("max", BaseType::Float, P("transmission_dispersion", BaseType::Float), F(1.0e-3)));
+					}
+					t.thick = !LiteralTrue("thin_walled") && !subsurface && library::InteriorAvailable();
+					if (t.thick && Present("transmission_depth", BaseType::Float, 0.0)) {
+						t.color = b.Color(1.0, 1.0, 1.0);
+						std::optional<Port> scatter;
+						if (Present("transmission_scatter", BaseType::Color3, 0.0)) scatter = Clamp01(BaseType::Color3, P("transmission_scatter", BaseType::Color3));
+						TransmissionVolume(t, color, P("transmission_depth", BaseType::Float), scatter, P("transmission_scatter_anisotropy", BaseType::Float));
+					}
+					specularTransmission = t;
+				}
 				Port surface = Call("ND_br_standard_surface_base", std::move(baseArgs), "base");
 				if (anisotropy) surface = Anisotropy(surface, *anisotropy);
-				if (transmission) surface = DiffuseTransmission(surface, transmission->first, transmission->second);
+				if (transmission && !specularTransmission) surface = DiffuseTransmission(surface, transmission->first, transmission->second);
 				if (subsurface) surface = Subsurface(surface, *subsurface);
+				if (specularTransmission) surface = Transmission(surface, *specularTransmission);
 				Get("specular_rotation", BaseType::Float), Get("tangent", BaseType::Vector3), Get("thin_film_IOR", BaseType::Float);
 				// thin_film_thickness (nm; 0, the default, is no film) and thin_film_IOR (OP10.1): a film of full factor on the base.
 				if (Present("thin_film_thickness", BaseType::Float, 0.0) && library::GltfIridescenceAvailable()) {

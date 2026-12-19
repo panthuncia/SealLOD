@@ -652,9 +652,13 @@ struct MaterialsLightingSurface
 
 #if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
 // Closure c's Interior extensions' diffuse transmission at their strengths (OP10.5): albedo rgb, weight w (SlabSurfaceInterior's).
-float4 MaterialsTreeDiffuseTransmission(MaterialsTree t, uint c)
+// OP10.9: their specular transmission likewise in `specular`, its dispersion, and whether one of them is a volume (thick).
+float4 MaterialsTreeDiffuseTransmission(MaterialsTree t, uint c, out float4 specular, out float dispersion, out bool volume)
 {
     float4 sum = 0.0f.xxxx;
+    specular = 0.0f.xxxx;
+    dispersion = 0.0f;
+    volume = false;
     const uint list = MaterialsClosureExtensionList(t.closures[c]);
     [unroll]
     for (uint k = 0; k < MATERIALS_EXTENSION_SLOTS; ++k)
@@ -673,10 +677,41 @@ float4 MaterialsTreeDiffuseTransmission(MaterialsTree t, uint c)
             e.kind = kind;
             e.closure = c;
             e.strength = t.extensionStrength[c][k];
-            sum += SlabExtensionKindInterior(e).diffuseTransmission * saturate(e.strength);
+            const SlabSurfaceInterior m = SlabExtensionKindInterior(e);
+            sum += m.diffuseTransmission * saturate(e.strength);
+            specular += m.specularTransmission * saturate(e.strength);
+            dispersion = max(dispersion, m.dispersion);
+            volume = volume || m.hasVolume;
         }
     }
     return sum;
+}
+
+// OP10.9: what a forward (blended) tree's specular transmission passes straight through toward v, per channel: each Slab
+// closure's area weight times its albedo times 1 - its specular albedo. Raster adds it to the tree's Q (clodHostShade.hlsli);
+// thick ones pass straight through too, unrefracted (screen-space refraction is Materials_Cutover.md D160).
+float3 MaterialsTreeSpecularThrough(MaterialsTree t, float3 v)
+{
+    float3 through = 0.0f.xxx;
+    [unroll]
+    for (uint f = 0; f < MATERIALS_LIGHTING_MAX_CLOSURES; ++f)
+    {
+        [branch]
+        if (f < t.count && t.closures[f].kind == SLAB_CLOSURE_KIND_SLAB && MaterialsClosureExtensionList(t.closures[f]) != 0u)
+        {
+            float4 specular;
+            float dispersion;
+            bool volume;
+            MaterialsTreeDiffuseTransmission(t, f, specular, dispersion, volume);
+            [branch]
+            if (any(specular.rgb > 0.0f))
+            {
+                const SlabSurfaceClosure c = MaterialsKindClosure(t.closures[f], 1.0f);
+                through += t.weight[f] * SlabClosureSlabStraightThrough(c, saturate(specular.rgb), abs(dot(c.normal, v)));
+            }
+        }
+    }
+    return through;
 }
 #endif
 
@@ -696,8 +731,17 @@ MaterialsLightingSurface MaterialsLightingPrepare(MaterialsTree t, float3 v)
         [branch]
         if (f < t.count && t.closures[f].kind == SLAB_CLOSURE_KIND_SLAB && MaterialsClosureExtensionList(t.closures[f]) != 0u)
         {
-            const float4 transmission = MaterialsTreeDiffuseTransmission(t, f);
-            if (transmission.w > 0.0f || any(transmission.rgb > 0.0f))
+            float4 specular;
+            float dispersion;
+            bool volume;
+            const float4 transmission = MaterialsTreeDiffuseTransmission(t, f, specular, dispersion, volume);
+            if (specular.w > 0.0f || any(specular.rgb > 0.0f))
+            {
+                // OP10.9: specular transmission, thick with a volume; it takes the place of diffuse transmission (W228).
+                t.closures[f].diffuseAlbedo *= 1.0f - saturate(specular.w);
+                transmissionPacked[f] = SlabPackSpecularTransmission(specular.rgb, !volume, dispersion);
+            }
+            else if (transmission.w > 0.0f || any(transmission.rgb > 0.0f))
             {
                 t.closures[f].diffuseAlbedo *= 1.0f - saturate(transmission.w);
                 transmissionPacked[f] = SlabPackTransmission(transmission.rgb);

@@ -328,7 +328,7 @@ namespace br::render {
 				b.declare = [](org::PassBuilder& builder) {
 					using org::modules::ShaderInterfaceAccess;
 					for (const std::string_view name : { ::materials::res::Slab::GgxAlbedo, ::materials::res::Slab::FonAlbedo,
-							 ::materials::res::Slab::SpecularMoments, ::materials::res::Slab::FuzzTable, terrain::kLayerListRecordsExport,
+							 ::materials::res::Slab::SpecularMoments, ::materials::res::Slab::FuzzTable, ::materials::res::Slab::DielectricAlbedo, terrain::kLayerListRecordsExport,
 							 terrain::kLayerListStateExport })
 						org::modules::DeclareShaderInterfaceResource(builder, { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource });
 				};

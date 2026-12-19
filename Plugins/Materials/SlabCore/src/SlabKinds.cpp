@@ -7,6 +7,7 @@
 #include <mutex>
 #include <stdexcept>
 
+#include "SlabCore/SlabDielectric.h"
 #include "SlabCore/SlabSurface.h"
 #include "SlabKindMath.h"
 
@@ -23,6 +24,36 @@ namespace slab {
 			p[row * 4 + 1] = xyz.y;
 			p[row * 4 + 2] = xyz.z;
 			p[row * 4 + 3] = w;
+		}
+
+		thread_local bool g_transmissionInside = false;
+
+		// Specular transmission (OP10.9; slabClosureSlab.hlsli SlabClosureSlabSpecularTransmission): the interface's IOR from the
+		// mean F0 (W229), its roughness and alpha, and the reflection's albedo E_spec(mu_v) outside.
+		struct SpecularInterface {
+			double ior = 1.5;
+			double roughness = 1.0;
+			double alpha = 1.0;
+		};
+		SpecularInterface InterfaceOf(const SlabTables& t, const SlabParameters& p) {
+			SpecularInterface i;
+			const Vec3 f0 = Clamp01(p.f0);
+			i.ior = DielectricIorFromF0((f0.x + f0.y + f0.z) / 3.0);
+			i.roughness = std::clamp(p.roughness, t.minRoughness, 1.0);
+			i.alpha = Alpha(t, p.roughness);
+			return i;
+		}
+		// Inside a thick closure's object: the bare interface at 1 / ior, reflection and refraction each over E_R + E_T there (the
+		// albedo tables' compensation: together they carry all the energy).
+		SurfaceResponse InsideResponse(const SpecularInterface& i, Vec3 l, Vec3 v) {
+			SurfaceResponse r;
+			if (v.z <= 0.0) return r;
+			const double eta = 1.0 / i.ior;
+			const double total = (std::max)(LookupDielectric(BakedDielectricTables(), i.roughness, eta, v.z).Sum(), 1.0e-6);
+			const DielectricResponse d = EvaluateDielectric(i.alpha, eta, l, v);
+			r.specular = Splat(d.reflection / total);
+			r.transmission = Splat(d.transmission / total);
+			return r;
 		}
 
 		// The slab BSDF (slabClosureSlab.hlsli): GGX with Kulla and Conty's reciprocal multiple-scattering compensation over EON
@@ -65,6 +96,31 @@ namespace slab {
 
 			SurfaceResponse EvaluateLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v) const override {
 				SurfaceResponse r;
+				const SlabSpecularTransmission st = SlabClosureSpecularTransmission(c);
+				if (MaxComponent(st.albedo) > 0.0) {
+					const SlabParameters p = SlabClosureParameters(c);
+					const SpecularInterface i = InterfaceOf(t, p);
+					if (!st.thin && g_transmissionInside) return InsideResponse(i, l, v);
+					if (l.z < 0.0 && v.z > 0.0) {
+						// Outside: the reflection's complement at v, (1 - E_spec(mu_v)) t c, crosses with the shape of the dielectric's
+						// transmission, normalised by its albedo: f_T / E_T (thick) or the GGX reflection mirrored under the
+						// surface over its albedo Ess (thin-walled: the two interfaces' refractions cancel, the roughness stays).
+						const Vec3 f0 = Clamp01(p.f0), f90 = Clamp01(p.f90);
+						const Vec3 complement = Splat(1.0) - SpecularAlbedo(f0, f90, LookupGgx(t, p.roughness, v.z), LookupGgxAverage(t, p.roughness));
+						double shape = 0.0;
+						if (st.thin) {
+							const Vec3 lm{ l.x, l.y, -l.z };
+							const Vec3 h = Normalize(lm + v);
+							const double g2 = SmithG2HeightCorrelated(i.alpha, lm.z, v.z);
+							shape = GgxD(i.alpha, h.z) * g2 / (4.0 * lm.z * v.z) / (std::max)(LookupGgx(t, p.roughness, v.z).Ess(), 1.0e-6);
+						} else {
+							const double et = LookupDielectric(BakedDielectricTables(), i.roughness, i.ior, v.z).transmission;
+							shape = EvaluateDielectric(i.alpha, i.ior, l, v).transmission / (std::max)(et, 1.0e-6);
+						}
+						r.transmission = st.albedo * complement * shape;
+						return r;
+					}
+				}
 				if (l.z < 0.0 && v.z > 0.0) {
 					const Vec3 rho = SlabClosureTransmission(c);
 					if (MaxComponent(rho) <= 0.0) return r;
@@ -130,6 +186,18 @@ namespace slab {
 				}
 				r.diffuse = eon * (Splat(1.0) - specular);
 				r.transmission = SlabClosureTransmission(c) * (Splat(1.0) - specular);
+				const SlabSpecularTransmission st = SlabClosureSpecularTransmission(c);
+				if (MaxComponent(st.albedo) > 0.0) {
+					r.transmission = st.albedo * (Splat(1.0) - specular);
+					if (!st.thin && g_transmissionInside) {
+						const SpecularInterface i = InterfaceOf(t, p);
+						const DielectricAlbedo e = LookupDielectric(BakedDielectricTables(), i.roughness, 1.0 / i.ior, muV);
+						const double total = (std::max)(e.Sum(), 1.0e-6);
+						r = SurfaceResponse{};
+						r.specular = Splat(e.reflection / total);
+						r.transmission = Splat(e.transmission / total);
+					}
+				}
 				return r;
 			}
 
@@ -137,11 +205,13 @@ namespace slab {
 				const SlabParameters p = SlabClosureParameters(c);
 				const Vec3 average = LookupSpecularAverage(t, Clamp01(p.f0), Clamp01(p.f90), p.roughness);
 				const LobeValues a = AverageLobeAlbedo(p, average);
-				return { a.diffuse, a.specular, SlabClosureTransmission(c) * (Splat(1.0) - Clamp01(average)) };
+				const SlabSpecularTransmission st = SlabClosureSpecularTransmission(c);
+				const Vec3 rho = MaxComponent(st.albedo) > 0.0 ? st.albedo : SlabClosureTransmission(c);
+				return { a.diffuse, a.specular, rho * (Splat(1.0) - Clamp01(average)) };
 			}
 
 			bool LobeEligible(const SurfaceClosure& c, uint32_t lobe) const override {
-				if (lobe == kTransmissionLobe) return MaxComponent(SlabClosureTransmission(c)) > 0.0;
+				if (lobe == kTransmissionLobe) return MaxComponent(SlabClosureTransmission(c)) > 0.0 || MaxComponent(SlabClosureSpecularTransmission(c).albedo) > 0.0;
 				return lobe == kSpecularLobe || (lobe == kDiffuseLobe && MaxComponent(PayloadVec3(c.payload, 0)) > 0.0);
 			}
 
@@ -150,6 +220,22 @@ namespace slab {
 			// samples f_ms too (unbiased; a cosine share in the mixture made AlbedoThroughput's nine fixed points miss covered
 			// albedos by 5-8%, OP9.3b). The diffuse: cosine.
 			Vec3 SampleLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 v, double u0, double u1, uint32_t lobe) const override {
+				if (lobe == kTransmissionLobe) {
+					// Specular transmission (OP10.9): a visible normal refracted (thick; none under total internal reflection, a sample of
+					// no contribution: the lobe's density is defective there), or the mirrored reflection (thin-walled).
+					const SlabSpecularTransmission st = SlabClosureSpecularTransmission(c);
+					if (MaxComponent(st.albedo) > 0.0) {
+						const SpecularInterface i = InterfaceOf(t, SlabClosureParameters(c));
+						if (st.thin) {
+							const Vec3 h = SampleGgxVisibleNormal(v, i.alpha, u0, u1);
+							const Vec3 l = h * (2.0 * Dot(v, h)) - v;
+							return { l.x, l.y, -l.z };
+						}
+						Vec3 l;
+						const double eta = g_transmissionInside ? 1.0 / i.ior : i.ior;
+						return SampleDielectricTransmission(i.alpha, eta, v, u0, u1, l) ? l : Vec3{ 0.0, 0.0, 0.0 };
+					}
+				}
 				if (lobe == kSpecularLobe) {
 					const Vec3 h = SampleGgxVisibleNormal(v, Alpha(t, PayloadW(c.payload, 0)), u0, u1);
 					return h * (2.0 * Dot(v, h)) - v;
@@ -160,7 +246,15 @@ namespace slab {
 
 			double PdfLocal(const SlabTables& t, const SurfaceClosure& c, Vec3 l, Vec3 v, uint32_t lobe) const override {
 				if (lobe == kSpecularLobe) return GgxReflectionPdf(Alpha(t, PayloadW(c.payload, 0)), l, v);
-				if (lobe == kTransmissionLobe) return (std::max)(-l.z, 0.0) * kInvPi;
+				if (lobe == kTransmissionLobe) {
+					const SlabSpecularTransmission st = SlabClosureSpecularTransmission(c);
+					if (MaxComponent(st.albedo) > 0.0) {
+						const SpecularInterface i = InterfaceOf(t, SlabClosureParameters(c));
+						if (st.thin) return l.z < 0.0 ? GgxReflectionPdf(i.alpha, { l.x, l.y, -l.z }, v) : 0.0;
+						return DielectricTransmissionPdf(i.alpha, g_transmissionInside ? 1.0 / i.ior : i.ior, l, v);
+					}
+					return (std::max)(-l.z, 0.0) * kInvPi;
+				}
 				return (std::max)(l.z, 0.0) * kInvPi;
 			}
 
@@ -1008,6 +1102,40 @@ namespace slab {
 		out.payload[11] = PackSlabTransmission(albedo);
 		return out;
 	}
+
+	double PackSlabSpecularTransmission(Vec3 albedo, bool thin, double dispersion) {
+		// In float, as the GPU computes it (slabSurface.hlsli SlabPackSpecularTransmission).
+		const auto q = [](double x) { return uint32_t(std::floor(std::sqrt(std::clamp(float(x), 0.0f, 1.0f)) * 63.0f + 0.5f)); };
+		const uint32_t d = uint32_t(std::floor(std::clamp(float(dispersion), 0.0f, 31.0f / 16.0f) * 16.0f + 0.5f));
+		const uint32_t code = q(albedo.x) | (q(albedo.y) << 6) | (q(albedo.z) << 12) | (thin ? 1u << 18 : 0u) | (d << 19);
+		return -double(code + 1u);
+	}
+
+	SlabSpecularTransmission SlabClosureSpecularTransmission(const SurfaceClosure& c) {
+		SlabSpecularTransmission st;
+		if (c.kind != ClosureKind::Slab || !(c.payload[11] < 0.0)) return st;
+		const uint32_t code = uint32_t(-c.payload[11]) - 1u;
+		const auto ch = [&](uint32_t shift) {
+			const double x = double(float((code >> shift) & 63u) * (1.0f / 63.0f));
+			return x * x;
+		};
+		st.albedo = { ch(0), ch(6), ch(12) };
+		st.thin = ((code >> 18) & 1u) != 0u;
+		st.dispersion = double(float((code >> 19) & 31u) * (1.0f / 16.0f));
+		return st;
+	}
+
+	SurfaceClosure FoldSpecularTransmission(const SurfaceClosure& c, double weight, Vec3 albedo, bool thin, double dispersion) {
+		if (c.kind != ClosureKind::Slab || !(weight > 0.0 || MaxComponent(albedo) > 0.0)) return c;
+		SurfaceClosure out = c;
+		const double keep = 1.0 - std::clamp(weight, 0.0, 1.0);
+		for (int k = 0; k < 3; ++k) out.payload[size_t(k)] *= keep;
+		out.payload[11] = PackSlabSpecularTransmission(albedo, thin, dispersion);
+		return out;
+	}
+
+	void SetSlabTransmissionInside(bool inside) { g_transmissionInside = inside; }
+	bool SlabTransmissionInside() { return g_transmissionInside; }
 
 	SlabParameters SlabClosureParameters(const SurfaceClosure& c) {
 		SlabParameters p;

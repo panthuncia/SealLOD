@@ -109,6 +109,7 @@ namespace {
 		RegisterExtensionKind(InteriorExtension());
 		RegisterExtensionKind(DiffuseTransmissionExtension());
 		RegisterExtensionKind(SubsurfaceExtension());
+		RegisterExtensionKind(SpecularTransmissionExtension());
 	}
 
 	// The bounds the doc states (Materials_Storage_Layout.md §6). Each check records the worst value seen.

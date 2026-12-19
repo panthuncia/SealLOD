@@ -1621,7 +1621,8 @@ int main() {
 		std::printf("[FAIL] gltf extensions unregistered: %s\n", e.what());
 		return EXIT_FAILURE;
 	}
-	for (const ExtensionKindModel* kind : { &ThinFilmExtension(), &AnisotropyExtension(), &DiffuseTransmissionExtension(), &SubsurfaceExtension() }) {
+	for (const ExtensionKindModel* kind : { &ThinFilmExtension(), &AnisotropyExtension(), &DiffuseTransmissionExtension(), &SubsurfaceExtension(),
+			 &InteriorExtension(), &SpecularTransmissionExtension() }) {
 		RegisterExtensionKind(*kind);
 		RegisterExtensionSchema(RegisteredExtensionSchema(*kind)); // as materials::RegisterExtensionKind
 	}

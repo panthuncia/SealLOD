@@ -88,6 +88,7 @@ namespace br::example_contributor {
 			Resource(::materials::res::Slab::FonAlbedo, ShaderInterfaceAccess::ShaderResource),
 			Resource(::materials::res::Slab::SpecularMoments, ShaderInterfaceAccess::ShaderResource),
 			Resource(::materials::res::Slab::FuzzTable, ShaderInterfaceAccess::ShaderResource),
+			Resource(::materials::res::Slab::DielectricAlbedo, ShaderInterfaceAccess::ShaderResource),
 		};
 		interfaces->RegisterInterface(std::move(view));
 	}

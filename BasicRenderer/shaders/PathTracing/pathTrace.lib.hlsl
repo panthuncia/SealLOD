@@ -33,6 +33,9 @@
 #error Path hits only trace static triangles
 #endif
 #define CLOD_RESOLVE_PATH_HIT 1
+// OP10.9: the dielectric table's descriptor in a root constant (PathTracePass.h kPathTraceDielectricTableSlot): the library's
+// named resources are at the 64 root constants' limit.
+#define SLAB_TABLE_DIELECTRIC_DESCRIPTOR UintRootConstant22
 #define CLOD_RESOLVE_RAY_HIT 1
 // Diagnostic cost breakdowns, set only through a live PSO recompile: 2 no shadow rays, 3 no alpha tests, 4 primary rays only,
 // 5 no alpha tests on hierarchy roots' instances. 0 is the real path tracer.
@@ -130,7 +133,8 @@ struct PathTracePayload
     float3 throughOrigin; // Out: the spawn point across the surface, for a next or shadow ray that crosses it.
     uint interiorEvent;   // In: PATH_TRACE_INTERIOR_WALK on a random walk's segment. Out: PATH_TRACE_INTERIOR_* bits.
     uint4 medium;         // Out, with PATH_TRACE_INTERIOR_SUBSURFACE: the SUBSURFACE extension's words (sigma_a, sigma_s, g; OP10.6).
-                          // A walk's exit: x is asuint of the hit's distance.
+                          // A walk's exit: x is asuint of the hit's distance. With PATH_TRACE_INTERIOR_ABSORB: the INTERIOR's words.
+    float wavelength;     // In/out (OP10.9): the path's wavelength (nm) once a dispersive surface has chosen one; 0 before.
 #endif
 };
 
@@ -155,6 +159,9 @@ struct PathTracePayload
 // exit of the multiple-scattering profile's sample (outward toward the ray's origin); payload.medium.y returns the exit's geometric
 // normal (packed).
 #define PATH_TRACE_INTERIOR_PROBE 0x40u
+// OP10.9: with ENTER, the object's volume absorbs (Beer-Lambert): payload.medium holds its INTERIOR words, whose sigma_a ray
+// generation applies over every segment until the path leaves (one medium: a nested one replaces it until then, W230).
+#define PATH_TRACE_INTERIOR_ABSORB 0x80u
 #define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
 
 // Whether every closure that transmits is thin-walled: a Slab closure transmits only through its folded diffuse transmission,
@@ -165,6 +172,10 @@ bool PathTraceThinTransmission(MaterialsLightingSurface s)
     [unroll]
     for (uint c = 0u; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c) {
         if ((s.transmitting & (1u << c)) != 0u && s.closures[c].kind != SLAB_CLOSURE_KIND_SLAB) {
+            return false;
+        }
+        // OP10.9: a Slab closure's specular transmission with a volume is thick.
+        if ((s.transmitting & (1u << c)) != 0u && s.closures[c].p2.w < 0.0f && !SlabUnpackSpecularTransmission(s.closures[c].p2.w).thin) {
             return false;
         }
     }
@@ -201,6 +212,43 @@ void PathTraceDecodeMedium(uint4 words, out float3 sigmaA, out float3 sigmaS, ou
     g = (float((words.x >> 1) & 0xffffu) - 32767.0f) / 32767.0f;
 }
 
+#endif
+#if SLAB_SURFACE_TRANSMISSION && defined(SLAB_EXTENSION_KIND_INTERIOR) && MATERIALS_REGISTERED_EXTENSIONS
+// OP10.9: the INTERIOR words of the first Slab closure with thick specular transmission (its volume, for Beer-Lambert), or false.
+bool PathTraceFindVolume(MaterialsLightingSurface s, out uint4 words)
+{
+    words = 0u.xxxx;
+    bool found = false;
+    [unroll]
+    for (uint c = 0u; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c) {
+        const uint list = s.extensionList[c];
+        const bool thick = s.closures[c].weight > 0.0f && s.closures[c].kind == SLAB_CLOSURE_KIND_SLAB && s.closures[c].p2.w < 0.0f
+            && !SlabUnpackSpecularTransmission(s.closures[c].p2.w).thin;
+        [unroll]
+        for (uint k = 0u; k < MATERIALS_EXTENSION_SLOTS; ++k) {
+            if (!found && thick && k < MaterialsExtensionListCount(list) && MaterialsExtensionListKind(list, k) == SLAB_EXTENSION_KIND_INTERIOR) {
+                words = s.extensionWords[c][k * MATERIALS_EXTENSION_SLOT_UNITS];
+                // The slot's strength thins the medium (SlabCore ScaledInterior): sigma_a times it, applied by ray generation.
+                words.x = asuint(saturate(s.extensionStrength[c][k]));
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+// OP10.9: the largest dispersion among the surface's Slab closures with specular transmission (0 for none).
+float PathTraceDispersion(MaterialsLightingSurface s)
+{
+    float d = 0.0f;
+    [unroll]
+    for (uint c = 0u; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c) {
+        if (s.closures[c].weight > 0.0f && s.closures[c].kind == SLAB_CLOSURE_KIND_SLAB && s.closures[c].p2.w < 0.0f) {
+            d = max(d, SlabUnpackSpecularTransmission(s.closures[c].p2.w).dispersion);
+        }
+    }
+    return d;
+}
 #endif
 #if SLAB_SURFACE_TRANSMISSION && defined(SLAB_EXTENSION_KIND_SUBSURFACE) && MATERIALS_REGISTERED_EXTENSIONS
 #define PATH_TRACE_SUBSURFACE 1
@@ -599,6 +647,8 @@ void PathTraceRayGen()
     float bsdfPdf = 0.0f;
 #if SLAB_SURFACE_TRANSMISSION
     uint interiorDepth = 0u;
+    float3 interiorSigmaA = 0.0f.xxx; // OP10.9: the entered volume's absorption (Beer-Lambert along the segments inside)
+    float wavelength = 0.0f;          // OP10.9: the path's wavelength once a dispersive surface drew one
     // The subsurface random walk (OP10.6): inside a medium, each traced segment ends at a sampled scattering (a miss) or at the
     // surface (the exit, shaded by the closest hit). Its scatterings take no bounce: the entry, the walk and the exit are one.
     bool inWalk = false;
@@ -629,6 +679,9 @@ void PathTraceRayGen()
         payload.alphaConeSpread = pixelSpread;
         payload.bounce = bounce;
         payload.bsdfPdf = bsdfPdf;
+#if SLAB_SURFACE_TRANSMISSION
+        payload.wavelength = wavelength;
+#endif
 #if SLAB_SURFACE_TRANSMISSION
         payload.interiorEvent = inWalk ? (PATH_TRACE_INTERIOR_WALK | (walkProbe ? PATH_TRACE_INTERIOR_PROBE : 0u)) : 0u;
 #endif
@@ -666,6 +719,11 @@ void PathTraceRayGen()
         rng.state = payload.rngState;
         rng.increment = payload.rngIncrement;
 #if SLAB_SURFACE_TRANSMISSION
+        wavelength = payload.wavelength;
+        // Beer-Lambert through the entered volume (OP10.9): the segment to this hit, before anything found here counts.
+        if (interiorDepth > 0u && !inWalk && hit.IsHit() && any(interiorSigmaA > 0.0f)) {
+            throughput *= exp(-interiorSigmaA * hit.GetRayTCurrent());
+        }
         if (walkProbe) {
 #if PATH_TRACE_SUBSURFACE
             // The probe's exit x: the profile at |x - p| over the three projections' density there.
@@ -789,6 +847,15 @@ void PathTraceRayGen()
             ray.Origin = payload.throughOrigin;
             interiorDepth = (payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u ? min(interiorDepth + 1u, PATH_TRACE_INTERIOR_MAX_DEPTH)
                                                                                      : (interiorDepth > 0u ? interiorDepth - 1u : 0u);
+            if ((payload.interiorEvent & PATH_TRACE_INTERIOR_ABSORB) != 0u) {
+                float3 sigmaS;
+                float g;
+                PathTraceDecodeMedium(payload.medium, interiorSigmaA, sigmaS, g);
+                interiorSigmaA *= asfloat(payload.medium.x); // the slot's strength (PathTraceFindVolume)
+            }
+            else if ((payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u || interiorDepth == 0u) {
+                interiorSigmaA = 0.0f.xxx;
+            }
         }
 #endif
         ray.Direction = PathTraceUnpackDirection(payload.nextDirection);
@@ -1268,7 +1335,30 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
         }
         return;
     }
+#if SLAB_SURFACE_TRANSMISSION
+    // Specular transmission (OP10.9): a back face is seen from inside the object (single-sided walls close their meshes, D144), where a
+    // thick closure is the bare interface at 1 / ior; the path's wavelength sets the IOR of a dispersive one.
+    g_SlabTransmissionInside = HitKind() != HIT_KIND_TRIANGLE_FRONT_FACE;
+    g_SlabTransmissionWavelength = payload.wavelength;
+#endif
     PathBsdfContext context = PathBsdfMakeContextFromTree(hit.tree, hit.geometricNormalWS, -rayDirection);
+#if SLAB_SURFACE_TRANSMISSION
+    // Dispersion (OP10.9; Wilkie et al. 2014's hero wavelength with the secondaries dropped at the first dispersive surface, which in
+    // an RGB path is one wavelength drawn there): the first dispersive surface draws the path's wavelength, and its spectral weight
+    // over the pdf (mean white) scales everything after it. Materials without dispersion never draw one.
+    float3 spectralWeight = 1.0f.xxx;
+#if defined(SLAB_EXTENSION_KIND_INTERIOR) && MATERIALS_REGISTERED_EXTENSIONS
+    [branch]
+    if (payload.wavelength == 0.0f && PathTraceDispersion(context.lit) > 0.0f) {
+        PathRng spectralRng;
+        spectralRng.state = payload.rngState;
+        spectralRng.increment = payload.rngIncrement;
+        payload.wavelength = LensSampleWavelength(PathRngNext1(spectralRng), spectralWeight);
+        payload.rngState = spectralRng.state;
+        g_SlabTransmissionWavelength = payload.wavelength;
+    }
+#endif
+#endif
 #if SLAB_SURFACE_TRANSMISSION
     // The subsurface random walk (OP10.6): a segment from inside ends here, at the medium's exit; a hit from outside on a closure
     // with a SUBSURFACE extension enters the medium through its diffuse transmission instead of reflecting the fallback's share.
@@ -1297,6 +1387,19 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
     const uint closedWallEvent = !closedWall ? 0u : (HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT);
     const PathLightSample light = PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth,
         context.guideRoughness, closedWallEvent);
+#if SLAB_SURFACE_TRANSMISSION
+    payload.weight *= spectralWeight;
+    payload.unoccluded *= spectralWeight;
+#if defined(SLAB_EXTENSION_KIND_INTERIOR) && MATERIALS_REGISTERED_EXTENSIONS
+    // Into a thick object with a volume (OP10.9): ray generation absorbs along the segments inside.
+    uint4 volumeWords;
+    [branch]
+    if ((payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u && PathTraceFindVolume(context.lit, volumeWords)) {
+        payload.interiorEvent |= PATH_TRACE_INTERIOR_ABSORB;
+        payload.medium = volumeWords;
+    }
+#endif
+#endif
 #if SLAB_SURFACE_TRANSMISSION
     if (walkEntry) {
         // Light behind the entry point reaches it through the medium, by the walk: no thin crossing for the light sample.

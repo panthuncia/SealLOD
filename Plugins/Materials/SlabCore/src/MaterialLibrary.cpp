@@ -210,6 +210,23 @@ namespace slab::mg::library {
 						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(DiffuseTransmissionExtension().Name()), surface,
 							{ Arg("weight", weight), Arg("color", color) }, "diffuse transmission"));
 					}
+					// KHR_materials_transmission and KHR_materials_volume (OP10.9): the dielectric's share of the base transmits through its
+					// specular interface, tinted by the base colour (the extension's BTDF); a volume makes it thick, with its absorption.
+					if (g.transmission && SpecularTransmissionAvailable()) {
+						Port weight = P("transmission", BaseType::Float, Value::Float(0.0));
+						if (g.transmissionTexture.Present()) {
+							weight = Mul(BaseType::Float, weight, Channel(Image("transmission_file", g.transmissionTexture), g.transmissionTexture.channels[0]));
+						}
+						weight = Mul(BaseType::Float, weight, Op2("subtract", BaseType::Float, fb.Float(1.0), metallic));
+						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(SpecularTransmissionExtension().Name()), surface,
+							{ Arg("weight", weight), Arg("color", base), Arg("dispersion", P("dispersion", BaseType::Float, Value::Float(0.0))) },
+							"transmission"));
+						if (!g.thinWalled && InteriorAvailable()) {
+							surface = B::Out(fb.Extension(RegisteredExtensionNodeName(InteriorExtension().Name()), surface,
+								{ Arg("absorption", P("volume_absorption", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0))), Arg("thin_walled", fb.Float(0.0)) },
+								"volume"));
+						}
+					}
 					if (subsurfaceWeight) {
 						surface = B::Out(fb.Extension(RegisteredExtensionNodeName(SubsurfaceExtension().Name()), surface,
 							{ Arg("weight", *subsurfaceWeight), Arg("color", P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8))),
@@ -1084,12 +1101,14 @@ namespace slab::mg::library {
 	std::vector<TextureSlot*> GltfTextureSlots(GltfMaterialArguments& g) {
 		return { &g.baseColorTexture, &g.metallicTexture, &g.roughnessTexture, &g.normal.texture, &g.occlusionTexture, &g.emissiveTexture,
 			&g.clearcoatTexture, &g.clearcoatRoughnessTexture, &g.sheenColorTexture, &g.sheenRoughnessTexture, &g.iridescenceTexture,
-			&g.iridescenceThicknessTexture, &g.anisotropyTexture, &g.diffuseTransmissionTexture, &g.diffuseTransmissionColorTexture };
+			&g.iridescenceThicknessTexture, &g.anisotropyTexture, &g.diffuseTransmissionTexture, &g.diffuseTransmissionColorTexture, &g.transmissionTexture };
 	}
 
 	bool GltfIridescenceAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(ThinFilmExtension().Name())) != kInvalid; }
 	bool GltfAnisotropyAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(AnisotropyExtension().Name())) != kInvalid; }
 	bool DiffuseTransmissionAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(DiffuseTransmissionExtension().Name())) != kInvalid; }
+	bool SpecularTransmissionAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(SpecularTransmissionExtension().Name())) != kInvalid; }
+	bool InteriorAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(InteriorExtension().Name())) != kInvalid; }
 	bool F82Available() { return FindExtensionSchema(RegisteredExtensionNodeName(F82Extension().Name())) != kInvalid; }
 	bool SubsurfaceAvailable() { return FindExtensionSchema(RegisteredExtensionNodeName(SubsurfaceExtension().Name())) != kInvalid; }
 
@@ -1437,6 +1456,21 @@ namespace slab::mg::library {
 				args.emplace_back("diffuse_transmission_color", Color(g.diffuseTransmissionColorFactor));
 				if (g.diffuseTransmissionColorTexture.Present()) {
 					file("diffuse_transmission_color_file", g.diffuseTransmissionColorTexture);
+				}
+			}
+			if (g.transmission && SpecularTransmissionAvailable()) {
+				args.emplace_back("transmission", g.transmissionFactor);
+				if (g.transmissionTexture.Present()) {
+					file("transmission_file", g.transmissionTexture);
+				}
+				args.emplace_back("dispersion", g.dispersion);
+				if (!g.thinWalled && InteriorAvailable()) {
+					// KHR_materials_volume: attenuationColor at attenuationDistance, sigma_a = -ln(c) / d (0 at infinite distance).
+					std::array<double, 3> absorption{ 0.0, 0.0, 0.0 };
+					for (int k = 0; k < 3; ++k) {
+						absorption[size_t(k)] = g.attenuationDistance > 0.0 ? -std::log(std::clamp(g.attenuationColor[size_t(k)], 1.0e-6, 1.0)) / g.attenuationDistance : 0.0;
+					}
+					args.emplace_back("volume_absorption", Color(absorption));
 				}
 			}
 			if (g.subsurface && SubsurfaceAvailable()) {

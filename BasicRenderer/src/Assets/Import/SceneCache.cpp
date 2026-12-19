@@ -81,8 +81,9 @@ namespace br::import
 			v("ior", g.ior); v("specularFactor", g.specularFactor); v("specularColorFactor", g.specularColorFactor);
 			v("clearcoat", g.clearcoat); v("clearcoatFactor", g.clearcoatFactor); v("clearcoatRoughnessFactor", g.clearcoatRoughnessFactor);
 			v("sheen", g.sheen); v("sheenColorFactor", g.sheenColorFactor); v("sheenRoughnessFactor", g.sheenRoughnessFactor);
-			v("transmissionFactor", g.transmissionFactor); v("attenuationColor", g.attenuationColor);
-			v("attenuationDistance", g.attenuationDistance); v("thinWalled", g.thinWalled);
+			v("transmission", g.transmission); v("transmissionFactor", g.transmissionFactor); v("attenuationColor", g.attenuationColor);
+			v("attenuationDistance", g.attenuationDistance); v("thinWalled", g.thinWalled); v("thicknessFactor", g.thicknessFactor);
+			v("dispersion", g.dispersion);
 			v("glint", g.glint); v("glintDensity", g.glintDensity); v("glintMicroRoughness", g.glintMicroRoughness);
 			v("glintFilterWidth", g.glintFilterWidth); v("kindName", g.kindName); v("kindParameters", g.kindParameters);
 			v("iridescence", g.iridescence); v("iridescenceFactor", g.iridescenceFactor); v("iridescenceIor", g.iridescenceIor);
@@ -103,7 +104,7 @@ namespace br::import
 			v("sheenColorTexture", g.sheenColorTexture); v("sheenRoughnessTexture", g.sheenRoughnessTexture);
 			v("iridescenceTexture", g.iridescenceTexture); v("iridescenceThicknessTexture", g.iridescenceThicknessTexture);
 			v("anisotropyTexture", g.anisotropyTexture); v("diffuseTransmissionTexture", g.diffuseTransmissionTexture);
-			v("diffuseTransmissionColorTexture", g.diffuseTransmissionColorTexture);
+			v("diffuseTransmissionColorTexture", g.diffuseTransmissionColorTexture); v("transmissionTexture", g.transmissionTexture);
 		}
 
 		json Material(const SceneCacheMaterial& material)

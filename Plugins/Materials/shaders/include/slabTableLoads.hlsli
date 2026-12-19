@@ -43,10 +43,23 @@ float4 SlabLightingLoadFuzz(uint i)
     return table.Load(int3(i % SLAB_TABLE_FUZZ_SIZE, i / SLAB_TABLE_FUZZ_SIZE, 0));
 }
 
+// OP10.9: the rough dielectric's (E_R, E_T): mu across (SLAB_DIELECTRIC_MU), [side][ior][roughness] rows down (slabDielectric.hlsli).
+float2 SlabLightingLoadDielectric(uint i)
+{
+#if defined(SLAB_TABLE_DIELECTRIC_DESCRIPTOR)
+    // A pass at its limit of named resources passes the table's descriptor itself (the path tracer: PathTracePass.h).
+    Texture2D<float2> table = ResourceDescriptorHeap[SLAB_TABLE_DIELECTRIC_DESCRIPTOR];
+#else
+    Texture2D<float2> table = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Slab::DielectricAlbedo)];
+#endif
+    return table.Load(int3(i % 32u, i / 32u, 0));
+}
+
 #define SLAB_TABLE_GGX(i) SlabLightingLoadGgx(i)
 #define SLAB_TABLE_GGX_F82(i) SlabLightingLoadGgxF82(i)
 #define SLAB_TABLE_FON(i) SlabLightingLoadFon(i)
 #define SLAB_TABLE_AVERAGE(i) SlabLightingLoadAverage(i)
 #define SLAB_TABLE_FUZZ(i) SlabLightingLoadFuzz(i)
+#define SLAB_TABLE_DIELECTRIC(i) SlabLightingLoadDielectric(i)
 
 #endif // SLAB_TABLE_LOADS_HLSLI

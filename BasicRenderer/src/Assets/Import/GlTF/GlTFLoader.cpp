@@ -1469,15 +1469,21 @@ struct GltfSceneDescriber {
             }
         }
 
-        // KHR_materials_transmission and KHR_materials_volume: recorded, rendered opaque until there is a transmission closure.
-        // Transmission is never alpha: the surface keeps its coverage. Volume's attenuationColor at attenuationDistance is the
-        // absorption sigma_a = -ln(color) / distance in metres; infinite distance absorbs nothing. thicknessFactor 0 is a
-        // thin-walled surface. Volume without transmission does nothing, as the extension says.
+        // KHR_materials_transmission and KHR_materials_volume (OP10.9; br_ext_specular_transmission, br_ext_interior): weight
+        // transmissionFactor x transmissionTexture.r. Transmission is never alpha: the surface keeps its coverage. Volume's
+        // attenuationColor at attenuationDistance is the absorption sigma_a = -ln(color) / distance in metres; infinite distance
+        // absorbs nothing. thicknessFactor 0 is a thin-walled surface. Volume without transmission does nothing, as the extension
+        // says. thicknessTexture is not read: the path tracer has the geometry, raster the depth behind the surface.
         if (const json* transmission = unlit ? nullptr : extension("KHR_materials_transmission")) {
             const float weight = std::clamp(transmission->value("transmissionFactor", 0.0f), 0.0f, 1.0f);
             if (weight > 0.0f || transmission->contains("transmissionTexture")) {
+                g.transmission = true;
                 g.transmissionFactor = weight;
-                if (transmission->contains("transmissionTexture")) notRead.push_back("KHR_materials_transmission.transmissionTexture");
+                if (transmission->contains("transmissionTexture")) {
+                    const json& info = (*transmission)["transmissionTexture"];
+                    bind(g.transmissionTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
+                        slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                }
                 if (const json* volume = extension("KHR_materials_volume")) {
                     const float distance = volume->value("attenuationDistance", std::numeric_limits<float>::infinity());
                     const bool absorbs = std::isfinite(distance) && distance > 0.0f;
@@ -1485,18 +1491,25 @@ struct GltfSceneDescriber {
                         g.attenuationColor = f3(ReadFloat3((*volume)["attenuationColor"], { 1.0f, 1.0f, 1.0f }));
                     }
                     g.attenuationDistance = absorbs ? distance : 0.0f;
-                    g.thinWalled = volume->value("thicknessFactor", 0.0f) <= 0.0f;
+                    g.thicknessFactor = volume->value("thicknessFactor", 0.0f);
+                    g.thinWalled = g.thicknessFactor <= 0.0f;
                     if (volume->contains("thicknessTexture")) notRead.push_back("KHR_materials_volume.thicknessTexture");
                 }
-                spdlog::info("glTF material '{}': KHR_materials_transmission {} is recorded but renders opaque until the slab backend "
-                    "has transmission (Slab_Implementation_Plan.md Phase 6)", g.name, weight);
+                // KHR_materials_dispersion (OP10.9, lifting OP9 Q3's refusal: owner Q7): 20 / V_d, on the transmission.
+                if (const json* dispersion = extension("KHR_materials_dispersion")) {
+                    g.dispersion = std::max(dispersion->value("dispersion", 0.0f), 0.0f);
+                }
+                if (!slab::mg::library::SpecularTransmissionAvailable()) {
+                    spdlog::warn("glTF material '{}': KHR_materials_transmission needs the specular transmission extension kind, which this "
+                        "host did not register (materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
+                }
             }
         }
 
         // KHR_materials_diffuse_transmission (OP10.5; br_ext_diffuse_transmission): weight diffuseTransmissionFactor x
         // diffuseTransmissionTexture.a, colour diffuseTransmissionColorFactor x diffuseTransmissionColorTexture.rgb (sRGB). A weight
         // of 0 is none. Rendered when the host registered the kind (materials::RegisterBuiltInExtensionKinds). With
-        // KHR_materials_transmission, which renders opaque until OP10.9, the diffuse part keeps it.
+        // KHR_materials_transmission (OP10.9), specular transmission takes the place of the diffuse one (W228).
         if (const json* dt = unlit ? nullptr : extension("KHR_materials_diffuse_transmission")) {
             const float factor = std::clamp(dt->value("diffuseTransmissionFactor", 0.0f), 0.0f, 1.0f);
             if (factor > 0.0f || dt->contains("diffuseTransmissionTexture")) {
@@ -1540,13 +1553,6 @@ struct GltfSceneDescriber {
             }
         }
 
-        // KHR_materials_dispersion is refused (Materials_Overhaul_Plan.md OP9.5, Q3): the material keeps its base, which is what
-        // the extension's surface is without the effect.
-        for (const char* refused : { "KHR_materials_dispersion" }) {
-            if (extension(refused)) {
-                spdlog::warn("glTF material '{}': {} is not supported; the material renders as its base without it", g.name, refused);
-            }
-        }
 
         if (extensions) {
             static constexpr const char* kRead[] = { "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior",

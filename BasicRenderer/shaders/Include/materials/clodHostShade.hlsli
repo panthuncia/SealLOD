@@ -42,7 +42,12 @@ ClodHostShadingOptions ClodHostMakeShadingOptions(bool shadowMap, bool punctualL
 
 float3 ClodHostSurfaceThrough(ClodHostSurface surface)
 {
-    return MaterialsTreeThroughput(surface.tree);
+    float3 through = MaterialsTreeThroughput(surface.tree);
+#if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+    // OP10.9: specular transmission passes the background straight through (surfaceLighting.hlsli MaterialsTreeSpecularThrough).
+    through += MaterialsTreeSpecularThrough(surface.tree, surface.viewWS);
+#endif
+    return through;
 }
 
 float3 ClodHostShadeSurface(ClodHostSurface surface, Camera camera, uint2 pixel, bool isFrontFace, ClodHostShadingOptions options)

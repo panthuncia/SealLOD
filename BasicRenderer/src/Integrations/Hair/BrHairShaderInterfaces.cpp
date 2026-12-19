@@ -220,6 +220,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
                 Srv(::materials::res::Slab::FonAlbedo),
                 Srv(::materials::res::Slab::SpecularMoments),
                 Srv(::materials::res::Slab::FuzzTable),
+                Srv(::materials::res::Slab::DielectricAlbedo),
             });
         }
         service.RegisterInterface(std::move(surfaceWrite));

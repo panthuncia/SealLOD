@@ -48,6 +48,11 @@ namespace slab {
 	// their own space: 31 is a test closure kind's id too (TEST_VEIL), not an extension's.
 	inline constexpr uint32_t kSubsurfaceExtensionId = 31;
 
+	// SPECULAR_TRANSMISSION (OP10.9): dielectric transmission through a Slab closure's specular interface (an Interior extension):
+	// weight, tint and dispersion; thick when the closure also has a volume (an INTERIOR that is not thin-walled), else thin-walled.
+	// Registered with the six above. Ids 18 and 19 stay free (16 and 20-25 are example and test kinds).
+	inline constexpr uint32_t kSpecularTransmissionExtensionId = 17;
+
 	// An extension's parameters as its node passes them to Encode: at most this many floats (two float4 per extension in a material
 	// program, MATERIALS_EXTENSION_PARAMETER_VECTORS), whatever its stored size (Units()).
 	inline constexpr uint32_t kExtensionParameterFloats = 8;

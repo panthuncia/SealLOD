@@ -380,11 +380,20 @@ namespace slab::mg::library {
 		std::array<double, 3> subsurfaceRadius{ 1.0, 0.5, 0.25 };
 		double subsurfaceAnisotropy = 0.0;
 
-		// KHR_materials_transmission and KHR_materials_volume: recorded, not rendered (the surface stays opaque).
+		// KHR_materials_transmission and KHR_materials_volume (OP10.9): the base's dielectric transmits, br_ext_specular_transmission
+		// (the SPECULAR_TRANSMISSION Interior extension, folded into the base's Slab closure) with weight transmissionFactor x
+		// transmissionTexture.r x (1 - metallic) and the base colour as its tint; with a volume (thicknessFactor > 0) an INTERIOR
+		// (br_ext_interior) with sigma_a = -ln(attenuationColor) / attenuationDistance makes it thick. KHR_materials_dispersion's
+		// dispersion (20 / V_d) rides on the transmission. Rendered when the kinds are registered (SpecularTransmissionAvailable).
+		// thicknessFactor and its texture are recorded, not read: the path tracer has the geometry, raster takes the depth behind.
+		bool transmission = false;
 		double transmissionFactor = 0.0;
+		TextureSlot transmissionTexture; // channels[0] (red)
 		std::array<double, 3> attenuationColor{ 1.0, 1.0, 1.0 };
 		double attenuationDistance = 0.0; // 0: none (infinite)
 		bool thinWalled = true;
+		double thicknessFactor = 0.0;
+		double dispersion = 0.0;
 
 		bool glint = false; // BR_materials_glint
 		double glintDensity = 1.0e6;
@@ -417,6 +426,9 @@ namespace slab::mg::library {
 	// (materials::RegisterBuiltInExtensionKinds): KHR_materials_diffuse_transmission, OpenPBR's thin-walled subsurface and
 	// standard_surface's thin-walled subsurface build it; otherwise the surface's diffuse reflects all of it.
 	bool DiffuseTransmissionAvailable();
+	// Whether SPECULAR_TRANSMISSION's node (br_ext_specular_transmission, OP10.9) is registered, and INTERIOR's (br_ext_interior).
+	bool SpecularTransmissionAvailable();
+	bool InteriorAvailable();
 	// Whether the SUBSURFACE Interior extension's node (br_ext_subsurface, OP10.6) is registered (materials::
 	// RegisterBuiltInExtensionKinds): OpenPBR's and standard_surface's volumetric subsurface and BR_materials_subsurface build it with
 	// their local fallback (the diffuse albedo's mix); otherwise the base renders alone.

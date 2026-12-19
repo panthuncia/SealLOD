@@ -193,8 +193,8 @@ void RegisterShaderInterfaces(org::modules::IShaderInterfaceService& service, co
 namespace materials {
 
 namespace {
-constexpr std::array<std::string_view, 4> kClosureTables{ res::Slab::GgxAlbedo, res::Slab::FonAlbedo, res::Slab::SpecularMoments,
-    res::Slab::FuzzTable };
+constexpr std::array<std::string_view, 5> kClosureTables{ res::Slab::GgxAlbedo, res::Slab::FonAlbedo, res::Slab::SpecularMoments,
+    res::Slab::FuzzTable, res::Slab::DielectricAlbedo };
 }
 
 std::span<const std::string_view> ClosureTableNames()
