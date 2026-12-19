@@ -57,7 +57,8 @@ namespace materials {
 	}
 
 	uint32_t CoverageCase(const slab::mg::Program &program, const slab::mg::GeneratedProgram &source) {
-		if (!source.ok || program.alphaMode != slab::mg::AlphaMode::Mask || program.coverage.cls != slab::mg::CoverageClass::Programmable) return 0u;
+		// Masked programs test it; blended ones give rays their opacity (D166, ClodHostRayTranslucency).
+		if (!source.ok || program.alphaMode == slab::mg::AlphaMode::Opaque || program.coverage.cls != slab::mg::CoverageClass::Programmable) return 0u;
 		const uint32_t caseId = static_cast<uint32_t>(source.key);
 		return caseId != 0u ? caseId : 1u;
 	}
@@ -151,7 +152,7 @@ namespace materials {
 		for (const auto &[caseId, entry] : cases) {
 			includes += std::format("#include \"{}\"\n", entry.includePath);
 			if (coverage) {
-				switchCases += std::format("    case 0x{:08x}u:\n        covered = {}::EvaluateCoverage(s, row) >= {}::EvaluateAlphaCutoff(s, row);\n        return true;\n",
+				switchCases += std::format("    case 0x{:08x}u:\n        coverage = {}::EvaluateCoverage(s, row);\n        covered = coverage >= {}::EvaluateAlphaCutoff(s, row);\n        return true;\n",
 										   caseId, entry.ns, entry.ns);
 			} else {
 				switchCases += std::format("    case 0x{:08x}u:\n        displacement = MaterialsDisplacementAlongNormal({}::EvaluateDisplacement(s, row), {}::kDisplacementComponents);\n        return true;\n",
@@ -159,9 +160,9 @@ namespace materials {
 			}
 		}
 		const std::string body = coverage
-									 ? includes + "\n// Whether the case's program covers s (its coverage against its cutoff); false: no such case.\n"
-												  "bool MaterialsCoverageDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out bool covered)\n"
-												  "{\n    covered = true;\n    switch (caseId)\n    {\n" +
+									 ? includes + "\n// Whether the case's program covers s (its coverage against its cutoff), and the coverage; false: no such case.\n"
+												  "bool MaterialsCoverageDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out bool covered, out float coverage)\n"
+												  "{\n    covered = true;\n    coverage = 1.0f;\n    switch (caseId)\n    {\n" +
 										   switchCases + "    default:\n        return false;\n    }\n}\n"
 									 : includes + "\n// The program value of the case's program at s (MaterialsHostSample, a point); false: no such case.\n"
 												  "bool MaterialsDisplacementDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out float4 displacement)\n"

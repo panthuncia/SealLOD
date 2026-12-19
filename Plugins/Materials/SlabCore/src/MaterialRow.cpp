@@ -3,6 +3,9 @@
 #include <algorithm>
 
 #include "SlabCore/MaterialNodeDefs.h"
+#include "SlabCore/MaterialReference.h"
+#include "SlabCore/SlabKinds.h"
+#include "SlabCore/SlabReference.h"
 #include "SlabCore/SlabKindIds.h"
 
 namespace slab::mg {
@@ -53,11 +56,50 @@ namespace slab::mg {
 		return graph.outputs.alphaMode;
 	}
 
+	MaterialRayThrough DeriveRayThrough(const MaterialGraph& graph, const ProviderRegistry& registry) {
+		MaterialRayThrough through;
+		if (!GraphHasSpecularTransmission(graph)) return through;
+		through.transmits = true;
+		through.transmission = Splat(0.92); // clear thin glass: two interfaces at F0 0.04
+		const LinkResult link = Link(graph, registry);
+		ReferenceInputs inputs;
+		inputs.texels = [](const TextureQuery&) -> std::optional<std::array<double, 4>> { return std::array<double, 4>{ 1.0, 1.0, 1.0, 1.0 }; };
+		MaterialReference reference(graph, link, std::move(inputs));
+		const ReferenceMaterial material = reference.EvaluateMaterial();
+		if (material.proxy) return through;
+		const ExtensionKind transmissionKind = static_cast<ExtensionKind>(kSpecularTransmissionExtensionId);
+		const ExtensionKind interiorKind = static_cast<ExtensionKind>(kInteriorExtensionId);
+		for (const ReferenceClosure& closure : material.closures) {
+			const SurfaceExtension* transmission = nullptr;
+			const SurfaceExtension* interior = nullptr;
+			for (const SurfaceExtension& e : closure.extensions) {
+				if (e.kind == transmissionKind) transmission = &e;
+				if (e.kind == interiorKind) interior = &e;
+			}
+			if (!transmission) continue;
+			const SurfaceInterior t = KindOf(*transmission).Interior(*transmission);
+			const Vec3 f0 = closure.parameters.f0;
+			const double f = std::clamp((f0.x + f0.y + f0.z) / 3.0, 0.0, 1.0);
+			through.thick = false;
+			through.sigmaA = Splat(0.0);
+			if (interior) {
+				const SurfaceInterior volume = KindOf(*interior).Interior(*interior);
+				through.thick = volume.hasVolume;
+				if (through.thick) through.sigmaA = volume.sigmaA;
+			}
+			through.transmission = t.specularTransmission * ((1.0 - f) * (through.thick ? 1.0 : 1.0 - f));
+			through.evaluated = true;
+			break;
+		}
+		return through;
+	}
+
 	MaterialRowTraits DeriveMaterialRowTraits(const MaterialGraph& graph) {
 		MaterialRowTraits traits;
 		traits.alphaMode = RenderedAlphaMode(graph);
 		traits.twoSided = graph.outputs.twoSided;
 		traits.displacement = graph.outputs.displacement.Valid();
+		traits.transmits = GraphHasSpecularTransmission(graph);
 		const auto scan = [&](const GraphBody& body) {
 			for (const Node& node : body.nodes) {
 				const bool geomprop =

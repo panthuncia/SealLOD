@@ -118,30 +118,9 @@ uint ClodHostRaySampleRequirements(uint rasterMaterial)
 #endif
 }
 
-// The any-hit alpha test: whether the material is transparent at the sample's uv (the set ClodHostCoverageUvSet names).
-// footprintUv is the ray cone's footprint in the triangle's UV space; testMip says the cluster has micromaps, whose answers
-// any-hit must reproduce (see ClodHostRtSampleAlpha). A programmable coverage tests its program (above).
-bool ClodHostRayAlphaTransparent(CLodRasterSample sample, float footprintUv, bool testMip)
+// The row's coverage at a hit: factor x each read's channel at the row's UV transform of sample uv.
+float ClodHostRayRowCoverage(MaterialCoverageInfo coverage, float2 uv, float footprintUv, bool testMip)
 {
-    const uint rasterMaterial = sample.rasterMaterial;
-#if defined(MATERIALS_COVERAGE_DISPATCH)
-    const BrMaterialRowRecord record = BrLoadMaterialRowRecord(rasterMaterial);
-    if (record.coverage.x != 0u && record.binding.x != 0u)
-    {
-        StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
-        MaterialsHostKernelInput input = (MaterialsHostKernelInput)0;
-        input.geo = MaterialsHostRasterGeometryFromSample(sample);
-        input.instanceRow = record.binding.x - 1u;
-        const MaterialsInstanceRow row = rows[input.instanceRow];
-        bool covered;
-        if (MaterialsCoverageDispatch(record.coverage.x, MaterialsHostFetch(input, row, 0u), row, covered))
-        {
-            return !covered;
-        }
-    }
-#endif
-    const float2 uv = sample.uv;
-    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
     // The row's UV transform. Its micromaps were baked with it (OP6.2).
     const float2 materialUv = ApplyMaterialUvTransformToUv(coverage.uvTransformLinearDelta, coverage.uvTransformOffset, uv);
     const float materialFootprintUv = footprintUv * MaterialUvTransformFootprintScale(coverage.uvTransformLinearDelta);
@@ -155,7 +134,52 @@ bool ClodHostRayAlphaTransparent(CLodRasterSample sample, float footprintUv, boo
         alpha *= ClodHostRtSampleAlpha(coverage.read1.x, coverage.read1.y, coverage.read1.z, materialUv, materialFootprintUv, testMip,
             ClodHostCoverageChannel(coverage, 1u));
     }
-    return !CLodRtAlphaIsOpaque(alpha, coverage.cutoff);
+    return alpha;
+}
+
+// What a ray hit lets through, for the sample's uv (the set ClodHostCoverageUvSet names): one coverage, from the row's
+// program where the pass has the coverage dispatch and the program is a case of it (a programmable coverage), else the
+// row's (factor x its reads). footprintUv is the ray cone's footprint in the triangle's UV space.
+// - An alpha-tested row returns whether its test lets the ray through. testMip says the cluster has micromaps, whose
+//   answers any-hit must reproduce (see ClodHostRtSampleAlpha).
+// - A CLOD_RASTER_FLAG_RAY_TRANSLUCENT row (a material drawn in the transparent phases, or one whose surface transmits;
+//   MaterialManager BuildCoverageRow, Materials_Cutover.md D166 and D168) sets translucent and returns false: its
+//   translucency's opacity is the coverage (no cutoff), and what the covered share lets through is the row's constants
+//   (rayTransmission, rayAbsorption: SlabCore DeriveRayThrough, the material at a neutral sample), not the surface at the hit.
+bool ClodHostRayThrough(CLodRasterSample sample, float footprintUv, bool testMip, out bool translucent, out CLodRtTranslucency translucency)
+{
+    // The flags alone first, the rest of the row after the program's dispatch: loading the whole row here cost alpha-tested shadow
+    // rays 4% more (runs 20261219_182051, 20261219_183629; D173).
+    translucent = (ClodHostLoadCoverage(sample.rasterMaterial).rasterFlags & CLOD_RASTER_FLAG_RAY_TRANSLUCENT) != 0u;
+    translucency = (CLodRtTranslucency)0;
+    bool covered = false;
+    float alpha = 1.0f;
+    bool programmed = false;
+#if defined(MATERIALS_COVERAGE_DISPATCH)
+    const BrMaterialRowRecord record = BrLoadMaterialRowRecord(sample.rasterMaterial);
+    if (record.coverage.x != 0u && record.binding.x != 0u)
+    {
+        StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
+        MaterialsHostKernelInput input = (MaterialsHostKernelInput)0;
+        input.geo = MaterialsHostRasterGeometryFromSample(sample);
+        input.instanceRow = record.binding.x - 1u;
+        const MaterialsInstanceRow row = rows[input.instanceRow];
+        programmed = MaterialsCoverageDispatch(record.coverage.x, MaterialsHostFetch(input, row, 0u), row, covered, alpha);
+    }
+#endif
+    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(sample.rasterMaterial);
+    if (!programmed) {
+        alpha = ClodHostRayRowCoverage(coverage, sample.uv, footprintUv, testMip);
+        covered = CLodRtAlphaIsOpaque(alpha, coverage.cutoff);
+    }
+    if (translucent) {
+        translucency.opacity = saturate(alpha);
+        translucency.transmission = coverage.rayTransmission.rgb;
+        translucency.thick = coverage.rayTransmission.w > 0.5f;
+        translucency.sigmaA = coverage.rayAbsorption.rgb;
+        return false;
+    }
+    return !covered;
 }
 
 // The identity of the opacity micromaps baked offline for the row's coverage (CLodOpacityMicromapCache.h; BasicRenderer's

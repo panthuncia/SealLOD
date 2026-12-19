@@ -28,7 +28,12 @@
 // CLodHost/clod_material_ray.hlsli: ray tracing any-hit, BVH build and micromap demand.
 //   uint ClodHostCoverageUvSet(uint rasterMaterial)                   as in the raster file
 //   uint ClodHostRaySampleRequirements(uint rasterMaterial)           the raster sample bits a hit fills for the material
-//   bool ClodHostRayAlphaTransparent(CLodRasterSample sample, float footprintUv, bool testMip)   sample.uv: ClodHostCoverageUvSet's
+//   bool ClodHostRayThrough(CLodRasterSample sample, float footprintUv, bool testMip, out bool translucent,
+//       out CLodRtTranslucency translucency)                         sample.uv: ClodHostCoverageUvSet's. An alpha-tested
+//                                                                     material: whether its test lets the ray through. A
+//                                                                     CLOD_RASTER_FLAG_RAY_TRANSLUCENT one: translucent, false,
+//                                                                     and its opacity and what its covered share lets through
+//                                                                     (per face; thick: absorption between faces)
 //   uint ClodHostOmmIdentity(uint rasterMaterial)                     the micromaps baked for the material (0: none)
 //   uint ClodHostRayHitGroupContribution(uint rasterMaterial)         what a ray tracing instance drawing the material adds to
 //                                                                     a ray's hit group index (0: the pipeline's first groups)

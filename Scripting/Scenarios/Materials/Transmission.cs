@@ -17,9 +17,10 @@
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/Transmission.cs --script-exit
 //
-// Environment: TRANSMISSION_DIR (default captures/transmission), TRANSMISSION_MODES (comma list of deferred_vsm, stochastic,
-// pathtraced; default deferred_vsm), TRANSMISSION_PT_SPP (default 64), TRANSMISSION_STEPS (a comma list of the steps above; default
-// all). Per mode and step: <dir>/<mode>/<step>/: raster surface and hdr at a deterministic frame, and the HDR before the upscaler;
+// Environment: TRANSMISSION_DIR (default captures/transmission), TRANSMISSION_MODES (comma list of deferred_vsm, deferred_rt (ray
+// traced sun shadows, D168), stochastic, pathtraced; default deferred_vsm), TRANSMISSION_PT_SPP (default 64), TRANSMISSION_STEPS (a comma list of the steps above; default
+// all), TRANSMISSION_SUN (the sun's direction x,y,z; default 0.3,-0.6,-1). Per mode and step: <dir>/<mode>/<step>/: raster
+// surface and hdr at a deterministic frame, and the HDR before the upscaler;
 // path traced accumulation.dds.
 using System.IO;
 using System.Linq;
@@ -39,7 +40,7 @@ public sealed class Transmission : Scenario
         string root = Path.GetFullPath(Environment.GetEnvironmentVariable("TRANSMISSION_DIR") ?? "captures/transmission");
         string[] modes = (Environment.GetEnvironmentVariable("TRANSMISSION_MODES") ?? "deferred_vsm").Split(',', StringSplitOptions.RemoveEmptyEntries);
         foreach (var m in modes) {
-            if (m is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown TRANSMISSION_MODES entry '{m}'");
+            if (m is not ("deferred_vsm" or "deferred_rt" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown TRANSMISSION_MODES entry '{m}'");
         }
         string[] steps = Environment.GetEnvironmentVariable("TRANSMISSION_STEPS") is { Length: > 0 } only
             ? only.Split(',', StringSplitOptions.RemoveEmptyEntries) : Steps;
@@ -49,7 +50,14 @@ public sealed class Transmission : Scenario
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("TRANSMISSION_PT_SPP"), out var n) && n > 0 ? n : 64u;
 
         var scene = ctx.Scene;
-        var sun = scene.DirectionalLight(direction: (0.3, -0.6, -1.0), intensity: 4f);
+        // TRANSMISSION_SUN (x,y,z) moves the sun: the shadow case (D168) lights from below, so the objects' shadows fall on the
+        // backdrop above them, apart from the objects.
+        Vec3 sunDirection = (0.3, -0.6, -1.0);
+        if (Environment.GetEnvironmentVariable("TRANSMISSION_SUN") is { Length: > 0 } sunText) {
+            var c = sunText.Split(',').Select(t => double.Parse(t, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            sunDirection = (c[0], c[1], c[2]);
+        }
+        var sun = scene.DirectionalLight(direction: sunDirection, intensity: 4f);
         var backdrop = scene.Instantiate(Path.Combine(here, "backdrop.glb"), position: (0.0, 0.0, -0.9), name: "backdrop");
         var opaque = new Dictionary<string, Model>();
         var transmissive = new Dictionary<string, List<Model>>();
@@ -99,6 +107,7 @@ public sealed class Transmission : Scenario
     static Vec3 Parked(int index) => (0.0, -40.0 - 4.0 * index, 0.0);
 
     static uint s_pathTracedSpp;
+    static bool s_rayTracedShadows;
 
     static void SetMode(ScenarioContext ctx, string mode, uint spp)
     {
@@ -106,6 +115,11 @@ public sealed class Transmission : Scenario
         ctx.Settings.Set("pathTracingAccumulate", mode == "pathtraced");
         ctx.Settings.Set("pathTracingSampleLimit", mode == "pathtraced" ? spp : 0u);
         ctx.Settings.Set("enableStochasticLighting", mode == "stochastic");
+        // Set only around the mode that uses it: the other modes' launches keep their graph as before (D168's gate case).
+        if (mode == "deferred_rt" || s_rayTracedShadows) {
+            ctx.Settings.Set("enableRayTracedShadows", mode == "deferred_rt");
+            s_rayTracedShadows = mode == "deferred_rt";
+        }
         // A path through glass takes a bounce per interface: enough for the spheres' internal reflections.
         if (mode == "pathtraced") ctx.Settings.Set("pathTracingMaxBounces", 24u);
         s_pathTracedSpp = mode == "pathtraced" ? spp : 0u;

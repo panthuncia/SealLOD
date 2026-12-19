@@ -785,20 +785,31 @@ void PathTraceRayGen()
             // table, which measured 0.6 ms slower of 14.8 at the saved camera. The shadow hit group and miss shader stay in the
             // table only so a radiance group's index keeps its meaning.
             // 3: RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS | RAYQUERY_FLAG_ALLOW_CLUSTERED_GEOMETRY.
+            // A blended hit (D166) passes its uncovered share: what its covered share transmits is the closest hit's to sample, as
+            // for every other transmitting surface (OP10.9), so the shadow ray does not count it.
             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 3> shadowQuery;
             shadowQuery.TraceRayInline(scene, shadowOmmFlags, 0xFFu, shadowRay);
+            float shadowThrough = 1.0f;
             while (shadowQuery.Proceed()) {
                 if (shadowQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                     StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
-                    if (PathTraceSkipAlphaTest(shadowQuery.CandidateInstanceID()) || !CLodRtCandidateIsTransparent(clasInfo, shadowQuery.CandidateInstanceID(), shadowQuery.CandidateInstanceIndex(),
-                            shadowQuery.CandidateClusterID(), shadowQuery.CandidatePrimitiveIndex(), shadowQuery.CandidateTriangleBarycentrics(),
-                            shadowRay.Direction, shadowQuery.CandidateTriangleRayT(), pixelSpread)) {
+                    if (PathTraceSkipAlphaTest(shadowQuery.CandidateInstanceID())) {
+                        shadowQuery.CommitNonOpaqueTriangleHit();
+                        continue;
+                    }
+                    const CLodRtCandidateThrough through = CLodRtCandidateThroughOf(clasInfo, shadowQuery.CandidateInstanceID(),
+                        shadowQuery.CandidateInstanceIndex(), shadowQuery.CandidateClusterID(), shadowQuery.CandidatePrimitiveIndex(),
+                        shadowQuery.CandidateTriangleBarycentrics(), shadowRay.Direction, shadowQuery.CandidateTriangleRayT(), pixelSpread);
+                    if (through.translucent) {
+                        shadowThrough *= 1.0f - through.translucency.opacity;
+                    }
+                    if (through.translucent ? shadowThrough <= 0.0f : !through.transparent) {
                         shadowQuery.CommitNonOpaqueTriangleHit();
                     }
                 }
             }
             if (shadowQuery.CommittedStatus() == COMMITTED_NOTHING) {
-                contribution += payload.unoccluded;
+                contribution += payload.unoccluded * shadowThrough;
                 watchShadowVisible = true;
             }
         }
@@ -1216,19 +1227,24 @@ void PathTraceUnboundClosestHit(inout PathTracePayload payload, BuiltInTriangleI
     }
 }
 
-// Instances without alpha-tested materials are forced opaque when the TLAS is built, so these run only for alpha.
-bool PathTraceHitIsTransparent(BuiltInTriangleIntersectionAttributes attributes, float coneSpread)
+// Instances whose materials neither alpha test nor blend nor transmit are forced opaque when the TLAS is built, so these run only
+// for those. A blended hit (D166) is passed with the probability of its uncovered share (u, a number of the path's); its covered
+// share is the closest hit's, which shades the surface and samples what it transmits (OP10.9).
+bool PathTraceHitIsTransparent(BuiltInTriangleIntersectionAttributes attributes, float coneSpread, uint seed)
 {
     if (PathTraceSkipAlphaTest(InstanceID())) return false;
     StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
-    return CLodRtCandidateIsTransparent(clasInfo, InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex(), attributes.barycentrics, WorldRayDirection(), RayTCurrent(), coneSpread);
+    const CLodRtCandidateThrough through = CLodRtCandidateThroughOf(clasInfo, InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex(),
+        attributes.barycentrics, WorldRayDirection(), RayTCurrent(), coneSpread);
+    const float u = through.translucent ? float(CLodRtHashUint(seed ^ CLodRtHashUint(PrimitiveIndex() ^ asuint(RayTCurrent()))) >> 8u) * (1.0f / 16777216.0f) : 0.0f;
+    return CLodRtThroughPasses(through, u, true);
 }
 
 [shader("anyhit")]
 void PathTraceRadianceAnyHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
 {
     g_clodPathHitIsPrimary = payload.bounce == 0u;
-    if (PathTraceHitIsTransparent(attributes, payload.alphaConeSpread)) {
+    if (PathTraceHitIsTransparent(attributes, payload.alphaConeSpread, payload.rngState ^ (payload.rngIncrement * 0x9E3779B9u))) {
         IgnoreHit();
     }
 }
@@ -1236,7 +1252,7 @@ void PathTraceRadianceAnyHit(inout PathTracePayload payload, BuiltInTriangleInte
 [shader("anyhit")]
 void PathTraceShadowAnyHit(inout PathTraceShadowPayload payload, BuiltInTriangleIntersectionAttributes attributes)
 {
-    if (PathTraceHitIsTransparent(attributes, payload.alphaConeSpread)) {
+    if (PathTraceHitIsTransparent(attributes, payload.alphaConeSpread, DispatchRaysIndex().x + DispatchRaysIndex().y * 65521u)) {
         IgnoreHit();
     }
 }

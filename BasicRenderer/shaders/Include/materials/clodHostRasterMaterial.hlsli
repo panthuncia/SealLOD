@@ -99,7 +99,7 @@ bool ClodHostProgramCoverageFailed(uint instance, CLodRasterSample sample)
 // The hardware rasterizer's coverage hook (clod.material.raster; buckets that test coverage, PSO_ALPHA_TEST): discards the pixel
 // when the row's coverage at the sample's UV (the set ClodHostCoverageUvSet names) is below its cutoff. The UV gradients are the
 // pixel's. The row asks the raster sample (CLodRasterSample) for nothing else. One coverage, as the software rasterizer
-// (ClodHostAlphaTestFailed) and ray any-hit (ClodHostRayAlphaTransparent) compute it, tested once. In a programmable coverage's
+// (ClodHostAlphaTestFailed) and ray any-hit (ClodHostRayThrough) compute it, tested once. In a programmable coverage's
 // bucket the program decides, on the sample with the pixel's derivatives as its gradients.
 void ClodHostRasterCoverage(CLodRasterSample sample)
 {

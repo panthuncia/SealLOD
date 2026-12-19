@@ -168,6 +168,8 @@ struct MaterialCoverageInfo {
     uint source;
     uint4 read0; // texture descriptor, sampler descriptor, streaming texture id, 0
     uint4 read1;
+    float4 rayTransmission; // rgb: what a ray keeps crossing one face of the covered surface (0: opaque); w: 1 thick (rayAbsorption between faces)
+    float4 rayAbsorption;   // rgb: a thick surface's volume absorption sigma_a (1/m); w unused
 };
 
 struct TextureStreamingGPUInfo {

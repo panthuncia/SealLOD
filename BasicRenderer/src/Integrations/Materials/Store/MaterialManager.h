@@ -29,6 +29,7 @@
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include <SlabCore/MaterialCoverage.h>
+#include <SlabCore/MaterialRow.h>
 
 namespace org::runtime {
 class IUploadService;
@@ -362,6 +363,8 @@ private:
 		// The program's raster key may replace the material's (OP6.5): a bound program that neither blends, displaces nor has
 		// programmable coverage (those draw in buckets of their own).
 		bool keyEligible = false;
+		// What rays let through the bound program's material when it transmits (D168; SlabCore DeriveRayThrough).
+		slab::mg::MaterialRayThrough rayThrough;
 	};
 	std::vector<SlotCoverage> m_slotCoverage;
 	void SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage);
@@ -369,6 +372,7 @@ private:
 	// than the material's technique, else none.
 	void UpdateRowRasterKeys(unsigned int materialSlot);
 	PerMaterialCoverageCB BuildCoverageRow(unsigned int materialSlot, const MaterialData& base, bool* differs = nullptr) const;
+	PerMaterialCoverageCB BuildCoverageRowBase(unsigned int materialSlot, const MaterialData& base, bool* differs) const;
 	// Written by the registry when it grows, read by the acceptance domain when
 	// it journals a row. Monotonic, so an atomic scalar is the whole contract.
 	std::atomic<unsigned int> m_materialBufferCapacity{ 0u };

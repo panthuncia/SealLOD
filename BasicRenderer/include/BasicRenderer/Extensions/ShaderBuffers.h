@@ -341,7 +341,7 @@ inline constexpr unsigned int kMaterialCoverageSourceDescription = 0u;
 inline constexpr unsigned int kMaterialCoverageSourceProgram = 1u;           // class 0 or 1: the program's coverage
 inline constexpr unsigned int kMaterialCoverageSourceProgramProjection = 2u; // class 2 or 3: the class 1 projection
 struct PerMaterialCoverageCB {
-    unsigned int rasterFlags = 0u; // CLOD_RASTER_FLAG_*: alpha test 1, double-sided 2, terrain 4
+    unsigned int rasterFlags = 0u; // CLOD_RASTER_FLAG_*: alpha test 1, double-sided 2, ray translucent 4
     unsigned int reads = 0u;
     float factor = 1.0f;
     float cutoff = 0.5f;
@@ -352,8 +352,12 @@ struct PerMaterialCoverageCB {
     unsigned int source = 0u; // kMaterialCoverageSource*: diagnostics only
     DirectX::XMUINT4 read0 = { 0u, 0u, 0u, 0u }; // texture descriptor, sampler descriptor, streaming texture id, 0
     DirectX::XMUINT4 read1 = { 0u, 0u, 0u, 0u };
+    // CLOD_RASTER_FLAG_RAY_TRANSLUCENT rows (D166, D168): what a ray crossing the covered surface keeps per face (rgb; 0 for a
+    // blended surface that does not transmit), w 1 when it is thick, and then its volume's absorption sigma_a (1/m).
+    DirectX::XMFLOAT4 rayTransmission = { 0.0f, 0.0f, 0.0f, 0.0f };
+    DirectX::XMFLOAT4 rayAbsorption = { 0.0f, 0.0f, 0.0f, 0.0f };
 };
-static_assert(sizeof(PerMaterialCoverageCB) == 80, "PerMaterialCoverageCB must match HLSL MaterialCoverageInfo stride.");
+static_assert(sizeof(PerMaterialCoverageCB) == 112, "PerMaterialCoverageCB must match HLSL MaterialCoverageInfo stride.");
 
 
 struct TextureStreamingGPUInfo {

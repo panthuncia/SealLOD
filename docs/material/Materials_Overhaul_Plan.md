@@ -2945,9 +2945,38 @@ SaveLab's references are retaken only if its programs change; they are not expec
 
 Every open row is classified in the Handoff's §6.1 ((a) before OP11, (b) can wait, (c) owner). In short:
 
-- **Before OP11 consumes Skyrim content (a):** D38 (statics convert to different programs per launch), D111 (NIF payload bytes not deterministic; with OP11's first converter change), D166 (the path tracer draws blended content opaque, and since D164 SARP's blended statics are in the BVH), D170 (the SARP preprocess leaves new passes' pipelines to the first launch).
-- **Owner decisions (c):** the path tracer's cost on content without the features (D136, D147, D156, D162; each stage's cost against its own pre bundle: +2-4%, +14-16%, +13-15%, +17-24%); D134 and D151 (bisect or accept and retake the demo terrain and displacement references); the OP10 items not built, the thin medium's GPU side (D139) and inline-ray straight-through (D168); the OP7.6b blend questions (W64, W72, W74).
+- **Before OP11 consumes Skyrim content (a):** D38 (statics convert to different programs per launch), D111 (NIF payload bytes not deterministic; with OP11's first converter change), D170 (the SARP preprocess leaves new passes' pipelines to the first launch).
+- **Owner decisions (c):** the path tracer's cost on content without the features (D136, D147, D156, D162; each stage's cost against its own pre bundle: +2-4%, +14-16%, +13-15%, +17-24%); D134 and D151 (bisect or accept and retake the demo terrain and displacement references); the OP10 item not built, the thin medium's GPU side (D139); D173 (the inline ray passes' cost on alpha-tested content since the pre-OP11 fix); the OP7.6b blend questions (W64, W72, W74).
 - **Later (b):** the lighting stage's rows (D83, D85, D145, W140, W174 and the other raster image-based light approximations), the optical features' recorded limits (W166-W243 as listed in §6.1), costs over Q5 (D157, D163, W176), and gate flakes.
+
+#### Pre-OP11 fixes (2026-12-19)
+
+Fixes the owner asked for before OP11, each with its own gate profile (`scripts/gates/<name>.json`).
+
+**1. D166 and D168, blended and transmitting objects in ray tracing** (profile `pre11_rt_glass`, run 20261219_184238).
+- *BVH.* A material row drawn in the transparent phases or whose surface transmits sets `CLOD_RASTER_FLAG_RAY_TRANSLUCENT`
+  (`MaterialManager::BuildCoverageRow`); ClusterLOD's instance build leaves such instances non-opaque with both faces
+  (`rayTracingSceneBuild.hlsl`, W250). Opaque instances stay forced opaque.
+- *Per hit.* One host hook, `ClodHostRayThrough`, answers a candidate: an alpha-tested row by its test, a translucent row
+  by its translucency, the coverage (the program's, where the pass has the coverage dispatch, which now also covers
+  programmable blend coverage and returns the coverage value) as opacity, and per-material constants for what the covered
+  share lets through (`MaterialCoverageInfo.rayTransmission`, `rayAbsorption`, from SlabCore `DeriveRayThrough` at a
+  neutral sample, W246). The coverage row grew from 80 to 112 bytes.
+- *Consumers.* Shadow rays (RT shadows, stochastic visibility) multiply the transmittance with Beer-Lambert between a
+  thick material's faces (`CLodRtTraceTransmittance`, W247); the mask and the visibility are one channel (W244).
+  Single-hit rays (reflections, the stochastic trace) pass a translucent candidate at random (W248). The path tracer's
+  any-hit passes blended coverage stochastically and its shadow query multiplies 1 - opacity (W249); transmission is
+  still shaded at the closest hit (OP10.9). No new path tracer resources (W236).
+- *VSM.* Transmitting materials cast no shadow map shadow (W245): deferred combines the VSM and the RT sun occlusion by
+  max, and the VSM has no transmittance. Blended materials that do not transmit still cast opaque VSM shadows.
+- *Gate.* New demo scenario `transmission-shadow` (`Transmission.cs` modes `deferred_rt`, `stochastic`, `deferred_vsm`,
+  `TRANSMISSION_SUN`): the transmissive step keeps 0.826 (RT) and 0.822 (stochastic) of the empty step's light where the
+  opaque twins keep 0.04-0.10 (allowance at least 0.3); the VSM is recorded (1.000). `blend-draws-pt` 0.129 of the frame.
+  New cost case `rtshadow-slab`. References retaken: `coverage-program-avboit`, `baselines`, `reflections`.
+- *Cost.* Path tracer on content without blended or transmitting objects +0.4-2.0% (`optical-slab` 12.35 to 12.54 ms,
+  `coverage` baked 10.62 to 10.66, programmable 9.63 to 9.73). Raster: RT shadows +10% and the stochastic trace +9-11% on
+  alpha-tested content (D173); `avboit` (blended, no rays) unchanged.
+- *Open.* D173, D174.
 
 #### References (researched 2026-12-17)
 

@@ -698,6 +698,7 @@ namespace {
 	// clodMaterialSlot.hlsli's CLOD_RASTER_FLAG_*: the raster flags CLod decides by, carried in the coverage row.
 	constexpr unsigned int kClodRasterFlagAlphaTest = 1u << 0u;
 	constexpr unsigned int kClodRasterFlagDoubleSided = 1u << 1u;
+	constexpr unsigned int kClodRasterFlagRayTranslucent = 1u << 2u;
 
 	void AddCoverageRead(PerMaterialCoverageCB& row, DirectX::XMUINT4 read, unsigned int channel) {
 		const unsigned int index = row.reads & kMaterialCoverageReadCountMask;
@@ -761,6 +762,7 @@ struct MaterialManager::ContentCompileResult {
 	slab::mg::CompileResult compiled;
 	std::optional<slab::mg::Instance> proxy; // the proxy program's instance (stage 5c), until the program goes live
 	slab::mg::CoverageRow coverage;          // the program's coverage row (stage 10)
+	slab::mg::MaterialRayThrough rayThrough; // what rays let through it when it transmits (D168)
 	uint64_t microseconds = 0;
 };
 
@@ -872,8 +874,11 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	result.proxy = br::render::MakeBrMaterialProxyInstance(result.converted.arguments);
 	result.outcome = result.compiled.Ok() && !slab::mg::HasErrors(result.compiled.diagnostics)
 		? ContentCompileResult::Outcome::Compiled : ContentCompileResult::Outcome::Failed;
-	if (result.outcome == ContentCompileResult::Outcome::Compiled)
+	if (result.outcome == ContentCompileResult::Outcome::Compiled) {
 		result.coverage = slab::mg::DeriveCoverageRow(*result.compiled.program, result.compiled.instance, *result.providers);
+		// What ray tests let through a transmitting material (D168); nothing is evaluated for one that does not transmit.
+		result.rayThrough = slab::mg::DeriveRayThrough(result.converted.graph, *result.providers);
+	}
 	finish();
 	return result;
 }
@@ -1024,6 +1029,13 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	coverage.textures = br::render::CoverageRowTextures(coverage.row, result.compiled.instance, result.converted.textures);
 	coverage.programmable = coverage.alphaTest && program.coverage.cls == slab::mg::CoverageClass::Programmable;
 	coverage.keyEligible = BrProgramKeyEligible(program);
+	coverage.rayThrough = result.rayThrough;
+	if (coverage.rayThrough.transmits) {
+		const slab::mg::MaterialRayThrough& t = coverage.rayThrough;
+		spdlog::info("Material programs: '{}' transmits for rays: {:.3f}/{:.3f}/{:.3f} per face, {}{}", result.job.name, t.transmission.x,
+			t.transmission.y, t.transmission.z, t.thick ? std::format("thick, sigma_a {:.3f}/{:.3f}/{:.3f}", t.sigmaA.x, t.sigmaA.y, t.sigmaA.z) : std::string("thin"),
+			t.evaluated ? "" : " (not evaluated: clear thin defaults)");
+	}
 	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage); none for class 3
 	// (slab::mg::CoverageRowMicromapEligible, then the host's own condition: processed textures).
 	if (slab::mg::CoverageRowMicromapEligible(program, coverage.row)) {
@@ -2362,6 +2374,26 @@ void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {
 }
 
 PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlot, const MaterialData& base, bool* differs) const {
+	PerMaterialCoverageCB row = BuildCoverageRowBase(materialSlot, base, differs);
+	// Rays see partly through a row drawn in the transparent phases or one whose surface transmits (D166, D168): CLod leaves its
+	// ray tracing instances non-opaque with both faces, and ray hits read the row's coverage as blending's opacity and what the
+	// covered share lets through from the constants below (clodHostRayMaterial.hlsli ClodHostRayThrough).
+	const bool blended = materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid &&
+		m_materialUploadSignatures[materialSlot].techniqueBlend;
+	const slab::mg::MaterialRayThrough* through =
+		materialSlot < m_slotCoverage.size() && m_slotCoverage[materialSlot].rayThrough.transmits ? &m_slotCoverage[materialSlot].rayThrough : nullptr;
+	if (blended || through) {
+		row.rasterFlags |= kClodRasterFlagRayTranslucent;
+		if (through) {
+			row.rayTransmission = { static_cast<float>(through->transmission.x), static_cast<float>(through->transmission.y),
+				static_cast<float>(through->transmission.z), through->thick ? 1.0f : 0.0f };
+			row.rayAbsorption = { static_cast<float>(through->sigmaA.x), static_cast<float>(through->sigmaA.y), static_cast<float>(through->sigmaA.z), 0.0f };
+		}
+	}
+	return row;
+}
+
+PerMaterialCoverageCB MaterialManager::BuildCoverageRowBase(unsigned int materialSlot, const MaterialData& base, bool* differs) const {
 	const PerMaterialCoverageCB description =
 		DescriptionCoverageRow(base, materialSlot < m_materialUploadSignatures.size() ? m_materialUploadSignatures[materialSlot].descriptionCoverageUvSet : 0u);
 	if (differs) *differs = false;

@@ -20,6 +20,8 @@
 #include "SlabCore/MaterialCoverage.h"
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialProgram.h"
+#include "SlabCore/MaterialProviders.h"
+#include "SlabCore/SlabMath.h"
 
 namespace slab::mg {
 
@@ -36,6 +38,7 @@ namespace slab::mg {
 		AlphaMode alphaMode = AlphaMode::Opaque; // MaterialOutputs::alphaMode
 		bool twoSided = false;                   // MaterialOutputs::twoSided
 		bool displacement = false;               // the graph has a displacement output
+		bool transmits = false;                  // the graph has a specular transmission (GraphHasSpecularTransmission)
 		// Each image once per colour space, in the order the graph first reads it (the root body, then the functions in order).
 		std::vector<MaterialRowImage> images;
 		// The named streams the graph's geompropvalue nodes read (their geomprop literals), once each, in the same order
@@ -52,6 +55,19 @@ namespace slab::mg {
 	// transmission (its weight not a literal 0) is blended, so raster draws it in the forward bucket, the only place the background shows through it. Its surface
 	// keeps weight 1 (no coverage). The row (DeriveMaterialRowTraits) and the program (Program::alphaMode) both take this.
 	AlphaMode RenderedAlphaMode(const MaterialGraph& graph);
+
+	// What a ray crossing a transmitting material keeps, as constants for a host's ray tests (Materials_Cutover.md D168: shadow,
+	// reflection and visibility rays that do not shade the surface). The material is evaluated once by the reference interpreter
+	// at a neutral sample (every texture white), so a textured weight or tint counts as its factor; the first closure with a
+	// specular transmission answers (a mix's other closures are not weighed).
+	struct MaterialRayThrough {
+		bool transmits = false;           // the graph has a specular transmission (GraphHasSpecularTransmission)
+		Vec3 transmission{ 0.0, 0.0, 0.0 }; // per face crossed: weight x colour x (1 - F0); a thin surface (both interfaces) x (1 - F0) again
+		bool thick = false;               // a volume (INTERIOR, not thin-walled): sigmaA absorbs between its faces
+		Vec3 sigmaA{ 0.0, 0.0, 0.0 };     // 1/m
+		bool evaluated = false;           // false: the reference could not evaluate it, and the defaults (clear, thin) stand
+	};
+	MaterialRayThrough DeriveRayThrough(const MaterialGraph& graph, const ProviderRegistry& registry);
 
 	// Whether an opacity micromap bake may answer for a program's coverage row: the program is alpha tested (Mask), its coverage
 	// is not programmable (class 3 runs the program at every candidate hit, OP6.3c), and the row has at most kMaxCoverageReads

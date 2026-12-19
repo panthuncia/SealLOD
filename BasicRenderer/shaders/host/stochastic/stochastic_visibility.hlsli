@@ -38,8 +38,11 @@ bool StochasticHostTraceVisibility(RayDesc ray, float coneSpread)
 {
     RaytracingAccelerationStructure scene = ResourceDescriptorHeap[STOCHASTIC_HOST_ROOT0];
     StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[STOCHASTIC_HOST_ROOT1];
-    const CLodRtHit hit = CLodRtTrace(scene, clasInfo, ray, STOCHASTIC_SHADOW_RAY_FLAGS, 0xFFu, coneSpread);
-    return !hit.hit;
+    // Blended and transmitting surfaces let part of the light through (D168): the ray is visible with the probability of its
+    // transmittance's luminance, drawn from the ray (each frame's rays are new).
+    const float3 transmittance = CLodRtTraceTransmittance(scene, clasInfo, ray, STOCHASTIC_SHADOW_RAY_FLAGS, 0xFFu, coneSpread);
+    const float through = CLodRtLuminance(transmittance);
+    return through >= 1.0f || (through > 0.0f && CLodRtCandidateRandom(ray.Origin, ray.Direction, ray.TMax, 0u) < through);
 }
 
 #endif // HOST_STOCHASTIC_VISIBILITY_HLSLI

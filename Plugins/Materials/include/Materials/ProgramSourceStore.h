@@ -15,9 +15,9 @@
 //     The set only grows. It starts from the set the last offline compile wrote (WriteDisplacementSet, read on first use from the
 //     program-set archive), so a warm launch starts with the dispatch that compile built. Which passes compile the dispatch, and
 //     when they switch to a new one, is the host's.
-//   - Coverage cases (OP6.3c): a program whose coverage is programmable (class 3) in mask mode is a case, numbered the same way
+//   - Coverage cases (OP6.3c): a program whose coverage is programmable (class 3) in mask or blend mode (D166) is a case, numbered the same way
 //     (CoverageCase). Its dispatch, MaterialsPrograms/c_<id>.hlsli, has the same rules and one function over every case:
-//         bool MaterialsCoverageDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out bool covered)
+//         bool MaterialsCoverageDispatch(uint caseId, MaterialsHostSample s, MaterialsInstanceRow row, out bool covered, out float coverage)
 //     for passes that test coverage where no program of their own can run (inline ray queries; Materials_Overhaul_Plan.md §16
 //     item 6). Unlike the displacement dispatch there is none over no case (CoverageTarget is null).
 //   - The overlay dispatch (OP7.1, Materials/OverlaySources.h): MaterialsPrograms/o_<id>.hlsli over a host's overlay sources,

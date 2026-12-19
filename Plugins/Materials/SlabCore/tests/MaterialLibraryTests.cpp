@@ -1221,6 +1221,13 @@ namespace {
 		glass.transmissionAbsorption = { 0.5, 1.0, 2.0 };
 		glass.transmissionScattering = { 0.1, 0.1, 0.1 };
 		check(glass, { kSpecularTransmissionExtensionId, kInteriorExtensionId });
+		// D168: what rays let through it, from the reference at a neutral sample: thick, its absorption, a face's tinted share under (1 - F0).
+		const MaterialRayThrough through = DeriveRayThrough(BuildOpenPBRSurface(glass), Host());
+		Require(through.transmits && through.evaluated && through.thick, "openpbr thick transmission: rays see no thick transmission");
+		Require(through.sigmaA.x > 0.0 && through.sigmaA.y > through.sigmaA.x && through.sigmaA.z > through.sigmaA.y,
+			"openpbr thick transmission: the rays' absorption is not the volume's");
+		for (double c : { through.transmission.x, through.transmission.y, through.transmission.z })
+			Require(c > 0.0 && c <= 0.96 + 1.0e-6, "openpbr thick transmission: a face lets through " + std::to_string(c));
 		OpenPBRSurfaceArguments brushed = Textured();
 		brushed.name = "openpbr anisotropy and thin film";
 		brushed.anisotropy = true;
@@ -1237,6 +1244,7 @@ namespace {
 		leaf.subsurfaceWeight = 0.6;
 		leaf.subsurfaceAnisotropy = 0.2;
 		check(leaf, { kDiffuseTransmissionExtensionId });
+		Require(!DeriveRayThrough(BuildOpenPBRSurface(leaf), Host()).transmits, "openpbr thin subsurface: rays see a specular transmission");
 		OpenPBRSurfaceArguments skin = Textured();
 		skin.name = "openpbr volumetric subsurface";
 		skin.subsurface = true;

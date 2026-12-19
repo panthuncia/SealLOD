@@ -77,10 +77,12 @@ void CLodRtShadowTraceCS(uint3 id : SV_DispatchThreadID)
 
     RaytracingAccelerationStructure scene = ResourceDescriptorHeap[CLOD_RT_SEC_TLAS_SRV];
     StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
-    const CLodRtHit hit = CLodRtTrace(scene, clasInfo, ray,
+    // Blended and transmitting surfaces let part of the sun through (D168): the occlusion is one less the luminance of the ray's
+    // transmittance (the mask has one channel, so a tinted shadow is grey, W244).
+    const float3 transmittance = CLodRtTraceTransmittance(scene, clasInfo, ray,
         RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFFu,
         CLodRtPixelConeSpread(camera, float(perFrame.screenResY)));
-    output[id.xy] = hit.hit ? 1.0f : 0.0f;
+    output[id.xy] = saturate(1.0f - CLodRtLuminance(transmittance));
 }
 
 // One pass of depth-aware blur, enough to remove single-pixel noise in the penumbra without smearing across edges.
