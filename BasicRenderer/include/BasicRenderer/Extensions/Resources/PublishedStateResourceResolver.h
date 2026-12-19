@@ -71,43 +71,24 @@ public:
         return resources && !resources->empty() ? *resources : ResolveFallback();
     }
 
-    // The captured state is a function of the newest published lease and the
-    // fallback/selection generations; the bound lease only advances with it.
-    // Leases advance every publication, but a query only observes the owner
-    // shards it matches; those shard objects are reused while that owner's
-    // selections (content versions and GPU submissions) are unchanged.
+    // The newest published lease's hint (HintFor), for a capture without a context, which binds the newest lease.
     uint64_t DeclarationVersionHint() const noexcept override {
         if (!m_configured || !m_source) return 0;
         const auto sourceSequence = m_source->LeaseSequence();
-        const auto fallbackGeneration = m_fallback ? m_fallback->generation.load(std::memory_order_acquire) : 0u;
-        const auto selectionGeneration = m_selection ? m_selection->generation.load(std::memory_order_acquire) : 0u;
-        if (m_hintValue && m_hintLeaseSequence == sourceSequence
-            && m_hintFallbackGeneration == fallbackGeneration && m_hintSelectionGeneration == selectionGeneration)
-            return m_hintValue;
+        if (const auto cached = CachedHint(sourceSequence)) return cached;
         const auto lease = m_source->LoadLease();
+        return lease ? HintFor(*lease) : 0;
+    }
+    // The hint of the publication the context names, which CaptureDeclarationState(context) reads (D158, D159): a staged
+    // recording captures with its build's lease, and a frame with the lease it took at its start. The newest lease's hint
+    // there let a graph keep an older publication's capture until the next publication.
+    uint64_t DeclarationVersionHint(const org::ResolverCaptureContext& context) const noexcept override {
+        if (!m_configured || !m_source) return 0;
+        if (!context.Is<br::render::PublishedManifestLease>()) return 0;
+        const auto lease = context.Get<br::render::PublishedManifestLease>();
         if (!lease) return 0;
-        uint64_t hint = 0x70756273746174ull;
-        auto mix = [&](uint64_t value) { hint ^= value + 0x9e3779b97f4a7c15ull + (hint << 6u) + (hint >> 2u); };
-        const auto* catalog = lease->state ? lease->state->resourceCatalog.get() : nullptr;
-        if (!catalog) mix(lease->sequence);
-        else for (std::size_t index = 0; index < br::render::kPublishedFragmentCount; ++index) {
-            if (m_exact ? static_cast<std::size_t>(m_key.owner) != index
-                : (m_query.owner && static_cast<std::size_t>(*m_query.owner) != index)) continue;
-            const auto& shard = catalog->ownerShards[index];
-            if (shard) mix(reinterpret_cast<std::uintptr_t>(shard.get()));
-            else { mix(lease->sequence); mix(index); }
-        }
-        mix(fallbackGeneration);
-        mix(selectionGeneration);
-        hint = hint ? hint : 1;
-        // Cache only an observation of the lease the sequence names.
-        if (lease->sequence == sourceSequence) {
-            m_hintLeaseSequence = sourceSequence;
-            m_hintFallbackGeneration = fallbackGeneration;
-            m_hintSelectionGeneration = selectionGeneration;
-            m_hintValue = hint;
-        }
-        return hint;
+        if (const auto cached = CachedHint(lease->sequence)) return cached;
+        return HintFor(*lease);
     }
 
     // A query matches a set that grows as content streams in (one draw-list buffer per workload key, say).
@@ -299,6 +280,39 @@ private:
     struct DeclarationCache {
         std::atomic<std::shared_ptr<const CachedDeclaration>> value;
     };
+    // The cached hint when it was taken for this lease sequence and the generations are unchanged, else 0.
+    uint64_t CachedHint(std::uint64_t leaseSequence) const noexcept {
+        const auto fallbackGeneration = m_fallback ? m_fallback->generation.load(std::memory_order_acquire) : 0u;
+        const auto selectionGeneration = m_selection ? m_selection->generation.load(std::memory_order_acquire) : 0u;
+        return m_hintValue && m_hintLeaseSequence == leaseSequence && m_hintFallbackGeneration == fallbackGeneration
+            && m_hintSelectionGeneration == selectionGeneration ? m_hintValue : 0u;
+    }
+    // The captured state is a function of the lease's owner shards and the fallback/selection generations. Leases advance
+    // every publication, but a query only observes the owner shards it matches; those shard objects are reused while that
+    // owner's selections (content versions and GPU submissions) are unchanged.
+    uint64_t HintFor(const br::render::PublishedManifestLease& lease) const noexcept {
+        const auto fallbackGeneration = m_fallback ? m_fallback->generation.load(std::memory_order_acquire) : 0u;
+        const auto selectionGeneration = m_selection ? m_selection->generation.load(std::memory_order_acquire) : 0u;
+        uint64_t hint = 0x70756273746174ull;
+        auto mix = [&](uint64_t value) { hint ^= value + 0x9e3779b97f4a7c15ull + (hint << 6u) + (hint >> 2u); };
+        const auto* catalog = lease.state ? lease.state->resourceCatalog.get() : nullptr;
+        if (!catalog) mix(lease.sequence);
+        else for (std::size_t index = 0; index < br::render::kPublishedFragmentCount; ++index) {
+            if (m_exact ? static_cast<std::size_t>(m_key.owner) != index
+                : (m_query.owner && static_cast<std::size_t>(*m_query.owner) != index)) continue;
+            const auto& shard = catalog->ownerShards[index];
+            if (shard) mix(reinterpret_cast<std::uintptr_t>(shard.get()));
+            else { mix(lease.sequence); mix(index); }
+        }
+        mix(fallbackGeneration);
+        mix(selectionGeneration);
+        hint = hint ? hint : 1;
+        m_hintLeaseSequence = lease.sequence;
+        m_hintFallbackGeneration = fallbackGeneration;
+        m_hintSelectionGeneration = selectionGeneration;
+        m_hintValue = hint;
+        return hint;
+    }
     void CaptureLatestLease() const {
         if (!m_leaseBinding) return;
         if (!m_source) return;
