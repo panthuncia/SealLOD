@@ -67,8 +67,19 @@ still accurate except where §0 says otherwise.
    count alone is within 3% to 32 cases, case weight is not (+6.1% for the demo's five real programs). **Owner question
    (D175):** callable shaders per coverage program in the path tracer's shadow loop, heavy programs kept out of the ray
    dispatch, or accept. Profile `pre11_rows_a`; runs 20261220_035544 to 20261220_050007 marked KEEP.
+   **D175 decided provisionally 2026-12-20 (owner away):** (c) accept. Count alone is +2.7% at 32 cases, and OP11's statics are
+   alpha tests of similar weight. (a) and (b) are left for later (plan §13, Cutover D175). OP11.4 measures it and OP11.6 splits
+   only if the 3% rule fails.
 4. **OP11 planning** (§8): Skyrim content consumed by SARP. Write the plan's section and the owner's questions before any
    code. The owner wants the material representation complete before SARP (and later Community Shaders) consumes it.
+   **Done 2026-12-20:** the plan's **§11.8** (seven stages OP11.1-OP11.7, design, risks, OP11 Q1-Q12). The owner was away, so
+   Q1-Q12 are decided provisionally as recommended (plan §13) until the owner reviews them. The draft file is folded in and
+   deleted.
+5. **OP11.1, the census: done 2026-12-20** (plan §11.8 "As built, OP11.1"; offline, nothing launched). DEFAULT is 98.8% of
+   SaveLab's placed shapes, then ENVMAP, GLOWMAP and MULTILAYERPARALLAX at 0.2% each. There is no parallax-type, CS PBR or
+   actor content: SaveLab is vanilla plus Creation Club, and its launches carry no protocol materials. Soft lighting is on 35%
+   of placed shapes, and vertex alpha on 81% of the alpha-tested ones. Provisional regrouping: `skyrim_envmap` to OP11.4,
+   `skyrim_pbr` to OP11.5. **Next: OP11.2**, the source switch with identical images.
 
 ### 0.3 Build-time census (gate runs 2026-12-17 22:53 to 2026-12-20 01:23)
 
@@ -500,8 +511,10 @@ and coat corrections) are done (2026-12-17). OP10.3 is done (plan §11.7 "As bui
 
 **OP10 is done** (2026-12-19). What OP11 starts from: every optical feature of §11.7 in the library and in the six consumers as built (anisotropy, thin film, F82 and coat, haze, glint IBL off by default, the interior contract, thin-walled and diffuse transmission, volumetric subsurface with the ray traced and screen-space passes, specular transmission with volumes and dispersion; storage layout 11, `kMaterialCompilerVersion` 3), the classification of the open rows in §6.1 (class (a): D38, D111, D166, D170 before or at the start of OP11; class (c): the owner's calls), and these deferred plan items: the thin medium's GPU side (D139) and inline-ray straight-through (D168).
 
-OP11 follows OP10's close-out. Its first step is to plan it, a §11.x in the plan as §11.4, §11.5 and §11.7 were, with its stage
-table, each stage's gate scope, and owner questions asked before any code. OP11 has no stage table yet.
+**OP11 is planned in the plan's §11.8** (2026-12-20): starting point, goals, the Skyrim library's design, seven stages with
+gate scopes, owner questions OP11 Q1-Q12 and risks. The owner was away, so Q1-Q12 are decided provisionally as recommended
+(plan §13) until the owner reviews them. OP11.1, the census, is done (§11.8 "As built, OP11.1"); the next stage is OP11.2.
+The text below is the planning brief §11.8 was written from.
 
 The plan's §11 row: "The Skyrim library and SARP's lowering (§9), SARP's static and protocol materials through library
 graphs and OP9.7's program sets, SARP's cache formats, SARP's grass opting into a coat if its content wants one (OP8 Q1).

@@ -682,7 +682,7 @@ Each phase ends in a gate with recorded evidence. Work inside a phase may be par
 | **OP8** Open extension | Kind registration with schemas and storage from outside the module, cover and variant kinds stored, providers of all three shapes from another module (the resource-view provider through OP6b's exports), contributor registration as a module API. Grass and hair already run as contributors (OP5 stages 11 and 12). | The external example kind used per pixel in a `Mix`; an example module that supplies one value as a function, one as a resource view written by its own compute pass, and one as a mesh stream, each with its four missing cases exercised; grass with a coat. |
 | **OP9** Content: the library side (re-scoped 2026-12-15, §11.5) | Kind and fit correctness (the Fuzz cover's furnace excess, reciprocity, the energy-correct Sink); texture handles as values and record lists; the bounded `fold`; the terrain's `land` function measured against the custom-node terrain (LS6); glTF and USD materials through library functions (MaterialX's surface shaders, `KHR_materials_*`, MaterialX networks in USD); offline program sets and cache formats, with a BasicRenderer preprocess. | Each stage's gate in §11.5. At the close-out: every new fixture in deferred, stochastic and the path tracer; LS6 decided by measurement; warm demo and SaveLab runs compile nothing; cache trees verified as SARP's preprocessing doc describes. |
 | **OP10** Optical features (planned 2026-12-17, §11.7; ahead of Skyrim content by the owner, 2026-12-17) | Anisotropy and the thin film completed (sampling, stretched image-based light, OpenPBR and standard_surface inputs); Fresnel and coat corrections (F82 edge tint, the coat's effect on the base); specular haze; the interior contract (a transmission lobe, an interior extension, the path tracer through surfaces); thin-walled and diffuse transmission, the thin scattering medium; subsurface scattering (a path-traced random-walk reference, the hybrid of traced low orders and diffusion on hardware ray tracing, screen-space diffusion without it); specular transmission, volume absorption and dispersion. | Each stage's gate in §11.7. At the close-out: every feature has a fixture judged in deferred, stochastic, forward and the path tracer against the path tracer's reference; energy and sampling tests per feature; costs published per feature; warm demo and SaveLab runs compile nothing; no importer drops an input silently. |
-| **OP11** Skyrim content (split from OP9 on 2026-12-15) | The Skyrim library and SARP's lowering (§9), SARP's static and protocol materials through library graphs and OP9.7's program sets, SARP's cache formats, SARP's grass opting into a coat if its content wants one (OP8 Q1). SARP binds its surface names and identity through OP6b.4's host hook (§11.1). Renumbered from OP10 on 2026-12-17; follows OP10's close-out. | SARP statics and protocol materials render through library graphs; cache trees verified as the preprocessing doc describes; SARP's identity readers unchanged in output. |
+| **OP11** Skyrim content (split from OP9 on 2026-12-15) | The Skyrim library and SARP's lowering (§9), SARP's static and protocol materials through library graphs and OP9.7's program sets, SARP's cache formats, SARP's grass opting into a coat if its content wants one (OP8 Q1). SARP binds its surface names and identity through OP6b.4's host hook (§11.1). Renumbered from OP10 on 2026-12-17; follows OP10's close-out. Stages in §11.8 (planned 2026-12-20). | SARP statics and protocol materials render through library graphs; cache trees verified as the preprocessing doc describes; SARP's identity readers unchanged in output. |
 
 Optical extensions are OP10 (§11.7), each delivered with the per-feature template of slab plan Phase 6. Anisotropy, the
 thin film, F82 and the thin scattering medium are kind or extension features as this paragraph used to say of all of them;
@@ -3157,6 +3157,414 @@ only if Q12 picks Kneiphof 2025.
 | Q11 | Retroreflection: the Minimal Retroreflective Microfacet model (JCGT 2026; v reflected about n before the usual evaluation, the same sampling and energy tables) is cheap and is what OpenPBR plans and MaterialX's pbrlib `retroreflective` flag uses. Add it in OP10 as a Frame-style extension with a `brlib` input and the pbrlib flag where the library lowers those nodes, or leave it until OpenPBR ships it. | Leave it until OpenPBR ships the input: no importer the library lowers carries it today and no content uses it, and the model choice (MRM) is recorded so the later work is small. |
 | Q12 | Glints in IBL (W136): (a) Kneiphof and Klein 2025's region-filtered probe and multinomial count, adapted from Deliot and Belcour's counting model to our Kemppinen NDF (2× probe memory; about +0.9 ms for a 4K full-screen glinty plane on an RTX 4090 at K = 4); (b) a few importance-sampled glint directions from Kemppinen's constant-time sampler, each a low-mip probe tap (no new data, noisy, relies on temporal accumulation); (c) keep W136 (smooth lobe in IBL). | (a) as a bounded prototype in OP10.3: first show that the facet count over a solid angle can be had from our NDF; if not, (b), judged by the glint scene's tile statistics against PT; (c) stays the fallback. |
 
+### 11.8 OP11 stages: Skyrim content through the library (planned 2026-12-20)
+
+**Scope.** §11's OP11 row: the Skyrim library, SARP's static and protocol materials through library graphs and OP9.7's
+program sets, SARP's cache formats, grass's coat question (OP8 Q1) and identity through OP6b.4's host hook. Planned on
+2026-12-20 before any OP11 code, in the form of §11.4, §11.5 and §11.7: starting point, goals, design, stages with gate scope,
+owner questions, risks. **The owner was away:** OP11 Q1-Q12 are decided provisionally as recommended (§13) until the owner
+reviews them, and OP11.1's grouping changes are provisional too. D38 and D170 were fixed before OP11 (BR 1524b4d1, §11.7
+"Pre-OP11 fixes" item 5), so OP11.1 is the census only (done 2026-12-20).
+
+Paths: SARP paths from the SARP root; `BR/` is `BasicRenderer/BasicRenderer/`, `M/` is `BasicRenderer/Plugins/Materials/`,
+`NIFLY/` is `BasicRenderer/BRNifly/src/`.
+
+#### 11.8.1 Starting point (2026-12-20, HEAD 6c58328, after the pre-OP11 fixes)
+
+**Static content (NIF).** A NIF reaches a material in four steps; none of them knows the lighting-shader type as a material:
+1. *BRNifly* reads the shape's shader block into JSON (`NIFLY/main.cpp:1806` `ReadShapeMaterial`): `shaderType` and
+   `shaderTypeName` (the 21 `BSLightingShaderProperty` types, `NIFLY/main.cpp:428`), `shaderFlags1/2` with names, the
+   lighting attributes (UV offset and scale, emissive colour and multiplier, environment map scale, alpha, glossiness,
+   specular colour and strength, refraction, rim light power, skin tint) and the effect shader's. It writes a USD stage whose
+   material is a `UsdPreviewSurface` with **only `opacity`** set (`NIFLY/main.cpp:2265-2276`) and the JSON as `customData`
+   (`brnifly:material`, `brnifly:textures`, `brnifly:shader`, `brnifly:alphaProperty`).
+2. *BasicRenderer's USD conversion* reads that into a `MaterialDescription` (`BR/src/Assets/Import/USD/USDMaterialConversion.cpp:563`
+   `ApplyBrniflyMaterialMetadata`): textures by slot, vertex alpha, parallax (flags 1 bit 11, 28; flags 2 bit 24) as height from
+   base alpha, model-space normals, decal and dynamic decal, z-write, two-sided, alpha from the lighting attributes and the alpha
+   property. **Not read:** the shader type (only `USDGeometryConversion.cpp:262` reads it, for LOD objects' geometry), glossiness,
+   specular colour and strength, emissive, environment map scale, skin tint, refraction. Statics are lit with the description
+   defaults for those.
+3. *The NIF payload* stores the description (`BR/src/Assets/Import/NIF/NifLoader.cpp:1879` `WriteMaterialDescription`,
+   `kPayloadCacheVersion` 56 at `:779`), fingerprinted by `kNifConverterFingerprint` (`BR/CMakeLists.txt:562-617`). D111: the
+   `OpenPBRSurface` block is written as raw bytes with three uninitialised padding bytes.
+4. *SARP's asset bridge* edits the description after every payload load (`src/RendererHost/Assets/AssetBridge.cpp`, 8,080 lines):
+   texture-set overrides (`ApplyStaticTextureOverride`, `:6241`), Community Shaders PBR records
+   (`ApplyStaticPBRNifTextureRecord`, `:5642`, `TranslateLegacyMaterialDescriptionToOpenPBR`), parallax height discovery
+   (`:5434`), Object Reyes atlas binding and height bake (`:4120`, `:4398`), constant normalisation (`:5409`), provenance
+   (`GetOrCreateStaticMaterial`, `:3520`: semantic family). The material is `Material::CreateShared(desc, SarpStatic)`;
+   `MaterialManager` lowers it at bind through `BuildMaterialDescriptionGraph` (`BR/src/Integrations/Materials/MaterialDescriptionGraph.h:103`)
+   to one call of `br_openpbr_surface` (`M/SlabCore/include/SlabCore/MaterialLibrary.h:77-83`, version 6). The row (flags,
+   technique, coverage, UV transform) comes from the description (CS1b moved only graph-sourced rows onto programs).
+
+**Offline.** `SARPPreprocessor` lowers `AssetBridge::StaticMaterialProgramSources()` (`AssetBridge.h:790`) with
+`LowerMaterialDescriptions` (normal-decode twins included) and compiles them with `PreprocessMaterialPrograms`
+(`apps/Preprocessor/Main.cpp:3831`, `BR/include/BasicRenderer/Assets/ShaderArtifactCompilation.h:65-144`) into the program-set
+archive. SARP's own conversion is outside the NIF payload and covered by `SARPContentMaterialFingerprint` (`CMakeLists.txt:965`).
+
+**Dynamic content (protocol).** The plugin fills `MaterialBinding` (`src/Shared/Protocol/SceneProtocol.h:134-181`, schema
+`VERSION` 23) in `GatherMaterialBindingsRecursive` (`src/SkyrimPlugin/SceneCapture/SceneStateStore.cpp:957-1055`): texture
+paths by `BSTextureSet` slot plus the CS PBR slots, specular colour and strength, specular power as a Blinn-Phong roughness,
+alpha, two-sided, model-space normals, parallax (from flags and `GetFeature()`), alpha test and blend; effect shaders give base
+colour and two textures. **The shader type is not sent**, and the flags `MATERIAL_BINDING_SKIN`, `HAIR`, `EYE`,
+`ENVIRONMENT_MAP`, `GLOW`, `FOLIAGE`, `SNOW`, `DECAL` are declared but never set by the plugin (no writer in
+`src/SkyrimPlugin`). The host's `MaterialBridge::BuildMaterial` (`src/RendererHost/Assets/MaterialBridge.h:653-850`) builds a
+description from it (CS PBR by texture set, NIF texture or material object), lowered at bind like a static's. Protocol programs
+reach the preprocess only through known usage (OP9.7's usage files).
+
+**Terrain and grass.** Terrain is a description with the terrain family that converts to the terrain module's program
+(`src/RendererHost/Scene/Terrain/TerrainRuntime.cpp:657`; OD28, OP9.4's two forms). Grass is a contributor with one
+`br_openpbr_surface` program (`src/RendererHost/Grass/GrassMaterialProgram.h`), one slab (OP8 Q1 (b)).
+
+**Identity.** OP6b.4 put the identity hook in BasicRenderer's host (`BR/shaders/host/materials/materials_surface.hlsli:36`): it
+writes `SARPSurfaceRecordV1` (`include/SARP/RenderModule/Surface.h`) from the row's `MaterialInfo` identity fields, which come
+from the description (`sourceMaterialIdentity`, `semanticFamily`, `surfaceFlags`, `diagnosticReason`). The `sarp.surface.*`
+names are BasicRenderer's (`BR/src/Pipeline/PipelineState/PSOManager.cpp:161-172`, `BrSurfaceNames.h`).
+
+**What SaveLab content is** (`Materials_Overhaul_Census.md`, 2026-12-08; by mesh structure, not shader type): 3,762 static
+meshes, 3,175 materials, 11 programs. Pixels in one frame: base and normal 64.9%, alpha-tested two-sided foliage 18.1%, terrain
+8.6%, alpha-tested 1.5%, triplanar 1.4%, 902 small materials 5.6%. By mesh: 43 + 6 parallax, 5 + 1 emissive-textured. OP11.1 took
+the census by lighting-shader type ("As built, OP11.1" below); actors, interiors and effects were not sampled then.
+
+**What the library has for it.** `br_openpbr_surface` (base, coat, fuzz, cover, occlusion, parallax through `br_parallax_uv`,
+displacement, object triplanar, registered kinds), brlib's MaterialX functions as checked-in node tables
+(`M/libraries/brlib/brlib_ng.mtlx`, `M/SlabCore/include/SlabCore/MaterialLibraryFunctions.h`), the glTF library as the model of a
+"library call plus arguments" source (`GltfMaterialArguments`, `MaterialLibrary.h:332`, `BuildGltfMaterial` `:475`, stored in
+the glTF scene cache, `kSceneCacheMaterialVersion` 12), graph sources with rows from programs (`MaterialGraphSourceKind`,
+`BR/include/BasicRenderer/Assets/Material.h:28-57`), and every OP10 optical feature (diffuse transmission, subsurface, haze,
+anisotropy, thin film, F82).
+
+#### 11.8.2 Goals and exit criteria
+
+From §11's OP11 row, §9's SARP bullet and §11.1's OP11 additions:
+- **The Skyrim library:** one function per lighting-shader type; vertex colour and vertex alpha as inputs; multilayer parallax
+  a real `Layer`. `AssetBridge` and the protocol path call it.
+- **SARP's static and protocol materials through library graphs** and OP9.7's program sets; the static path lowers offline
+  (caches store the source, the preprocessor compiles the set).
+- **SARP's cache formats** moved to the source form, versions and fingerprints bumped (both `AGENTS.md`s).
+- **Grass** opts into a coat only if its content wants one (OP8 Q1).
+- **Identity** through OP6b.4's host hook, filled from SARP's lowering.
+
+**Exit (the close-out's full gate):** every SaveLab static and protocol material renders through a Skyrim library graph (count
+of description-path rows for Skyrim content: 0, every exception a W row); cache trees cold against warm as SARP's
+`docs/preprocessing.md` "Verifying a change" describes, NIF payloads byte-identical between runs (D111); SARP's identity readers
+(`surface.pick`, protocol readback) unchanged in output; warm SaveLab and demo launches compile nothing after their preprocess,
+protocol materials included; each Skyrim function has a demo fixture judged in deferred, stochastic, forward and the path
+tracer; costs per stage within the 3% rule or recorded with the owner's acceptance.
+
+#### 11.8.3 Design
+
+#### 11.8.3.1 The Skyrim library
+
+**Shape.** Like the glTF library: an argument block (`SkyrimMaterialArguments`) filled by importers, a builder
+(`BuildSkyrimMaterial(arguments)`) whose graph calls exactly one function per material (its coalescing family), and the
+functions written in MaterialX (`skyrim_*.mtlx`) and compiled to checked-in node tables by the existing tool
+(`MaterialsLibraryFunctions`), so no consumer links MaterialX at run time (OP9 Q1).
+
+**Where** (Q3): a library beside brlib in the materials plugin, `M/libraries/skyrim/` (MaterialX documents and their node
+table) with a small C++ target (`ORGMaterialsSkyrim`: the argument block, its serialization, `BuildSkyrimMaterial`) that
+depends on SlabCore only. BasicRenderer's NIF importer, SARP's asset bridge and protocol path, and Community Shaders' ORG fork
+(OD31's first user, a Skyrim renderer) link it. The generic module stays free of Skyrim (an audit like
+`MaterialsModuleOwnBoundaryAudit` keeps "skyrim" out of SlabCore and `ORGMaterials`).
+
+**Arguments** (one POD-like block, written field by field):
+- `shaderType` (the 21 types), `shaderFlags1`, `shaderFlags2`, the alpha property (blend, test, threshold), two-sidedness;
+- textures by `BSTextureSet` slot (diffuse, normal, glow/skin/detail, height/parallax, environment, environment mask,
+  multilayer/inner, backlight/specular) and the CS PBR slots (RMAOS, displacement, features 0/1, emissive), each with its UV
+  set and transform (per slot: W158's form);
+- the lighting attributes (UV offset and scale, emissive colour and multiplier, environment map scale, alpha, glossiness,
+  specular colour and strength, refraction strength, rim and back light power, subsurface rolloff, skin and hair tint,
+  multilayer parallax's inner thickness, refraction scale, inner layer scale and envmap strength, eye cubemap scale);
+- the CS PBR record (roughness and displacement scale, specular level, subsurface, coat, fuzz, glint, projected glint),
+  when the material is a True PBR one;
+- SARP's additions as SARP fills them: displacement range and the Object Reyes atlas binding, height-from-diffuse-alpha;
+- an **identity block** (source material identity, semantic family, surface flags, diagnostic reason) that is row metadata,
+  not graph input.
+
+**Functions** (Q1). Every function shares one base subgraph, `skyrim_base` (diffuse times vertex colour when the vertex-colour
+flag is set; tangent-space or model-space normal; the specular mask from the normal map's alpha; glossiness to roughness by the
+`LegacySkyrimExponent` convention SARP already defines; specular colour times strength as the dielectric F0 scale; emissive
+colour times multiplier; vertex alpha into opacity when the flag says so). Then, by type:
+
+| Function | Types | Adds | First? |
+|---|---|---|---|
+| `skyrim_default` | DEFAULT, TREEANIM, LODOBJECTS, LODOBJECTSHD, DISMEMBERMENT, and any type not built yet (counted, never silent) | the base; back/soft/rim lighting flags as diffuse transmission (Q8), weighted by the soft-light map in slot 2 when bound (OP11.1: 35% of SaveLab's placed shapes); decal flags as row traits, as today | OP11.2 (as a re-expression of today's lowering), OP11.4 (Skyrim inputs) |
+| `skyrim_parallax` | PARALLAX, PARALLAXOCC, and any type whose arguments carry SARP's height (OP11.1: SaveLab's parallax is all SARP's, none from a NIF) | `br_parallax_uv` on the height slot; Object Reyes displacement when SARP sets it | OP11.4 |
+| `skyrim_glow` | GLOWMAP | emissive from the glow texture times colour and multiplier | OP11.4 |
+| `skyrim_pbr` | any type with CS's True PBR flag or record | RMAOS, coat, fuzz, glint, subsurface (W208) | OP11.5 (moved from OP11.4 by OP11.1's census, provisional: SaveLab has no CS PBR content) |
+| `skyrim_envmap` | ENVMAP | specular weight from the environment mask times scale (the cubemap texture itself is not sampled; Q7) | OP11.4 (moved from OP11.5 by OP11.1's census, provisional: SaveLab's second type) |
+| `skyrim_multilayer_parallax` | MULTILAYERPARALLAX | a real `Layer`: the inner layer under a dielectric cover with thickness and refraction scale | OP11.5 |
+| `skyrim_snow` | SNOW, MULTIINDEXSNOW | the snow sparkle as a glint over the base | OP11.5 |
+| `skyrim_skin` | FACE, SKINTINT | tint, subsurface from the subsurface map and rolloff (OP10.6) | OP11.5 |
+| `skyrim_hair` | HAIRTINT | tint; anisotropic specular along the tangent (OP10.1) | OP11.5 |
+| `skyrim_eye` | EYE | a coat over the iris base | OP11.5 |
+| `skyrim_land` | MULTITEXTURELANDSCAPE, LODLANDSCAPE, LODLANDSCAPENOISE, MULTITEXTURELANDSCAPELODBLEND | none: terrain stays the terrain module's program (OD28); the function name maps onto it | (exists) |
+| (not built) | CLOUD; `BSEffectShaderProperty` | stay on the description path, each a W row (decals and effects deferred by the owner, 2026-12-14) | — |
+
+The order follows SaveLab's content: the default and alpha-tested foliage carry 83% of the pixels, and OP11.1's census puts
+98.8% of placed shapes on DEFAULT, then ENVMAP, GLOWMAP and MULTILAYERPARALLAX at 0.2% each. Parallax is SARP's height on
+default-type statics. CS PBR has no SaveLab content and moved to OP11.5 (provisional). The actor types (skin, hair, eye) are
+protocol content and need OP11.3 first.
+
+**Program count.** Structure (which slots are bound, alpha mode, two-sidedness, flags that add nodes) is program identity;
+every number is an instance value; animatable values (UV offset and scale, emissive multiplier, alpha) are dynamic inputs with
+the material constant as default (OP0 findings, "three slot classes"). An absent optional slot coalesces onto the family's
+maximal member, as `br_openpbr_surface`'s do. So each function has a small closed set of members, which the preprocess can
+enumerate (§11.8.3.5).
+
+#### 11.8.3.2 The NIF payload's material source (Q2)
+
+The payload stores the **library call**: a source kind (`Skyrim`), the function's version and the argument block, written field
+by field (D111 fixed by construction). Not a graph table: a graph in every payload ties the payload to
+`kMaterialGraphSerialVersion`, so a serialization change would turn every warm SARP run cold (1,763 s cold in OP9.7b), and the
+program-set archive already holds each program's graph. `kPayloadCacheVersion` 56 to 57.
+
+The argument block is filled where BRNifly's JSON is read: the shared stage conversion (`USDMaterialConversion.cpp`,
+`ApplyBrniflyMaterialMetadata`), so a USD stage with BRNifly metadata gets the same source (W139). BRNifly must export what
+the arguments need and it does not today (backlight power, subsurface rolloff, the multilayer parallax and eye attributes, the
+texture slots' UV sets): `NIFLY/main.cpp` gains them. Both are converter sources, so the NIF fingerprint moves (one payload
+rebuild, about 75 s plus the 108 s pack, per converter change).
+
+#### 11.8.3.3 Rows onto programs (Q4)
+
+A Skyrim material becomes a graph source (`MaterialGraphSourceKind::Skyrim`, `Material::CreateFromGraphSource`): flags,
+technique, two-sidedness, coverage and its UV set, the texture streaming set and the proxy's arguments come from the graph
+(`DeriveMaterialRowTraits`, as for glTF since CS1b). The source's `row` description keeps only the identity (name, identity
+block) and is what `ToCacheDescription` returns. This retires W158 and W160 for Skyrim content (each read's own UV set and
+transform). SARP's edits after payload load (texture-set overrides, CS PBR records, parallax height discovery, the Object Reyes
+atlas) move from descriptions onto the argument block: they become small, ordered, deterministic edits of slots and values
+(D38 was not the overrides but the normal decode read from a predicted texture format; fixed before OP11, D180 open.)
+
+The micromap bake (`src/RendererHost/Preprocessing/OpacityMicromapBake.cpp`) reads the program's coverage row instead of the
+description's; its identities change once (D21 is watched).
+
+#### 11.8.3.4 Protocol (dynamic) materials (Q5)
+
+The protocol carries the argument block: `MaterialBinding` gains the shader type, both flag words and the lighting attributes
+the plugin can read from `BSLightingShaderMaterialBase` and its subclasses (`BSLightingShaderMaterialEnvmap`, `...Glowmap`,
+`...Parallax`, `...MultilayerParallax`, `...FacegenTint`, `...HairTint`, `...Eye`, `...Snow`), and the plugin fills the
+`MATERIAL_BINDING_*` family flags it declares today. Schema 23 to 24, both sides in one commit (SARP `AGENTS.md`), the v23
+adapter kept as v22's is. `MaterialBridge` fills the same `SkyrimMaterialArguments` and calls the same builder, so a placed
+static and the same mesh as an actor part lower to the same program.
+
+#### 11.8.3.5 Program sets: no compiles for protocol content (Q6)
+
+Dynamic content is not in the static scene the preprocess walks, so today it compiles on first use unless a launch recorded it
+(known usage). OP11 closes that: the preprocess compiles every member of each Skyrim function's closed set (§11.8.3.1: maximal
+members by alpha mode, two-sidedness and structural flags), so any protocol material binds a compiled program. The set's size is
+reported per function (`slab.report`), and a member count above a budget (proposed: 64 per function) is a design defect, not
+a reason to compile on demand.
+
+#### 11.8.3.6 Identity and the host hook (Q9)
+
+The identity block travels with the source to the row (`MaterialInfo` identity fields), and BasicRenderer's hook
+(`materials_surface.hlsli`) writes it unchanged. So SARP's identity is filled by SARP's lowering (the row's "OP11 additions"),
+and `surface.pick` answers are compared pre and post in every stage that touches sources. The `sarp.surface.*` names stay in
+BasicRenderer: moving them is SARP polish (BasicRenderer names SARP in 106 files; the names are a separate cleanup, W row).
+
+#### 11.8.3.7 Grass (Q10)
+
+Skyrim's grass has no coat; grass keeps its one-slab contributor program. OP8 Q1's item closes as "content wants none". The
+grass program stays `br_openpbr_surface` (it has no lighting-shader type).
+
+#### 11.8.3.8 Cache formats, versions, fingerprints
+
+| What | Change | Where |
+|---|---|---|
+| NIF payload | source kind and Skyrim arguments, field by field; `kPayloadCacheVersion` 57 | `NifLoader.cpp` |
+| USD material manifest | BRNifly-sourced materials store the Skyrim source; `kManifestVersion` 17 | `USDMaterialCache.h:35`, `.cpp` |
+| NIF and USD fingerprints | the Skyrim library's C++ and BRNifly's export join `_br_import_shared_files` | `BR/CMakeLists.txt:562` |
+| `SARPContentMaterialFingerprint` | the Skyrim library's builder and node table | `CMakeLists.txt:965` |
+| Scene protocol | schema 24 | `SceneProtocol.h` |
+| Program-set archive | no layout change; every SaveLab program identity changes once (OP11.4 on) | none |
+| Library function versions | `kSkyrimLibraryVersion` per function, as `kOpenPBRSurfaceVersion` | the new library |
+| Terrain material cache, grass caches, CLod containers | unchanged (CLod's appearance identity hashes textures, not the material's source form: verified by the cache-tree compare) | none |
+
+Docs: SARP `docs/preprocessing.md` (material sources, the table above), both `AGENTS.md`s ("Import cache identity", "Changing
+serialized formats").
+
+#### 11.8.3.9 Open rows retired by OP11
+
+| Row | How |
+|---|---|
+| W139 | BRNifly-sourced USD materials get the Skyrim source (OP11.2). |
+| W158 | Skyrim rows come from programs, per-slot transforms included (OP11.2); glTF's proxy keeps its row until the description path goes. |
+| W160 | The program's coverage row carries each read's UV set (OP11.2). |
+| W208 | `skyrim_pbr`'s subsurface (CS PBR records) and `skyrim_skin` lower subsurface (OP11.5). |
+| W138 | USD displacement: built from the network's displacement once Skyrim displacement comes from programs (OP11.4); if that is more than a small change, its exit is restated for a later USD stage. |
+| D111 | Fixed with OP11.2's payload change. |
+| D38, D170 | Fixed before OP11 (pre-OP11 rows (a), 2026-12-20; plan §11.7 "Pre-OP11 fixes" item 5). |
+| D175 | Accepted provisionally (option (c), §13); measured at OP11's coverage case counts in OP11.4; split in OP11.6 only if the 3% rule fails. |
+
+#### 11.8.4 Stages
+
+Each stage's gate is scoped to what it touches (handoff §3); launches compile on demand and stay few and small; the full gate
+runs once, at OP11.7. SaveLab means the census and terrain poses, raster with stochastic lighting, r20.
+
+| Stage | Scope | Files likely touched | Gate scope | Exit |
+|---|---|---|---|---|
+| **OP11.1** Census | D38 and D170 were fixed before OP11 (pre-OP11 rows (a), BR 1524b4d1), so OP11.1 is the census only: shader type, flags and attribute use over SaveLab's NIF set, read offline from the NIFs, weighted by mesh and by placement. No code, no look change. | none (a scratch script) | None: nothing in the tree changes. | The census table recorded here and Q1's order confirmed or amended by it. **Done 2026-12-20** ("As built, OP11.1"). |
+| **OP11.2** The source switch (the riskiest; identical images) | The library skeleton (`M/libraries/skyrim/`, `ORGMaterialsSkyrim`, the argument block and its serialization, `BuildSkyrimMaterial`) with one function whose body **is today's lowering**: arguments to `OpenPBRSurfaceArguments` to `br_openpbr_surface`, so program identities do not change. BRNifly metadata to arguments in the shared conversion (W139); NIF payload 57 and USD manifest 17 store the source, field by field (D111). Rows from programs (`MaterialGraphSourceKind::Skyrim`; W158, W160). SARP's edits on arguments (overrides, CS PBR, height discovery, Object Reyes), `StaticMaterialProgramSources` returning graph sources; the identity block to the row. | new `M/libraries/skyrim/*`, `M/CMakeLists.txt`; `Material.h/.cpp`, `MaterialDescriptionGraph.*`, `MaterialManager.cpp`, `NifLoader.cpp`, `USDMaterialConversion.cpp`, `USDMaterialCache.*`, `BR/CMakeLists.txt` lists; `AssetBridge.*`, `SarpStaticMaterialVariant.h`, `OpacityMicromapBake.cpp`, `apps/Preprocessor/Main.cpp`, `CMakeLists.txt:965` | Library CPU tests (round trip of the argument block; `BuildSkyrimMaterial` equal to the description lowering's graph for every SaveLab source, by identity); ctest; SARP preprocess twice (cold for payloads, then warm) and the cache-tree compare (payloads byte-identical, no CLod or terrain file rewritten); SaveLab census and terrain pre,post: **program identities, program and row counts, objects and picks identical**, images within the HDR noise floor, `EvaluateMaterialGroupsPass` flat. No demo launches (BasicRenderer content has no BRNifly material; the USD fixtures' manifests are checked by `usd-materials` only if the manifest version moved its rows: one narrowed launch). | Every SaveLab static is a Skyrim graph source; nothing visible changed; W139, W158, W160, D111 closed. |
+| **OP11.3** Protocol materials | Schema 24 (shader type, flags, attributes, family flags set); the plugin's gather (`SceneStateStore.cpp`) and `MaterialBridge` onto the argument block and builder; the closed program set per function in the preprocess (§11.8.3.5). Still today's lowering, so no look change. | `SceneProtocol.h`, `SceneStateStore.cpp`, `SceneTypes.h`, `MaterialBridge.h`, `apps/Preprocessor/Main.cpp`, SARP protocol tests | ctest (protocol layout tests, `SARP*`); SaveLab census pose pre,post: dynamic materials' rows and picks identical, **0 compiles on the post side's first launch after its preprocess, with the usage files deleted first** (proves the closed set, not known usage). | Protocol materials lower through the library and compile nothing at first use. |
+| **OP11.4** The Skyrim inputs, first functions (look changes) | `skyrim_base` with Skyrim's inputs; `skyrim_default` (with Q8's transmission for back/soft-lit foliage and its slot-2 map), `skyrim_parallax` (Object Reyes displacement from the program's displacement output; W138 if small), `skyrim_glow`, `skyrim_envmap` (moved here by OP11.1, provisional). Demo fixtures: a `skyrim-library` scenario of MaterialX documents calling each function on synthetic textures (no game assets in BasicRenderer). D175 measured at SaveLab's coverage case count after the change. | the library's MaterialX and node table, `BuildSkyrimMaterial`; `Scripting/Scenarios/Materials/` (new scenario), the fixtures script; `MaterialDescriptionGraph.cpp` only if W138 is taken | Library f64 reference against WARP per function (existing harness); demo `skyrim-library` in deferred, stochastic, forward and path traced, raster against PT; SaveLab census and terrain pre,post (looks change: judged by program counts within the expected set, picks' identity fields identical, no new error signatures; images reviewed, then **references retaken once** at the end); cost: SaveLab `EvaluateMaterialGroupsPass`, deferred and stochastic passes against pre, and the `coverage` cost case only if the coverage dispatch's case count grew (D175). | Statics lit by their Skyrim inputs; SaveLab references retaken; costs recorded against the 3% rule. |
+| **OP11.5** The other functions | `skyrim_pbr` (W208's CS PBR half; moved here by OP11.1, provisional), `skyrim_multilayer_parallax` (a real `Layer`), `skyrim_snow`, `skyrim_skin` (subsurface; W208's other half), `skyrim_hair`, `skyrim_eye`; their demo fixtures. | the library; the `skyrim-library` scenario | Library reference and WARP per new function; demo `skyrim-library` narrowed to the new rows (all four consumers); SaveLab census pose only if it shows the multilayer parallax ice or the snow icicles (OP11.1 found 17 and 3 models in the r20 set, 0.2% of placements); no SaveLab check for CS PBR or the actor types (none in SaveLab: its launches are static-scene runs without the game, so no protocol content), which are judged on the demo fixtures. | Every type in Q1's table has a function or a W row. |
+| **OP11.6** Costs (conditional) | Only if OP11.4 or OP11.5 fails the 3% rule: D175's split of the coverage dispatch (per bin or per instance class), or the function's own cost (register pressure: the handoff's §9 traps). Skipped otherwise, with the measurement as its record. | `ClodHostRayThrough` and the coverage dispatch's generator | The `coverage` and `rtshadow-slab` cost cases and SaveLab pre,post timing. | Within the rule, or the owner's acceptance recorded. |
+| **OP11.7** Close-out | The count of description-path rows for Skyrim content (0, or each a W row); grass's OP8 Q1 item closed; docs (plan §11.8 "As built", SARP `docs/preprocessing.md`, both `AGENTS.md`s, the handoff for what follows); the full gate (`scripts/gates/full.json`): cache trees cold against warm, every demo scenario, SaveLab both poses, ctest, 0 compiles after preprocess. | docs; `scripts/gates/op11_*.json` | The full gate. | §11.8.2's exit criteria. |
+
+**Order.** OP11.1 first (done). OP11.2's identical-image gate is meaningful because two launches now agree (D38) and compile
+nothing (D170), both fixed before OP11. OP11.2 is the riskiest (formats, rows, SARP's edits, identity all move) and the most enabling, so it is built with no
+look change, as OP10.4 was. OP11.3 may run beside OP11.4 after OP11.2 (they share only the builder). Looks change from OP11.4
+on, so SaveLab's references are retaken at the end of OP11.4 and OP11.5, not per function.
+
+#### As built, OP11.1 (the census; 2026-12-20)
+
+**Method.** Offline, with nothing launched. The set is the 1,852 NIFs a SaveLab r20 launch loaded
+(`build/SARP_static_scene_benchmark_assets.csv`, 2026-12-12; the `#sarp-tree-wind-v1` variants folded into their NIF). That is
+5,213 shapes. They were read from the host's BSA extraction cache (`%TEMP%\SARP\ResourceCache\BSAExtract`). SaveLab today is
+vanilla plus Creation Club: load order 80, no MO2 mod enabled, no loose meshes in `Data`, and no Community Shaders PBR
+records loaded. Each placement weight is the number of `stream=1` placements of the model within 20 cells of Tamriel
+(-5, 2), from `SARPGameDataDump --find-exterior-grid`: 158,638 placed shapes over 1,335 models. LOD models have no
+placements of their own. A scratch script reads each NIF's block sizes and parses only the shapes, `BSLightingShaderProperty`
+(type, both flag words, the lighting attributes), `BSEffectShaderProperty`, `NiAlphaProperty` and texture sets (bound slots).
+It is not in the tree. Pixel weights are the 2026-12-08 census's ([Materials_Overhaul_Census.md](Materials_Overhaul_Census.md)).
+
+| Lighting-shader type | Shapes | Models | Placed shapes |
+|---|---:|---:|---:|
+| DEFAULT | 5,034 (96.6%) | 1,807 | 156,722 (98.8%) |
+| ENVMAP | 72 (1.4%) | 50 | 327 (0.2%) |
+| GLOWMAP | 50 (1.0%) | 44 | 315 (0.2%) |
+| MULTILAYERPARALLAX | 22 (0.4%) | 17 | 294 (0.2%) |
+| MULTIINDEXSNOW | 3 | 3 | 8 |
+| `BSEffectShaderProperty` | 13 (0.2%) | 10 | 49 |
+| No shader property | 19 | 10 | 923 (0.6%) |
+| The other 16: PARALLAX, PARALLAXOCC, SNOW, FACE, SKINTINT, HAIRTINT, EYE, TREEANIM, LODOBJECTS, LODOBJECTSHD, CLOUD, DISMEMBERMENT, the land types | 0 | 0 | 0 |
+
+LOD meshes are DEFAULT shapes with `LOD_OBJECTS` set: 1,408 shapes. Terrain is not NIF content.
+
+| Over the 5,181 lighting shapes | Shapes | Placed shapes |
+|---|---:|---:|
+| Alpha test | 943 (18.2%) | 72,048 (45.7%) |
+| of it with vertex alpha | 483 | 58,254 (81% of the tested) |
+| Alpha blend | 4 | 8 |
+| Two-sided | 257 (5.0%) | 59,580 (37.8%) |
+| Vertex colours | 4,230 (81.6%) | 155,017 (98.3%) |
+| Vertex alpha | 832 (16.1%) | 73,447 (46.6%) |
+| Specular | 3,125 (60.3%) | 74,306 (47.1%) |
+| Soft lighting (174 DEFAULT shapes with a soft-light map in slot 2: trees, plants) | 185 (3.6%) | 54,811 (34.8%) |
+| Back lighting / rim lighting | 14 / 10 | 82 / 71 |
+| Decal (all also dynamic decal) | 372 (7.2%) | 9,066 (5.8%) |
+| Skinned | 55 | 24,197 (15.3%) |
+| Emissive colour non-zero | 70 | 516 |
+| UV offset or scale not identity | 5 | 17 |
+| Bound slots: glow/skin 265, height 0, environment 93, environment mask 27, inner layer 22, backlight 21 | | |
+| None or almost none: model-space normals, both parallax flags, multi-index snow flag, greyscale palette, CS PBR, refraction (1 shape) | 0 | 0 |
+
+There are 42 distinct structures, counting type, alpha test, blend, two-sided, vertex alpha, soft lighting and bound slots
+0-7. DEFAULT has 24, ENVMAP 8, GLOWMAP 6, MULTILAYERPARALLAX 3 and MULTIINDEXSNOW 1, well inside §11.8.3.5's budget of 64 per
+function.
+
+**What it changes (provisional, owner away).**
+- *Q1's order, amended.* `skyrim_envmap` moves to OP11.4 and `skyrim_pbr` to OP11.5. SaveLab has no CS PBR content and no
+  PARALLAX-type NIF. Its 49 parallax meshes (Census.md) get their height from SARP's import, on DEFAULT shapes. So
+  `skyrim_parallax` stays in OP11.4, selected by SARP's height as well as by type. After the move, OP11.4's functions cover
+  every SaveLab lighting placement except the multilayer ice and the snow icicles (0.2%).
+- *`skyrim_default` carries the visible Skyrim inputs.* Soft lighting with its slot-2 map is on 35% of placed shapes (the
+  trees and plants), so Q8's transmission is OP11.4's largest look change and its largest cost risk. Vertex colours are on
+  98% of placed shapes. Decals (5.8%) keep their flags as row traits.
+- *Vertex alpha in coverage is common.* 81% of the alpha-tested placements also carry vertex alpha (coverage class 3). The
+  risk table's "vertex alpha in coverage is measured before it ships" is the common case, not a corner. D175's acceptance (§13) assumes texture alpha tests of similar
+  weight, so OP11.4 measures it with vertex alpha in.
+- *Actors.* SaveLab launches stream statics from the plugins without the game, so they carry no protocol materials. The skin,
+  hair and eye functions and OP11.3 are judged on demo fixtures and protocol tests. A game-connected check is an owner question.
+
+#### 11.8.5 Owner questions (decided provisionally as recommended, 2026-12-20, owner away; §13)
+
+**Q1. The function list and which types come first.** (a) The plan's eleven functions, all in one stage. (b) The table in §11.8.3.1:
+`default` (re-expressed first, then with Skyrim inputs), `parallax`, `glow` and CS `pbr` in OP11.4; `envmap`, `multilayer
+parallax`, `snow`, `skin`, `hair`, `eye` in OP11.5; `land` stays terrain; CLOUD and effect shaders stay descriptions (W rows).
+(c) Census first, list after. **Recommended: (b), amended by OP11.1's census** (done: `skyrim_envmap` to OP11.4, `skyrim_pbr` to OP11.5). SaveLab's pixels are 83% default and foliage,
+and CS PBR is the content SARP's users already author; ordering by pixels makes each stage's SaveLab judgement mean something.
+Every unbuilt type falls back to `default` with a count, so nothing is silent and the order is reversible.
+
+**Q2. What the NIF payload stores.** (a) The library call: source kind, function version, argument block. (b) A graph table.
+**Recommended: (a).** It is OP9 Q2 (b)'s form and the glTF scene cache's; the archive already holds graphs; a graph in every
+payload makes each graph-serialization change a cold SARP preprocess.
+
+**Q3. Where the Skyrim library lives.** (a) In SlabCore beside the glTF library. (b) A separate library in the materials plugin
+(`M/libraries/skyrim/`, its own small target on SlabCore). (c) In SARP. **Recommended: (b).** BasicRenderer's NIF importer
+must call it (the payload is BasicRenderer's), so (c) would need a generic library-call plugin interface first; (a) puts Skyrim
+in the generic core. (b) also lets Community Shaders' ORG fork, the module's first outside user and a Skyrim renderer, use the
+same functions, and it is easy to move.
+
+**Q4. Do Skyrim rows move onto programs in OP11?** (a) Yes: Skyrim materials are graph sources, rows from programs (CS1b's
+rule). (b) Keep description rows beside the library graph. **Recommended: (a).** It retires W158 and W160, removes the last
+large description-path user, and keeps one rule for rows; OP11.2's identical-image gate checks rows and picks exactly, so a
+row derivation difference shows up before any look change.
+
+**Q5. Protocol materials.** (a) The protocol carries the argument block (schema 24, both sides in one commit). (b) The host
+rebuilds arguments from today's binding (no shader type: everything lowers as `default` or by guessed flags). **Recommended:
+(a).** The type is what selects the function; guessing it from texture slots would encode a heuristic in the library's
+inputs. The plugin already holds the material object; the change is a gather and a struct.
+
+**Q6. No compiles for protocol content.** (a) The preprocess compiles each function's closed set of members. (b) Known usage
+only (a launch records, the next preprocess compiles). **Recommended: (a).** (b) is a first-use compile in a shipped path,
+which the standing rule calls a defect; (a) is affordable because structure is a few bits per function and absent slots
+coalesce.
+
+**Q7. How faithful to Skyrim's look.** (a) Physically based mapping: glossiness to roughness, specular colour and strength and
+the normal-alpha mask into F0, the environment mask and scale into specular weight, the renderer's own lighting for the
+environment (the cubemap texture unused); rim and soft lighting as transmission (Q8). (b) Emulate Skyrim's shading (sample the
+cubemap as added light, Phong-like specular). **Recommended: (a).** The library describes materials, not Skyrim's lighting
+model; (b) would add non-physical terms to every consumer and the path tracer could not agree with raster. Each dropped input
+(the cubemap, rim power) is a W row with its reason.
+
+**Q8. Foliage translucency.** Skyrim's back, soft and rim lighting flags (and the backlight mask) map to OP10.5's diffuse
+transmission. (a) On by default. (b) Built and mapped, behind a SARP setting off by default until measured. (c) Not in OP11.
+**Recommended: (b), turned on in OP11.4 if SaveLab's costs pass the 3% rule.** It is the most visible OP10 gain for Skyrim
+(foliage is 18% of SaveLab's pixels), but a transmitting program makes the path tracer's ray generation take the transmission
+path for the whole scene (pre-OP11 fix 2), so it must be measured on SaveLab before it is the default.
+
+**Q9. Identity and surface names.** (a) Identity values from the Skyrim source's identity block through BasicRenderer's existing
+hook; the `sarp.surface.*` names stay in BasicRenderer (a W row). (b) Also move the names and the record format to SARP.
+**Recommended: (a).** OP11's exit is "identity readers unchanged in output", which (a) meets with nothing renamed; (b) is
+renderer cleanup across many BasicRenderer files and is not material-library capability.
+
+**Q10. Grass.** (a) No coat; grass stays one slab (OP8 Q1 closed as "content wants none"). (b) A coat for wet or snowy grass.
+**Recommended: (a).** Skyrim's grass shader has no coat input; a coat would be invented content.
+
+**Q11. The thin medium and D176/D177.** SARP registers no `THIN_MEDIUM` kind and no Skyrim function needs it. (a) SARP keeps
+not registering it in OP11; D176 and D177 do not block. (b) Register it for some Skyrim content. **Recommended: (a).** No Skyrim
+type is a thin scattering film; registering it would bring D177's long pipeline builds for nothing.
+
+**Q12. SaveLab references.** (a) Equal-image switch first (OP11.2, OP11.3), then references retaken once at the end of each
+look-changing stage (OP11.4, OP11.5). (b) One retake at the close-out. **Recommended: (a).** It is OP10 Q8's rule; a retake per
+look stage keeps each stage's own judgement against a reference that shows only its change.
+
+#### 11.8.6 Risks
+
+| Risk | Where | How the stages limit it |
+|---|---|---|
+| Moving SARP's description edits (overrides, CS PBR, height discovery, Object Reyes) changes rows or programs silently | OP11.2 | Identical program identities, row counts and picks are the gate; the function body is today's lowering, so any difference is a porting bug. |
+| A converter change turns warm runs cold | OP11.2, OP11.4 | Each NIF converter change costs one payload rebuild (about 3 minutes), not a cold preprocess; CLod and terrain caches are checked untouched by the cache-tree compare. Converter changes are batched per stage. |
+| Program count grows with Skyrim's structural variety | OP11.4, OP11.5 | Structure kept to a few bits per function, absent slots coalesce, the closed set reported per function with a budget; `slab.report` counts each stage. |
+| Coverage dispatch cost (D175) grows with alpha-tested Skyrim content | OP11.4 | Skyrim alpha test stays class 1 (base alpha times factor through one affine UV); vertex alpha in coverage (class 3) is measured before it ships; OP11.6 splits the dispatch only if needed. |
+| Protocol change lands on one side | OP11.3 | One commit for plugin and host; the protocol tests and schema bump; the v23 adapter. |
+| Look regressions hidden by retaken references | OP11.4, OP11.5 | Each function has a demo fixture judged raster against the path tracer before SaveLab is retaken; picks' identity fields stay identical. |
+| Transmission on foliage costs the path tracer scene-wide | OP11.4 | Q8 (b): behind a setting until SaveLab measures it. |
+| BRNifly exports change for the arguments | OP11.2 | BRNifly is a converter source (fingerprint); its new fields are additive JSON; the census in OP11.1 says which are worth adding. |
+| Dynamic content still compiles on first use | OP11.3 | The gate deletes usage files before the post launch, so only the closed set can serve. |
+| Load-time lowering at SaveLab scale (about 1,044 materials a frame) | OP11.2 | `BuildSkyrimMaterial` is measured against `BuildMaterialDescriptionGraph` on the same sources; the graph is built once per distinct source. |
+
+#### 11.8.7 Not determined here
+
+- ~~The census by lighting-shader type~~: taken in OP11.1.
+- ~~Whether SaveLab's poses show actors~~: they cannot; SaveLab launches stream statics from the plugins without the game
+  (OP11.1). An actor check needs a game-connected launch, which the gate does not have.
+- Which `BSLightingShaderMaterial*` fields CommonLibSSE exposes for every subclass (multilayer parallax, eye, hair tint): read in
+  OP11.3 before the protocol layout is fixed.
+- Whether W138's USD displacement is a small change once Skyrim displacement comes from programs: decided in OP11.4.
+- ~~How many statics use `BSEffectShaderProperty`~~: 13 shapes in 10 models, 49 placed shapes (OP11.1); they stay descriptions.
+- Pixel weights by type (`object.pick` on the census pose): OP11.1 weighted by placement instead; a pick pass can be added to OP11.4's SaveLab run if a function's judgement needs it.
+
 ## 12. Substrate as a reference
 
 | Substrate (public documentation, SIGGRAPH 2023) | Here |
@@ -3232,6 +3640,8 @@ only if Q12 picks Kneiphof 2025.
 | Reciprocal compensation (2026-12-15) | Slab's Turquin multiple-scattering term, the remaining reciprocity error (0.08 at roughness 0.3 up to 0.56 at 1 on rough metals) | Decided by the owner 2026-12-15: replace it with a reciprocal energy-compensation term (Kulla-Conty style). New stage OP9.3b, before OP9.4, so that the demo and SaveLab references are retaken once before the terrain work. |
 | OP10 Q1-Q12 (2026-12-17) | The OP10 owner questions (§11.7) | Answered by the owner 2026-12-17: all twelve as recommended. Q1 the naming as done; Q2 `ANISOTROPY` and `THIN_FILM` built in once OP10.1 measures the dispatch under the 1% rule; Q3 haze (a) first; Q4 local fallback; Q5 the budgets accepted; Q6 OpenPBR, standard_surface and glTF mappings, OpenPBR first, a `BR_` subsurface glTF extension for fixtures only; Q7 dispersion lifted in OP10.9; Q8 references retaken per stage; Q9 as listed; Q10 Burley plus thickness; Q11 retroreflection left until OpenPBR ships it; Q12 (a) as a bounded prototype, then (b), (c) the fallback. |
 | Pre-OP11 fix 4 used kinds (2026-12-20) | Keep fix 4's kinds compiled only where used (`CompiledWhereUsed`, `SLAB_USED_KINDS` per path tracer closest hit and per scene) | Decided by the owner 2026-12-20: (b) dropped. D178's path tracer cost was the coverage dispatch's case count (D175, D179), not the registered cover dispatch, so the mechanism had no measured gain (§11.7 "Pre-OP11 fixes" item 4). D176's table and cover changes kept. |
+| D175 coverage dispatch cost (2026-12-20) | The coverage dispatch's cost per case (Materials_Cutover.md D175; §11.7 "Pre-OP11 fixes" item 5): (a) per-program callable shaders in the path tracer's shadow loop, (b) heavy programs kept out of the ray dispatch, (c) accept | Decided provisionally 2026-12-20 by the orchestrator, owner away, until the owner reviews: (c) accept. Case count alone costs +2.7% at 32 cases, inside the 3% target, and OP11's statics are alpha tests of similar weight. (a) and (b) are left for later: OP11.4 measures D175 at SaveLab's case count, and OP11.6 takes (a) or (b) only if the 3% rule fails. OP11.1 found that 81% of SaveLab's alpha-tested placements also carry vertex alpha, so OP11.4 measures with that weight in. |
+| OP11 Q1-Q12 (2026-12-20) | The OP11 owner questions (§11.8.5) | Decided provisionally 2026-12-20 by the orchestrator, owner away, until the owner reviews: all twelve as recommended. Q1 (b), amended by OP11.1's census (`skyrim_envmap` to OP11.4, `skyrim_pbr` to OP11.5; §11.8 "As built, OP11.1"). Q2 (a): the NIF payload stores the library call. Q3 (b): the library lives in `Plugins/Materials/libraries/skyrim/`. Q4 (a): rows come from programs. Q5 (a): the protocol carries the argument block (schema 24). Q6 (a): the preprocess compiles each function's closed set. Q7 (a): a physically based mapping. Q8 (b): transmission behind a SARP setting, turned on in OP11.4 if SaveLab passes the 3% rule. Q9 (a): identity through the host hook; the names stay. Q10 (a): grass gets no coat. Q11 (a): SARP registers no thin medium. Q12 (a): references are retaken per look stage. |
 
 ## 14. Risks
 
@@ -3415,7 +3825,8 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10.8 (subsurface without hardware ray tracing) | Built 2026-12-19; D149 fixed (layout 11); D159 recurs (open) | §11.7 "As built, OP10.8". **Built:** storage layout 11 (simple subsurface pixels), the classification's subsurface pixel list, the screen-space pass (split in deferred, Burley disc importance-sampled by OP10.7's profile, depth-aware, 4-64 adaptive taps, temporal accumulation, VSM sun transmission), chosen where the ray traced pass is not built; `BR_DISABLE_CLOD_RAY_TRACING=1`. **Gate:** `scripts/gates/op10_8.json`, run 20261219_053026: walk slab 1.009 / sphere 0.884, sweep 0.76-0.97, motion excess <= 0.009, no-RT launch equal with 0 compiles; fails only on D159 (subsurface stochastic empty step), RendererBuildInputAudit (the new pass header untracked) and PathTrace (D156). **Cost:** pass 1.55 ms + split 1.22 / 0.35 ms on the full-screen card. W222-W226. |
 | OP10.9 (specular transmission, volume and dispersion) | Done 2026-12-19; closed by the OP10 close-out (next row) | §11.7 "As built, OP10.9". **Built:** D159 fixed; the preprocess re-targets recorded lines with an older coverage dispatch; SlabCore `SlabDielectric` and its per-side E(mu, alpha, eta) tables (the fifth closure table); `SPECULAR_TRANSMISSION` (id 17); path traced refraction, Beer-Lambert volumes, hero-wavelength dispersion; glTF transmission, volume, dispersion and OpenPBR/standard_surface `transmission_*` mappings (scene cache material version 12); gate profile `op10_9`, scenario `transmission`; raster's half (D160): forward routing, straight-through, screen-space refraction from the transmission background pyramid, Beer-Lambert, three-tap dispersion. **Not built:** inline-ray hits straight through (D168). **Follow-up:** D161 fixed; D141 fixed (raster: the demo adds CLod's transparent geometry on demand; path tracer: D164 fixed, blended content in the BVH through ClusterLOD's BVH-only workloads); D165 fixed; W238 opened; runs 20261219_084433, 20261219_150016, 20261219_144801, 20261219_145346. **Opened:** W227-W243, D160-D168 (D160, D164, D165 fixed; W237 closed). **Close-out:** full gate, reference retakes (baselines' path traced `sky_sun` shows the sheets since D164), the OP10 close-out row. |
 | OP10 close-out | Done 2026-12-19 | **Work (§11's OP10 row, §11.7's nine stages), delivered:** anisotropy and the thin film completed (VNDF sampling, Cocco 2024's image-based light, OpenPBR and standard_surface inputs; OP10.1); F82 and the coat's effect on the base (OP10.2); haze as `br_haze`, glint image-based light (off by default for its cost) and D133's one-closure pixel list (OP10.3); the interior contract (transmission lobe, `INTERIOR`, layout 9; OP10.4); thin-walled and diffuse transmission and the thin medium's offline half (OP10.5); volumetric subsurface with the local fallback and the path tracer's walk (OP10.6), the hybrid on hardware ray tracing (OP10.7) and the screen-space pass without it (OP10.8; layout 11); specular transmission with Beer-Lambert volumes and hero-wavelength dispersion in the path tracer, and raster's forward refraction from the transmission background pyramid (OP10.9, D160, D164). **Gate criteria (§11.7's stage table):** each stage's fixtures judged raster against the path tracer with recorded allowances (`translucency`, `subsurface*`, `transmission`, `gltf-extensions`' optical rows, `blend-draws`); costs recorded against Q5 (D157, D163, W176 over it: Q5 is measure, not block); not met: the thin medium's GPU side (D139) and inline-ray straight-through (D168), both owner decisions (Handoff §6.1). **Full gate** (`--profile full`, run 20261219_153514; pre bundle HEAD da434fe retaken with `--git-head`, run 20261219_151304): full preprocess 46 programs 0 gaps; demo preprocess 0 gaps; ctest 198 of 198; SaveLab `terrain`, `terrain-pt` (against the retaken reference), `terrain-rays` pass (WARNs are D90's load-order counts); census and `terrain-grass` passed on rerun (runs 20261219_162814, 20261219_162634) after two findings below; hdr-noise passes; cost: two small passes over the 3% rule in `coverage` (stochastic `RasterizeClusters1` 0.102-0.105 against 0.097-0.099 ms, `MaterialOverlayComposeForm` 0.021 against 0.020 ms): pre and post are the same commit, so launch spread; the first pre launch of `coverage` hit the 60 s limit and was not timed. **Fixed at the close-out:** D169, SARP grass's canonical surface resolve did not declare `Materials::Slab::DielectricAlbedo` (OP10.9's fifth closure table), so every `terrain-grass` launch failed to record its graph (`GrassRenderExtension.cpp`). **Failures left, each an open row:** demo `terrain`, `terrain-rays`, `terrain-displacement` (D134) and `displacement`, `displacement-rays` (D151): deterministic, cause unknown, owner's call; `blend` steps (D172); the census pose's first launch compiling four pass pipelines (D170) and `contributor-coat`'s first launch two (D171), each once. **References retaken** (backup `build/materials_gate/reference_backup_20261219_op10`): SaveLab `terrain-pt` (D155, owner-approved; the path tracer's sampling changed since OP10.4: per-pixel 10% mean difference, mean ratio 1.000; run 20261219_153329); demo `baselines` (`sky_sun`: the sheets drawn in raster since D141's raster half and opaque in the path tracer since D164, D166) and `coverage-program-avboit` (stochastic: the blended card's solid ray traced shadow since D164, D166), both from the full gate's captures (run 20261219_162946). `transmission_sphere` is in no reference (the `gltfext` layout is no gate scenario; `gltf-extensions` is judged raster against the path tracer). **D163:** measured on a glTF transmission card (cost cases `optical-transmission-gltf` and `-opaque`): the forward shade 3.34 ms deferred_vsm, 2.60 ms stochastic on a full-view card, about 1.0 ms of it the refraction; recorded. **Rows:** removed as fixed or closed D46, D135, D137, D141, D142, D155, D159, D160, D161, D164, D165, W19, W32, W192 (superseded by W228), W237; W179, W180, W205 and W235 re-stated; opened D170-D172. The classification of every open row is in the Handoff's §6.1 and this section's "what is left" list (§11.7). |
-| OP11 (Skyrim content) | Not planned; after OP10 | Renumbered from OP10 on 2026-12-17. Follows OP10's close-out, with its own §11.x and owner questions (§11's OP11 row). |
+| OP11 staging (Skyrim content) | Planned 2026-12-20 (§11.8); OP11 Q1-Q12 decided provisionally as recommended, owner away (§13) | Renumbered from OP10 on 2026-12-17. Seven stages: OP11.1 the census, OP11.2 the source switch (identical images), OP11.3 protocol materials, OP11.4 and OP11.5 the Skyrim functions, OP11.6 costs (conditional), OP11.7 the close-out. |
+| OP11.1 (census) | Done 2026-12-20 | §11.8 "As built, OP11.1". Offline, from the NIFs a SaveLab r20 launch loaded (1,852 models, 5,213 shapes). DEFAULT is 98.8% of placed shapes, then ENVMAP, GLOWMAP and MULTILAYERPARALLAX at 0.2% each. SaveLab has no parallax-type, CS PBR or actor content. Soft lighting covers 35% of placed shapes, and 81% of alpha-tested placements carry vertex alpha. Grouping amended, provisionally: `skyrim_envmap` to OP11.4, `skyrim_pbr` to OP11.5. |
 
 Open issues (not blocking a gate):
 
