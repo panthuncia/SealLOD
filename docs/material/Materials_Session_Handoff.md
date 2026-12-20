@@ -44,8 +44,8 @@ still accurate except where §0 says otherwise.
 1. **Commit fix 4.** The owner answered (2026-12-20): the used-kinds half is dropped and removed; D176's changes stay. Commit
    BR, then the SARP bump. Commit message draft: "Pre-OP11 fix 4 (D176, D178): thin medium GPU table in node pairs (BRDF 16 to 8
    loads, directional 8 to 4); cover kinds' MeanTransmission hook (the film's 96 loads to 12). D178 closed: it was the coverage
-   dispatch's case count (D175, D179)." Then delete `pre_backup_pre11d` and remove the exe's unused
-   `--preprocess-only/--preprocess-list` modes (§3).
+   dispatch's case count (D175, D179)." **Done 2026-12-20:** committed as BR 1d6a1d88 and SARP 8edbafa;
+   `pre_backup_pre11d` deleted; the exe's `--preprocess-only/--preprocess-list` modes and state file removed (§3).
 2. **Bisect D134/D151.** These are demo reference drifts on terrain. The owner's rule: "Bisect, but try to avoid full shader
    recompiles- target only terrain shaders". With on-demand compiles this is automatic: launch only the terrain scenarios at
    each bisect point, narrowed to the drifting mode (`terrain@...` where it has modes), and only the terrain pipelines the
@@ -321,8 +321,7 @@ commits and talks to the owner.
     launch keeps what it compiled, because the store rescans unsaved pack tails at startup.
   - `BasicRenderer.exe --preprocess` (the whole compile manifest and every document's programs, about 50 min after a kinds
     change) stays for packaging (`scripts/deploy_demo.ps1`) only. Its `--preprocess-only/--preprocess-list` modes and the
-    state file are still in the exe, unused by the gate; remove them once fix 4 is committed (they share
-    `ShaderArtifactCompilation.cpp` with it).
+    state file (`demo_preprocess_state.txt`) were removed from the exe (2026-12-20).
   - Checking a path tracer closest hit with DXC directly (OP10.6, 2026-12-18): a scratch folder of junctions for the include
     prefixes (`MaterialsHost`, `CLodHost`, `VsmHost`, `OitHost`, `TerrainHost`, `StochasticHost` to `shaders/host/*`;
     `MaterialsKinds` and `MaterialsPrograms` to the runtime's `generated/`; `ORGModuleServices` to

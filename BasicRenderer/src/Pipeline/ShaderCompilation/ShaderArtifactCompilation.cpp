@@ -928,24 +928,6 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 		std::format("; terrain RVT land bake: {} bundles compiled ({} as recorded)", terrainBakeBundles, terrainBakeBundlesRecorded);
 }
 
-br::assets::FilteredShaderArtifacts br::assets::PrecompileRecordedShaderArtifactsMatching(std::string_view filter)
-{
-	FilteredShaderArtifacts result;
-	result.restoredProgramSources = br::render::RestoreArchivedMaterialProgramSources();
-	const auto replay = PSOManager::GetInstance().PrecompileRecordedShaderBundles({}, filter);
-	result.resolved = replay.resolved;
-	result.sourceNotArchived = replay.sourceMissing;
-	result.failed = replay.failed;
-	result.unmatched = replay.unmatched;
-	return result;
-}
-
-std::size_t br::assets::ListRecordedShaderArtifactsMatching(std::string_view filter)
-{
-	br::render::RestoreArchivedMaterialProgramSources();
-	return PSOManager::GetInstance().ListRecordedShaderBundles(filter);
-}
-
 std::string br::assets::RecordedShaderArtifacts::Describe() const
 {
 	return std::format("{} resolved; {} generated program sources restored from the archive; {} dropped because their program "

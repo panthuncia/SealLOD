@@ -39,21 +39,6 @@ struct RecordedShaderArtifacts {
 	std::string Describe() const;
 };
 RecordedShaderArtifacts PrecompileRecordedShaderArtifacts();
-// The demo's --preprocess-only FILTER (debugging one shader): restores the archived program sources, then replays only the
-// manifest lines FILTER matches (PSOManager::PrecompileRecordedShaderBundles has the syntax) and keeps every other line as it
-// is; no switchable variants. Throws std::invalid_argument for a malformed filter.
-struct FilteredShaderArtifacts {
-	std::size_t resolved = 0;
-	std::size_t restoredProgramSources = 0;
-	std::size_t sourceNotArchived = 0;
-	std::size_t failed = 0;
-	std::size_t unmatched = 0; // lines the filter did not match, kept
-};
-FilteredShaderArtifacts PrecompileRecordedShaderArtifactsMatching(std::string_view filter);
-// --preprocess-list FILTER: logs what PrecompileRecordedShaderArtifactsMatching(FILTER) would compile or read, compiling
-// nothing (a dep: term may read the path tracer's main libraries). Returns the lines matched. Throws std::invalid_argument
-// for a malformed filter.
-std::size_t ListRecordedShaderArtifactsMatching(std::string_view filter);
 
 // BasicRenderer's preprocess of material programs (docs/material/Materials_Overhaul_Plan.md §11.5 OP9.7; first stage 3d3 of
 // Materials_Cutover.md): device-free, DXC only. It compiles a host's program set and writes it as the program-set archive

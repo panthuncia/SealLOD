@@ -2171,68 +2171,16 @@ DemoLaunchDefaults ApplyDemoLaunchDefaults(std::string_view commandLine)
 } // namespace
 
 // The demo's preprocess (--preprocess; Materials_Overhaul_Plan.md §11.5 OP9.7): BasicRenderer's preprocess, device-free (DXC
-// only), which the gate and scripts/deploy_demo.ps1 run after a build so that a launch compiles nothing.
+// only), which scripts/deploy_demo.ps1 runs after a build so that a launch of the packaged demo compiles nothing.
 // WinMain has registered what every launch registers (the overlay source, the kinds, every module's shader prefixes:
 // a shader's store key covers the whole prefix table). This replays the compile manifest (every pipeline a launch compiled, after
 // the shader edits since), then compiles the demo's program set (br::assets::PreprocessMaterialPrograms): every material of the
 // documents under --preprocess-documents (as material.program compiles them), known usage (every program a launch registered),
 // the terrain and proxy programs, against the registry with each opt-in provider library a launch may register. The log says what
 // it did; the exit code is 1 when a shader did not compile.
-//
-// --preprocess-only FILTER (debugging one shader): replays only the manifest lines FILTER matches (PSOManager.cpp,
-// ParseRecordedLineFilter, has the syntax), and nothing else: no switchable variants, documents, imports or program phase.
-// Every other pipeline stays as the store holds it, so a launch compiles any that an edit made stale. --preprocess-list FILTER
-// logs what --preprocess-only FILTER would replay and compiles nothing (a dep: term may read the path tracer's main libraries).
-// Both are for a debugging loop: the state file (DemoPreprocessStatePath) says the last preprocess was partial until a full one
-// succeeds, and the gate's demo step fails on it.
 #if BASICRENDERER_DEMO_HAS_MTLX
 std::shared_ptr<const ::materials::mtlx::Libraries> DemoMtlxLibraries();
 #endif
-
-// What the last demo preprocess in this cache root was, one line beside the compile manifest: "full", "partial<TAB>FILTER",
-// "running" (started, not finished) or "failed", then a tab and the time. The gate's demo step reads it.
-std::filesystem::path DemoPreprocessStatePath()
-{
-    return br::shaderstore::ManifestPath().parent_path() / "demo_preprocess_state.txt";
-}
-
-void WriteDemoPreprocessState(std::string_view state)
-{
-    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-    std::ofstream out(DemoPreprocessStatePath(), std::ios::binary | std::ios::trunc);
-    out << state << '\t' << std::format("{:%Y-%m-%d %H:%M:%S} UTC", now) << '\n';
-}
-
-// --preprocess-only and --preprocess-list (above). Returns the exit code: 1 when a selected line did not compile, 2 for a
-// malformed filter.
-int RunPartialDemoPreprocess(const std::string& filter, bool listOnly, std::chrono::steady_clock::time_point start)
-{
-    int exitCode = 0;
-    try {
-        if (listOnly) {
-            br::assets::ListRecordedShaderArtifactsMatching(filter);
-            // Keeps what a dep: term read or absorbed from the store.
-            spdlog::info("Demo preprocess: {}", br::assets::FinishShaderArtifactBatch("demo preprocess (list)"));
-        }
-        else {
-            WriteDemoPreprocessState("partial\t" + filter);
-            const auto replay = br::assets::PrecompileRecordedShaderArtifactsMatching(filter);
-            spdlog::info("Demo preprocess: only '{}': {} lines resolved, {} failed, {} not archived, {} unmatched lines kept; {} archived program "
-                "files restored. The other pipelines are as the store holds them: a launch compiles any the edit made stale.",
-                filter, replay.resolved, replay.failed, replay.sourceNotArchived, replay.unmatched, replay.restoredProgramSources);
-            if (replay.failed != 0u) exitCode = 1;
-            spdlog::info("Demo preprocess: {}", br::assets::FinishShaderArtifactBatch("demo preprocess (only)"));
-        }
-    }
-    catch (const std::invalid_argument& error) {
-        spdlog::error("Demo preprocess: {}", error.what());
-        exitCode = 2;
-    }
-    br::TaskSchedulerManager::GetInstance().Cleanup();
-    spdlog::info("Demo preprocess: {} {} in {:.1f} s", listOnly ? "list" : "partial", exitCode == 0 ? "done" : "FAILED",
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
-    return exitCode;
-}
 
 int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path& exampleProvidersShaders)
 {
@@ -2244,10 +2192,6 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     br::assets::RegisterHeadlessStaticImportSettings();
     br::assets::InitializeShaderArtifactCompiler();
     slab::SetReferenceTableCacheProvider([] { return clod::GetCacheRootPath() / L"slab_reference_tables"; });
-
-    if (const auto list = FindCommandLineOptionValue(commandLine, "--preprocess-list")) return RunPartialDemoPreprocess(*list, true, start);
-    if (const auto only = FindCommandLineOptionValue(commandLine, "--preprocess-only")) return RunPartialDemoPreprocess(*only, false, start);
-    WriteDemoPreprocessState("running");
 
     const br::assets::RecordedShaderArtifacts recorded = br::assets::PrecompileRecordedShaderArtifacts();
     spdlog::info("Demo preprocess: recorded shader bundles: {}", recorded.Describe());
@@ -2350,7 +2294,6 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     spdlog::info("Demo preprocess: {}", br::assets::FinishShaderArtifactBatch("demo preprocess"));
     br::TaskSchedulerManager::GetInstance().Cleanup();
     const bool failed = !programs.derivedFailures.empty() || recorded.switchableFailed != 0u;
-    WriteDemoPreprocessState(failed ? "failed" : "full");
     spdlog::info("Demo preprocess: {} in {:.1f} s", failed ? "FAILED" : "done",
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     return failed ? 1 : 0;
