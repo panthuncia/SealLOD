@@ -501,15 +501,16 @@ namespace USDLoader {
         }
 
         // A network or document (OP9.6): the program is built from it; this mesh's description is the row's.
+        // A converted NIF's shape (BRNifly's metadata, OP11.2b; W139) is a Skyrim source, its shader part the shape's, before its
+        // material's preview surface (which the network reader also accepts; OP11.4a, D187: the preview used to win).
         std::shared_ptr<Material> runtimeMaterial;
-        if (templateIt->second.graphSource) {
+        if (const auto skyrimShader = meshPrim ? ReadBrniflySkyrimShader(meshPrim) : std::nullopt) {
+            runtimeMaterial = Material::CreateSkyrimShared(resolvedDesc, MaterialSourceFamily::Usd, &*skyrimShader);
+        } else if (templateIt->second.graphSource) {
             MaterialGraphSource source = *templateIt->second.graphSource;
             source.twoSided = PickDescriptionDoubleSided(resolvedDesc);
             source.row = std::make_shared<const MaterialDescription>(resolvedDesc);
             runtimeMaterial = Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd);
-        } else if (const auto skyrimShader = meshPrim ? ReadBrniflySkyrimShader(meshPrim) : std::nullopt) {
-            // A converted NIF's shape (BRNifly's metadata, OP11.2b; W139): a Skyrim source, its shader part the shape's.
-            runtimeMaterial = Material::CreateSkyrimShared(resolvedDesc, MaterialSourceFamily::Usd, &*skyrimShader);
         } else {
             runtimeMaterial = Material::CreateShared(resolvedDesc, MaterialSourceFamily::Usd);
         }

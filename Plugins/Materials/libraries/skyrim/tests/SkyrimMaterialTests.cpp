@@ -2,6 +2,7 @@
 // rejection, the function choice per lighting-shader type, and the builder's graph. That BuildSkyrimMaterial equals the
 // description lowering for the same material is BasicRenderer's MaterialDescriptionGraphTests ("skyrim").
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -164,6 +165,7 @@ namespace {
 		using F = sk::SkyrimFunction;
 		const auto choose = [](sk::ShaderType type) {
 			sk::SkyrimMaterialArguments a;
+			a.shader.property = sk::ShaderProperty::Lighting;
 			a.shader.type = type;
 			return sk::SkyrimFunctionFor(a);
 		};
@@ -178,8 +180,16 @@ namespace {
 		Require(choose(sk::ShaderType::LodLandscape).selected == F::Land, "land types");
 		for (uint32_t t = 0; t < static_cast<uint32_t>(sk::ShaderType::Count); ++t) {
 			const sk::SkyrimFunctionChoice c = choose(static_cast<sk::ShaderType>(t));
-			Require(c.built == F::Default && c.fallback == (c.selected != F::Default), "OP11.2 builds only the default, and says when it falls back");
+			const bool built = c.selected == F::Default || c.selected == F::Parallax || c.selected == F::Glow;
+			Require(c.built == (built ? c.selected : F::Default) && c.fallback == !built, "OP11.4a builds default, parallax and glow, and says when it falls back");
 		}
+		sk::SkyrimMaterialArguments glowFlag;
+		glowFlag.shader.property = sk::ShaderProperty::Lighting;
+		glowFlag.shader.flags2 = sk::kFlag2GlowMap;
+		Require(sk::SkyrimFunctionFor(glowFlag).selected == F::Glow, "the glow-map flag selects glow on DEFAULT");
+		sk::SkyrimMaterialArguments unknown;
+		unknown.shader.type = sk::ShaderType::GlowMap;
+		Require(sk::SkyrimFunctionFor(unknown).selected == F::Default, "no shader property known: the type is not read");
 		sk::SkyrimMaterialArguments height;
 		height.surface.height = Tex("textures/p.dds");
 		Require(sk::SkyrimFunctionFor(height).selected == F::Parallax, "a host's height selects parallax on DEFAULT");
@@ -220,12 +230,48 @@ namespace {
 		std::printf("[pass] build\n");
 	}
 
+	// skyrim_base (OP11.4a): a lighting shader part's values over a legacy surface part.
+	void TestSkyrimBase() {
+		sk::SkyrimMaterialArguments a;
+		a.surface.base = Tex("textures/d.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		a.surface.emission = Tex("textures/g.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		a.surface.emissiveColor = { 1.0, 1.0, 1.0 };
+		a.surface.alphaPolicy = sk::AlphaPolicy::Mask;
+		a.surface.baseAlphaVaries = true;
+		const library::OpenPBRSurfaceArguments none = sk::SkyrimSurfaceArguments(a);
+		Require(none.twoSided && none.emissionTexture.file == "textures/g.dds" && none.roughness == a.surface.values.specularRoughness,
+			"no shader part: the surface part's lowering");
+		sk::ShaderInputs& sh = a.shader;
+		sh.property = sk::ShaderProperty::Lighting;
+		sh.flags1 = sk::kFlag1Specular | sk::kFlag1OwnEmit;
+		sh.lighting.glossiness = 80.0;
+		sh.lighting.specularColor = { 1.0, 0.5, 0.25 };
+		sh.lighting.specularStrength = 2.0;
+		sh.lighting.emissiveColor = { 0.5, 0.25, 0.0 };
+		sh.lighting.emissiveMultiple = 2.0;
+		library::OpenPBRSurfaceArguments s = sk::SkyrimSurfaceArguments(a);
+		Require(std::abs(s.roughness - std::pow(2.0 / 82.0, 0.25)) < 1e-12, "roughness from glossiness");
+		Require(std::abs(s.dielectricF0[0] - 0.08) < 1e-12 && std::abs(s.dielectricF0[1] - 0.04) < 1e-12 && std::abs(s.dielectricF0[2] - 0.02) < 1e-12,
+			"F0 from specular colour and strength");
+		Require(s.emission[0] == 1.0 && s.emission[1] == 0.5 && s.emission[2] == 0.0 && !s.emissionTexture.Present(),
+			"own emit: colour times multiple, no texture without a glow map");
+		Require(!s.twoSided, "one-sided without the double-sided flag, whatever the diffuse alpha (W267)");
+		sh.flags2 = sk::kFlag2DoubleSided | sk::kFlag2GlowMap;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(s.twoSided && s.emissionTexture.file == "textures/g.dds", "double-sided flag; glow map reads the emission texture");
+		sh.flags1 = 0;
+		sh.flags2 = 0;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(s.roughness == none.roughness && s.dielectricF0 == none.dielectricF0 && s.emission[0] == 0.0, "no specular flag, no emit");
+		std::printf("[pass] skyrim_base\n");
+	}
+
 } // namespace
 
 int main() {
 	int failed = 0;
 	for (const auto& [name, test] : { std::pair{ "round trip", &TestRoundTrip }, std::pair{ "rejects", &TestRejects },
-			 std::pair{ "functions", &TestFunctions }, std::pair{ "build", &TestBuild } }) {
+			 std::pair{ "functions", &TestFunctions }, std::pair{ "build", &TestBuild }, std::pair{ "skyrim_base", &TestSkyrimBase } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-20, pre-OP11 fix 4 measured, uncommitted)
+# Materials overhaul: session handoff (2026-12-20, OP11.4a done, uncommitted)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read §0 first, then
 the rest top to bottom once, then work from the plan. §1 onwards was written at OP10's close-out (2026-12-19) and is
@@ -34,11 +34,11 @@ still accurate except where §0 says otherwise.
   - D177: unchanged. Stochastic's thin-medium pipelines take the driver up to 47.8 s cold (HEAD's 50.3), 0.28 s warm, with no
     DXC compile.
 - **Gate state:**
-  - `build/materials_gate/pre` is OP11.3b's working tree (run 20261220_080528's pre-snapshot; its pre side runs with
-    `BR_MATERIAL_BIND_FAMILY_MAXIMAL=0`).
+  - `build/materials_gate/pre` is OP11.4a's working tree (run 20261220_092750's pre-snapshot; profile `op11_4a`'s pre side
+    runs it with `BR_TEST_SKYRIM_SHADER_OFF=1`).
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
-- **Disk:** 71 GB free on C: (2026-12-20, after OP11.3b). The runs directory holds 108 runs.
-- **Next free numbers:** D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+- **Disk:** 68 GB free on C: (2026-12-20, after OP11.4a). The runs directory holds 114 runs.
+- **Next free numbers:** D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 
@@ -115,6 +115,18 @@ still accurate except where §0 says otherwise.
    binds; its pre side cannot settle in 90 s (W275), so that pose's pre/post check fails by construction. Gate `op11_3b`:
    runs 20261220_074150 (ctest 71/71, preprocess 123 programs 0 gaps), 20261220_080528, 20261220_081757 (all KEEP).
    Material.h/.cpp changed: NIF/USD payloads go cold once. **Next: OP11.4.**
+10. **OP11.4a, the Skyrim inputs: done 2026-12-20, uncommitted** (plan §11.8 "As built, OP11.4"). `skyrim_base` reads the
+   shader part: roughness and F0 from glossiness and specular colour and strength (specular flag only), emission for own-emit
+   and glow maps, sides from the double-sided flag (W267's rule, provisional; raster keeps alpha tests two-sided, W277).
+   `skyrim_default`, `skyrim_parallax`, `skyrim_glow` built as `br_openpbr_surface` mappings (W276). The shader part rides
+   `MaterialDescription::skyrimShader` (not serialized with the description); SARP's static key appends it, schema 24 (W269
+   retired). Fixed D185 (BRNifly slots in NIF order), D186 (rows on the proxy's program never went live), D187 (BRNifly USD
+   shapes were never Skyrim sources); opened D188, W276-W280. Demo `skyrim-library` (deferred, stochastic, path traced).
+   SaveLab references retaken (old set in `build/materials_gate/reference_backup_op11_4a_20261220`; delete once the owner
+   accepts the look), D181 closed, D175 holds (0 programmable coverage rows in SaveLab). Gate `op11_4a`, run 20261220_092750
+   (KEEP): 26/26; also KEEP 20261220_092200, _092301, _092557, _093614. Owner to review: the provisional values, W277's raster
+   sidedness, W278. **Next: OP11.4b** (W279's list: `skyrim_envmap`, Q8's soft-light transmission, the specular mask, decal
+   traits; W280 with W138; W278 if SaveLab shows it), then OP11.5.
 
 ### 0.3 Build-time census (gate runs 2026-12-17 22:53 to 2026-12-20 01:23)
 

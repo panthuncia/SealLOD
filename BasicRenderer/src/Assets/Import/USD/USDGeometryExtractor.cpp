@@ -1,5 +1,6 @@
 #include <BasicRenderer/Assets/Import/USDGeometryExtractor.h>
 #include <BasicRenderer/Assets/Import/USDMaterialCache.h>
+#include "Assets/Import/USD/USDMaterialConversion.h"
 #include "Assets/Import/USD/USDMaterialNetwork.h"
 #include <BasicRenderer/Assets/Material.h>
 
@@ -59,6 +60,14 @@
 using namespace pxr;
 
 namespace {
+
+// BRNifly's metadata on the material and the shape (textures in the NIF's slots, shader and alpha properties), applied to the
+// stored row as the uncached load applies it (USDGeometryConversion); before OP11.4a (D187) the cached row was the preview surface's.
+void ApplyCachedBrniflyMetadata(MaterialDescription& desc, const UsdShadeMaterial& material, const UsdGeomMesh& mesh)
+{
+	if (material) USDLoader::ApplyBrniflyMaterialMetadata(desc, material.GetPrim());
+	if (mesh) USDLoader::ApplyBrniflyMaterialMetadata(desc, mesh.GetPrim());
+}
 
 constexpr size_t kMaxSkinInfluences = 8u;
 constexpr const char* kSkinningPayloadAbiSuffix = "#skinning_payloads=3";
@@ -2605,6 +2614,19 @@ void AppendWholeAssetAssemblyCaches(
 		if (!materialPath.empty()) {
 			source = USDMaterialCache::ExtractMaterialGraphSource(UsdShadeMaterial(stage->GetPrimAtPath(SdfPath(materialPath))));
 		}
+		// A converted NIF's shape (BRNifly's metadata, OP11.4a, D187): a Skyrim source, its shader part the first shape's, before the
+		// preview surface, as the uncached load makes it (USDGeometryConversion). The cached load makes it from the stored row and
+		// shader part.
+		if (!submeshes.empty()) {
+			if (const UsdPrim meshPrim = stage->GetPrimAtPath(SdfPath(submeshes.front()->sourcePrimPath))) {
+				if (auto shader = USDLoader::ReadBrniflySkyrimShader(meshPrim)) {
+					MaterialGraphSource skyrimSource;
+					skyrimSource.kind = MaterialGraphSourceKind::Skyrim;
+					skyrimSource.skyrim.shader = std::move(*shader);
+					source = std::move(skyrimSource);
+				}
+			}
+		}
 		manifest.push_back(USDMaterialCache::AssemblyMaterialEntry{
 			.identity = assembly->cacheIdentity,
 			.material = materials.at(materialPath),
@@ -2751,6 +2773,7 @@ StageExtractionResult ExtractAllFromStage(
 				sourceIdentifier, tessellationFactor, options);
 			submesh.materialPath = material ? material.GetPrim().GetPath().GetString() : std::string{};
 			submesh.cachedMaterial = USDMaterialCache::ExtractMaterialDescription(material);
+			ApplyCachedBrniflyMetadata(submesh.cachedMaterial, material, workItem.mesh);
 			submesh.cachedMaterial.forceDoubleSided = submesh.forceDoubleSidedPreview;
 			std::lock_guard lock(resultMutex);
 			result.submeshes.push_back(std::move(submesh));
@@ -2765,6 +2788,7 @@ StageExtractionResult ExtractAllFromStage(
 					sourceIdentifier, tessellationFactor, options);
 				submesh.materialPath = material ? material.GetPrim().GetPath().GetString() : std::string{};
 				submesh.cachedMaterial = USDMaterialCache::ExtractMaterialDescription(material);
+				ApplyCachedBrniflyMetadata(submesh.cachedMaterial, material, workItem.mesh);
 				submesh.cachedMaterial.forceDoubleSided = submesh.forceDoubleSidedPreview;
 				std::lock_guard lock(resultMutex);
 				result.submeshes.push_back(std::move(submesh));

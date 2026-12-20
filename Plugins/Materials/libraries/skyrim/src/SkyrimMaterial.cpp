@@ -338,6 +338,10 @@ namespace slab::mg::library::skyrim {
 			default: break;
 			}
 		}
+		// The glow-map flag on another type draws its glow as the type does (OP11.1: 46 of SaveLab's 50 glow shapes set both).
+		if (choice.selected == SkyrimFunction::Default && s.property == ShaderProperty::Lighting && (s.flags2 & kFlag2GlowMap) != 0) {
+			choice.selected = SkyrimFunction::Glow;
+		}
 		// A height a host found or baked selects parallax on any type (OP11.1: SaveLab's parallax is all the host's).
 		if (choice.selected == SkyrimFunction::Default && (arguments.surface.height.Present() || arguments.surface.heightFromBaseAlpha)) {
 			choice.selected = SkyrimFunction::Parallax;
@@ -345,9 +349,14 @@ namespace slab::mg::library::skyrim {
 		if (arguments.surface.openPBR) {
 			choice.selected = SkyrimFunction::Pbr;
 		}
-		// OP11.2: only the default is built; it is today's lowering, which already covers the height, the PBR values and the
-		// glow (as emission), so the fallback changes nothing drawn.
-		choice.built = SkyrimFunction::Default;
+		// OP11.4a: default, parallax and glow are built (one br_openpbr_surface call each, SkyrimSurfaceArguments); the others lower
+		// as the default, counted. The surface part already covers the PBR values (OP11.5's skyrim_pbr) and the height.
+		switch (choice.selected) {
+		case SkyrimFunction::Default:
+		case SkyrimFunction::Parallax:
+		case SkyrimFunction::Glow: choice.built = choice.selected; break;
+		default: choice.built = SkyrimFunction::Default; break;
+		}
 		choice.fallback = choice.selected != choice.built;
 		return choice;
 	}
@@ -551,12 +560,49 @@ namespace slab::mg::library::skyrim {
 		const double sn = std::sin(s.uvRotation);
 		a.uvTransform.m = { c * s.uvScale[0], sn * s.uvScale[1], -sn * s.uvScale[0], c * s.uvScale[1] };
 		a.uvTransform.offset = s.uvOffset;
+
+		// skyrim_base (OP11.4a, Q7 (a), provisional): the values a lighting shader part states, over the surface part's. A Community
+		// Shaders PBR material keeps its own values (skyrim_pbr, OP11.5).
+		const ShaderInputs& sh = arguments.shader;
+		if (sh.property == ShaderProperty::Lighting && !s.openPBR) {
+			const LightingAttributes& l = sh.lighting;
+			// Specular: the engine draws a highlight only with the specular flag; without it the surface part's rough dielectric
+			// stays. Glossiness is a Blinn-Phong exponent n: Beckmann's alpha sqrt(2 / (n + 2)), taken as GGX's, is OpenPBR's
+			// roughness squared. Specular colour times strength scales the dielectric's F0 of 0.04 (the normal map's alpha mask
+			// is OP11.4b's).
+			if ((sh.flags1 & kFlag1Specular) != 0 && !s.roughness.Present()) {
+				const double n = (std::max)(l.glossiness, 0.0);
+				a.roughness = std::clamp(std::pow(2.0 / (n + 2.0), 0.25), 0.02, 1.0);
+				for (int c = 0; c < 3; ++c) {
+					a.dielectricF0[c] = std::clamp(0.04 * (std::max)(l.specularColor[c], 0.0) * (std::max)(l.specularStrength, 0.0), 0.0, 1.0);
+				}
+			}
+			// Emission: the emissive colour times its multiple with the own-emit flag (the engine's), times the glow texture for a
+			// glow map (skyrim_glow). A texture in the emission slot without the glow map is not drawn, as the engine does not.
+			const bool glow = sh.type == ShaderType::GlowMap || (sh.flags2 & kFlag2GlowMap) != 0;
+			if ((sh.flags1 & kFlag1OwnEmit) != 0 || glow) {
+				const double m = (std::max)(l.emissiveMultiple, 0.0);
+				a.emission = { (std::max)(l.emissiveColor[0], 0.0) * m, (std::max)(l.emissiveColor[1], 0.0) * m, (std::max)(l.emissiveColor[2], 0.0) * m };
+				a.emissionTexture = glow ? s.emission : TextureSlot{};
+			} else {
+				a.emission = { 0.0, 0.0, 0.0 };
+				a.emissionTexture = {};
+			}
+			// Sides (W267, provisional): the NIF's double-sided flag, as the engine draws them, not the diffuse alpha's variation;
+			// a constant alpha below 1 (blended) stays two-sided.
+			a.twoSided = (sh.flags2 & kFlag2DoubleSided) != 0 || s.opacityFactor < 1.0;
+		}
 		return a;
 	}
 
 	MaterialGraph BuildSkyrimMaterial(const SkyrimMaterialArguments& arguments) {
-		// OP11.2: every function is built as skyrim_default, today's lowering (SkyrimFunctionFor).
+		// Every built function is one br_openpbr_surface call (SkyrimSurfaceArguments; W276).
 		return BuildOpenPBRSurface(SkyrimSurfaceArguments(arguments));
+	}
+
+	void WriteSkyrimShaderInputs(const ShaderInputs& shader, std::string& out) {
+		Writer w(out);
+		Shader(w, const_cast<ShaderInputs&>(shader)); // Writer reads only
 	}
 
 	void WriteSkyrimMaterialArguments(const SkyrimMaterialArguments& arguments, std::string& out) {

@@ -481,14 +481,19 @@ namespace USDLoader {
 				result.invertNormalGreen = false;
 			}
 			break;
-		case 3:
+		case 2:
+			// The NIF's slot 2 (BSShaderTextureSet order; D185, OP11.4a): the glow map, or the skin, detail or soft-light map of
+			// other types. Bound as the emission texture here; the shader block clears it unless the type or flags say glow map
+			// (ApplyBrniflyMaterialMetadata), which BRNifly writes after the textures.
 			result.emissive.sourcePath = std::move(path);
 			result.emissive.channels = { 0, 1, 2 };
 			if (IsBlack(result.emissiveColor)) {
 				result.emissiveColor = { 1.0f, 1.0f, 1.0f, 1.0f };
 			}
 			break;
-		case 4:
+		case 3:
+			// The height (parallax) map. Slots 4 and 5 (the environment cubemap and its mask) bind nothing here (D185: they were
+			// read as height and emission in the engine's TXST numbering).
 			result.heightMap.sourcePath = std::move(path);
 			result.heightMap.channels = { 0 };
 			result.enableGeometricDisplacement = true;
@@ -597,6 +602,14 @@ namespace USDLoader {
 			}
 			if ((shaderFlags2 & (1u << 4)) != 0u) {
 				result.forceDoubleSided = true;
+			}
+			// Slot 2 is drawn as emission only by a glow map: the GLOWMAP type or the glow-map flag (D185).
+			const bool glowMap = shader->value("shaderType", 0u) == 2u || (shaderFlags2 & (1u << 6)) != 0u;
+			if (shader->contains("shaderFlags2") && !glowMap && !result.emissive.sourcePath.empty()) {
+				result.emissive.sourcePath.clear();
+				result.emissive.texture.reset();
+				result.emissive.channels.clear();
+				result.emissiveColor = { 0.0f, 0.0f, 0.0f, 1.0f };
 			}
 			if (shader->contains("lightingShader") && (*shader)["lightingShader"].is_object()) {
 				const auto& lighting = (*shader)["lightingShader"];

@@ -15,6 +15,10 @@
 
 class TextureAsset;
 
+namespace slab::mg::library::skyrim {
+    struct ShaderInputs; // MaterialsSkyrim/SkyrimMaterial.h
+}
+
 enum class MaterialModel : uint32_t {
     LegacyPreviewSurface = 0,
     OpenPBR = 1,
@@ -216,6 +220,11 @@ struct MaterialDescription {
     MaterialGlint glint = {};
     MaterialUvTransform uvTransform = {};
     MaterialExtensionKind extensionKind = {};
+    // The Skyrim library's shader part (OP11.4, W269 retired): what the NIF's or the engine's shader property says (type, flags,
+    // lighting attributes), carried with the description through a host's edits so Material::CreateSkyrimShared makes the source
+    // with it. Null: none known (the library lowers the surface part alone). Not serialized with the description: the NIF payload
+    // and the USD manifest store it in the Skyrim source written beside the description, and set it again on read.
+    std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs> skyrimShader;
 };
 
 inline OpenPBRMaterialParameters TranslateLegacyMaterialDescriptionToOpenPBR(const MaterialDescription& desc) {

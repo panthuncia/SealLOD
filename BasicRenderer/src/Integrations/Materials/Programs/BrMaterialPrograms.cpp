@@ -1266,9 +1266,11 @@ namespace br::render {
 			free(value);
 			return commits;
 		}();
+		// A row whose own program is the proxy's (its generated source is the proxy's, as a blended untextured surface's is
+		// under the path tracer: D186) goes live on it like any other; it used to wait for ever.
 		for (auto it = m_pending.begin(); it != m_pending.end();) {
 			const Program& program = *m_programs[it->program];
-			if (it->program == m_proxyProgram || program.held || !program.pipeline.Ready() || !published(program.key)
+			if (program.held || !program.pipeline.Ready() || !published(program.key)
 				|| it->commits++ < liveDelay) {
 				++it;
 				continue;

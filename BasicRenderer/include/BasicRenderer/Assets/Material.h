@@ -340,6 +340,7 @@ public:
         material->m_extensionKind = desc.extensionKind;
         material->SetLogicalTextureSourcePaths(desc);
         material->m_additionalTextures = desc.additionalTextures;
+        material->m_skyrimShader = desc.skyrimShader;
         material->RecordProgramSource(desc);
         return material;
     }
@@ -398,6 +399,8 @@ public:
     OpenPBRMaterialParameters const& GetOpenPBRMaterial() const { return m_openPBRMaterial; }
     OpenPBRTextureBindings const& GetOpenPBRTextures() const { return m_openPBRTextures; }
     std::vector<MaterialAdditionalTexture> const& GetAdditionalTextures() const { return m_additionalTextures; }
+    // The Skyrim shader part the material was made with (MaterialDescription::skyrimShader); null: none known.
+    const std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs>& SkyrimShader() const { return m_skyrimShader; }
     bool BrniflyVertexAlpha() const { return m_brniflyVertexAlpha; }
     bool BrniflyZBufferWrite() const { return m_brniflyZBufferWrite; }
     bool BrniflyDecal() const { return m_brniflyDecal; }
@@ -477,6 +480,7 @@ private:
     OpenPBRMaterialParameters m_openPBRMaterial = {};
     OpenPBRTextureBindings m_openPBRTextures = {};
     std::vector<MaterialAdditionalTexture> m_additionalTextures;
+    std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs> m_skyrimShader;
     bool m_brniflyVertexAlpha = false;
     bool m_brniflyZBufferWrite = true;
     bool m_brniflyDecal = false;

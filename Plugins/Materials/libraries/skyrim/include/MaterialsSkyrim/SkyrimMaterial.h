@@ -9,7 +9,8 @@
 //
 // The block has three parts:
 //   shader   what the NIF's shader property says: the lighting-shader type, both flag words, the alpha property, the texture
-//            set's paths by slot and the lighting attributes. Recorded as the source; the functions read it from OP11.4 on.
+//            set's paths by slot and the lighting attributes. The functions read its values from OP11.4 on (skyrim_base); with
+//            `property` None (none known) they lower the surface part alone.
 //   surface  the reads and values the surface is lowered from, as the importer and the host resolved them (texture files and
 //            their colour spaces, decodes and UV sets, the height and displacement a host found or baked, the values a Community
 //            Shaders PBR record sets). OP11.2's function body reads only these: it is today's lowering of a NIF material, so a
@@ -17,11 +18,10 @@
 //   identity row metadata, not graph input: the host's source identity, semantic family, surface flags and diagnostic reason,
 //            which the host's identity hook writes unchanged (Q9).
 //
-// OP11.2 builds one function, skyrim_default, for every lighting-shader type: its body is br_openpbr_surface called with the
-// surface part (SkyrimSurfaceArguments), so the function's version is br_openpbr_surface's and program identities do not move.
-// The per-type functions (skyrim_parallax, skyrim_glow, ...) and the MaterialX documents they are written in arrive in OP11.4
-// and OP11.5 (§11.8.3.1's table); until then every type lowers as the default, and a type with no function of its own is
-// counted (SkyrimFunctionFor), never silent.
+// Each function is a mapping of the block onto one br_openpbr_surface call (SkyrimSurfaceArguments), so a function's version is
+// br_openpbr_surface's and its coalescing family that function's (OP11.4a, provisional: Materials_Cutover.md W276, not MaterialX
+// node tables). OP11.4a builds skyrim_default, skyrim_parallax and skyrim_glow; a type with no function of its own yet lowers as
+// the default and is counted (SkyrimFunctionFor), never silent.
 
 #include <array>
 #include <cstdint>
@@ -68,7 +68,7 @@ namespace slab::mg::library::skyrim {
 
 	// Which shader property the shape has.
 	enum class ShaderProperty : uint8_t {
-		None = 0,     // no shader property (lit as the default)
+		None = 0,     // no shader property, or none known (lit from the surface part alone)
 		Lighting = 1, // BSLightingShaderProperty: `type` applies
 		Effect = 2,   // BSEffectShaderProperty (stays on its own path, a W row; §11.8.3.1)
 	};
@@ -114,8 +114,27 @@ namespace slab::mg::library::skyrim {
 		bool operator==(const LightingAttributes&) const = default;
 	};
 
+	// The flag words' bits the functions read (BSLightingShaderProperty's SLSF1 and SLSF2, as BRNifly exports them).
+	inline constexpr uint32_t kFlag1Specular = 1u << 0;
+	inline constexpr uint32_t kFlag1VertexAlpha = 1u << 3;
+	inline constexpr uint32_t kFlag1EnvironmentMapping = 1u << 7;
+	inline constexpr uint32_t kFlag1Parallax = 1u << 11;
+	inline constexpr uint32_t kFlag1OwnEmit = 1u << 22;
+	inline constexpr uint32_t kFlag1Decal = 1u << 26;
+	inline constexpr uint32_t kFlag1DynamicDecal = 1u << 27;
+	inline constexpr uint32_t kFlag1ParallaxOcclusion = 1u << 28;
+	inline constexpr uint32_t kFlag2DoubleSided = 1u << 4;
+	inline constexpr uint32_t kFlag2VertexColors = 1u << 5;
+	inline constexpr uint32_t kFlag2GlowMap = 1u << 6;
+	inline constexpr uint32_t kFlag2SoftLighting = 1u << 25;
+	inline constexpr uint32_t kFlag2RimLighting = 1u << 26;
+	inline constexpr uint32_t kFlag2BackLighting = 1u << 27;
+	inline constexpr uint32_t kFlag2TreeAnim = 1u << 29;
+
+	// What a shape's shader property says. `property` None means none is known (a host that made the block from a description
+	// alone): the functions then lower the surface part alone, as OP11.2's body did.
 	struct ShaderInputs {
-		ShaderProperty property = ShaderProperty::Lighting;
+		ShaderProperty property = ShaderProperty::None;
 		ShaderType type = ShaderType::Default;
 		uint32_t flags1 = 0;
 		uint32_t flags2 = 0;
@@ -267,11 +286,12 @@ namespace slab::mg::library::skyrim {
 	};
 	SkyrimFunctionChoice SkyrimFunctionFor(const SkyrimMaterialArguments& arguments);
 
-	// skyrim_default's version: OP11.2's body is br_openpbr_surface's call, so it is that function's version.
+	// skyrim_default's version: its body is br_openpbr_surface's call, so it is that function's version.
 	inline constexpr uint32_t kSkyrimDefaultVersion = kOpenPBRSurfaceVersion;
 
-	// The surface part lowered to br_openpbr_surface's arguments (today's lowering of a NIF material; exposed for a host's proxy
-	// arguments and for tests).
+	// The block lowered to br_openpbr_surface's arguments: the surface part (OP11.2's lowering of a NIF material), then, with a
+	// lighting shader part, skyrim_base's values over it (roughness from glossiness, F0 from specular colour and strength, emission
+	// from the emissive colour and the glow map, sides from the double-sided flag). Exposed for a host's proxy arguments and tests.
 	OpenPBRSurfaceArguments SkyrimSurfaceArguments(const SkyrimMaterialArguments& arguments);
 
 	// The material: one call of the function SkyrimFunctionFor builds.
@@ -281,6 +301,8 @@ namespace slab::mg::library::skyrim {
 	// header naming kSkyrimArgumentsVersion. Read fails (false, `arguments` unspecified) on another version or a short or long
 	// buffer, never misreads.
 	void WriteSkyrimMaterialArguments(const SkyrimMaterialArguments& arguments, std::string& out);
+	// The shader part alone, field by field as in the block (appended to `out`; a host's cache key).
+	void WriteSkyrimShaderInputs(const ShaderInputs& shader, std::string& out);
 	bool ReadSkyrimMaterialArguments(std::string_view bytes, SkyrimMaterialArguments& arguments);
 
 } // namespace slab::mg::library::skyrim

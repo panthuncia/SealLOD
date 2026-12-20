@@ -401,7 +401,25 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
         g_skyrimDescriptionFallbacks.fetch_add(1u, std::memory_order_relaxed);
         return CreateShared(desc);
     }
-    if (shader) arguments->shader = *shader;
+    // The shader part: the caller's, else the one the description carries through a host's edits (MaterialDescription::skyrimShader;
+    // W269 retired in OP11.4), else none (the bridge's default: the library lowers the surface part alone).
+    // Test switch (OP11.4a): BR_TEST_SKYRIM_SHADER_OFF=1 drops every shader part, so the library lowers the surface part alone as
+    // in OP11.2/OP11.3: an A/B of skyrim_base on one build and one cache generation (read at run time; no cache stores it).
+    static const bool shaderOff = [] {
+        char* value = nullptr;
+        size_t length = 0;
+        const bool off = _dupenv_s(&value, &length, "BR_TEST_SKYRIM_SHADER_OFF") == 0 && value != nullptr && value[0] == '1';
+        free(value);
+        return off;
+    }();
+    if (shaderOff) {
+        desc.skyrimShader.reset();
+    } else if (shader) {
+        arguments->shader = *shader;
+        desc.skyrimShader = std::make_shared<const slab::mg::library::skyrim::ShaderInputs>(*shader);
+    } else if (desc.skyrimShader) {
+        arguments->shader = *desc.skyrimShader;
+    }
     // The row is the description's (MaterialGraphSource's comment, W266): every fixed field, the identity and the description
     // coverage as CreateShared sets them. The program is the block's.
     std::shared_ptr<Material> material = CreateShared(desc);
@@ -412,8 +430,9 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
     material->m_programSource.reset();
 
     // The technique the program's row traits give (rows from programs, Q4 (a)): its alpha mode, sides and displacement, compared
-    // with the description's (PickTechnique) and a difference counted and logged. The description's is kept (W267): it draws every
-    // alpha-tested material two-sided, the program only one whose diffuse alpha varies (the bound program's raster key then
+    // with the description's (PickTechnique) and a difference counted and logged. With a lighting shader part the program's is
+    // taken (W267, OP11.4, provisional): its sides are the NIF's double-sided flag, as the engine draws them, where PickTechnique
+    // draws every alpha-tested material two-sided. Without one the description's is kept (the bound program's raster key then
     // replaces it, OP6.5, as for a description's row).
     const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(*graphSource);
     const slab::mg::MaterialRowTraits traits = slab::mg::DeriveMaterialRowTraits(converted.graph);
@@ -423,6 +442,9 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
         g_skyrimTechniqueDifferences.fetch_add(1u, std::memory_order_relaxed);
         spdlog::debug("Material '{}': its Skyrim program's technique ({}) differs from its description's ({})", desc.name,
             DescribeTechnique(technique), DescribeTechnique(material->m_technique));
+    }
+    if (graphSource->skyrim.shader.property == slab::mg::library::skyrim::ShaderProperty::Lighting) {
+        material->m_technique = technique;
     }
     material->m_graphSource = std::move(graphSource);
     g_skyrimSources.fetch_add(1u, std::memory_order_relaxed);
@@ -623,6 +645,7 @@ MaterialDescription Material::ToCacheDescription() const
     desc.staticTextureOverrideSourceName = m_staticTextureOverrideSourceName;
     desc.uvTransform = m_uvTransform;
     desc.extensionKind = m_extensionKind;
+    desc.skyrimShader = m_skyrimShader;
     desc.brniflyVertexAlpha = m_brniflyVertexAlpha;
     desc.brniflyZBufferWrite = m_brniflyZBufferWrite;
     desc.brniflyDecal = m_brniflyDecal;

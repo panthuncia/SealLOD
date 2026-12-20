@@ -154,7 +154,8 @@ when a layout changes. A converter change needs no bump: the fingerprint changes
 converted through the USD stage conversion, so those files are in the shared list. Code only a USD file reaches (`USDFileImport.cpp`,
 `USDMaterialShaders.cpp`, `USDMaterialNetwork.cpp`) is in the USD list alone: keep it unreachable from a converted NIF. A file added
 under `src/Assets/Import/USD` or `NIF` must join a list (configure fails otherwise); so must a converter file elsewhere. A field added to `MaterialDescription` must be written by both serializers (`WriteMaterialDescription` in
-`NifLoader.cpp`, `WriteMaterial` in `USDMaterialCache.cpp`). The glTF scene cache (`SceneCache.cpp`) stores the material's
+`NifLoader.cpp`, `WriteMaterial` in `USDMaterialCache.cpp`). One exception: `skyrimShader` (the Skyrim library's shader part, OP11.4a) is not written with the description; the payload
+and the manifest store it in the material's Skyrim source, and `Material::CreateSkyrimShared` sets it again on load. The glTF scene cache (`SceneCache.cpp`) stores the material's
 source, the library's `GltfMaterialArguments`, not a description: a field added to those is written there, with
 `kSceneCacheMaterialVersion` bumped.
 

@@ -96,6 +96,11 @@ places, materials /<row>/Looks/M0 to M3: base and same (grey UsdPreviewSurface),
 UsdPrimvarReader), openpbr (ND_open_pbr_surface constants), network (MaterialX nodes in the mtlx context: a texcoord checker and a
 coat weighted by the float primvar "mask"), network-mtlx (the same through sourceAsset into usd_materials.mtlx). See
 usd_material_rows.
+
+Skyrim library fixtures (OP11.4a; SkyrimLibrary.cs): skyrim_library/<row>.usda, each four spheres as BRNifly writes a converted
+NIF's shapes (a UsdPreviewSurface material carrying brnifly:material and brnifly:textures, the mesh carrying brnifly:textures,
+brnifly:shader and brnifly:alphaProperty), with synthetic textures under skyrim_library/textures/skyrim_library/ (no game
+assets). BasicRenderer imports each shape as a Skyrim library source with its shader part. See skyrim_library_rows.
 """
 
 import json
@@ -1204,6 +1209,202 @@ def usd_materials_mtlx():
     return "\n".join(out) + "\n"
 
 
+def rgba_png(size, texel):
+    """RGBA PNG of texel(x, y) -> (r, g, b, a), 0 to 255."""
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            row += bytes(texel(x, y))
+        rows.append(bytes(row))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+
+
+# The flag words' bits the fixtures set (BSLightingShaderProperty SLSF1 and SLSF2; MaterialsSkyrim/SkyrimMaterial.h kFlag*).
+SK_F1_SPECULAR, SK_F1_VERTEX_ALPHA, SK_F1_PARALLAX, SK_F1_OWN_EMIT = 1 << 0, 1 << 3, 1 << 11, 1 << 22
+SK_F1_PARALLAX_OCCLUSION, SK_F1_ZBUFFER_TEST = 1 << 28, 1 << 31
+SK_F2_ZBUFFER_WRITE, SK_F2_DOUBLE_SIDED, SK_F2_VERTEX_COLORS, SK_F2_GLOW_MAP = 1 << 0, 1 << 4, 1 << 5, 1 << 6
+SK_DEFAULT, SK_GLOWMAP, SK_PARALLAX, SK_PARALLAXOCC = 0, 2, 3, 7
+SK_TEXTURES = "textures/skyrim_library/"
+SK_DIFFUSE, SK_NORMAL = SK_TEXTURES + "diffuse.png", SK_TEXTURES + "normal.png"
+
+
+def skyrim_shape(shader_type=SK_DEFAULT, flags1=0, flags2=0, textures=None, alpha_property=None, **lighting):
+    """One shape's BRNifly metadata (BRNifly main.cpp ReadShapeMaterial's keys): (textures, shader, alpha)."""
+    attributes = {"uvOffset": [0.0, 0.0], "uvScale": [1.0, 1.0], "emissiveColor": [0.0, 0.0, 0.0], "emissiveMult": 1.0,
+                  "environmentMapScale": 1.0, "alpha": 1.0, "glossiness": 80.0, "specularColor": [1.0, 1.0, 1.0],
+                  "specularStrength": 1.0, "refractionStrength": 0.0, "softLighting": 0.3, "rimLightPower": 2.0}
+    attributes.update(lighting)
+    shader = {"shaderType": shader_type, "shaderFlags1": SK_F1_ZBUFFER_TEST | flags1, "shaderFlags2": SK_F2_ZBUFFER_WRITE | flags2,
+              "lightingShader": attributes}
+    return (textures if textures is not None else [SK_DIFFUSE, SK_NORMAL]), shader, (alpha_property or {})
+
+
+def skyrim_library_rows():
+    """SkyrimLibrary.cs's rows: four shapes each, the functions OP11.4a builds and the rules they apply."""
+    glow = SK_TEXTURES + "glow.png"
+    height = SK_TEXTURES + "height.png"
+    leaf = SK_TEXTURES + "leaf.png"
+    alpha_test = {"flags": 0x20EC | 0x0200, "threshold": 128}
+    return {
+        # skyrim_default without the specular flag: the surface part's rough dielectric. same: base again (the launch's noise).
+        "base": [skyrim_shape() for _ in range(4)],
+        "same": [skyrim_shape() for _ in range(4)],
+        # skyrim_base's values: no specular; specular at glossiness 80; glossy, tinted and strong; own emit.
+        "default": [
+            skyrim_shape(),
+            skyrim_shape(flags1=SK_F1_SPECULAR, glossiness=80.0),
+            skyrim_shape(flags1=SK_F1_SPECULAR, glossiness=512.0, specularColor=[1.0, 0.8, 0.4], specularStrength=3.0),
+            skyrim_shape(flags1=SK_F1_OWN_EMIT, emissiveColor=[0.6, 0.25, 0.05], emissiveMult=2.0),
+        ],
+        # skyrim_glow: the GLOWMAP type; the glow-map flag on DEFAULT; slot 2 without either (a soft-light map: no emission, D185);
+        # the GLOWMAP type with a black emissive colour (no emission, as the engine draws it).
+        "glow": [
+            skyrim_shape(SK_GLOWMAP, flags1=SK_F1_OWN_EMIT, flags2=SK_F2_GLOW_MAP, textures=[SK_DIFFUSE, SK_NORMAL, glow],
+                         emissiveColor=[1.0, 1.0, 1.0], emissiveMult=1.0),
+            skyrim_shape(flags1=SK_F1_OWN_EMIT, flags2=SK_F2_GLOW_MAP, textures=[SK_DIFFUSE, SK_NORMAL, glow],
+                         emissiveColor=[1.0, 0.5, 0.1], emissiveMult=2.0),
+            skyrim_shape(flags1=SK_F1_OWN_EMIT, textures=[SK_DIFFUSE, SK_NORMAL, glow]),
+            skyrim_shape(SK_GLOWMAP, flags2=SK_F2_GLOW_MAP, textures=[SK_DIFFUSE, SK_NORMAL, glow]),
+        ],
+        # skyrim_parallax: the parallax flag (the diffuse's alpha as height); the PARALLAX and PARALLAXOCC types on slot 3's map
+        # (D185: slot 3 is the height); the normal map alone.
+        "parallax": [
+            skyrim_shape(flags1=SK_F1_PARALLAX, textures=[SK_TEXTURES + "diffuse_height.png", SK_NORMAL]),
+            skyrim_shape(SK_PARALLAX, flags1=SK_F1_PARALLAX, textures=[SK_DIFFUSE, SK_NORMAL, "", height]),
+            skyrim_shape(SK_PARALLAXOCC, flags1=SK_F1_PARALLAX_OCCLUSION, textures=[SK_DIFFUSE, SK_NORMAL, "", height]),
+            skyrim_shape(),
+        ],
+        # Sides (W267): an alpha test one-sided (no double-sided flag), two-sided by the flag, one-sided with the vertex-alpha
+        # flag; a constant alpha of 0.5 (blended, two-sided).
+        "alpha": [
+            skyrim_shape(textures=[leaf, SK_NORMAL], alpha_property=alpha_test),
+            skyrim_shape(flags2=SK_F2_DOUBLE_SIDED, textures=[leaf, SK_NORMAL], alpha_property=alpha_test),
+            skyrim_shape(flags1=SK_F1_VERTEX_ALPHA, flags2=SK_F2_VERTEX_COLORS, textures=[leaf, SK_NORMAL], alpha_property=alpha_test),
+            skyrim_shape(alpha_property={"flags": 0x20ED, "threshold": 0}, alpha=0.5),
+        ],
+    }
+
+
+def skyrim_library_textures():
+    size = 128
+
+    def bump(x, y, cells=6):
+        k = 2.0 * math.pi * cells / size
+        return 0.5 + 0.5 * math.sin(k * x) * math.sin(k * y)
+
+    def diffuse(x, y, a=255):
+        on = ((x * 8 // size) + (y * 8 // size)) % 2 == 0
+        return (170, 150, 120, a) if on else (110, 95, 80, a)
+
+    def glow(x, y):
+        return (255, 160, 40, 255) if (x * 6 // size) % 2 == 0 else (40, 10, 0, 255)
+
+    def leaf(x, y):
+        cx, cy = (x % 32) - 16, (y % 32) - 16
+        return (60, 140, 40, 0 if cx * cx + cy * cy < 64 else 255)
+
+    return {
+        "diffuse.png": rgba_png(size, diffuse),
+        "diffuse_height.png": rgba_png(size, lambda x, y: diffuse(x, y, int(round(255 * bump(x, y))))),
+        "normal.png": bumps_normal_png(size, 6, 0.6),
+        "glow.png": rgba_png(size, glow),
+        "height.png": rgba_png(size, lambda x, y: (int(round(255 * bump(x, y))),) * 3 + (255,)),
+        "leaf.png": rgba_png(size, leaf),
+    }
+
+
+def usd_custom_data(entries, indent):
+    """A prim's customData block of JSON strings, entries ("brnifly:key", value) with empty values left out. BRNifly writes them
+    with SetCustomDataByKey("brnifly:key"), a key path: a nested dictionary brnifly = {key = ...}, which GetCustomDataByKey reads."""
+    lines = [f'{indent}        string {key.split(":", 1)[1]} = {json.dumps(json.dumps(value, separators=(",", ":")))}'
+             for key, value in entries if value]
+    return (f"{indent}customData = {{\n{indent}    dictionary brnifly = {{\n" + "\n".join(lines) + f"\n{indent}    }}\n{indent}}}")
+
+
+def write_skyrim_row(path, row, shapes):
+    """Four spheres at write_usd_row's places, each shape's BRNifly metadata on its mesh and its material."""
+    positions, normals, uvs, indices = sphere()
+
+    def vec_list(values):
+        return "[" + ", ".join("(" + ", ".join(f"{c:.6g}" for c in v) + ")" for v in values) + "]"
+
+    meshes, materials = [], []
+    for k, (textures, shader, alpha) in enumerate(shapes):
+        x = (k - (len(shapes) - 1) / 2.0) * USD_ROW_SPACING
+        mesh_custom = usd_custom_data([("brnifly:textures", textures), ("brnifly:shader", shader), ("brnifly:alphaProperty", alpha)], " " * 8)
+        meshes.append(f'''
+    def Mesh "Sphere{k}" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+{mesh_custom}
+    )
+    {{
+        int[] faceVertexCounts = [{", ".join("3" for _ in range(len(indices) // 3))}]
+        int[] faceVertexIndices = [{", ".join(str(i) for i in indices)}]
+        point3f[] points = {vec_list([(p[0] + x, p[1], p[2]) for p in positions])}
+        normal3f[] normals = {vec_list(normals)} (
+            interpolation = "vertex"
+        )
+        texCoord2f[] primvars:st = {vec_list([(u, 1.0 - v) for u, v in uvs])} (
+            interpolation = "vertex"
+        )
+        uniform token orientation = "rightHanded"
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </{row}/Looks/M{k}>
+    }}''')
+        key = {"textures": textures, "shader": shader, "alpha": alpha}
+        material_custom = usd_custom_data([("brnifly:material", key), ("brnifly:textures", textures)], " " * 12)
+        opacity = shader["lightingShader"]["alpha"]
+        materials.append(f'''
+        def Material "M{k}" (
+{material_custom}
+        )
+        {{
+            token outputs:surface.connect = </{row}/Looks/M{k}/PreviewSurface.outputs:surface>
+            def Shader "PreviewSurface"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:opacity = {opacity:g}
+                token outputs:surface
+            }}
+        }}''')
+    text = f'''#usda 1.0
+(
+    defaultPrim = "{row}"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "Generated by BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py (OP11.4a): Skyrim shapes as BRNifly writes them"
+)
+
+def Xform "{row}"
+{{{"".join(meshes)}
+
+    def Scope "Looks"
+    {{{"".join(materials)}
+    }}
+}}
+'''
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def skyrim_library_fixtures(here):
+    out = here / "skyrim_library"
+    (out / "textures" / "skyrim_library").mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, data in skyrim_library_textures().items():
+        (out / "textures" / "skyrim_library" / name).write_bytes(data)
+        written.append(f"skyrim_library/textures/skyrim_library/{name}")
+    for row, shapes in skyrim_library_rows().items():
+        write_skyrim_row(out / f"{row}.usda", row, shapes)
+        written.append(f"skyrim_library/{row}.usda")
+    return written
+
+
 def usd_material_rows(here):
     rows = {
         "base": [usd_preview_material("base", k, {"diffuseColor": USD_GREY, "roughness": 0.5}) for k in range(4)],
@@ -1398,6 +1599,7 @@ def main():
     written += subsurface_fixtures(here)
     written += transmission_fixtures(here)
     written += thin_medium_fixtures(here)
+    written += skyrim_library_fixtures(here)
     for file in written:
         print(here / file, (here / file).stat().st_size, "bytes")
 
@@ -1414,6 +1616,10 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["thin_medium"]:
         # D139's fixtures alone.
         for file in thin_medium_fixtures(Path(__file__).resolve().parent):
+            print(file)
+    elif sys.argv[1:] == ["skyrim_library"]:
+        # OP11.4a's fixtures alone.
+        for file in skyrim_library_fixtures(Path(__file__).resolve().parent):
             print(file)
     elif sys.argv[1:] == ["translucency"]:
         # OP10.5's fixtures alone, without rewriting the rest.
