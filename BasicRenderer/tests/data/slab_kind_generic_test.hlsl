@@ -5,7 +5,7 @@ StructuredBuffer<float2> ggxTable : register(t1);
 StructuredBuffer<float> fonTable : register(t2);
 StructuredBuffer<float2> averageTable : register(t3);
 StructuredBuffer<float4> fuzzTable : register(t4);
-// The dielectric's (E_R, E_T) texels, then the thin medium's blocks (D139; SlabCore SlabThinMedium.h ThinMediumTexels).
+// The dielectric's (E_R, E_T) texels, then the thin medium's blocks (D139; SlabCore SlabThinMedium.h ThinMediumGpuTexels).
 StructuredBuffer<float2> dielectricTable : register(t5);
 #define SLAB_TABLE_GGX(i) ggxTable[i]
 #define SLAB_TABLE_FUZZ(i) fuzzTable[i]
@@ -102,6 +102,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         results[base + 2] = float4(g.specular, 0.0f);
         results[base + 3] = float4(g.emission, 0.0f);
         results[base + 4] = float4(SlabCoverKindMeanRoundTrip(c), SlabCoverKindRoughness(c));
+        results[base + 5] = float4(SlabCoverKindMeanTransmission(c), 0.0f);
     }
     else if (k.header.x == 2u)
     {

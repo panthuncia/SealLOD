@@ -33,11 +33,11 @@ std::span<const LookupTable> LookupTables() {
             }
             return texels;
         }();
-        // OP10.9's dielectric texels, then (D139) the thin medium's three blocks (SlabCore SlabThinMedium.h ThinMediumTexels): one
+        // OP10.9's dielectric texels, then (D139) the thin medium's blocks as the GPU reads them (SlabCore ThinMediumGpuTexels): one
         // texture, so no pass and no path tracer library names another resource (W236).
         static const std::vector<std::array<float, 2>> dielectric = [] {
             std::vector<std::array<float, 2>> texels = slab::DielectricTableTexels(slab::BakedDielectricTables());
-            const std::vector<std::array<float, 2>>& thin = slab::ThinMediumTexels();
+            const std::vector<std::array<float, 2>>& thin = slab::ThinMediumGpuTexels();
             texels.insert(texels.end(), thin.begin(), thin.end());
             return texels;
         }();

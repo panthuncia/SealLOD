@@ -1,70 +1,51 @@
-# Materials overhaul: session handoff (2026-12-20, pre-OP11 fix 4 in the working tree)
+# Materials overhaul: session handoff (2026-12-20, pre-OP11 fix 4 measured, uncommitted)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read §0 first, then
 the rest top to bottom once, then work from the plan. §1 onwards was written at OP10's close-out (2026-12-19) and is
 still accurate except where §0 says otherwise.
 
-## 0. Pause point (2026-12-20, 02:10)
+## 0. Pause point (2026-12-20, 03:20)
 
 ### 0.1 State
 
 - **Committed, local, never pushed:** pre-OP11 fixes 1 to 3. BR HEAD is 49b7686e (fix 3, D139) and SARP HEAD is 4eed795.
   ClusterLOD is at ffa0fdf. Never push.
-- **Pre-OP11 fix 4 (D178, D176) is uncommitted in BR's working tree and unmeasured.** The step agent was stopped during its
-  first full demo preprocess (run 20261220_012351, now deleted), and no run has measured anything since its changes. Its
-  changes:
-  - The used-kinds API in SlabCore (`SlabKinds.h/.cpp`). A kind model can return true from `CompiledWhereUsed()`, and the
-    kinds generator then wraps that kind's dispatch cases in `#if SLAB_CLOSURE_KIND_USED_<NAME>`, driven by
-    `SLAB_USED_KINDS`.
-  - Each generated program gets its own used-kinds mask (`GeneratedProgram::usedKinds`).
-  - The path tracer compiles `SLAB_USED_KINDS` per closest hit (the program's own mask) and per scene (the main library).
-    `ShaderArtifactCompilation.cpp` preprocesses every subset of the opted-in kinds.
-  - `RendererFrameUpdate.cpp` rebuilds the graph when the scene's used kinds change.
-  - THIN_MEDIUM opts in.
+- **Pre-OP11 fix 4 (D176, D178) is measured, documented and uncommitted** (plan §11.7 "Pre-OP11 fixes" item 4). Its changes:
   - D176: the thin-medium GPU table stores node pairs (`ThinMediumGpuTexels`, 108800 texels). The BRDF read drops from 16
-    loads to 8, the directional read from 8 to 4, and the cover's new `MeanTransmission` hook replaces 96 loads with 12.
-  - Tests: ctest `Slab|Material` 55 of 55 pass, every test executable builds, and GPU = CPU holds (worst 1.2e-6).
-    `SLAB_USED_KINDS=0x0u` compiles the kinds test shader to 14145 DXIL instructions against 17856 with every kind.
-  - Files changed: BR `BrMaterialPrograms.h/.cpp`, `PathTracePrograms.h/.cpp`, `PathTracePass.h`, `ShaderArtifactCompilation.cpp`,
-    `RendererFrameUpdate.cpp`, `tests/SlabKindGenericGpuTests.cpp`, `tests/data/slab_kind_generic_test.hlsl`, and in Materials
-    `SlabCore/{SlabKinds,MaterialHlsl,SlabThinMedium}.h/.cpp`, `src/Materials.cpp`, `shaders/include/{slabClosureThinMedium,slabKinds,surfaceLighting}.hlsli`
-    and `shaders/kinds/slabRegisteredKinds.hlsli`. In SARP, `scripts/gates/pre11_thin_medium.json` describes the A/B plan.
-    `git diff --ignore-all-space --ignore-cr-at-eol --numstat` shows exactly these. Everything else in `git status` is
-    line-ending-only noise (§5).
+    loads to 8 and the directional read from 8 to 4. Cover kinds gain a `MeanTransmission` hook (`CoverKindModel::
+    MeanTransmission`, generated `SlabCoverKindMeanTransmission`); the film's own replaces 96 loads with 12.
+  - **The owner dropped the used-kinds half (2026-12-20, plan §13):** kinds compiled only where used (`CompiledWhereUsed`,
+    `SLAB_USED_KINDS` per path tracer closest hit and per scene) had no measured gain, because D178 was D175. It is removed;
+    the files it alone touched are back to HEAD.
+  - Files changed: BR `tests/SlabKindGenericGpuTests.cpp`, `tests/data/slab_kind_generic_test.hlsl`, and in Materials
+    `SlabCore/{SlabKinds,SlabThinMedium}.h/.cpp`, `src/Materials.cpp`, `shaders/include/{slabClosureThinMedium,slabKinds,surfaceLighting}.hlsli`
+    and `shaders/kinds/slabRegisteredKinds.hlsli`; the docs `Materials_Overhaul_Plan.md`, `Materials_Cutover.md` and this
+    handoff. In SARP, `scripts/gates/pre11_thin_medium.json`. `git diff --ignore-all-space --ignore-cr-at-eol --numstat` shows
+    exactly these (ClusterLOD's two files differ in line endings only). Everything else in `git status` is line-ending-only
+    noise (§5).
+- **Fix 4's measurements** (runs 20261220_024837 to 20261220_030801, all marked KEEP):
+  - Gate: ctest 58 of 58; demo `thin-medium` (four launches), `program-kinds`, `kind-mix`, `kind-mix-pt` pass, 0 compiles.
+  - **D178 was D175, and is closed.** (Measured with the used-kinds half in place; the shading code is unchanged by its removal.) HEAD without the kind against fix 4 with it, path tracer alone: `coverage` programmable
+    +5.0%, baked +1.5%, `optical-slab` +0.2%. But the two sides' coverage dispatches differ (5 programs against 1: the
+    program-set archive is keyed by the registered kinds, D179). With equal dispatches the registration costs nothing
+    measurable (HEAD against fix 4, both registered: -0.5%, -0.1%, +0.1%; both unregistered: -1.0%, -0.9%). Raster within 1%.
+  - D176: deferred shading 14.4 to 13.0 ms, stochastic's 12.5 to 10.7, the path tracer 16.3 to 15.2, evaluation unchanged.
+    Still open.
+  - D177: unchanged. Stochastic's thin-medium pipelines take the driver up to 47.8 s cold (HEAD's 50.3), 0.28 s warm, with no
+    DXC compile.
 - **Gate state:**
-  - `build/materials_gate/pre` is HEAD 49b7686e (run 20261220_012029, taken with `--git-head`). It is fix 4's A/B baseline.
+  - `build/materials_gate/pre` is HEAD 49b7686e (run 20261220_012029, taken with `--git-head`), fix 4's A/B baseline.
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
-  - The killed demo preprocess no longer matters: since 2026-12-20 the gate runs no shader preprocess and launches compile
-    on demand (§3, "Launches compile on demand").
-- **Disk:** 83 GB free on C:. The runs directory holds 74 runs, all marked KEEP by earlier stages.
-- **Next free numbers:** D179 and W260. Fix 4 added no rows yet.
+- **Disk:** 83 GB free on C:. The runs directory holds 81 runs, all marked KEEP.
+- **Next free numbers:** D180 and W262. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 
 ### 0.2 Work queue, in order (owner's decisions of 2026-12-19)
 
-1. **Finish fix 4 (D178, D176, D177).** No demo preprocess (§3, "Launches compile on demand"). Steps:
-   - Export `SARP_SHADER_STORE_MAX_MB=16384` (see §0.3) for every gate run.
-   - Run `--profile pre11_thin_medium`, steps ctest and demo, with the thin-medium scenarios first. Their logs show how long
-     the first step's pipelines stay pending: that is D177's measurement. With on-demand compiles, the first launch of each
-     scenario also compiles, so take D177 from a warm second launch, or separate compile time from pending time in the log.
-   - D178 A/B: `cost --cost-cases coverage,optical-slab --sides pre,post,pre,post --pre-env BR_DEMO_THIN_MEDIUM=0`, with the
-     store size env on both sides. The target is post within 3% of pre in raster and in the path tracer.
-   - D176 before/after: `cost --cost-cases optical-thin-medium,optical-slab --sides pre,post,pre,post`.
-   - Mark the cited runs with `--keep-run`.
-   - Close D178 if the A/B holds, and update D176 and D177 with the new numbers.
-   - Add W260-W264:
-     - (a) A program's used kinds come from its surface layout. Overlay and compose sources are not counted, and a field
-       closure counts as every kind.
-     - (b) A new program that uses a kind the main library compiled out has no hit group until the graph rebuilds, and
-       shades through the proxy meanwhile (as W252).
-     - (c) The thin-medium cover's MeanTransmission is (1 - E_avg) T_hem, which is at most the exact value.
-     - (d) The GPU table drops S_T and grows by 4096 texels. Each opted-in kind doubles the path tracer main library's
-       variants.
-     - (e) Gating also covers the storage-decode count paths of interior and transmitting kinds.
-   - Update the plan's §11.7 "Pre-OP11 fixes" (as item 4) and this handoff.
-   - Commit BR, then the SARP bump. Commit message draft: "Pre-OP11 fix 4 (D178, D176): kinds compiled only where used
-     (SlabKinds CompiledWhereUsed; SLAB_USED_KINDS per path tracer closest hit and per scene, every subset preprocessed);
-     THIN_MEDIUM opts in. Thin medium GPU table in node pairs (BRDF 16 to 8 loads, directional 8 to 4), cover
-     MeanTransmission hook (the film's 96 loads to 12)."
+1. **Commit fix 4.** The owner answered (2026-12-20): the used-kinds half is dropped and removed; D176's changes stay. Commit
+   BR, then the SARP bump. Commit message draft: "Pre-OP11 fix 4 (D176, D178): thin medium GPU table in node pairs (BRDF 16 to 8
+   loads, directional 8 to 4); cover kinds' MeanTransmission hook (the film's 96 loads to 12). D178 closed: it was the coverage
+   dispatch's case count (D175, D179)." Then delete `pre_backup_pre11d` and remove the exe's unused
+   `--preprocess-only/--preprocess-list` modes (§3).
 2. **Bisect D134/D151.** These are demo reference drifts on terrain. The owner's rule: "Bisect, but try to avoid full shader
    recompiles- target only terrain shaders". With on-demand compiles this is automatic: launch only the terrain scenarios at
    each bisect point, narrowed to the drifting mode (`terrain@...` where it has modes), and only the terrain pipelines the
@@ -252,7 +233,7 @@ small (§3). The full demo preprocess stays for packaging only.
 - **CS3e is done** (2026-12-17, §17 row; plan §11.6 "As built, CS3e"): Streamline's frame index per viewport (no more duplicated DLSS constants), evaluation buffers read through `Materials::Slot::Evaluation::*`, option A for the path tracer's provider resources (its library names the registered provider interfaces; 64 of 64 root-constant slots with the demo's example providers, so no headroom).
 - **CS4 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS4"): new casters' missing sun shadows after a scene change fixed (CLod's moved and settled casters are reported against the instance transforms the frame's published object buffers hold, `BrCLodInstanceChanges::BeginFrame`; the publication trails the scene by about two frames, so keying on ECS marks left new casters unshadowed). Three workarounds removed; W118 and W119 kept. Opened: D128 (a rebuild of the VSM epoch resets the shadow cache), D129 (the frame placement rebuild after a configuration change, needed by ORG's design).
 - **CS5 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS5"): the upscaler's ahead allocation now succeeds for every configuration (Streamline 2.14.16 reads frame 0's constants slot, empty before a plugin's first evaluation; `PrepareFeature` fills all three slots); single-frame `capture.hdr` no longer stalls the render thread (large readbacks copied on a worker, capture conversions and writes outside the job's lock). D128 attempted and reverted (a continued page cache loses most of `record-list-coverage`'s card shadow; lead: the graph placing the atlas's pages anew; patch kept in the CS5 scratch folder `cs5/vsm_d128/`). W119 attempted again and reverted (+12% census, +18% terrain). W10 kept with new data. Every fixed and closed D/W/C row is removed from the docs.
-- **Next free numbers:** **D179** and **W260** as of 2026-12-20 (§0; also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
+- **Next free numbers:** **D180** and **W262** as of 2026-12-20 (§0; also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
 - **Deployed state.** OP10 close-out (2026-12-19): the deployed SARP host is HEAD da434fe plus the D169 grass fix, the SaveLab store fully preprocessed for HEAD (run 20261219_151304: 46 programs, 0 gaps), the demo preprocessed (state `full`); `pre` is HEAD da434fe (run 20261219_151304). Earlier, CS5 (2026-12-17): the deployed SARP host is CS5's final working tree and the SaveLab store is fully preprocessed for it (run 20261217_172743: 46 programs, 0 gaps; its SaveLab census launch compiled nothing, `EvaluateMaterialGroupsPass` 1.121 ms, +1.7% against the stage start). Before that: the deployed SARP host and the SaveLab shader store were at OP9.5d and preprocessed (OP9.5d's
   preprocess, run 20261216_020700: 39 programs, 0 gaps). SARP's environment cache holds the new
   `sky_prefiltered_hdr_2048_bc6h.dds`, written by OP9.5d's first SaveLab launch (that launch compiled the BC6H compressor
@@ -411,8 +392,9 @@ commits and talks to the owner.
 - **Runs.** Each run under 60 s (90 s per launch is the harness's hard bound); few runs, each with new information, no
   confirmatory repeats; small scenes only, never Zorah.
 - **Timing.** Timings come only from the statistical profiler. The regression rule is 3%.
-- **No on-demand compiles.** Every variant compiles up front from known usage; a first-use compile after preprocess is a
-  defect.
+- **No on-demand compiles in renderer designs.** A shipped system compiles every variant up front from known usage; a
+  first-use compile after a packaging preprocess is a defect. Gate launches are exempt (owner, 2026-12-20): they compile on
+  demand (§3, "Launches compile on demand").
 - **Workarounds and defects.** Log every workaround as a W row and every defect as a D row. Don't stop to fix each one, but
   flag them to the owner.
 - **Interfaces.** No `.v2` names: change interfaces in place. CLod names no material concept, and no terrain or host-bin
@@ -472,7 +454,7 @@ future work: (b).
 | (a) | D170 | The first SaveLab launch after a full SARP preprocess compiled four pass pipelines (OP10.7's and OP10.9's new passes): the SARP preprocess only replays what launches recorded. OP11 changes every static's program; its preprocess must leave nothing to compile on first use. |
 | (a) | D175 | The coverage dispatch costs in proportion to its case count in every inline ray pass and the path tracer's any-hits and shadow query (pre-OP11 fix 2: +3.2% path tracer at five cases against one). OP11's content has many programmable coverage programs: measure at its case counts before it lands. (D136, D147, D156, D162 and D173 were fixed by pre-OP11 fix 2.) |
 | (c) | D134, D151 | Demo `terrain`, `terrain-rays`, `terrain-displacement` (D134) and `displacement`, `displacement-rays` (D151) differ deterministically from their OP9.5d references, cause unknown, entered between OP9.8 and OP10.6; they fail every full gate. Decide: bisect (several builds and cold demo preprocesses) or accept and retake those references. |
-| (c) | D176, D177, D178 | THIN_MEDIUM (pre-OP11 fix 3, D139 built; the demo registers it, SARP does not): its own per-pixel cost (deferred shading 14.4 against 1.5 ms on a full-screen card, the path tracer 16.3 against 9.4), its pipelines' long driver builds after a shader change, and registering it slowing the path tracer on content without it (+0.8 to +4.6%, raster unchanged). Decide whether these block OP11 content that uses the film, and whether D178's per-program and per-scene gating is wanted first. |
+| (c) | D176, D177 | THIN_MEDIUM (pre-OP11 fix 3, D139 built; the demo registers it, SARP does not): its own per-pixel cost (after fix 4, deferred shading 13.0 against 1.5 ms on a full-screen card, the path tracer 15.2 against 9.3) and its pipelines' long driver builds after a shader change (up to 48 s cold). Decide whether these block OP11 content that uses the film. (D178 closed in fix 4: it was D175's case count, D179.) |
 | (c) | W64, W72, W74 | The open OP7.6b blend questions (the opt-out default, the depth push per source); OD31 keeps mesh blending out of SARP, so they can wait, but only the owner can answer them. |
 | (b) OP11's own work | W138, W139, W158, W160, W208 | The description path's limits (USD displacement, BRNifly content, per-slot transforms, one coverage UV set, dropped subsurface fields) are what OP11's lowering replaces. |
 | (b) accepted or recorded | D76, D90, D157, D163, W67, W100, W101, W111, W133, W136, W146, W154, W174, W176 | Accepted by the owner or recorded under OP10 Q5 ("measure, do not block"). |

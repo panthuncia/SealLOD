@@ -1275,15 +1275,14 @@ void MaterialsLightingCoverTransmission(MaterialsLightingSurface s, float3 l, ou
     }
 }
 
-// Every cover's transmission averaged over the cosine-weighted hemisphere, the integral of tau(mu) 2 mu over [0, 1] by its kind's
-// Transmission at four Gauss-Legendre points, for light that arrives from everywhere: the diffuse lobe's image-based light (OP9.5d).
-// Its transmission at the normal kept nearly all of a fuzz's (A(1) is small where the mean, E_avg, is not), so a sheen
-// brightened the base it covers in the environment. SlabSurfaceModel::AlbedoThroughput averages tau(L) over the lobe (the CPU
-// twin). Not sqrt(MeanRoundTrip): a dielectric's crossing there takes T(1)^2, twice a refracted diffuse crossing's path.
+// Every cover's transmission averaged over the cosine-weighted hemisphere, the integral of tau(mu) 2 mu over [0, 1]
+// (SlabCoverKindMeanTransmission: the kind's own, or its Transmission at four Gauss-Legendre points, D176), for light that arrives
+// from everywhere: the diffuse lobe's image-based light (OP9.5d). Its transmission at the normal kept nearly all of a fuzz's (A(1)
+// is small where the mean, E_avg, is not), so a sheen brightened the base it covers in the environment.
+// SlabSurfaceModel::AlbedoThroughput averages tau(L) over the lobe (the CPU twin). Not sqrt(MeanRoundTrip): a dielectric's
+// crossing there takes T(1)^2, twice a refracted diffuse crossing's path.
 void MaterialsLightingCoverMeanTransmission(MaterialsLightingSurface s, out float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES])
 {
-    const float nodes[4] = { 0.0694318442f, 0.3300094782f, 0.6699905218f, 0.9305681558f };
-    const float weights[4] = { 0.1739274226f, 0.3260725774f, 0.3260725774f, 0.1739274226f };
     [unroll]
     for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
     {
@@ -1291,11 +1290,7 @@ void MaterialsLightingCoverMeanTransmission(MaterialsLightingSurface s, out floa
         [branch]
         if ((s.coverMask & (1u << c)) != 0u)
         {
-            [unroll]
-            for (uint k = 0; k < 4u; ++k)
-            {
-                mean += SlabCoverKindTransmission(s.covers[c], nodes[k]) * (2.0f * nodes[k] * weights[k]);
-            }
+            mean = SlabCoverKindMeanTransmission(s.covers[c]);
         }
         tauL[c] = (s.coverMask & (1u << c)) != 0u ? mean : 1.0f.xxx;
     }

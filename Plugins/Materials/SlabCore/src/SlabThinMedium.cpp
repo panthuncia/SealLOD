@@ -391,6 +391,30 @@ namespace slab {
 		return texels;
 	}
 
+	std::vector<std::array<float, 2>> ThinMediumGpuTexelsFrom(const std::vector<std::array<float, 2>>& texels) {
+		std::vector<std::array<float, 2>> gpu(kThinMediumGpuPairs, std::array<float, 2>{ 0.0f, 0.0f });
+		if (texels.size() != kThinMediumPairs) return gpu;
+		const auto next = [](uint32_t k) { return (std::min)(k + 1u, kN - 1u); };
+		size_t at = 0;
+		for (uint32_t a = 0; a < kN; ++a)
+			for (uint32_t t = 0; t < kN; ++t)
+				for (uint32_t i = 0; i < kN; ++i)
+					for (uint32_t o = 0; o < kN; ++o) gpu[at++] = { texels[BrdfIndex(a, t, i, o)][0], texels[BrdfIndex(a, t, i, next(o))][0] };
+		for (int channel = 0; channel < 2; ++channel) {
+			for (uint32_t a = 0; a < kN; ++a)
+				for (uint32_t t = 0; t < kN; ++t)
+					for (uint32_t i = 0; i < kN; ++i) gpu[at++] = { texels[DirectionalIndex(a, t, i)][channel], texels[DirectionalIndex(a, t, next(i))][channel] };
+		}
+		const size_t rest = kThinMediumBrdfPairs + kThinMediumDirectionalPairs; // hemispherical onwards, unchanged
+		std::copy(texels.begin() + rest, texels.end(), gpu.begin() + at);
+		return gpu;
+	}
+
+	const std::vector<std::array<float, 2>>& ThinMediumGpuTexels() {
+		static const std::vector<std::array<float, 2>> gpu = ThinMediumGpuTexelsFrom(ThinMediumTexels());
+		return gpu;
+	}
+
 	ThinMediumPair ThinMediumBrdf(double albedo, double tau, double muI, double muO) {
 		const std::vector<std::array<float, 2>>& texels = ThinMediumTexels();
 		uint32_t a0, t0, i0, o0;
@@ -605,6 +629,20 @@ namespace slab {
 				}
 				return FromComponents(out[0], out[1], out[2]);
 			}
+
+			// One crossing: (1 - E_avg) T_hem, the product of the two factors' cosine-weighted means, as MeanRoundTrip's factor
+			// (D176: one lookup per channel where the default's quadrature took four Transmission calls, 96 table loads). Both rise
+			// with mu, so by Chebyshev's integral inequality it is at most the exact 2 int tau(mu) mu dmu.
+			Vec3 MeanTransmission(const SlabTables& t, const SurfaceCover& c) const override {
+				const Vec3 average = Clamp01(LookupSpecularAverage(t, F0(c.payload), F90(c.payload), PayloadRoughness(c.payload)));
+				const Vec3 albedo = Albedo3(c.payload), tau = Tau3(c.payload);
+				double out[3];
+				for (int k = 0; k < 3; ++k) {
+					out[k] = std::clamp((1.0 - Component(average, k)) * ThinMediumHemispherical(Component(albedo, k), Component(tau, k)).t, 0.0, 1.0);
+				}
+				return FromComponents(out[0], out[1], out[2]);
+			}
+			bool OwnMeanTransmission() const override { return true; }
 
 			std::vector<SurfaceCover> ExampleCovers() const override;
 		};

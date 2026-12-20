@@ -381,6 +381,37 @@ float3 SlabCoverKindMeanRoundTrip(SlabSurfaceCover c)
     }
 }
 
+// The cover's one-way transmission averaged over cosine-weighted directions, 2 int tau(mu) mu dmu (CoverKindModel::
+// MeanTransmission): the kind's own, or its Transmission at four Gauss-Legendre points (kCoverMeanTransmissionNodes).
+float3 SlabCoverKindMeanTransmission(SlabSurfaceCover c)
+{
+    switch (c.kind)
+    {
+    case SLAB_COVER_KIND_DIELECTRIC:
+    {
+        SlabCoverDielectric k;
+        float3 mean = 0.0f.xxx;
+        mean += k.Transmission(c, 0.0694318442f) * (2.0f * 0.0694318442f * 0.1739274226f);
+        mean += k.Transmission(c, 0.3300094782f) * (2.0f * 0.3300094782f * 0.3260725774f);
+        mean += k.Transmission(c, 0.6699905218f) * (2.0f * 0.6699905218f * 0.3260725774f);
+        mean += k.Transmission(c, 0.9305681558f) * (2.0f * 0.9305681558f * 0.1739274226f);
+        return mean;
+    }
+    case SLAB_COVER_KIND_FUZZ:
+    {
+        SlabCoverFuzz k;
+        float3 mean = 0.0f.xxx;
+        mean += k.Transmission(c, 0.0694318442f) * (2.0f * 0.0694318442f * 0.1739274226f);
+        mean += k.Transmission(c, 0.3300094782f) * (2.0f * 0.3300094782f * 0.3260725774f);
+        mean += k.Transmission(c, 0.6699905218f) * (2.0f * 0.6699905218f * 0.3260725774f);
+        mean += k.Transmission(c, 0.9305681558f) * (2.0f * 0.9305681558f * 0.1739274226f);
+        return mean;
+    }
+    default:
+        return SlabRegisteredCoverKindMeanTransmission(c);
+    }
+}
+
 float SlabExtensionKindModulation(SlabSurfaceExtension e, float alpha, float3 h, SlabFrame frame)
 {
     switch (e.kind)

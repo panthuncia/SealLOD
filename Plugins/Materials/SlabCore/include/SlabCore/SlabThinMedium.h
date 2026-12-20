@@ -124,6 +124,17 @@ namespace slab {
 	const std::vector<std::array<float, 2>>& ThinMediumTexels();
 	// The five blocks derived from a BRDF block's half bits (what ThinMediumTexels holds for the baked bits).
 	std::vector<std::array<float, 2>> ThinMediumTexelsFrom(const std::vector<uint16_t>& brdfBits);
+	// The blocks as the GPU reads them (D176; slabClosureThinMedium.hlsli SLAB_THIN_MEDIUM_*_BASE), the same values laid out so
+	// that a lookup's last linear axis takes one load per corner: a texel holds a value at a node and at the next node of that axis
+	// (the last node's next is itself). In this order (offsets in pairs):
+	//   BRDF reflection  [a][t][i][o] (S_R(o), S_R(o + 1)); the BTDF (S_T) is not read on the GPU
+	//   directional R    [a][t][i] (R_dir(i), R_dir(i + 1))
+	//   directional T    [a][t][i] (T_dir(i), T_dir(i + 1))
+	//   hemispherical, Fresnel moments, hemispherical Fresnel moments: as ThinMediumTexels
+	inline constexpr size_t kThinMediumGpuPairs = kThinMediumBrdfPairs + 2 * kThinMediumDirectionalPairs + kThinMediumHemisphericalPairs
+		+ kThinMediumFresnelPairs + kThinMediumHemisphericalFresnelPairs;
+	const std::vector<std::array<float, 2>>& ThinMediumGpuTexels();
+	std::vector<std::array<float, 2>> ThinMediumGpuTexelsFrom(const std::vector<std::array<float, 2>>& texels);
 
 	// Lookups over ThinMediumTexels, as slabClosureThinMedium.hlsli reads them (per channel: one albedo, one thickness).
 	struct ThinMediumPair {

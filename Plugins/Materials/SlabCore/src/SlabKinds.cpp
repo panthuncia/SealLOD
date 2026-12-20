@@ -752,6 +752,30 @@ namespace slab {
 			out += std::format("    default:\n{}    }}\n}}\n\n", fallback);
 		}
 
+		// The covers' MeanTransmission (CoverKindModel::MeanTransmission, D176): a kind's own method where it has one
+		// (OwnMeanTransmission), else its Transmission at the four Gauss-Legendre points; an id none of them has goes to next's.
+		void WriteMeanTransmission(std::string& out, std::string_view prefix, std::span<const CoverKindModel* const> covers, std::string_view next) {
+			out += "// The cover's one-way transmission averaged over cosine-weighted directions, 2 int tau(mu) mu dmu (CoverKindModel::\n"
+				   "// MeanTransmission): the kind's own, or its Transmission at four Gauss-Legendre points (kCoverMeanTransmissionNodes).\n";
+			out += std::format("float3 {}MeanTransmission(SlabSurfaceCover c)\n{{\n    switch (c.kind)\n    {{\n", prefix);
+			for (const CoverKindModel* kind : covers) {
+				out += std::format("    case SLAB_COVER_KIND_{}:\n    {{\n        {} k;\n", kind->Name(), kind->HlslType());
+				if (kind->OwnMeanTransmission()) {
+					out += "        return k.MeanTransmission(c);\n";
+				} else {
+					out += "        float3 mean = 0.0f.xxx;\n";
+					for (size_t n = 0; n < kCoverMeanTransmissionNodes.size(); ++n) {
+						out += std::format("        mean += k.Transmission(c, {0}f) * (2.0f * {0}f * {1}f);\n", kCoverMeanTransmissionNodes[n],
+							kCoverMeanTransmissionWeights[n]);
+					}
+					out += "        return mean;\n";
+				}
+				out += "    }\n";
+			}
+			out += next.empty() ? std::string("    default:\n        return 1.0f.xxx;\n    }\n}\n\n")
+								: std::format("    default:\n        return {}MeanTransmission(c);\n    }}\n}}\n\n", next);
+		}
+
 		// Every extension interface's dispatch over `kinds` (SlabExtensionKind* in slabKinds.hlsli, SlabRegisteredExtensionKind* in
 		// the registered file), each over the kinds of its interface; `registered` sends an unknown id on to the registered dispatch.
 		void WriteExtensionDispatch(std::string& out, std::string_view prefix, std::span<const ExtensionKindModel* const> kinds, bool registered) {
@@ -927,6 +951,7 @@ namespace slab {
 			kClosureMethods, "SlabRegisteredClosureKind");
 		WriteDispatch<CoverKindModel>(out, "SlabCoverKind", "SLAB_COVER_KIND_", "c.kind", std::span<const CoverKindModel* const>(kCoverKinds), kCoverMethods,
 			"SlabRegisteredCoverKind");
+		WriteMeanTransmission(out, "SlabCoverKind", std::span<const CoverKindModel* const>(kCoverKinds), "SlabRegisteredCoverKind");
 		const std::span<const ExtensionKindModel* const> extensions(kExtensionKinds);
 		WriteExtensionDispatch(out, "SlabExtensionKind", extensions, true);
 		WriteSwitch<ExtensionKindModel>(out, "uint SlabExtensionKindUnits(uint kind)",
@@ -1016,6 +1041,7 @@ namespace slab {
 		const std::span<const ExtensionKindModel* const> extensionSpan(extensions);
 		WriteDispatch<ClosureKindModel>(out, "SlabRegisteredClosureKind", "SLAB_CLOSURE_KIND_", "c.kind", closureSpan, kClosureMethods, {});
 		WriteDispatch<CoverKindModel>(out, "SlabRegisteredCoverKind", "SLAB_COVER_KIND_", "c.kind", std::span<const CoverKindModel* const>(covers), kCoverMethods, {});
+		WriteMeanTransmission(out, "SlabRegisteredCoverKind", std::span<const CoverKindModel* const>(covers), {});
 		WriteExtensionDispatch(out, "SlabRegisteredExtensionKind", extensionSpan, false);
 		WriteSwitch<ExtensionKindModel>(out,
 			"void SlabRegisteredExtensionKindEncode(uint kind, float4 parameters0, float4 parameters1, uint count, out uint4 words0, out uint4 words1)",
@@ -1224,6 +1250,20 @@ namespace slab {
 		d.f90 = p.f90;
 		d.roughness = p.roughness;
 		return MakeDielectricCover(d, coverage, closure.normal, weight, parent);
+	}
+
+	Vec3 CoverKindModel::MeanTransmission(const SlabTables& t, const SurfaceCover& c) const {
+		// In float, the sum in the order the generated dispatch takes it.
+		float sum[3] = { 0.0f, 0.0f, 0.0f };
+		for (size_t k = 0; k < kCoverMeanTransmissionNodes.size(); ++k) {
+			const float node = float(kCoverMeanTransmissionNodes[k]);
+			const Vec3 tau = Transmission(t, c, node);
+			const float w = 2.0f * node * float(kCoverMeanTransmissionWeights[k]);
+			sum[0] += float(tau.x) * w;
+			sum[1] += float(tau.y) * w;
+			sum[2] += float(tau.z) * w;
+		}
+		return { sum[0], sum[1], sum[2] };
 	}
 
 	Vec3 ClosureMediumTransmittance(const SlabParameters& p, double thickness) {

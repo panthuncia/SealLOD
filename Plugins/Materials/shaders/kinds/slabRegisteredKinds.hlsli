@@ -170,6 +170,17 @@ float3 SlabRegisteredCoverKindMeanRoundTrip(SlabSurfaceCover c)
     }
 }
 
+// The cover's one-way transmission averaged over cosine-weighted directions, 2 int tau(mu) mu dmu (CoverKindModel::
+// MeanTransmission): the kind's own, or its Transmission at four Gauss-Legendre points (kCoverMeanTransmissionNodes).
+float3 SlabRegisteredCoverKindMeanTransmission(SlabSurfaceCover c)
+{
+    switch (c.kind)
+    {
+    default:
+        return 1.0f.xxx;
+    }
+}
+
 float SlabRegisteredExtensionKindModulation(SlabSurfaceExtension e, float alpha, float3 h, SlabFrame frame)
 {
     switch (e.kind)

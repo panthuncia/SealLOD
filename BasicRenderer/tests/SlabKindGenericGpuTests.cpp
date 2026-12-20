@@ -456,9 +456,9 @@ int main() {
 
 		const std::vector<std::wstring> includes = { generated.wstring(), SLAB_GPU_TEST_INCLUDE_DIR };
 		const auto shader = CompileComputeShader(SLAB_KIND_GENERIC_TEST_SHADER, includes, {});
-		// The dielectric texels with the thin medium's after them, as materials::LookupTables uploads them (SLAB_TABLE_DIELECTRIC).
+		// The dielectric texels with the thin medium's GPU blocks after them, as materials::LookupTables uploads them (SLAB_TABLE_DIELECTRIC).
 		std::vector<std::array<float, 2>> dielectric = DielectricTableTexels(BakedDielectricTables());
-		dielectric.insert(dielectric.end(), ThinMediumTexels().begin(), ThinMediumTexels().end());
+		dielectric.insert(dielectric.end(), ThinMediumGpuTexels().begin(), ThinMediumGpuTexels().end());
 		const std::vector<uint8_t> bytes = RunOnGpu(shader, { Bytes(cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz),
 			Bytes(dielectric) },
 			cases.size() * kOutputs * sizeof(float) * 4, static_cast<uint32_t>((cases.size() + 63) / 64));
@@ -474,6 +474,7 @@ int main() {
 		Metric sampleDirection{ "sample direction", 2.0e-4 }, samplePdf{ "sample pdf", 2.0e-4 }, shape{ "shape", 2.0e-5 }, guide{ "guide", 2.0e-4 };
 		Metric eligible{ "lobe eligible", 0.0 }, transmission{ "transmission", 2.0e-5 }, interreflection{ "interreflection", 2.0e-5 };
 		Metric roundTrip{ "mean round trip", 2.0e-5 }, modulation{ "modulation", 2.0e-3 }, fromBase{ "from base", 1.0e-6 };
+		Metric meanTransmission{ "mean transmission", 2.0e-5 }; // D176: the cover's own or the four-point default
 		Metric encodeRecord{ "encode record", 0.0 }; // bit for bit
 		Metric payloadOf{ "payload of", 1.0e-6 }, encode{ "encode", 0.0 }, coverRole{ "cover role", 1.0e-6 };
 		Metric interior{ "interior", 1.0e-6 };
@@ -512,6 +513,7 @@ int main() {
 										TripleError(out + 12, g.emission, 1.0e-3) }),
 					at);
 				roundTrip.Add((std::max)(TripleError(out + 16, kind.MeanRoundTrip(tables, x.k), 1.0e-3), ScalarError(out[19], kind.Roughness(tables, x.k), 1.0e-3)), at);
+				meanTransmission.Add(TripleError(out + 20, kind.MeanTransmission(tables, x.k), 1.0e-3), at);
 			} else if (x.category == 2) {
 				// S has mean 1: an absolute floor of 1e-2 on that scale.
 				modulation.Add(ScalarError(out[0], x.extension->Modulation(x.d, x.alpha, x.l, MakeLocalFrame({ 0.0, 0.0, 1.0 })), 1.0e-2), at);
@@ -565,7 +567,7 @@ int main() {
 			closureKinds, registeredClosureKinds, coverRoles, CoverKinds().size(), ExtensionKinds().size(), registeredExtensionKinds);
 		size_t failures = 0;
 		for (const Metric* m : { &evaluate, &eligible, &albedo, &guide, &shape, &average, &pdf, &sampleDirection, &samplePdf, &transmission, &interreflection,
-				 &roundTrip, &modulation, &fromBase, &encodeRecord, &payloadOf, &encode, &coverRole, &fresnelFactor,
+				 &roundTrip, &meanTransmission, &modulation, &fromBase, &encodeRecord, &payloadOf, &encode, &coverRole, &fresnelFactor,
 				 &tangentFrame, &frameModulation, &bake, &interior }) {
 			std::printf("  %-18s worst %.3g (tolerance %.3g) at %s\n", m->name, m->worst, m->tolerance, m->where.c_str());
 			failures += m->failures;

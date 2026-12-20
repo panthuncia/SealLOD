@@ -14,21 +14,23 @@
 // Payload: p0 = (albedo, roughness), p1 = (F0, mean F90), p2 = (tau, 0). Record (32 bytes): words 0-2 the albedo, 3 the
 // thickness, 4-6 the mean free path (floats), 7 zero.
 //
-// Albedo is exact for the BRDF above (the Fresnel moments block); AverageAlbedo and the cover's MeanRoundTrip take eight-point
-// Gauss-Legendre over it (both rare: a closure beneath a cover, a cover beneath another).
+// Albedo is exact for the BRDF above (the Fresnel moments block); AverageAlbedo, the cover's MeanRoundTrip and its
+// MeanTransmission read the hemispherical blocks (W259, D176).
 //
-// The table (SlabCore SlabThinMedium.h ThinMediumTexels) follows the dielectric's (E_R, E_T) texels in the same texture, read
+// The table (SlabCore SlabThinMedium.h ThinMediumGpuTexels) follows the dielectric's (E_R, E_T) texels in the same texture, read
 // through SLAB_TABLE_DIELECTRIC(i) (no resource of its own: the path tracer's library is at its 64 named resources, W236). A
 // pass without the table (no SLAB_TABLE_DIELECTRIC: material programs' coverage statistics, the rasterizers' hooks) reads the
 // two-flux Kubelka-Munk closed form instead (the low tier): R and T for diffuse light at every angle.
 
 #define SLAB_THIN_MEDIUM_NODES 16u
-// Offsets in (R, T) pairs: the dielectric's 2 x 16 x 16 rows of 32, then the BRDF block, the directional block, the hemispherical.
+// Offsets in texel pairs: the dielectric's 2 x 16 x 16 rows of 32, then ThinMediumGpuTexels' blocks. The BRDF and directional
+// blocks hold a value at a node and at the next node of the last axis, so each corner of a lookup is one load (D176).
 #define SLAB_THIN_MEDIUM_BRDF_BASE 16384u
-#define SLAB_THIN_MEDIUM_DIRECTIONAL_BASE 81920u
-#define SLAB_THIN_MEDIUM_HEMISPHERICAL_BASE 86016u
-#define SLAB_THIN_MEDIUM_FRESNEL_BASE 86272u
-#define SLAB_THIN_MEDIUM_HEMISPHERICAL_FRESNEL_BASE 119040u
+#define SLAB_THIN_MEDIUM_DIRECTIONAL_R_BASE 81920u
+#define SLAB_THIN_MEDIUM_DIRECTIONAL_T_BASE 86016u
+#define SLAB_THIN_MEDIUM_HEMISPHERICAL_BASE 90112u
+#define SLAB_THIN_MEDIUM_FRESNEL_BASE 90368u
+#define SLAB_THIN_MEDIUM_HEMISPHERICAL_FRESNEL_BASE 123136u
 // The Fresnel moments' roughness axis: 8 nodes over [SLAB_MIN_ROUGHNESS, 1].
 #define SLAB_THIN_MEDIUM_ROUGHNESS_NODES 8u
 // The axes' ends: albedo as 1 - sqrt(1 - a) up to 1 - sqrt(0.001), thickness as tau / (1 + tau) up to 64 / 65.
@@ -83,9 +85,9 @@ float2 SlabThinMediumKubelkaMunk(float albedo, float tau)
     return float2(sh / d, beta / d);
 }
 
-// (S_R, S_T) at (a, tau, mu_i, mu_o): the slab's BRDF and BTDF times 2 pi, quadrilinear (16 taps). Without the table, a
-// Lambertian's (2 R_KM, 2 T_KM).
-float2 SlabThinMediumBrdf(float albedo, float tau, float muI, float muO)
+// S_R at (a, tau, mu_i, mu_o): the slab's BRDF times 2 pi, quadrilinear (8 loads: each holds mu_o's node and the next). Without
+// the table, a Lambertian's 2 R_KM.
+float SlabThinMediumBrdf(float albedo, float tau, float muI, float muO)
 {
 #ifdef SLAB_TABLE_DIELECTRIC
     uint a0, t0, i0, o0;
@@ -94,7 +96,7 @@ float2 SlabThinMediumBrdf(float albedo, float tau, float muI, float muO)
     SlabThinMediumCell(SlabThinMediumTauCoordinate(tau), t0, ft);
     SlabThinMediumCell(muI * float(SLAB_THIN_MEDIUM_NODES) - 0.5f, i0, fi);
     SlabThinMediumCell(muO * float(SLAB_THIN_MEDIUM_NODES) - 0.5f, o0, fo);
-    float2 sum = 0.0f.xx;
+    float sum = 0.0f;
     [unroll]
     for (uint c = 0u; c < 8u; ++c)
     {
@@ -103,37 +105,57 @@ float2 SlabThinMediumBrdf(float albedo, float tau, float muI, float muO)
         const uint di = (c >> 2u) & 1u;
         const float w = (da != 0u ? fa : 1.0f - fa) * (dt != 0u ? ft : 1.0f - ft) * (di != 0u ? fi : 1.0f - fi);
         const uint row = SLAB_THIN_MEDIUM_BRDF_BASE + (((a0 + da) * SLAB_THIN_MEDIUM_NODES + t0 + dt) * SLAB_THIN_MEDIUM_NODES + i0 + di) * SLAB_THIN_MEDIUM_NODES + o0;
-        sum += w * lerp(SLAB_TABLE_DIELECTRIC(row), SLAB_TABLE_DIELECTRIC(row + 1u), fo);
+        const float2 pair = SLAB_TABLE_DIELECTRIC(row);
+        sum += w * lerp(pair.x, pair.y, fo);
     }
     return sum;
 #else
-    return 2.0f * SlabThinMediumKubelkaMunk(albedo, tau);
+    return 2.0f * SlabThinMediumKubelkaMunk(albedo, tau).x;
 #endif
 }
 
-// (R_dir, T_total) at (a, tau, mu): the energy back out of the lit face and through the other, the unscattered beam e^{-tau / mu}
-// included in T. Trilinear (8 taps); without the table, Kubelka-Munk's.
-float2 SlabThinMediumDirectional(float albedo, float tau, float mu)
+// One of the directional block's halves at (a, tau, mu), trilinear (4 loads: each holds mu's node and the next): base
+// SLAB_THIN_MEDIUM_DIRECTIONAL_R_BASE or _T_BASE.
+float SlabThinMediumDirectionalHalf(uint base, float albedo, float tau, float mu)
 {
-#ifdef SLAB_TABLE_DIELECTRIC
     uint a0, t0, i0;
     float fa, ft, fi;
     SlabThinMediumCell(SlabThinMediumAlbedoCoordinate(albedo), a0, fa);
     SlabThinMediumCell(SlabThinMediumTauCoordinate(tau), t0, ft);
     SlabThinMediumCell(mu * float(SLAB_THIN_MEDIUM_NODES) - 0.5f, i0, fi);
-    float2 sum = 0.0f.xx;
+    float sum = 0.0f;
+#ifdef SLAB_TABLE_DIELECTRIC
     [unroll]
     for (uint c = 0u; c < 4u; ++c)
     {
         const uint da = c & 1u;
         const uint dt = c >> 1u;
         const float w = (da != 0u ? fa : 1.0f - fa) * (dt != 0u ? ft : 1.0f - ft);
-        const uint row = SLAB_THIN_MEDIUM_DIRECTIONAL_BASE + ((a0 + da) * SLAB_THIN_MEDIUM_NODES + t0 + dt) * SLAB_THIN_MEDIUM_NODES + i0;
-        sum += w * lerp(SLAB_TABLE_DIELECTRIC(row), SLAB_TABLE_DIELECTRIC(row + 1u), fi);
+        const float2 pair = SLAB_TABLE_DIELECTRIC(base + ((a0 + da) * SLAB_THIN_MEDIUM_NODES + t0 + dt) * SLAB_THIN_MEDIUM_NODES + i0);
+        sum += w * lerp(pair.x, pair.y, fi);
     }
-    return float2(sum.x, sum.y + exp(-max(tau, 0.0f) / max(mu, 1.0e-6f)));
+#endif
+    return sum;
+}
+
+// R_dir at (a, tau, mu): the energy back out of the lit face. Without the table, Kubelka-Munk's R.
+float SlabThinMediumDirectionalR(float albedo, float tau, float mu)
+{
+#ifdef SLAB_TABLE_DIELECTRIC
+    return SlabThinMediumDirectionalHalf(SLAB_THIN_MEDIUM_DIRECTIONAL_R_BASE, albedo, tau, mu);
 #else
-    return SlabThinMediumKubelkaMunk(albedo, tau);
+    return SlabThinMediumKubelkaMunk(albedo, tau).x;
+#endif
+}
+
+// T_total at (a, tau, mu): the energy through the other face, the unscattered beam e^{-tau / mu} included. Without the table,
+// Kubelka-Munk's T.
+float SlabThinMediumDirectionalT(float albedo, float tau, float mu)
+{
+#ifdef SLAB_TABLE_DIELECTRIC
+    return SlabThinMediumDirectionalHalf(SLAB_THIN_MEDIUM_DIRECTIONAL_T_BASE, albedo, tau, mu) + exp(-max(tau, 0.0f) / max(mu, 1.0e-6f));
+#else
+    return SlabThinMediumKubelkaMunk(albedo, tau).y;
 #endif
 }
 
@@ -251,8 +273,8 @@ float3 SlabThinMediumBodyAlbedo(float4 p0, float4 p1, float4 p2, float muV)
     const float2 m0 = SlabThinMediumFresnelMoments(p0.x, p2.x, muV, p0.w);
     const float2 m1 = SlabThinMediumFresnelMoments(p0.y, p2.y, muV, p0.w);
     const float2 m2 = SlabThinMediumFresnelMoments(p0.z, p2.z, muV, p0.w);
-    const float3 r = float3(SlabThinMediumDirectional(p0.x, p2.x, muV).x, SlabThinMediumDirectional(p0.y, p2.y, muV).x,
-        SlabThinMediumDirectional(p0.z, p2.z, muV).x);
+    const float3 r = float3(SlabThinMediumDirectionalR(p0.x, p2.x, muV), SlabThinMediumDirectionalR(p0.y, p2.y, muV),
+        SlabThinMediumDirectionalR(p0.z, p2.z, muV));
     const float3 body = (1.0f - fms) * r - (f0 - fms) * float3(m0.x, m1.x, m2.x) - (f90 - fms) * float3(m0.y, m1.y, m2.y);
     return max(body, 0.0f) / max(complement, 1.0e-6f);
 }
@@ -262,8 +284,8 @@ float3 SlabThinMediumBodyAlbedo(float4 p0, float4 p1, float4 p2, float muV)
 float3 SlabThinMediumTransmission(float4 p0, float4 p1, float4 p2, float mu)
 {
     const float m = clamp(mu, 1.0e-6f, 1.0f);
-    const float3 through = float3(SlabThinMediumDirectional(p0.x, p2.x, m).y, SlabThinMediumDirectional(p0.y, p2.y, m).y,
-        SlabThinMediumDirectional(p0.z, p2.z, m).y);
+    const float3 through = float3(SlabThinMediumDirectionalT(p0.x, p2.x, m), SlabThinMediumDirectionalT(p0.y, p2.y, m),
+        SlabThinMediumDirectionalT(p0.z, p2.z, m));
     return saturate((1.0f - SlabThinMediumSpecular(p0, p1, m)) * through);
 }
 
@@ -283,8 +305,8 @@ struct SlabClosureThinMedium : ISlabClosureKind
         r.specular = k.EvaluateLocal(SlabThinMediumInterface(c), l, v).specular;
         const float3 couple = (1.0f - SlabThinMediumSpecular(c.p0, c.p1, l.z)) * (1.0f - SlabThinMediumSpecular(c.p0, c.p1, v.z))
             / max(1.0f - SlabSpecularAverage(saturate(c.p1.rgb), saturate(c.p1.w).xxx, c.p0.w), 1.0e-6f);
-        const float3 s = float3(SlabThinMediumBrdf(c.p0.x, c.p2.x, v.z, l.z).x, SlabThinMediumBrdf(c.p0.y, c.p2.y, v.z, l.z).x,
-            SlabThinMediumBrdf(c.p0.z, c.p2.z, v.z, l.z).x);
+        const float3 s = float3(SlabThinMediumBrdf(c.p0.x, c.p2.x, v.z, l.z), SlabThinMediumBrdf(c.p0.y, c.p2.y, v.z, l.z),
+            SlabThinMediumBrdf(c.p0.z, c.p2.z, v.z, l.z));
         r.diffuse = s * (0.5f * SLAB_INV_PI) * couple;
         return r;
     }
@@ -456,6 +478,16 @@ struct SlabCoverThinMedium : ISlabCoverKind
             SlabThinMediumHemispherical(c.p0.z, c.p2.z).y);
         const float3 crossing = saturate((1.0f - e) * th);
         return crossing * crossing;
+    }
+
+    // One crossing: (1 - E_avg) T_hem, MeanRoundTrip's factor, at most the exact 2 int tau(mu) mu dmu (SlabCore
+    // ThinMediumCoverModel::MeanTransmission, D176: the default's four Transmission calls read 96 table texels).
+    float3 MeanTransmission(SlabSurfaceCover c)
+    {
+        const float3 e = saturate(SlabSpecularAverage(saturate(c.p1.rgb), saturate(c.p1.w).xxx, c.p0.w));
+        const float3 th = float3(SlabThinMediumHemispherical(c.p0.x, c.p2.x).y, SlabThinMediumHemispherical(c.p0.y, c.p2.y).y,
+            SlabThinMediumHemispherical(c.p0.z, c.p2.z).y);
+        return saturate((1.0f - e) * th);
     }
 };
 

@@ -3033,6 +3033,36 @@ Fixes the owner asked for before OP11, each with its own gate profile (`scripts/
   build after a shader change (D177): the gate runs a launch per mode.
 - *Open.* D176, D177, D178.
 
+**4. D176 and D178: the thin medium's table and cover cheaper; D178 was D175** (profile `pre11_thin_medium`,
+runs 20261220_024837, 20261220_025257, 20261220_025326, 20261220_025756, 20261220_025915, 20261220_030423, 20261220_030801).
+- *Thin medium (D176).* The GPU table stores node pairs along each lookup's last axis (`ThinMediumGpuTexels`, 108800 texels,
+  S_T dropped, W261): the BRDF read takes 8 loads instead of 16, the directional 4 instead of 8. Cover kinds gain a
+  `MeanTransmission` hook (SlabCore `CoverKindModel::MeanTransmission`/`OwnMeanTransmission`; the generated
+  `SlabCoverKindMeanTransmission`, which the diffuse image-based light in `surfaceLighting.hlsli` calls; built-in covers keep
+  the four Gauss-Legendre points). The film's own takes it from 96 loads to 12 (W260). `SlabKindGenericGpuTests` checks the hook
+  GPU against CPU.
+- *D176 before/after* (HEAD against fix 4, `optical-thin-medium`, run 20261220_030801): deferred shading 14.4 to 13.0 ms (-10%),
+  stochastic's 12.5 to 10.7 (-15%), the path tracer 16.3 to 15.2 (-7%), material evaluation 2.3 unchanged; `optical-slab`
+  within 0.4% in every pass. D176 stays open: deferred shading is still 8.5x the Slab card's.
+- *D178 was D175.* Interleaved, path tracer alone, four launches a side: HEAD without the kind against fix 4 with it, `coverage`
+  programmable +5.0%, baked +1.5%, `optical-slab` +0.2% (run 20261220_025915). The sides' coverage dispatches differ: the
+  program-set archive is keyed by the registered kinds, and the registered one seeds a dispatch over 5 programs where the other
+  seeds 1 (D179). With equal dispatches the kind costs nothing measurable: HEAD with the kind against fix 4 with it (5 programs
+  both) -0.5% (programmable, the first pre launch an outlier left out), -0.1%, +0.1% (run 20261220_030423); both without it (1
+  program) -1.0% and -0.9% (run 20261220_025756). So the registered cover dispatch never cost the path tracer; the coverage
+  dispatch's case count did (D175, now carrying this). Raster with all modes (run 20261220_025326): deferred, stochastic and
+  material evaluation within 1%. D178 closed.
+- *Dropped (owner, 2026-12-20).* Fix 4 also built kinds compiled only where used (a kind's `CompiledWhereUsed()`, its dispatch
+  cases behind `SLAB_USED_KINDS`, set per path tracer closest hit and per scene, every subset preprocessed; THIN_MEDIUM opted
+  in). Those measurements ran with it; it showed no gain, because D178 was D175, and the owner dropped it (§13). The shading code
+  measured above is unchanged by the removal.
+- *D177.* Unchanged: stochastic's thin-medium pipelines take the driver up to 47.8 s cold (HEAD's 50.3), 0.28 s warm, with no DXC
+  compile in either.
+- *Gate.* ctest 58 of 58; demo `thin-medium` (all four launches), `program-kinds`, `kind-mix`, `kind-mix-pt` pass, 0 compiles
+  (run 20261220_024837); after the removal, ctest 58 of 58, demo `thin-medium`, `thin-medium-pt` and `kind-mix` pass with 0 compiles: the store absorbed every
+  shader, so their preprocessed text is what was measured (run 20261220_032013).
+- *Open.* D175, D176, D177, D179.
+
 #### References (researched 2026-12-17)
 
 The owner asked for modern references per feature, of the kind that served the glints (Kemppinen et al., "Evaluating and
@@ -3174,6 +3204,7 @@ only if Q12 picks Kneiphof 2025.
 | OP9 Q1-Q4 (2026-12-15) | The OP9 owner questions (§11.5) | Answered by the owner 2026-12-15: Q1 (c) scoped: only the Materials module links MaterialX at run time (`ORGMaterialsMtlx`), `.mtlx` documents load directly, no offline node-table format; every other module and library stays free of MaterialX; amends OD14; the provider libraries' XML subset reader moves onto MaterialX in OP9.7. Q2 (b): content caches store the material's source; the program set is a separate archive keyed by program identity and generator version; amends OD9. Q3 (a): today's eight extensions plus iridescence and anisotropy; `dispersion` and `diffuse_transmission` refused with a diagnostic; `KHR_materials_variants` out of scope. Q4: both terrain forms are kept; OP9.4 delivers a somewhat complex example of each and records LS6's measurement without deleting either. |
 | Reciprocal compensation (2026-12-15) | Slab's Turquin multiple-scattering term, the remaining reciprocity error (0.08 at roughness 0.3 up to 0.56 at 1 on rough metals) | Decided by the owner 2026-12-15: replace it with a reciprocal energy-compensation term (Kulla-Conty style). New stage OP9.3b, before OP9.4, so that the demo and SaveLab references are retaken once before the terrain work. |
 | OP10 Q1-Q12 (2026-12-17) | The OP10 owner questions (§11.7) | Answered by the owner 2026-12-17: all twelve as recommended. Q1 the naming as done; Q2 `ANISOTROPY` and `THIN_FILM` built in once OP10.1 measures the dispatch under the 1% rule; Q3 haze (a) first; Q4 local fallback; Q5 the budgets accepted; Q6 OpenPBR, standard_surface and glTF mappings, OpenPBR first, a `BR_` subsurface glTF extension for fixtures only; Q7 dispersion lifted in OP10.9; Q8 references retaken per stage; Q9 as listed; Q10 Burley plus thickness; Q11 retroreflection left until OpenPBR ships it; Q12 (a) as a bounded prototype, then (b), (c) the fallback. |
+| Pre-OP11 fix 4 used kinds (2026-12-20) | Keep fix 4's kinds compiled only where used (`CompiledWhereUsed`, `SLAB_USED_KINDS` per path tracer closest hit and per scene) | Decided by the owner 2026-12-20: (b) dropped. D178's path tracer cost was the coverage dispatch's case count (D175, D179), not the registered cover dispatch, so the mechanism had no measured gain (§11.7 "Pre-OP11 fixes" item 4). D176's table and cover changes kept. |
 
 ## 14. Risks
 

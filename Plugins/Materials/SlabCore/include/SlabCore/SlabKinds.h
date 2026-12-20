@@ -238,6 +238,13 @@ namespace slab {
 		// The mean round trip through it, given it is present: tau(L) tau(V) averaged over cosine-weighted directions, without
 		// its interreflection. What an outer cover's interreflection sees of the closures beneath this one.
 		virtual Vec3 MeanRoundTrip(const SlabTables& t, const SurfaceCover& c) const = 0;
+		// The one-way transmission averaged over cosine-weighted directions, 2 int tau(mu) mu dmu, given it is present: what the
+		// diffuse lobes beneath it see of image-based light (surfaceLighting.hlsli MaterialsLightingCoverMeanTransmission). By
+		// default Transmission at kCoverMeanTransmissionNodes (four-point Gauss-Legendre), which the generated dispatch writes for
+		// a kind without its own (OwnMeanTransmission false). A kind whose Transmission is expensive gives its own (D176) and
+		// implements the HLSL method float3 MeanTransmission(SlabSurfaceCover c).
+		virtual Vec3 MeanTransmission(const SlabTables& t, const SurfaceCover& c) const;
+		virtual bool OwnMeanTransmission() const { return false; }
 
 		// Representative covers of this kind (normal +z, present: coverage 1), for the generic kind tests.
 		virtual std::vector<SurfaceCover> ExampleCovers() const = 0;
@@ -327,6 +334,11 @@ namespace slab {
 		// Representative extensions of this kind on closure 0, for the generic kind tests.
 		virtual std::vector<SurfaceExtension> ExampleExtensions() const = 0;
 	};
+
+	// The four-point Gauss-Legendre nodes and weights on [0, 1] of the default CoverKindModel::MeanTransmission (the sum of
+	// tau(node) 2 node weight).
+	inline constexpr std::array<double, 4> kCoverMeanTransmissionNodes{ 0.0694318442, 0.3300094782, 0.6699905218, 0.9305681558 };
+	inline constexpr std::array<double, 4> kCoverMeanTransmissionWeights{ 0.1739274226, 0.3260725774, 0.3260725774, 0.1739274226 };
 
 	const ClosureKindModel& KindOf(ClosureKind kind);
 	const CoverKindModel& KindOf(CoverKind kind);
