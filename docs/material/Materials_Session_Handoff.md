@@ -50,6 +50,14 @@ still accurate except where §0 says otherwise.
    recompiles- target only terrain shaders". With on-demand compiles this is automatic: launch only the terrain scenarios at
    each bisect point, narrowed to the drifting mode (`terrain@...` where it has modes), and only the terrain pipelines the
    bisect point changed compile.
+   **Narrowed 2026-12-20, from the record, with no launch:** both drifts entered in one commit, BR 62bf0d3e (OP10.1-OP10.2).
+   CS4's and CS5's default demo sets passed all five scenarios against today's references; OP10.2's HEAD fails. Cutover D134
+   and D151 have the runs and the pixel analysis. Mechanism not found: the commit names no base colour, UV or gradient code.
+   No exe of CS5's era exists, and the current exe cannot run CS5's shaders (kinds, slots, layouts). So confirming the
+   commit, and bisecting inside it, needs a worktree build of CS5 (52466f78) with its own cache root.
+   **Done 2026-12-20 (owner: accept and retake, mechanism noted for later):** the five references retaken (run
+   20261220_033900; old ones in `build/materials_gate/reference_backup_d134_d151_20261220`); judged against them, all pass
+   (run 20261220_034145). D134 and D151 stay open only for the mechanism, for later.
 3. **The (a) rows from §6.1:** D170 (SaveLab first-use compiles of new passes), D38, D111, and D175 (the coverage
    dispatch's cost grows with its case count).
 4. **OP11 planning** (§8): Skyrim content consumed by SARP. Write the plan's section and the owner's questions before any
