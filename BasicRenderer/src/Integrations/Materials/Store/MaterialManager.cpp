@@ -785,16 +785,67 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 		offered.terrainDisplacementMin = row.base.geometricDisplacementMin;
 		offered.terrainDisplacementMax = row.base.geometricDisplacementMax;
 	}
-	PostMaterialMutation([this, job = std::move(offered)]() mutable {
-		if (!ContentRowCurrent(job)) return;
-		// A row a scripted binding holds keeps it: no proxy bind, which would drop the scripted binding still pending.
-		if (m_programTable->IsScriptedRow(job.slot)) return;
-		if (!m_programTable->RowHasBinding(job.slot)) {
-			if (const auto proxy = br::render::MakeBrMaterialProxyInstance({}))
-				m_programTable->BindRowToProxy(job.slot, *proxy, [](uint32_t, const slab::mg::RoleBinding&) { return ::materials::ProgramTextureBinding{}; });
-		}
-		EnqueueContentCompile(std::move(job));
-	});
+	// D38: the program a row converts to must be a function of its description and its textures' real formats. A streamed
+	// texture carries a stand-in format until its header is read (TextureAsset::ApplyPipelineSourceShape), and the material
+	// flushes whenever it flushes, so a material whose description took its normal decode from a predicted format converted
+	// to the reconstructed-Z decode on one launch and to the RGB decode on the next. Offer once the normal texture's shape is
+	// known, with the description's normal channels taken from that format (NormalizeContentNormalChannels).
+	const std::shared_ptr<TextureAsset> normalTexture = offered.source ? offered.source->normal.texture : nullptr;
+	auto post = [this](ContentCompileJob job) {
+		NormalizeContentNormalChannels(job);
+		PostMaterialMutation([this, job = std::move(job)]() mutable {
+			if (!ContentRowCurrent(job)) return;
+			// A row a scripted binding holds keeps it: no proxy bind, which would drop the scripted binding still pending.
+			if (m_programTable->IsScriptedRow(job.slot)) return;
+			if (!m_programTable->RowHasBinding(job.slot)) {
+				if (const auto proxy = br::render::MakeBrMaterialProxyInstance({}))
+					m_programTable->BindRowToProxy(job.slot, *proxy, [](uint32_t, const slab::mg::RoleBinding&) { return ::materials::ProgramTextureBinding{}; });
+			}
+			EnqueueContentCompile(std::move(job));
+		});
+	};
+	if (normalTexture && !normalTexture->SourceShapeKnown()) {
+		basic_telemetry::AddCounter("SARP.Material.ContentOfferAwaitingTextureShape");
+		normalTexture->WhenSourceShapeKnown([weakLifetime = std::weak_ptr<void>(m_reservationLifetime), post, job = std::move(offered)]() mutable {
+			if (const auto lifetime = weakLifetime.lock()) post(std::move(job));
+		});
+		return;
+	}
+	post(std::move(offered));
+}
+
+void MaterialManager::NormalizeContentNormalChannels(ContentCompileJob& job) {
+	// The normal decode from the texture's real format, both ways: a two-channel map (BC5, RG) decodes with reconstructed Z
+	// (channels 0,1,4) and a glTF graph source reconstructs Z too (Material::RefreshTextureBindings' rule); any other format
+	// decodes the RGB it stores. Every producer derives 0,1,4 from the format alone (SARP's AssetBridge and MaterialBridge, the
+	// NIF and USD importers, terrain), but may have read a stand-in or predicted format: SaveLab's BC3 normal maps were
+	// described with 0,1,4 when processing predicted BC5 and with 0,1,2 when the header had been read (D38).
+	if (!job.source || !job.source->normal.texture) return;
+	bool twoChannel = false;
+	switch (job.source->normal.texture->Format()) {
+	case rhi::Format::BC5_UNorm:
+	case rhi::Format::BC5_SNorm:
+	case rhi::Format::R8G8_UNorm:
+	case rhi::Format::R8G8_SNorm:
+		twoChannel = true;
+		break;
+	default:
+		break;
+	}
+	const std::vector<uint32_t> reconstructedZ{ 0u, 1u, 4u };
+	const std::vector<uint32_t>& channels = job.source->normal.channels;
+	const bool describedReconstructedZ = channels.size() >= 3u && channels[0] == 0u && channels[1] == 1u && channels[2] == 4u;
+	if (twoChannel != describedReconstructedZ) {
+		auto edited = std::make_shared<MaterialDescription>(*job.source);
+		edited->normal.channels = twoChannel ? reconstructedZ : std::vector<uint32_t>{ 0u, 1u, 2u };
+		job.source = std::move(edited);
+	}
+	if (twoChannel && job.graphSource && job.graphSource->kind == MaterialGraphSourceKind::Gltf && !job.graphSource->gltf.normal.reconstructZ) {
+		auto edited = std::make_shared<MaterialGraphSource>(*job.graphSource);
+		edited->gltf.normal.reconstructZ = true;
+		edited->gltf.normal.texture.channels = { 0, 1, 2, 3 };
+		job.graphSource = std::move(edited);
+	}
 }
 
 bool MaterialManager::ContentRowCurrent(const ContentCompileJob& job) {
@@ -1014,6 +1065,21 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 		return;
 	}
 	++stats.bound;
+	// BR_MATERIAL_PROGRAM_BIND_LOG=1: one line per content bind, with what of the description picks the program's structure, so two
+	// launches' conversions can be compared material by material (Materials_Cutover.md D38).
+	static const bool bindLog = [] { const char* v = std::getenv("BR_MATERIAL_PROGRAM_BIND_LOG"); return v && v[0] == '1'; }();
+	if (bindLog) {
+		const MaterialDescription* d = result.job.source.get();
+		spdlog::info("Material programs: bind '{}' id {} slot {} rev {} -> {} blend {} cutoff {} opacity {}{} base '{}' normal '{}' height '{}' override '{}' normalfmt {} known {} channels {}",
+			name, result.job.materialID, materialSlot, result.job.revision, binding.source.fileName,
+			d ? static_cast<int>(d->blendState) : -1, d ? d->alphaCutoff : 0.0f, d ? d->opacity.factor.Get() : 0.0f,
+			d && HasMaterialTextureBinding(d->opacity) ? " tex" : "", d ? d->baseColor.sourcePath : std::string{},
+			d ? d->normal.sourcePath : std::string{}, d ? d->heightMap.sourcePath : std::string{},
+			d ? d->staticTextureOverrideSourceName : std::string{},
+			d && d->normal.texture ? static_cast<int>(d->normal.texture->Format()) : -1,
+			d && d->normal.texture ? (d->normal.texture->SourceShapeKnown() ? 1 : 0) : -1,
+			d ? std::format("{}", d->normal.channels) : std::string{});
+	}
 	ApplyContentCoverage(result);
 }
 

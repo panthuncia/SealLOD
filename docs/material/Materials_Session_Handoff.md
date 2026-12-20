@@ -37,7 +37,8 @@ still accurate except where §0 says otherwise.
   - `build/materials_gate/pre` is HEAD 49b7686e (run 20261220_012029, taken with `--git-head`), fix 4's A/B baseline.
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
 - **Disk:** 83 GB free on C:. The runs directory holds 81 runs, all marked KEEP.
-- **Next free numbers:** D180 and W262. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
+- **Next free numbers:** D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
+  D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 
 ### 0.2 Work queue, in order (owner's decisions of 2026-12-19)
 
@@ -60,6 +61,12 @@ still accurate except where §0 says otherwise.
    (run 20261220_034145). D134 and D151 stay open only for the mechanism, for later.
 3. **The (a) rows from §6.1:** D170 (SaveLab first-use compiles of new passes), D38, D111, and D175 (the coverage
    dispatch's cost grows with its case count).
+   **Done 2026-12-20 except D111 (another agent's) and D175's decision, uncommitted** (plan §11.7 "Pre-OP11 fixes" item 5):
+   D38 fixed (the normal decode was read from a predicted texture format; offers now wait for the real one; D180 opened for
+   the prediction), D170 fixed (one warm-up launch per renderer configuration in `sarp_mo2_task.ps1`), D175 measured: case
+   count alone is within 3% to 32 cases, case weight is not (+6.1% for the demo's five real programs). **Owner question
+   (D175):** callable shaders per coverage program in the path tracer's shadow loop, heavy programs kept out of the ray
+   dispatch, or accept. Profile `pre11_rows_a`; runs 20261220_035544 to 20261220_050007 marked KEEP.
 4. **OP11 planning** (§8): Skyrim content consumed by SARP. Write the plan's section and the owner's questions before any
    code. The owner wants the material representation complete before SARP (and later Community Shaders) consumes it.
 
@@ -456,9 +463,9 @@ future work: (b).
 
 | Class | Rows | Reason |
 |---|---|---|
-| (a) | D38 | SaveLab's statics convert to different programs per launch (texture overrides resolved by load order). OP11 moves every static onto library programs and judges them by program and row counts; the conversion must be deterministic first. |
+| (a) | D38 | SaveLab's statics convert to different programs per launch. **Fixed 2026-12-20** (plan §11.7 "Pre-OP11 fixes" item 5): the normal decode came from a predicted texture format (D180). OP11 moves every static onto library programs and judges them by program and row counts; the conversion must be deterministic first. |
 | (a) | D111 | NIF payloads differ by three uninitialised bytes per material between runs. OP11's gate verifies cache trees cold against warm; fix it with OP11's first NIF converter change (it moves the fingerprint anyway). |
-| (a) | D170 | The first SaveLab launch after a full SARP preprocess compiled four pass pipelines (OP10.7's and OP10.9's new passes): the SARP preprocess only replays what launches recorded. OP11 changes every static's program; its preprocess must leave nothing to compile on first use. |
+| (a) | D170 | The first SaveLab launch after a full SARP preprocess compiled four pass pipelines (OP10.7's and OP10.9's new passes): the SARP preprocess only replays what launches recorded. **Fixed 2026-12-20:** one warm-up launch per renderer configuration. OP11 changes every static's program; its preprocess must leave nothing to compile on first use. |
 | (a) | D175 | The coverage dispatch costs in proportion to its case count in every inline ray pass and the path tracer's any-hits and shadow query (pre-OP11 fix 2: +3.2% path tracer at five cases against one). OP11's content has many programmable coverage programs: measure at its case counts before it lands. (D136, D147, D156, D162 and D173 were fixed by pre-OP11 fix 2.) |
 | (c) | D134, D151 | Demo `terrain`, `terrain-rays`, `terrain-displacement` (D134) and `displacement`, `displacement-rays` (D151) differ deterministically from their OP9.5d references, cause unknown, entered between OP9.8 and OP10.6; they fail every full gate. Decide: bisect (several builds and cold demo preprocesses) or accept and retake those references. |
 | (c) | D176, D177 | THIN_MEDIUM (pre-OP11 fix 3, D139 built; the demo registers it, SARP does not): its own per-pixel cost (after fix 4, deferred shading 13.0 against 1.5 ms on a full-screen card, the path tracer 15.2 against 9.3) and its pipelines' long driver builds after a shader change (up to 48 s cold). Decide whether these block OP11 content that uses the film. (D178 closed in fix 4: it was D175's case count, D179.) |

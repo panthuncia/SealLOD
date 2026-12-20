@@ -60,6 +60,8 @@
 //             SLAB_COVERAGE_KEYS=1 waits after the bind until a material row draws with its program's raster key (OP6.5:
 //             keys_card.glb, opaque and one-sided, under a masked two-sided program; the key bucket goes live some frames after
 //             the bind). A build without key_live_rows (the gate's pre side) does not wait.
+//             SLAB_COVERAGE_EXTRA_CASES=N binds N more programmable coverage programs to the card before the bind, so the
+//             coverage dispatch has N more cases (D175's case-count cost; the gate's coverage-cN cost cases).
 //             SLAB_COVERAGE_CLOSE=1 puts the camera 0.65 m in front of the card, which then fills the view's height (the
 //             coverage cost runs, OP6.3d).
 //             SLAB_OVERLAY_WEIGHT=<w> opts the card into the demo's overlay source demo.ground (OP7.1, material.overlay:
@@ -224,6 +226,29 @@ public sealed class MaterialBaselines : Scenario
                 : Path.GetFullPath(Path.Combine(ctx.ScenarioDirectory, "..", "..", "..", "Plugins", "Materials", "fixtures", "mtlx", program));
             string card = Environment.GetEnvironmentVariable("SLAB_COVERAGE_CARD") is { Length: > 0 } c ? c : "masked_card_uv1.glb";
             Directory.CreateDirectory(Path.GetFullPath(root));
+            // SLAB_COVERAGE_EXTRA_CASES=N (D175): N more programmable coverage programs join the coverage dispatch before the bind,
+            // so the dispatch's case count can be measured. Each is programmable_coverage.mtlx with its field passed through k
+            // added zeros (k = 1..N; the zero is a row constant, so each is a distinct program of about the same cost), bound to the
+            // card and replaced by the next; the store keeps every case.
+            if (Environment.GetEnvironmentVariable("SLAB_COVERAGE_EXTRA_CASES") is { Length: > 0 } extraText && int.Parse(extraText) is > 0 and var extra) {
+                string fixture = Path.GetFullPath(Path.Combine(ctx.ScenarioDirectory, "..", "..", "..", "Plugins", "Materials", "fixtures", "mtlx",
+                    "programmable_coverage.mtlx"));
+                string text = File.ReadAllText(fixture);
+                string variants = Path.GetFullPath(Path.Combine(root, "coverage_cases"));
+                Directory.CreateDirectory(variants);
+                for (int k = 1; k <= extra; ++k) {
+                    var chain = new System.Text.StringBuilder();
+                    for (int i = 1; i <= k; ++i)
+                        chain.Append($"    <add name=\"field_{i}\" type=\"float\">\n      <input name=\"in1\" type=\"float\" nodename=\"{(i == 1 ? "field" : $"field_{i - 1}")}\" />\n" +
+                                     "      <input name=\"in2\" type=\"float\" value=\"0.0\" />\n    </add>\n");
+                    string variant = text.Replace("    <time name=\"t\"", chain + "    <time name=\"t\"")
+                        .Replace("<input name=\"value1\" type=\"float\" nodename=\"field\" />", $"<input name=\"value1\" type=\"float\" nodename=\"field_{k}\" />");
+                    string file = Path.Combine(variants, $"coverage_case_{k}.mtlx");
+                    File.WriteAllText(file, variant);
+                    ctx.Commands.Invoke("material.program", new { material = Path.GetFileNameWithoutExtension(card), file });
+                }
+                ctx.Log($"coverage cases: {extra} extra programmable coverage programs bound before the measured one");
+            }
             var bound = ctx.Commands.Invoke("material.program", new
             {
                 material = Path.GetFileNameWithoutExtension(card), file = document, mask_out = Path.GetFullPath(Path.Combine(root, "coverage_mask.pgm")),

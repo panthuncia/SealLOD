@@ -1,12 +1,14 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "BasicRenderer/Assets/Import/Filetypes.h"
 #include <BasicRenderer/Assets/TextureTypes.h>
@@ -222,15 +224,18 @@ public:
     const std::string& PipelineCacheKey() const { return m_pipelineCacheKey; }
     // The full source shape (all mips) the pipeline found, which decides mip streaming.
     void ApplyPipelineSourceShape(const org::TextureDescription& fullDesc);
+    // Whether Format() is the texture's own: always for a texture made with its image; for a pipeline texture once the pipeline
+    // has reported its shape, adopted an image or failed. Until then Format() is a stand-in (CreateForPipeline), and a choice
+    // made from it (a material's normal decode) would depend on load timing (Materials_Cutover.md D38).
+    bool SourceShapeKnown() const { std::scoped_lock lock(m_uploadAdvanceMutex); return m_sourceShapeKnown; }
+    // Calls callback once SourceShapeKnown: at once (on this thread) if it is, else on the thread that makes it known.
+    void WhenSourceShapeKnown(std::function<void()> callback);
     // Whether the resident image is missing or is not the mip window streaming wants.
     bool NeedsPipelineResidency() const;
     // The top mip of the window streaming wants resident.
     uint32_t DesiredResidentTopMip() const { std::scoped_lock lock(m_uploadAdvanceMutex); return GetDesiredResidentTopMip(); }
     // Makes a pipeline residency job's image the texture's prepared image.
-    void AdoptPipelineImage(std::shared_ptr<org::PixelBuffer> image) {
-        std::scoped_lock lock(m_uploadAdvanceMutex);
-        AdoptUploadedImage(std::move(image));
-    }
+    void AdoptPipelineImage(std::shared_ptr<org::PixelBuffer> image);
     // Ends the load after a terminal failure; the texture keeps its fallback.
     void FailPipelineLoad(std::string_view reason) { MarkTerminalLoadFailure(reason); }
 
@@ -390,6 +395,8 @@ private:
     std::string m_name;
 	bool m_hasUploadedPlaceholder = false;
 	bool m_hasUploadedFinalImage = false;
+	bool m_sourceShapeKnown = true; // false from CreateForPipeline until the pipeline reports the shape (SourceShapeKnown)
+	std::vector<std::function<void()>> m_sourceShapeListeners;
 	std::atomic<bool> m_terminalLoadFailure{ false };
     TextureLoadPathTelemetry m_lastReportedLoadPath = TextureLoadPathTelemetry::Unknown;
     TextureUploadPathTelemetry m_lastReportedUploadPath = TextureUploadPathTelemetry::Unknown;
@@ -417,4 +424,7 @@ private:
     void BumpStreamingStateRevision();
     void BumpBindingRevision();
     void MarkTerminalLoadFailure(std::string_view reason);
+    // Sets SourceShapeKnown and takes its listeners, for the caller to run once it holds no lock (WhenSourceShapeKnown).
+    std::vector<std::function<void()>> TakeSourceShapeListenersLocked();
+    void ApplyPipelineSourceShapeLocked(const org::TextureDescription& fullDesc);
 };

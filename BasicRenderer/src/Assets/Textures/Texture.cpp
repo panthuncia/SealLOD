@@ -32,6 +32,7 @@
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Assets/Textures/Processing/TextureProcessingManager.h"
 #include "Assets/Textures/Cache/ProcessedTextureCache.h"
+#include <utility>
 
 namespace {
 std::atomic<uint64_t> g_directStorageTextureBeginUploadCount{ 0 };
@@ -1480,6 +1481,40 @@ void TextureAsset::MarkTerminalLoadFailure(std::string_view reason) {
 	if (m_terminalLoadFailure.exchange(true, std::memory_order_acq_rel)) return;
 	spdlog::warn("TextureAsset: '{}' failed to load ({}); renderables waiting on it proceed with the placeholder",
 		TextureTelemetryLabel(*this), reason);
+	std::vector<std::function<void()>> listeners;
+	{
+		std::scoped_lock lock(m_uploadAdvanceMutex);
+		listeners = TakeSourceShapeListenersLocked();
+	}
+	for (auto& listener : listeners) listener();
+}
+
+std::vector<std::function<void()>> TextureAsset::TakeSourceShapeListenersLocked() {
+	m_sourceShapeKnown = true;
+	return std::exchange(m_sourceShapeListeners, {});
+}
+
+void TextureAsset::WhenSourceShapeKnown(std::function<void()> callback) {
+	if (!callback) return;
+	{
+		std::scoped_lock lock(m_uploadAdvanceMutex);
+		if (!m_sourceShapeKnown) {
+			m_sourceShapeListeners.push_back(std::move(callback));
+			return;
+		}
+	}
+	callback();
+}
+
+void TextureAsset::AdoptPipelineImage(std::shared_ptr<org::PixelBuffer> image) {
+	std::vector<std::function<void()>> listeners;
+	{
+		std::scoped_lock lock(m_uploadAdvanceMutex);
+		AdoptUploadedImage(std::move(image));
+		// An adopted image is the texture's own (normally its shape was reported first).
+		if (m_image && !m_sourceShapeKnown) listeners = TakeSourceShapeListenersLocked();
+	}
+	for (auto& listener : listeners) listener();
 }
 
 uint32_t TextureAsset::NextStreamingTextureID() {
@@ -1628,13 +1663,23 @@ std::shared_ptr<TextureAsset> TextureAsset::CreateForPipeline(
 	texture->m_pipelineRequest = std::move(request);
 	texture->m_pipelineCacheKey = std::move(cacheKey);
 	texture->m_suppressMipStreaming = !texture->m_pipelineRequest->mipStreaming;
+	texture->m_sourceShapeKnown = false;
 	texture->RecordLoadPath(TextureLoadPathTelemetry::DeferredFileReference, "texture pipeline request");
 	return texture;
 }
 
 void TextureAsset::ApplyPipelineSourceShape(const org::TextureDescription& fullDesc) {
-	std::scoped_lock lock(m_uploadAdvanceMutex);
-	if (fullDesc.imageDimensions.empty()) return;
+	std::vector<std::function<void()>> listeners;
+	{
+		std::scoped_lock lock(m_uploadAdvanceMutex);
+		if (fullDesc.imageDimensions.empty()) return;
+		ApplyPipelineSourceShapeLocked(fullDesc);
+		listeners = TakeSourceShapeListenersLocked();
+	}
+	for (auto& listener : listeners) listener();
+}
+
+void TextureAsset::ApplyPipelineSourceShapeLocked(const org::TextureDescription& fullDesc) {
 	if (!m_hasUploadedFinalImage) m_desc = fullDesc;
 	m_desc.hasRTV = m_pipelineRequest ? m_pipelineRequest->allowRTV : m_desc.hasRTV;
 	m_desc.hasUAV = m_pipelineRequest ? m_pipelineRequest->allowUAV : m_desc.hasUAV;

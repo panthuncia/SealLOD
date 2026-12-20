@@ -219,6 +219,8 @@ private:
 	};
 	struct ContentCompileResult;
 	bool ContentRowCurrent(const ContentCompileJob& job);
+	// D38: a job's normal channels from its normal texture's real format (two-channel maps decode with reconstructed Z).
+	static void NormalizeContentNormalChannels(ContentCompileJob& job);
 	void EnqueueContentCompile(ContentCompileJob job);
 	void RunContentCompileWorker(const br::TaskContext& context);
 	static ContentCompileResult CompileContentProgram(ContentCompileJob job);

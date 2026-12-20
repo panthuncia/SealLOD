@@ -2946,7 +2946,7 @@ SaveLab's references are retaken only if its programs change; they are not expec
 
 Every open row is classified in the Handoff's §6.1 ((a) before OP11, (b) can wait, (c) owner). In short:
 
-- **Before OP11 consumes Skyrim content (a):** D38 (statics convert to different programs per launch), D111 (NIF payload bytes not deterministic; with OP11's first converter change), D170 (the SARP preprocess leaves new passes' pipelines to the first launch).
+- **Before OP11 consumes Skyrim content (a):** D38 (statics convert to different programs per launch; fixed, item 5 below), D111 (NIF payload bytes not deterministic; with OP11's first converter change), D170 (the SARP preprocess leaves new passes' pipelines to the first launch; fixed, item 5 below).
 - **Owner decisions (c):** the path tracer's cost on content without the features (D136, D147, D156, D162; each stage's cost against its own pre bundle: +2-4%, +14-16%, +13-15%, +17-24%); D134 and D151 (bisect or accept and retake the demo terrain and displacement references); the OP10 item not built, the thin medium's GPU side (D139); D173 (the inline ray passes' cost on alpha-tested content since the pre-OP11 fix); the OP7.6b blend questions (W64, W72, W74).
 - **Later (b):** the lighting stage's rows (D83, D85, D145, W140, W174 and the other raster image-based light approximations), the optical features' recorded limits (W166-W243 as listed in §6.1), costs over Q5 (D157, D163, W176), and gate flakes.
 
@@ -3062,6 +3062,33 @@ runs 20261220_024837, 20261220_025257, 20261220_025326, 20261220_025756, 2026122
   (run 20261220_024837); after the removal, ctest 58 of 58, demo `thin-medium`, `thin-medium-pt` and `kind-mix` pass with 0 compiles: the store absorbed every
   shader, so their preprocessed text is what was measured (run 20261220_032013).
 - *Open.* D175, D176, D177, D179.
+
+**5. The (a) rows D38, D170 and D175** (profile `pre11_rows_a`, runs 20261220_035544, 20261220_040936, 20261220_041345,
+20261220_044652, 20261220_045104, 20261220_045622, 20261220_050007).
+- *D38, statics converting to different programs per launch: fixed.* Not the texture overrides. A streamed texture reports a
+  predicted format until its header is read (`TextureProcessingManager::PredictedFormat`: BC5 for a compressed normal map), but
+  SaveLab's `_n.dds` maps stream as provided, BC3 (D180). SARP's descriptions take the normal decode from `Format()`, so a
+  material described early got reconstructed Z (`p_06c237d356aed1e9`) and one described late RGB (`p_d52ca922b1f78111`); the
+  bind log (`BR_MATERIAL_PROGRAM_BIND_LOG=1`, one line per content bind with the normal texture's format, shape state and
+  channels) showed both for one description across launches (runs 20261220_041345, 20261220_045104). Now a content offer waits
+  for its normal texture's shape (`TextureAsset::SourceShapeKnown`, `WhenSourceShapeKnown`, fired by
+  `ApplyPipelineSourceShape`, `AdoptPipelineImage` or a terminal failure) and takes the decode from the real format both ways
+  (`MaterialManager::NormalizeContentNormalChannels`, W263). Two census launches (run 20261220_045622): 3810 descriptions bound
+  to the same program in both, 0 differ; 14 programs each, 0 compiled. SaveLab's BC3 normal maps now decode RGB, as stored.
+- *D170, first-use compiles after the SARP preprocess: fixed.* SARP's default is path traced, so the warm-up launch never
+  declared the raster-only passes (transmission background, ray-traced subsurface). The warm-up now runs once per renderer
+  configuration (`$warmupConfigurations` in `scripts\sarp_mo2_task.ps1`: path traced, raster with stochastic lighting, raster
+  with virtual shadow maps, raster with ray-traced shadows and reflections), each declaring its graph's pipelines, which the
+  renderer waits for. Full preprocess then SaveLab (run 20261220_041345): 46 programs, 0 gaps; the first launch 209 requests,
+  0 compiled; and after the D38 change, 0 compiled (run 20261220_045622).
+- *D175, the coverage dispatch's cost per case: measured, owner decision.* Count alone is within the 3% target to 32 cases
+  (path tracer +0.2% at 5, +2.7% at 16 and 32; stochastic flat); the cases' weight is not (the demo's five real programs
+  +6.1%). Cutover D175 has the numbers and the options. The gate's `coverage-c1/c5/c16/c32` cost cases stay (W262).
+- *Harness.* The cost step notes each launch's coverage dispatch case count and reports a pre/post timing whose sides differ
+  as not comparable (D179, open until exercised).
+- *Gate* (run 20261220_050007). ctest 59 of 59; demo `coverage-program-rays`, `record-list-coverage-rays`, `gltf-extensions`,
+  `usd-materials` pass (19 path tracer compiles, `dependency_changed`: this item changed no shader).
+- *Open.* D175 (owner), D179, D180.
 
 #### References (researched 2026-12-17)
 
