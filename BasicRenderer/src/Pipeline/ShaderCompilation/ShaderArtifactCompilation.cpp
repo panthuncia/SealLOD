@@ -246,6 +246,54 @@ br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialDescriptions(
 	return result;
 }
 
+br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialGraphSources(
+	std::span<const std::shared_ptr<const MaterialGraphSource>> sources)
+{
+	LoweredMaterialDescriptions result;
+	std::vector<std::shared_ptr<const MaterialGraphSource>> tried;
+	{
+		std::unordered_set<const MaterialGraphSource*> seen;
+		for (const auto& source : sources) {
+			if (!source || !seen.insert(source.get()).second) continue;
+			tried.push_back(source);
+			if (source->kind != MaterialGraphSourceKind::Skyrim || !source->skyrim.surface.normal.texture.Present()) continue;
+			// Both decodes (the block's form of 0,1,4 and 0,1,2: reconstructZ with channels 0,1,2), the stated one once.
+			for (const bool reconstructZ : { true, false }) {
+				const slab::mg::library::NormalSlot& normal = source->skyrim.surface.normal;
+				const bool stated = normal.texture.channels[0] == 0u && normal.texture.channels[1] == 1u && normal.texture.channels[2] == 2u &&
+					normal.reconstructZ == reconstructZ;
+				if (stated) continue;
+				auto twin = std::make_shared<MaterialGraphSource>(*source);
+				twin->skyrim.surface.normal.reconstructZ = reconstructZ;
+				for (uint8_t i = 0; i < 3u; ++i) twin->skyrim.surface.normal.texture.channels[i] = i;
+				tried.push_back(std::move(twin));
+			}
+		}
+	}
+	result.descriptions = tried.size();
+	std::vector<std::optional<MaterialProgramContent>> lowered(tried.size());
+	std::atomic<std::size_t> gaps{ 0 };
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::LowerMaterialGraphSources", tried.size(), [&](std::size_t index) {
+		br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(*tried[index]);
+		if (!converted.Covered() || !converted.error.empty()) {
+			gaps.fetch_add(1, std::memory_order_relaxed);
+			return;
+		}
+		const MaterialGraphSource& source = *tried[index];
+		MaterialProgramContent content;
+		content.name = source.kind == MaterialGraphSourceKind::Skyrim ? source.skyrim.name
+			: source.kind == MaterialGraphSourceKind::Gltf ? source.gltf.name
+			: source.row ? source.row->name : source.documentMaterial;
+		content.graph = std::make_shared<const slab::mg::MaterialGraph>(std::move(converted.graph));
+		lowered[index] = std::move(content);
+	});
+	for (auto& content : lowered) {
+		if (content) result.content.push_back(std::move(*content));
+	}
+	result.gaps = gaps.load();
+	return result;
+}
+
 std::string br::assets::MaterialProgramArchiveProblem()
 {
 	const auto& store = br::render::BrMaterialProgramSources();

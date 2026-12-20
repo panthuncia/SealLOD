@@ -77,6 +77,10 @@ namespace USDLoader {
     bool SupportsPotentialObjectReyesHeightSidecar(const MaterialDescription& desc);
     std::string BuildMaterialTextureSignature(const MaterialDescription& desc);
     void ApplyBrniflyMaterialMetadata(MaterialDescription& result, const pxr::UsdPrim& prim);
+    // The Skyrim library's shader part (Materials_Overhaul_Plan.md §11.8, OP11.2b) from BRNifly's metadata on `prim`, the mesh
+    // prim ApplyBrniflyMaterialMetadata reads: the shader property's kind, lighting-shader type and flag words, its lighting
+    // attributes, the alpha property and the texture set's paths. nullopt when the prim carries no shader or alpha metadata.
+    std::optional<slab::mg::library::skyrim::ShaderInputs> ReadBrniflySkyrimShader(const pxr::UsdPrim& prim);
     void LoadSourcePathTextures(MaterialDescription& result, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
     void ProcessMaterial(const pxr::UsdShadeMaterial& material, const pxr::UsdStageRefPtr& stage,
         const InMemoryStageOptions& stageOptions, bool isUSDZ, const std::string& directory,

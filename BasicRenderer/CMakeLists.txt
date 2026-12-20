@@ -579,7 +579,11 @@ set(_br_import_shared_files
     "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/MaterialGlint.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Geometry/Mesh.h"
     # Material::ToCacheDescription is what the payload and manifest writers serialize.
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/Integrations/Materials/Store/Material.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Integrations/Materials/Store/Material.cpp"
+    # The material's source they write after it (OP11.2b): MaterialGraphSource and the Skyrim library's argument block.
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Material.h"
+    "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/skyrim/include/MaterialsSkyrim/SkyrimMaterial.h"
+    "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/skyrim/src/SkyrimMaterial.cpp")
 set(_br_import_nif_files
     "${BASICRENDERER_REPO_ROOT}/BRNifly/src/main.cpp"
     "${_br_import_dir}/NIF/NifLoader.cpp"

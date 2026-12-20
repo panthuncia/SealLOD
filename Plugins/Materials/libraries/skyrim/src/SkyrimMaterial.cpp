@@ -181,6 +181,7 @@ namespace slab::mg::library::skyrim {
 			Field(io, l.specularColor);
 			Field(io, l.specularStrength);
 			Field(io, l.refractionStrength);
+			Field(io, l.softLighting); // version 2
 			Field(io, l.rimLightPower);
 			Field(io, l.backLightPower);
 			Field(io, l.subsurfaceRolloff);

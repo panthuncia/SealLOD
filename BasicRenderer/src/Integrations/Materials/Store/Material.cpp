@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <string>
 #include <spdlog/spdlog.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
@@ -312,6 +313,8 @@ namespace {
 }
 
 std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family) {
+    // A Skyrim source is made from its row, the description its block states (W266), with its shader part.
+    if (source.kind == MaterialGraphSourceKind::Skyrim && source.row) return CreateSkyrimShared(*source.row, family, &source.skyrim.shader);
     auto graphSource = std::make_shared<MaterialGraphSource>(source);
     if (graphSource->kind == MaterialGraphSourceKind::Gltf) {
         slab::mg::library::GltfMaterialArguments& g = graphSource->gltf;
@@ -371,6 +374,65 @@ std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSou
     return material;
 }
 
+namespace {
+    std::atomic<uint64_t> g_skyrimSources{ 0 };
+    std::atomic<uint64_t> g_skyrimDescriptionFallbacks{ 0 };
+    std::atomic<uint64_t> g_skyrimTechniqueDifferences{ 0 };
+
+    std::string DescribeTechnique(const TechniqueDescriptor& t) {
+        return std::format("blend {} test {} raster 0x{:x} passes {}", t.alphaBlend, t.alphaTest, static_cast<uint32_t>(t.rasterFlags),
+            t.passes.size());
+    }
+}
+
+std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription& sourceDesc, MaterialSourceFamily family,
+    const slab::mg::library::skyrim::ShaderInputs* shader) {
+    MaterialDescription desc = sourceDesc;
+    desc.sourceFamily = family;
+    // BR_TEST_GLINT_ALL applies to the block as CreateShared applies it to a description.
+    if (const float forcedGlintDensity = TestForcedGlintDensity(); forcedGlintDensity > 0.0f && !desc.glintEnabled) {
+        desc.glintEnabled = true;
+        desc.glint.density = forcedGlintDensity;
+    }
+    auto graphSource = std::make_shared<MaterialGraphSource>();
+    std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> arguments =
+        br::materials::SkyrimArgumentsFromDescription(desc, &graphSource->textures);
+    if (!arguments) {
+        g_skyrimDescriptionFallbacks.fetch_add(1u, std::memory_order_relaxed);
+        return CreateShared(desc);
+    }
+    if (shader) arguments->shader = *shader;
+    // The row is the description's (MaterialGraphSource's comment, W266): every fixed field, the identity and the description
+    // coverage as CreateShared sets them. The program is the block's.
+    std::shared_ptr<Material> material = CreateShared(desc);
+    graphSource->kind = MaterialGraphSourceKind::Skyrim;
+    graphSource->skyrim = std::move(*arguments);
+    graphSource->row = material->m_programSource;
+    material->m_programSource.reset();
+
+    // The technique the program's row traits give (rows from programs, Q4 (a)): its alpha mode, sides and displacement, compared
+    // with the description's (PickTechnique) and a difference counted and logged. The description's is kept (W267): it draws every
+    // alpha-tested material two-sided, the program only one whose diffuse alpha varies (the bound program's raster key then
+    // replaces it, OP6.5, as for a description's row).
+    const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(*graphSource);
+    const slab::mg::MaterialRowTraits traits = slab::mg::DeriveMaterialRowTraits(converted.graph);
+    TechniqueDescriptor technique = TechniqueFromRowTraits(traits);
+    if (traits.displacement) technique.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement;
+    if (!(technique == material->m_technique) || technique.passes != material->m_technique.passes) {
+        g_skyrimTechniqueDifferences.fetch_add(1u, std::memory_order_relaxed);
+        spdlog::debug("Material '{}': its Skyrim program's technique ({}) differs from its description's ({})", desc.name,
+            DescribeTechnique(technique), DescribeTechnique(material->m_technique));
+    }
+    material->m_graphSource = std::move(graphSource);
+    g_skyrimSources.fetch_add(1u, std::memory_order_relaxed);
+    return material;
+}
+
+Material::SkyrimCreationCounts Material::SkyrimCounts() {
+    return { g_skyrimSources.load(std::memory_order_relaxed), g_skyrimDescriptionFallbacks.load(std::memory_order_relaxed),
+        g_skyrimTechniqueDifferences.load(std::memory_order_relaxed) };
+}
+
 void Material::SetUvTransform(const MaterialUvTransform& transform)
 {
     m_uvTransform = transform;
@@ -397,6 +459,26 @@ void Material::SetBaseColor(DirectX::XMFLOAT3 color)
     if (m_graphSource && m_graphSource->kind == MaterialGraphSourceKind::Gltf) {
         auto edited = std::make_shared<MaterialGraphSource>(*m_graphSource);
         edited->gltf.baseColorFactor = { color.x, color.y, color.z, edited->gltf.baseColorFactor[3] };
+        m_graphSource = std::move(edited);
+    }
+    if (m_graphSource && m_graphSource->kind == MaterialGraphSourceKind::Skyrim) {
+        // The block's surface part is the description's (W266): edit the row as a description's source is edited above, and
+        // take the block's values again from it (the shader part and the identity are kept).
+        auto edited = std::make_shared<MaterialGraphSource>(*m_graphSource);
+        if (edited->row) {
+            auto row = std::make_shared<MaterialDescription>(*edited->row);
+            if (row->materialModel == MaterialModel::OpenPBR) {
+                row->openPBR.baseColor = color;
+            } else {
+                row->diffuseColor = { color.x, color.y, color.z, row->diffuseColor.w };
+                row->baseColor.factor = 1.0f;
+            }
+            if (auto arguments = br::materials::SkyrimArgumentsFromDescription(*row)) {
+                arguments->shader = edited->skyrim.shader;
+                edited->skyrim = std::move(*arguments);
+            }
+            edited->row = std::move(row);
+        }
         m_graphSource = std::move(edited);
     }
 }
@@ -436,8 +518,9 @@ void Material::ForEachReferencedTexture(const std::function<void(const std::shar
     visitTexture(m_openPBRTextures.fuzzWeight.texture);
     visitTexture(m_openPBRTextures.fuzzRoughness.texture);
     for (const auto& additional : m_additionalTextures) visitTexture(additional.binding.texture);
-    // A graph source's images (OP9.5, OP9.6b; CS1b): the program binds them, and a graph-sourced row has no fixed slots.
-    if (m_graphSource) {
+    // A graph source's images (OP9.5, OP9.6b; CS1b): the program binds them, and a graph-sourced row has no fixed slots. A Skyrim
+    // source's are its description's slots, visited above.
+    if (m_graphSource && m_graphSource->kind != MaterialGraphSourceKind::Skyrim) {
         for (const auto& [file, texture] : m_graphSource->textures) visitTexture(texture);
     }
 }
@@ -446,7 +529,8 @@ MaterialDescription Material::ToCacheDescription() const
 {
     // A graph-sourced material has no description of its own: a network's or document's is the importer's (the USD manifest stores
     // it beside the source, version 13), a glTF source's names the material only (the scene cache stores its arguments).
-    if (m_graphSource) {
+    // A Skyrim source's row is the description's (W266): it is written back from the row's fields below, as a description's is.
+    if (m_graphSource && m_graphSource->kind != MaterialGraphSourceKind::Skyrim) {
         MaterialDescription desc = m_graphSource->row ? *m_graphSource->row : MaterialDescription{};
         if (!m_graphSource->row) desc.name = m_name;
         for (TextureAndConstant* slot : { &desc.baseColor, &desc.normal, &desc.aoMap, &desc.heightMap, &desc.metallic, &desc.roughness,

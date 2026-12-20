@@ -15,6 +15,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <cstddef>
 #include <optional>
 #include <shared_mutex>
 #include <span>
@@ -776,7 +777,9 @@ fs::path AssetManifestPath()
 // writes different values into the same format needs no bump here.
 // 56: the import converter's fingerprint; every field of Material::ToCacheDescription (source fields, program textures, UV
 // transform, the registered closure kind).
-constexpr std::uint32_t kPayloadCacheVersion = 56u;
+// 57 (OP11.2b): the material's source after its description (WriteMaterialSource: a Skyrim source's argument block, field by
+// field), and OpenPBRMaterialParameters without its padding bytes (D111: payloads of one NIF are byte-identical between runs).
+constexpr std::uint32_t kPayloadCacheVersion = 57u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -1873,6 +1876,62 @@ bool ReadTextureBinding(
     return true;
 }
 
+// OpenPBRMaterialParameters is floats up to its trailing bool (no padding inside it), then the bool: written without the padding
+// after it, which is uninitialised (D111), so equal parameters write equal bytes.
+constexpr std::size_t kOpenPBRParameterFloatBytes = offsetof(OpenPBRMaterialParameters, geometryThinWalled);
+static_assert(kOpenPBRParameterFloatBytes % sizeof(float) == 0u && kOpenPBRParameterFloatBytes + sizeof(bool) <= sizeof(OpenPBRMaterialParameters));
+
+void WriteOpenPBRParameters(BinaryWriter& writer, const OpenPBRMaterialParameters& parameters)
+{
+    writer.Bytes(&parameters, kOpenPBRParameterFloatBytes);
+    writer.Pod(parameters.geometryThinWalled);
+}
+
+bool ReadOpenPBRParameters(BinaryReader& reader, OpenPBRMaterialParameters& parameters)
+{
+    return reader.Bytes(&parameters, kOpenPBRParameterFloatBytes) && reader.Pod(parameters.geometryThinWalled);
+}
+
+// The material's source (version 57, OP11.2b): 0 for a description material, 1 for a Skyrim source followed by its argument
+// block (slab::mg::library::skyrim::WriteSkyrimMaterialArguments). A read keeps the block's shader part and makes the material
+// from the description again (Material::CreateSkyrimShared): the block's surface part is the description's (W266).
+constexpr std::uint8_t kPayloadMaterialSourceDescription = 0u;
+constexpr std::uint8_t kPayloadMaterialSourceSkyrim = 1u;
+
+void WriteMaterialSource(BinaryWriter& writer, const Material& material)
+{
+    const auto source = material.GetGraphSource();
+    if (!source || source->kind != MaterialGraphSourceKind::Skyrim) {
+        writer.Pod(kPayloadMaterialSourceDescription);
+        return;
+    }
+    writer.Pod(kPayloadMaterialSourceSkyrim);
+    std::string bytes;
+    slab::mg::library::skyrim::WriteSkyrimMaterialArguments(source->skyrim, bytes);
+    writer.String(bytes);
+}
+
+bool ReadMaterialSource(BinaryReader& reader, std::optional<slab::mg::library::skyrim::ShaderInputs>& skyrimShader)
+{
+    std::uint8_t kind = 0;
+    if (!reader.Pod(kind)) return false;
+    skyrimShader.reset();
+    if (kind == kPayloadMaterialSourceDescription) return true;
+    if (kind != kPayloadMaterialSourceSkyrim) return false;
+    std::string bytes;
+    slab::mg::library::skyrim::SkyrimMaterialArguments arguments;
+    if (!reader.String(bytes) || !slab::mg::library::skyrim::ReadSkyrimMaterialArguments(bytes, arguments)) return false;
+    skyrimShader = std::move(arguments.shader);
+    return true;
+}
+
+std::shared_ptr<Material> CreatePayloadMaterial(const MaterialDescription& desc,
+    const std::optional<slab::mg::library::skyrim::ShaderInputs>& skyrimShader)
+{
+    return skyrimShader ? Material::CreateSkyrimShared(desc, MaterialSourceFamily::Nif, &*skyrimShader)
+                        : Material::CreateShared(desc, MaterialSourceFamily::Nif);
+}
+
 // Every field of MaterialDescription, so a cached payload lowers as a fresh import does. A field added to
 // MaterialDescription must be added here, to ReadMaterialDescription and to ComputeMaterialHash, with a kPayloadCacheVersion
 // bump.
@@ -1913,7 +1972,7 @@ void WriteMaterialDescription(BinaryWriter& writer, const MaterialDescription& d
     WriteTextureBinding(writer, desc.aoMap, TextureSemantic::AO, false);
     WriteTextureBinding(writer, desc.heightMap, TextureSemantic::Height, false);
     WriteTextureBinding(writer, desc.normal, TextureSemantic::Normal, false, NormalMapConvention::OpenGL);
-    writer.Pod(desc.openPBR);
+    WriteOpenPBRParameters(writer, desc.openPBR);
     writer.Pod(desc.glintEnabled);
     writer.Pod(desc.glint);
     WriteTextureBinding(writer, desc.openPBRTextures.coatColor, TextureSemantic::OpenPBRColor, true);
@@ -2033,7 +2092,7 @@ bool ReadMaterialDescription(
         ReadTextureBinding(reader, desc.aoMap, TextureSemantic::AO, false, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.heightMap, TextureSemantic::Height, false, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.normal, TextureSemantic::Normal, false, textureSearchRoots, loadMaterialTextures) &&
-        reader.Pod(desc.openPBR) &&
+        ReadOpenPBRParameters(reader, desc.openPBR) &&
         reader.Pod(desc.glintEnabled) &&
         reader.Pod(desc.glint) &&
         ReadTextureBinding(reader, desc.openPBRTextures.coatColor, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
@@ -2427,6 +2486,7 @@ bool WritePayloadCache(
             materialHash = ComputeMaterialHash(*mesh->material);
         }
         WriteMaterialDescription(writer, mesh->material->ToCacheDescription());
+        WriteMaterialSource(writer, *mesh->material);
         ClusterLODPrebuiltData prebuiltData = mesh->GetClusterLODPrebuiltData();
         if (prebuiltData.assemblySkeletonArtifact.Empty() && mesh->HasBaseSkin() &&
             mesh->GetBaseSkin()->HasWindSimulationGroups()) {
@@ -2578,12 +2638,14 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     for (std::uint64_t meshIndex = 0; meshIndex < meshCount; ++meshIndex) {
         BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh");
         MaterialDescription desc{};
+        std::optional<slab::mg::library::skyrim::ShaderInputs> skyrimShader;
         ClusterLODPrebuiltData prebuilt{};
         std::shared_ptr<const Mesh::ObjectReyesAtlasBakeData> atlasBakeData;
         std::uint64_t materialHash = 0;
         {
             BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh::ReadMaterialAndPrebuilt");
             if (!ReadMaterialDescription(reader, desc, textureSearchRoots, loadMaterialTextures) ||
+                !ReadMaterialSource(reader, skyrimShader) ||
                 !reader.Pod(materialHash) ||
                 !ReadPrebuilt(reader, prebuilt) ||
                 !ReadObjectReyesAtlasBakeData(reader, atlasBakeData, textureSearchRoots, loadMaterialTextures)) {
@@ -2635,7 +2697,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
         std::shared_ptr<Mesh> mesh;
         {
             BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh::CreateMesh");
-            auto material = Material::CreateShared(desc, MaterialSourceFamily::Nif);
+            auto material = CreatePayloadMaterial(desc, skyrimShader);
             if (desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
                 const auto materialData = material->GetData();
                 spdlog::info(

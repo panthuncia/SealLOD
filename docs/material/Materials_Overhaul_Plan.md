@@ -3476,10 +3476,10 @@ function.
 - *Actors.* SaveLab launches stream statics from the plugins without the game, so they carry no protocol materials. The skin,
   hair and eye functions and OP11.3 are judged on demo fixtures and protocol tests. A game-connected check is an owner question.
 
-#### As built, OP11.2 (in progress: OP11.2a done 2026-12-20, OP11.2b open)
+#### As built, OP11.2 (done 2026-12-20: OP11.2a and OP11.2b)
 
-OP11.2 proved too large for one session, so it is split at a buildable, gate-passing point. **OP11.2a** (the library skeleton)
-is done; **OP11.2b** (the switch itself) is open. Nothing a launch runs changed in OP11.2a: images, program identities and caches
+OP11.2 proved too large for one session, so it is split at a buildable, gate-passing point: **OP11.2a** (the library skeleton)
+and **OP11.2b** (the switch itself), both done. Nothing a launch runs changed in OP11.2a: images, program identities and caches
 cannot move, so its gate is build and ctest (profile `scripts/gates/op11_2.json`, run below).
 
 **OP11.2a, as built.**
@@ -3514,27 +3514,52 @@ cannot move, so its gate is build and ctest (profile `scripts/gates/op11_2.json`
   block build a graph byte-equal to `BuildMaterialDescriptionGraph`'s (`SerializeMaterialGraph`), with the same texture files and
   identity; 6 refused (kinds, terrain).
 
-**OP11.2b, what remains** (in order; the gate's preprocess and SaveLab steps join `op11_2.json`):
-1. `MaterialGraphSourceKind::Skyrim` (`Material.h`): the block in `MaterialGraphSource`; `BuildMaterialGraphSourceGraph` resolves
-   each read's file to its asset (file, colour space), the normal decode from the real format (D38's rule on the block's normal
-   slot) and `baseAlphaVaries` from the asset. Rows from programs (`DeriveMaterialRowTraits`), plus the row traits only the shader
-   part states (vertex alpha flags 1 bit 3, decal bits 26 and 27, z-write flags 2 bit 0): compare `PickTechnique`'s result for
-   every SaveLab material before switching (W158, W160 close here). `ToCacheDescription` returns the identity row.
-2. NIF payload 57 and USD manifest 17 (`NifLoader.cpp` `WriteMaterialDescription`, `USDMaterialCache.*`): the source kind and the
-   block; D111 and W139 close. The block is filled in `ApplyBrniflyMaterialMetadata`'s shared conversion (shader part from the
-   JSON; surface part by the bridge from the importer's description, colour spaces resolved at bind). BRNifly's export gains the
-   missing attributes (`NIFLY/main.cpp`). `ORGMaterialsSkyrim`'s sources join `_br_import_shared_files` (one payload rebuild).
-3. SARP: `AssetBridge` keeps its edit chain on the description for now (`MaterializeStaticMaterialTextures` steps, overrides,
-   atlas binding and bake) and creates the material as a Skyrim source from the edited description through the bridge before
-   `GetOrCreateStaticMaterial`'s `CreateShared` (identities equal by the test above); native edits on the block follow per edit.
-   Trap: the chain starts from `ToCacheDescription()`, which for a graph source returns only the identity row, so until SARP
-   edits the block natively a Skyrim source must keep (or rebuild) the importer's full description for it, or every edit
-   starts from defaults.
-   `StaticMaterialIdentity` schema 23 to 24; `StaticMaterialProgramSources` returns graph sources and the preprocessor
-   (`apps/Preprocessor/Main.cpp`, `LowerMaterialDescriptions`' normal twins) lowers them; `SARPContentMaterialFingerprint` gains
-   the library. The micromap bake reads the program's coverage row (`MaterialCoverage.cpp` `ContentMaterialCoverage`).
-4. Gate: SARP preprocess twice (cold payloads, then warm) and the cache-tree compare; SaveLab census and terrain pre,post with
-   identical program identities, program and row counts, objects and picks.
+**OP11.2b, as built** (provisional choices marked; owner away):
+- *The source kind* (`Material.h`): `MaterialGraphSourceKind::Skyrim`, the block in `MaterialGraphSource::skyrim`. Made by
+  `Material::CreateSkyrimShared(desc, family, shader)`: the bridge fills the block from the finished description (the shader
+  part from the caller, else defaults), `CreateShared` makes the material, and its description becomes the source's `row`.
+  A description the bridge refuses (terrain, a registered kind, additional textures) stays a description material, counted.
+  `CreateFromGraphSource` hands a Skyrim source to it. `MaterialDescriptionRow(programSource, graphSource)` names the row a
+  coverage or offer reads.
+- *Provisional: the row stays the description (W266).* `ToCacheDescription` rebuilds the description from the fields as for a
+  description material (the plan's trap: never the identity row), `SetBaseColor` edits the row and bridges again, coverage and
+  the micromap bake read it (`ContentMaterialCoverage` treats a Skyrim row as description coverage), so micromap identities do
+  not move. W158 and W160 stay open, tied to W266.
+- *Provisional: the technique stays the description's (W267).* The program's row traits (`DeriveMaterialRowTraits`) are
+  compared with `PickTechnique` for every material and the difference counted (`Material::SkyrimCounts`): over SaveLab's 41.6k
+  static materials 4958 differ, all of the seen ones alpha-tested materials that `PickTechnique` draws two-sided (raster 0x3)
+  and the traits one-sided (0x1). The flag-only traits (vertex alpha, decal bits, z-write) are not in the program yet. The
+  owner decides the alpha-test sidedness rule; OP11.4 joins the flag traits.
+- *Bind* (`BuildMaterialGraphSourceGraph`): each surface read's file binds to the run's asset (colour space from the asset),
+  `baseAlphaVaries` from the asset's alpha, then `BuildSkyrimMaterial`. The normal decode follows D38's rule:
+  `MaterialManager` waits for a Skyrim source's normal texture shape and sets `reconstructZ` from the real format.
+- *Converter:* NIF payload 57 writes the description, then the source (0 description, 1 Skyrim and the block); a read keeps
+  the shader part and makes the material again through `CreateSkyrimShared`. `OpenPBRSurface` is written up to its last field
+  (D111 closed by construction: no padding bytes). USD manifest 17 stores a Skyrim source; a BRNifly mesh prim's material is a
+  Skyrim source with the shape's shader part (`ReadBrniflySkyrimShader`; W139 closed). BRNifly exports `softLighting` and
+  `textureClampMode`; `kSkyrimArgumentsVersion` 2 adds `softLighting` (W268: Fallout 4 fields and what PyNifly does not expose
+  stay default). `Material.h` and the library join `_br_import_shared_files`.
+- *SARP:* `AssetBridge::GetOrCreateStaticMaterial` makes every static material through `CreateSkyrimShared` after the edit
+  chain (W269: default shader part). The preprocessor lowers the graph sources too (`LowerMaterialGraphSources`, normal twins
+  in both decodes) and prints the counts. **Provisional: `StaticMaterialIdentity` stays at schema 23:** no layout SARP stores
+  changed, and a bump would only turn every recipe cold; the bump moves to the stage that carries the shader part through the
+  recipe (OP11.4). The library joins `SARPContentMaterialFingerprint`. The micromap bake is unchanged (above).
+- *Test switch:* `BR_TEST_SKYRIM_SOURCE_OFF=1` makes the bridge refuse everything, so every Skyrim source falls back to the
+  description path in one build and one cache generation (`SkyrimArgumentsFromDescription`; the file is in no runtime cache's
+  fingerprint). The gate's SaveLab pre side now takes `--pre-env`.
+- *Gate* (profile `op11_2b`): build and ctest 60/60 (runs 20261220_062118, 20261220_064845). SARP preprocess cold (payload
+  rebuild, 452 s, run 20261220_060915: 0 gaps, 0 failed compiles, Skyrim sources 41592, fallbacks 0) then warm (run
+  20261220_061859): cache trees identical, 100333 files, except `preprocess/merge_regions.bin` (the manifest's build
+  statistics; every region reused). HEAD's host cannot read payload 57 (its pre side re-converts and loses 1552 merged meshes,
+  run 20261220_062118), so pre,post is an **A/B of one build**: the pre side with `BR_TEST_SKYRIM_SOURCE_OFF=1` (run
+  20261220_064348, after a payload regeneration with the source on, run 20261220_064225): census and terrain objects 17049 =
+  17049, programs 13 = 13, rows 5311/5312 and 5307/5310 (D90's load-order spread), all 9 picks match, EvaluateMaterialGroupsPass
+  within 3%, terrain captures differ from each other no more than two launches of one side do (lit HDR mean 1e-5, 3.6% of
+  pixels). Program identity sets equal (runs 20261220_063018 and 20261220_063105). A preprocess and census with the switch on
+  both sides (runs 20261220_063741, 20261220_063859) give the same counts.
+- *Found:* the census counts moved from the old reference (16873 objects, 15 programs, 3814 rows) with this payload
+  generation, independently of the Skyrim source (the switch's runs above): **D181**, open. The preprocess's program count
+  varies between runs of one build (48, 46, 45) with its known-usage inputs; not a defect of this stage.
 
 #### 11.8.5 Owner questions (decided provisionally as recommended, 2026-12-20, owner away; §13)
 
@@ -3887,6 +3912,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP10 close-out | Done 2026-12-19 | **Work (§11's OP10 row, §11.7's nine stages), delivered:** anisotropy and the thin film completed (VNDF sampling, Cocco 2024's image-based light, OpenPBR and standard_surface inputs; OP10.1); F82 and the coat's effect on the base (OP10.2); haze as `br_haze`, glint image-based light (off by default for its cost) and D133's one-closure pixel list (OP10.3); the interior contract (transmission lobe, `INTERIOR`, layout 9; OP10.4); thin-walled and diffuse transmission and the thin medium's offline half (OP10.5); volumetric subsurface with the local fallback and the path tracer's walk (OP10.6), the hybrid on hardware ray tracing (OP10.7) and the screen-space pass without it (OP10.8; layout 11); specular transmission with Beer-Lambert volumes and hero-wavelength dispersion in the path tracer, and raster's forward refraction from the transmission background pyramid (OP10.9, D160, D164). **Gate criteria (§11.7's stage table):** each stage's fixtures judged raster against the path tracer with recorded allowances (`translucency`, `subsurface*`, `transmission`, `gltf-extensions`' optical rows, `blend-draws`); costs recorded against Q5 (D157, D163, W176 over it: Q5 is measure, not block); not met: the thin medium's GPU side (D139) and inline-ray straight-through (D168), both owner decisions (Handoff §6.1). **Full gate** (`--profile full`, run 20261219_153514; pre bundle HEAD da434fe retaken with `--git-head`, run 20261219_151304): full preprocess 46 programs 0 gaps; demo preprocess 0 gaps; ctest 198 of 198; SaveLab `terrain`, `terrain-pt` (against the retaken reference), `terrain-rays` pass (WARNs are D90's load-order counts); census and `terrain-grass` passed on rerun (runs 20261219_162814, 20261219_162634) after two findings below; hdr-noise passes; cost: two small passes over the 3% rule in `coverage` (stochastic `RasterizeClusters1` 0.102-0.105 against 0.097-0.099 ms, `MaterialOverlayComposeForm` 0.021 against 0.020 ms): pre and post are the same commit, so launch spread; the first pre launch of `coverage` hit the 60 s limit and was not timed. **Fixed at the close-out:** D169, SARP grass's canonical surface resolve did not declare `Materials::Slab::DielectricAlbedo` (OP10.9's fifth closure table), so every `terrain-grass` launch failed to record its graph (`GrassRenderExtension.cpp`). **Failures left, each an open row:** demo `terrain`, `terrain-rays`, `terrain-displacement` (D134) and `displacement`, `displacement-rays` (D151): deterministic, cause unknown, owner's call; `blend` steps (D172); the census pose's first launch compiling four pass pipelines (D170) and `contributor-coat`'s first launch two (D171), each once. **References retaken** (backup `build/materials_gate/reference_backup_20261219_op10`): SaveLab `terrain-pt` (D155, owner-approved; the path tracer's sampling changed since OP10.4: per-pixel 10% mean difference, mean ratio 1.000; run 20261219_153329); demo `baselines` (`sky_sun`: the sheets drawn in raster since D141's raster half and opaque in the path tracer since D164, D166) and `coverage-program-avboit` (stochastic: the blended card's solid ray traced shadow since D164, D166), both from the full gate's captures (run 20261219_162946). `transmission_sphere` is in no reference (the `gltfext` layout is no gate scenario; `gltf-extensions` is judged raster against the path tracer). **D163:** measured on a glTF transmission card (cost cases `optical-transmission-gltf` and `-opaque`): the forward shade 3.34 ms deferred_vsm, 2.60 ms stochastic on a full-view card, about 1.0 ms of it the refraction; recorded. **Rows:** removed as fixed or closed D46, D135, D137, D141, D142, D155, D159, D160, D161, D164, D165, W19, W32, W192 (superseded by W228), W237; W179, W180, W205 and W235 re-stated; opened D170-D172. The classification of every open row is in the Handoff's §6.1 and this section's "what is left" list (§11.7). |
 | OP11 staging (Skyrim content) | Planned 2026-12-20 (§11.8); OP11 Q1-Q12 decided provisionally as recommended, owner away (§13) | Renumbered from OP10 on 2026-12-17. Seven stages: OP11.1 the census, OP11.2 the source switch (identical images), OP11.3 protocol materials, OP11.4 and OP11.5 the Skyrim functions, OP11.6 costs (conditional), OP11.7 the close-out. |
 | OP11.1 (census) | Done 2026-12-20 | §11.8 "As built, OP11.1". Offline, from the NIFs a SaveLab r20 launch loaded (1,852 models, 5,213 shapes). DEFAULT is 98.8% of placed shapes, then ENVMAP, GLOWMAP and MULTILAYERPARALLAX at 0.2% each. SaveLab has no parallax-type, CS PBR or actor content. Soft lighting covers 35% of placed shapes, and 81% of alpha-tested placements carry vertex alpha. Grouping amended, provisionally: `skyrim_envmap` to OP11.4, `skyrim_pbr` to OP11.5. |
+| OP11.2 (the source switch) | Done 2026-12-20 (OP11.2a, OP11.2b) | §11.8 "As built, OP11.2". SaveLab's static materials, payload NIF shapes and BRNifly USD prims are Skyrim graph sources whose program equals the description's; payload 57, manifest 17, D111 and W139 closed. Provisional: row stays the description (W266), technique stays the description's (W267), schema stays 23. Gate `op11_2b` as an A/B of one build (`BR_TEST_SKYRIM_SOURCE_OFF`): counts, program identities and picks identical, captures within launch noise. Opened D181 (counts moved from the old reference with the payload generation), W264-W269. |
 
 Open issues (not blocking a gate):
 

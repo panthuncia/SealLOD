@@ -140,6 +140,12 @@ bool ReadInput(Reader& in, slab::mg::ProceduralInput& value) {
 
 void WriteSource(Writer& out, const MaterialGraphSource& source) {
 	out.Pod(source.kind);
+	if (source.kind == MaterialGraphSourceKind::Skyrim) { // version 17
+		std::string bytes;
+		slab::mg::library::skyrim::WriteSkyrimMaterialArguments(source.skyrim, bytes);
+		out.String(bytes);
+		return;
+	}
 	const slab::mg::ProceduralGraph& g = source.network;
 	out.String(g.name); out.String(g.type);
 	out.Pod(static_cast<std::uint32_t>(g.inputs.size()));
@@ -162,7 +168,12 @@ void WriteSource(Writer& out, const MaterialGraphSource& source) {
 
 bool ReadSource(Reader& in, MaterialGraphSource& source) {
 	constexpr std::uint32_t kMaxItems = 1u << 16;
-	if (!in.Pod(source.kind) || (source.kind != MaterialGraphSourceKind::Network && source.kind != MaterialGraphSourceKind::Document)) return false;
+	if (!in.Pod(source.kind)) return false;
+	if (source.kind == MaterialGraphSourceKind::Skyrim) {
+		std::string bytes;
+		return in.String(bytes) && slab::mg::library::skyrim::ReadSkyrimMaterialArguments(bytes, source.skyrim);
+	}
+	if (source.kind != MaterialGraphSourceKind::Network && source.kind != MaterialGraphSourceKind::Document) return false;
 	slab::mg::ProceduralGraph& g = source.network;
 	std::uint32_t count = 0;
 	if (!in.String(g.name) || !in.String(g.type) || !in.Pod(count) || count > kMaxItems) return false;

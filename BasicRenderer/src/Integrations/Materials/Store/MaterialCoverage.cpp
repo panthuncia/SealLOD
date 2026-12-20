@@ -47,7 +47,7 @@ namespace br::render {
 		// MaterialData's form: the linear part minus identity and the offset (BuildMaterialUvTransformGpu).
 		coverage.transform = { 1.0f + data.uvTransformLinearDelta.x, data.uvTransformLinearDelta.y, data.uvTransformOffset.x,
 			data.uvTransformLinearDelta.z, 1.0f + data.uvTransformLinearDelta.w, data.uvTransformOffset.y };
-		coverage.uvSet = DescriptionCoverageUvSet(material.GetProgramSource().get(), data.materialFlags);
+		coverage.uvSet = DescriptionCoverageUvSet(MaterialDescriptionRow(material.GetProgramSource(), material.GetGraphSource()), data.materialFlags);
 		if ((data.materialFlags & MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE) != 0u) coverage.reads.push_back({ material.GetBaseColorTexture(), 3u });
 		if ((data.materialFlags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u) coverage.reads.push_back({ material.GetOpacityTexture(), 3u });
 		return coverage;
@@ -85,8 +85,10 @@ namespace br::render {
 		const std::shared_ptr<const MaterialDescription> source = material.GetProgramSource();
 		const std::shared_ptr<const MaterialGraphSource> graphSource = material.GetGraphSource();
 		if (!source && !graphSource) return DescriptionMaterialCoverage(material);
-		// A graph-sourced row has no description coverage (CS1b): without its program's row it tests nothing (no micromaps).
-		const auto fallback = [&] { return graphSource ? MaterialCoverage{} : DescriptionMaterialCoverage(material); };
+		// A graph-sourced row has no description coverage (CS1b): without its program's row it tests nothing (no micromaps). A
+		// Skyrim source's row is its description's (OP11.2b, W266), coverage included, so it is judged as a description's.
+		const bool descriptionCoverage = MaterialDescriptionRow(source, graphSource) != nullptr;
+		const auto fallback = [&] { return descriptionCoverage ? DescriptionMaterialCoverage(material) : MaterialCoverage{}; };
 		const br::materials::MaterialDescriptionGraph converted = source ? br::materials::BuildMaterialDescriptionGraph(*source)
 			: br::materials::BuildMaterialGraphSourceGraph(*graphSource);
 		if (converted.gaps != 0u) return fallback();
@@ -97,7 +99,7 @@ namespace br::render {
 		const auto textures = CoverageRowTextures(row, compiled.instance, converted.textures);
 		auto coverage = ProgramMaterialCoverage(*compiled.program, row, textures);
 		if (!coverage) return fallback();
-		if (graphSource) return *coverage;
+		if (!descriptionCoverage) return *coverage;
 		MaterialCoverage description = DescriptionMaterialCoverage(material);
 		// The program's row computes the description's coverage: the material table then keeps the description's micromap identity
 		// (MaterialManager::BuildCoverageRow), so the bake takes the description's exact values rather than the derived ones.

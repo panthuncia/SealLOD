@@ -631,6 +631,17 @@ namespace br::materials {
 
 	std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> SkyrimArgumentsFromDescription(const MaterialDescription& description,
 		std::map<std::string, std::shared_ptr<TextureAsset>>* textures) {
+		// Test switch (OP11.2b): BR_TEST_SKYRIM_SOURCE_OFF=1 refuses every description, so Material::CreateSkyrimShared falls back to
+		// the description path: an A/B of the Skyrim source on one build and one cache generation (this file is in no runtime
+		// cache's fingerprint).
+		static const bool skyrimSourceOff = [] {
+			char* value = nullptr;
+			size_t length = 0;
+			const bool off = _dupenv_s(&value, &length, "BR_TEST_SKYRIM_SOURCE_OFF") == 0 && value != nullptr && value[0] == '1';
+			free(value);
+			return off;
+		}();
+		if (skyrimSourceOff) return std::nullopt;
 		Converter converter(description);
 		auto args = converter.Skyrim();
 		if (args && textures) {
@@ -792,6 +803,38 @@ namespace br::materials {
 				}
 			}
 			FinishSourceGraph(source, result);
+			return result;
+		}
+		if (source.kind == MaterialGraphSourceKind::Skyrim) {
+			// The block's reads resolved to this run's assets (OP11.2b): each file to its asset's name (as the description's slot
+			// names it, SkyrimArgumentsFromDescription), the diffuse's alpha variation from the asset. A read with no asset keeps its
+			// file and binds nothing, as a description's source path does. The normal decode was set from the real format before
+			// this (D38, MaterialManager::NormalizeContentNormalChannels); colour spaces are the block's (the asset's, or the slot's
+			// stated one).
+			MaterialDescriptionGraph result;
+			slab::mg::library::skyrim::SkyrimMaterialArguments a = source.skyrim;
+			std::map<std::string, std::shared_ptr<TextureAsset>> files;
+			const auto bind = [&](library::TextureSlot& slot) -> std::shared_ptr<TextureAsset> {
+				if (!slot.Present()) return nullptr;
+				const auto found = source.textures.find(slot.file);
+				const std::shared_ptr<TextureAsset> asset = found != source.textures.end() ? found->second : nullptr;
+				// The description's name for it: the asset's file, else the name the block already has (its source path or address).
+				if (asset && !asset->Meta().filePath.empty()) slot.file = asset->Meta().filePath;
+				files.emplace(slot.file, asset);
+				return asset;
+			};
+			slab::mg::library::skyrim::SurfaceInputs& s = a.surface;
+			const std::shared_ptr<TextureAsset> base = bind(s.base);
+			for (library::TextureSlot* slot : { &s.metalness, &s.roughness, &s.emission, &s.normal.texture, &s.occlusion, &s.coatWeight,
+					 &s.coatColor, &s.coatRoughness, &s.fuzzWeight, &s.fuzzColor, &s.fuzzRoughness, &s.height, &s.opacity }) {
+				bind(*slot);
+			}
+			s.baseAlphaVaries = base && !base->Meta().alphaIsAllOpaque;
+			result.graph = slab::mg::library::skyrim::BuildSkyrimMaterial(a);
+			result.arguments = slab::mg::library::skyrim::SkyrimSurfaceArguments(a);
+			for (const MaterialGraphImage& image : MaterialGraphImages(result.graph)) {
+				if (const auto found = files.find(image.file); found != files.end()) result.textures.emplace(found->first, found->second);
+			}
 			return result;
 		}
 		MaterialDescriptionGraph result;

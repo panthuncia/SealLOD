@@ -52,6 +52,7 @@ namespace {
 		l.specularColor = { 0.9, 0.8, 0.7 };
 		l.specularStrength = 2.5;
 		l.refractionStrength = 0.125;
+		l.softLighting = 0.4;
 		l.rimLightPower = 2.0;
 		l.backLightPower = 0.5;
 		l.subsurfaceRolloff = 0.3;

@@ -507,6 +507,9 @@ namespace USDLoader {
             source.twoSided = PickDescriptionDoubleSided(resolvedDesc);
             source.row = std::make_shared<const MaterialDescription>(resolvedDesc);
             runtimeMaterial = Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd);
+        } else if (const auto skyrimShader = meshPrim ? ReadBrniflySkyrimShader(meshPrim) : std::nullopt) {
+            // A converted NIF's shape (BRNifly's metadata, OP11.2b; W139): a Skyrim source, its shader part the shape's.
+            runtimeMaterial = Material::CreateSkyrimShared(resolvedDesc, MaterialSourceFamily::Usd, &*skyrimShader);
         } else {
             runtimeMaterial = Material::CreateShared(resolvedDesc, MaterialSourceFamily::Usd);
         }

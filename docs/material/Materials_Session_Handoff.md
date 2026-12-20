@@ -37,7 +37,8 @@ still accurate except where §0 says otherwise.
   - `build/materials_gate/pre` is HEAD 49b7686e (run 20261220_012029, taken with `--git-head`), fix 4's A/B baseline.
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
 - **Disk:** 83 GB free on C:. The runs directory holds 81 runs, all marked KEEP.
-- **Next free numbers:** D181 and W266 (OP11.2a added W264 and W265). Before that: D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
+- **Next free numbers:** D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+  (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 
 ### 0.2 Work queue, in order (owner's decisions of 2026-12-19)
@@ -86,6 +87,16 @@ still accurate except where §0 says otherwise.
    (`SkyrimMaterialTests`; `MaterialDescriptionGraphTests` "skyrim": 415 descriptions build byte-equal graphs), the boundary audit
    refuses "skyrim" in the generic module. No runtime caller yet, so no launch changed; gate `op11_2` (build, ctest). W264, W265.
    **Next: OP11.2b**, the switch itself (the plan's four numbered items, with the `ToCacheDescription` trap).
+7. **OP11.2b, the source switch: done 2026-12-20, uncommitted** (plan §11.8 "As built, OP11.2"). SARP's static materials,
+   payload NIF shapes and BRNifly USD prims are `MaterialGraphSourceKind::Skyrim` sources (`Material::CreateSkyrimShared`);
+   NIF payload 57 and USD manifest 17 store the source; D111 and W139 closed. Provisional (owner away): the row stays the
+   description (W266), the technique stays the description's (W267: 4958 of 41.6k statics differ, alpha-tested sidedness),
+   `StaticMaterialIdentity` stays 23, statics carry a default shader part (W269), BRNifly's export limits (W268). Test switch
+   `BR_TEST_SKYRIM_SOURCE_OFF=1`; the gate's SaveLab pre side takes `--pre-env`. Gate `op11_2b` as an A/B of one build (HEAD
+   cannot read payload 57): identical counts, program identities and picks; captures within launch noise. **Open: D181**, the
+   census counts moved from the old reference with the payload regeneration, not with the source (owner: retake the reference
+   or bisect with a HEAD generation). **Owner decisions pending:** W267's alpha-test sidedness rule, D181, the schema-24 timing.
+   **Next: OP11.3.**
 
 ### 0.3 Build-time census (gate runs 2026-12-17 22:53 to 2026-12-20 01:23)
 

@@ -21,6 +21,7 @@
 #include <optional>
 #include <SlabCore/MaterialLibrary.h>
 #include <SlabCore/MaterialProcedurals.h>
+#include <MaterialsSkyrim/SkyrimMaterial.h>
 
 class TextureFactory;
 
@@ -30,6 +31,8 @@ enum class MaterialGraphSourceKind : uint8_t {
     Network,  // a UsdShade network of MaterialX nodes (OP9.6): slab::mg::BuildSurfaceNetwork of `network` at `shaderNode`
     Document, // a MaterialX document a USD shader names by its sourceAsset (OP9.6): material `documentMaterial` of `document`,
               // loaded through the materials module's loader (ORGMaterialsMtlx, owner Q1)
+    Skyrim,   // the Skyrim library's argument block (OP11.2b): slab::mg::library::skyrim::BuildSkyrimMaterial of `skyrim`
+              // (Material::CreateSkyrimShared)
 };
 
 // A material made from a source, not from a MaterialDescription (Materials_Overhaul_Plan.md §11.5 OP9.5, OP9.6, OD10; the
@@ -44,17 +47,34 @@ enum class MaterialGraphSourceKind : uint8_t {
 // the record flags (EvaluateProxyArguments). `twoSided` is the mesh's: USD states the sides on the gprim, not the material.
 // A network's or document's `row` names the material (name, source identity, semantic family, diagnostics) and is what
 // ToCacheDescription returns; nothing that is drawn comes from it.
+//
+// A Skyrim source (OP11.2b) is the exception, until hosts edit the argument block natively (Materials_Cutover.md W266): its
+// `row` is the full description the block was made from (SkyrimArgumentsFromDescription), so ToCacheDescription returns what
+// a host's edit chain and the content caches start from, and the row's fixed data (texture slots, flags, the object Reyes height,
+// the description coverage and its micromap identity) is the description's. Its program is built from `skyrim` alone, each read
+// resolved at bind (BuildMaterialGraphSourceGraph: the asset's file, the base colour's alpha variation; the normal decode from
+// the real format, MaterialManager::NormalizeContentNormalChannels). Its technique stays the description's (W267).
 struct MaterialGraphSource {
     MaterialGraphSourceKind kind = MaterialGraphSourceKind::Gltf;
     slab::mg::library::GltfMaterialArguments gltf;
+    slab::mg::library::skyrim::SkyrimMaterialArguments skyrim;
     slab::mg::ProceduralGraph network;
     uint32_t shaderNode = 0;
     std::string document;
     std::string documentMaterial;
     bool twoSided = false; // the mesh draws both sides whatever the material says (OR-ed into the graph's)
-    std::shared_ptr<const MaterialDescription> row; // Network and Document: the importer's description (the material's identity)
+    std::shared_ptr<const MaterialDescription> row; // Network and Document: the importer's description (the material's identity);
+                                                    // Skyrim: the full description the block was made from
     std::map<std::string, std::shared_ptr<TextureAsset>> textures;
 };
+
+// The description a row's fixed data and description coverage come from: a description material's program source, or a Skyrim
+// source's row (MaterialGraphSource's comment); null for other graph sources.
+inline const MaterialDescription* MaterialDescriptionRow(const std::shared_ptr<const MaterialDescription>& programSource,
+    const std::shared_ptr<const MaterialGraphSource>& graphSource) {
+    if (programSource) return programSource.get();
+    return graphSource && graphSource->kind == MaterialGraphSourceKind::Skyrim ? graphSource->row.get() : nullptr;
+}
 
 struct TransparencyPick { bool isTransparent = false; bool masked = false; };
 
@@ -325,6 +345,22 @@ public:
     // the coverage row tests nothing and no micromap answers for it. A glTF source's twoSided is set to BasicRenderer's rule
     // first (glTF doubleSided, or a base colour texture whose alpha is not all opaque), so the program and the row follow it.
     static std::shared_ptr<Material> CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family);
+    // A Skyrim material (Materials_Overhaul_Plan.md §11.8, OP11.2b): `desc` as the Skyrim library's argument block (the surface
+    // part and identity from the description, BasicRenderer's SkyrimArgumentsFromDescription; the shader part `shader`'s when
+    // given), a MaterialGraphSourceKind::Skyrim source whose row is the description (MaterialGraphSource's comment). Its program
+    // equals the description's (one br_openpbr_surface call, skyrim_default). What the block cannot state (terrain, a
+    // registered closure kind, additional textures) is a description material, as CreateShared makes it (counted in
+    // SkyrimCounts).
+    static std::shared_ptr<Material> CreateSkyrimShared(const MaterialDescription& desc, MaterialSourceFamily family,
+        const slab::mg::library::skyrim::ShaderInputs* shader = nullptr);
+    // Counts for a host's report: Skyrim sources made, descriptions the block refused, and Skyrim sources whose program's row
+    // traits (alpha mode, sides, displacement) give another technique than the description's (PickTechnique, which is kept: W267).
+    struct SkyrimCreationCounts {
+        uint64_t sources = 0;
+        uint64_t descriptionFallbacks = 0;
+        uint64_t techniqueDifferences = 0;
+    };
+    static SkyrimCreationCounts SkyrimCounts();
     ~Material();
     // Keeps the description for content programs and its content family (CreateShared from a description calls it).
     void RecordProgramSource(const MaterialDescription& desc);

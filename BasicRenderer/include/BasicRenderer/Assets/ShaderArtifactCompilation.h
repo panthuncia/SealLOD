@@ -11,6 +11,7 @@
 
 struct ShaderVariantRequest;
 struct MaterialDescription;
+struct MaterialGraphSource;
 namespace slab::mg {
 	struct MaterialGraph;
 	class ProviderRegistry;
@@ -68,6 +69,10 @@ struct LoweredMaterialDescriptions {
 	std::size_t gaps = 0;         // not covered by the library function (they keep their variant at runtime too)
 };
 LoweredMaterialDescriptions LowerMaterialDescriptions(std::span<const std::shared_ptr<const MaterialDescription>> descriptions);
+// Graph sources lowered as a content bind lowers them (BuildMaterialGraphSourceGraph): each once, and a Skyrim source (OP11.2b)
+// with a normal read also in both decodes, as LowerMaterialDescriptions' twins (the bind sets the decode from the normal
+// texture's real format, MaterialManager::NormalizeContentNormalChannels). Graphs that do not build are counted as gaps.
+LoweredMaterialDescriptions LowerMaterialGraphSources(std::span<const std::shared_ptr<const MaterialGraphSource>> sources);
 // Each material of a glTF file as a bind lowers it from its glTF arguments (GlTFLoader::MaterialGraphSourcesOfFile), so a
 // preprocess knows the programs of the current glTF builder. Throws when the file does not load.
 LoweredMaterialDescriptions LowerGltfFileMaterials(const std::string& filePath);

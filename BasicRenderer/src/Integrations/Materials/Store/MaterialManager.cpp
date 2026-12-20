@@ -49,6 +49,18 @@
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "BasicRenderer/Assets/Material.h"
 
+
+namespace {
+	// A Skyrim source's normal map (OP11.2b): its block's normal read's asset, the texture whose real format sets the decode (D38).
+	std::shared_ptr<TextureAsset> SkyrimNormalTexture(const MaterialGraphSource* source) {
+		if (!source || source->kind != MaterialGraphSourceKind::Skyrim) return nullptr;
+		const slab::mg::library::TextureSlot& slot = source->skyrim.surface.normal.texture;
+		if (!slot.Present()) return nullptr;
+		const auto found = source->textures.find(slot.file);
+		return found != source->textures.end() ? found->second : nullptr;
+	}
+}
+
 namespace {
 	// Whether a bound program's raster key replaces its material's (OP6.5; MaterialManager::UpdateRowRasterKeys): not a blended,
 	// displacing or programmable-coverage program, which draw in buckets of their own (forward, Reyes, coverage).
@@ -790,7 +802,7 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 	// flushes whenever it flushes, so a material whose description took its normal decode from a predicted format converted
 	// to the reconstructed-Z decode on one launch and to the RGB decode on the next. Offer once the normal texture's shape is
 	// known, with the description's normal channels taken from that format (NormalizeContentNormalChannels).
-	const std::shared_ptr<TextureAsset> normalTexture = offered.source ? offered.source->normal.texture : nullptr;
+	const std::shared_ptr<TextureAsset> normalTexture = offered.source ? offered.source->normal.texture : SkyrimNormalTexture(offered.graphSource.get());
 	auto post = [this](ContentCompileJob job) {
 		NormalizeContentNormalChannels(job);
 		PostMaterialMutation([this, job = std::move(job)]() mutable {
@@ -820,9 +832,11 @@ void MaterialManager::NormalizeContentNormalChannels(ContentCompileJob& job) {
 	// decodes the RGB it stores. Every producer derives 0,1,4 from the format alone (SARP's AssetBridge and MaterialBridge, the
 	// NIF and USD importers, terrain), but may have read a stand-in or predicted format: SaveLab's BC3 normal maps were
 	// described with 0,1,4 when processing predicted BC5 and with 0,1,2 when the header had been read (D38).
-	if (!job.source || !job.source->normal.texture) return;
+	const std::shared_ptr<TextureAsset> skyrimNormal = job.source ? nullptr : SkyrimNormalTexture(job.graphSource.get());
+	const std::shared_ptr<TextureAsset> normalTexture = job.source ? job.source->normal.texture : skyrimNormal;
+	if (!normalTexture) return;
 	bool twoChannel = false;
-	switch (job.source->normal.texture->Format()) {
+	switch (normalTexture->Format()) {
 	case rhi::Format::BC5_UNorm:
 	case rhi::Format::BC5_SNorm:
 	case rhi::Format::R8G8_UNorm:
@@ -831,6 +845,20 @@ void MaterialManager::NormalizeContentNormalChannels(ContentCompileJob& job) {
 		break;
 	default:
 		break;
+	}
+	if (skyrimNormal) {
+		// A Skyrim source (OP11.2b) states the decode as its block's normal read does (SkyrimArgumentsFromDescription): 0,1,4
+		// is reconstructZ with channels 0,1,2. The same rule as the description's below, on the block.
+		const slab::mg::library::NormalSlot& normal = job.graphSource->skyrim.surface.normal;
+		const bool described = normal.reconstructZ && normal.texture.channels[0] == 0u && normal.texture.channels[1] == 1u;
+		if (twoChannel != described) {
+			auto edited = std::make_shared<MaterialGraphSource>(*job.graphSource);
+			slab::mg::library::NormalSlot& n = edited->skyrim.surface.normal;
+			n.reconstructZ = twoChannel;
+			for (uint8_t i = 0; i < 3u; ++i) n.texture.channels[i] = i;
+			job.graphSource = std::move(edited);
+		}
+		return;
 	}
 	const std::vector<uint32_t> reconstructedZ{ 0u, 1u, 4u };
 	const std::vector<uint32_t>& channels = job.source->normal.channels;
@@ -1146,8 +1174,9 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 		bool differs = false;
 		const PerMaterialCoverageCB row = BuildCoverageRow(materialSlot, m_materialUploadSignatures[materialSlot].materialData, &differs);
 		if (row.source == kMaterialCoverageSourceDescription && result.coverage.test && !result.coverage.reads.empty()) ++stats.coverageUnresolved;
-		// A graph-sourced row has no description coverage to differ from (CS1b): its row tests nothing until the program binds.
-		if (differs && !result.job.graphSource) {
+		// A graph-sourced row has no description coverage to differ from (CS1b): its row tests nothing until the program binds. A
+		// Skyrim source's row is its description's (OP11.2b), so it is compared as a description's.
+		if (differs && MaterialDescriptionRow(result.job.source, result.job.graphSource)) {
 			++stats.coverageDiffers;
 			spdlog::info("Material programs: '{}' coverage differs from the description's (factor {} cutoff {} reads {}; description factor {} cutoff {} reads {})",
 				result.job.name, row.factor, row.cutoff, row.reads & kMaterialCoverageReadCountMask,
@@ -1703,7 +1732,7 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	// is active (m_activeMaterialsByID), so the active material cannot supply it.
 	signature.techniqueRasterFlags = row.techniqueRasterFlags;
 	signature.techniqueBlend = row.techniqueBlend;
-	signature.descriptionCoverageUvSet = br::render::DescriptionCoverageUvSet(row.programSource.get(), row.base.materialFlags);
+	signature.descriptionCoverageUvSet = br::render::DescriptionCoverageUvSet(MaterialDescriptionRow(row.programSource, row.graphSource), row.base.materialFlags);
 	UpdateRowRasterKeys(row.materialSlot);
 	JournalMaterialRow(row.materialSlot);
 	m_rowsApplied.fetch_add(1, std::memory_order_relaxed);

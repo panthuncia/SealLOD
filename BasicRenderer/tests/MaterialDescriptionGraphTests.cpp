@@ -779,6 +779,15 @@ namespace {
 			Require(slab::mg::SerializeMaterialGraph(skyrim::BuildSkyrimMaterial(stored)) == slab::mg::SerializeMaterialGraph(g.graph),
 				what + ": skyrim_default's graph differs from the description's");
 			Require(textures.size() == g.textures.size(), what + ": the same texture files");
+			// OP11.2b: the block as a graph source (MaterialGraphSourceKind::Skyrim) binds the same graph and files.
+			MaterialGraphSource source;
+			source.kind = MaterialGraphSourceKind::Skyrim;
+			source.skyrim = stored;
+			source.textures = textures;
+			const MaterialDescriptionGraph bound = br::materials::BuildMaterialGraphSourceGraph(source);
+			Require(slab::mg::SerializeMaterialGraph(bound.graph) == slab::mg::SerializeMaterialGraph(g.graph),
+				what + ": the Skyrim source's bound graph differs from the description's");
+			Require(bound.textures.size() == g.textures.size(), what + ": the Skyrim source binds the same texture files");
 			Require(stored.identity.sourceMaterialIdentity == desc.sourceMaterialIdentity && stored.identity.semanticFamily == desc.semanticFamily,
 				what + ": the identity block");
 			++equal;

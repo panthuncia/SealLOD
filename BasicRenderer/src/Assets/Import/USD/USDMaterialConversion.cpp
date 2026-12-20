@@ -623,6 +623,82 @@ namespace USDLoader {
 		}
 	}
 
+	std::optional<slab::mg::library::skyrim::ShaderInputs> ReadBrniflySkyrimShader(const UsdPrim& prim)
+	{
+		namespace skyrim = slab::mg::library::skyrim;
+		const auto parse = [&](const char* key) -> std::optional<json> {
+			std::string text;
+			if (!TryGetCustomString(prim, TfToken(key), text)) return std::nullopt;
+			try {
+				return json::parse(text);
+			}
+			catch (const std::exception&) {
+				return std::nullopt; // ApplyBrniflyMaterialMetadata reports it
+			}
+		};
+		const std::optional<json> shader = parse("brnifly:shader");
+		const std::optional<json> alpha = parse("brnifly:alphaProperty");
+		if ((!shader || !shader->is_object()) && (!alpha || !alpha->is_object())) return std::nullopt;
+		skyrim::ShaderInputs in;
+		in.property = skyrim::ShaderProperty::None;
+		const auto number = [](const json& object, const char* key, double fallback) {
+			return object.contains(key) && object[key].is_number() ? object[key].get<double>() : fallback;
+		};
+		const auto array = [](const json& object, const char* key, auto& out) {
+			if (!object.contains(key) || !object[key].is_array()) return;
+			const json& values = object[key];
+			for (size_t i = 0; i < out.size() && i < values.size(); ++i) {
+				if (values[i].is_number()) out[i] = values[i].get<double>();
+			}
+		};
+		if (shader && shader->is_object()) {
+			const json& s = *shader;
+			in.flags1 = s.value("shaderFlags1", 0u);
+			in.flags2 = s.value("shaderFlags2", 0u);
+			if (s.contains("lightingShader") && s["lightingShader"].is_object()) {
+				in.property = skyrim::ShaderProperty::Lighting;
+				const uint32_t type = s.value("shaderType", 0u);
+				in.type = type < static_cast<uint32_t>(skyrim::ShaderType::Count) ? static_cast<skyrim::ShaderType>(type) : skyrim::ShaderType::Default;
+				const json& l = s["lightingShader"];
+				skyrim::LightingAttributes& a = in.lighting;
+				array(l, "uvOffset", a.uvOffset);
+				array(l, "uvScale", a.uvScale);
+				array(l, "emissiveColor", a.emissiveColor);
+				a.emissiveMultiple = number(l, "emissiveMult", a.emissiveMultiple);
+				a.environmentMapScale = number(l, "environmentMapScale", a.environmentMapScale);
+				a.alpha = number(l, "alpha", a.alpha);
+				a.glossiness = number(l, "glossiness", a.glossiness);
+				array(l, "specularColor", a.specularColor);
+				a.specularStrength = number(l, "specularStrength", a.specularStrength);
+				a.refractionStrength = number(l, "refractionStrength", a.refractionStrength);
+				a.softLighting = number(l, "softLighting", a.softLighting);
+				a.rimLightPower = number(l, "rimLightPower", a.rimLightPower);
+				a.backLightPower = number(l, "backLightPower", a.backLightPower);
+				a.subsurfaceRolloff = number(l, "subsurfaceRolloff", a.subsurfaceRolloff);
+				array(l, "skinTintColor", a.skinTintColor);
+				array(l, "hairTintColor", a.hairTintColor);
+				a.parallaxInnerLayerThickness = number(l, "parallaxInnerLayerThickness", a.parallaxInnerLayerThickness);
+				a.parallaxRefractionScale = number(l, "parallaxRefractionScale", a.parallaxRefractionScale);
+				array(l, "parallaxInnerLayerTextureScale", a.parallaxInnerLayerTextureScale);
+				a.parallaxEnvmapStrength = number(l, "parallaxEnvmapStrength", a.parallaxEnvmapStrength);
+				a.eyeCubemapScale = number(l, "eyeCubemapScale", a.eyeCubemapScale);
+			} else if (s.contains("effectShader") && s["effectShader"].is_object()) {
+				in.property = skyrim::ShaderProperty::Effect;
+			}
+		}
+		if (alpha && alpha->is_object()) {
+			in.alphaProperty = true;
+			in.alphaFlags = alpha->value("flags", 0u);
+			in.alphaThreshold = alpha->value("threshold", 0u);
+		}
+		if (const std::optional<json> textures = parse("brnifly:textures"); textures && textures->is_array()) {
+			for (size_t i = 0; i < in.textures.size() && i < textures->size(); ++i) {
+				if ((*textures)[i].is_string()) in.textures[i] = (*textures)[i].get<std::string>();
+			}
+		}
+		return in;
+	}
+
 	void ApplyBrniflyMaterialMetadata(MaterialDescription& result, const UsdPrim& prim)
 	{
 		auto applyCustomJson = [&](const TfToken& key) {

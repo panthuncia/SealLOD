@@ -36,7 +36,8 @@ namespace slab::mg::library::skyrim {
 
 	// The argument block's serialized layout (WriteSkyrimMaterialArguments). Bump with any change to the fields written; a
 	// content cache that stores the block names this version beside its own.
-	inline constexpr uint32_t kSkyrimArgumentsVersion = 1;
+	// 2 (OP11.2b): LightingAttributes::softLighting.
+	inline constexpr uint32_t kSkyrimArgumentsVersion = 2;
 
 	// BSLightingShaderProperty's shader types, in the game's order (BRNifly main.cpp kLightingShaderTypeNames).
 	enum class ShaderType : uint32_t {
@@ -98,9 +99,10 @@ namespace slab::mg::library::skyrim {
 		std::array<double, 3> specularColor{ 1.0, 1.0, 1.0 };
 		double specularStrength = 1.0;
 		double refractionStrength = 0.0;
-		double rimLightPower = 0.0;
-		double backLightPower = 0.0;
-		double subsurfaceRolloff = 0.0;
+		double softLighting = 0.0;      // Skyrim's lighting effect 1 (the soft-lighting flag's wrap; Q8)
+		double rimLightPower = 0.0;     // lighting effect 2
+		double backLightPower = 0.0;    // Fallout 4's; Skyrim's NIFs have none (BRNifly does not export it, W268)
+		double subsurfaceRolloff = 0.0; // Fallout 4's; likewise
 		double environmentMapScale = 1.0;
 		std::array<double, 3> skinTintColor{ 1.0, 1.0, 1.0 };
 		std::array<double, 3> hairTintColor{ 1.0, 1.0, 1.0 };

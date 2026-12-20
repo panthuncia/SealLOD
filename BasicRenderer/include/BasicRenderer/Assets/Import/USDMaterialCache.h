@@ -32,7 +32,10 @@ namespace USDMaterialCache {
 // Version 15 (CS2): the source file's last write time, so an edited source is imported again (0 when the identifier
 // names no file, which is not checked).
 // Version 16 (CS3): a source's own sides (MaterialGraphSource::twoSided).
-inline constexpr std::uint32_t kManifestVersion = 16;
+// Version 17 (OP11.2b): a Skyrim source (a material under BRNifly's metadata, W139) stores its kind and argument block
+// (slab::mg::library::skyrim::WriteSkyrimMaterialArguments) after the row's description; a replay makes it from the row with
+// the block's shader part (Material::CreateFromGraphSource).
+inline constexpr std::uint32_t kManifestVersion = 17;
 
 struct AssemblyMaterialEntry {
 	CLodCacheLoader::MeshCacheIdentity identity;

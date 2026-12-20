@@ -1837,6 +1837,8 @@ void ReadShapeMaterial(const NiflyApi& api, void* nifHandle, void* shapeHandle, 
                 {"specularStrength", attrs.specStrength},
                 {"refractionStrength", attrs.refractionStrength},
                 {"rimLightPower", attrs.rimLightPower},
+                {"softLighting", attrs.softLighting},
+                {"textureClampMode", attrs.texClampMode},
                 {"skinTintColor", {attrs.skinTintColorR, attrs.skinTintColorG, attrs.skinTintColorB, attrs.skinTintAlpha}}
             };
         }
