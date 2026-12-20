@@ -623,8 +623,9 @@ target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/
 target_link_libraries(${PROJECT_NAME} PRIVATE LensCore)
 # The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): its names and lookup tables, and SlabCore, the
 # slab material language Integrations/Materials lowers descriptions to. SlabCore is public: MaterialProgramBinding.h names its
-# programs.
-target_link_libraries(${PROJECT_NAME} PUBLIC SlabCore PRIVATE ORGMaterials::Materials)
+# programs. The Skyrim library (Plugins/Materials/libraries/skyrim, OP11) is public too: MaterialDescriptionGraph.h names its
+# argument block.
+target_link_libraries(${PROJECT_NAME} PUBLIC SlabCore ORGMaterials::MaterialsSkyrim PRIVATE ORGMaterials::Materials)
 target_compile_definitions(${PROJECT_NAME} PRIVATE BASICRENDERER_LENS_SOURCE_DIR="${BASICRENDERER_REPO_ROOT}/lenses")
 include(${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/AsyncStateGraph.cmake)
 # The default module publication service (ORGModuleServices::ModulePublication), built with the renderer so it stays compiling.

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -44,6 +45,10 @@ namespace br::materials {
 			explicit Converter(const MaterialDescription& description) : m_desc(description) {}
 
 			MaterialDescriptionGraph Run();
+			// The description as the Skyrim library's argument block (SkyrimArgumentsFromDescription): the same slots and values Run
+			// reads, before its arithmetic, which skyrim_default's body repeats (SkyrimSurfaceArguments).
+			std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> Skyrim();
+			std::map<std::string, std::shared_ptr<TextureAsset>>& Textures() { return m_result.textures; }
 
 		private:
 			// The slot's file, colour space (the asset's, else the slot's default) and UV set; channels are set by the caller.
@@ -434,6 +439,126 @@ namespace br::materials {
 			return std::move(m_result);
 		}
 
+		std::array<double, 3> Rgb3(const DirectX::XMFLOAT3& c) { return { c.x, c.y, c.z }; }
+
+		std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> Converter::Skyrim() {
+			namespace skyrim = slab::mg::library::skyrim;
+			if (m_desc.sourceFamily == MaterialSourceFamily::SarpTerrain || !m_desc.additionalTextures.empty()) {
+				return std::nullopt;
+			}
+			if (!m_desc.extensionKind.name.empty()) {
+				const slab::ClosureKindModel* kind = slab::FindClosureKind(m_desc.extensionKind.name);
+				if (kind != nullptr && slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
+					return std::nullopt; // a registered kind as the base: the block has no kind
+				}
+			}
+			skyrim::SkyrimMaterialArguments args;
+			args.name = m_desc.name;
+			args.identity = { m_desc.sourceMaterialIdentity, m_desc.semanticFamily, m_desc.surfaceFlags, m_desc.diagnosticReason };
+
+			skyrim::SurfaceInputs& s = args.surface;
+			const OpenPBRMaterialParameters o = BuildCanonicalOpenPBRMaterial(m_desc);
+			s.openPBR = m_desc.materialModel == MaterialModel::OpenPBR;
+			skyrim::OpenPBRValues& v = s.values;
+			v.baseWeight = o.baseWeight;
+			v.baseColor = Rgb3(o.baseColor);
+			v.baseDiffuseRoughness = o.baseDiffuseRoughness;
+			v.baseMetalness = o.baseMetalness;
+			v.subsurfaceWeight = o.subsurfaceWeight;
+			v.subsurfaceColor = Rgb3(o.subsurfaceColor);
+			v.subsurfaceRadius = o.subsurfaceRadius;
+			v.subsurfaceRadiusScale = Rgb3(o.subsurfaceRadiusScale);
+			v.subsurfaceScatterAnisotropy = o.subsurfaceScatterAnisotropy;
+			v.specularWeight = o.specularWeight;
+			v.specularColor = Rgb3(o.specularColor);
+			v.specularRoughness = o.specularRoughness;
+			v.specularRoughnessAnisotropy = o.specularRoughnessAnisotropy;
+			v.specularIor = o.specularIor;
+			v.specularAnisotropyRotationCosSin = { o.specularAnisotropyRotationCosSin.x, o.specularAnisotropyRotationCosSin.y };
+			v.coatWeight = o.coatWeight;
+			v.coatColor = Rgb3(o.coatColor);
+			v.coatRoughness = o.coatRoughness;
+			v.coatIor = o.coatIor;
+			v.fuzzWeight = o.fuzzWeight;
+			v.fuzzColor = Rgb3(o.fuzzColor);
+			v.fuzzRoughness = o.fuzzRoughness;
+			v.transmissionWeight = o.transmissionWeight;
+			v.transmissionColor = Rgb3(o.transmissionColor);
+			v.transmissionDepth = o.transmissionDepth;
+			v.transmissionScatter = Rgb3(o.transmissionScatter);
+			v.transmissionScatterAnisotropy = o.transmissionScatterAnisotropy;
+			v.transmissionDispersionScale = o.transmissionDispersionScale;
+			v.transmissionDispersionAbbeNumber = o.transmissionDispersionAbbeNumber;
+			v.thinFilmWeight = o.thinFilmWeight;
+			v.thinFilmThickness = o.thinFilmThickness;
+			v.thinFilmIor = o.thinFilmIor;
+			v.emissionLuminance = o.emissionLuminance;
+			v.emissionColor = Rgb3(o.emissionColor);
+			v.geometryOpacity = o.geometryOpacity;
+			v.geometryThinWalled = o.geometryThinWalled;
+			s.legacyF0 = Rgb3(m_desc.resolvedSpecularF0);
+
+			const OpenPBRTextureBindings& pbrTextures = m_desc.openPBRTextures;
+			s.base = ColorSlot(m_desc.baseColor);
+			s.metalness = ScalarSlot(m_desc.metallic, 0);
+			s.roughness = ScalarSlot(m_desc.roughness, 0);
+			if (HasMaterialTextureBinding(m_desc.emissive)) {
+				s.emission = ColorSlot(m_desc.emissive);
+			}
+			s.emissiveColor = { m_desc.emissiveColor.x, m_desc.emissiveColor.y, m_desc.emissiveColor.z };
+			s.emissiveFactor = m_desc.emissive.factor.Get();
+			if (HasMaterialTextureBinding(m_desc.normal)) {
+				library::OpenPBRSurfaceArguments normal;
+				Normal(normal);
+				s.normal = normal.normal;
+				s.normal.invertGreen = m_desc.invertNormalGreen; // the map's convention; the body converts it to the frame's
+			}
+			if (HasMaterialTextureBinding(m_desc.aoMap)) {
+				s.occlusion = ScalarSlot(m_desc.aoMap, 0);
+				s.occlusionStrength = m_desc.aoMap.factor.Get();
+			}
+			s.coatWeight = ScalarSlot(pbrTextures.coatWeight, 0);
+			s.coatColor = ColorSlot(pbrTextures.coatColor);
+			s.coatRoughness = ScalarSlot(pbrTextures.coatRoughness, 0);
+			s.fuzzWeight = ScalarSlot(pbrTextures.fuzzWeight, 0);
+			s.fuzzColor = ColorSlot(pbrTextures.fuzzColor);
+			s.fuzzRoughness = ScalarSlot(pbrTextures.fuzzRoughness, 0);
+
+			// Height: the map wins unless the diffuse's alpha is the height (the body takes the diffuse's read then).
+			if (HasMaterialHeightBinding(m_desc)) {
+				s.height = Slot(m_desc.heightMap, false);
+			}
+			s.heightFromBaseAlpha = m_desc.heightMapFromBaseColorAlpha;
+			s.heightScale = m_desc.heightMapScale;
+			s.displacement = SupportsObjectReyesGeometricDisplacement(m_desc);
+			s.displacementMin = m_desc.geometricDisplacementMin;
+			s.displacementMax = m_desc.geometricDisplacementMax;
+			s.displacementAtlas = m_desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight;
+			s.objectTriplanar = Triplanar();
+			s.objectTexelDensity = m_desc.objectSurfaceTexelDensity;
+
+			s.glint = m_desc.glintEnabled;
+			s.glintDensity = m_desc.glint.density;
+			s.glintMicroRoughness = m_desc.glint.microRoughness;
+			s.glintFilterWidth = m_desc.glint.filterWidth;
+
+			switch (m_desc.blendState) {
+			case BlendState::BLEND_STATE_OPAQUE: s.alphaPolicy = skyrim::AlphaPolicy::Opaque; break;
+			case BlendState::BLEND_STATE_MASK: s.alphaPolicy = skyrim::AlphaPolicy::Mask; break;
+			case BlendState::BLEND_STATE_BLEND: s.alphaPolicy = skyrim::AlphaPolicy::Blend; break;
+			default: s.alphaPolicy = skyrim::AlphaPolicy::Infer; break;
+			}
+			s.opacityFactor = m_desc.opacity.factor.Get();
+			s.opacity = ScalarSlot(m_desc.opacity, 3);
+			s.alphaCutoff = m_desc.alphaCutoff;
+			s.forceTwoSided = m_desc.forceDoubleSided;
+			s.baseAlphaVaries = m_desc.baseColor.texture && !m_desc.baseColor.texture->Meta().alphaIsAllOpaque;
+			s.uvOffset = { m_desc.uvTransform.offset.x, m_desc.uvTransform.offset.y };
+			s.uvScale = { m_desc.uvTransform.scale.x, m_desc.uvTransform.scale.y };
+			s.uvRotation = m_desc.uvTransform.rotation;
+			return args;
+		}
+
 		constexpr std::pair<uint32_t, const char*> kGapNames[] = {
 			{ 0u, "" },
 		};
@@ -502,6 +627,21 @@ namespace br::materials {
 			return result;
 		}
 		return Converter(description).Run();
+	}
+
+	std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> SkyrimArgumentsFromDescription(const MaterialDescription& description,
+		std::map<std::string, std::shared_ptr<TextureAsset>>* textures) {
+		Converter converter(description);
+		auto args = converter.Skyrim();
+		if (args && textures) {
+			// The files the graph reads (the block also holds reads the body drops, e.g. coat textures under object triplanar).
+			textures->clear();
+			const auto& all = converter.Textures();
+			for (const MaterialGraphImage& image : MaterialGraphImages(slab::mg::library::skyrim::BuildSkyrimMaterial(*args))) {
+				if (const auto it = all.find(image.file); it != all.end()) textures->emplace(it->first, it->second);
+			}
+		}
+		return args;
 	}
 
 	namespace {

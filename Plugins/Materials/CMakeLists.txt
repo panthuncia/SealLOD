@@ -26,6 +26,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 add_subdirectory(SlabCore)
+# The Skyrim library (OP11; libraries/skyrim/): its own target on SlabCore, linked by importers and hosts of Skyrim content.
+add_subdirectory(libraries/skyrim)
 
 add_library(ORGMaterials STATIC
     include/Materials/ClosureLighting.h

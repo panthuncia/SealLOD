@@ -3403,7 +3403,7 @@ runs once, at OP11.7. SaveLab means the census and terrain poses, raster with st
 | Stage | Scope | Files likely touched | Gate scope | Exit |
 |---|---|---|---|---|
 | **OP11.1** Census | D38 and D170 were fixed before OP11 (pre-OP11 rows (a), BR 1524b4d1), so OP11.1 is the census only: shader type, flags and attribute use over SaveLab's NIF set, read offline from the NIFs, weighted by mesh and by placement. No code, no look change. | none (a scratch script) | None: nothing in the tree changes. | The census table recorded here and Q1's order confirmed or amended by it. **Done 2026-12-20** ("As built, OP11.1"). |
-| **OP11.2** The source switch (the riskiest; identical images) | The library skeleton (`M/libraries/skyrim/`, `ORGMaterialsSkyrim`, the argument block and its serialization, `BuildSkyrimMaterial`) with one function whose body **is today's lowering**: arguments to `OpenPBRSurfaceArguments` to `br_openpbr_surface`, so program identities do not change. BRNifly metadata to arguments in the shared conversion (W139); NIF payload 57 and USD manifest 17 store the source, field by field (D111). Rows from programs (`MaterialGraphSourceKind::Skyrim`; W158, W160). SARP's edits on arguments (overrides, CS PBR, height discovery, Object Reyes), `StaticMaterialProgramSources` returning graph sources; the identity block to the row. | new `M/libraries/skyrim/*`, `M/CMakeLists.txt`; `Material.h/.cpp`, `MaterialDescriptionGraph.*`, `MaterialManager.cpp`, `NifLoader.cpp`, `USDMaterialConversion.cpp`, `USDMaterialCache.*`, `BR/CMakeLists.txt` lists; `AssetBridge.*`, `SarpStaticMaterialVariant.h`, `OpacityMicromapBake.cpp`, `apps/Preprocessor/Main.cpp`, `CMakeLists.txt:965` | Library CPU tests (round trip of the argument block; `BuildSkyrimMaterial` equal to the description lowering's graph for every SaveLab source, by identity); ctest; SARP preprocess twice (cold for payloads, then warm) and the cache-tree compare (payloads byte-identical, no CLod or terrain file rewritten); SaveLab census and terrain pre,post: **program identities, program and row counts, objects and picks identical**, images within the HDR noise floor, `EvaluateMaterialGroupsPass` flat. No demo launches (BasicRenderer content has no BRNifly material; the USD fixtures' manifests are checked by `usd-materials` only if the manifest version moved its rows: one narrowed launch). | Every SaveLab static is a Skyrim graph source; nothing visible changed; W139, W158, W160, D111 closed. |
+| **OP11.2** The source switch (the riskiest; identical images) | The library skeleton (`M/libraries/skyrim/`, `ORGMaterialsSkyrim`, the argument block and its serialization, `BuildSkyrimMaterial`) with one function whose body **is today's lowering**: arguments to `OpenPBRSurfaceArguments` to `br_openpbr_surface`, so program identities do not change. BRNifly metadata to arguments in the shared conversion (W139); NIF payload 57 and USD manifest 17 store the source, field by field (D111). Rows from programs (`MaterialGraphSourceKind::Skyrim`; W158, W160). SARP's edits on arguments (overrides, CS PBR, height discovery, Object Reyes), `StaticMaterialProgramSources` returning graph sources; the identity block to the row. | new `M/libraries/skyrim/*`, `M/CMakeLists.txt`; `Material.h/.cpp`, `MaterialDescriptionGraph.*`, `MaterialManager.cpp`, `NifLoader.cpp`, `USDMaterialConversion.cpp`, `USDMaterialCache.*`, `BR/CMakeLists.txt` lists; `AssetBridge.*`, `SarpStaticMaterialVariant.h`, `OpacityMicromapBake.cpp`, `apps/Preprocessor/Main.cpp`, `CMakeLists.txt:965` | Library CPU tests (round trip of the argument block; `BuildSkyrimMaterial` equal to the description lowering's graph for every SaveLab source, by identity); ctest; SARP preprocess twice (cold for payloads, then warm) and the cache-tree compare (payloads byte-identical, no CLod or terrain file rewritten); SaveLab census and terrain pre,post: **program identities, program and row counts, objects and picks identical**, images within the HDR noise floor, `EvaluateMaterialGroupsPass` flat. No demo launches (BasicRenderer content has no BRNifly material; the USD fixtures' manifests are checked by `usd-materials` only if the manifest version moved its rows: one narrowed launch). | Every SaveLab static is a Skyrim graph source; nothing visible changed; W139, W158, W160, D111 closed. **OP11.2a (the library skeleton) done 2026-12-20; OP11.2b (the switch) open** ("As built, OP11.2"). |
 | **OP11.3** Protocol materials | Schema 24 (shader type, flags, attributes, family flags set); the plugin's gather (`SceneStateStore.cpp`) and `MaterialBridge` onto the argument block and builder; the closed program set per function in the preprocess (§11.8.3.5). Still today's lowering, so no look change. | `SceneProtocol.h`, `SceneStateStore.cpp`, `SceneTypes.h`, `MaterialBridge.h`, `apps/Preprocessor/Main.cpp`, SARP protocol tests | ctest (protocol layout tests, `SARP*`); SaveLab census pose pre,post: dynamic materials' rows and picks identical, **0 compiles on the post side's first launch after its preprocess, with the usage files deleted first** (proves the closed set, not known usage). | Protocol materials lower through the library and compile nothing at first use. |
 | **OP11.4** The Skyrim inputs, first functions (look changes) | `skyrim_base` with Skyrim's inputs; `skyrim_default` (with Q8's transmission for back/soft-lit foliage and its slot-2 map), `skyrim_parallax` (Object Reyes displacement from the program's displacement output; W138 if small), `skyrim_glow`, `skyrim_envmap` (moved here by OP11.1, provisional). Demo fixtures: a `skyrim-library` scenario of MaterialX documents calling each function on synthetic textures (no game assets in BasicRenderer). D175 measured at SaveLab's coverage case count after the change. | the library's MaterialX and node table, `BuildSkyrimMaterial`; `Scripting/Scenarios/Materials/` (new scenario), the fixtures script; `MaterialDescriptionGraph.cpp` only if W138 is taken | Library f64 reference against WARP per function (existing harness); demo `skyrim-library` in deferred, stochastic, forward and path traced, raster against PT; SaveLab census and terrain pre,post (looks change: judged by program counts within the expected set, picks' identity fields identical, no new error signatures; images reviewed, then **references retaken once** at the end); cost: SaveLab `EvaluateMaterialGroupsPass`, deferred and stochastic passes against pre, and the `coverage` cost case only if the coverage dispatch's case count grew (D175). | Statics lit by their Skyrim inputs; SaveLab references retaken; costs recorded against the 3% rule. |
 | **OP11.5** The other functions | `skyrim_pbr` (W208's CS PBR half; moved here by OP11.1, provisional), `skyrim_multilayer_parallax` (a real `Layer`), `skyrim_snow`, `skyrim_skin` (subsurface; W208's other half), `skyrim_hair`, `skyrim_eye`; their demo fixtures. | the library; the `skyrim-library` scenario | Library reference and WARP per new function; demo `skyrim-library` narrowed to the new rows (all four consumers); SaveLab census pose only if it shows the multilayer parallax ice or the snow icicles (OP11.1 found 17 and 3 models in the r20 set, 0.2% of placements); no SaveLab check for CS PBR or the actor types (none in SaveLab: its launches are static-scene runs without the game, so no protocol content), which are judged on the demo fixtures. | Every type in Q1's table has a function or a W row. |
@@ -3475,6 +3475,66 @@ function.
   weight, so OP11.4 measures it with vertex alpha in.
 - *Actors.* SaveLab launches stream statics from the plugins without the game, so they carry no protocol materials. The skin,
   hair and eye functions and OP11.3 are judged on demo fixtures and protocol tests. A game-connected check is an owner question.
+
+#### As built, OP11.2 (in progress: OP11.2a done 2026-12-20, OP11.2b open)
+
+OP11.2 proved too large for one session, so it is split at a buildable, gate-passing point. **OP11.2a** (the library skeleton)
+is done; **OP11.2b** (the switch itself) is open. Nothing a launch runs changed in OP11.2a: images, program identities and caches
+cannot move, so its gate is build and ctest (profile `scripts/gates/op11_2.json`, run below).
+
+**OP11.2a, as built.**
+- *Where* (Q3 (b)): `M/libraries/skyrim/`, target `ORGMaterialsSkyrim` (alias `ORGMaterials::MaterialsSkyrim`) on SlabCore
+  only, namespace `slab::mg::library::skyrim`, header `MaterialsSkyrim/SkyrimMaterial.h`. BasicRenderer links it publicly.
+  `MaterialsModuleOwnBoundaryAudit` now also refuses "skyrim" in SlabCore and `ORGMaterials` (it scans `include/`, `src/`,
+  `shaders/`, `SlabCore/`; the library is outside them).
+- *The block* (`SkyrimMaterialArguments`): `name`; the **shader part** (`ShaderInputs`: property kind (lighting, effect, none),
+  the 21 types, both flag words, the alpha property, the nine texture-set paths, `LightingAttributes` with every attribute of
+  §11.8.3.1's list); the **surface part** (`SurfaceInputs`, below); the **identity block** (`IdentityBlock`: source identity,
+  semantic family, surface flags, diagnostic reason). Written field by field (`WriteSkyrimMaterialArguments`, magic and
+  `kSkyrimArgumentsVersion` 1, every field, no padding: D111's form by construction); a read fails on another version, a short
+  or long buffer or an out-of-range enum.
+- *Adjustment to §11.8.3.1 (provisional, W264):* the arguments carry a **surface part** that §11.8.3.1 did not name: the
+  description lowering's own inputs (OpenPBR values, the legacy F0 and emissive, resolved texture reads with file, colour space,
+  channels and UV set, the height, displacement, atlas and triplanar choices, the transparency policy, the UV transform).
+  SARP's edits after payload load (texture loads, sibling probes, CS PBR records, atlas bakes) produce exactly these values, not
+  Skyrim inputs, and OP11.2 must equal today's lowering byte for byte. So `skyrim_default`'s OP11.2 body
+  (`SkyrimSurfaceArguments`, then `BuildOpenPBRSurface`) reads only the surface part, and the shader part is stored and unread.
+  OP11.4's `skyrim_base` moves the value computation onto the shader part (glossiness, specular colour and strength, emissive),
+  and the surface part shrinks to what a host resolves. The CS PBR record's raw fields are not in the block yet: its effect is in
+  the surface part's values; the raw record joins with `skyrim_pbr` (OP11.5, a `kSkyrimArgumentsVersion` bump).
+- *Functions:* `SkyrimFunctionFor` maps type and inputs to §11.8.3.1's table (a host height selects parallax on any type, PBR
+  values select `skyrim_pbr`) and reports `built` (always `skyrim_default` in OP11.2) and `fallback`, for the host to count.
+  `kSkyrimDefaultVersion` is `kOpenPBRSurfaceVersion`. No MaterialX document yet: the per-type functions and their `skyrim_*.mtlx`
+  node tables arrive in OP11.4 and OP11.5.
+- *Host names (W265):* the body names BasicRenderer's parallax and displacement inputs as literals.
+- *The bridge:* BR's `SkyrimArgumentsFromDescription` (`MaterialDescriptionGraph.h`) fills the block from a finished
+  description with the lowering's own slot rules (it refuses terrain, a registered kind and additional textures).
+- *Tests:* `SkyrimMaterialTests` (round trip of a block with every field set, rejects, the function table, the build);
+  `MaterialDescriptionGraphTests` "skyrim": 415 descriptions (the corpus and a 400-material sweep) written and read back as a
+  block build a graph byte-equal to `BuildMaterialDescriptionGraph`'s (`SerializeMaterialGraph`), with the same texture files and
+  identity; 6 refused (kinds, terrain).
+
+**OP11.2b, what remains** (in order; the gate's preprocess and SaveLab steps join `op11_2.json`):
+1. `MaterialGraphSourceKind::Skyrim` (`Material.h`): the block in `MaterialGraphSource`; `BuildMaterialGraphSourceGraph` resolves
+   each read's file to its asset (file, colour space), the normal decode from the real format (D38's rule on the block's normal
+   slot) and `baseAlphaVaries` from the asset. Rows from programs (`DeriveMaterialRowTraits`), plus the row traits only the shader
+   part states (vertex alpha flags 1 bit 3, decal bits 26 and 27, z-write flags 2 bit 0): compare `PickTechnique`'s result for
+   every SaveLab material before switching (W158, W160 close here). `ToCacheDescription` returns the identity row.
+2. NIF payload 57 and USD manifest 17 (`NifLoader.cpp` `WriteMaterialDescription`, `USDMaterialCache.*`): the source kind and the
+   block; D111 and W139 close. The block is filled in `ApplyBrniflyMaterialMetadata`'s shared conversion (shader part from the
+   JSON; surface part by the bridge from the importer's description, colour spaces resolved at bind). BRNifly's export gains the
+   missing attributes (`NIFLY/main.cpp`). `ORGMaterialsSkyrim`'s sources join `_br_import_shared_files` (one payload rebuild).
+3. SARP: `AssetBridge` keeps its edit chain on the description for now (`MaterializeStaticMaterialTextures` steps, overrides,
+   atlas binding and bake) and creates the material as a Skyrim source from the edited description through the bridge before
+   `GetOrCreateStaticMaterial`'s `CreateShared` (identities equal by the test above); native edits on the block follow per edit.
+   Trap: the chain starts from `ToCacheDescription()`, which for a graph source returns only the identity row, so until SARP
+   edits the block natively a Skyrim source must keep (or rebuild) the importer's full description for it, or every edit
+   starts from defaults.
+   `StaticMaterialIdentity` schema 23 to 24; `StaticMaterialProgramSources` returns graph sources and the preprocessor
+   (`apps/Preprocessor/Main.cpp`, `LowerMaterialDescriptions`' normal twins) lowers them; `SARPContentMaterialFingerprint` gains
+   the library. The micromap bake reads the program's coverage row (`MaterialCoverage.cpp` `ContentMaterialCoverage`).
+4. Gate: SARP preprocess twice (cold payloads, then warm) and the cache-tree compare; SaveLab census and terrain pre,post with
+   identical program identities, program and row counts, objects and picks.
 
 #### 11.8.5 Owner questions (decided provisionally as recommended, 2026-12-20, owner away; §13)
 

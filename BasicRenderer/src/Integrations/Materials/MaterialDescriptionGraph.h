@@ -12,11 +12,13 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialLibrary.h"
+#include "MaterialsSkyrim/SkyrimMaterial.h"
 
 struct MaterialDescription;
 struct MaterialGraphSource;
@@ -133,6 +135,15 @@ namespace br::materials {
 	// The named streams a MaterialX document's material reads (its geompropvalue nodes, slab::mg::DeriveMaterialRowTraits), for
 	// an importer to extract from the mesh; empty when the document does not load.
 	std::vector<std::string> MaterialDocumentStreams(const std::string& document, const std::string& material);
+
+	// A NIF material's description as the Skyrim library's argument block (Materials_Overhaul_Plan.md §11.8, OP11.2): the surface
+	// part from the reads and values BuildMaterialDescriptionGraph lowers (textures named and coloured as it names them, each
+	// slot's channels and UV set resolved), the identity block from the description's; the shader part keeps its defaults (a
+	// description does not carry the NIF's type and flags). skyrim_default's graph for the result equals the description's
+	// (MaterialDescriptionGraphTests "skyrim"). Empty for what the block cannot state: terrain, a registered closure kind,
+	// additional textures. `textures` (optional) receives the graph's file names, as MaterialDescriptionGraph::textures.
+	std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> SkyrimArgumentsFromDescription(const MaterialDescription& description,
+		std::map<std::string, std::shared_ptr<TextureAsset>>* textures = nullptr);
 
 	// "height object_triplanar ..." for the set bits, in bit order.
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps);

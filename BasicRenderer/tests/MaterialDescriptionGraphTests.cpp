@@ -38,6 +38,7 @@
 #include "Materials/MaterialsMtlx.h"
 #endif
 #include "SlabCore/MaterialCompiler.h"
+#include "SlabCore/MaterialGraphSerial.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialLibrary.h"
 #include "SlabCore/MaterialProgram.h"
@@ -754,6 +755,44 @@ namespace {
 		std::printf("\n");
 	}
 
+	// OP11.2 (Materials_Overhaul_Plan.md §11.8): a NIF material's description as the Skyrim library's argument block, written
+	// and read back as a content cache stores it, builds the same graph as the description's lowering, byte for byte, so its
+	// program identity does not move. Over the corpus and a sweep; only terrain, registered kinds and additional textures are
+	// refused.
+	void TestSkyrim() {
+		namespace skyrim = slab::mg::library::skyrim;
+		uint32_t equal = 0, refused = 0;
+		const auto check = [&](const MaterialDescription& desc, const std::string& what) {
+			std::map<std::string, std::shared_ptr<TextureAsset>> textures;
+			const auto args = br::materials::SkyrimArgumentsFromDescription(desc, &textures);
+			const MaterialDescriptionGraph g = BuildMaterialDescriptionGraph(desc);
+			if (!args) {
+				Require(desc.sourceFamily == MaterialSourceFamily::SarpTerrain || !desc.extensionKind.name.empty() || !desc.additionalTextures.empty(),
+					what + ": refused without a reason");
+				++refused;
+				return;
+			}
+			std::string bytes;
+			skyrim::WriteSkyrimMaterialArguments(*args, bytes);
+			skyrim::SkyrimMaterialArguments stored;
+			Require(skyrim::ReadSkyrimMaterialArguments(bytes, stored) && stored == *args, what + ": the block round-trips");
+			Require(slab::mg::SerializeMaterialGraph(skyrim::BuildSkyrimMaterial(stored)) == slab::mg::SerializeMaterialGraph(g.graph),
+				what + ": skyrim_default's graph differs from the description's");
+			Require(textures.size() == g.textures.size(), what + ": the same texture files");
+			Require(stored.identity.sourceMaterialIdentity == desc.sourceMaterialIdentity && stored.identity.semanticFamily == desc.semanticFamily,
+				what + ": the identity block");
+			++equal;
+		};
+		for (const auto& [what, desc] : Corpus()) {
+			check(desc, what);
+		}
+		std::mt19937 rng(20261220u);
+		for (uint32_t i = 0; i < 400; ++i) {
+			check(Random(rng, i), "sweep " + std::to_string(i));
+		}
+		std::printf("[pass] skyrim: %u materials build the description's graph, %u refused\n", equal, refused);
+	}
+
 	// --- USD materials through the library (Materials_Overhaul_Plan.md §11.5 OP9.6) ---------------------------------------
 
 	// A UsdShade network of MaterialX nodes (the mtlx render context), the same material as a MaterialX document named by a
@@ -1102,7 +1141,7 @@ int main() {
 	br::render::SetBrTerrainMaterialSources({ TERRAIN_MTLX_LIBRARIES, TERRAIN_BRLIB_DIR, TERRAIN_SHADERS_DIR });
 #endif
 	int failed = 0;
-	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
+	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "skyrim", &TestSkyrim }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

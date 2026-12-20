@@ -1,0 +1,582 @@
+#include "MaterialsSkyrim/SkyrimMaterial.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <type_traits>
+
+namespace slab::mg::library::skyrim {
+
+	namespace {
+
+		constexpr std::array<const char*, static_cast<size_t>(ShaderType::Count)> kShaderTypeNames = {
+			"DEFAULT", "ENVMAP", "GLOWMAP", "PARALLAX", "FACE", "SKINTINT", "HAIRTINT", "PARALLAXOCC", "MULTITEXTURELANDSCAPE",
+			"LODLANDSCAPE", "SNOW", "MULTILAYERPARALLAX", "TREEANIM", "LODOBJECTS", "MULTIINDEXSNOW", "LODOBJECTSHD", "EYE", "CLOUD",
+			"LODLANDSCAPENOISE", "MULTITEXTURELANDSCAPELODBLEND", "DISMEMBERMENT",
+		};
+
+		constexpr std::array<const char*, static_cast<size_t>(SkyrimFunction::Count)> kFunctionNames = {
+			"skyrim_default", "skyrim_parallax", "skyrim_glow", "skyrim_pbr", "skyrim_envmap", "skyrim_multilayer_parallax",
+			"skyrim_snow", "skyrim_skin", "skyrim_hair", "skyrim_eye", "skyrim_land",
+		};
+
+		double Clamp01(double x) { return std::clamp(x, 0.0, 1.0); }
+
+		double IorToF0(double ior) {
+			const double safe = (std::max)(ior, 1.0);
+			const double f = (safe - 1.0) / (safe + 1.0);
+			return f * f;
+		}
+
+		std::array<double, 3> Scaled(const std::array<double, 3>& c, double scale) { return { c[0] * scale, c[1] * scale, c[2] * scale }; }
+
+		// --- serialization: every field in a fixed order, little-endian ---
+
+		class Writer {
+		public:
+			explicit Writer(std::string& out) : m_out(out) {}
+			void U8(uint8_t v) { m_out.push_back(static_cast<char>(v)); }
+			void Bool(bool v) { U8(v ? 1u : 0u); }
+			void U32(uint32_t v) {
+				for (int i = 0; i < 4; ++i) U8(static_cast<uint8_t>(v >> (8 * i)));
+			}
+			void I32(int32_t v) { U32(static_cast<uint32_t>(v)); }
+			void U64(uint64_t v) {
+				for (int i = 0; i < 8; ++i) U8(static_cast<uint8_t>(v >> (8 * i)));
+			}
+			void F64(double v) { U64(std::bit_cast<uint64_t>(v)); }
+			void Str(const std::string& s) {
+				U32(static_cast<uint32_t>(s.size()));
+				m_out.append(s);
+			}
+			template <size_t N> void F64s(const std::array<double, N>& a) {
+				for (double v : a) F64(v);
+			}
+			void Slot(const TextureSlot& s) {
+				Str(s.file);
+				U8(static_cast<uint8_t>(s.colorSpace));
+				for (uint8_t c : s.channels) U8(c);
+				U32(s.uvSet);
+				I32(s.procedural);
+				Str(s.proceduralOutput);
+				F64s(s.transform.offset);
+				F64s(s.transform.scale);
+				F64(s.transform.rotation);
+			}
+
+		private:
+			std::string& m_out;
+		};
+
+		class Reader {
+		public:
+			explicit Reader(std::string_view in) : m_in(in) {}
+			bool ok() const { return m_ok; }
+			bool AtEnd() const { return m_pos == m_in.size(); }
+			uint8_t U8() {
+				if (m_pos >= m_in.size()) {
+					m_ok = false;
+					return 0;
+				}
+				return static_cast<uint8_t>(m_in[m_pos++]);
+			}
+			bool Bool() {
+				const uint8_t v = U8();
+				if (v > 1u) m_ok = false;
+				return v != 0;
+			}
+			uint32_t U32() {
+				uint32_t v = 0;
+				for (int i = 0; i < 4; ++i) v |= static_cast<uint32_t>(U8()) << (8 * i);
+				return v;
+			}
+			int32_t I32() { return static_cast<int32_t>(U32()); }
+			uint64_t U64() {
+				uint64_t v = 0;
+				for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(U8()) << (8 * i);
+				return v;
+			}
+			double F64() { return std::bit_cast<double>(U64()); }
+			std::string Str() {
+				const uint32_t n = U32();
+				if (!m_ok || n > m_in.size() - m_pos) {
+					m_ok = false;
+					return {};
+				}
+				std::string s(m_in.substr(m_pos, n));
+				m_pos += n;
+				return s;
+			}
+			template <size_t N> void F64s(std::array<double, N>& a) {
+				for (double& v : a) v = F64();
+			}
+			template <typename E> E Enum(uint32_t count) {
+				const uint32_t v = U32();
+				if (v >= count) m_ok = false;
+				return static_cast<E>(v);
+			}
+			void Slot(TextureSlot& s) {
+				s.file = Str();
+				s.colorSpace = static_cast<ColorSpace>(U8());
+				for (uint8_t& c : s.channels) c = U8();
+				s.uvSet = U32();
+				s.procedural = I32();
+				s.proceduralOutput = Str();
+				F64s(s.transform.offset);
+				F64s(s.transform.scale);
+				s.transform.rotation = F64();
+			}
+
+		private:
+			std::string_view m_in;
+			size_t m_pos = 0;
+			bool m_ok = true;
+		};
+
+		constexpr uint32_t kMagic = 0x4D52594Bu; // "KYRM" little-endian
+
+		// One function per part, both directions through the same field list (`io` is a Writer or a Reader).
+		template <typename IO, typename T> void Field(IO& io, T& v) {
+			if constexpr (std::is_same_v<IO, Writer>) {
+				if constexpr (std::is_same_v<T, bool>) io.Bool(v);
+				else if constexpr (std::is_same_v<T, double>) io.F64(v);
+				else if constexpr (std::is_same_v<T, uint32_t>) io.U32(v);
+				else if constexpr (std::is_same_v<T, uint64_t>) io.U64(v);
+				else if constexpr (std::is_same_v<T, std::string>) io.Str(v);
+				else if constexpr (std::is_same_v<T, TextureSlot>) io.Slot(v);
+				else io.F64s(v); // std::array<double, N>
+			} else {
+				if constexpr (std::is_same_v<T, bool>) v = io.Bool();
+				else if constexpr (std::is_same_v<T, double>) v = io.F64();
+				else if constexpr (std::is_same_v<T, uint32_t>) v = io.U32();
+				else if constexpr (std::is_same_v<T, uint64_t>) v = io.U64();
+				else if constexpr (std::is_same_v<T, std::string>) v = io.Str();
+				else if constexpr (std::is_same_v<T, TextureSlot>) io.Slot(v);
+				else io.F64s(v);
+			}
+		}
+
+		template <typename IO, typename E> void EnumField(IO& io, E& v, uint32_t count) {
+			if constexpr (std::is_same_v<IO, Writer>) io.U32(static_cast<uint32_t>(v));
+			else v = io.template Enum<E>(count);
+		}
+
+		template <typename IO> void Shader(IO& io, ShaderInputs& s) {
+			EnumField(io, s.property, 3u);
+			EnumField(io, s.type, static_cast<uint32_t>(ShaderType::Count));
+			Field(io, s.flags1);
+			Field(io, s.flags2);
+			Field(io, s.alphaProperty);
+			Field(io, s.alphaFlags);
+			Field(io, s.alphaThreshold);
+			for (std::string& t : s.textures) Field(io, t);
+			LightingAttributes& l = s.lighting;
+			Field(io, l.uvOffset);
+			Field(io, l.uvScale);
+			Field(io, l.emissiveColor);
+			Field(io, l.emissiveMultiple);
+			Field(io, l.alpha);
+			Field(io, l.glossiness);
+			Field(io, l.specularColor);
+			Field(io, l.specularStrength);
+			Field(io, l.refractionStrength);
+			Field(io, l.rimLightPower);
+			Field(io, l.backLightPower);
+			Field(io, l.subsurfaceRolloff);
+			Field(io, l.environmentMapScale);
+			Field(io, l.skinTintColor);
+			Field(io, l.hairTintColor);
+			Field(io, l.parallaxInnerLayerThickness);
+			Field(io, l.parallaxRefractionScale);
+			Field(io, l.parallaxInnerLayerTextureScale);
+			Field(io, l.parallaxEnvmapStrength);
+			Field(io, l.eyeCubemapScale);
+		}
+
+		template <typename IO> void Values(IO& io, OpenPBRValues& v) {
+			Field(io, v.baseWeight);
+			Field(io, v.baseColor);
+			Field(io, v.baseDiffuseRoughness);
+			Field(io, v.baseMetalness);
+			Field(io, v.subsurfaceWeight);
+			Field(io, v.subsurfaceColor);
+			Field(io, v.subsurfaceRadius);
+			Field(io, v.subsurfaceRadiusScale);
+			Field(io, v.subsurfaceScatterAnisotropy);
+			Field(io, v.specularWeight);
+			Field(io, v.specularColor);
+			Field(io, v.specularRoughness);
+			Field(io, v.specularRoughnessAnisotropy);
+			Field(io, v.specularIor);
+			Field(io, v.specularAnisotropyRotationCosSin);
+			Field(io, v.coatWeight);
+			Field(io, v.coatColor);
+			Field(io, v.coatRoughness);
+			Field(io, v.coatIor);
+			Field(io, v.fuzzWeight);
+			Field(io, v.fuzzColor);
+			Field(io, v.fuzzRoughness);
+			Field(io, v.transmissionWeight);
+			Field(io, v.transmissionColor);
+			Field(io, v.transmissionDepth);
+			Field(io, v.transmissionScatter);
+			Field(io, v.transmissionScatterAnisotropy);
+			Field(io, v.transmissionDispersionScale);
+			Field(io, v.transmissionDispersionAbbeNumber);
+			Field(io, v.thinFilmWeight);
+			Field(io, v.thinFilmThickness);
+			Field(io, v.thinFilmIor);
+			Field(io, v.emissionLuminance);
+			Field(io, v.emissionColor);
+			Field(io, v.geometryOpacity);
+			Field(io, v.geometryThinWalled);
+		}
+
+		template <typename IO> void Surface(IO& io, SurfaceInputs& s) {
+			Field(io, s.openPBR);
+			Values(io, s.values);
+			Field(io, s.legacyF0);
+			Field(io, s.base);
+			Field(io, s.metalness);
+			Field(io, s.roughness);
+			Field(io, s.emission);
+			Field(io, s.emissiveColor);
+			Field(io, s.emissiveFactor);
+			Field(io, s.normal.texture);
+			Field(io, s.normal.objectSpace);
+			Field(io, s.normal.reconstructZ);
+			Field(io, s.normal.invertGreen);
+			Field(io, s.normal.negate);
+			Field(io, s.normal.scale);
+			Field(io, s.occlusion);
+			Field(io, s.occlusionStrength);
+			for (TextureSlot* t : { &s.coatWeight, &s.coatColor, &s.coatRoughness, &s.fuzzWeight, &s.fuzzColor, &s.fuzzRoughness }) Field(io, *t);
+			Field(io, s.height);
+			Field(io, s.heightFromBaseAlpha);
+			Field(io, s.heightScale);
+			Field(io, s.displacement);
+			Field(io, s.displacementMin);
+			Field(io, s.displacementMax);
+			Field(io, s.displacementAtlas);
+			Field(io, s.objectTriplanar);
+			Field(io, s.objectTexelDensity);
+			Field(io, s.glint);
+			Field(io, s.glintDensity);
+			Field(io, s.glintMicroRoughness);
+			Field(io, s.glintFilterWidth);
+			EnumField(io, s.alphaPolicy, 4u);
+			Field(io, s.opacityFactor);
+			Field(io, s.opacity);
+			Field(io, s.alphaCutoff);
+			Field(io, s.forceTwoSided);
+			Field(io, s.baseAlphaVaries);
+			Field(io, s.uvOffset);
+			Field(io, s.uvScale);
+			Field(io, s.uvRotation);
+		}
+
+		template <typename IO> void All(IO& io, SkyrimMaterialArguments& a) {
+			Field(io, a.name);
+			Shader(io, a.shader);
+			Surface(io, a.surface);
+			Field(io, a.identity.sourceMaterialIdentity);
+			Field(io, a.identity.semanticFamily);
+			Field(io, a.identity.surfaceFlags);
+			Field(io, a.identity.diagnosticReason);
+		}
+
+		std::string Bytes(const SkyrimMaterialArguments& a) {
+			std::string out;
+			WriteSkyrimMaterialArguments(a, out);
+			return out;
+		}
+
+		std::string Bytes(const SurfaceInputs& s) {
+			std::string out;
+			Writer w(out);
+			Surface(w, const_cast<SurfaceInputs&>(s)); // Writer reads only
+			return out;
+		}
+
+	} // namespace
+
+	const char* ShaderTypeName(ShaderType type) {
+		const size_t i = static_cast<size_t>(type);
+		return i < kShaderTypeNames.size() ? kShaderTypeNames[i] : "UNKNOWN";
+	}
+
+	const char* SkyrimFunctionName(SkyrimFunction function) {
+		const size_t i = static_cast<size_t>(function);
+		return i < kFunctionNames.size() ? kFunctionNames[i] : "skyrim_unknown";
+	}
+
+	bool operator==(const SurfaceInputs& a, const SurfaceInputs& b) { return Bytes(a) == Bytes(b); }
+	bool operator==(const SkyrimMaterialArguments& a, const SkyrimMaterialArguments& b) { return Bytes(a) == Bytes(b); }
+
+	SkyrimFunctionChoice SkyrimFunctionFor(const SkyrimMaterialArguments& arguments) {
+		SkyrimFunctionChoice choice;
+		const ShaderInputs& s = arguments.shader;
+		if (s.property == ShaderProperty::Lighting) {
+			switch (s.type) {
+			case ShaderType::Parallax:
+			case ShaderType::ParallaxOcclusion: choice.selected = SkyrimFunction::Parallax; break;
+			case ShaderType::GlowMap: choice.selected = SkyrimFunction::Glow; break;
+			case ShaderType::EnvironmentMap: choice.selected = SkyrimFunction::EnvironmentMap; break;
+			case ShaderType::MultiLayerParallax: choice.selected = SkyrimFunction::MultiLayerParallax; break;
+			case ShaderType::Snow:
+			case ShaderType::MultiIndexSnow: choice.selected = SkyrimFunction::Snow; break;
+			case ShaderType::Face:
+			case ShaderType::SkinTint: choice.selected = SkyrimFunction::Skin; break;
+			case ShaderType::HairTint: choice.selected = SkyrimFunction::Hair; break;
+			case ShaderType::Eye: choice.selected = SkyrimFunction::Eye; break;
+			case ShaderType::MultiTextureLandscape:
+			case ShaderType::LodLandscape:
+			case ShaderType::LodLandscapeNoise:
+			case ShaderType::MultiTextureLandscapeLodBlend: choice.selected = SkyrimFunction::Land; break;
+			default: break;
+			}
+		}
+		// A height a host found or baked selects parallax on any type (OP11.1: SaveLab's parallax is all the host's).
+		if (choice.selected == SkyrimFunction::Default && (arguments.surface.height.Present() || arguments.surface.heightFromBaseAlpha)) {
+			choice.selected = SkyrimFunction::Parallax;
+		}
+		if (arguments.surface.openPBR) {
+			choice.selected = SkyrimFunction::Pbr;
+		}
+		// OP11.2: only the default is built; it is today's lowering, which already covers the height, the PBR values and the
+		// glow (as emission), so the fallback changes nothing drawn.
+		choice.built = SkyrimFunction::Default;
+		choice.fallback = choice.selected != choice.built;
+		return choice;
+	}
+
+	OpenPBRSurfaceArguments SkyrimSurfaceArguments(const SkyrimMaterialArguments& arguments) {
+		const SurfaceInputs& s = arguments.surface;
+		const OpenPBRValues& v = s.values;
+		OpenPBRSurfaceArguments a;
+		a.name = arguments.name.empty() ? std::string("material") : arguments.name;
+
+		a.baseColorTexture = s.base;
+		a.metalnessTexture = s.metalness;
+		a.roughnessTexture = s.roughness;
+		if (s.openPBR) {
+			a.baseColor = Scaled(v.baseColor, v.baseWeight);
+			a.metalness = Clamp01(v.baseMetalness);
+			a.roughness = Clamp01(v.specularRoughness);
+			// OpenPBR dielectric: specular_color * min(F0(ior) * specular_weight, 0.9999); a metal's F0 is specular_weight *
+			// base_color, its edge tinted by specular_color through the F82 extension (OP10.2).
+			const double weight = Clamp01(v.specularWeight);
+			a.dielectricF0 = Scaled(v.specularColor, (std::min)(IorToF0(v.specularIor) * weight, 0.9999));
+			a.metalF0Scale = weight;
+			const bool tinted = v.specularColor[0] != 1.0 || v.specularColor[1] != 1.0 || v.specularColor[2] != 1.0;
+			if (tinted && (v.baseMetalness > 0.0 || s.metalness.Present())) {
+				a.metalEdgeTint = v.specularColor;
+			}
+			// Under the coat the dielectric's IOR is relative to the coat's (OP10.2, OpenPBR 1.1 §5).
+			if (v.coatWeight > 0.0 || s.coatWeight.Present()) {
+				const double relative = v.specularIor / (std::max)(v.coatIor, 1.0e-3);
+				a.dielectricF0UnderCoat = Scaled(v.specularColor, (std::min)(IorToF0((std::max)(relative, 1.0 / (std::max)(relative, 1.0e-6))) * weight, 0.9999));
+			}
+			a.diffuseRoughness = Clamp01(v.baseDiffuseRoughness);
+		} else {
+			a.baseColor = v.baseColor;
+			a.metalness = v.baseMetalness;
+			a.roughness = v.specularRoughness;
+			a.dielectricF0 = s.legacyF0;
+			a.metalF0Scale = 1.0;
+			a.diffuseRoughness = 0.0;
+		}
+		const bool triplanar = s.objectTriplanar;
+		a.objectTriplanar = triplanar;
+		a.objectTexelDensity = (std::max)(s.objectTexelDensity, 1.0e-6);
+
+		// Emission: the legacy emissive (colour times factor, the texture multiplying it) when present, else OpenPBR's colour
+		// times luminance.
+		{
+			const bool textured = s.emission.Present();
+			const std::array<double, 3>& e = s.emissiveColor;
+			const bool legacyNonZero = textured || e[0] > 0.0 || e[1] > 0.0 || e[2] > 0.0;
+			if (legacyNonZero && s.emissiveFactor > 0.0) {
+				a.emission = Scaled(e, s.emissiveFactor);
+				if (textured) {
+					a.emissionTexture = s.emission;
+				}
+			} else if (s.openPBR && v.emissionLuminance > 0.0) {
+				a.emission = Scaled(v.emissionColor, v.emissionLuminance);
+			} else {
+				a.emission = { 0.0, 0.0, 0.0 };
+			}
+		}
+
+		// Normal: an OpenGL-convention map (invertGreen) reads as stored in MaterialX's frame, whose B runs along -v in D3D
+		// texture space, so a tangent-space map flips green unless it is OpenGL's. Object-space maps have no frame; under object
+		// triplanar the flag is each plane's green sign.
+		if (s.normal.texture.Present()) {
+			a.normal = s.normal;
+			const bool openGl = s.normal.invertGreen;
+			a.normal.invertGreen = a.normal.objectSpace ? openGl : !openGl;
+			if (triplanar && !a.normal.objectSpace) {
+				a.normal.invertGreen = openGl;
+			}
+		}
+
+		// Height: Reyes displacement from a height map, else parallax from the diffuse's alpha (which wins) or the map; none under
+		// object triplanar.
+		const bool hasHeight = s.height.Present() || (s.heightFromBaseAlpha && s.base.Present());
+		if (hasHeight) {
+			if (s.displacement) {
+				a.heightTexture = s.height;
+				a.heightTexture.channels = { 0, 1, 2, 3 };
+				a.displacement = true;
+				a.displacementMin = s.displacementMin;
+				a.displacementMax = s.displacementMax;
+				a.displacementScaleInput = "br.displacement_scale";
+				a.heightUntransformed = s.displacementAtlas;
+			} else if (!triplanar) {
+				if (s.heightFromBaseAlpha && s.base.Present()) {
+					a.heightTexture = s.base;
+					a.heightTexture.channels = { 3, 1, 2, 3 };
+				} else {
+					a.heightTexture = s.height;
+					a.heightTexture.channels = { 0, 1, 2, 3 };
+				}
+				a.heightScale = s.heightScale;
+				a.parallaxScaleInput = "br.parallax_scale";
+				a.parallaxStepsInput = "br.parallax_fade";
+			}
+		}
+
+		a.coat = (s.openPBR && v.coatWeight > 0.0) || s.coatColor.Present() || s.coatWeight.Present() || s.coatRoughness.Present();
+		if (a.coat) {
+			a.coatWeight = Clamp01(v.coatWeight);
+			a.coatColor = v.coatColor;
+			a.coatRoughness = Clamp01(v.coatRoughness);
+			if (!triplanar) {
+				a.coatWeightTexture = s.coatWeight;
+				a.coatColorTexture = s.coatColor;
+				a.coatRoughnessTexture = s.coatRoughness;
+			}
+			a.coatIor = v.coatIor;
+		}
+		a.fuzz = (s.openPBR && v.fuzzWeight > 0.0) || s.fuzzColor.Present() || s.fuzzWeight.Present() || s.fuzzRoughness.Present();
+		if (a.fuzz) {
+			a.fuzzWeight = Clamp01(v.fuzzWeight);
+			a.fuzzColor = v.fuzzColor;
+			a.fuzzRoughness = Clamp01(v.fuzzRoughness);
+			if (!triplanar) {
+				a.fuzzWeightTexture = s.fuzzWeight;
+				a.fuzzColorTexture = s.fuzzColor;
+				a.fuzzRoughnessTexture = s.fuzzRoughness;
+			}
+		}
+
+		a.glint = s.glint;
+		a.glintDensity = s.glintDensity;
+		a.glintMicroRoughness = s.glintMicroRoughness;
+		a.glintFilterWidth = s.glintFilterWidth;
+
+		// OpenPBR's optical inputs, as the open_pbr_surface mapping lowers them (D161).
+		if (s.openPBR) {
+			a.thinWalled = v.geometryThinWalled;
+			if (v.specularRoughnessAnisotropy > 0.0) {
+				a.anisotropy = true;
+				a.specularRoughnessAnisotropy = Clamp01(v.specularRoughnessAnisotropy);
+				a.anisotropyRotationCosSin = v.specularAnisotropyRotationCosSin;
+			}
+			if (v.thinFilmWeight > 0.0) {
+				a.thinFilm = true;
+				a.thinFilmWeight = Clamp01(v.thinFilmWeight);
+				a.thinFilmThicknessNm = (std::max)(v.thinFilmThickness, 0.0) * 1000.0; // micrometres
+				a.thinFilmIor = v.thinFilmIor;
+			}
+			if (v.subsurfaceWeight > 0.0) {
+				a.subsurface = true;
+				a.subsurfaceWeight = Clamp01(v.subsurfaceWeight);
+				a.subsurfaceColor = v.subsurfaceColor;
+				// The radius times its per-channel scale in single precision, as the parameters are stored.
+				for (int c = 0; c < 3; ++c) {
+					a.subsurfaceRadius[c] = static_cast<double>(static_cast<float>(v.subsurfaceRadiusScale[c]) * static_cast<float>(v.subsurfaceRadius));
+				}
+				a.subsurfaceAnisotropy = v.subsurfaceScatterAnisotropy;
+			}
+			if (v.transmissionWeight > 0.0) {
+				a.transmission = true;
+				a.transmissionWeight = Clamp01(v.transmissionWeight);
+				const std::array<double, 3> color{ Clamp01(v.transmissionColor[0]), Clamp01(v.transmissionColor[1]), Clamp01(v.transmissionColor[2]) };
+				a.transmissionColor = color;
+				if (v.transmissionDispersionScale > 0.0) {
+					a.transmissionDispersion = v.transmissionDispersionScale * 20.0 / (std::max)(v.transmissionDispersionAbbeNumber, 1.0e-3);
+				}
+				const bool volumeSubsurface = a.subsurface && !a.thinWalled;
+				if (!a.thinWalled && !volumeSubsurface && v.transmissionDepth > 0.0) {
+					a.transmissionVolume = true;
+					a.transmissionColor = { 1.0, 1.0, 1.0 };
+					const std::array<double, 3> scatter{ Clamp01(v.transmissionScatter[0]), Clamp01(v.transmissionScatter[1]), Clamp01(v.transmissionScatter[2]) };
+					for (int c = 0; c < 3; ++c) {
+						const double sigmaT = -std::log((std::max)(color[c], 1.0e-4)) / (std::max)(v.transmissionDepth, 1.0e-6);
+						a.transmissionScattering[c] = scatter[c] * sigmaT;
+						a.transmissionAbsorption[c] = sigmaT - a.transmissionScattering[c];
+					}
+					a.transmissionAnisotropy = v.transmissionScatterAnisotropy;
+				}
+			}
+		}
+
+		// Coverage: the transparency policy (BasicRenderer's PickTransparency) picks the mode; coverage is the geometry opacity
+		// times the diffuse's alpha times the opacity texture's channel.
+		const bool explicitBlend = s.alphaPolicy == AlphaPolicy::Blend;
+		const bool transparent = s.opacity.Present() || explicitBlend || s.opacityFactor < 1.0 || s.alphaPolicy == AlphaPolicy::Mask;
+		if (transparent) {
+			const bool masked = ((!explicitBlend) && s.alphaCutoff > 0.0 && (s.opacity.Present() || s.base.Present())) || s.alphaPolicy == AlphaPolicy::Mask;
+			a.alphaMode = masked ? AlphaMode::Mask : AlphaMode::Blend;
+			a.opacity = Clamp01(v.geometryOpacity);
+			a.coverageFromBaseAlpha = true;
+			a.opacityTexture = s.opacity;
+			if (triplanar && a.opacityTexture.Present()) {
+				a.opacityTexture.channels[0] = 3; // the triplanar body reads opacity's alpha
+			}
+		}
+		a.alphaCutoff = Clamp01(s.alphaCutoff);
+		a.twoSided = s.forceTwoSided || s.baseAlphaVaries || s.opacityFactor < 1.0;
+
+		if (s.occlusion.Present()) {
+			a.occlusionTexture = s.occlusion;
+			a.occlusionStrength = Clamp01(s.occlusionStrength);
+		}
+
+		// KHR_texture_transform: u' = c sx u + s sy v + o.x, v' = -s sx u + c sy v + o.y.
+		const double c = std::cos(s.uvRotation);
+		const double sn = std::sin(s.uvRotation);
+		a.uvTransform.m = { c * s.uvScale[0], sn * s.uvScale[1], -sn * s.uvScale[0], c * s.uvScale[1] };
+		a.uvTransform.offset = s.uvOffset;
+		return a;
+	}
+
+	MaterialGraph BuildSkyrimMaterial(const SkyrimMaterialArguments& arguments) {
+		// OP11.2: every function is built as skyrim_default, today's lowering (SkyrimFunctionFor).
+		return BuildOpenPBRSurface(SkyrimSurfaceArguments(arguments));
+	}
+
+	void WriteSkyrimMaterialArguments(const SkyrimMaterialArguments& arguments, std::string& out) {
+		Writer w(out);
+		w.U32(kMagic);
+		w.U32(kSkyrimArgumentsVersion);
+		All(w, const_cast<SkyrimMaterialArguments&>(arguments)); // Writer reads only
+	}
+
+	bool ReadSkyrimMaterialArguments(std::string_view bytes, SkyrimMaterialArguments& arguments) {
+		Reader r(bytes);
+		if (r.U32() != kMagic || r.U32() != kSkyrimArgumentsVersion || !r.ok()) {
+			return false;
+		}
+		SkyrimMaterialArguments read;
+		All(r, read);
+		if (!r.ok() || !r.AtEnd()) {
+			return false;
+		}
+		arguments = std::move(read);
+		return true;
+	}
+
+} // namespace slab::mg::library::skyrim

@@ -8,6 +8,7 @@
 # for a host's registrations: Materials/MaterialKinds.h), the module ABI ("ORGModuleServices/") and the host's interface
 # implementations ("MaterialsHost/"). Nothing in it, comments included, names SARP ("sarp" in any case: OP6b.4): a host's
 # surface names and identity are the host's (SurfaceContract.h, surfaceTargets.hlsli's identity hook).
+# Nor does it name Skyrim (OP11): the Skyrim library is its own target, libraries/skyrim/ (ORGMaterialsSkyrim), outside these folders.
 if(NOT MATERIALS_MODULE_ROOT)
     message(FATAL_ERROR "MATERIALS_MODULE_ROOT is not set")
 endif()
@@ -50,6 +51,9 @@ foreach(_file IN LISTS _files)
         if(_lower MATCHES "sarp")
             string(APPEND _violations "  ${_rel}:${_lineNumber}: names SARP: ${_line}\n")
         endif()
+        if(_lower MATCHES "skyrim")
+            string(APPEND _violations "  ${_rel}:${_lineNumber}: names Skyrim (its library is libraries/skyrim/, ORGMaterialsSkyrim): ${_line}\n")
+        endif()
     endforeach()
 endforeach()
 
@@ -57,4 +61,4 @@ list(LENGTH _files _count)
 if(_violations)
     message(FATAL_ERROR "The materials module reaches into a host:\n${_violations}")
 endif()
-message(STATUS "Materials module boundary: ${_count} files checked, no host includes, no host resources, no SARP")
+message(STATUS "Materials module boundary: ${_count} files checked, no host includes, no host resources, no SARP, no Skyrim")

@@ -37,7 +37,7 @@ still accurate except where §0 says otherwise.
   - `build/materials_gate/pre` is HEAD 49b7686e (run 20261220_012029, taken with `--git-head`), fix 4's A/B baseline.
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
 - **Disk:** 83 GB free on C:. The runs directory holds 81 runs, all marked KEEP.
-- **Next free numbers:** D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
+- **Next free numbers:** D181 and W266 (OP11.2a added W264 and W265). Before that: D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 
 ### 0.2 Work queue, in order (owner's decisions of 2026-12-19)
@@ -80,6 +80,12 @@ still accurate except where §0 says otherwise.
    actor content: SaveLab is vanilla plus Creation Club, and its launches carry no protocol materials. Soft lighting is on 35%
    of placed shapes, and vertex alpha on 81% of the alpha-tested ones. Provisional regrouping: `skyrim_envmap` to OP11.4,
    `skyrim_pbr` to OP11.5. **Next: OP11.2**, the source switch with identical images.
+6. **OP11.2a, the Skyrim library skeleton: done 2026-12-20, uncommitted** (plan §11.8 "As built, OP11.2"). New
+   `Plugins/Materials/libraries/skyrim/` (`ORGMaterialsSkyrim`: the argument block, its serialization, `SkyrimFunctionFor`,
+   `BuildSkyrimMaterial` = `br_openpbr_surface` on the block's surface part), BR's `SkyrimArgumentsFromDescription` bridge, tests
+   (`SkyrimMaterialTests`; `MaterialDescriptionGraphTests` "skyrim": 415 descriptions build byte-equal graphs), the boundary audit
+   refuses "skyrim" in the generic module. No runtime caller yet, so no launch changed; gate `op11_2` (build, ctest). W264, W265.
+   **Next: OP11.2b**, the switch itself (the plan's four numbered items, with the `ToCacheDescription` trap).
 
 ### 0.3 Build-time census (gate runs 2026-12-17 22:53 to 2026-12-20 01:23)
 
