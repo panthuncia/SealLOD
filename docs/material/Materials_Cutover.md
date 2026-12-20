@@ -3766,7 +3766,7 @@ Open for stage 2:
 
 ## 7. Open defects
 
-Rows leave this table once fixed or closed (CS5 removed every fixed and closed row); an ID is never reused. **Next free numbers: D195 and W296.**
+Rows leave this table once fixed or closed (CS5 removed every fixed and closed row); an ID is never reused. **Next free numbers: D195 and W297.**
 
 | # | Defect | Stage | Notes |
 |---|---|---|---|
@@ -4065,3 +4065,4 @@ be addressed later. A stage that adds one adds its row in the same commit. Desig
 | W293 | OP11.5b: a CS PBR texture set's record with no `coatStrength` reads 1 (the struct's default, as before), so it gets a coat wherever its coat weight (feature map 0's alpha, or 1 without the map) allows; and under `Exact` a bound feature map turns the coat or fuzz on even at weight 0. | The record's defaults predate OP11.5b; the fixtures state every value. | Check CS's own default for an absent `coatStrength` and match it. |
 | W294 | OP11.5b: BRNifly (PyNifly) does not write `brnifly:communityShadersPbr`; the key, its JSON (CS's camelCase keys) and the USD slot layout BasicRenderer reads (2 emissive, 5 RMAOS, 6 and 7 the feature maps) are BasicRenderer's, exercised by the `skyrim-library` fixtures only. NIF payloads get the record from SARP's static path (`ApplyStaticPBRNifTextureRecord`, the texture-set override). | PyNifly is outside this stage. | When BRNifly exports CS PBR records: match its key and layout. |
 | W295 | OP11.5b: the gate records, not judges, raster against path traced for `skyrim-library` `pbr` sphere 1 (D194) and `pbr2` sphere 1 (the record's volumetric subsurface on a metre-wide sphere: raster 1.78, stochastic 2.55, path traced 2.22 to base, as skin's but stronger; W291); `pbr2` sphere 2 (emissive) is recorded as an emitter. | D194 open; raster subsurface cannot follow path tracing's light through a metre of medium. | With D194; the subsurface with W291's fit. |
+| W296 | OP11.5b follow-up (orchestrator, 2026-12-20, owner away): SARP's preprocess compiles `skyrim_pbr`'s 384 protocol programs only with `SARP_PROTOCOL_PROGRAM_SET=all`; by default only the legacy set (`skyrim_default`, `skyrim_parallax`) is compiled and Community Shaders PBR protocol content compiles from recorded usage, as before OP11.5b. Reason: the 384 cost about 100 minutes cold and every shader change repays them, while SaveLab has no CS PBR content. Remove when D193 brings the set within budget (or the owner accepts the cost and makes `all` the default). |
