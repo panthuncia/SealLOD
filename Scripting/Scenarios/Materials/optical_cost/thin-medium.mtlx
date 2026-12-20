@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- D139 (pre-OP11): the optical cost case's card material (SARP scripts/materials_gate.py COST_CASES "optical-thin-medium";
+       MaterialBaselines.cs binds it to the close-up coverage card). The slab case's dielectric under a THIN_MEDIUM film (an amber
+       film of optical thickness 0.5): the film's cost over optical-slab. -->
+  <!-- The definition the materials module registers with THIN_MEDIUM (materials::RegisterThinMediumKind; RegisteredKindSchema):
+       br_slab's inputs FromBase starts from (only f0, f90, roughness and normal are read: the film's body replaces the diffuse),
+       then the kind's record. A document must declare it the same, defaults included. -->
+  <nodedef name="ND_br_thin_medium" node="br_thin_medium" nodegroup="pbr" doc="THIN_MEDIUM (kind id 19, D139): a film of a scattering medium behind a specular interface; albedo, thickness and mean free path as its record.">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="f90" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="roughness" type="float" value="0.5" />
+    <input name="diffuse_roughness" type="float" value="0.0" />
+    <input name="emission" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="thickness" type="float" value="1.0" />
+    <input name="mean_free_path" type="vector3" value="1.0, 1.0, 1.0" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <br_slab name="S" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.6, 0.45, 0.3" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.35" />
+  </br_slab>
+  <br_thin_medium name="F" type="brsurface">
+    <input name="roughness" type="float" value="0.35" />
+    <input name="albedo" type="color3" value="0.95, 0.75, 0.35" />
+    <input name="thickness" type="float" value="0.5" />
+    <input name="mean_free_path" type="vector3" value="1.0, 1.0, 1.0" />
+  </br_thin_medium>
+  <br_layer name="L" type="brsurface">
+    <input name="top" type="brsurface" nodename="F" />
+    <input name="base" type="brsurface" nodename="S" />
+  </br_layer>
+  <br_material name="M_optical_cost_thin_medium" type="material">
+    <input name="surface" type="brsurface" nodename="L" />
+  </br_material>
+</materialx>

@@ -118,6 +118,7 @@ set(MATERIALS_SHADER_INCLUDE_FILES
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabClosureEval.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabClosureFuzz.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabClosureSlab.hlsli"
+    "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabClosureThinMedium.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabCompose.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabCoverDielectric.hlsli"
     "${CMAKE_CURRENT_LIST_DIR}/shaders/include/slabCoverFuzz.hlsli"

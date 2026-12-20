@@ -53,7 +53,16 @@ once, then work from the plan.
   (`BR_RAY_TRANSLUCENT_ROWS`). Path tracer -26% against HEAD on content without the features, within 1-3% of pre-OP10.4
   (programmable coverage +3.2%: the dispatch's five cases, D175); RT shadows and the stochastic trace back to before D168.
   Closed D136, D147, D156, D162, D173; opened D175, W251, W252. The harness keeps pre-side launches out of the compile
-  manifests. Next free: D176, W253.
+  manifests. Next free then: D176, W253.
+- **Pre-OP11 fix 3: D139, the thin scattering medium on the GPU** (2026-12-19; plan §11.7 "Pre-OP11 fixes" item 3; gate
+  profile `pre11_thin_medium`, runs 20261219_223101 and 20261220_004912). `THIN_MEDIUM` is a registered closure kind with a
+  cover role (id 19), opt-in (`materials::RegisterThinMediumKind`): the demo registers it, SARP does not until OP11 needs it.
+  A film of a scattering medium behind a GGX interface, read from the walk's baked BRDF table and the blocks derived from it,
+  appended to the dielectric table texture (no new resource). New demo scenario `thin-medium` (tinted and milky films over a
+  base): raster within 0.024 of path tracing per channel (allowance 0.10). Content without the kind: raster unchanged, path
+  tracer +0.8 to +4.6% in the demo, which registers it (D178: its cover role turns the registered cover dispatch on
+  everywhere; SARP is unaffected). The kind itself is expensive (D176) and its pipelines build slowly in the driver after a
+  shader change (D177). Closed D139; opened D176-D178, W253-W259. Next free: D179, W260.
 - **OP9.1, OP9.2 and OP9.3 are done** (2026-12-15), each with a §17 row. OP9.1 covers kind and fit correctness. OP9.2 covers
   texture handles as graph values and record lists (`br_list_count`, `br_list_get_<type>`, `brrecord` in provider
   libraries), plus the demo's `demo.splats` and provider resources declared for the coverage dispatch's ray hits. OP9.3 is the bounded `fold` (sum, `Mix(Parameter)`, argmax,
@@ -330,7 +339,7 @@ future work: (b).
 | (a) | D170 | The first SaveLab launch after a full SARP preprocess compiled four pass pipelines (OP10.7's and OP10.9's new passes): the SARP preprocess only replays what launches recorded. OP11 changes every static's program; its preprocess must leave nothing to compile on first use. |
 | (a) | D175 | The coverage dispatch costs in proportion to its case count in every inline ray pass and the path tracer's any-hits and shadow query (pre-OP11 fix 2: +3.2% path tracer at five cases against one). OP11's content has many programmable coverage programs: measure at its case counts before it lands. (D136, D147, D156, D162 and D173 were fixed by pre-OP11 fix 2.) |
 | (c) | D134, D151 | Demo `terrain`, `terrain-rays`, `terrain-displacement` (D134) and `displacement`, `displacement-rays` (D151) differ deterministically from their OP9.5d references, cause unknown, entered between OP9.8 and OP10.6; they fail every full gate. Decide: bisect (several builds and cold demo preprocesses) or accept and retake those references. |
-| (c) | D139 | OP10 plan item not built: the thin medium's GPU side (OP10.5). Decide: finish as OP10 debt, or defer to a later optical stage. (D168, inline-ray straight-through, was fixed before OP11.) |
+| (c) | D176, D177, D178 | THIN_MEDIUM (pre-OP11 fix 3, D139 built; the demo registers it, SARP does not): its own per-pixel cost (deferred shading 14.4 against 1.5 ms on a full-screen card, the path tracer 16.3 against 9.4), its pipelines' long driver builds after a shader change, and registering it slowing the path tracer on content without it (+0.8 to +4.6%, raster unchanged). Decide whether these block OP11 content that uses the film, and whether D178's per-program and per-scene gating is wanted first. |
 | (c) | W64, W72, W74 | The open OP7.6b blend questions (the opt-out default, the depth push per source); OD31 keeps mesh blending out of SARP, so they can wait, but only the owner can answer them. |
 | (b) OP11's own work | W138, W139, W158, W160, W208 | The description path's limits (USD displacement, BRNifly content, per-slot transforms, one coverage UV set, dropped subsurface fields) are what OP11's lowering replaces. |
 | (b) accepted or recorded | D76, D90, D157, D163, W67, W100, W101, W111, W133, W136, W146, W154, W174, W176 | Accepted by the owner or recorded under OP10 Q5 ("measure, do not block"). |

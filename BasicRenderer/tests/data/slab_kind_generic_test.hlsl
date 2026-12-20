@@ -5,10 +5,13 @@ StructuredBuffer<float2> ggxTable : register(t1);
 StructuredBuffer<float> fonTable : register(t2);
 StructuredBuffer<float2> averageTable : register(t3);
 StructuredBuffer<float4> fuzzTable : register(t4);
+// The dielectric's (E_R, E_T) texels, then the thin medium's blocks (D139; SlabCore SlabThinMedium.h ThinMediumTexels).
+StructuredBuffer<float2> dielectricTable : register(t5);
 #define SLAB_TABLE_GGX(i) ggxTable[i]
 #define SLAB_TABLE_FUZZ(i) fuzzTable[i]
 #define SLAB_TABLE_FON(i) fonTable[i]
 #define SLAB_TABLE_AVERAGE(i) averageTable[i]
+#define SLAB_TABLE_DIELECTRIC(i) dielectricTable[i]
 
 #include "MaterialsShaders/include/slabSurface.hlsli"
 

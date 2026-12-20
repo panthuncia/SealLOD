@@ -1,0 +1,67 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- D139 (pre-OP11): the thin scattering medium's fixture (ThinMedium.cs binds these by material name to
+       make_fixtures.py thin_medium's spheres; SARP scripts/materials_gate.py check_thin_medium judges them).
+       M_tinted        an amber film, optically thin (tau 0.3: mostly the unscattered beam, tinted by its scattering), over a blue base
+       M_tinted_base   the blue base alone
+       M_milky         a white film, half opaque (tau 2: mostly scattered), over a dark red base
+       M_milky_base    the dark red base alone -->
+  <!-- The definition the materials module registers with THIN_MEDIUM (materials::RegisterThinMediumKind; RegisteredKindSchema):
+       br_slab's inputs FromBase starts from (only f0, f90, roughness and normal are read: the film's body replaces the diffuse),
+       then the kind's record. A document must declare it the same, defaults included. -->
+  <nodedef name="ND_br_thin_medium" node="br_thin_medium" nodegroup="pbr" doc="THIN_MEDIUM (kind id 19, D139): a film of a scattering medium behind a specular interface; albedo, thickness and mean free path as its record.">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="f90" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="roughness" type="float" value="0.5" />
+    <input name="diffuse_roughness" type="float" value="0.0" />
+    <input name="emission" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="thickness" type="float" value="1.0" />
+    <input name="mean_free_path" type="vector3" value="1.0, 1.0, 1.0" />
+    <output name="out" type="brsurface" />
+  </nodedef>
+  <br_slab name="blue" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.2, 0.35, 0.6" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.5" />
+  </br_slab>
+  <br_slab name="red" type="brsurface">
+    <input name="diffuse_albedo" type="color3" value="0.6, 0.08, 0.05" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.5" />
+  </br_slab>
+  <br_thin_medium name="amber_film" type="brsurface">
+    <input name="roughness" type="float" value="0.25" />
+    <input name="albedo" type="color3" value="0.95, 0.75, 0.35" />
+    <input name="thickness" type="float" value="0.3" />
+    <input name="mean_free_path" type="vector3" value="1.0, 1.0, 1.0" />
+  </br_thin_medium>
+  <br_thin_medium name="milky_film" type="brsurface">
+    <input name="roughness" type="float" value="0.35" />
+    <input name="albedo" type="color3" value="0.98, 0.98, 0.98" />
+    <input name="thickness" type="float" value="2.0" />
+    <input name="mean_free_path" type="vector3" value="1.0, 1.0, 1.0" />
+  </br_thin_medium>
+  <br_layer name="tinted" type="brsurface">
+    <input name="top" type="brsurface" nodename="amber_film" />
+    <input name="base" type="brsurface" nodename="blue" />
+  </br_layer>
+  <br_layer name="milky" type="brsurface">
+    <input name="top" type="brsurface" nodename="milky_film" />
+    <input name="base" type="brsurface" nodename="red" />
+  </br_layer>
+  <br_material name="M_tinted" type="material">
+    <input name="surface" type="brsurface" nodename="tinted" />
+  </br_material>
+  <br_material name="M_tinted_base" type="material">
+    <input name="surface" type="brsurface" nodename="blue" />
+  </br_material>
+  <br_material name="M_milky" type="material">
+    <input name="surface" type="brsurface" nodename="milky" />
+  </br_material>
+  <br_material name="M_milky_base" type="material">
+    <input name="surface" type="brsurface" nodename="red" />
+  </br_material>
+</materialx>

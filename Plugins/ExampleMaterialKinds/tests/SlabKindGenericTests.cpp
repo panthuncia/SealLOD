@@ -1,8 +1,9 @@
 // SlabKindGenericTests (P5b.5; BasicRenderer's docs/material/Materials_Module_Plan.md stage 11): the checks every slab kind
 // must pass, run over every kind in SlabCore's registry, built-in and registered alike. This test registers the example kinds
 // defined outside the materials module (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE and EXAMPLE_BRUSH, ExampleMaterialKinds/ExampleKinds.h)
-// first, so they run beside the built-ins; a module that registers its own kinds runs the same checks by linking this file's
-// checks with its registration. EXAMPLE_BRUSH's world direction is also checked against a tilted closure frame.
+// first, so they run beside the built-ins, and the materials module's opt-in THIN_MEDIUM (SlabCore/SlabThinMedium.h, D139); a
+// module that registers its own kinds runs the same checks by linking this file's checks with its registration. EXAMPLE_BRUSH's
+// world direction is also checked against a tilted closure frame.
 //
 // Closure kinds, at each of the kind's ExampleClosures and a spread of views:
 //   albedo       Albedo(mu_v) against a stratified estimate through the kind's own sampler and pdf, per lobe; total <= 1
@@ -40,6 +41,7 @@
 #include <SlabCore/SlabNormalForm.h>
 #include <SlabCore/SlabSurface.h>
 #include <SlabCore/SlabTables.h>
+#include <SlabCore/SlabThinMedium.h>
 
 #include "TestKinds.h"
 
@@ -693,6 +695,7 @@ int main() {
 		RegisterExtensionKind(DiffuseTransmissionExtension());
 		RegisterExtensionKind(SubsurfaceExtension());
 		RegisterExtensionKind(SpecularTransmissionExtension());
+		RegisterClosureKind(ThinMediumKind()); // D139: the materials module's thin scattering medium (id 19) and its cover role
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
@@ -731,7 +734,7 @@ int main() {
 			CheckExtensionKind(*kind);
 			++extensions;
 		}
-		Check(closures == 6, "the built-in closure kinds, the example kinds, TEST_VEIL and TEST_TRANSLUCENT");
+		Check(closures == 7, "the built-in closure kinds, the example kinds, TEST_VEIL, TEST_TRANSLUCENT and THIN_MEDIUM");
 		Check(extensions == 10, "the glint, EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR, DIFFUSE_TRANSMISSION, SUBSURFACE and SPECULAR_TRANSMISSION");
 		{
 			// THIN_FILM against the glTF sample renderer's evalIridescence (an independent float64 transcription), at fixture values:

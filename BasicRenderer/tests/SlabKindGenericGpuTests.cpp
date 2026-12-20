@@ -26,9 +26,11 @@
 
 #include <ExampleMaterialKinds/ExampleKinds.h>
 #include "TestKinds.h"
+#include "SlabCore/SlabDielectric.h"
 #include "SlabCore/SlabKinds.h"
 #include "SlabCore/SlabSurface.h"
 #include "SlabCore/SlabTables.h"
+#include "SlabCore/SlabThinMedium.h"
 #include "SlabGpuHarness.h"
 
 using namespace slab;
@@ -157,6 +159,7 @@ int main() {
 		RegisterExtensionKind(DiffuseTransmissionExtension());
 		RegisterExtensionKind(SubsurfaceExtension());
 		RegisterExtensionKind(SpecularTransmissionExtension());
+		RegisterClosureKind(ThinMediumKind()); // D139 (its HLSL resolves under MaterialsShaders/, the test's include root)
 		CloseKindRegistration();
 		// The registered kinds' dispatch and the example kind's HLSL under the prefixes the generated file includes them by.
 		const std::filesystem::path generated = std::filesystem::temp_directory_path() / ("SlabKindGenericGpuTests-" + std::to_string(GetCurrentProcessId()));
@@ -448,12 +451,16 @@ int main() {
 				labels.push_back(std::string(kind->Name()) + " words, " + std::to_string(parameters.size()) + " parameter(s)");
 			}
 		}
-		Require(registeredClosureKinds == 3, "the example kinds (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE) and TEST_VEIL are registered");
+		Require(registeredClosureKinds == 4, "the example kinds (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE), TEST_VEIL and THIN_MEDIUM are registered");
 		Require(registeredExtensionKinds == 9, "EXAMPLE_BRUSH, TEST_RIPPLE, THIN_FILM, ANISOTROPY, F82, INTERIOR, DIFFUSE_TRANSMISSION, SUBSURFACE and SPECULAR_TRANSMISSION are registered");
 
 		const std::vector<std::wstring> includes = { generated.wstring(), SLAB_GPU_TEST_INCLUDE_DIR };
 		const auto shader = CompileComputeShader(SLAB_KIND_GENERIC_TEST_SHADER, includes, {});
-		const std::vector<uint8_t> bytes = RunOnGpu(shader, { Bytes(cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz) },
+		// The dielectric texels with the thin medium's after them, as materials::LookupTables uploads them (SLAB_TABLE_DIELECTRIC).
+		std::vector<std::array<float, 2>> dielectric = DielectricTableTexels(BakedDielectricTables());
+		dielectric.insert(dielectric.end(), ThinMediumTexels().begin(), ThinMediumTexels().end());
+		const std::vector<uint8_t> bytes = RunOnGpu(shader, { Bytes(cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz),
+			Bytes(dielectric) },
 			cases.size() * kOutputs * sizeof(float) * 4, static_cast<uint32_t>((cases.size() + 63) / 64));
 		std::vector<float> gpu(cases.size() * kOutputs * 4);
 		std::memcpy(gpu.data(), bytes.data(), bytes.size());

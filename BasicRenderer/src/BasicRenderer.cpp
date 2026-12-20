@@ -2507,6 +2507,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // The materials module's extension kinds (THIN_FILM, ANISOTROPY, F82, INTERIOR) are built in since OP10.1 (materials::RegisterShaderRoots
     // registers them for every host); registering them here as well makes them visible to anything the demo imports first.
     ::materials::RegisterBuiltInExtensionKinds();
+    // The materials module's thin scattering medium (D139: THIN_MEDIUM, a closure kind with its own cover role), opt-in per host.
+    // BR_DEMO_THIN_MEDIUM=0 leaves it out: the registered kinds' dispatch is then what it was before D139, so every shader is the
+    // one the store already holds (the A/B of its cost on content without it).
+    if (const char* thin = std::getenv("BR_DEMO_THIN_MEDIUM"); !thin || thin[0] != '0') {
+        ::materials::RegisterThinMediumKind();
+    }
     // The example module's material providers (Plugins/ExampleMaterialProviders, OP8.3: a function, a world-planar view its own pass
     // writes and a geometry stream), opt-in: BR_DEMO_EXAMPLE_PROVIDERS=startup registers its provider library now, =late only when
     // example.providers {register: true} asks (mid-run registration: the programs that named its providers unbound recompile and

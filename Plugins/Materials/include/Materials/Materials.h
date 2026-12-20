@@ -35,6 +35,7 @@ namespace res {
         inline constexpr std::string_view SpecularMoments = "Materials::Slab::SpecularMoments"; // R32G32_Float
         inline constexpr std::string_view FuzzTable = "Materials::Slab::FuzzTable";             // R32G32B32A32_Float
         // OP10.9: the rough dielectric's albedos (E_R, E_T): mu across, [side][ior][roughness] down (SlabCore DielectricTableTexels).
+        // D139: then the thin medium's (R, T) blocks, in the same 32-wide rows (SlabCore SlabThinMedium.h ThinMediumTexels).
         inline constexpr std::string_view DielectricAlbedo = "Materials::Slab::DielectricAlbedo"; // R32G32_Float
     } // namespace Slab
 } // namespace res

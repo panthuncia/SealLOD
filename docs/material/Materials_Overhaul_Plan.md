@@ -2631,7 +2631,8 @@ SaveLab's references are retaken only if its programs change; they are not expec
   stochastic, deferred with ray-traced shadows (`translucency-rt`) and path traced (`translucency-pt`). The gate judges each
   object's light and its gain over the opaque twin, raster against path traced (`check_translucency`, allowance 0.10; the
   path-traced leaf must gain at least half again). The blended leaf drew nothing in either path (D141) and was dropped (W199);
-  the tinted film waits for D139. `optical_cost/translucent.mtlx` is OpenPBR thin-walled subsurface for the cost step.
+  the tinted film waited for D139 (built in pre-OP11 fix 3: the `thin-medium` scenario). `optical_cost/translucent.mtlx` is
+  OpenPBR thin-walled subsurface for the cost step.
 - **A path-tracer hang and its workaround.** With the lobe compiled in, glTF's unlit program hung the GPU in the path tracer
   (D140, cause not found); `PathTraceShadeForm` now ends a path with no lobe before the light sample and the BSDF sample, with
   its emission alone (W197). An exit after the light sample still hung at the default bounce count.
@@ -2999,6 +3000,38 @@ Fixes the owner asked for before OP11, each with its own gate profile (`scripts/
   recipes, made with the pre bundle's defines, were dropped by the next preprocess as "no longer compiles".
 - *Gate.* ctest 58 of 58; the path traced transmission, subsurface, dispersion and blended checks pass; 0 compiles after the
   `Select` fix (run 20261219_202759). *Open.* D175.
+
+**3. D139, the thin scattering medium on the GPU** (profile `pre11_thin_medium`, runs 20261219_223101, 20261220_004912).
+- *Kind.* `THIN_MEDIUM` is a registered closure kind with its own cover role, id 19 (`kThinMediumClosureKindId`), not a built-in
+  id (W254): registration is opt-in (`materials::RegisterThinMediumKind`), so a host that does not register it compiles HEAD's
+  shaders. The demo registers it (`BR_DEMO_THIN_MEDIUM=0` leaves it out); SARP does not, until OP11's content needs it. The
+  closure is the interface's GGX (the Slab kind's specular) over the medium's BRDF S_R / (2 pi), coupled by
+  (1 - E(v))(1 - E(l)) / (1 - E_avg) (W256); it does not transmit (W257). The cover passes
+  (1 - E_spec(mu)) (e^{-tau/mu} + T_dir(mu)) and routes the base's interreflection as the Fuzz cover does. Record: albedo (3),
+  thickness, mean free path (3); `br_thin_medium` in MaterialX, layered with `br_layer`. CPU twin `SlabThinMedium.h/.cpp`, GPU
+  `slabClosureThinMedium.hlsli`.
+- *Table.* The walk's BRDF block is baked once (16^4 nodes, 400000 paths per node, symmetrised, half floats:
+  `SlabThinMediumTableBaked.inc`, written by `SlabThinMediumTests` with `SLAB_WRITE_THIN_MEDIUM_TABLE=1`); the directional,
+  hemispherical, Fresnel-moment and hemispherical Fresnel-moment blocks are derived from it at load by exact integration of its
+  interpolant. 104704 texel pairs (838 KB) appended to the dielectric table texture (`Materials::Slab::DielectricAlbedo`, W255):
+  no new resource, none in the path tracer (W236). Without the table a shader falls back to Kubelka-Munk (W258). `AverageAlbedo`
+  and `MeanRoundTrip` read the hemispherical blocks (W259).
+- *Checks.* `SlabThinMediumTests` (the baked block symmetric, its directional block against the integrated BRDF 8.8e-8, the
+  hemispherical 0.0018, energy at most 1 + 0.0048, the directional albedos against fresh walks 0.0036); `SlabKindGenericTests`
+  over the kind (albedo 0.00016, average albedo 0.0047 against 0.006, the round trip at most the exact) and
+  `SlabKindGenericGpuTests` (GPU against CPU, worst 1.2e-6). Demo scenario `thin-medium` (new; `ThinMedium.cs`, fixtures from
+  `make_fixtures.py thin_medium` and `thin_medium/thin_medium.mtlx`): an amber film over a blue base and a white film over a red
+  one, under the sun, black environment; per object and channel, raster against path traced, the film's light and its change over
+  the base: deferred 0.001 and 0.004, RT shadows the same, stochastic up to 0.024 and 0.012 (allowance 0.10); path traced, the films
+  change the light by 0.54 and 5.1 of the base's. ctest 58 of 58, 0 compiles.
+- *Cost.* Content without the kind (the demo registering it, against `BR_DEMO_THIN_MEDIUM=0` in the same build): raster
+  unchanged (`optical-slab` deferred 1.53-1.56 against 1.54, `coverage` 3.05-3.14 against 3.05-3.18, stochastic equal);
+  path tracer slower with the kind registered (D178: its cover role turns the registered cover dispatch on everywhere;
+  interleaved, `coverage` programmable +4.6%, baked +2.3%, `optical-slab` +0.8%). SARP registers no cover kind. The kind itself (`optical-thin-medium` against `optical-slab`, full screen): deferred shading 14.4 against
+  1.5 ms, stochastic 12.5 against 0.55, material evaluation 2.3 against 0.8, path tracer 16.3 against 9.4 (D176).
+- *Found.* DXC crashes on a kind method calling a sibling method (W253). The films' pipelines take the driver many seconds to
+  build after a shader change (D177): the gate runs a launch per mode.
+- *Open.* D176, D177, D178.
 
 #### References (researched 2026-12-17)
 

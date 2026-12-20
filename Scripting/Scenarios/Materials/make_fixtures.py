@@ -187,6 +187,20 @@ def translucency_fixtures(here):
     return written
 
 
+def thin_medium_fixtures(here):
+    """D139's thin scattering medium (ThinMedium.cs): thin_medium/<object>.glb, spheres whose materials ThinMedium.cs binds to
+    thin_medium/thin_medium.mtlx's programs by material name (the glTF material is a placeholder: a THIN_MEDIUM film over a base
+    is a Layer, which glTF cannot write). tinted and milky: a film over a base; tinted_base and milky_base: the base alone."""
+    out = here / "thin_medium"
+    out.mkdir(exist_ok=True)
+    written = []
+    for name in ("tinted", "tinted_base", "milky", "milky_base"):
+        file = f"thin_medium_{name}.glb"
+        write_glb(out / file, Path(file).stem, sphere(0.4), pbr((0.5, 0.5, 0.5), 0.5, 0.0))
+        written.append(f"thin_medium/{file}")
+    return written
+
+
 def transmission_fixtures(here):
     """OP10.9's specular transmission (Transmission.cs): transmission/<object>.glb with KHR_materials_transmission (and
     KHR_materials_volume, KHR_materials_dispersion), and <object>_opaque.glb, the same object without them. Closed, single-sided
@@ -1383,6 +1397,7 @@ def main():
     written += translucency_fixtures(here)
     written += subsurface_fixtures(here)
     written += transmission_fixtures(here)
+    written += thin_medium_fixtures(here)
     for file in written:
         print(here / file, (here / file).stat().st_size, "bytes")
 
@@ -1395,6 +1410,10 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["transmission"]:
         # OP10.9's fixtures alone.
         for file in transmission_fixtures(Path(__file__).resolve().parent):
+            print(file)
+    elif sys.argv[1:] == ["thin_medium"]:
+        # D139's fixtures alone.
+        for file in thin_medium_fixtures(Path(__file__).resolve().parent):
             print(file)
     elif sys.argv[1:] == ["translucency"]:
         # OP10.5's fixtures alone, without rewriting the rest.

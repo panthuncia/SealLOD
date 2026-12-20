@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "SlabCore/SlabDielectric.h"
+#include "SlabCore/SlabThinMedium.h"
 #include "SlabCore/SlabTables.h"
 
 namespace materials {
@@ -32,7 +33,14 @@ std::span<const LookupTable> LookupTables() {
             }
             return texels;
         }();
-        static const std::vector<std::array<float, 2>> dielectric = slab::DielectricTableTexels(slab::BakedDielectricTables());
+        // OP10.9's dielectric texels, then (D139) the thin medium's three blocks (SlabCore SlabThinMedium.h ThinMediumTexels): one
+        // texture, so no pass and no path tracer library names another resource (W236).
+        static const std::vector<std::array<float, 2>> dielectric = [] {
+            std::vector<std::array<float, 2>> texels = slab::DielectricTableTexels(slab::BakedDielectricTables());
+            const std::vector<std::array<float, 2>>& thin = slab::ThinMediumTexels();
+            texels.insert(texels.end(), thin.begin(), thin.end());
+            return texels;
+        }();
         const slab::DielectricTables& d = slab::BakedDielectricTables();
         return std::array<LookupTable, 5>{
             LookupTable{ res::Slab::GgxAlbedo, "Slab GGX Albedo", baked.muCount, baked.roughnessCount, TableFormat::R32G32B32A32_Float, 4,
@@ -45,7 +53,8 @@ std::span<const LookupTable> LookupTables() {
             LookupTable{ res::Slab::FuzzTable, "Slab Fuzz Table", baked.fuzzMuCount, baked.fuzzRoughnessCount + 1,
                 TableFormat::R32G32B32A32_Float, 4, Texels(baked.fuzz) },
             // OP10.9: (E_R, E_T) per [side][ior][roughness] row, mu across: entering (eta = ior), then leaving (eta = 1 / ior).
-            LookupTable{ res::Slab::DielectricAlbedo, "Slab Dielectric Albedo", d.muCount, 2 * d.iorCount * d.roughnessCount,
+            // D139: the thin medium's rows follow (slabClosureThinMedium.hlsli SLAB_THIN_MEDIUM_*_BASE).
+            LookupTable{ res::Slab::DielectricAlbedo, "Slab Dielectric Albedo", d.muCount, uint32_t(dielectric.size() / d.muCount),
                 TableFormat::R32G32_Float, 2, Texels(dielectric) },
         };
     }();

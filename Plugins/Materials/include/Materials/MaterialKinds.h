@@ -57,6 +57,12 @@ void RegisterGltfExtensionKinds();
 // (Interior, OP10.9: dielectric transmission through the specular interface, node br_ext_specular_transmission).
 // materials::RegisterShaderRoots registers them for every host. Idempotent; before the host closes registration.
 void RegisterBuiltInExtensionKinds();
+// THIN_MEDIUM (D139, pre-OP11): the thin scattering medium, a closure kind with its own cover role (SlabCore SlabThinMedium.h
+// ThinMediumKind, id 19; node br_thin_medium: br_slab's base inputs, then albedo, thickness and mean_free_path). Opt-in, as any
+// registered closure kind: a host that registers it compiles the registered closure kinds' dispatch, with a cover role, into
+// every slab consumer; one that does not keeps its shaders as they were. Its table rides in the dielectric albedo texture
+// (LookupTables), registered or not. Idempotent; before the host closes registration.
+void RegisterThinMediumKind();
 // Whether THIN_FILM and ANISOTROPY are registered.
 bool GltfExtensionKindsRegistered();
 

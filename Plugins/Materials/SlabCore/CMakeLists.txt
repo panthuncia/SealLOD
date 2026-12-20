@@ -96,6 +96,7 @@ add_library(SlabCore STATIC
     "src/SlabTables.cpp"
     "src/SlabSubsurface.cpp"
     "src/SlabThinMedium.cpp"
+    "src/SlabThinMediumTableBaked.inc"
     "src/SlabTablesBaked.cpp"
     "src/SlabTablesBaked.inc"
     "src/SlabValidate.cpp"
@@ -146,6 +147,9 @@ target_link_libraries(SlabGlintTests PRIVATE SlabCore)
 # The thin scattering medium (OP10.5): the slab random walk, its 4D table and the Kubelka-Munk tier.
 add_executable(SlabThinMediumTests "tests/SlabThinMediumTests.cpp")
 target_link_libraries(SlabThinMediumTests PRIVATE SlabCore)
+# D139: the renderer's thin-medium table, baked by this test into src/SlabThinMediumTableBaked.inc under
+# SLAB_WRITE_THIN_MEDIUM_TABLE=1.
+target_compile_definitions(SlabThinMediumTests PRIVATE "SLAB_THIN_MEDIUM_BAKED_PATH=\"${CMAKE_CURRENT_LIST_DIR}/src/SlabThinMediumTableBaked.inc\"")
 # Subsurface (OP10.6): OpenPBR's albedo conversion and medium, Burley's profile and the semi-infinite random walk.
 add_executable(SlabSubsurfaceTests "tests/SlabSubsurfaceTests.cpp")
 target_link_libraries(SlabSubsurfaceTests PRIVATE SlabCore)

@@ -1,6 +1,7 @@
 #include <Materials/MaterialKinds.h>
 
 #include <SlabCore/MaterialGraph.h>
+#include <SlabCore/SlabThinMedium.h>
 
 #include <fstream>
 #include <iterator>
@@ -91,6 +92,13 @@ void RegisterBuiltInExtensionKinds()
         if (slab::FindExtensionKind(kind->Name()) == nullptr) {
             RegisterExtensionKind(*kind, {});
         }
+    }
+}
+
+void RegisterThinMediumKind()
+{
+    if (slab::FindClosureKind(slab::ThinMediumKind().Name()) == nullptr) {
+        RegisterClosureKind(slab::ThinMediumKind(), {});
     }
 }
 

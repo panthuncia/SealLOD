@@ -13,15 +13,24 @@
 //                            optical thickness, mu_i and mu_o, built from the walk; Lookup interpolates it quadrilinearly.
 //
 // SlabThinMediumTests checks the walk's unscattered and single-scattered energy against their closed forms, the table's
-// reciprocity and interpolation, and measures the Kubelka-Munk tier's error and the table's size and lookup cost. The
-// medium's cover kind (the GPU side) is not built yet (Materials_Cutover.md D139).
+// reciprocity and interpolation, and measures the Kubelka-Munk tier's error and the table's size and lookup cost.
+//
+// The renderer's side (Materials_Cutover.md D139, pre-OP11): the closure kind THIN_MEDIUM and its cover role (ThinMediumKind;
+// HLSL MaterialsShaders/include/slabClosureThinMedium.hlsli), reading the baked table (BakedThinMediumTable: built once from
+// the walk, symmetrised, half floats in SlabThinMediumTableBaked.inc) through the texels ThinMediumTexels lays out, which
+// materials::LookupTables appends to the dielectric albedo texture's (no new GPU resource: the path tracer's library is at its
+// 64 named resources, W236).
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace slab {
+
+	class ClosureKindModel;
+	class CoverKindModel;
 
 	struct ThinMediumFlux {
 		double reflectance = 0.0;   // energy back out of the lit face
@@ -76,5 +85,66 @@ namespace slab {
 		ThinMediumFlux Lookup(double albedo, double tau, double muI, double muO) const;
 		size_t Index(uint32_t a, uint32_t t, uint32_t i, uint32_t o) const { return ((size_t(a) * thicknesses + t) * cosines + i) * cosines + o; }
 	};
+
+	// The renderer's table (D139). kThinMediumNodes nodes on each of the four axes, as ThinMediumTable's: albedo as
+	// 1 - sqrt(1 - a) uniform up to ThinMediumTable::kMaxAlbedo, optical thickness as tau / (1 + tau) uniform up to 64, the cosines
+	// at bin centres; every axis read linearly between nodes and clamped outside them (Cell). Five blocks of (R, T) pairs,
+	// in this order (ThinMediumTexels; offsets in pairs):
+	//   BRDF            [a][t][i][o] (S_R, S_T): the slab's BRDF and BTDF times 2 pi (f = S / (2 pi), S = R / mu_o of the
+	//                   walk), symmetrised in (i, o) so the interpolated lobe is exactly reciprocal; isotropic phase
+	//   directional     [a][t][i] (R_dir, T_dir): int_0^1 S(i, mu_o) mu_o dmu_o of the interpolated S, exact: the energy back out
+	//                   of the lit face and, scattered, out of the other (the unscattered beam e^{-tau / mu_i} is apart)
+	//   hemispherical   [a][t] (R_hem, T_hem): 2 int_0^1 (.) mu dmu of the directional block's interpolant, T_hem with the
+	//                   unscattered beam (2 E_3(tau)): what diffuse light meets from either side
+	//   Fresnel moments [a][t][i][r] (M_a, M_b): int_0^1 S_R(i, mu_o) x(mu_o; r) mu_o dmu_o for x the GGX albedo split's a and b
+	//                   (SlabTables' rows) at kThinMediumRoughnessNodes perceptual roughnesses from kMinPerceptualRoughness to 1:
+	//                   with E_spec = F_ms + (F0 - F_ms) a + (F90 - F_ms) b, the body's albedo under the interface,
+	//                   int S_R (1 - E_spec(mu_o)) mu_o dmu_o, exact but for the roughness's interpolation
+	//   hemispherical Fresnel moments [a][t][r] (M_a, M_b): 2 int_0^1 (.) mu dmu of the Fresnel moments block's interpolant:
+	//                   the body's average albedo in one lookup (the closure's AverageAlbedo)
+	// Interpolation commutes with the integrals, so each block is exactly the integral of the one above at any albedo and
+	// thickness, not just at nodes.
+	inline constexpr uint32_t kThinMediumNodes = 16;
+	inline constexpr uint32_t kThinMediumRoughnessNodes = 8; // every ninth of SlabTables' 64 rows
+	inline constexpr size_t kThinMediumBrdfPairs = size_t(kThinMediumNodes) * kThinMediumNodes * kThinMediumNodes * kThinMediumNodes;
+	inline constexpr size_t kThinMediumDirectionalPairs = size_t(kThinMediumNodes) * kThinMediumNodes * kThinMediumNodes;
+	inline constexpr size_t kThinMediumHemisphericalPairs = size_t(kThinMediumNodes) * kThinMediumNodes;
+	inline constexpr size_t kThinMediumFresnelPairs = kThinMediumDirectionalPairs * kThinMediumRoughnessNodes;
+	inline constexpr size_t kThinMediumHemisphericalFresnelPairs = kThinMediumHemisphericalPairs * kThinMediumRoughnessNodes;
+	inline constexpr size_t kThinMediumPairs =
+		kThinMediumBrdfPairs + kThinMediumDirectionalPairs + kThinMediumHemisphericalPairs + kThinMediumFresnelPairs + kThinMediumHemisphericalFresnelPairs;
+	// The bake's walks per (albedo, thickness, mu_i) node (SlabThinMediumTests, SLAB_WRITE_THIN_MEDIUM_TABLE=1).
+	inline constexpr uint64_t kThinMediumBakePaths = 400000;
+	inline constexpr uint64_t kThinMediumBakeSeed = 139;
+
+	// The bake's BRDF block from a fresh table: S = R / mu_o (and T), symmetrised in (i, o), rounded to half floats (the bits).
+	std::vector<uint16_t> ThinMediumBakeBits(const ThinMediumTable& table);
+	// The baked BRDF block (half bits, kThinMediumBrdfPairs x 2) and all five blocks the renderer uploads, derived from it.
+	const std::vector<uint16_t>& BakedThinMediumBits();
+	const std::vector<std::array<float, 2>>& ThinMediumTexels();
+	// The five blocks derived from a BRDF block's half bits (what ThinMediumTexels holds for the baked bits).
+	std::vector<std::array<float, 2>> ThinMediumTexelsFrom(const std::vector<uint16_t>& brdfBits);
+
+	// Lookups over ThinMediumTexels, as slabClosureThinMedium.hlsli reads them (per channel: one albedo, one thickness).
+	struct ThinMediumPair {
+		double r = 0.0;
+		double t = 0.0;
+	};
+	ThinMediumPair ThinMediumBrdf(double albedo, double tau, double muI, double muO); // (S_R, S_T)
+	ThinMediumPair ThinMediumDirectional(double albedo, double tau, double mu);       // (R_dir, T_dir scattered)
+	ThinMediumPair ThinMediumHemispherical(double albedo, double tau);                // (R_hem, T_hem with the unscattered)
+	ThinMediumPair ThinMediumFresnelMoments(double albedo, double tau, double mu, double roughness); // (M_a, M_b)
+	ThinMediumPair ThinMediumHemisphericalFresnelMoments(double albedo, double tau, double roughness); // 2 int (M_a, M_b) mu dmu
+
+	// THIN_MEDIUM (D139): a registered closure kind of the materials module (id kThinMediumClosureKindId, SlabKindIds.h), a film
+	// of a scattering medium behind a specular interface, and its cover role (the same id): what the film lets through to the
+	// base beneath it in a Layer and how it returns the base's light. Its record (32 bytes): the medium's single-scattering albedo
+	// (colour), the film's thickness and the medium's mean free path (colour, the thickness's units); tau = thickness / mean
+	// free path per channel. Its base Slab inputs give the interface (F0, F90, roughness, normal); the base's diffuse albedo and
+	// diffuse roughness are unused (the film's body replaces the diffuse). The closure reflects (the interface's GGX and the
+	// medium's BRDF, scaled by the interface's energy complement at both directions, as the Slab kind's diffuse is) and does not
+	// transmit: alone it is an opaque film whose transmitted light is lost; over a base, the cover passes it on.
+	const ClosureKindModel& ThinMediumKind();
+	const CoverKindModel& ThinMediumCover();
 
 } // namespace slab
