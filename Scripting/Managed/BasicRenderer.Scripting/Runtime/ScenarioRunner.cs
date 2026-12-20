@@ -58,7 +58,7 @@ internal sealed class ScenarioRunner
                 _wall.Start();
                 _run = Start();
             } else {
-                _scheduler.Advance(deltaSeconds);
+                _scheduler.Advance(deltaSeconds, ShadersCompiling());
                 // Animations first, so code resuming this frame sees this frame's animated state.
                 Context.Animator.Evaluate(_scheduler.Time);
                 _scheduler.ResumeDue();
@@ -71,8 +71,19 @@ internal sealed class ScenarioRunner
             Finish(_run);
             return;
         }
-        if (_timeoutSeconds > 0 && _scheduler.Time + 1e-9 >= _timeoutSeconds) {
-            Terminate($"timed out after {_timeoutSeconds:0.###} s of scenario time (frame {_scheduler.Frame})");
+        if (_timeoutSeconds > 0 && _scheduler.TimeoutTime + 1e-9 >= _timeoutSeconds) {
+            Terminate($"timed out after {_timeoutSeconds:0.###} s of scenario time, not counting shader compiles (frame {_scheduler.Frame})");
+        }
+    }
+
+    // Whether the renderer has pipelines requested and not yet built (FrameScheduler.TimeoutTime). False when the host
+    // cannot say.
+    private static bool ShadersCompiling()
+    {
+        try {
+            return Native.Api.GetSceneStatus().PendingShaderCompiles > 0;
+        } catch (Exception) {
+            return false;
         }
     }
 

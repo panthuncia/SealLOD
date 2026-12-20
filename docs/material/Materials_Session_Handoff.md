@@ -1,7 +1,141 @@
-# Materials overhaul: session handoff (2026-12-19, after OP10's close-out)
+# Materials overhaul: session handoff (2026-12-20, pre-OP11 fix 4 in the working tree)
 
-For a new Claude session that continues the materials overhaul from where the previous session paused. Read it top to bottom
-once, then work from the plan.
+For a new Claude session that continues the materials overhaul from where the previous session paused. Read §0 first, then
+the rest top to bottom once, then work from the plan. §1 onwards was written at OP10's close-out (2026-12-19) and is
+still accurate except where §0 says otherwise.
+
+## 0. Pause point (2026-12-20, 02:10)
+
+### 0.1 State
+
+- **Committed, local, never pushed:** pre-OP11 fixes 1 to 3. BR HEAD is 49b7686e (fix 3, D139) and SARP HEAD is 4eed795.
+  ClusterLOD is at ffa0fdf. Never push.
+- **Pre-OP11 fix 4 (D178, D176) is uncommitted in BR's working tree and unmeasured.** The step agent was stopped during its
+  first full demo preprocess (run 20261220_012351, now deleted), and no run has measured anything since its changes. Its
+  changes:
+  - The used-kinds API in SlabCore (`SlabKinds.h/.cpp`). A kind model can return true from `CompiledWhereUsed()`, and the
+    kinds generator then wraps that kind's dispatch cases in `#if SLAB_CLOSURE_KIND_USED_<NAME>`, driven by
+    `SLAB_USED_KINDS`.
+  - Each generated program gets its own used-kinds mask (`GeneratedProgram::usedKinds`).
+  - The path tracer compiles `SLAB_USED_KINDS` per closest hit (the program's own mask) and per scene (the main library).
+    `ShaderArtifactCompilation.cpp` preprocesses every subset of the opted-in kinds.
+  - `RendererFrameUpdate.cpp` rebuilds the graph when the scene's used kinds change.
+  - THIN_MEDIUM opts in.
+  - D176: the thin-medium GPU table stores node pairs (`ThinMediumGpuTexels`, 108800 texels). The BRDF read drops from 16
+    loads to 8, the directional read from 8 to 4, and the cover's new `MeanTransmission` hook replaces 96 loads with 12.
+  - Tests: ctest `Slab|Material` 55 of 55 pass, every test executable builds, and GPU = CPU holds (worst 1.2e-6).
+    `SLAB_USED_KINDS=0x0u` compiles the kinds test shader to 14145 DXIL instructions against 17856 with every kind.
+  - Files changed: BR `BrMaterialPrograms.h/.cpp`, `PathTracePrograms.h/.cpp`, `PathTracePass.h`, `ShaderArtifactCompilation.cpp`,
+    `RendererFrameUpdate.cpp`, `tests/SlabKindGenericGpuTests.cpp`, `tests/data/slab_kind_generic_test.hlsl`, and in Materials
+    `SlabCore/{SlabKinds,MaterialHlsl,SlabThinMedium}.h/.cpp`, `src/Materials.cpp`, `shaders/include/{slabClosureThinMedium,slabKinds,surfaceLighting}.hlsli`
+    and `shaders/kinds/slabRegisteredKinds.hlsli`. In SARP, `scripts/gates/pre11_thin_medium.json` describes the A/B plan.
+    `git diff --ignore-all-space --ignore-cr-at-eol --numstat` shows exactly these. Everything else in `git status` is
+    line-ending-only noise (§5).
+- **Gate state:**
+  - `build/materials_gate/pre` is HEAD 49b7686e (run 20261220_012029, taken with `--git-head`). It is fix 4's A/B baseline.
+  - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
+  - The killed demo preprocess no longer matters: since 2026-12-20 the gate runs no shader preprocess and launches compile
+    on demand (§3, "Launches compile on demand").
+- **Disk:** 83 GB free on C:. The runs directory holds 74 runs, all marked KEEP by earlier stages.
+- **Next free numbers:** D179 and W260. Fix 4 added no rows yet.
+
+### 0.2 Work queue, in order (owner's decisions of 2026-12-19)
+
+1. **Finish fix 4 (D178, D176, D177).** No demo preprocess (§3, "Launches compile on demand"). Steps:
+   - Export `SARP_SHADER_STORE_MAX_MB=16384` (see §0.3) for every gate run.
+   - Run `--profile pre11_thin_medium`, steps ctest and demo, with the thin-medium scenarios first. Their logs show how long
+     the first step's pipelines stay pending: that is D177's measurement. With on-demand compiles, the first launch of each
+     scenario also compiles, so take D177 from a warm second launch, or separate compile time from pending time in the log.
+   - D178 A/B: `cost --cost-cases coverage,optical-slab --sides pre,post,pre,post --pre-env BR_DEMO_THIN_MEDIUM=0`, with the
+     store size env on both sides. The target is post within 3% of pre in raster and in the path tracer.
+   - D176 before/after: `cost --cost-cases optical-thin-medium,optical-slab --sides pre,post,pre,post`.
+   - Mark the cited runs with `--keep-run`.
+   - Close D178 if the A/B holds, and update D176 and D177 with the new numbers.
+   - Add W260-W264:
+     - (a) A program's used kinds come from its surface layout. Overlay and compose sources are not counted, and a field
+       closure counts as every kind.
+     - (b) A new program that uses a kind the main library compiled out has no hit group until the graph rebuilds, and
+       shades through the proxy meanwhile (as W252).
+     - (c) The thin-medium cover's MeanTransmission is (1 - E_avg) T_hem, which is at most the exact value.
+     - (d) The GPU table drops S_T and grows by 4096 texels. Each opted-in kind doubles the path tracer main library's
+       variants.
+     - (e) Gating also covers the storage-decode count paths of interior and transmitting kinds.
+   - Update the plan's §11.7 "Pre-OP11 fixes" (as item 4) and this handoff.
+   - Commit BR, then the SARP bump. Commit message draft: "Pre-OP11 fix 4 (D178, D176): kinds compiled only where used
+     (SlabKinds CompiledWhereUsed; SLAB_USED_KINDS per path tracer closest hit and per scene, every subset preprocessed);
+     THIN_MEDIUM opts in. Thin medium GPU table in node pairs (BRDF 16 to 8 loads, directional 8 to 4), cover
+     MeanTransmission hook (the film's 96 loads to 12)."
+2. **Bisect D134/D151.** These are demo reference drifts on terrain. The owner's rule: "Bisect, but try to avoid full shader
+   recompiles- target only terrain shaders". With on-demand compiles this is automatic: launch only the terrain scenarios at
+   each bisect point, narrowed to the drifting mode (`terrain@...` where it has modes), and only the terrain pipelines the
+   bisect point changed compile.
+3. **The (a) rows from §6.1:** D170 (SaveLab first-use compiles of new passes), D38, D111, and D175 (the coverage
+   dispatch's cost grows with its case count).
+4. **OP11 planning** (§8): Skyrim content consumed by SARP. Write the plan's section and the owner's questions before any
+   code. The owner wants the material representation complete before SARP (and later Community Shaders) consumes it.
+
+### 0.3 Build-time census (gate runs 2026-12-17 22:53 to 2026-12-20 01:23)
+
+The census comes from the `phases` of the summary.json files of the 76 gate runs that existed then. It counts gate steps
+only. The step agents' own cmake builds and launches outside the harness are not counted. The harness's `build` step is
+incremental and averaged 0.1 min.
+
+| Phase | Total | Runs | Mean per run |
+|---|---|---|---|
+| All gate steps | 11.4 h | 76 | |
+| `demo-preprocess` | 4.2 h (37%) | 25 | 10.2 min |
+| (of it, recorded-bundle replay) | 3.2 h | 25 | 7.7 min |
+| (of it, documents and programs) | 1.0 h | 25 | 2.4 min |
+| `demo` (scenario launches) | 2.9 h | 33 | 5.3 min |
+| `cost` | 1.6 h | 47 | 2.1 min |
+| `savelab` | 1.1 h | 9 | 7.7 min |
+| SARP `preprocess` | 0.9 h | 5 | 10.5 min |
+| `ctest` | 0.3 h | 17 | 1.2 min |
+
+Every launch spends about 30% of its time in startup and exit: demo launches average 1.2 min of startup and 0.5 min of
+exit against 3.9 min of run.
+
+**The full demo preprocess has grown five-fold.** It took 11 min at OP10.5 (run 20261218_170452) and 48-57 min on each of
+fix 3's three runs (20261219_211554, 20261219_223101, 20261219_234756). The documents part grew only from 6 to 8-12 min.
+Almost all the growth is in the recorded-bundle replay, which went from 5 to 41-46 min. Fix 3 alone spent 157 of its
+190 gate minutes in demo preprocesses. The causes, as far as the logs show:
+
+- **The compile manifest only grows.**
+
+  | | OP10.5 | Now |
+  |---|---|---|
+  | Manifest lines | 4129 | 5985 |
+  | Dead lines (name generated files no longer made) | 2641 | 2641 |
+  | Live bundles replayed | 1488 | 3344 |
+
+  The live bundles grow with each new pass and with each cost-gating define, because the preprocess compiles both values of
+  `PATH_TRACE_PROGRAM_TRANSMITS`, `PATH_TRACE_SCENE_TRANSMITS` and `BR_RAY_TRANSLUCENT_ROWS`. Fix 4 doubles the path
+  tracer's main library again for each opted-in kind.
+- **The shader store is always full.** At every open since OP10.9 it held 4095 of its 4096 MB (24k variants, 34k
+  artifacts). With pre and post bundles, both define values and every scenario in one store, a replay probably recompiles
+  what the previous run evicted. With 83 GB free, raising `SARP_SHADER_STORE_MAX_MB` to 16384 is cheap. **Test this first:
+  it may remove most of the growth.** Compare the replay time of two consecutive preprocesses with no shader edit between
+  them.
+- **A change to the registered kinds touches every material shader.** The generated `slabKinds.hlsli` is included by every
+  material shader, so fix 3 and fix 4 invalidate nearly every bundle.
+- **No per-bundle timing.** The log records the replay's total time but not each bundle's, so the slow ones (likely the
+  path tracer's 16 closest-hit unions × 3 libraries) are not identified. Adding per-bundle compile times to the replay
+  log is the cheapest next step for the harness.
+
+Resolved 2026-12-20 by the owner: the gate no longer preprocesses at all. Launches compile on demand and are kept few and
+small (§3). The full demo preprocess stays for packaging only.
+
+### 0.4 Session mechanics the old session used
+
+- The orchestrator launched one step agent per stage with `model: "opus"`. It verified the reported files with
+  `git diff --ignore-all-space --ignore-cr-at-eol --numstat`, committed locally (ClusterLOD/ORG, then BR, then the SARP
+  gitlink bump), deleted that stage's uncited gate runs by exact name, and updated memory.
+- Agents never commit, stage, push or stash.
+- Before every run, agents check free space and stop below 40 GB. They never keep captures on all-scenario runs (about
+  56 GB each).
+- The auto-mode classifier once refused `materials_gate.py pre-snapshot` without a backup. Copy `pre/` to a backup
+  directory first. If a refusal happens, report it and do not work around it.
+- The old session's 40-minute keep-warm cron belonged to that session and did not carry over.
 
 ## 1. Where things stand
 
@@ -118,12 +252,12 @@ once, then work from the plan.
 - **CS3e is done** (2026-12-17, §17 row; plan §11.6 "As built, CS3e"): Streamline's frame index per viewport (no more duplicated DLSS constants), evaluation buffers read through `Materials::Slot::Evaluation::*`, option A for the path tracer's provider resources (its library names the registered provider interfaces; 64 of 64 root-constant slots with the demo's example providers, so no headroom).
 - **CS4 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS4"): new casters' missing sun shadows after a scene change fixed (CLod's moved and settled casters are reported against the instance transforms the frame's published object buffers hold, `BrCLodInstanceChanges::BeginFrame`; the publication trails the scene by about two frames, so keying on ECS marks left new casters unshadowed). Three workarounds removed; W118 and W119 kept. Opened: D128 (a rebuild of the VSM epoch resets the shadow cache), D129 (the frame placement rebuild after a configuration change, needed by ORG's design).
 - **CS5 is done** (2026-12-17, §17 row; plan §11.6 "As built, CS5"): the upscaler's ahead allocation now succeeds for every configuration (Streamline 2.14.16 reads frame 0's constants slot, empty before a plugin's first evaluation; `PrepareFeature` fills all three slots); single-frame `capture.hdr` no longer stalls the render thread (large readbacks copied on a worker, capture conversions and writes outside the job's lock). D128 attempted and reverted (a continued page cache loses most of `record-list-coverage`'s card shadow; lead: the graph placing the atlas's pages anew; patch kept in the CS5 scratch folder `cs5/vsm_d128/`). W119 attempted again and reverted (+12% census, +18% terrain). W10 kept with new data. Every fixed and closed D/W/C row is removed from the docs.
-- **Next free numbers:** **D176** and **W253** (also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
+- **Next free numbers:** **D179** and **W260** as of 2026-12-20 (§0; also in the Cutover's §7 header). Fixed and closed rows are removed from the docs (CS5); an ID is never reused.
 - **Deployed state.** OP10 close-out (2026-12-19): the deployed SARP host is HEAD da434fe plus the D169 grass fix, the SaveLab store fully preprocessed for HEAD (run 20261219_151304: 46 programs, 0 gaps), the demo preprocessed (state `full`); `pre` is HEAD da434fe (run 20261219_151304). Earlier, CS5 (2026-12-17): the deployed SARP host is CS5's final working tree and the SaveLab store is fully preprocessed for it (run 20261217_172743: 46 programs, 0 gaps; its SaveLab census launch compiled nothing, `EvaluateMaterialGroupsPass` 1.121 ms, +1.7% against the stage start). Before that: the deployed SARP host and the SaveLab shader store were at OP9.5d and preprocessed (OP9.5d's
   preprocess, run 20261216_020700: 39 programs, 0 gaps). SARP's environment cache holds the new
   `sky_prefiltered_hdr_2048_bc6h.dds`, written by OP9.5d's first SaveLab launch (that launch compiled the BC6H compressor
   on first use; later launches load the cache with 0 compiles); the old `sky_prefiltered_2048_bc6h.dds` is unused and
-  deletable once no pre bundle older than OP9.5d is needed. The demo is preprocessed since OP9.7a: run the gate's `demo-preprocess` step after every build or shader edit (a
+  deletable once no pre bundle older than OP9.5d is needed. The demo was preprocessed from OP9.7a until 2026-12-20, when gate launches went to on-demand compiles (§3); the old rule was to run the gate's `demo-preprocess` step after every build or shader edit (a
   launch that registers a program no earlier launch did still compiles it once; the next preprocess takes it, W146).
   `build/materials_gate/reference` was retaken at OP9.5d (demo default set, which includes the `baselines` and `growth-pt`
   path-traced references, and SaveLab `census,terrain,terrain-pt,terrain-rays,terrain-grass`; `reference/op84_grass` kept);
@@ -172,49 +306,48 @@ commits and talks to the owner.
   - SaveLab only if the change reaches what SaveLab renders, with the poses that cover it, and one pre,post pair unless that
     pair is within about 1.5x of the 3% threshold.
   - Cost cases and hdr-noise only if the stage changes per-pixel work.
-  - The gate's `preprocess` step takes `--preprocess-mode`. `shaders` (10 s with nothing changed) is for a stage that
-    changes shaders, the generator or the compiler: it compiles what the last full run recorded, skips all content and the
-    pack, and a launch after it still compiles nothing. It fails in seconds, naming the reason, when only a full run can
-    tell what a launch needs. `full` (the default, 39 s with nothing changed) is for close-outs and for a stage that
-    changes how Skyrim content becomes materials: the NIF converter, SARP's asset bridge, the lowering, recipes.
+  - The gate's `preprocess` step is SARP's content preprocess. Run it only for a stage that changes how Skyrim content
+    becomes materials (the NIF converter, SARP's asset bridge, the lowering, recipes), and at close-outs. It is never needed
+    for shaders.
   - The full gate at a phase's close-out (`--profile full`): `pre-snapshot --git-head` first; then deploy, preprocess,
     full-build, ctest, the demo set, SaveLab `--sides pre,post,pre,post` on every pose (`terrain-grass` included), cost,
     hdr-noise; always `--keep-runs 20` or more. The pre-snapshot copies the **deployed** host and the built demo into the
     pre bundle and reverts only shader and module trees to HEAD: with a stage's work built and not yet committed, add
     `--keep-exes` (keeps the bundle's HEAD exes), or the pre side is the stage's exes on HEAD's shaders (OP10.6's full run
     20261218_223901 did this; its pre/post lines are not a comparison).
-- **Debugging one shader (2026-12-18).** After a shader edit, recompile only the pipelines you are debugging instead of the
-  full demo recompile (about 10.5 minutes). The demo preprocess takes a filter over the compile manifest (every pipeline a
-  launch has compiled):
-  - `python scripts/materials_gate.py demo-preprocess --preprocess-list "dep:slabStorage.hlsli"` lists the recorded
-    pipelines whose last compile read that file, with an id each and counts by shader. It compiles nothing, except a stale
-    path tracer main library that a closest hit's key needs. A filter matching one line (`id:HEX`) also lists the files it read.
-  - `... demo-preprocess --preprocess-only "<filter>"` recompiles only the matched lines, then launch the scenario as usual.
-    Directly: `BasicRenderer.exe --preprocess --preprocess-only "<filter>"` from the runtime folder (log in
-    `BASICRENDERER_LOG_PATH`).
-  - Filter terms: `file:`, `entry:`, `define:NAME[=TEXT]`, `program:` (a material program's file), `dep:FILE`, `id:HEX`, or
-    plain text. `,` is AND, `;` is OR, and `!` negates. Matching ignores case and treats `\` as `/`. Lines name files, entries
-    and defines, not graph pass names. For example, `dep:slabClosureEval.hlsli,file:deferred.hlsl` gives the deferred
-    permutations that read the edited include, and `program:p_0ad8eddd,file:materialEvaluate` gives one program's evaluation.
-  - Measured with an unused `static const` in `slabClosureEval.hlsli`: one deferred permutation 8 s, one material program's
-    2 evaluation pipelines 5 s, one path tracer closest hit 90 s (its main library 2 s, the hit 88 s), and every recorded
-    pipeline that reads the file (`dep:`, 816 lines, 696 compiled) 474 s. A launch of `translucency`, `translucency-pt` and
-    `kind-mix-pt` then compiled nothing. A full demo preprocess afterwards (402 s) compiled 147 path tracer closest hits that no
-    launch had recorded, all in the program phase, and none of the partial runs' artifacts: the keys are the same.
-  - A path tracer closest hit that only the program phase compiles (none recorded by a launch, W201) cannot be filtered.
-    OP10.6 checked one with DXC directly (2026-12-18): a scratch folder of junctions for the include prefixes (`MaterialsHost`,
-    `CLodHost`, `VsmHost`, `OitHost`, `TerrainHost`, `StochasticHost` to `shaders/host/*`; `MaterialsKinds` and
-    `MaterialsPrograms` to the runtime's `generated/`; `ORGModuleServices` to `VsmShaders/ORGModuleServices`), first on the
-    include path (the runtime root's `MaterialsKinds/` is the stub), then the runtime's `shaders`, `shaders/include` and root,
+- **Launches compile on demand (owner, 2026-12-20).** The gate runs no shader preprocess. `demo-preprocess`,
+  `--preprocess-only/--preprocess-list`, `--preprocess-mode` and the `demo-preprocess state` check are gone from the harness.
+  Every demo, cost and SaveLab launch compiles what it uses, and the store keeps it: an artifact is reused while every file
+  its build read is unchanged. So a launch pays only for the pipelines it uses that the edit made stale, and **gate time is
+  set by how few and how small the launches are**:
+  - Pick only the scenarios, cost cases and poses that exercise what the change touches.
+  - Narrow a MaterialBaselines scenario to the modes the change reaches: `--scenarios baselines@deferred_vsm,glint-ibl@pathtraced`.
+    Only those modes compile and render; their captures are compared with the reference's subtrees of those modes, and the
+    scenario is left out of the cross-scenario and cross-mode checks (groups, twins, terrain pair). `--update-reference`
+    refuses narrowed scenarios.
+  - Leave the path tracer out unless the change reaches it: one closest hit takes about 90 s to compile (2026-12-18).
+  - Compile cost, not queueing, bounds a cold launch. Measured 2026-12-20 with an unused `static const` in `deferred.hlsl`:
+    `thin-medium` compiled 5 deferred permutations, concurrently, in 45 s. Run one at a time they took 0.8, 8.6, 14.9, 20.8
+    and 39 s (84 s together), so the slowest permutation alone sets the wait. Scenario timeouts no longer count frames that
+    begin with shader compiles pending (scripting `FrameScheduler.TimeoutTime`), so a cold launch passes first time: that
+    run's first launch took 59.7 s and the next compiled nothing.
+  - Compile rules: a compile is judged only when a later launch of the same run and side compiles an artifact an earlier one
+    already compiled (the store did not keep it). SaveLab reports compiles and no longer fails on them. Captures wait for
+    compiles (`WaitUntilStable`), and the samplers wait before they time.
+  - Cold launches: gate launches set `SARP_SCHEDULER_SHADER_CONCURRENCY` to every core (the runtime default is 2). The 90 s
+    wall limit is extended while the launch log shows compiles finishing (`COMPILE_GRACE` 45 s, up to `COLD_LAUNCH_MAX` 900 s).
+    A demo, cost or SaveLab launch that fails having compiled is relaunched once, warm (`--no-retry-cold`). A killed
+    launch keeps what it compiled, because the store rescans unsaved pack tails at startup.
+  - `BasicRenderer.exe --preprocess` (the whole compile manifest and every document's programs, about 50 min after a kinds
+    change) stays for packaging (`scripts/deploy_demo.ps1`) only. Its `--preprocess-only/--preprocess-list` modes and the
+    state file are still in the exe, unused by the gate; remove them once fix 4 is committed (they share
+    `ShaderArtifactCompilation.cpp` with it).
+  - Checking a path tracer closest hit with DXC directly (OP10.6, 2026-12-18): a scratch folder of junctions for the include
+    prefixes (`MaterialsHost`, `CLodHost`, `VsmHost`, `OitHost`, `TerrainHost`, `StochasticHost` to `shaders/host/*`;
+    `MaterialsKinds` and `MaterialsPrograms` to the runtime's `generated/`; `ORGModuleServices` to
+    `VsmShaders/ORGModuleServices`), first on the include path, then the runtime's `shaders`, `shaders/include` and root,
     with the defines from the failure's log line. Resource names (`Builtin::`, `Materials::` ...) stay undeclared without the
-    renderer's preprocessor; every other error is real. `-P` shows which guards are on.
-  - What it skips: every unmatched line, the switchable variants, documents, imports and the whole program phase. So a
-    pipeline no launch has recorded is not covered, including variants whose generated include keeps them out of the
-    manifest (W201). Skipped pipelines stay stale in the store, and a launch compiles any it uses. A `dep:` filter is only
-    as complete as the store's records: the list reports lines with no record.
-  - A partial run writes `partial` to `cache/shaders/demo_preprocess_state.txt`. A full run writes `running`, then `full` or
-    `failed`. The gate's demo and cost steps check it (`demo-preprocess state`; a profile's judge patterns cannot demote
-    it), so judged runs need a full `demo-preprocess` after a partial one.
+    renderer's preprocessor; every other error is real.
 - **Known non-materials errors are judged run-wide (owner, 2026-12-15; W87).** A post launch's error counts as pre-existing
   only if the same normalised message appears on a pre launch of the same run and it is a known non-materials error: D60's
   static-streaming messages (`RUN_WIDE_KNOWN_ERRORS`). Post-only, or a post rate above 2x pre's, fails. Every occurrence is

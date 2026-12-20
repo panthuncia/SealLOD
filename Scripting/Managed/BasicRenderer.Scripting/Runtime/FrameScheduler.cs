@@ -35,6 +35,13 @@ internal sealed class FrameScheduler : SynchronizationContext
     /// <summary>The host's time step for the current frame (0 during the first frame).</summary>
     public double DeltaTime { get; private set; }
 
+    /// <summary>
+    /// The clock timeouts run on: scenario seconds, less the frames that began with shader compiles pending. A launch that
+    /// compiles on demand (a cold shader store) waits for its pipelines without running down its conditions' timeouts or
+    /// the scenario's own; waits for time (<see cref="WaitSeconds"/>) and animations keep <see cref="Time"/>.
+    /// </summary>
+    public double TimeoutTime { get; private set; }
+
     public int PendingWaiters => _waiters.Count;
 
     public override void Post(SendOrPostCallback d, object? state)
@@ -56,11 +63,12 @@ internal sealed class FrameScheduler : SynchronizationContext
     public override SynchronizationContext CreateCopy() => this;
 
     /// <summary>Starts the next frame.</summary>
-    public void Advance(double deltaSeconds)
+    public void Advance(double deltaSeconds, bool shadersCompiling = false)
     {
         Frame += 1;
         DeltaTime = deltaSeconds;
         Time += deltaSeconds;
+        if (!shadersCompiling) TimeoutTime += deltaSeconds;
     }
 
     /// <summary>Completes every wait that is now due, oldest first. Continuations run inline, on this thread.</summary>
@@ -132,7 +140,7 @@ internal sealed class FrameScheduler : SynchronizationContext
 
     public Task WaitUntil(Func<bool> condition, double timeoutSeconds)
     {
-        double deadline = timeoutSeconds > 0 ? Time + timeoutSeconds : double.PositiveInfinity;
+        double deadline = timeoutSeconds > 0 ? TimeoutTime + timeoutSeconds : double.PositiveInfinity;
         return Register(new Waiter(this) { TargetFrame = Frame + 1, Condition = condition, Deadline = deadline, TimeoutSeconds = timeoutSeconds });
     }
 
@@ -161,7 +169,7 @@ internal sealed class FrameScheduler : SynchronizationContext
             if (scheduler.Time + 1e-9 < TargetTime) return false;
             if (Condition == null) return true;
             if (Condition()) return true;
-            if (scheduler.Time + 1e-9 >= Deadline) {
+            if (scheduler.TimeoutTime + 1e-9 >= Deadline) {
                 _timedOut = true;
                 return true;
             }
