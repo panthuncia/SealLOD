@@ -37,7 +37,8 @@ namespace slab::mg::library::skyrim {
 	// The argument block's serialized layout (WriteSkyrimMaterialArguments). Bump with any change to the fields written; a
 	// content cache that stores the block names this version beside its own.
 	// 2 (OP11.2b): LightingAttributes::softLighting.
-	inline constexpr uint32_t kSkyrimArgumentsVersion = 2;
+	// 3 (OP11.4b): SurfaceInputs::environmentMask, softLight, softLightTransmission, normalAlphaSpecularMask.
+	inline constexpr uint32_t kSkyrimArgumentsVersion = 3;
 
 	// BSLightingShaderProperty's shader types, in the game's order (BRNifly main.cpp kLightingShaderTypeNames).
 	enum class ShaderType : uint32_t {
@@ -123,6 +124,7 @@ namespace slab::mg::library::skyrim {
 	inline constexpr uint32_t kFlag1Decal = 1u << 26;
 	inline constexpr uint32_t kFlag1DynamicDecal = 1u << 27;
 	inline constexpr uint32_t kFlag1ParallaxOcclusion = 1u << 28;
+	inline constexpr uint32_t kFlag2ZBufferWrite = 1u << 0;
 	inline constexpr uint32_t kFlag2DoubleSided = 1u << 4;
 	inline constexpr uint32_t kFlag2VertexColors = 1u << 5;
 	inline constexpr uint32_t kFlag2GlowMap = 1u << 6;
@@ -223,6 +225,18 @@ namespace slab::mg::library::skyrim {
 		bool objectTriplanar = false;
 		double objectTexelDensity = 1.0;
 
+		// The texture set's slots the reads above do not cover, as the host resolved them (OP11.4b): slot 5's environment mask
+		// (skyrim_envmap's specular weight, channels[0]) and slot 2's soft-light map on a soft-, rim- or back-lit shape (the
+		// colour of Q8's transmission, rgb).
+		TextureSlot environmentMask;
+		TextureSlot softLight;
+		// Q8 (provisional): soft, rim and back lighting as thin-walled diffuse transmission, when the host turns it on (SARP's
+		// setting, off by default: BasicRenderer's skyrimSoftLightTransmission).
+		bool softLightTransmission = false;
+		// The normal map's alpha is the specular mask (with the specular flag, as the engine reads it). A host clears it when its
+		// normal maps carry no mask.
+		bool normalAlphaSpecularMask = true;
+
 		bool glint = false;
 		double glintDensity = 1.0e6;
 		double glintMicroRoughness = 0.02;
@@ -286,12 +300,25 @@ namespace slab::mg::library::skyrim {
 	};
 	SkyrimFunctionChoice SkyrimFunctionFor(const SkyrimMaterialArguments& arguments);
 
+	// The row's flag traits a lighting shader part states (OP11.4b; the description's brnifly* fields): vertex alpha, z-write and
+	// the two decal bits. A shader part that is not a lighting one states none (nullopt): the host keeps its own.
+	struct SkyrimRowFlags {
+		bool vertexAlpha = false;
+		bool zBufferWrite = true;
+		bool decal = false;
+		bool dynamicDecal = false;
+		bool operator==(const SkyrimRowFlags&) const = default;
+	};
+	std::optional<SkyrimRowFlags> SkyrimRowFlagsFor(const ShaderInputs& shader);
+
 	// skyrim_default's version: its body is br_openpbr_surface's call, so it is that function's version.
 	inline constexpr uint32_t kSkyrimDefaultVersion = kOpenPBRSurfaceVersion;
 
 	// The block lowered to br_openpbr_surface's arguments: the surface part (OP11.2's lowering of a NIF material), then, with a
-	// lighting shader part, skyrim_base's values over it (roughness from glossiness, F0 from specular colour and strength, emission
-	// from the emissive colour and the glow map, sides from the double-sided flag). Exposed for a host's proxy arguments and tests.
+	// lighting shader part, skyrim_base's values over it (roughness from glossiness, F0 from specular colour and strength masked by
+	// the normal map's alpha, emission from the emissive colour and the glow map, sides from the double-sided flag, soft lighting
+	// as transmission when the host turns it on) and skyrim_envmap's (F0 times the environment mask and scale). Exposed for a
+	// host's proxy arguments and tests.
 	OpenPBRSurfaceArguments SkyrimSurfaceArguments(const SkyrimMaterialArguments& arguments);
 
 	// The material: one call of the function SkyrimFunctionFor builds.

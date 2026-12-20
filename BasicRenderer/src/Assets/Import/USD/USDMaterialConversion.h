@@ -48,6 +48,8 @@ namespace USDLoader {
         for (const auto& entry : kOpenPBRTextureBindings) {
             fn(desc.openPBRTextures.*(entry.binding));
         }
+        fn(desc.skyrimTextures.softLight);
+        fn(desc.skyrimTextures.environmentMask);
     }
 
     template <typename Fn>
@@ -58,6 +60,8 @@ namespace USDLoader {
         for (const auto& entry : kOpenPBRTextureBindings) {
             fn(desc.openPBRTextures.*(entry.binding));
         }
+        fn(desc.skyrimTextures.softLight);
+        fn(desc.skyrimTextures.environmentMask);
     }
 
     bool IsBlack(const DirectX::XMFLOAT4& value);

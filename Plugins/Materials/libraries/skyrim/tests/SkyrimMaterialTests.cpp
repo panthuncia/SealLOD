@@ -111,6 +111,10 @@ namespace {
 		f.displacementAtlas = true;
 		f.objectTriplanar = true;
 		f.objectTexelDensity = 0.5;
+		f.environmentMask = Tex("textures/m.dds", 1);
+		f.softLight = Tex("textures/sk.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		f.softLightTransmission = true;
+		f.normalAlphaSpecularMask = false;
 		f.glint = true;
 		f.glintDensity = 5.0e5;
 		f.glintMicroRoughness = 0.03;
@@ -180,8 +184,9 @@ namespace {
 		Require(choose(sk::ShaderType::LodLandscape).selected == F::Land, "land types");
 		for (uint32_t t = 0; t < static_cast<uint32_t>(sk::ShaderType::Count); ++t) {
 			const sk::SkyrimFunctionChoice c = choose(static_cast<sk::ShaderType>(t));
-			const bool built = c.selected == F::Default || c.selected == F::Parallax || c.selected == F::Glow;
-			Require(c.built == (built ? c.selected : F::Default) && c.fallback == !built, "OP11.4a builds default, parallax and glow, and says when it falls back");
+			const bool built = c.selected == F::Default || c.selected == F::Parallax || c.selected == F::Glow || c.selected == F::EnvironmentMap;
+			Require(c.built == (built ? c.selected : F::Default) && c.fallback == !built,
+				"OP11.4 builds default, parallax, glow and envmap, and says when it falls back");
 		}
 		sk::SkyrimMaterialArguments glowFlag;
 		glowFlag.shader.property = sk::ShaderProperty::Lighting;
@@ -266,12 +271,89 @@ namespace {
 		std::printf("[pass] skyrim_base\n");
 	}
 
+	// OP11.4b: the normal map's alpha as specular mask, skyrim_envmap, Q8's transmission, the row's flag traits.
+	void TestSkyrimInputs4b() {
+		sk::SkyrimMaterialArguments a;
+		a.surface.base = Tex("textures/d.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		a.surface.normal.texture = Tex("textures/n.dds");
+		sk::ShaderInputs& sh = a.shader;
+		sh.property = sk::ShaderProperty::Lighting;
+		library::OpenPBRSurfaceArguments s = sk::SkyrimSurfaceArguments(a);
+		Require(s.specularWeightFromNormalAlpha && s.specularWeightNormalAlphaAmount == 0.0 && !s.specularWeightTexture.Present() &&
+				!s.subsurface,
+			"no specular flag: the mask's structure with amount 0");
+		const std::string unflagged = slab::mg::SerializeMaterialGraph(sk::BuildSkyrimMaterial(a));
+		sh.flags1 = sk::kFlag1Specular;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(s.specularWeightFromNormalAlpha && s.specularWeightNormalAlphaAmount == 1.0, "the specular flag masks F0 by the normal map's alpha");
+		const std::string masked = slab::mg::SerializeMaterialGraph(sk::BuildSkyrimMaterial(a));
+		Require(masked.find("specular_normal_alpha_amount") != std::string::npos &&
+				unflagged.find("specular_normal_alpha_amount") != std::string::npos,
+			"the flag is a value: specular and non-specular shapes carry the same mask structure");
+		a.surface.normalAlphaSpecularMask = false;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(!s.specularWeightFromNormalAlpha, "a host without the mask clears it");
+		Require(slab::mg::SerializeMaterialGraph(sk::BuildSkyrimMaterial(a)) != masked, "the mask is structure");
+		a.surface.normalAlphaSpecularMask = true;
+
+		// skyrim_envmap: F0 times the scale; the mask, where bound, in place of the normal's alpha.
+		sh.type = sk::ShaderType::EnvironmentMap;
+		sh.lighting.environmentMapScale = 2.0;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(sk::SkyrimFunctionFor(a).built == sk::SkyrimFunction::EnvironmentMap, "ENVMAP builds skyrim_envmap");
+		Require(std::abs(s.dielectricF0[0] - 0.08) < 1e-12 && s.specularWeightFromNormalAlpha && !s.specularWeightTexture.Present(),
+			"envmap without a mask: F0 x scale, the normal's alpha masks");
+		a.surface.environmentMask = Tex("textures/m.dds");
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(s.specularWeightTexture.file == "textures/m.dds" && s.specularWeightNormalAlphaAmount == 0.0,
+			"the environment mask weights the specular in place of the normal's alpha");
+		Require(slab::mg::SerializeMaterialGraph(sk::BuildSkyrimMaterial(a)).find("specular_weight_file") != std::string::npos, "the mask is read");
+		sh.type = sk::ShaderType::Default;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(!s.specularWeightTexture.Present() && std::abs(s.dielectricF0[0] - 0.04) < 1e-12, "the mask and scale are envmap's alone");
+
+		// Q8: soft lighting as thin-walled diffuse transmission, only when the host turns it on.
+		sh.flags2 = sk::kFlag2SoftLighting;
+		sh.lighting.softLighting = 0.4;
+		a.surface.softLight = Tex("textures/sk.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(!s.subsurface, "transmission off unless the host turns it on");
+		a.surface.softLightTransmission = true;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(s.subsurface && s.thinWalled && std::abs(s.subsurfaceWeight - 0.4) < 1e-12 && s.subsurfaceColorFromBase &&
+					s.subsurfaceColorTexture.file == "textures/sk.dds",
+			"soft lighting: weight from the attribute, colour base x soft-light map");
+		Require(!library::DiffuseTransmissionAvailable() ||
+					slab::mg::SerializeMaterialGraph(sk::BuildSkyrimMaterial(a)).find("subsurface_color_file") != std::string::npos,
+			"the map is read (with the diffuse transmission extension registered)");
+		sh.flags2 = sk::kFlag2BackLighting;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(s.subsurface && s.subsurfaceWeight == 0.5, "back lighting alone: weight 0.5");
+		sh.flags2 = sk::kFlag2SoftLighting;
+		sh.lighting.softLighting = 0.0;
+		s = sk::SkyrimSurfaceArguments(a);
+		Require(!s.subsurface, "a zero soft-lighting attribute transmits nothing");
+
+		// The row's flag traits.
+		sk::ShaderInputs flags;
+		Require(!sk::SkyrimRowFlagsFor(flags), "no lighting shader part: no flags");
+		flags.property = sk::ShaderProperty::Lighting;
+		flags.flags1 = sk::kFlag1Decal | sk::kFlag1DynamicDecal | sk::kFlag1VertexAlpha;
+		const auto rf = sk::SkyrimRowFlagsFor(flags);
+		Require(rf && rf->decal && rf->dynamicDecal && rf->vertexAlpha && !rf->zBufferWrite, "decal, dynamic decal, vertex alpha, no z-write");
+		flags.flags1 = 0;
+		flags.flags2 = sk::kFlag2ZBufferWrite;
+		Require(sk::SkyrimRowFlagsFor(flags) == sk::SkyrimRowFlags{}, "z-write only: the defaults");
+		std::printf("[pass] skyrim inputs (OP11.4b)\n");
+	}
+
 } // namespace
 
 int main() {
 	int failed = 0;
 	for (const auto& [name, test] : { std::pair{ "round trip", &TestRoundTrip }, std::pair{ "rejects", &TestRejects },
-			 std::pair{ "functions", &TestFunctions }, std::pair{ "build", &TestBuild }, std::pair{ "skyrim_base", &TestSkyrimBase } }) {
+			 std::pair{ "functions", &TestFunctions }, std::pair{ "build", &TestBuild }, std::pair{ "skyrim_base", &TestSkyrimBase },
+			 std::pair{ "skyrim inputs 4b", &TestSkyrimInputs4b } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

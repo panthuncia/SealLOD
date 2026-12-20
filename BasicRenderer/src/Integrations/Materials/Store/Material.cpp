@@ -394,15 +394,9 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
         desc.glintEnabled = true;
         desc.glint.density = forcedGlintDensity;
     }
-    auto graphSource = std::make_shared<MaterialGraphSource>();
-    std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> arguments =
-        br::materials::SkyrimArgumentsFromDescription(desc, &graphSource->textures);
-    if (!arguments) {
-        g_skyrimDescriptionFallbacks.fetch_add(1u, std::memory_order_relaxed);
-        return CreateShared(desc);
-    }
     // The shader part: the caller's, else the one the description carries through a host's edits (MaterialDescription::skyrimShader;
-    // W269 retired in OP11.4), else none (the bridge's default: the library lowers the surface part alone).
+    // W269 retired in OP11.4), else none (the bridge's default: the library lowers the surface part alone). It is resolved first:
+    // the reads the block's graph makes depend on it (SkyrimArgumentsFromDescription's textures).
     // Test switch (OP11.4a): BR_TEST_SKYRIM_SHADER_OFF=1 drops every shader part, so the library lowers the surface part alone as
     // in OP11.2/OP11.3: an A/B of skyrim_base on one build and one cache generation (read at run time; no cache stores it).
     static const bool shaderOff = [] {
@@ -415,10 +409,27 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
     if (shaderOff) {
         desc.skyrimShader.reset();
     } else if (shader) {
-        arguments->shader = *shader;
         desc.skyrimShader = std::make_shared<const slab::mg::library::skyrim::ShaderInputs>(*shader);
-    } else if (desc.skyrimShader) {
-        arguments->shader = *desc.skyrimShader;
+    }
+    // The row's flag traits from a lighting shader part (OP11.4b; SkyrimRowFlagsFor): vertex alpha, z-write and the decal bits, as
+    // the NIF's flags state them, in place of the description's (a host's description may not carry them).
+    if (desc.skyrimShader && br::materials::SkyrimRowFlagsApply()) {
+        if (const auto flags = slab::mg::library::skyrim::SkyrimRowFlagsFor(*desc.skyrimShader)) {
+            desc.brniflyVertexAlpha = flags->vertexAlpha;
+            desc.brniflyZBufferWrite = flags->zBufferWrite;
+            desc.brniflyDecal = flags->decal;
+            desc.brniflyDynamicDecal = flags->dynamicDecal;
+        }
+    }
+    auto graphSource = std::make_shared<MaterialGraphSource>();
+    std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> arguments =
+        br::materials::SkyrimArgumentsFromDescription(desc, &graphSource->textures);
+    if (!arguments) {
+        g_skyrimDescriptionFallbacks.fetch_add(1u, std::memory_order_relaxed);
+        return CreateShared(desc);
+    }
+    if (desc.skyrimShader) {
+        arguments->shader = br::materials::SkyrimShaderForTest(*desc.skyrimShader);
     }
     // The row is the description's (MaterialGraphSource's comment, W266): every fixed field, the identity and the description
     // coverage as CreateShared sets them. The program is the block's.
@@ -541,6 +552,8 @@ void Material::ForEachReferencedTexture(const std::function<void(const std::shar
     visitTexture(m_openPBRTextures.fuzzWeight.texture);
     visitTexture(m_openPBRTextures.fuzzRoughness.texture);
     for (const auto& additional : m_additionalTextures) visitTexture(additional.binding.texture);
+    visitTexture(m_skyrimTextures.softLight.texture);
+    visitTexture(m_skyrimTextures.environmentMask.texture);
     // A graph source's images (OP9.5, OP9.6b; CS1b): the program binds them, and a graph-sourced row has no fixed slots. A Skyrim
     // source's are its description's slots, visited above.
     if (m_graphSource && m_graphSource->kind != MaterialGraphSourceKind::Skyrim) {
@@ -635,6 +648,7 @@ MaterialDescription Material::ToCacheDescription() const
     desc.openPBR = m_openPBRMaterial;
     desc.openPBRTextures = m_openPBRTextures;
     desc.additionalTextures = m_additionalTextures;
+    desc.skyrimTextures = m_skyrimTextures;
     desc.glintEnabled = m_materialData.glintEnabled != 0u;
     desc.glint = UnpackMaterialGlint(m_materialData.glintParameters);
     desc.objectSurfaceSamplingMode = static_cast<ObjectSurfaceSamplingMode>(m_materialData.objectSurfaceSamplingMode);
@@ -658,7 +672,7 @@ MaterialDescription Material::ToCacheDescription() const
     for (TextureAndConstant* slot : { &desc.baseColor, &desc.normal, &desc.aoMap, &desc.heightMap, &desc.metallic, &desc.roughness,
              &desc.emissive, &desc.opacity, &desc.openPBRTextures.coatColor, &desc.openPBRTextures.coatWeight,
              &desc.openPBRTextures.coatRoughness, &desc.openPBRTextures.fuzzColor, &desc.openPBRTextures.fuzzWeight,
-             &desc.openPBRTextures.fuzzRoughness }) {
+             &desc.openPBRTextures.fuzzRoughness, &desc.skyrimTextures.softLight, &desc.skyrimTextures.environmentMask }) {
         if (slot->texture && slot->sourceColorSpace == TextureSourceColorSpace::Default) {
             slot->sourceColorSpace = slot->texture->Meta().preferSRGB ? TextureSourceColorSpace::Srgb : TextureSourceColorSpace::Raw;
         }

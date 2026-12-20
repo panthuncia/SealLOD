@@ -35,7 +35,8 @@ namespace USDMaterialCache {
 // Version 17 (OP11.2b): a Skyrim source (a material under BRNifly's metadata, W139) stores its kind and argument block
 // (slab::mg::library::skyrim::WriteSkyrimMaterialArguments) after the row's description; a replay makes it from the row with
 // the block's shader part (Material::CreateFromGraphSource).
-inline constexpr std::uint32_t kManifestVersion = 17;
+// Version 18 (OP11.4b): MaterialDescription::skyrimTextures (the soft-light map and the environment mask) after the other bindings.
+inline constexpr std::uint32_t kManifestVersion = 18;
 
 struct AssemblyMaterialEntry {
 	CLodCacheLoader::MeshCacheIdentity identity;

@@ -3640,7 +3640,7 @@ today's description, and SaveLab launches carry no protocol materials.
     binds put the pass at 1.056-1.109 ms against 1.059-1.093 ms without them. The census post side's FAIL is against the
     stale reference (objects 16873, load-order table numbers), the same as every launch since OP11.2.
 
-#### As built, OP11.4 (OP11.4a done 2026-12-20; OP11.4b open)
+#### As built, OP11.4 (OP11.4a and OP11.4b done 2026-12-20)
 
 OP11.4a makes the Skyrim library read the shader part. Choices marked *provisional* were taken with the owner away (§13
 "OP11.4a choices").
@@ -3715,7 +3715,71 @@ OP11.4a makes the Skyrim library read the shader part. Choices marked *provision
   (cold, 364 s), demo 3/3, SaveLab pre,post counts and picks match, failing only against the old reference (D181). Final run
   **20261220_092750** (KEEP), against the retaken references: 26 of 26 PASS. Captures for the look review: runs
   20261220_093614 (demo) and 20261220_092200 (terrain pre side).
-- *OP11.4b (open):* W279's list, W278 if SaveLab shows the difference, W280, then SaveLab's references again at OP11.5's end.
+- *OP11.4b (open at OP11.4a's end):* W279's list, W278 if SaveLab shows the difference, W280, then SaveLab's references again at
+  OP11.5's end.
+
+OP11.4b builds the rest of OP11.4's inputs. Choices marked *provisional* were taken with the owner away (§13 "OP11.4b choices").
+
+- *`br_openpbr_surface` structure (SlabCore `MaterialLibrary`):* `specularWeightTexture` (a scalar map) and
+  `specularWeightFromNormalAlpha` (the normal map's alpha, read from the normal's own texel, as `1 + amount * (alpha - 1)` with
+  `specularWeightNormalAlphaAmount` a value) multiply the dielectric F0;
+  `subsurfaceColorFromBase` and `subsurfaceColorTexture` colour a thin-walled subsurface. All are structure added only when asked,
+  so existing programs keep their identity and `kOpenPBRSurfaceVersion` is unchanged. Skyrim's argument block is version 3.
+- *Specular mask (provisional):* with the specular flag, the normal map's alpha multiplies F0 (Skyrim's convention). The read
+  is structure wherever a Skyrim shape has a normal map, its amount a value (1 with the flag, 0 without), so the flag does not
+  split programs: with the flag as structure SaveLab bound 24 programs (16 before) and `EvaluateMaterialGroupsPass` rose by up
+  to 5.9% on census; as a value, 18 programs and +0.3% to +0.5%.
+- *`skyrim_envmap` (Q7, provisional):* built. F0 times the clamped environment-map scale, times the slot-5 environment mask where
+  one is bound (it then replaces the normal-alpha mask), else the normal-alpha mask. No cubemap is read (W281): the reflection is
+  the renderer's.
+- *Q8 soft-light transmission (provisional, off by default):* BasicRenderer setting `skyrimSoftLightTransmission` (env
+  `SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION`; SARP `docs/preprocessing.md`). On a soft-, rim- or back-lit shape: thin-walled diffuse
+  transmission, weight `clamp(softLighting)` with the soft flag, else 0.5; colour the base times the slot-2 soft-light map. Rim
+  power, back-light power and the slot-7 mask are not read (W282).
+- *Decal flags as row traits:* `SkyrimRowFlagsFor` (the shader part's vertex-alpha, z-write, decal and dynamic-decal flags) sets
+  the description's `brnifly*` traits in `Material::CreateSkyrimShared`; the shader part wins over the description's own.
+- *Carrying the maps:* `MaterialDescription::skyrimTextures` (`softLight`, `environmentMask`), written by both serializers (NIF
+  payload 58, USD manifest 18). BRNifly import: slot 5 is the environment mask; slot 2 on a soft/rim/back-lit, non-glow shape is the
+  soft-light map. SARP loads both itself (`MaterializeStaticMaterialTextures`), keys them (`STATIC_MATERIAL_SCHEMA_VERSION` 25).
+  A TXST override does not reach either (W283; W270 now leans to the NIF's slot order, see its row). The protocol program set
+  does not enumerate the new structure (W284).
+- *Fixed on the way:* **D188** (`CarriesBrniflyMetadata` accepts the nested `brnifly` key). **W280** closed: the shader metadata
+  is read before the texture slots, so the parallax flags chose the diffuse's alpha as height before slot 3 was bound, and the
+  explicit height was never read; slot 3 now wins (`ApplyBrniflyTextureSlot`), and an explicit height no longer marks geometric
+  displacement (parallax, as the engine draws it; Reyes stays the host's opt-in). The `parallax` row's spheres 1-2 show relief,
+  path traced agreeing (err 0.010).
+- *Not taken:* **W278** (vertex alpha in coverage): not built, so SaveLab cannot show its difference; its 1,071 placements
+  (59 shapes) are few, and building it makes alpha-tested coverage programmable (D175's cost); stays open. **W138**: not needed for W280, restated for a later USD stage. Found:
+  **D189** (`alphaIsAllOpaque` never written), **D190** (raster sparkles on a flat-normal specular sphere, predates OP11.4b),
+  **W285** (BasicRenderer's normal processing drops alpha, so the specular mask has no effect in the demo; SARP keeps it).
+- *Test switch:* `BR_TEST_SKYRIM_4B_OFF=1` (the gate's pre side) drops the new reads (envmap lowers as default, no masks, no Q8)
+  on the same payloads.
+- *Demo `skyrim-library`:* rows `masks` (specular with the normal-alpha mask; ENVMAP with a slot-5 mask, scale 4; ENVMAP with the
+  normal-alpha mask, scale 2; the plain specular reference) and `soft` (soft 0.6; soft with the slot-2 map; back-lit; none), with
+  the setting on. The soft row is recorded, not judged (as W203: closed spheres; raster/path traced to base 0.81:0.75,
+  0.83:0.61, 0.88:0.80). Looks by eye on crops: the envmap mask's bands brighten F0 where set; the soft spheres shade flatter
+  and the mapped one shows orange where unlit; the normal-alpha spheres match their switch-off launch (W285).
+- *SaveLab, setting off (judged by eye on crops and by metrics):* terrain pre against post (runs 20261220_100417 and
+  20261220_104849, whose post captures agree to 0.26%): mean relative luminance difference 4.9%, 13.6% of pixels over 10%, frame -4.9%, all on
+  static rocks: their grey sheen goes and the mossy, olive albedo shows (the masks cut the highlight, as Skyrim draws them).
+  Terrain, grass and trees unchanged. Programs 16 to 18 in both poses; objects, rows and picks match.
+  `EvaluateMaterialGroupsPass` post against pre: census +0.3%, +0.4%; terrain +0.1%, +0.5% (runs 20261220_104849,
+  20261220_110558).
+- *Q8 on (`--post-env SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION=1`, run 20261220_102043, measured while the specular flag was still
+  structure):* programs 34, 26 compiled on first use (the
+  preprocess ran with it off). Conifers go dark blue-grey (frame -1.9% against off, 5% of pixels over 10%): their diffuse energy
+  moves to a transmission lit from behind. Cost against the off launches: census about +11%, terrain about +3%. Kept off.
+- *SaveLab references retaken* (backup of the old set: `build/materials_gate/reference_backup_op11_4b_20261220`): the
+  references and the terrain captures from two post launches (`--update-reference --update-captures --sides post,post`, run
+  20261220_110300): census objects 17049, programs 18, rows 3812; terrain 17049, 18, 3810-3813. Rows still vary by a few between
+  launches.
+- *Gate:* profile `op11_4b` (pre side `BR_TEST_SKYRIM_4B_OFF=1`). Run **20261220_104849** (KEEP, demo captures kept): build,
+  ctest 71/71, deploy, preprocess (196 programs, 0 failed), demo 3/3 and its judging, SaveLab pre,post counts, picks and
+  timings pass; it fails only against the pre-OP11.4b references (terrain lit-hdr 5.4%, the judged look change). The demo's
+  first launch after the change compiled 40 programs on first use (94.6 s, over the 60 s budget once; the next launches compile
+  none). Final SaveLab check against the retaken references: run **20261220_110558** (KEEP), 11/11 PASS. Also kept: 20261220_100417
+  (the first gate, SaveLab look), 20261220_101735 (a timing sample), 20261220_102043 (Q8 on), 20261220_102955 (demo with the
+  switch on, D190).
 
 #### 11.8.5 Owner questions (decided provisionally as recommended, 2026-12-20, owner away; §13)
 
@@ -3885,6 +3949,7 @@ look stage keeps each stage's own judgement against a reference that shows only 
 | OP11 Q1-Q12 (2026-12-20) | The OP11 owner questions (§11.8.5) | Decided provisionally 2026-12-20 by the orchestrator, owner away, until the owner reviews: all twelve as recommended. Q1 (b), amended by OP11.1's census (`skyrim_envmap` to OP11.4, `skyrim_pbr` to OP11.5; §11.8 "As built, OP11.1"). Q2 (a): the NIF payload stores the library call. Q3 (b): the library lives in `Plugins/Materials/libraries/skyrim/`. Q4 (a): rows come from programs. Q5 (a): the protocol carries the argument block (schema 24). Q6 (a): the preprocess compiles each function's closed set. Q7 (a): a physically based mapping. Q8 (b): transmission behind a SARP setting, turned on in OP11.4 if SaveLab passes the 3% rule. Q9 (a): identity through the host hook; the names stay. Q10 (a): grass gets no coat. Q11 (a): SARP registers no thin medium. Q12 (a): references are retaken per look stage. |
 | OP11.3 closed set (D182, 2026-12-20) | The protocol closed set's form (§11.8 "As built, OP11.3"): (a) compile every member (legacy 180), (b) bind protocol materials on the family maximal (legacy 54) with neutral textures for absent slots, a BR bind change, (c) restructure the functions in OP11.4 so absent slots and value structure stop being members; and for Community Shaders PBR, reduce its structure or accept known usage for it | Decided provisionally 2026-12-20 (orchestrator, owner away): (b) for legacy, adapted so the superset keeps the member's coverage class (78 bound programs, over budget: D184), exact programs kept where archived; (c) for CS PBR, known usage until OP11.5 (W274). Owner to confirm. OP11.3b done. Provisional in OP11.3a: texture slots by identity (W270), foliage from `kTreeAnim` (W271). |
 | OP11.4a choices (2026-12-20) | §11.8 "As built, OP11.4": the functions as `br_openpbr_surface` mappings (W276); `skyrim_base`'s values (roughness from glossiness as `(2 / (n + 2))^0.25`, F0 `0.04 * specular colour * strength`, both only with the specular flag; emission for own-emit and glow maps); W267's alpha-test sidedness rule (the NIF's double-sided flag or a blend, through the program's technique; raster keeps two-sided, W277); vertex alpha out of coverage (W278); envmap, Q8 and the decal traits to OP11.4b (W279); the SaveLab pre side as the same build with `BR_TEST_SKYRIM_SHADER_OFF=1` | Decided provisionally 2026-12-20 by the step agent, owner away, until the owner reviews. |
+| OP11.4b choices (2026-12-20) | §11.8 "As built, OP11.4": the normal map's alpha as the specular mask (with the specular flag); `skyrim_envmap` as F0 times the scale and the slot-5 mask (else the normal-alpha mask), no cubemap (W281, Q7); Q8 as thin-walled diffuse transmission behind the off-by-default setting `skyrimSoftLightTransmission`, weight the soft-lighting attribute or 0.5, colour base times the slot-2 map, rim and back-light powers and slot 7 unread (W282); the decal and vertex-alpha flags from the shader part as row traits; an explicit NIF height as parallax, not Reyes (W280 closed); TXST overrides not reaching the new maps (W283); W278 left open; the SaveLab pre side as the same build with `BR_TEST_SKYRIM_4B_OFF=1` | Decided provisionally 2026-12-20 by the step agent, owner away, until the owner reviews. |
 
 ## 14. Risks
 
@@ -4072,7 +4137,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP11.1 (census) | Done 2026-12-20 | §11.8 "As built, OP11.1". Offline, from the NIFs a SaveLab r20 launch loaded (1,852 models, 5,213 shapes). DEFAULT is 98.8% of placed shapes, then ENVMAP, GLOWMAP and MULTILAYERPARALLAX at 0.2% each. SaveLab has no parallax-type, CS PBR or actor content. Soft lighting covers 35% of placed shapes, and 81% of alpha-tested placements carry vertex alpha. Grouping amended, provisionally: `skyrim_envmap` to OP11.4, `skyrim_pbr` to OP11.5. |
 | OP11.2 (the source switch) | Done 2026-12-20 (OP11.2a, OP11.2b) | §11.8 "As built, OP11.2". SaveLab's static materials, payload NIF shapes and BRNifly USD prims are Skyrim graph sources whose program equals the description's; payload 57, manifest 17, D111 and W139 closed. Provisional: row stays the description (W266), technique stays the description's (W267), schema stays 23. Gate `op11_2b` as an A/B of one build (`BR_TEST_SKYRIM_SOURCE_OFF`): counts, program identities and picks identical, captures within launch noise. Opened D181 (counts moved from the old reference with the payload generation), W264-W269. |
 | OP11.3 (protocol materials) | OP11.3a and OP11.3b done 2026-12-20 | §11.8 "As built, OP11.3". Schema 24 (`MaterialShaderSource`, v23 adapter), the plugin gathers the shader part and family flags, protocol materials are Skyrim sources with shader inputs (W270, W271). OP11.3b: D182 decided provisionally, (b) adapted for legacy (a member not archived binds its largest coverage-preserving family superset, `content-maximal`; 78 programs in SARP's preprocess by default, over budget: D184), (c) for CS PBR (W274); D183 fixed (W273); 0-compile fixture `SARP_TEST_PROTOCOL_FIXTURE` and gate pose `protocol-fixture` (W272). Gate `op11_3b`: runs 20261220_074150 (ctest 71/71, preprocess), 20261220_080528 and 20261220_081757 (fixture post 0 compiled; pre cannot settle, W275). |
-| OP11.4 (Skyrim inputs, first functions) | OP11.4a done 2026-12-20; OP11.4b open | §11.8 "As built, OP11.4". `skyrim_base` reads the shader part (roughness, F0, emission, sides); default, parallax and glow built as `br_openpbr_surface` mappings (W276); `MaterialDescription::skyrimShader`, SARP schema 24 (W269 retired); D185-D187 fixed, D188 opened; demo `skyrim-library`; SaveLab references retaken (D181 closed); D175 holds (0 programmable cases). Gate `op11_4a`, run 20261220_092750: 26/26. Open: W277-W280. |
+| OP11.4 (Skyrim inputs, first functions) | Done 2026-12-20 (OP11.4a, OP11.4b) | §11.8 "As built, OP11.4". `skyrim_base` reads the shader part (roughness, F0, emission, sides); default, parallax, glow and envmap built as `br_openpbr_surface` mappings (W276); the normal-alpha specular mask; Q8 off by default; decal flags as row traits; `MaterialDescription::skyrimShader` and `skyrimTextures`, SARP schema 25; D185-D188 fixed, W280 closed; demo `skyrim-library` rows `masks` and `soft`; SaveLab references retaken twice. Gates `op11_4a` (run 20261220_092750: 26/26) and `op11_4b` (run 20261220_104849; SaveLab 20261220_110558: 11/11). Open: W277, W278, W281-W285, D189, D190. |
 
 Open issues (not blocking a gate):
 

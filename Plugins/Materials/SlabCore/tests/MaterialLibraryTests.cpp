@@ -26,6 +26,7 @@
 #include "SlabCore/MaterialCoverage.h"
 #include "SlabCore/MaterialFeedback.h"
 #include "SlabCore/MaterialGraph.h"
+#include "SlabCore/MaterialGraphSerial.h"
 #include "SlabCore/MaterialHlsl.h"
 #include "SlabCore/MaterialLibrary.h"
 #include "SlabCore/MaterialNodeImport.h"
@@ -1275,6 +1276,28 @@ namespace {
 		leaf.subsurfaceAnisotropy = 0.2;
 		check(leaf, { kDiffuseTransmissionExtensionId });
 		Require(!DeriveRayThrough(BuildOpenPBRSurface(leaf), Host()).transmits, "openpbr thin subsurface: rays see a specular transmission");
+		// OP11.4b (a host's soft lighting and masks): the thin subsurface's colour from the base and a texture; specular weight maps
+		// (a scalar texture and the normal map's alpha) over the dielectric's F0.
+		OpenPBRSurfaceArguments soft = leaf;
+		soft.name = "openpbr soft-lit leaf";
+		soft.subsurfaceColor = { 1.0, 1.0, 1.0 };
+		soft.subsurfaceColorFromBase = true;
+		soft.subsurfaceColorTexture = Slot("softlight.png", ColorSpace::SrgbRec709);
+		soft.specularWeightTexture = Slot("envmask.png");
+		soft.specularWeightFromNormalAlpha = true;
+		check(soft, { kDiffuseTransmissionExtensionId });
+		const std::string softGraph = SerializeMaterialGraph(BuildOpenPBRSurface(soft));
+		Require(softGraph.find("subsurface_color_file") != std::string::npos && softGraph.find("specular_weight_file") != std::string::npos,
+			"openpbr soft-lit leaf: the maps are read");
+		OpenPBRSurfaceArguments plain = Textured();
+		plain.specularWeightFromNormalAlpha = true;
+		plain.normal = {};
+		Require(SerializeMaterialGraph(BuildOpenPBRSurface(plain)) == SerializeMaterialGraph(BuildOpenPBRSurface([] {
+			OpenPBRSurfaceArguments t = Textured();
+			t.normal = {};
+			return t;
+		}())),
+			"no normal map: the normal-alpha mask adds nothing");
 		OpenPBRSurfaceArguments skin = Textured();
 		skin.name = "openpbr volumetric subsurface";
 		skin.subsurface = true;

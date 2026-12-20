@@ -305,6 +305,20 @@ namespace slab::mg::library {
 				Port rough = Mul(BaseType::Float, P("roughness", BaseType::Float, Value::Float(0.5)),
 					Channel(Image("roughness_file", tRoughness), tRoughness.channels[0]));
 				Port dielectric = P("specular_f0", BaseType::Color3, Value::Color3(0.04, 0.04, 0.04));
+				// OpenPBR's specular_weight as maps over the dielectric (OP11.4b): a scalar texture, and the normal map's alpha (the
+				// normal is then read here, ahead of its usual place, so programs without the mask keep their node order).
+				if (a.specularWeightTexture.Present()) {
+					const TextureSlot& t = a.specularWeightTexture;
+					dielectric = Mul(BaseType::Color3, dielectric, Channel(Image("specular_weight_file", t), t.channels[0]));
+				}
+				std::optional<Port> normal;
+				if (a.specularWeightFromNormalAlpha && a.normal.texture.Present() && !(a.objectTriplanar && !a.normal.objectSpace)) {
+					normal = Normal();
+					// 1 + amount * (alpha - 1): the amount is a value, so a host turns the mask off without another program.
+					const Port amount = P("specular_normal_alpha_amount", BaseType::Float, Value::Float(1.0));
+					const Port alphaLess1 = Op2("subtract", BaseType::Float, Channel(*m_normalTexel, 3), fb.Float(1.0));
+					dielectric = Mul(BaseType::Color3, dielectric, Add(BaseType::Float, fb.Float(1.0), Mul(BaseType::Float, amount, alphaLess1)));
+				}
 				const Port metalScale = P("metal_f0_scale", BaseType::Float, Value::Float(1.0));
 				const Port dielectricShare = Op2("subtract", BaseType::Float, fb.Float(1.0), metal);
 				Port diffuse = Mul(BaseType::Color3, base, dielectricShare);
@@ -318,7 +332,13 @@ namespace slab::mg::library {
 					// Thin-walled (OpenPBR §7): the thin lobe reflects S (1 - g) / 2 and transmits S (1 + g) / 2 of weight w; the extension
 					// takes t = w (1 + g) / 2 of the diffuse through, so the diffuse is ((1 - w) B + w S (1 - g) / 2) / (1 - t).
 					const Port w = P("subsurface_weight", BaseType::Float, Value::Float(0.0));
-					const Port s = P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8));
+					Port s = P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8));
+					if (a.subsurfaceColorFromBase) {
+						s = Mul(BaseType::Color3, s, base);
+					}
+					if (a.subsurfaceColorTexture.Present()) {
+						s = Mul(BaseType::Color3, s, Rgb(Image("subsurface_color_file", a.subsurfaceColorTexture), a.subsurfaceColorTexture));
+					}
 					const Port g = P("subsurface_anisotropy", BaseType::Float, Value::Float(0.0));
 					const Port t = Mul(BaseType::Float, w, Mul(BaseType::Float, Add(BaseType::Float, fb.Float(1.0), g), fb.Float(0.5)));
 					const Port back = Mul(BaseType::Float, Op2("subtract", BaseType::Float, fb.Float(1.0), g), fb.Float(0.5));
@@ -357,8 +377,7 @@ namespace slab::mg::library {
 				const Port emission = Mul(BaseType::Color3, P("emission", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0)),
 					Rgb(Image("emission_file", tEmission), tEmission));
 
-				std::optional<Port> normal;
-				if (a.normal.texture.Present()) {
+				if (!normal && a.normal.texture.Present()) {
 					normal = Normal();
 				}
 				if (a.glint) {
@@ -858,6 +877,7 @@ namespace slab::mg::library {
 				// An object-space map reads its UV set under object triplanar too, as the fixed path does.
 				const Port texel = m_a.objectTriplanar ? ImageAt("normal_file", n.texture, Coordinate(n.texture.uvSet, true, GroupOf(n.texture)), "normal")
 													   : Image("normal_file", n.texture);
+				m_normalTexel = texel;
 				Port x = Channel(texel, n.texture.channels[0]);
 				Port y = Channel(texel, n.texture.channels[1]);
 				if (n.invertGreen) {
@@ -892,6 +912,7 @@ namespace slab::mg::library {
 			}
 
 			const OpenPBRSurfaceArguments& m_a;
+			std::optional<Port> m_normalTexel;          // the normal map's texel, once Normal() read it from its UV set
 			const GltfMaterialArguments* m_g = nullptr; // br_gltf_material (BuildGltf)
 			std::vector<std::array<Port, 6>> m_affines;    // per transform group (one for br_openpbr_surface)
 			std::vector<GltfTextureTransform> m_groups;    // br_gltf_material's (GltfTransformGroups)
@@ -1072,6 +1093,12 @@ namespace slab::mg::library {
 			Arg("emission", Color(a.emission)), Arg("emission_file", Value::Filename(a.emissionTexture.file)),
 			Arg("diffuse_roughness", a.diffuseRoughness),
 		};
+		if (a.specularWeightTexture.Present()) {
+			args.emplace_back("specular_weight_file", Value::Filename(a.specularWeightTexture.file));
+		}
+		if (a.specularWeightFromNormalAlpha && a.normal.texture.Present() && !(a.objectTriplanar && !a.normal.objectSpace)) {
+			args.emplace_back("specular_normal_alpha_amount", Value::Float(a.specularWeightNormalAlphaAmount));
+		}
 		if (a.normal.texture.Present()) {
 			args.emplace_back("normal_file", Value::Filename(a.normal.texture.file));
 			if (!a.normal.objectSpace && !a.objectTriplanar) { // the triplanar normal has no scale, as the fixed path
@@ -1101,6 +1128,9 @@ namespace slab::mg::library {
 					std::clamp(a.subsurfaceColor[2], 0.0, 1.0)));
 				args.emplace_back("subsurface_anisotropy", std::clamp(a.subsurfaceAnisotropy, -1.0, 1.0));
 				if (volumeSubsurface) args.emplace_back("subsurface_radius", Color(a.subsurfaceRadius));
+				if (thinSubsurface && a.subsurfaceColorTexture.Present()) {
+					args.emplace_back("subsurface_color_file", Value::Filename(a.subsurfaceColorTexture.file));
+				}
 			}
 			if (a.transmission && SpecularTransmissionAvailable()) {
 				args.emplace_back("transmission_weight", std::clamp(a.transmissionWeight, 0.0, 1.0));

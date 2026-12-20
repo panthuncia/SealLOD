@@ -75,6 +75,14 @@ struct OpenPBRTextureBindings {
     TextureAndConstant fuzzRoughness = {};
 };
 
+// The Skyrim texture set's slots the fixed slots do not hold (OP11.4b), read only by the Skyrim library (MaterialsSkyrim's
+// SurfaceInputs): the NIF's slot 2 on a soft-, rim- or back-lit shape that is not a glow map (the soft-light map, Q8's transmission
+// colour) and slot 5 (the environment mask, skyrim_envmap's specular weight).
+struct SkyrimTextureBindings {
+    TextureAndConstant softLight = {};
+    TextureAndConstant environmentMask = {};
+};
+
 // A texture a slab program binds beyond the fixed slots and the OpenPBR coat/fuzz textures: published in the material's
 // binding span (Slab_Implementation_Plan.md P3.3) under `role`, a value in [8, 32) the program assigns
 // (::materials::kMaterialBindingRoleFirstAdditional). Streamed like every material texture.
@@ -216,6 +224,7 @@ struct MaterialDescription {
     OpenPBRMaterialParameters openPBR = {};
     OpenPBRTextureBindings openPBRTextures = {};
     std::vector<MaterialAdditionalTexture> additionalTextures = {};
+    SkyrimTextureBindings skyrimTextures = {};
     bool glintEnabled = false;
     MaterialGlint glint = {};
     MaterialUvTransform uvTransform = {};

@@ -511,6 +511,10 @@ void Renderer::SetSettings() {
     if (ReadTruthyEnvironmentFlag("SARP_STOCHASTIC_LIGHTING")) {
         m_pipelineRecipe.Add<br::pipeline::StochasticDirectLightingTechnique>();
     }
+    // Q8's soft-light transmission for Skyrim sources (Materials_Overhaul_Plan.md §11.8 OP11.4b; br::materials::
+    // kSkyrimSoftLightTransmissionSetting): soft, rim and back lighting as thin-walled diffuse transmission. Off by default until
+    // measured; read as each material is made, so set it before content loads.
+    settingsManager.registerSetting<bool>("skyrimSoftLightTransmission", ReadTruthyEnvironmentFlag("SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION"));
     settingsManager.registerSetting<bool>("enableStochasticLighting",
         m_pipelineRecipe.Contains<br::pipeline::StochasticDirectLightingTechnique>());
     // The brute-force reference in place of the estimator: every light in the pixel's cluster, one ray each, averaged over frames

@@ -8,6 +8,10 @@
 //   glow          skyrim_glow: the GLOWMAP type, the glow-map flag, slot 2 without a glow map (none drawn), a black emissive colour
 //   parallax      skyrim_parallax: the parallax flag (the diffuse's alpha), PARALLAX and PARALLAXOCC on slot 3's height, none
 //   alpha         sides (W267): alpha test one-sided, two-sided by the flag, with vertex alpha; constant alpha 0.5 (blended)
+//   masks         OP11.4b: the normal map's alpha as specular mask; skyrim_envmap with the environment mask and scale; ENVMAP
+//                 without a mask (the normal's alpha masks); the unmasked specular
+//   soft          OP11.4b, Q8: soft lighting as diffuse transmission without and with the slot-2 soft-light map, back lighting,
+//                 none (the scenario turns the skyrimSoftLightTransmission setting on before the rows load)
 // SARP scripts/materials_gate.py (check_skyrim_library) judges the steps: raster against path traced per row, base equal to same.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
@@ -20,10 +24,10 @@
 using System.IO;
 using System.Linq;
 
-[Scenario("skyrim-library", TimeoutSeconds = 60, Description = "Materials OP11.4a: the Skyrim library's functions, one row per function or rule.")]
+[Scenario("skyrim-library", TimeoutSeconds = 60, Description = "Materials OP11.4: the Skyrim library's functions, one row per function or rule.")]
 public sealed class SkyrimLibrary : Scenario
 {
-    static readonly string[] Rows = { "base", "same", "default", "glow", "parallax", "alpha" };
+    static readonly string[] Rows = { "base", "same", "default", "glow", "parallax", "alpha", "masks", "soft" };
     const int Spheres = 4;
     static readonly Vec3 Stage = (0.0, 0.5, 0.0);
 
@@ -41,6 +45,8 @@ public sealed class SkyrimLibrary : Scenario
         if (lighting is not ("sky_sun" or "sun_only" or "sky")) throw new ArgumentException($"unknown SKYRIM_LIBRARY_LIGHTING '{lighting}'");
 
         var scene = ctx.Scene;
+        // Q8's transmission is off by default (SARP's setting); materials read it as they are made, so before the rows load.
+        ctx.Settings.Set("skyrimSoftLightTransmission", true);
         if (lighting != "sky") scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
         var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"));
         var rows = new Dictionary<string, Model>();

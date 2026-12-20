@@ -145,6 +145,16 @@ namespace br::materials {
 	std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> SkyrimArgumentsFromDescription(const MaterialDescription& description,
 		std::map<std::string, std::shared_ptr<TextureAsset>>* textures = nullptr);
 
+	// The renderer setting that turns on Q8's soft-light transmission for Skyrim sources (OP11.4b, off by default; registered from
+	// SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION). SkyrimArgumentsFromDescription reads it into the block's surface part.
+	inline constexpr const char* kSkyrimSoftLightTransmissionSetting = "skyrimSoftLightTransmission";
+	// The shader part a material is made with: `shader`, but under the test switch BR_TEST_SKYRIM_4B_OFF=1 an ENVMAP type lowers as
+	// DEFAULT (OP11.4a's lowering), as the switch drops the rest of OP11.4b's inputs from the surface part.
+	slab::mg::library::skyrim::ShaderInputs SkyrimShaderForTest(const slab::mg::library::skyrim::ShaderInputs& shader);
+	// Whether a lighting shader part's flag traits (slab::mg::library::skyrim::SkyrimRowFlagsFor) replace the description's: not
+	// under BR_TEST_SKYRIM_4B_OFF=1.
+	bool SkyrimRowFlagsApply();
+
 	// "height object_triplanar ..." for the set bits, in bit order.
 	std::string DescribeDescriptionGraphGaps(uint32_t gaps);
 	// The approximations' names: kind_as_base, additional_textures_ignored, optical_inputs_ignored.

@@ -79,6 +79,7 @@ template <typename Fn> void ForBindings(MaterialDescription& value, Fn&& fn) {
 	fn(value.openPBRTextures.coatColor); fn(value.openPBRTextures.coatWeight); fn(value.openPBRTextures.coatRoughness);
 	fn(value.openPBRTextures.fuzzColor); fn(value.openPBRTextures.fuzzWeight); fn(value.openPBRTextures.fuzzRoughness);
 	for (auto& additional : value.additionalTextures) fn(additional.binding);
+	fn(value.skyrimTextures.softLight); fn(value.skyrimTextures.environmentMask); // version 18
 }
 
 void WriteMaterial(Writer& out, MaterialDescription value) {

@@ -262,6 +262,10 @@ namespace slab::mg::library::skyrim {
 			Field(io, s.displacementAtlas);
 			Field(io, s.objectTriplanar);
 			Field(io, s.objectTexelDensity);
+			Field(io, s.environmentMask);         // version 3
+			Field(io, s.softLight);               // version 3
+			Field(io, s.softLightTransmission);   // version 3
+			Field(io, s.normalAlphaSpecularMask); // version 3
 			Field(io, s.glint);
 			Field(io, s.glintDensity);
 			Field(io, s.glintMicroRoughness);
@@ -349,12 +353,14 @@ namespace slab::mg::library::skyrim {
 		if (arguments.surface.openPBR) {
 			choice.selected = SkyrimFunction::Pbr;
 		}
-		// OP11.4a: default, parallax and glow are built (one br_openpbr_surface call each, SkyrimSurfaceArguments); the others lower
-		// as the default, counted. The surface part already covers the PBR values (OP11.5's skyrim_pbr) and the height.
+		// OP11.4a: default, parallax and glow are built (one br_openpbr_surface call each, SkyrimSurfaceArguments), OP11.4b envmap;
+		// the others lower as the default, counted. The surface part already covers the PBR values (OP11.5's skyrim_pbr) and the
+		// height.
 		switch (choice.selected) {
 		case SkyrimFunction::Default:
 		case SkyrimFunction::Parallax:
-		case SkyrimFunction::Glow: choice.built = choice.selected; break;
+		case SkyrimFunction::Glow:
+		case SkyrimFunction::EnvironmentMap: choice.built = choice.selected; break;
 		default: choice.built = SkyrimFunction::Default; break;
 		}
 		choice.fallback = choice.selected != choice.built;
@@ -568,13 +574,47 @@ namespace slab::mg::library::skyrim {
 			const LightingAttributes& l = sh.lighting;
 			// Specular: the engine draws a highlight only with the specular flag; without it the surface part's rough dielectric
 			// stays. Glossiness is a Blinn-Phong exponent n: Beckmann's alpha sqrt(2 / (n + 2)), taken as GGX's, is OpenPBR's
-			// roughness squared. Specular colour times strength scales the dielectric's F0 of 0.04 (the normal map's alpha mask
-			// is OP11.4b's).
-			if ((sh.flags1 & kFlag1Specular) != 0 && !s.roughness.Present()) {
+			// roughness squared. Specular colour times strength scales the dielectric's F0 of 0.04, masked by the normal map's
+			// alpha (OP11.4b; the engine's specular mask) unless the host says its normal maps carry none.
+			const bool specular = (sh.flags1 & kFlag1Specular) != 0;
+			if (specular && !s.roughness.Present()) {
 				const double n = (std::max)(l.glossiness, 0.0);
 				a.roughness = std::clamp(std::pow(2.0 / (n + 2.0), 0.25), 0.02, 1.0);
 				for (int c = 0; c < 3; ++c) {
 					a.dielectricF0[c] = std::clamp(0.04 * (std::max)(l.specularColor[c], 0.0) * (std::max)(l.specularStrength, 0.0), 0.0, 1.0);
+				}
+			}
+			// The specular mask (the normal map's alpha, OP11.4b): structure wherever a normal map is bound, and its amount a value
+			// (1 with the specular flag, else 0), so specular and non-specular shapes share a program (the flag alone split them,
+			// eight programs more in SaveLab).
+			a.specularWeightFromNormalAlpha = s.normalAlphaSpecularMask && a.normal.texture.Present();
+			a.specularWeightNormalAlphaAmount = specular ? 1.0 : 0.0;
+			// skyrim_envmap (OP11.4b, Q7 (a), provisional): the environment's reflection is the renderer's own; the mask (slot 5's
+			// first channel) and the scale weight the dielectric's specular, F0 x mask x scale. The cubemap is not read (W281). The
+			// mask, where bound, states the reflective areas in place of the normal map's alpha.
+			if (SkyrimFunctionFor(arguments).built == SkyrimFunction::EnvironmentMap) {
+				const double scale = (std::max)(l.environmentMapScale, 0.0);
+				for (double& f : a.dielectricF0) f = std::clamp(f * scale, 0.0, 1.0);
+				if (s.environmentMask.Present()) {
+					a.specularWeightTexture = s.environmentMask;
+					a.specularWeightNormalAlphaAmount = 0.0;
+				}
+			}
+			// Q8 (OP11.4b, provisional): soft, rim and back lighting as thin-walled diffuse transmission, when the host turns it on.
+			// The weight is the soft-lighting attribute (the engine's wrap amount) with the soft flag, else 0.5 for rim or back
+			// lighting; the colour is the base colour times the soft-light map (slot 2) where bound. Rim power and the backlight
+			// mask are not read (W282).
+			const uint32_t lit = sh.flags2 & (kFlag2SoftLighting | kFlag2RimLighting | kFlag2BackLighting);
+			if (s.softLightTransmission && lit != 0) {
+				const double weight = (sh.flags2 & kFlag2SoftLighting) != 0 ? Clamp01(l.softLighting) : 0.5;
+				if (weight > 0.0) {
+					a.subsurface = true;
+					a.thinWalled = true;
+					a.subsurfaceWeight = weight;
+					a.subsurfaceColor = { 1.0, 1.0, 1.0 };
+					a.subsurfaceColorFromBase = true;
+					a.subsurfaceColorTexture = s.softLight;
+					a.subsurfaceAnisotropy = 0.0;
 				}
 			}
 			// Emission: the emissive colour times its multiple with the own-emit flag (the engine's), times the glow texture for a
@@ -593,6 +633,18 @@ namespace slab::mg::library::skyrim {
 			a.twoSided = (sh.flags2 & kFlag2DoubleSided) != 0 || s.opacityFactor < 1.0;
 		}
 		return a;
+	}
+
+	std::optional<SkyrimRowFlags> SkyrimRowFlagsFor(const ShaderInputs& shader) {
+		if (shader.property != ShaderProperty::Lighting) {
+			return std::nullopt;
+		}
+		SkyrimRowFlags flags;
+		flags.vertexAlpha = (shader.flags1 & kFlag1VertexAlpha) != 0;
+		flags.zBufferWrite = (shader.flags2 & kFlag2ZBufferWrite) != 0;
+		flags.decal = (shader.flags1 & kFlag1Decal) != 0;
+		flags.dynamicDecal = (shader.flags1 & kFlag1DynamicDecal) != 0;
+		return flags;
 	}
 
 	MaterialGraph BuildSkyrimMaterial(const SkyrimMaterialArguments& arguments) {

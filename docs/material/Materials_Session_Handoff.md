@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-20, OP11.4a done, uncommitted)
+# Materials overhaul: session handoff (2026-12-20, OP11.4b done, uncommitted)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read §0 first, then
 the rest top to bottom once, then work from the plan. §1 onwards was written at OP10's close-out (2026-12-19) and is
@@ -8,6 +8,15 @@ still accurate except where §0 says otherwise.
 
 ### 0.1 State
 
+- **OP11.4b done, uncommitted (2026-12-20; plan §11.8 "As built, OP11.4", §13 "OP11.4b choices", all provisional).** The
+  normal-alpha specular mask (structure where a normal is bound, amount a value), `skyrim_envmap` (F0 x scale x slot-5 mask, no
+  cubemap: W281), Q8 behind the off-by-default setting `skyrimSoftLightTransmission` / `SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION`
+  (W282), decal flags as row traits, `MaterialDescription::skyrimTextures` (NIF payload 58, USD manifest 18, SARP static schema
+  25). Fixed D188; closed W280 (slot 3 now wins over the parallax flags' diffuse alpha) and retired W279. Opened D189, D190,
+  W281-W285; W270 and W278 updated, W138 restated. SaveLab's look changed on static rocks (judged); references and terrain captures
+  retaken (backup `build/materials_gate/reference_backup_op11_4b_20261220`). Gate profile `op11_4b`: run 20261220_104849 (fails
+  only against the old references), final SaveLab check 20261220_110558: 11/11 PASS. `build/materials_gate/pre` is OP11.4b's
+  tree (run 20261220_104849's pre-snapshot; the pre side runs it with `BR_TEST_SKYRIM_4B_OFF=1`). Next: OP11.5.
 - **Committed, local, never pushed:** pre-OP11 fixes 1 to 3. BR HEAD is 49b7686e (fix 3, D139) and SARP HEAD is 4eed795.
   ClusterLOD is at ffa0fdf. Never push.
 - **Pre-OP11 fix 4 (D176, D178) is measured, documented and uncommitted** (plan §11.7 "Pre-OP11 fixes" item 4). Its changes:
@@ -34,11 +43,11 @@ still accurate except where §0 says otherwise.
   - D177: unchanged. Stochastic's thin-medium pipelines take the driver up to 47.8 s cold (HEAD's 50.3), 0.28 s warm, with no
     DXC compile.
 - **Gate state:**
-  - `build/materials_gate/pre` is OP11.4a's working tree (run 20261220_092750's pre-snapshot; profile `op11_4a`'s pre side
-    runs it with `BR_TEST_SKYRIM_SHADER_OFF=1`).
+  - `build/materials_gate/pre` is OP11.4b's working tree (run 20261220_104849's pre-snapshot; profile `op11_4b`'s pre side
+    runs it with `BR_TEST_SKYRIM_4B_OFF=1`).
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
-- **Disk:** 68 GB free on C: (2026-12-20, after OP11.4a). The runs directory holds 114 runs.
-- **Next free numbers:** D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+- **Disk:** 47 GB free on C: (2026-12-20, after OP11.4b; 41 GB at its low point). The runs directory holds 120 runs.
+- **Next free numbers:** D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 

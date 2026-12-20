@@ -340,6 +340,7 @@ public:
         material->m_extensionKind = desc.extensionKind;
         material->SetLogicalTextureSourcePaths(desc);
         material->m_additionalTextures = desc.additionalTextures;
+        material->m_skyrimTextures = desc.skyrimTextures;
         material->m_skyrimShader = desc.skyrimShader;
         material->RecordProgramSource(desc);
         return material;
@@ -480,6 +481,7 @@ private:
     OpenPBRMaterialParameters m_openPBRMaterial = {};
     OpenPBRTextureBindings m_openPBRTextures = {};
     std::vector<MaterialAdditionalTexture> m_additionalTextures;
+    SkyrimTextureBindings m_skyrimTextures; // the description's Skyrim slots (OP11.4b), for ToCacheDescription
     std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs> m_skyrimShader;
     bool m_brniflyVertexAlpha = false;
     bool m_brniflyZBufferWrite = true;

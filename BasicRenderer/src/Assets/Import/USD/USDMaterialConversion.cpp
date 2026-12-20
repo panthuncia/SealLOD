@@ -492,13 +492,19 @@ namespace USDLoader {
 			}
 			break;
 		case 3:
-			// The height (parallax) map. Slots 4 and 5 (the environment cubemap and its mask) bind nothing here (D185: they were
-			// read as height and emission in the engine's TXST numbering).
+			// The height map, drawn as parallax, as the engine draws it (W280, OP11.4b, provisional): not an object Reyes
+			// candidate, which stays the host's choice (a host opts a height into displacement, as SARP's whitelist does). Slot 4
+			// (the environment cubemap) binds nothing (Q7: the renderer's own lighting reflects). The map wins over the diffuse's
+			// alpha, which the shader metadata (read first) chose for the parallax flags when no map was bound yet: W280's cause.
 			result.heightMap.sourcePath = std::move(path);
 			result.heightMap.channels = { 0 };
-			result.enableGeometricDisplacement = true;
-			result.geometricDisplacementMin = std::min(result.geometricDisplacementMin, 0.0f);
-			result.geometricDisplacementMax = std::max(result.geometricDisplacementMax, result.heightMapScale);
+			result.heightMapFromBaseColorAlpha = false;
+			break;
+		case 5:
+			// The environment mask (skyrim_envmap's specular weight, OP11.4b). D185: slots 4 and 5 were read as height and
+			// emission in the engine's TXST numbering before OP11.4a.
+			result.skyrimTextures.environmentMask.sourcePath = std::move(path);
+			result.skyrimTextures.environmentMask.channels = { 0 };
 			break;
 		default:
 			break;
@@ -603,8 +609,14 @@ namespace USDLoader {
 			if ((shaderFlags2 & (1u << 4)) != 0u) {
 				result.forceDoubleSided = true;
 			}
-			// Slot 2 is drawn as emission only by a glow map: the GLOWMAP type or the glow-map flag (D185).
+			// Slot 2 is drawn as emission only by a glow map: the GLOWMAP type or the glow-map flag (D185). On a soft-, rim- or
+			// back-lit shape it is the soft-light map (OP11.4b, Q8's transmission colour), kept in the Skyrim slots.
 			const bool glowMap = shader->value("shaderType", 0u) == 2u || (shaderFlags2 & (1u << 6)) != 0u;
+			const bool softLit = (shaderFlags2 & ((1u << 25) | (1u << 26) | (1u << 27))) != 0u;
+			if (shader->contains("shaderFlags2") && !glowMap && softLit && !result.emissive.sourcePath.empty()) {
+				result.skyrimTextures.softLight.sourcePath = result.emissive.sourcePath;
+				result.skyrimTextures.softLight.channels = { 0, 1, 2 };
+			}
 			if (shader->contains("shaderFlags2") && !glowMap && !result.emissive.sourcePath.empty()) {
 				result.emissive.sourcePath.clear();
 				result.emissive.texture.reset();
@@ -858,6 +870,8 @@ namespace USDLoader {
 		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzColor, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzWeight, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzRoughness, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.skyrimTextures.softLight, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.skyrimTextures.environmentMask, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
 		for (auto& additional : result.additionalTextures) {
 			LoadSourcePathTextureBinding(additional.binding, stage,
 				additional.color ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, additional.color, NormalMapConvention::DirectX);
@@ -968,8 +982,10 @@ namespace USDLoader {
 
 		bool CarriesBrniflyMetadata(UsdPrim prim) {
 			for (; prim && !prim.IsPseudoRoot(); prim = prim.GetParent()) {
+				// BRNifly writes its keys with SetCustomDataByKey("brnifly:..."), a key path USD stores as the nested dictionary
+				// `brnifly` (D188); flat `brnifly:` keys are accepted too.
 				for (const auto& [key, value] : prim.GetCustomData()) {
-					if (key.rfind("brnifly:", 0) == 0) return true;
+					if (key == "brnifly" || key.rfind("brnifly:", 0) == 0) return true;
 				}
 			}
 			return false;

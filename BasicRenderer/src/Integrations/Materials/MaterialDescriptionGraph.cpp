@@ -19,6 +19,7 @@
 #include "SlabCore/MaterialRow.h"
 #if BASICRENDERER_HAS_MTLX
 #include "Materials/MaterialsMtlx.h"
+#include "Runtime/Settings/SettingsManager.h"
 #endif
 
 namespace br::materials {
@@ -27,6 +28,34 @@ namespace br::materials {
 
 		namespace library = slab::mg::library;
 		using slab::mg::ColorSpace;
+
+		bool EnvironmentFlag(const char* name) {
+			char* value = nullptr;
+			size_t length = 0;
+			const bool on = _dupenv_s(&value, &length, name) == 0 && value != nullptr && value[0] == '1';
+			free(value);
+			return on;
+		}
+
+		// Test switch (OP11.4b): BR_TEST_SKYRIM_4B_OFF=1 drops OP11.4b's inputs (the normal map's alpha as specular mask, the
+		// environment mask and skyrim_envmap, Q8's transmission, the row's flag traits), so the library lowers as in OP11.4a: an A/B
+		// on one build and one payload generation (read at run time; no cache stores it).
+		bool SkyrimInputs4bOff() {
+			static const bool off = EnvironmentFlag("BR_TEST_SKYRIM_4B_OFF");
+			return off;
+		}
+
+		// Q8's setting (registered by RendererSettings from SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION, off by default); a process without
+		// settings (a preprocessor) reads the variable itself. Read as each material is made: a change applies to materials made
+		// after it.
+		bool SkyrimSoftLightTransmission() {
+			try {
+				return SettingsManager::GetInstance().getSettingGetter<bool>(kSkyrimSoftLightTransmissionSetting)();
+			} catch (const std::exception&) {
+				static const bool fromEnvironment = EnvironmentFlag("SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION");
+				return fromEnvironment;
+			}
+		}
 
 		double Clamp01(double x) { return std::clamp(x, 0.0, 1.0); }
 
@@ -537,6 +566,15 @@ namespace br::materials {
 			s.objectTriplanar = Triplanar();
 			s.objectTexelDensity = m_desc.objectSurfaceTexelDensity;
 
+			// The Skyrim slots the fixed ones do not hold (OP11.4b) and the host's policies over them; none under the test switch.
+			if (!SkyrimInputs4bOff()) {
+				s.environmentMask = ScalarSlot(m_desc.skyrimTextures.environmentMask, 0);
+				s.softLight = ColorSlot(m_desc.skyrimTextures.softLight);
+				s.softLightTransmission = SkyrimSoftLightTransmission();
+			} else {
+				s.normalAlphaSpecularMask = false;
+			}
+
 			s.glint = m_desc.glintEnabled;
 			s.glintDensity = m_desc.glint.density;
 			s.glintMicroRoughness = m_desc.glint.microRoughness;
@@ -645,15 +683,27 @@ namespace br::materials {
 		Converter converter(description);
 		auto args = converter.Skyrim();
 		if (args && textures) {
-			// The files the graph reads (the block also holds reads the body drops, e.g. coat textures under object triplanar).
+			// The files the graph reads (the block also holds reads the body drops, e.g. coat textures under object triplanar),
+			// with the shader part the description carries: its reads depend on the type and flags (OP11.4b's masks and maps).
 			textures->clear();
 			const auto& all = converter.Textures();
-			for (const MaterialGraphImage& image : MaterialGraphImages(slab::mg::library::skyrim::BuildSkyrimMaterial(*args))) {
+			slab::mg::library::skyrim::SkyrimMaterialArguments read = *args;
+			if (description.skyrimShader) read.shader = SkyrimShaderForTest(*description.skyrimShader);
+			for (const MaterialGraphImage& image : MaterialGraphImages(slab::mg::library::skyrim::BuildSkyrimMaterial(read))) {
 				if (const auto it = all.find(image.file); it != all.end()) textures->emplace(it->first, it->second);
 			}
 		}
 		return args;
 	}
+
+	slab::mg::library::skyrim::ShaderInputs SkyrimShaderForTest(const slab::mg::library::skyrim::ShaderInputs& shader) {
+		namespace skyrim = slab::mg::library::skyrim;
+		skyrim::ShaderInputs result = shader;
+		if (SkyrimInputs4bOff() && result.type == skyrim::ShaderType::EnvironmentMap) result.type = skyrim::ShaderType::Default;
+		return result;
+	}
+
+	bool SkyrimRowFlagsApply() { return !SkyrimInputs4bOff(); }
 
 	namespace {
 
@@ -826,7 +876,8 @@ namespace br::materials {
 			slab::mg::library::skyrim::SurfaceInputs& s = a.surface;
 			const std::shared_ptr<TextureAsset> base = bind(s.base);
 			for (library::TextureSlot* slot : { &s.metalness, &s.roughness, &s.emission, &s.normal.texture, &s.occlusion, &s.coatWeight,
-					 &s.coatColor, &s.coatRoughness, &s.fuzzWeight, &s.fuzzColor, &s.fuzzRoughness, &s.height, &s.opacity }) {
+					 &s.coatColor, &s.coatRoughness, &s.fuzzWeight, &s.fuzzColor, &s.fuzzRoughness, &s.height, &s.opacity, &s.environmentMask,
+					 &s.softLight }) {
 				bind(*slot);
 			}
 			s.baseAlphaVaries = base && !base->Meta().alphaIsAllOpaque;

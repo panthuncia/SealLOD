@@ -1229,7 +1229,8 @@ def rgba_png(size, texel):
 SK_F1_SPECULAR, SK_F1_VERTEX_ALPHA, SK_F1_PARALLAX, SK_F1_OWN_EMIT = 1 << 0, 1 << 3, 1 << 11, 1 << 22
 SK_F1_PARALLAX_OCCLUSION, SK_F1_ZBUFFER_TEST = 1 << 28, 1 << 31
 SK_F2_ZBUFFER_WRITE, SK_F2_DOUBLE_SIDED, SK_F2_VERTEX_COLORS, SK_F2_GLOW_MAP = 1 << 0, 1 << 4, 1 << 5, 1 << 6
-SK_DEFAULT, SK_GLOWMAP, SK_PARALLAX, SK_PARALLAXOCC = 0, 2, 3, 7
+SK_F2_SOFT_LIGHTING, SK_F2_RIM_LIGHTING, SK_F2_BACK_LIGHTING = 1 << 25, 1 << 26, 1 << 27
+SK_DEFAULT, SK_ENVMAP, SK_GLOWMAP, SK_PARALLAX, SK_PARALLAXOCC = 0, 1, 2, 3, 7
 SK_TEXTURES = "textures/skyrim_library/"
 SK_DIFFUSE, SK_NORMAL = SK_TEXTURES + "diffuse.png", SK_TEXTURES + "normal.png"
 
@@ -1250,6 +1251,10 @@ def skyrim_library_rows():
     glow = SK_TEXTURES + "glow.png"
     height = SK_TEXTURES + "height.png"
     leaf = SK_TEXTURES + "leaf.png"
+    normal_mask = SK_TEXTURES + "normal_mask.png"
+    flat_normal = SK_TEXTURES + "normal_flat.png"
+    env_mask = SK_TEXTURES + "envmask.png"
+    soft_light = SK_TEXTURES + "softlight.png"
     alpha_test = {"flags": 0x20EC | 0x0200, "threshold": 128}
     return {
         # skyrim_default without the specular flag: the surface part's rough dielectric. same: base again (the launch's noise).
@@ -1288,6 +1293,24 @@ def skyrim_library_rows():
             skyrim_shape(flags1=SK_F1_VERTEX_ALPHA, flags2=SK_F2_VERTEX_COLORS, textures=[leaf, SK_NORMAL], alpha_property=alpha_test),
             skyrim_shape(alpha_property={"flags": 0x20ED, "threshold": 0}, alpha=0.5),
         ],
+        # OP11.4b's masks: the normal map's alpha as specular mask (vertical bands, a flat normal); skyrim_envmap's environment
+        # mask (slot 5, horizontal bands) and scale; ENVMAP without a mask (the normal's alpha masks, scale 2); the unmasked
+        # specular (the flat normal with an opaque alpha).
+        "masks": [
+            skyrim_shape(flags1=SK_F1_SPECULAR, textures=[SK_DIFFUSE, normal_mask], glossiness=200.0, specularStrength=4.0),
+            skyrim_shape(SK_ENVMAP, textures=[SK_DIFFUSE, flat_normal, "", "", "", env_mask], environmentMapScale=4.0),
+            skyrim_shape(SK_ENVMAP, flags1=SK_F1_SPECULAR, textures=[SK_DIFFUSE, normal_mask], glossiness=200.0, specularStrength=2.0,
+                         environmentMapScale=2.0),
+            skyrim_shape(flags1=SK_F1_SPECULAR, textures=[SK_DIFFUSE, flat_normal], glossiness=200.0, specularStrength=4.0),
+        ],
+        # Q8's soft-light transmission (the scenario turns skyrimSoftLightTransmission on): soft lighting without a map; with the
+        # slot-2 soft-light map (an orange tint); back lighting alone (weight 0.5); none.
+        "soft": [
+            skyrim_shape(flags2=SK_F2_SOFT_LIGHTING, softLighting=0.6),
+            skyrim_shape(flags2=SK_F2_SOFT_LIGHTING, textures=[SK_DIFFUSE, SK_NORMAL, soft_light], softLighting=0.6),
+            skyrim_shape(flags2=SK_F2_BACK_LIGHTING),
+            skyrim_shape(),
+        ],
     }
 
 
@@ -1316,6 +1339,12 @@ def skyrim_library_textures():
         "glow.png": rgba_png(size, glow),
         "height.png": rgba_png(size, lambda x, y: (int(round(255 * bump(x, y))),) * 3 + (255,)),
         "leaf.png": rgba_png(size, leaf),
+        # OP11.4b: a flat normal with an opaque alpha and with alpha bands (the specular mask), the environment mask's bands, the
+        # soft-light map's tint.
+        "normal_flat.png": rgba_png(size, lambda x, y: (128, 128, 255, 255)),
+        "normal_mask.png": rgba_png(size, lambda x, y: (128, 128, 255, 255 if (x * 8 // size) % 2 == 0 else 0)),
+        "envmask.png": rgba_png(size, lambda x, y: (255, 255, 255, 255) if (y * 8 // size) % 2 == 0 else (0, 0, 0, 255)),
+        "softlight.png": rgba_png(size, lambda x, y: (255, 150, 40, 255)),
     }
 
 

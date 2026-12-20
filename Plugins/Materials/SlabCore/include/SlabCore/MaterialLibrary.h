@@ -156,6 +156,13 @@ namespace slab::mg::library {
 		double diffuseRoughness = 0.0;
 		std::array<double, 3> dielectricF0{ 0.04, 0.04, 0.04 };
 		double metalF0Scale = 1.0;
+		// OpenPBR's specular_weight as maps over the dielectric (OP11.4b, a host's specular masks): a present texture's channels[0] multiplies
+		// dielectricF0 (an environment mask), and with specularWeightFromNormalAlpha so does the normal map's alpha (a
+		// specular mask; read from the normal's own texel, so it needs a normal texture that is not a tangent-space map under object
+		// triplanar). Both are structure: absent, the graph has no read.
+		TextureSlot specularWeightTexture;
+		bool specularWeightFromNormalAlpha = false;
+		double specularWeightNormalAlphaAmount = 1.0; // a value: the alpha's mask is 1 + amount * (alpha - 1)
 		// OpenPBR's metal edge tint (specular_color, OP10.2): the F82 extension over the base with the tint mix(1, tint, metalness).
 		// Absent: Schlick's edge.
 		std::optional<std::array<double, 3>> metalEdgeTint;
@@ -214,6 +221,10 @@ namespace slab::mg::library {
 		std::array<double, 3> subsurfaceColor{ 0.8, 0.8, 0.8 };
 		std::array<double, 3> subsurfaceRadius{ 1.0, 0.5, 0.25 };
 		double subsurfaceAnisotropy = 0.0;
+		// Thin-walled only (OP11.4b, a host's soft lighting as diffuse transmission): the subsurface colour times the base colour (its
+		// texture and the vertex colour included) with subsurfaceColorFromBase, and times a present texture's rgb. Structure.
+		bool subsurfaceColorFromBase = false;
+		TextureSlot subsurfaceColorTexture;
 		// Specular transmission (SPECULAR_TRANSMISSION; OP10.9): weight x (1 - metalness), tinted by transmissionColor, dispersion
 		// 20 x scale / Abbe number. Thick (not thin-walled, no volumetric subsurface: W232) adds an INTERIOR volume: with
 		// transmissionVolume its absorption and scattering per metre (from transmission_color at transmission_depth, the tint
