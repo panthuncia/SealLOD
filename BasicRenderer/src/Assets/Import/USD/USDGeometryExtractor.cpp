@@ -2623,6 +2623,7 @@ void AppendWholeAssetAssemblyCaches(
 					MaterialGraphSource skyrimSource;
 					skyrimSource.kind = MaterialGraphSourceKind::Skyrim;
 					skyrimSource.skyrim.shader = std::move(*shader);
+					if (auto pbr = USDLoader::ReadBrniflyCommunityShadersPbr(meshPrim)) skyrimSource.skyrim.pbr = std::move(*pbr); // OP11.5b
 					source = std::move(skyrimSource);
 				}
 			}

@@ -313,8 +313,16 @@ namespace {
 }
 
 std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family) {
-    // A Skyrim source is made from its row, the description its block states (W266), with its shader part.
-    if (source.kind == MaterialGraphSourceKind::Skyrim && source.row) return CreateSkyrimShared(*source.row, family, &source.skyrim.shader, source.bindFamilyMaximal);
+    // A Skyrim source is made from its row, the description its block states (W266), with its shader part and its Community
+    // Shaders PBR record (OP11.5b; the row does not serialize it).
+    if (source.kind == MaterialGraphSourceKind::Skyrim && source.row) {
+        if (source.skyrim.pbr.Present() && !source.row->skyrimPbr) {
+            MaterialDescription row = *source.row;
+            row.skyrimPbr = std::make_shared<const slab::mg::library::skyrim::CommunityShadersPbrInputs>(source.skyrim.pbr);
+            return CreateSkyrimShared(row, family, &source.skyrim.shader, source.bindFamilyMaximal);
+        }
+        return CreateSkyrimShared(*source.row, family, &source.skyrim.shader, source.bindFamilyMaximal);
+    }
     auto graphSource = std::make_shared<MaterialGraphSource>(source);
     if (graphSource->kind == MaterialGraphSourceKind::Gltf) {
         slab::mg::library::GltfMaterialArguments& g = graphSource->gltf;
@@ -662,6 +670,7 @@ MaterialDescription Material::ToCacheDescription() const
     desc.uvTransform = m_uvTransform;
     desc.extensionKind = m_extensionKind;
     desc.skyrimShader = m_skyrimShader;
+    desc.skyrimPbr = m_skyrimPbr;
     desc.brniflyVertexAlpha = m_brniflyVertexAlpha;
     desc.brniflyZBufferWrite = m_brniflyZBufferWrite;
     desc.brniflyDecal = m_brniflyDecal;

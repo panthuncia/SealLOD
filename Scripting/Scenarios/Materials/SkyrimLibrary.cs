@@ -17,6 +17,9 @@
 //   skin          skyrim_skin: SKINTINT with tint, subsurface and specular maps; FACE with the subsurface map; SKINTINT bare; default
 //   hair          skyrim_hair: HAIRTINT tinted and glossy (anisotropic), without specular, very glossy; the default
 //   eye           skyrim_eye: EYE with the cornea mask, without, at cubemap scale 0.3; the default
+//   pbr           OP11.5b, skyrim_pbr (a Community Shaders PBR record): a rough dielectric with roughness bands, a metal, a glossy
+//                 clear coat (feature map 0), a pink fuzz in bands (feature map 1's alpha)
+//   pbr2          skyrim_pbr: a glint on the metal, red subsurface, the emissive slot, a NIF texture record
 // SARP scripts/materials_gate.py (check_skyrim_library) judges the steps: raster against path traced per row, base equal to same.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
@@ -29,10 +32,10 @@
 using System.IO;
 using System.Linq;
 
-[Scenario("skyrim-library", TimeoutSeconds = 60, Description = "Materials OP11.4-OP11.5: the Skyrim library's functions, one row per function or rule.")]
+[Scenario("skyrim-library", TimeoutSeconds = 60, Description = "Materials OP11.4-OP11.5b: the Skyrim library's functions, one row per function or rule.")]
 public sealed class SkyrimLibrary : Scenario
 {
-    static readonly string[] Rows = { "base", "same", "default", "glow", "parallax", "alpha", "masks", "soft", "multilayer", "snow", "skin", "hair", "eye" };
+    static readonly string[] Rows = { "base", "same", "default", "glow", "parallax", "alpha", "masks", "soft", "multilayer", "snow", "skin", "hair", "eye", "pbr", "pbr2" };
     const int Spheres = 4;
     static readonly Vec3 Stage = (0.0, 0.5, 0.0);
 

@@ -39,6 +39,16 @@ namespace USDLoader {
 	using namespace pxr;
 	std::uint64_t ElapsedMs(std::chrono::steady_clock::time_point begin);
 
+	namespace {
+		// A cached entry's Community Shaders PBR record onto its description before its textures load (OP11.5b): the manifest keeps
+		// it in the source's argument block, and LoadSourcePathTextures loads the record's packed maps with every channel kept.
+		void RestoreSkyrimPbr(USDMaterialCache::AssemblyMaterialEntry& entry) {
+			if (entry.source && entry.source->skyrim.pbr.Present() && !entry.material.skyrimPbr) {
+				entry.material.skyrimPbr = std::make_shared<const slab::mg::library::skyrim::CommunityShadersPbrInputs>(entry.source->skyrim.pbr);
+			}
+		}
+	}
+
 	std::optional<CachedAssemblyTextureStats> ConditionCachedAssemblyTexturesOnCpu(const InMemoryStageOptions& options) {
 		ZoneScopedN("USDLoader::ConditionCachedAssemblyTexturesOnCpu");
 		auto manifest = USDMaterialCache::LoadAssemblyMaterialManifest(options.sourceIdentifier);
@@ -53,6 +63,7 @@ namespace USDLoader {
 		std::unordered_set<std::string> seen;
 		for (auto& entry : *manifest) {
 			MaterialDescription& material = entry.material;
+			RestoreSkyrimPbr(entry);
 			LoadSourcePathTextures(material, {}, true);
 			for (const TextureAndConstant* binding : {
 				&material.baseColor, &material.metallic, &material.roughness, &material.emissive, &material.opacity, &material.aoMap,
@@ -148,6 +159,7 @@ namespace USDLoader {
 					spdlog::warn("USD cached material assembly is incomplete for source '{}' material '{}'.", options.sourceIdentifier, entry.material.name);
 					return std::nullopt;
 				}
+				RestoreSkyrimPbr(entry);
 				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures);
 				std::shared_ptr<Material> material;
 				if (entry.source) {

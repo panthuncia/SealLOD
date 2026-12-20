@@ -52,6 +52,20 @@ namespace br::materials {
 			return off;
 		}
 
+		// Test switches (OP11.5b), read at run time (no cache stores them): BR_TEST_SKYRIM_5B_OFF=1 drops the Community Shaders PBR
+		// record, so a PBR material lowers from the surface part's values as in OP11.5a; BR_TEST_SKYRIM_PBR_FULL=1 builds skyrim_pbr's
+		// coat, fuzz and subsurface always (the structure A/B, SkyrimPbrStructure; D193). Every Skyrim graph is built after the
+		// first call.
+		bool SkyrimInputs5bOff() {
+			static const bool off = [] {
+				if (EnvironmentFlag("BR_TEST_SKYRIM_PBR_FULL")) {
+					slab::mg::library::skyrim::SetSkyrimPbrStructure(slab::mg::library::skyrim::SkyrimPbrStructure::Full);
+				}
+				return EnvironmentFlag("BR_TEST_SKYRIM_5B_OFF") || SkyrimInputs5aOff() || SkyrimInputs4bOff();
+			}();
+			return off;
+		}
+
 		// Q8's setting (registered by RendererSettings from SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION, off by default); a process without
 		// settings (a preprocessor) reads the variable itself. Read as each material is made: a change applies to materials made
 		// after it.
@@ -605,6 +619,9 @@ namespace br::materials {
 			s.uvOffset = { m_desc.uvTransform.offset.x, m_desc.uvTransform.offset.y };
 			s.uvScale = { m_desc.uvTransform.scale.x, m_desc.uvTransform.scale.y };
 			s.uvRotation = m_desc.uvTransform.rotation;
+			if (m_desc.skyrimPbr && !SkyrimInputs5bOff()) {
+				args.pbr = *m_desc.skyrimPbr; // OP11.5b: skyrim_pbr reads the raw record
+			}
 			return args;
 		}
 
@@ -885,6 +902,7 @@ namespace br::materials {
 			// this (D38, MaterialManager::NormalizeContentNormalChannels); colour spaces are the block's (the asset's, or the slot's
 			// stated one).
 			MaterialDescriptionGraph result;
+			(void)SkyrimInputs5bOff(); // the structure switch is set before any Skyrim graph is built
 			slab::mg::library::skyrim::SkyrimMaterialArguments a = source.skyrim;
 			std::map<std::string, std::shared_ptr<TextureAsset>> files;
 			const auto bind = [&](library::TextureSlot& slot) -> std::shared_ptr<TextureAsset> {
@@ -900,7 +918,7 @@ namespace br::materials {
 			const std::shared_ptr<TextureAsset> base = bind(s.base);
 			for (library::TextureSlot* slot : { &s.metalness, &s.roughness, &s.emission, &s.normal.texture, &s.occlusion, &s.coatWeight,
 					 &s.coatColor, &s.coatRoughness, &s.fuzzWeight, &s.fuzzColor, &s.fuzzRoughness, &s.height, &s.opacity, &s.environmentMask,
-					 &s.softLight }) {
+					 &s.softLight, &s.innerLayer, &s.backlight }) { // slots 6 and 7 (OP11.5a) bind too (D192)
 				bind(*slot);
 			}
 			s.baseAlphaVaries = base && !base->Meta().alphaIsAllOpaque;

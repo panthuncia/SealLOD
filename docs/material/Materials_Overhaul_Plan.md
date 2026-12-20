@@ -3781,10 +3781,10 @@ OP11.4b builds the rest of OP11.4's inputs. Choices marked *provisional* were ta
   (the first gate, SaveLab look), 20261220_101735 (a timing sample), 20261220_102043 (Q8 on), 20261220_102955 (demo with the
   switch on, D190).
 
-#### As built, OP11.5 (OP11.5a done 2026-12-20, uncommitted; OP11.5b open)
+#### As built, OP11.5 (OP11.5a done 2026-12-20; OP11.5b done 2026-12-20, uncommitted)
 
-OP11.5a builds the five legacy functions; OP11.5b (`skyrim_pbr` and the CS PBR closed set) is not started. Choices marked
-*provisional* were taken with the owner away (section 13 "OP11.5a choices").
+OP11.5a builds the five legacy functions; OP11.5b builds `skyrim_pbr` and compiles the CS PBR closed set. Choices marked
+*provisional* were taken with the owner away (section 13 "OP11.5a choices", "OP11.5b choices").
 
 - *`br_openpbr_surface` (SlabCore `MaterialLibrary.cpp`), new structure only when asked (`kOpenPBRSurfaceVersion` stays 6,
   existing identities kept):* an inner layer under the base colour (`OpenPBRSurfaceArguments::innerLayerTexture`, scale,
@@ -3823,8 +3823,55 @@ OP11.5a builds the five legacy functions; OP11.5b (`skyrim_pbr` and the CS PBR c
   preprocess (203 programs, 0 failed, 260 s cold: payload 59), pre-snapshot, demo 3/3 and its judging pass; it fails only on
   the census timing sample (+4.1%) and D60's intermittent publication error. SaveLab rerun **20261220_114642** (KEEP,
   census and terrain): 10/10 PASS. Also kept: 20261220_112428 (D191's evidence, logs and crops only).
-- *Not done (OP11.5b):* `skyrim_pbr` with the raw CS PBR record in the argument block (`kSkyrimArgumentsVersion` 5); the CS
-  PBR protocol set restructured to fit the budget (D182 (c), W274); W284 and D184.
+- *OP11.5b, `skyrim_pbr` (`kSkyrimArgumentsVersion` 5: `SkyrimMaterialArguments::pbr`, the raw CS PBR record,
+  `CommunityShadersPbrInputs`: texture set or NIF patch, its values and flags, glint, the material object's).* A record
+  selects and builds `skyrim_pbr` (without one, PBR values still fall back to the default). It maps onto the surface (W276):
+  base colour and the RMAOS reads from the surface part; roughness = the record's roughness scale (clamped 0.04 to 1, times
+  RMAOS red); F0 = its specular level (the legacy tint leak dropped); the coat (a texture set's strength, colour, roughness,
+  specular level as IOR, the base's F0 relative to it) and fuzz (weight, colour) with feature maps 0 and 1 (rgb the colour,
+  alpha the weight: one packed read of one file, present or absent, through `br_openpbr_surface`'s new opt-in
+  `absentCoatColor`/`absentFuzzColor` and `coatWeightInColorAlpha`/`fuzzWeightInColorAlpha`); the subsurface (a texture set's
+  opacity and colour, a NIF patch's behind its flags; volumetric at the default radius, W291); the glint (the material
+  object's when it renders, else the record's, moment matched as before). The material object's other values and the
+  inner-layer displacement offset are carried, not read (W290).
+- *Structure (D182 (c), D193; provisional):* `SkyrimPbrStructure::Exact`, the default, builds the coat, fuzz and subsurface
+  where the record weights them or binds their map. `Full` (always built, weights as values) brings the closed set to 48
+  programs but costs a plain material 2.1x EvaluateMaterialGroups, +0.5 ms deferred shading, the subsurface passes and 3.6x
+  PathTrace (gate cost case `skyrimpbr`, run 20261220_122823): far over the 3% rule, so it is a test switch
+  (`BR_TEST_SKYRIM_PBR_FULL=1`). Under Exact `skyrim_pbr`'s closed set is 384 bound programs, over the 64 budget (D193,
+  owner to decide).
+- *The closed set (W274 retired, D184 closed):* CS PBR protocol materials bind the family maximal like legacy ones, and the
+  SARP preprocess compiles both sets by default, counted per function (`ProtocolMaterialProgramsByFunction`):
+  `skyrim_default` 30, `skyrim_parallax` 48, `skyrim_pbr` 384. Counted per function the legacy 78 fit (D184 closed). A CS
+  binding without diffuse, normal and RMAOS lowers as legacy (W292). SARP `ProtocolMaterialSetTests` checks each function
+  against 64 (`skyrim_pbr` up to its measured 384).
+- *Plumbing:* `MaterialDescription::skyrimPbr` (NIF payload 60, USD manifest 20, SARP static schema 27; the static key carries
+  the record's bytes). SARP sets it from the texture-set override, the NIF texture record and protocol bindings; USD reads
+  `brnifly:communityShadersPbr` (BasicRenderer's key; BRNifly does not write it yet, W294). Fixed D192: slots 6 and 7
+  (OP11.5a's inner layer and back-light map) were never bound at run time. Test switch `BR_TEST_SKYRIM_5B_OFF=1` drops the
+  record (the gate's pre side).
+- *Tests:* SkyrimMaterialTests `TestPbr` (selection, values, Exact and Full structure, the packed feature maps) and the
+  round trip with a full record.
+  SARP `ProtocolMaterialSetTests` registers the built-in extension kinds as the renderer does (without the subsurface kind
+  it undercounted `skyrim_pbr` at 192). ctest 71/71.
+- *Demo (`skyrim-library`, 15 rows; rows `pbr` and `pbr2` from `make_fixtures.py`'s `pbr_shape`, and MaterialBaselines.cs
+  layout `skyrimpbr`, a fullscreen CS PBR panel, for the cost case):* judged by eye on crops and raster against path
+  traced. The USD fixture first drew wrongly in both modes: the import loaded the RMAOS and feature maps per binding
+  semantic (one channel kept) and cached manifests lost the record before their textures loaded; fixed (packed loads for a
+  record's maps, `USDFileImport` restores the record). Final run 20261220_145438: 12/12 PASS; `pbr` err 0.016 with its
+  rough metal 10% brighter in raster (D194, recorded), `pbr2`'s subsurface sphere recorded (W295). D191's untinted deferred
+  skin was seen once more in four launches.
+- *SaveLab (no CS PBR content; look unchanged, references kept):* run 20261220_142619 census pre/post: objects 17049,
+  programs 21, rows 3812/3813 (load order), the four picks match, EvaluateMaterialGroupsPass 1.138 against 1.125 ms.
+- *Preprocess:* the protocol set is 558 programs with the statics; the cold compile of `skyrim_pbr`'s 384 took about 100
+  minutes on 24 cores (run 20261220_123737's preprocess timed out at the gate's 3600 s; the process finished at 14:24 and
+  the warm rerun took 140 s, 0 compiled). The shader store keeps them across payload bumps; a shader or generator change
+  pays it again (D193).
+- *Gate:* profile `op11_5b` (pre side `BR_TEST_SKYRIM_5B_OFF=1`) and `op11_5b_cost` (Full against Exact). Runs (KEEP):
+  20261220_123737 (build, ctest 71/71, deploy, preprocess timeout, pre-snapshot), 20261220_142619 (preprocess warm, demo,
+  SaveLab; 12 PASS, the two demo comparisons FAIL on the pbr rows before the fixture fixes, SaveLab post WARN only on its row count varying with load order), 20261220_145438 (demo 12/12),
+  20261220_122823 (cost), 20261220_144456 (crops), 20261220_144729 and 145100 (D194's numbers).
+
 
 #### 11.8.5 Owner questions (decided provisionally as recommended, 2026-12-20, owner away; §13)
 
@@ -3996,6 +4043,7 @@ look stage keeps each stage's own judgement against a reference that shows only 
 | OP11.4a choices (2026-12-20) | §11.8 "As built, OP11.4": the functions as `br_openpbr_surface` mappings (W276); `skyrim_base`'s values (roughness from glossiness as `(2 / (n + 2))^0.25`, F0 `0.04 * specular colour * strength`, both only with the specular flag; emission for own-emit and glow maps); W267's alpha-test sidedness rule (the NIF's double-sided flag or a blend, through the program's technique; raster keeps two-sided, W277); vertex alpha out of coverage (W278); envmap, Q8 and the decal traits to OP11.4b (W279); the SaveLab pre side as the same build with `BR_TEST_SKYRIM_SHADER_OFF=1` | Decided provisionally 2026-12-20 by the step agent, owner away, until the owner reviews. |
 | OP11.4b choices (2026-12-20) | §11.8 "As built, OP11.4": the normal map's alpha as the specular mask (with the specular flag); `skyrim_envmap` as F0 times the scale and the slot-5 mask (else the normal-alpha mask), no cubemap (W281, Q7); Q8 as thin-walled diffuse transmission behind the off-by-default setting `skyrimSoftLightTransmission`, weight the soft-lighting attribute or 0.5, colour base times the slot-2 map, rim and back-light powers and slot 7 unread (W282); the decal and vertex-alpha flags from the shader part as row traits; an explicit NIF height as parallax, not Reyes (W280 closed); TXST overrides not reaching the new maps (W283); W278 left open; the SaveLab pre side as the same build with `BR_TEST_SKYRIM_4B_OFF=1` | Decided provisionally 2026-12-20 by the step agent, owner away, until the owner reviews. |
 | OP11.5a choices (2026-12-20) | Section 11.8 "As built, OP11.5": the multilayer depth unit 1/1024 and cover (IOR 1.31, roughness 0.1 without the specular flag, weight = envmap strength); snow's glint density 2e7 and micro-roughness 0.02; skin's subsurface weight 0.5 without a rolloff, radius 3.7, 1.4, 0.7 mm in metres (W289), colour = base times slot 2's map, no Q8 on skin, slot 7 as its specular map; hair anisotropy 0.8 along u; the eye cornea IOR 1.376, roughness 0.02, weight = cubemap scale masked by the environment mask; slot 2 kept on FACE and SKINTINT; protocol materials without the Skyrim-only maps for now (W286). | Provisional (owner away); fit by eye against Skyrim once actor content can be checked. |
+| OP11.5b choices (2026-12-20) | Section 11.8 "As built, OP11.5": `skyrim_pbr` as a `br_openpbr_surface` mapping of the raw CS PBR record (argument block 5); F0 = the record's specular level (no legacy tint); roughness = its roughness scale clamped to 0.04-1; the coat's IOR from its specular level and the base's F0 relative to it; feature maps 0 and 1 as one packed read (rgb colour, alpha weight); the subsurface volumetric at the default radius (W291); the material object's glint read, its other values carried (W290); incomplete CS bindings lowered as legacy (W292); the CS USD slot layout and `brnifly:communityShadersPbr` key (W294); structure `Exact` (what the record states) over `Full` (always-present coat, fuzz and subsurface), by the 3% rule (D193: Full costs 2.1x material evaluation and 3.6x path tracing on a plain material), leaving `skyrim_pbr`'s closed set at 384 programs, over the budget | Decided provisionally 2026-12-20 by the step agent, owner away, until the owner reviews. D193's budget question (accept 384, a runtime zero-weight skip in generated code, or tiers) needs the owner. |
 
 ## 14. Risks
 

@@ -781,7 +781,8 @@ fs::path AssetManifestPath()
 // field), and OpenPBRMaterialParameters without its padding bytes (D111: payloads of one NIF are byte-identical between runs).
 // 58 (OP11.4b): MaterialDescription::skyrimTextures (the NIF's soft-light map and environment mask) after the registered kind.
 // 59 (OP11.5a): skyrimTextures' inner layer and back-light map (slots 6 and 7).
-constexpr std::uint32_t kPayloadCacheVersion = 59u;
+// 60 (OP11.5b): the source's argument block is version 5 (the Community Shaders PBR record).
+constexpr std::uint32_t kPayloadCacheVersion = 60u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -1902,8 +1903,9 @@ bool ReadOpenPBRParameters(BinaryReader& reader, OpenPBRMaterialParameters& para
 }
 
 // The material's source (version 57, OP11.2b): 0 for a description material, 1 for a Skyrim source followed by its argument
-// block (slab::mg::library::skyrim::WriteSkyrimMaterialArguments). A read keeps the block's shader part and makes the material
-// from the description again (Material::CreateSkyrimShared): the block's surface part is the description's (W266).
+// block (slab::mg::library::skyrim::WriteSkyrimMaterialArguments). A read keeps the block's shader part and its Community Shaders
+// PBR record (into the description, OP11.5b) and makes the material from the description again (Material::CreateSkyrimShared):
+// the block's surface part is the description's (W266).
 constexpr std::uint8_t kPayloadMaterialSourceDescription = 0u;
 constexpr std::uint8_t kPayloadMaterialSourceSkyrim = 1u;
 
@@ -1920,7 +1922,7 @@ void WriteMaterialSource(BinaryWriter& writer, const Material& material)
     writer.String(bytes);
 }
 
-bool ReadMaterialSource(BinaryReader& reader, std::optional<slab::mg::library::skyrim::ShaderInputs>& skyrimShader)
+bool ReadMaterialSource(BinaryReader& reader, std::optional<slab::mg::library::skyrim::ShaderInputs>& skyrimShader, MaterialDescription& desc)
 {
     std::uint8_t kind = 0;
     if (!reader.Pod(kind)) return false;
@@ -1931,6 +1933,7 @@ bool ReadMaterialSource(BinaryReader& reader, std::optional<slab::mg::library::s
     slab::mg::library::skyrim::SkyrimMaterialArguments arguments;
     if (!reader.String(bytes) || !slab::mg::library::skyrim::ReadSkyrimMaterialArguments(bytes, arguments)) return false;
     skyrimShader = std::move(arguments.shader);
+    if (arguments.pbr.Present()) desc.skyrimPbr = std::make_shared<const slab::mg::library::skyrim::CommunityShadersPbrInputs>(arguments.pbr);
     return true;
 }
 
@@ -2665,7 +2668,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
         {
             BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh::ReadMaterialAndPrebuilt");
             if (!ReadMaterialDescription(reader, desc, textureSearchRoots, loadMaterialTextures) ||
-                !ReadMaterialSource(reader, skyrimShader) ||
+                !ReadMaterialSource(reader, skyrimShader, desc) ||
                 !reader.Pod(materialHash) ||
                 !ReadPrebuilt(reader, prebuilt) ||
                 !ReadObjectReyesAtlasBakeData(reader, atlasBakeData, textureSearchRoots, loadMaterialTextures)) {

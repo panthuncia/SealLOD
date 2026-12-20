@@ -202,6 +202,13 @@ namespace slab::mg::library {
 		bool fuzz = false;
 		double fuzzWeight = 0.0;
 		TextureSlot fuzzWeightTexture;
+		// A host whose maps pack colour and weight together (OP11.5b, Community Shaders' feature maps: rgb the colour, alpha the
+		// weight). absentCoatColor and absentFuzzColor: what an absent colour slot reads in place of its canonical binding.
+		// coatWeightInColorAlpha and fuzzWeightInColorAlpha: the weight reads the colour's file (its slot, channel 3), the weight
+		// slot ignored, so one texture is one read and one binding whether present or a placeholder. A member with the map and
+		// one without then share a family, the absent one binding the maximal with a neutral (white) placeholder. Structure.
+		std::optional<TextureSlot> absentCoatColor, absentFuzzColor;
+		bool coatWeightInColorAlpha = false, fuzzWeightInColorAlpha = false;
 		std::array<double, 3> fuzzColor{ 1.0, 1.0, 1.0 };
 		TextureSlot fuzzColorTexture;
 		double fuzzRoughness = 0.5;

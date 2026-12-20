@@ -16,7 +16,8 @@
 class TextureAsset;
 
 namespace slab::mg::library::skyrim {
-    struct ShaderInputs; // MaterialsSkyrim/SkyrimMaterial.h
+    struct ShaderInputs;              // MaterialsSkyrim/SkyrimMaterial.h
+    struct CommunityShadersPbrInputs; // MaterialsSkyrim/SkyrimMaterial.h
 }
 
 enum class MaterialModel : uint32_t {
@@ -236,6 +237,9 @@ struct MaterialDescription {
     // with it. Null: none known (the library lowers the surface part alone). Not serialized with the description: the NIF payload
     // and the USD manifest store it in the Skyrim source written beside the description, and set it again on read.
     std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs> skyrimShader;
+    // The Skyrim library's raw Community Shaders PBR record (OP11.5b; the block's `pbr` part), carried as skyrimShader is: null
+    // without one. Not serialized with the description: the payload and the manifest store it in the Skyrim source.
+    std::shared_ptr<const slab::mg::library::skyrim::CommunityShadersPbrInputs> skyrimPbr;
 };
 
 inline OpenPBRMaterialParameters TranslateLegacyMaterialDescriptionToOpenPBR(const MaterialDescription& desc) {

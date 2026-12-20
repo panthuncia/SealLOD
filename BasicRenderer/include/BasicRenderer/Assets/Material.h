@@ -342,6 +342,7 @@ public:
         material->m_additionalTextures = desc.additionalTextures;
         material->m_skyrimTextures = desc.skyrimTextures;
         material->m_skyrimShader = desc.skyrimShader;
+        material->m_skyrimPbr = desc.skyrimPbr;
         material->RecordProgramSource(desc);
         return material;
     }
@@ -483,6 +484,7 @@ private:
     std::vector<MaterialAdditionalTexture> m_additionalTextures;
     SkyrimTextureBindings m_skyrimTextures; // the description's Skyrim slots (OP11.4b), for ToCacheDescription
     std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs> m_skyrimShader;
+    std::shared_ptr<const slab::mg::library::skyrim::CommunityShadersPbrInputs> m_skyrimPbr; // MaterialDescription::skyrimPbr
     bool m_brniflyVertexAlpha = false;
     bool m_brniflyZBufferWrite = true;
     bool m_brniflyDecal = false;

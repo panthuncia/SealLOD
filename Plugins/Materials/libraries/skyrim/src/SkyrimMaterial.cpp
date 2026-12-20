@@ -1,9 +1,11 @@
 #include "MaterialsSkyrim/SkyrimMaterial.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <tuple>
 #include <type_traits>
 
 namespace slab::mg::library::skyrim {
@@ -283,6 +285,40 @@ namespace slab::mg::library::skyrim {
 			Field(io, s.uvRotation);
 		}
 
+		template <typename IO> void Glint(IO& io, CommunityShadersGlint& g) {
+			Field(io, g.enabled);
+			Field(io, g.screenSpaceScale);
+			Field(io, g.logMicrofacetDensity);
+			Field(io, g.microfacetRoughness);
+			Field(io, g.densityRandomization);
+		}
+
+		template <typename IO> void Pbr(IO& io, CommunityShadersPbrInputs& p) {
+			EnumField(io, p.record, 3u);
+			Field(io, p.roughnessScale);
+			Field(io, p.displacementScale);
+			Field(io, p.specularLevel);
+			Field(io, p.subsurfaceColor);
+			Field(io, p.subsurfaceOpacity);
+			Field(io, p.coatColor);
+			Field(io, p.coatStrength);
+			Field(io, p.coatRoughness);
+			Field(io, p.coatSpecularLevel);
+			Field(io, p.innerLayerDisplacementOffset);
+			Field(io, p.fuzzColor);
+			Field(io, p.fuzzWeight);
+			Field(io, p.emissive);
+			Field(io, p.parallax);
+			Field(io, p.subsurface);
+			Field(io, p.subsurfaceFoliage);
+			Glint(io, p.glint);
+			Field(io, p.materialObject);
+			Field(io, p.baseColorScale);
+			Field(io, p.materialRoughness);
+			Field(io, p.materialSpecularLevel);
+			Glint(io, p.materialGlint);
+		}
+
 		template <typename IO> void All(IO& io, SkyrimMaterialArguments& a) {
 			Field(io, a.name);
 			Shader(io, a.shader);
@@ -291,6 +327,7 @@ namespace slab::mg::library::skyrim {
 			Field(io, a.identity.semanticFamily);
 			Field(io, a.identity.surfaceFlags);
 			Field(io, a.identity.diagnosticReason);
+			Pbr(io, a.pbr); // version 5
 		}
 
 		std::string Bytes(const SkyrimMaterialArguments& a) {
@@ -371,7 +408,127 @@ namespace slab::mg::library::skyrim {
 			}
 		}
 
+		std::atomic<uint8_t> g_pbrStructure{ static_cast<uint8_t>(SkyrimPbrStructure::Exact) };
+
+		double F0ToIor(double f0) {
+			const double s = std::sqrt(std::clamp(f0, 1.0e-6, 0.9999));
+			return (1.0 + s) / (1.0 - s);
+		}
+
+		// skyrim_pbr (OP11.5b; provisional values, the plan's §13 "OP11.5b choices"): the raw record's values over the surface part's
+		// reads (base, normal, RMAOS, feature maps, emissive, displacement as the host bound them), replacing what the surface part's
+		// OpenPBR values set. Community Shaders' own semantics: the specular level is the dielectric's F0 and the coat's specular
+		// level the coat's; roughness is the RMAOS red channel times the roughness scale; a metal's F0 is its base colour. The
+		// material object's projected material is not drawn (W290); its glint is read as today's lowering reads it. Structure
+		// (Full, D182 (c)): the coat, fuzz and
+		// subsurface are always present, weighted by the record (zero where it states none), so the closed set depends on reads,
+		// coverage, sides and the glint only. The glint has no neutral value (a glint lobe is not the smooth one), so it stays
+		// structure.
+		void ApplyPbr(const SkyrimMaterialArguments& arguments, OpenPBRSurfaceArguments& a) {
+			const SurfaceInputs& s = arguments.surface;
+			const OpenPBRValues& v = s.values;
+			const CommunityShadersPbrInputs& p = arguments.pbr;
+			const bool full = GetSkyrimPbrStructure() == SkyrimPbrStructure::Full;
+			const bool set = p.record == CommunityShadersRecord::TextureSet;
+			const bool triplanar = s.objectTriplanar;
+
+			a.baseColor = Scaled(v.baseColor, v.baseWeight);
+			a.metalness = s.metalness.Present() ? 1.0 : Clamp01(v.baseMetalness);
+			a.roughness = std::clamp((std::max)(p.roughnessScale, 0.0), 0.04, 1.0);
+			a.diffuseRoughness = 0.0;
+			const double level = std::clamp(p.specularLevel, 0.0, 0.9999);
+			a.dielectricF0 = { level, level, level };
+			a.metalF0Scale = 1.0;
+			a.metalEdgeTint.reset();
+			a.anisotropy = false;
+			a.thinFilm = false;
+			a.transmission = false;
+			a.transmissionVolume = false;
+
+			// The coat: a texture set's strength, colour, roughness and specular level; feature map 0's colour and weight.
+			const bool coatTextured = s.coatWeight.Present() || s.coatColor.Present() || s.coatRoughness.Present();
+			const double coatWeight = set ? Clamp01(p.coatStrength) : 0.0;
+			a.coat = full || coatWeight > 0.0 || coatTextured;
+			a.dielectricF0UnderCoat.reset();
+			if (a.coat) {
+				a.coatWeight = coatWeight;
+				a.coatColor = set ? p.coatColor : std::array<double, 3>{ 1.0, 1.0, 1.0 };
+				a.coatRoughness = Clamp01(p.coatRoughness);
+				a.coatIor = F0ToIor(p.coatSpecularLevel);
+				a.coatWeightTexture = triplanar ? TextureSlot{} : s.coatWeight;
+				a.coatColorTexture = triplanar ? TextureSlot{} : s.coatColor;
+				a.coatRoughnessTexture = triplanar ? TextureSlot{} : s.coatRoughness;
+				// Under the coat the dielectric's IOR is relative to the coat's (OpenPBR 1.1 §5).
+				const double relative = F0ToIor(level) / (std::max)(a.coatIor, 1.0e-3);
+				const double under = (std::min)(IorToF0((std::max)(relative, 1.0 / (std::max)(relative, 1.0e-6))), 0.9999);
+				a.dielectricF0UnderCoat = std::array<double, 3>{ under, under, under };
+			}
+			// The fuzz: a texture set's weight and colour; feature map 1's.
+			const bool fuzzTextured = s.fuzzWeight.Present() || s.fuzzColor.Present() || s.fuzzRoughness.Present();
+			const double fuzzWeight = set ? Clamp01(p.fuzzWeight) : 0.0;
+			a.fuzz = full || fuzzWeight > 0.0 || fuzzTextured;
+			if (a.fuzz) {
+				a.fuzzWeight = fuzzWeight;
+				a.fuzzColor = set ? p.fuzzColor : std::array<double, 3>{ 1.0, 1.0, 1.0 };
+				a.fuzzRoughness = Clamp01(v.fuzzRoughness);
+				a.fuzzWeightTexture = triplanar ? TextureSlot{} : s.fuzzWeight;
+				a.fuzzColorTexture = triplanar ? TextureSlot{} : s.fuzzColor;
+				a.fuzzRoughnessTexture = triplanar ? TextureSlot{} : s.fuzzRoughness;
+			}
+			// A feature map reads as Community Shaders packs it (rgb the colour, alpha the weight, data), present or absent, one
+			// read of one file (OpenPBRSurfaceArguments::absent*, *WeightInColorAlpha), so a material with a feature map and one
+			// without share a family: the closed set does not multiply by the feature maps.
+			{
+				for (auto [texture, absent] : { std::pair{ &a.coatColorTexture, &a.absentCoatColor }, std::pair{ &a.fuzzColorTexture, &a.absentFuzzColor } }) {
+					TextureSlot packed = texture->Present() ? *texture : TextureSlot{};
+					packed.colorSpace = ColorSpace::Data;
+					packed.channels = { 0, 1, 2, 3 };
+					*absent = TextureSlot{ .colorSpace = ColorSpace::Data };
+					if (texture->Present()) *texture = packed;
+				}
+				a.coatWeightInColorAlpha = true;
+				a.fuzzWeightInColorAlpha = true;
+				a.coatWeightTexture = {};
+				a.fuzzWeightTexture = {};
+			}
+			// The subsurface: a texture set's opacity and colour, a NIF patch's behind its subsurface flags; volumetric, the radius
+			// OpenPBR's default (today's lowering, W291).
+			const bool subsurfaceStated = set || (p.record == CommunityShadersRecord::NifTexture && (p.subsurface || p.subsurfaceFoliage));
+			const double subsurfaceWeight = subsurfaceStated ? Clamp01(p.subsurfaceOpacity) : 0.0;
+			a.subsurface = full || subsurfaceWeight > 0.0;
+			a.thinWalled = v.geometryThinWalled;
+			a.subsurfaceColorFromBase = false;
+			a.subsurfaceColorTexture = {};
+			if (a.subsurface) {
+				a.subsurfaceWeight = subsurfaceWeight;
+				a.subsurfaceColor = p.subsurfaceColor;
+				for (int c = 0; c < 3; ++c) {
+					a.subsurfaceRadius[c] = static_cast<double>(static_cast<float>(v.subsurfaceRadiusScale[c]) * static_cast<float>(v.subsurfaceRadius));
+				}
+				a.subsurfaceAnisotropy = v.subsurfaceScatterAnisotropy;
+			}
+			// The glint (structure): the material object's when it draws, else the record's. CS's Glints2023 parameters as the slab
+			// glint, moment matched (SARP's CommunityShadersGlintParameters::ToSlabGlint, BF-29).
+			const CommunityShadersGlint* glint = p.materialObject && CommunityShadersGlintRenders(p.materialGlint) ? &p.materialGlint
+				: CommunityShadersGlintRenders(p.glint) ? &p.glint : nullptr;
+			a.glint = glint != nullptr;
+			if (glint) {
+				const double sqrt6 = std::sqrt(6.0);
+				a.glintDensity = std::exp(std::clamp(glint->logMicrofacetDensity, 1.0, 40.0)) / 0.8660254037844386;
+				a.glintMicroRoughness = std::clamp(std::clamp(glint->microfacetRoughness, 0.005, 0.3) / sqrt6, 1.0e-3, 1.0);
+				a.glintFilterWidth = 0.5 * (std::max)(glint->screenSpaceScale, 1.0) / sqrt6;
+			}
+		}
+
 	} // namespace
+
+	bool CommunityShadersGlintRenders(const CommunityShadersGlint& glint) {
+		return glint.enabled && std::clamp(glint.logMicrofacetDensity, 1.0, 40.0) > 1.1;
+	}
+
+	void SetSkyrimPbrStructure(SkyrimPbrStructure structure) { g_pbrStructure.store(static_cast<uint8_t>(structure), std::memory_order_relaxed); }
+
+	SkyrimPbrStructure GetSkyrimPbrStructure() { return static_cast<SkyrimPbrStructure>(g_pbrStructure.load(std::memory_order_relaxed)); }
 
 	const char* ShaderTypeName(ShaderType type) {
 		const size_t i = static_cast<size_t>(type);
@@ -417,13 +574,15 @@ namespace slab::mg::library::skyrim {
 		if (choice.selected == SkyrimFunction::Default && (arguments.surface.height.Present() || arguments.surface.heightFromBaseAlpha)) {
 			choice.selected = SkyrimFunction::Parallax;
 		}
-		if (arguments.surface.openPBR) {
+		// A Community Shaders PBR record selects skyrim_pbr (OP11.5b), as does a surface part whose values are a PBR material's own
+		// (a description's OpenPBR model without a record: built as the default from those values, counted).
+		if (arguments.surface.openPBR || arguments.pbr.Present()) {
 			choice.selected = SkyrimFunction::Pbr;
 		}
 		// OP11.4a: default, parallax and glow are built (one br_openpbr_surface call each, SkyrimSurfaceArguments), OP11.4b envmap,
-		// OP11.5a multilayer parallax, snow, skin, hair and eye; pbr and land lower as the default, counted. The surface part already
-		// covers the PBR values (OP11.5b's skyrim_pbr) and the height.
+		// OP11.5a multilayer parallax, snow, skin, hair and eye, OP11.5b pbr (with a record); land lowers as the default, counted.
 		switch (choice.selected) {
+		case SkyrimFunction::Pbr: choice.built = arguments.pbr.Present() ? SkyrimFunction::Pbr : SkyrimFunction::Default; break;
 		case SkyrimFunction::Default:
 		case SkyrimFunction::Parallax:
 		case SkyrimFunction::Glow:
@@ -640,9 +799,11 @@ namespace slab::mg::library::skyrim {
 		a.uvTransform.offset = s.uvOffset;
 
 		// skyrim_base (OP11.4a, Q7 (a), provisional): the values a lighting shader part states, over the surface part's. A Community
-		// Shaders PBR material keeps its own values (skyrim_pbr, OP11.5).
+		// Shaders PBR material keeps its own values: with its record, skyrim_pbr's (OP11.5b, ApplyPbr); without one, the surface part's.
 		const ShaderInputs& sh = arguments.shader;
-		if (sh.property == ShaderProperty::Lighting && !s.openPBR) {
+		if (arguments.pbr.Present()) {
+			ApplyPbr(arguments, a);
+		} else if (sh.property == ShaderProperty::Lighting && !s.openPBR) {
 			const LightingAttributes& l = sh.lighting;
 			// Specular: the engine draws a highlight only with the specular flag; without it the surface part's rough dielectric
 			// stays. Glossiness is a Blinn-Phong exponent n: Beckmann's alpha sqrt(2 / (n + 2)), taken as GGX's, is OpenPBR's

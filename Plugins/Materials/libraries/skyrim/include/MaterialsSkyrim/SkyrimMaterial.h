@@ -39,7 +39,8 @@ namespace slab::mg::library::skyrim {
 	// 2 (OP11.2b): LightingAttributes::softLighting.
 	// 3 (OP11.4b): SurfaceInputs::environmentMask, softLight, softLightTransmission, normalAlphaSpecularMask.
 	// 4 (OP11.5a): SurfaceInputs::innerLayer, backlight.
-	inline constexpr uint32_t kSkyrimArgumentsVersion = 4;
+	// 5 (OP11.5b): SkyrimMaterialArguments::pbr, the raw Community Shaders PBR record.
+	inline constexpr uint32_t kSkyrimArgumentsVersion = 5;
 
 	// BSLightingShaderProperty's shader types, in the game's order (BRNifly main.cpp kLightingShaderTypeNames).
 	enum class ShaderType : uint32_t {
@@ -270,19 +271,83 @@ namespace slab::mg::library::skyrim {
 		bool operator==(const IdentityBlock&) const = default;
 	};
 
+	// Community Shaders' glint parameters as its records state them (CS Glints2023: the engine sends 40 - logMicrofacetDensity).
+	struct CommunityShadersGlint {
+		bool enabled = false;
+		double screenSpaceScale = 1.5;
+		double logMicrofacetDensity = 40.0;
+		double microfacetRoughness = 0.015;
+		double densityRandomization = 2.0; // no counterpart in the slab glint; carried, not read
+		bool operator==(const CommunityShadersGlint&) const = default;
+	};
+
+	// Which Community Shaders PBR record a material has: a texture set's (PBRTextureSets, every value), a NIF texture patch's
+	// (PBRNifPatcher: no coat or fuzz values, its subsurface behind its flags), or none.
+	enum class CommunityShadersRecord : uint8_t { None = 0, TextureSet = 1, NifTexture = 2 };
+
+	// The raw Community Shaders PBR record (OP11.5b; the block's `pbr` part), as CS's JSON states it, plus the material object's
+	// (PBRMaterialObjects) when one applies. skyrim_pbr reads its values; the reads stay the surface part's (the host binds the
+	// texture set's maps there: RMAOS as roughness (r), metalness (g) and occlusion (b), feature map 0 as the coat's colour (rgb) and
+	// weight (a), feature map 1 as the fuzz's, the emissive map, the displacement as the height).
+	struct CommunityShadersPbrInputs {
+		CommunityShadersRecord record = CommunityShadersRecord::None;
+		double roughnessScale = 1.0;
+		double displacementScale = 1.0;
+		double specularLevel = 0.04; // the dielectric's F0
+		std::array<double, 3> subsurfaceColor{ 1.0, 1.0, 1.0 };
+		double subsurfaceOpacity = 0.0;
+		std::array<double, 3> coatColor{ 1.0, 1.0, 1.0 };
+		double coatStrength = 1.0;
+		double coatRoughness = 1.0;
+		double coatSpecularLevel = 0.04; // the coat's F0
+		double innerLayerDisplacementOffset = 0.0; // carried, not read (W290)
+		std::array<double, 3> fuzzColor{ 1.0, 1.0, 1.0 };
+		double fuzzWeight = 0.0;
+		// A NIF texture patch's flags.
+		bool emissive = false;
+		bool parallax = false;
+		bool subsurface = false;
+		bool subsurfaceFoliage = false;
+		CommunityShadersGlint glint;
+		// The material object's (PBRMaterialObjects: Community Shaders' projected material; carried, only its glint read: it wins
+		// when it renders, as today's lowering reads it; W290).
+		bool materialObject = false;
+		std::array<double, 3> baseColorScale{ 1.0, 1.0, 1.0 };
+		double materialRoughness = 1.0;
+		double materialSpecularLevel = 1.0;
+		CommunityShadersGlint materialGlint;
+		bool operator==(const CommunityShadersPbrInputs&) const = default;
+
+		bool Present() const { return record != CommunityShadersRecord::None; }
+	};
+
+	// Whether a Community Shaders glint draws (CS clamps the log density to [1, 40] and draws the smooth lobe at or below 1.1).
+	bool CommunityShadersGlintRenders(const CommunityShadersGlint& glint);
+
 	struct SkyrimMaterialArguments {
 		std::string name;
 		ShaderInputs shader;
 		SurfaceInputs surface;
 		IdentityBlock identity;
+		CommunityShadersPbrInputs pbr; // version 5
 	};
+
+	// skyrim_pbr's structure (OP11.5b, D182 (c); the plan's §13 "OP11.5b choices"). Exact (the default): the coat, fuzz and
+	// subsurface are built where the record weights them or binds their feature map (today's lowering). Full: always built,
+	// their weights values (zero where the record has none), so a material's program depends only on its reads, coverage, sides
+	// and glint (skyrim_pbr's closed set 48 programs against Exact's 384) but a plain material evaluates all three: measured
+	// 2.1x EvaluateMaterialGroups and 3.6x PathTrace on a fullscreen panel (D193), so a test switch only (BasicRenderer's
+	// BR_TEST_SKYRIM_PBR_FULL=1). Process-wide; read where a graph is built.
+	enum class SkyrimPbrStructure : uint8_t { Full = 0, Exact = 1 };
+	void SetSkyrimPbrStructure(SkyrimPbrStructure structure);
+	SkyrimPbrStructure GetSkyrimPbrStructure();
 
 	bool operator==(const SurfaceInputs& a, const SurfaceInputs& b);
 	bool operator==(const SkyrimMaterialArguments& a, const SkyrimMaterialArguments& b);
 
 	// The library's functions (§11.8.3.1). Built: default, parallax, glow (OP11.4a), envmap (OP11.4b), multilayer parallax, snow,
-	// skin, hair and eye (OP11.5a). Pbr lowers as the default (its values are the surface part's) until OP11.5b; land is the
-	// terrain module's.
+	// skin, hair and eye (OP11.5a), pbr with a Community Shaders record (OP11.5b; without one, a surface part of PBR values lowers
+	// as the default, counted); land is the terrain module's.
 	enum class SkyrimFunction : uint8_t {
 		Default = 0,
 		Parallax,
@@ -348,7 +413,11 @@ namespace slab::mg::library::skyrim {
 	//                               colour the base times slot 2's subsurface map, radius kSkinSubsurfaceRadius; slot 7's specular map
 	//                               in place of the normal map's alpha; no Q8 transmission;
 	//   skyrim_hair                 the hair tint on the base; anisotropic specular, stretched across the tangent (strands along v);
-	//   skyrim_eye                  a coat over the iris (the cornea: weight the eye cubemap scale times slot 5's mask, IOR 1.376).
+	//   skyrim_eye                  a coat over the iris (the cornea: weight the eye cubemap scale times slot 5's mask, IOR 1.376);
+	//   skyrim_pbr                  (a Community Shaders record, `pbr`; skyrim_base does not apply) F0 the specular level, roughness
+	//                               the scale (times RMAOS red), metal F0 the base colour, the coat's IOR its specular level; coat,
+	//                               fuzz and subsurface always present (SkyrimPbrStructure::Full), weighted by the record; the
+	//                               record's or material object's glint.
 	// Exposed for a host's proxy arguments and tests.
 	OpenPBRSurfaceArguments SkyrimSurfaceArguments(const SkyrimMaterialArguments& arguments);
 

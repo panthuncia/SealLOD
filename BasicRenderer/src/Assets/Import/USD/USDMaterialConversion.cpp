@@ -774,13 +774,128 @@ namespace USDLoader {
 		applyTextureJson();
 		applyCustomJson(TfToken("brnifly:shader"));
 		applyCustomJson(TfToken("brnifly:alphaProperty"));
+		ApplyBrniflyCommunityShadersPbr(result, prim);
 	}
 
-	std::string BuildUsdTextureCacheKey(const std::string& logicalPath, TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention)
+	std::optional<slab::mg::library::skyrim::CommunityShadersPbrInputs> ReadBrniflyCommunityShadersPbr(const UsdPrim& prim)
+	{
+		namespace skyrim = slab::mg::library::skyrim;
+		std::string text;
+		if (!TryGetCustomString(prim, TfToken("brnifly:communityShadersPbr"), text)) return std::nullopt;
+		json record;
+		try {
+			record = json::parse(text);
+		}
+		catch (const std::exception& ex) {
+			spdlog::warn("Failed to parse BRNifly Community Shaders PBR record on '{}': {}", prim.GetPath().GetString(), ex.what());
+			return std::nullopt;
+		}
+		if (!record.is_object()) return std::nullopt;
+		const auto number = [](const json& object, const char* key, double fallback) {
+			return object.contains(key) && object[key].is_number() ? object[key].get<double>() : fallback;
+		};
+		const auto flag = [](const json& object, const char* key, bool fallback) {
+			return object.contains(key) && object[key].is_boolean() ? object[key].get<bool>() : fallback;
+		};
+		const auto color = [](const json& object, const char* key, std::array<double, 3>& out) {
+			if (!object.contains(key) || !object[key].is_array()) return;
+			for (size_t i = 0; i < out.size() && i < object[key].size(); ++i) {
+				if (object[key][i].is_number()) out[i] = object[key][i].get<double>();
+			}
+		};
+		const auto glint = [&](const json& object, const char* key, skyrim::CommunityShadersGlint& out) {
+			if (!object.contains(key) || !object[key].is_object()) return;
+			const json& g = object[key];
+			out.enabled = flag(g, "enabled", true);
+			out.screenSpaceScale = number(g, "screenSpaceScale", out.screenSpaceScale);
+			out.logMicrofacetDensity = number(g, "logMicrofacetDensity", out.logMicrofacetDensity);
+			out.microfacetRoughness = number(g, "microfacetRoughness", out.microfacetRoughness);
+			out.densityRandomization = number(g, "densityRandomization", out.densityRandomization);
+		};
+		skyrim::CommunityShadersPbrInputs p;
+		p.record = record.value("record", std::string("textureSet")) == "nifTexture" ? skyrim::CommunityShadersRecord::NifTexture
+																					 : skyrim::CommunityShadersRecord::TextureSet;
+		p.roughnessScale = number(record, "roughnessScale", p.roughnessScale);
+		p.displacementScale = number(record, "displacementScale", p.displacementScale);
+		p.specularLevel = number(record, "specularLevel", p.specularLevel);
+		color(record, "subsurfaceColor", p.subsurfaceColor);
+		p.subsurfaceOpacity = number(record, "subsurfaceOpacity", p.subsurfaceOpacity);
+		color(record, "coatColor", p.coatColor);
+		p.coatStrength = number(record, "coatStrength", p.coatStrength);
+		p.coatRoughness = number(record, "coatRoughness", p.coatRoughness);
+		p.coatSpecularLevel = number(record, "coatSpecularLevel", p.coatSpecularLevel);
+		p.innerLayerDisplacementOffset = number(record, "innerLayerDisplacementOffset", p.innerLayerDisplacementOffset);
+		color(record, "fuzzColor", p.fuzzColor);
+		p.fuzzWeight = number(record, "fuzzWeight", p.fuzzWeight);
+		p.emissive = flag(record, "emissive", p.emissive);
+		p.parallax = flag(record, "parallax", p.parallax);
+		p.subsurface = flag(record, "subsurface", p.subsurface);
+		p.subsurfaceFoliage = flag(record, "subsurfaceFoliage", p.subsurfaceFoliage);
+		glint(record, "glint", p.glint);
+		if (record.contains("materialObject") && record["materialObject"].is_object()) {
+			const json& m = record["materialObject"];
+			p.materialObject = true;
+			color(m, "baseColorScale", p.baseColorScale);
+			p.materialRoughness = number(m, "roughness", p.materialRoughness);
+			p.materialSpecularLevel = number(m, "specularLevel", p.materialSpecularLevel);
+			glint(m, "glint", p.materialGlint);
+		}
+		return p;
+	}
+
+	void ApplyBrniflyCommunityShadersPbr(MaterialDescription& result, const UsdPrim& prim)
+	{
+		const auto record = ReadBrniflyCommunityShadersPbr(prim);
+		if (!record) return;
+		// The texture set's slots as Community Shaders' PBR shader reads them (provisional, OP11.5b): 2 emissive, 3 displacement,
+		// 5 RMAOS, 6 feature map 0 (the coat's colour and weight), 7 feature map 1 (the fuzz's); ApplyBrniflyTextureSlot bound
+		// 5, 6 and 7 as the legacy maps, and the shader block moved slot 2 to the soft-light map.
+		std::string text;
+		std::array<std::string, 9> slots;
+		if (TryGetCustomString(prim, TfToken("brnifly:textures"), text)) {
+			try {
+				const json textures = json::parse(text);
+				for (size_t i = 0; textures.is_array() && i < slots.size() && i < textures.size(); ++i) {
+					if (textures[i].is_string()) slots[i] = NormalizeBrniflyTexturePath(textures[i].get<std::string>());
+				}
+			}
+			catch (const std::exception&) {
+			}
+		}
+		result.skyrimTextures = {};
+		const auto bind = [](TextureAndConstant& binding, const std::string& path, std::vector<uint32_t> channels, float factor) {
+			binding.sourcePath = path;
+			binding.texture.reset();
+			binding.channels = std::move(channels);
+			binding.factor = factor;
+		};
+		if (!slots[5].empty()) {
+			bind(result.roughness, slots[5], { 0 }, static_cast<float>((std::max)(record->roughnessScale, 0.0)));
+			bind(result.metallic, slots[5], { 1 }, 1.0f);
+			bind(result.aoMap, slots[5], { 2 }, 1.0f);
+		}
+		if (!slots[6].empty()) {
+			bind(result.openPBRTextures.coatColor, slots[6], { 0, 1, 2 }, 1.0f);
+			bind(result.openPBRTextures.coatWeight, slots[6], { 3 }, 1.0f);
+		}
+		if (!slots[7].empty()) {
+			bind(result.openPBRTextures.fuzzColor, slots[7], { 0, 1, 2 }, 1.0f);
+			bind(result.openPBRTextures.fuzzWeight, slots[7], { 3 }, 1.0f);
+		}
+		if (!slots[2].empty() && (record->record == slab::mg::library::skyrim::CommunityShadersRecord::TextureSet || record->emissive)) {
+			bind(result.emissive, slots[2], { 0, 1, 2 }, 1.0f);
+		}
+		result.materialModel = MaterialModel::OpenPBR;
+		result.openPBR = TranslateLegacyMaterialDescriptionToOpenPBR(result);
+		result.skyrimPbr = std::make_shared<const slab::mg::library::skyrim::CommunityShadersPbrInputs>(*record);
+	}
+
+	std::string BuildUsdTextureCacheKey(const std::string& logicalPath, TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention,
+		bool preservePackedChannels)
 	{
 		return logicalPath + "|semantic:" + std::to_string(static_cast<uint32_t>(semantic)) +
 			(preferSRGB ? "|srgb" : "|linear") +
-			"|normalconv:" + std::to_string(static_cast<uint32_t>(normalConvention));
+			"|normalconv:" + std::to_string(static_cast<uint32_t>(normalConvention)) + (preservePackedChannels ? "|packed" : "");
 	}
 
 	std::shared_ptr<TextureAsset> LoadUsdTextureAsset(
@@ -788,13 +903,14 @@ namespace USDLoader {
 		const UsdStageRefPtr& stage,
 		TextureSemantic semantic,
 		bool preferSRGB,
-		NormalMapConvention normalConvention)
+		NormalMapConvention normalConvention,
+		bool preservePackedChannels)
 	{
 		if (logicalPath.empty()) {
 			return nullptr;
 		}
 
-		const std::string cacheKey = BuildUsdTextureCacheKey(logicalPath, semantic, preferSRGB, normalConvention);
+		const std::string cacheKey = BuildUsdTextureCacheKey(logicalPath, semantic, preferSRGB, normalConvention, preservePackedChannels);
 		if (auto it = loadingCache.textureCache.find(cacheKey); it != loadingCache.textureCache.end()) {
 			return it->second;
 		}
@@ -821,7 +937,7 @@ namespace USDLoader {
 		}
 
 		br::textures::TextureRequest request;
-		request.processing = MakeMaterialTextureProcessingSettings(semantic, preferSRGB, {}, false, normalConvention);
+		request.processing = MakeMaterialTextureProcessingSettings(semantic, preferSRGB, {}, preservePackedChannels, normalConvention);
 		request.preferSRGB = preferSRGB;
 		request.debugName = logicalPath;
 		if (std::error_code ec; std::filesystem::is_regular_file(resolvedPath, ec)) {
@@ -867,6 +983,23 @@ namespace USDLoader {
 	{
 		if (!loadMaterialTextures) {
 			return;
+		}
+
+		// A Community Shaders PBR material's packed maps (OP11.5b, ApplyBrniflyCommunityShadersPbr), loaded as SARP's MaterialBridge
+		// loads them: the RMAOS as metallic-roughness and the feature maps as colour, every channel kept and linear, so each
+		// binding's channel reads the packed texel (a per-semantic load would keep one channel and read 0 for the others).
+		if (result.skyrimPbr) {
+			for (TextureAndConstant* packed : { &result.roughness, &result.metallic, &result.aoMap }) {
+				if (!packed->texture && !packed->sourcePath.empty()) {
+					packed->texture = LoadUsdTextureAsset(packed->sourcePath, stage, TextureSemantic::MetallicRoughness, false, NormalMapConvention::DirectX, true);
+				}
+			}
+			for (TextureAndConstant* packed : { &result.openPBRTextures.coatColor, &result.openPBRTextures.coatWeight, &result.openPBRTextures.fuzzColor,
+					 &result.openPBRTextures.fuzzWeight }) {
+				if (!packed->texture && !packed->sourcePath.empty()) {
+					packed->texture = LoadUsdTextureAsset(packed->sourcePath, stage, TextureSemantic::OpenPBRColor, false, NormalMapConvention::DirectX, true);
+				}
+			}
 		}
 
 		LoadSourcePathTextureBinding(result.baseColor, stage, TextureSemantic::BaseColor, true, NormalMapConvention::DirectX);

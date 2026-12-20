@@ -37,7 +37,9 @@ namespace USDMaterialCache {
 // the block's shader part (Material::CreateFromGraphSource).
 // Version 18 (OP11.4b): MaterialDescription::skyrimTextures (the soft-light map and the environment mask) after the other bindings.
 // Version 19 (OP11.5a): MaterialDescription::skyrimTextures' inner layer and back-light map (slots 6 and 7).
-inline constexpr std::uint32_t kManifestVersion = 19;
+// Version 20 (OP11.5b): the Skyrim source's argument block is version 5 (its Community Shaders PBR record, read from BRNifly's
+// brnifly:communityShadersPbr; the demo's fixtures only).
+inline constexpr std::uint32_t kManifestVersion = 20;
 
 struct AssemblyMaterialEntry {
 	CLodCacheLoader::MeshCacheIdentity identity;

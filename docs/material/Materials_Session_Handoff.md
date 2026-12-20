@@ -8,6 +8,15 @@ still accurate except where §0 says otherwise.
 
 ### 0.1 State
 
+- **OP11.5b done, uncommitted (2026-12-20; plan section 11.8 "As built, OP11.5", section 13 "OP11.5b choices", all provisional).**
+  `skyrim_pbr` built from the raw CS PBR record (`kSkyrimArgumentsVersion` 5; NIF payload 60, USD manifest 20, SARP static
+  schema 27); `br_openpbr_surface` gains opt-in packed feature-map reads. Structure `Exact` (Full costs 2.1x material
+  evaluation, 3.6x path tracing: D193, run 20261220_122823). The protocol closed set is compiled by default per function
+  (W274 retired, D184 closed): default 30, parallax 48, pbr 384 (over budget, D193: **owner decision**; its cold compile took
+  about 100 minutes and ran past the gate's preprocess timeout). Fixed D192 (OP11.5a's slots 6 and 7 never bound at run time).
+  Opened D193, D194 (raster 10% bright on a rough CS metal), W290-W295. SaveLab unchanged (run 20261220_142619, references
+  kept); demo 12/12 (run 20261220_145438). `build/materials_gate/pre` is OP11.5b's pre tree (run 20261220_123737's
+  pre-snapshot; profile `op11_5b`'s pre side runs it with `BR_TEST_SKYRIM_5B_OFF=1`). Next: OP11.5 close-out, then OP11.6.
 - **OP11.5a done, uncommitted (2026-12-20; plan section 11.8 "As built, OP11.5", section 13 "OP11.5a choices", all provisional).**
   `skyrim_multilayer_parallax` (inner layer under a coat: `br_openpbr_surface` gains an inner layer, structure only when asked),
   `skyrim_snow` (glint), `skyrim_skin` (volumetric subsurface coloured by slot 2's map; slot 7 specular map), `skyrim_hair`
@@ -57,8 +66,8 @@ still accurate except where §0 says otherwise.
   - `build/materials_gate/pre` is OP11.5a's working tree (run 20261220_113634's pre-snapshot; profile `op11_5a`'s pre side runs it with `BR_TEST_SKYRIM_5A_OFF=1`). Before: OP11.4b's (run 20261220_104849's pre-snapshot; profile `op11_4b`'s pre side
     runs it with `BR_TEST_SKYRIM_4B_OFF=1`).
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
-- **Disk:** 43 GB free on C: (2026-12-20, after OP11.5a; 36 GB at its low point, before deleting run 20261220_112428's captures). Before: 47 GB after OP11.4b. The runs directory holds 120 runs.
-- **Next free numbers:** D192 and W290 (OP11.5a added W286-W289 and D191, closed D191). Before that: D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+- **Disk:** 81 GB free on C: (2026-12-20, after OP11.5b). Before: 43 GB (after OP11.5a; 36 GB at its low point, before deleting run 20261220_112428's captures). Before: 47 GB after OP11.4b. The runs directory holds 120 runs.
+- **Next free numbers:** D195 and W296 (OP11.5b added D192-D194 and W290-W295, fixed D192, closed D184, retired W274). Before that: D192 and W290 (OP11.5a added W286-W289 and D191, closed D191). Before that: D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 

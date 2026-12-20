@@ -45,6 +45,11 @@ namespace slab::mg::library {
 			return s;
 		}
 		TextureSlot S(const TextureSlot& slot, const TextureSlot& canonical) { return slot.Present() ? slot : canonical; }
+		// A colour slot's file read for its alpha (OpenPBRSurfaceArguments::coatWeightInColorAlpha).
+		TextureSlot InAlpha(TextureSlot slot) {
+			slot.channels = { 3, 1, 2, 3 };
+			return slot;
+		}
 
 		// br_gltf_material's transform groups: the distinct KHR_texture_transforms of its present file slots, in
 		// GltfTextureSlots order; group 0 is the first (identity when no slot is present). Every slot reads under its group's
@@ -281,12 +286,17 @@ namespace slab::mg::library {
 				const TextureSlot tMetalness = S(a.metalnessTexture, Canonical(ColorSpace::Data, 2));
 				const TextureSlot tRoughness = S(a.roughnessTexture, Canonical(ColorSpace::Data, 1));
 				const TextureSlot tEmission = S(a.emissionTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
-				const TextureSlot tCoatColor = S(a.coatColorTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
+				const TextureSlot tCoatColor = S(a.coatColorTexture, a.absentCoatColor.value_or(Canonical(ColorSpace::SrgbRec709, 0, 1, 2)));
 				const TextureSlot tCoatRoughness = S(a.coatRoughnessTexture, Canonical(ColorSpace::Data, 1));
-				const TextureSlot tCoatWeight = S(a.coatWeightTexture, Canonical(ColorSpace::Data, 0));
-				const TextureSlot tFuzzColor = S(a.fuzzColorTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
+				const TextureSlot tCoatWeight = a.coatWeightInColorAlpha ? InAlpha(tCoatColor) : S(a.coatWeightTexture, Canonical(ColorSpace::Data, 0));
+				const char* coatWeightFile = a.coatWeightInColorAlpha ? "coat_color_file" : "coat_weight_file";
+				const TextureSlot tFuzzColor = S(a.fuzzColorTexture, a.absentFuzzColor.value_or(Canonical(ColorSpace::SrgbRec709, 0, 1, 2)));
 				const TextureSlot tFuzzRoughness = S(a.fuzzRoughnessTexture, Canonical(ColorSpace::Data, 3));
-				const TextureSlot tFuzzWeight = S(a.fuzzWeightTexture, Canonical(ColorSpace::Data, 0));
+				const TextureSlot tFuzzWeight = a.fuzzWeightInColorAlpha ? InAlpha(tFuzzColor) : S(a.fuzzWeightTexture, Canonical(ColorSpace::Data, 0));
+				const char* fuzzWeightFile = a.fuzzWeightInColorAlpha ? "fuzz_color_file" : "fuzz_weight_file";
+				// The weight files stay parameters of the function when the colour's alpha is read (the call binds them; "" reads nothing).
+				if (a.coatWeightInColorAlpha) File("coat_weight_file");
+				if (a.fuzzWeightInColorAlpha) File("fuzz_weight_file");
 				const TextureSlot tOpacity = S(a.opacityTexture, Canonical(ColorSpace::Data, 0));
 				m_affines = { Affine(0) };
 				if (a.heightTexture.Present() && !a.displacement && !a.objectTriplanar) {
@@ -383,7 +393,7 @@ namespace slab::mg::library {
 				// against the coat and its roughening under a rough coat, both by the coat's weight.
 				std::optional<Port> coatWeightEarly, coatRoughEarly;
 				if (a.coat && a.dielectricF0UnderCoat) {
-					coatWeightEarly = CoatWeight(tCoatWeight);
+					coatWeightEarly = CoatWeight(tCoatWeight, coatWeightFile);
 					coatRoughEarly = CoatRoughness(tCoatRoughness);
 					const Port under = P("specular_f0_under_coat", BaseType::Color3, Value::Color3(0.0, 0.0, 0.0));
 					dielectric = B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", dielectric), Arg("fg", under), Arg("mix", *coatWeightEarly) }));
@@ -506,7 +516,7 @@ namespace slab::mg::library {
 						{ Arg("diffuse_albedo", Value::Color3(0.0, 0.0, 0.0)), Arg("f0", coatF0), Arg("roughness", coatRough), Arg("medium", Value::Boolean(true)),
 							Arg("medium_transmittance", coatTransmittance), Arg("medium_distance", kCoatThicknessMeters) },
 						"coat"));
-					const Port coatWeight = coatWeightEarly ? *coatWeightEarly : CoatWeight(tCoatWeight);
+					const Port coatWeight = coatWeightEarly ? *coatWeightEarly : CoatWeight(tCoatWeight, coatWeightFile);
 					surface = B::Out(fb.Layer(B::Out(fb.Weight(coat, coatWeight, "coat weight")), surface, kCoatThicknessMeters, 1.0, "coat layer"));
 				}
 
@@ -523,7 +533,7 @@ namespace slab::mg::library {
 					}
 					const Port fuzz = B::Out(fb.Closure("br_fuzz", fuzzArgs, "fuzz"));
 					const Port fuzzWeight = Mul(BaseType::Float, P("fuzz_weight", BaseType::Float, Value::Float(0.0)),
-						Channel(Image("fuzz_weight_file", tFuzzWeight), tFuzzWeight.channels[0]));
+						Channel(Image(fuzzWeightFile, tFuzzWeight), tFuzzWeight.channels[0]));
 					surface = B::Out(fb.Layer(B::Out(fb.Weight(fuzz, fuzzWeight, "fuzz weight")), surface, 0.0, 1.0, "fuzz layer"));
 				}
 
@@ -632,8 +642,8 @@ namespace slab::mg::library {
 				return fb.Parameter(name, Plain(type), std::move(defaultValue), uniform);
 			}
 			// The coat's weight and roughness, parameter times texel (OpenPBR's surface; built before the base when the coat changes it).
-			Port CoatWeight(const TextureSlot& t) {
-				return Mul(BaseType::Float, P("coat_weight", BaseType::Float, Value::Float(0.0)), Channel(Image("coat_weight_file", t), t.channels[0]));
+			Port CoatWeight(const TextureSlot& t, const char* file) {
+				return Mul(BaseType::Float, P("coat_weight", BaseType::Float, Value::Float(0.0)), Channel(Image(file, t), t.channels[0]));
 			}
 			Port CoatRoughness(const TextureSlot& t) {
 				return Mul(BaseType::Float, P("coat_roughness", BaseType::Float, Value::Float(0.0)), Channel(Image("coat_roughness_file", t), t.channels[0]));

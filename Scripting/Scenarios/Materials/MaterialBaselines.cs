@@ -41,6 +41,7 @@
 //   hero      sparse hero: a 9 x 7 grid of the simple glTF spheres with the three layered USD spheres among them, the camera
 //             orbiting while profiled (common-case cost);
 //   stress    the fullscreen stress: stress_panel.usda (coat with a textured weight, and fuzz) filling the view (worst case);
+//   skyrimpbr the fullscreen Community Shaders PBR panel (OP11.5b): skyrim_library/pbr_panel.usda, stress's place and view;
 //   displacement  Reyes displacement through programs (OP6.4): displaced_panel.usda and displaced_checker_panel.usda (equal
 //             displacement slices, so one displacement case) upright on the floor, seen at an angle. Reyes on, the object
 //             displacement scale 1 (the default 500 is for Skyrim units), VSM raster mode Reyes. Needs BR_TEST_REYES_ANY_HEIGHT=1
@@ -114,7 +115,7 @@ public sealed class MaterialBaselines : Scenario
         string lighting = Environment.GetEnvironmentVariable("SLAB_BASELINE_LIGHTING") is { Length: > 0 } l ? l : "sky_sun";
         if (lighting is not ("sky_sun" or "furnace" or "sun_only" or "disc")) throw new ArgumentException($"unknown SLAB_BASELINE_LIGHTING '{lighting}'");
         string layout = Environment.GetEnvironmentVariable("SLAB_BASELINE_SCENE") is { Length: > 0 } sc ? sc : "fixtures";
-        if (layout is not ("fixtures" or "layered" or "gltfcoat" or "gltfext" or "glint" or "kinds" or "usdpreview" or "sheets" or "hero" or "stress" or "coverage" or "displacement")) throw new ArgumentException($"unknown SLAB_BASELINE_SCENE '{layout}'");
+        if (layout is not ("fixtures" or "layered" or "gltfcoat" or "gltfext" or "glint" or "kinds" or "usdpreview" or "sheets" or "hero" or "stress" or "skyrimpbr" or "coverage" or "displacement")) throw new ArgumentException($"unknown SLAB_BASELINE_SCENE '{layout}'");
         root = Path.Combine(root, layout == "fixtures" ? lighting : $"{layout}_{lighting}");
         bool furnace = lighting == "furnace";
         if (furnace && layout is not ("fixtures" or "sheets")) throw new ArgumentException("the furnace has its own layout: leave SLAB_BASELINE_SCENE unset (or sheets)");
@@ -190,6 +191,9 @@ public sealed class MaterialBaselines : Scenario
         } else if (layout == "stress") {
             models.Add(scene.Instantiate("floor.glb"));
             models.Add(scene.Instantiate("stress_panel.usda", position: (0.0, 0.0, 0.0)));
+        } else if (layout == "skyrimpbr") {
+            models.Add(scene.Instantiate("floor.glb"));
+            models.Add(scene.Instantiate(Path.Combine("skyrim_library", "pbr_panel.usda"), position: (0.0, 0.0, 0.0)));
         } else if (layout == "displacement") {
             ctx.Settings.Set("clodDisableReyesRasterization", false);
             ctx.Settings.Set("objectReyesDisplacementScale", 1.0f);
@@ -284,7 +288,7 @@ public sealed class MaterialBaselines : Scenario
         else if (layout is "layered" or "gltfcoat") ctx.Camera.Fov(55).LookAt(eye: (0, 2.0, 4.0), target: (0, 0.4, 0.0));
         else if (layout == "hero") HeroCamera(ctx, 0.0);
         // The panel is 4 x 2.5 m; from 2 m at 55 degrees the view is 2.08 m tall, so the panel overfills it.
-        else if (layout == "stress") ctx.Camera.Fov(55).LookAt(eye: (0, 1.25, 2.0), target: (0, 1.25, 0.0));
+        else if (layout is "stress" or "skyrimpbr") ctx.Camera.Fov(55).LookAt(eye: (0, 1.25, 2.0), target: (0, 1.25, 0.0));
         else if (layout == "displacement") ctx.Camera.Fov(55).LookAt(eye: (1.4, 1.1, 2.0), target: (0.0, 0.45, 0.0));
         else ctx.Camera.Fov(55).LookAt(eye: (0, 4.2, 6.5), target: (0, 0.2, -1.6));
         await ctx.WaitUntilStable();

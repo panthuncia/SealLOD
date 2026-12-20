@@ -9,6 +9,7 @@
 #include <string>
 
 #include "MaterialsSkyrim/SkyrimMaterial.h"
+#include "SlabCore/MaterialGraph.h"
 #include "SlabCore/MaterialGraphSerial.h"
 
 namespace {
@@ -131,6 +132,27 @@ namespace {
 		f.uvScale = { 4.0, 5.0 };
 		f.uvRotation = 0.3;
 		a.identity = { 0x0123456789abcdefull, 7u, 0x15u, 3u };
+		sk::CommunityShadersPbrInputs& r = a.pbr;
+		r.record = sk::CommunityShadersRecord::TextureSet;
+		r.roughnessScale = 0.7;
+		r.displacementScale = 0.5;
+		r.specularLevel = 0.05;
+		r.subsurfaceColor = { 0.9, 0.3, 0.2 };
+		r.subsurfaceOpacity = 0.4;
+		r.coatColor = { 0.8, 0.9, 1.0 };
+		r.coatStrength = 0.6;
+		r.coatRoughness = 0.2;
+		r.coatSpecularLevel = 0.03;
+		r.innerLayerDisplacementOffset = 0.1;
+		r.fuzzColor = { 0.5, 0.5, 0.7 };
+		r.fuzzWeight = 0.3;
+		r.emissive = r.parallax = r.subsurface = r.subsurfaceFoliage = true;
+		r.glint = { true, 2.0, 20.0, 0.02, 1.0 };
+		r.materialObject = true;
+		r.baseColorScale = { 0.9, 0.8, 0.7 };
+		r.materialRoughness = 0.5;
+		r.materialSpecularLevel = 0.7;
+		r.materialGlint = { true, 1.0, 30.0, 0.01, 3.0 };
 		return a;
 	}
 
@@ -431,13 +453,69 @@ namespace {
 		std::printf("[pass] functions 5a\n");
 	}
 
+	// skyrim_pbr (OP11.5b): the raw Community Shaders record selects and builds it. SkyrimPbrStructure::Exact (the default) builds
+	// what the record turns on; under Full (a test switch, D193) the coat, fuzz and subsurface are always present, so the record's
+	// values are not structure. Either way a feature map is one packed read.
+	void TestPbr() {
+		using F = sk::SkyrimFunction;
+		sk::SkyrimMaterialArguments a;
+		a.shader.property = sk::ShaderProperty::Lighting;
+		a.surface.base = Tex("textures/d.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		a.surface.metalness = Tex("textures/rmaos.dds", 1);
+		a.pbr.record = sk::CommunityShadersRecord::TextureSet;
+		a.pbr.roughnessScale = 0.5;
+		a.pbr.specularLevel = 0.06;
+		a.pbr.coatStrength = 0.0;
+		Require(sk::SkyrimFunctionFor(a).selected == F::Pbr && sk::SkyrimFunctionFor(a).built == F::Pbr && !sk::SkyrimFunctionFor(a).fallback,
+			"a Community Shaders record builds skyrim_pbr");
+		sk::SkyrimMaterialArguments openPbrOnly;
+		openPbrOnly.surface.openPBR = true;
+		Require(sk::SkyrimFunctionFor(openPbrOnly).built == F::Default && sk::SkyrimFunctionFor(openPbrOnly).fallback,
+			"PBR values without a record fall back to the default");
+
+		Require(sk::GetSkyrimPbrStructure() == sk::SkyrimPbrStructure::Exact, "Exact is the default");
+		sk::SetSkyrimPbrStructure(sk::SkyrimPbrStructure::Full);
+		const library::OpenPBRSurfaceArguments s = sk::SkyrimSurfaceArguments(a);
+		Require(s.coat && s.fuzz && s.subsurface && !s.glint && s.coatWeight == 0.0 && s.fuzzWeight == 0.0 && s.subsurfaceWeight == 0.0,
+			"Full: coat, fuzz and subsurface present at weight 0");
+		Require(s.coatWeightInColorAlpha && s.fuzzWeightInColorAlpha && s.absentCoatColor && s.absentFuzzColor, "feature maps read packed");
+		Require(s.roughness == 0.5 && s.dielectricF0[0] == 0.06 && s.metalness == 1.0, "the record's roughness and specular level");
+
+		const auto graphOf = [](const sk::SkyrimMaterialArguments& m) { return slab::mg::SerializeMaterialGraph(sk::BuildSkyrimMaterial(m)); };
+		sk::SkyrimMaterialArguments valued = a;
+		valued.pbr.coatStrength = 0.7;
+		valued.pbr.fuzzWeight = 0.4;
+		valued.pbr.subsurfaceOpacity = 0.5;
+		valued.pbr.roughnessScale = 0.8;
+		const auto names = [](const sk::SkyrimMaterialArguments& m) { // the graph's text with its numbers dropped: its structure and names
+			std::string g = slab::mg::DumpMaterialGraph(sk::BuildSkyrimMaterial(m));
+			std::erase_if(g, [](char c) { return (c >= '0' && c <= '9') || c == '.' || c == '-'; });
+			return g;
+		};
+		Require(names(valued) == names(a), "Full: the record's weights are values");
+		Require(graphOf(valued) != graphOf(a), "the values reach the graph");
+		sk::SkyrimMaterialArguments glint = a;
+		glint.pbr.glint.enabled = true;
+		glint.pbr.glint.logMicrofacetDensity = 20.0;
+		Require(sk::SkyrimSurfaceArguments(glint).glint && graphOf(glint) != graphOf(a), "a rendering glint is structure");
+
+		sk::SetSkyrimPbrStructure(sk::SkyrimPbrStructure::Exact);
+		const library::OpenPBRSurfaceArguments e = sk::SkyrimSurfaceArguments(a);
+		const library::OpenPBRSurfaceArguments ev = sk::SkyrimSurfaceArguments(valued);
+		Require(!e.coat && !e.fuzz && !e.subsurface && ev.coat && ev.fuzz && ev.subsurface && ev.coatWeightInColorAlpha, "Exact: what the record turns on");
+		sk::SkyrimMaterialArguments mapped = a;
+		mapped.surface.coatColor = mapped.surface.coatWeight = Tex("textures/f0.dds");
+		Require(sk::SkyrimSurfaceArguments(mapped).coat, "Exact: feature map 0 turns the coat on");
+		std::printf("[pass] pbr\n");
+	}
+
 } // namespace
 
 int main() {
 	int failed = 0;
 	for (const auto& [name, test] : { std::pair{ "round trip", &TestRoundTrip }, std::pair{ "rejects", &TestRejects },
 			 std::pair{ "functions", &TestFunctions }, std::pair{ "build", &TestBuild }, std::pair{ "skyrim_base", &TestSkyrimBase },
-			 std::pair{ "skyrim inputs 4b", &TestSkyrimInputs4b }, std::pair{ "functions 5a", &TestFunctions5a } }) {
+			 std::pair{ "skyrim inputs 4b", &TestSkyrimInputs4b }, std::pair{ "functions 5a", &TestFunctions5a }, std::pair{ "pbr", &TestPbr } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

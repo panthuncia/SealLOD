@@ -1248,7 +1248,7 @@ def skyrim_shape(shader_type=SK_DEFAULT, flags1=0, flags2=0, textures=None, alph
 
 
 def skyrim_library_rows():
-    """SkyrimLibrary.cs's rows: four shapes each, the functions OP11.4 and OP11.5a build and the rules they apply."""
+    """SkyrimLibrary.cs's rows: four shapes each, the functions OP11.4, OP11.5a and OP11.5b build and the rules they apply."""
     glow = SK_TEXTURES + "glow.png"
     height = SK_TEXTURES + "height.png"
     leaf = SK_TEXTURES + "leaf.png"
@@ -1260,6 +1260,8 @@ def skyrim_library_rows():
     snow = SK_TEXTURES + "snow.png"
     skin, skin_sk, skin_s = SK_TEXTURES + "skin.png", SK_TEXTURES + "skin_sk.png", SK_TEXTURES + "skin_s.png"
     hair, iris, cornea = SK_TEXTURES + "hair.png", SK_TEXTURES + "iris.png", SK_TEXTURES + "cornea.png"
+    rmaos, rmaos_metal = SK_TEXTURES + "rmaos.png", SK_TEXTURES + "rmaos_metal.png"
+    coat_map, fuzz_map = SK_TEXTURES + "features_coat.png", SK_TEXTURES + "features_fuzz.png"
     alpha_test = {"flags": 0x20EC | 0x0200, "threshold": 128}
     return {
         # skyrim_default without the specular flag: the surface part's rough dielectric. same: base again (the launch's noise).
@@ -1363,7 +1365,31 @@ def skyrim_library_rows():
             skyrim_shape(SK_EYE, flags1=SK_F1_SPECULAR, textures=[iris, SK_NORMAL], eyeCubemapScale=0.3),
             skyrim_shape(flags1=SK_F1_SPECULAR, textures=[iris, SK_NORMAL]),
         ],
+        # skyrim_pbr (OP11.5b): a Community Shaders PBR record (BRNifly's brnifly:communityShadersPbr, CS's JSON keys) over the CS
+        # texture set (2 emissive, 5 RMAOS, 6 feature map 0: coat colour and weight, 7 feature map 1: fuzz). A rough dielectric with
+        # roughness bands; a metal; a glossy clear coat over the rough dielectric; a pink fuzz.
+        "pbr": [
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos], coatStrength=0.0),
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos_metal], coatStrength=0.0),
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos, coat_map], coatStrength=1.0, coatRoughness=0.05),
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos, "", fuzz_map], coatStrength=0.0, fuzzWeight=1.0, fuzzColor=[0.9, 0.4, 0.6]),
+        ],
+        # A glint on the metal; red subsurface; the emissive slot (a texture set emits it); a NIF texture record (no coat).
+        "pbr2": [
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos_metal], coatStrength=0.0,
+                      glint={"enabled": True, "screenSpaceScale": 1.5, "logMicrofacetDensity": 18.0, "microfacetRoughness": 0.02,
+                             "densityRandomization": 2.0}),
+            pbr_shape([skin, SK_NORMAL, "", "", "", rmaos], coatStrength=0.0, subsurfaceOpacity=0.8, subsurfaceColor=[1.0, 0.2, 0.1]),
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, glow, "", "", rmaos], coatStrength=0.0),
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos], record="nifTexture"),
+        ],
     }
+
+
+def pbr_shape(textures, record="textureSet", **values):
+    """A Community Shaders PBR shape: skyrim_shape's metadata and the record (textures, shader, alpha, record)."""
+    shape = skyrim_shape(textures=textures)
+    return shape + (dict({"record": record}, **values),)
 
 
 def skyrim_library_textures():
@@ -1408,6 +1434,13 @@ def skyrim_library_textures():
         "hair.png": rgba_png(size, lambda x, y: (150, 110, 70, 255) if (x * 32 // size) % 2 == 0 else (110, 80, 50, 255)),
         "iris.png": rgba_png(size, lambda x, y: (70, 110, 150, 255) if (x * 16 // size) % 2 == 0 else (40, 60, 90, 255)),
         "cornea.png": rgba_png(size, lambda x, y: (255, 255, 255, 255) if 3 * size // 8 <= y < 5 * size // 8 else (0, 0, 0, 255)),
+        # OP11.5b: Community Shaders' RMAOS (roughness, metallic, AO, specular): a dielectric with roughness bands 0.25 and 0.8, a
+        # metal at 0.3; the feature maps, white with a full weight (the coat's) and a weight band (the fuzz's, alpha 0 on alternate
+        # horizontal bands).
+        "rmaos.png": rgba_png(size, lambda x, y: (64 if (y * 8 // size) % 2 == 0 else 204, 0, 255, 255)),
+        "rmaos_metal.png": rgba_png(size, lambda x, y: (77, 255, 255, 255)),
+        "features_coat.png": rgba_png(size, lambda x, y: (255, 255, 255, 255)),
+        "features_fuzz.png": rgba_png(size, lambda x, y: (255, 255, 255, 255 if (y * 8 // size) % 2 == 0 else 0)),
     }
 
 
@@ -1419,17 +1452,20 @@ def usd_custom_data(entries, indent):
     return (f"{indent}customData = {{\n{indent}    dictionary brnifly = {{\n" + "\n".join(lines) + f"\n{indent}    }}\n{indent}}}")
 
 
-def write_skyrim_row(path, row, shapes):
-    """Four spheres at write_usd_row's places, each shape's BRNifly metadata on its mesh and its material."""
-    positions, normals, uvs, indices = sphere()
+def write_skyrim_row(path, row, shapes, mesh=None):
+    """Four spheres at write_usd_row's places (or each shape on `mesh`), each shape's BRNifly metadata on its mesh and its material."""
+    positions, normals, uvs, indices = mesh or sphere()
 
     def vec_list(values):
         return "[" + ", ".join("(" + ", ".join(f"{c:.6g}" for c in v) + ")" for v in values) + "]"
 
     meshes, materials = [], []
-    for k, (textures, shader, alpha) in enumerate(shapes):
+    for k, shape in enumerate(shapes):
+        textures, shader, alpha = shape[:3]
+        pbr = shape[3] if len(shape) > 3 else None
         x = (k - (len(shapes) - 1) / 2.0) * USD_ROW_SPACING
-        mesh_custom = usd_custom_data([("brnifly:textures", textures), ("brnifly:shader", shader), ("brnifly:alphaProperty", alpha)], " " * 8)
+        mesh_custom = usd_custom_data([("brnifly:textures", textures), ("brnifly:shader", shader), ("brnifly:alphaProperty", alpha),
+                                       ("brnifly:communityShadersPbr", pbr)], " " * 8)
         meshes.append(f'''
     def Mesh "Sphere{k}" (
         prepend apiSchemas = ["MaterialBindingAPI"]
@@ -1450,7 +1486,9 @@ def write_skyrim_row(path, row, shapes):
         rel material:binding = </{row}/Looks/M{k}>
     }}''')
         key = {"textures": textures, "shader": shader, "alpha": alpha}
-        material_custom = usd_custom_data([("brnifly:material", key), ("brnifly:textures", textures)], " " * 12)
+        if pbr:
+            key["communityShadersPbr"] = pbr
+        material_custom = usd_custom_data([("brnifly:material", key), ("brnifly:textures", textures), ("brnifly:communityShadersPbr", pbr)], " " * 12)
         opacity = shader["lightingShader"]["alpha"]
         materials.append(f'''
         def Material "M{k}" (
@@ -1494,6 +1532,13 @@ def skyrim_library_fixtures(here):
     for row, shapes in skyrim_library_rows().items():
         write_skyrim_row(out / f"{row}.usda", row, shapes)
         written.append(f"skyrim_library/{row}.usda")
+    # OP11.5b's cost case (MaterialBaselines.cs layout skyrimpbr): a 4 x 2.5 m upright panel of the commonest Community Shaders PBR
+    # material, a texture set with no coat, fuzz or subsurface (stress_panel.usda's place), so skyrim_pbr's always-present
+    # structure (SkyrimPbrStructure::Full) is measured where it adds the most against Exact.
+    rmaos = SK_TEXTURES + "rmaos.png"
+    write_skyrim_row(out / "pbr_panel.usda", "pbr_panel", [pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos], coatStrength=0.0)],
+                     mesh=quad(4.0, 2.5))
+    written.append("skyrim_library/pbr_panel.usda")
     return written
 
 
