@@ -302,6 +302,32 @@ std::string br::assets::MaterialProgramArchiveProblem()
 	return "the material program archive " + store.ArchiveFile().string() + (read.rejected.empty() ? " is missing" : " is not readable: " + read.rejected);
 }
 
+br::assets::ContentProgramIdentity br::assets::IdentifyContentProgram(const MaterialProgramContent& content)
+{
+	ContentProgramIdentity identity;
+	if (!content.graph) return identity;
+	std::optional<slab::mg::CompileOptions> plain;
+	if (content.options == "plain") {
+		plain.emplace();
+		plain->tables = &slab::BakedSlabTables();
+	} else if (content.options != "content") {
+		return identity;
+	}
+	const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(*content.graph, *br::render::ContentProgramProviders(),
+		plain ? *plain : br::render::ContentProgramOptions());
+	if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || !compiled.program || !compiled.program->fitted) {
+		identity.error = compiled.program && !compiled.program->fitted ? std::string("the program does not fit")
+																		: slab::mg::FormatDiagnostics(compiled.diagnostics);
+		return identity;
+	}
+	identity.program = compiled.program->hash.value;
+	if (compiled.program->family.valid) {
+		identity.familyMaximal = compiled.program->family.maximal.value;
+		identity.familyFunction = compiled.program->family.function;
+	}
+	return identity;
+}
+
 br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const MaterialProgramPreprocess& request)
 {
 	ContentMaterialPrograms result;

@@ -147,6 +147,16 @@ struct ContentMaterialPrograms {
 	std::string Describe() const;
 };
 ContentMaterialPrograms PreprocessMaterialPrograms(const MaterialProgramPreprocess& request);
+// The program a content graph compiles to, as PreprocessMaterialPrograms compiles it (its options against the content providers),
+// on the CPU only: its identity, and its coalescing family's maximal program and function (none outside a family). All empty when
+// it does not compile. For a host's report of a closed program set (Materials_Overhaul_Plan.md §11.8.3.5, OP11.3).
+struct ContentProgramIdentity {
+	uint64_t program = 0;
+	uint64_t familyMaximal = 0;
+	std::string familyFunction;
+	std::string error; // why it did not compile
+};
+ContentProgramIdentity IdentifyContentProgram(const MaterialProgramContent& content);
 // Why this process cannot read the program-set archive's programs (there is none, or it has another format); empty when it can. A
 // preprocess without content checks it first: the archive is all it has.
 std::string MaterialProgramArchiveProblem();

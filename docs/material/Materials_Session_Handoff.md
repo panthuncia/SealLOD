@@ -37,7 +37,7 @@ still accurate except where §0 says otherwise.
   - `build/materials_gate/pre` is HEAD 49b7686e (run 20261220_012029, taken with `--git-head`), fix 4's A/B baseline.
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
 - **Disk:** 83 GB free on C:. The runs directory holds 81 runs, all marked KEEP.
-- **Next free numbers:** D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+- **Next free numbers:** D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 
@@ -97,6 +97,14 @@ still accurate except where §0 says otherwise.
    census counts moved from the old reference with the payload regeneration, not with the source (owner: retake the reference
    or bisect with a HEAD generation). **Owner decisions pending:** W267's alpha-test sidedness rule, D181, the schema-24 timing.
    **Next: OP11.3.**
+8. **OP11.3a, protocol materials carry library arguments: done 2026-12-20, uncommitted** (plan §11.8 "As built, OP11.3").
+   SARP schema 24 (`MaterialShaderSource` on `MaterialBinding`, v23 adapter, both sides); the plugin gathers the shader part and
+   the family flags; protocol materials are Skyrim sources with shader inputs (texture slots by identity, W270; foliage from
+   `kTreeAnim`, W271). The closed set is measured, not compiled: SARP `ProtocolMaterialProgramSet` + BR `IdentifyContentProgram`;
+   legacy 180 members over 54 family maximals, CS PBR 1576 over 576, both past the 64 budget (**D182**, owner: the set's form).
+   CS PBR displacement maps do not compile (**D183**). Preprocess opt-in `SARP_PROTOCOL_PROGRAM_SET=report|compile`, off by
+   default. Gate `op11_3` (build, ctest 61/61; run 20261220_071314, KEEP). Images cannot change (SaveLab has no protocol content).
+   **Next: OP11.3b** once D182 is decided (compile or bind the set; a 0-compile launch with protocol content), or OP11.4.
 
 ### 0.3 Build-time census (gate runs 2026-12-17 22:53 to 2026-12-20 01:23)
 
