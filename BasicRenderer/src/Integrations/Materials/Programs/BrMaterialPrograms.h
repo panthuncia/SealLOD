@@ -240,6 +240,17 @@ namespace br::render {
 	// Its defines for a ray pass's pipeline (empty without one): the dispatch, and every raster sample field (CLodRtHitDefines).
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialCoverageDispatchDefines();
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialCoverageDispatchDefines(const BrMaterialCoverageDispatch& dispatch);
+	// Whether any material row is one rays see partly through (CLOD_RASTER_FLAG_RAY_TRANSLUCENT: drawn in the transparent phases, or
+	// its surface transmits; D166, D168), which every pipeline tracing CLod's BVH compiles for (BR_RAY_TRANSLUCENT_ROWS,
+	// clodHostRayMaterial.hlsli ClodHostRayThrough): without one, the translucency code compiles out (Materials_Cutover.md D173).
+	// MaterialManager::JournalMaterialRow counts the rows; a change rebuilds the graph (RendererFrameUpdate.cpp). Thread-safe.
+	inline constexpr const wchar_t* kMaterialRayTranslucentRowsDefine = L"BR_RAY_TRANSLUCENT_ROWS";
+	void AddBrMaterialRayTranslucentRows(int64_t delta);
+	bool BrMaterialRayTranslucentRows();
+	// The ray hit defines (CLodRtHitDefines): the coverage dispatch's (BrMaterialCoverageDispatchDefines), then
+	// BR_RAY_TRANSLUCENT_ROWS. The preprocess compiles every ray pass for both values (ShaderArtifactCompilation.cpp).
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialRayHitDefines();
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialRayHitDefines(const BrMaterialCoverageDispatch* dispatch, bool translucentRows);
 	// The preprocess: the dispatch over `cases` (the programmable coverages' sources, files already written), written beside the
 	// compile manifest as the set a runtime starts with. Null without cases, or with `error` set when a file cannot be written.
 	std::shared_ptr<const BrMaterialCoverageDispatch> WriteContentCoverageDispatch(std::span<const slab::mg::GeneratedProgram> cases,
@@ -295,10 +306,12 @@ namespace br::render {
 		uint32_t index = 0;
 		std::vector<org::modules::PipelineShaderDefine> defines;
 		bool proxy = false;
+		bool transmits = false; // its surface can transmit (slab::mg::GeneratedProgram::transmits): its closest hit has the lobe
 	};
 	struct BrMaterialPathTracePrograms {
 		uint64_t revision = 0;
 		std::vector<BrMaterialPathTraceProgram> programs;
+		bool transmits = false; // some program but the proxy transmits (PathTraceSceneTransmits, D136)
 	};
 	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet();
 	// Whether a material row lists its pixels for the compose pass (an object drawing it opted into a Field source; OP7.6): the

@@ -381,6 +381,7 @@ MaterialManager::~MaterialManager() {
 	if (m_providerListener != 0u) ::materials::Providers().Unlisten(m_providerListener);
 	m_reservationLifetime.reset();
 	if (m_snapshotCommitScope.Valid()) m_snapshotCommitScope.CancelAndWait();
+	if (m_rayTranslucentRows != 0) br::render::AddBrMaterialRayTranslucentRows(-m_rayTranslucentRows);
 }
 
 void MaterialManager::AcknowledgePublishedTextureImageTable(
@@ -2367,6 +2368,14 @@ void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {
 	const PerMaterialCB row = valid ? MakePerMaterialCB(base) : PerMaterialCB{};
 	const auto revision = m_materialBaseJournal.AppendWrite(materialSlot, asBytes(row), count);
 	const PerMaterialCoverageCB coverage = valid ? BuildCoverageRow(materialSlot, base) : PerMaterialCoverageCB{};
+	// D173: the ray passes compile their translucency code only while some row has it (BrMaterialRayTranslucentRows).
+	const bool rayTranslucent = valid && (coverage.rasterFlags & kClodRasterFlagRayTranslucent) != 0u;
+	if (materialSlot >= m_slotRayTranslucent.size()) m_slotRayTranslucent.resize(static_cast<size_t>(materialSlot) + 1u, 0u);
+	if ((m_slotRayTranslucent[materialSlot] != 0u) != rayTranslucent) {
+		m_slotRayTranslucent[materialSlot] = rayTranslucent ? 1u : 0u;
+		m_rayTranslucentRows += rayTranslucent ? 1 : -1;
+		br::render::AddBrMaterialRayTranslucentRows(rayTranslucent ? 1 : -1);
+	}
 	const auto coverageRevision = m_materialCoverageJournal.AppendWrite(materialSlot, asBytes(coverage), count);
 	assert(revision == coverageRevision);
 	(void)coverageRevision;

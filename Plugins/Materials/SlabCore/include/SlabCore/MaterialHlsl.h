@@ -204,6 +204,12 @@ namespace slab::mg {
 		// What the program's bound providers read beyond the program host (ProviderRegistration::resources: resource set names a
 		// host declares on the passes that run the program; OP8.2), sorted and unique. Not part of the file or its key.
 		std::vector<std::string> resources;
+		// Whether the surface can transmit (OP10.4-OP10.9): some closure slot carries an Interior extension (diffuse or specular
+		// transmission, subsurface, a volume), is of a kind other than Slab that transmits (ClosureKindModel::Transmits; Slab
+		// transmits only through its Interior extensions), or is a field surface's (the host's closure, unknown here). A host
+		// compiles the transmission lobe only for programs that transmit (BasicRenderer: the path tracer's closest hit,
+		// pathTrace.lib.hlsl PATH_TRACE_PROGRAM_TRANSMITS; Materials_Cutover.md D136). Not part of the file or its key.
+		bool transmits = false;
 		std::vector<Diagnostic> diagnostics;
 	};
 

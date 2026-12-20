@@ -37,6 +37,22 @@
 // named resources are at the 64 root constants' limit.
 #define SLAB_TABLE_DIELECTRIC_DESCRIPTOR UintRootConstant22
 #define CLOD_RESOLVE_RAY_HIT 1
+// Unused transmission costs nothing (D136, pre-OP11). Ray generation compiles the interiors, the random walk and the path's
+// wavelength only when some program of the scene can transmit (PATH_TRACE_SCENE_TRANSMITS, PathTraceSceneTransmits). A program's
+// closest hit compiles the transmission lobe, the interior events, the walk's exit and dispersion only when its surface can
+// transmit and the scene does (PATH_TRACE_PROGRAM_TRANSMITS, from SlabCore's GeneratedProgram::transmits; a hit is compiled
+// against the main library's slot list, not its defines: PathTracePrograms.cpp). The payload keeps one layout
+// (PATH_TRACE_PAYLOAD_INTERIOR) in every library: a lean one measured within noise of it, and a hit whose payload outgrows its
+// caller's hung the device (pre-OP11 probes; Materials_Cutover.md D136). Ray generation zeroes the payload before each trace,
+// which is a lean hit's "no interior event".
+#if defined(PATH_TRACE_PROGRAM)
+#if defined(PATH_TRACE_PROGRAM_TRANSMITS) && !PATH_TRACE_PROGRAM_TRANSMITS
+#define SLAB_SURFACE_TRANSMISSION 0
+#endif
+#elif defined(PATH_TRACE_SCENE_TRANSMITS) && !PATH_TRACE_SCENE_TRANSMITS
+#define SLAB_SURFACE_TRANSMISSION 0
+#endif
+#define PATH_TRACE_PAYLOAD_INTERIOR 1
 // Diagnostic cost breakdowns, set only through a live PSO recompile: 2 no shadow rays, 3 no alpha tests, 4 primary rays only,
 // 5 no alpha tests on hierarchy roots' instances. 0 is the real path tracer.
 #ifndef PATH_TRACE_EXPERIMENT
@@ -127,9 +143,8 @@ struct PathTracePayload
     float alphaConeSpread; // Unused while alpha tests take a fixed mip (CLOD_RT_FIXED_ALPHA_MIP), kept for the cone-mip test.
     uint bounce;
     float bsdfPdf; // In: the density the ray was sampled with (0 for a camera ray), for a miss's MIS weights. Out: the next ray's.
-#if SLAB_SURFACE_TRANSMISSION
-    // Only when some registered kind transmits (OP10.4): every library of the state object compiles against the same registered
-    // kinds, so they agree on the layout.
+#if PATH_TRACE_PAYLOAD_INTERIOR
+    // Every library of the state object has the same layout, whether it compiles transmission or not (D136).
     float3 throughOrigin; // Out: the spawn point across the surface, for a next or shadow ray that crosses it.
     uint interiorEvent;   // In: PATH_TRACE_INTERIOR_WALK on a random walk's segment. Out: PATH_TRACE_INTERIOR_* bits.
     uint4 medium;         // Out, with PATH_TRACE_INTERIOR_SUBSURFACE: the SUBSURFACE extension's words (sigma_a, sigma_s, g; OP10.6).
@@ -138,7 +153,6 @@ struct PathTracePayload
 #endif
 };
 
-#if SLAB_SURFACE_TRANSMISSION
 // A hit's interior events (OP10.4). The next ray crosses the surface into the object (ENTER) or out of it (EXIT), or the
 // shadow ray starts across it (SHADOW_THROUGH). Ray generation keeps the interior depth: a ray inside sees back faces (no
 // culling), and the depth is capped at PATH_TRACE_INTERIOR_MAX_DEPTH. The media (absorption on the way, OP10.9) and the
@@ -164,6 +178,7 @@ struct PathTracePayload
 #define PATH_TRACE_INTERIOR_ABSORB 0x80u
 #define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
 
+#if SLAB_SURFACE_TRANSMISSION
 // Whether every closure that transmits is thin-walled: a Slab closure transmits only through its folded diffuse transmission,
 // which is thin (DIFFUSE_TRANSMISSION); a registered kind's transmission enters its object (OP10.4). A surface mixing the two
 // crosses as the thick one does.
@@ -1351,6 +1366,14 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
         }
         return;
     }
+#if !SLAB_SURFACE_TRANSMISSION && PATH_TRACE_PAYLOAD_INTERIOR
+    // A lean hit (PATH_TRACE_PROGRAM_TRANSMITS 0) as a random walk's exit: a surface inside another's medium that does not transmit
+    // ends the walk's path (D136; W251).
+    if ((payload.interiorEvent & PATH_TRACE_INTERIOR_WALK) != 0u) {
+        payload.hitT = -1.0f;
+        return;
+    }
+#endif
 #if SLAB_SURFACE_TRANSMISSION
     // Specular transmission (OP10.9): a back face is seen from inside the object (single-sided walls close their meshes, D144), where a
     // thick closure is the bare interface at 1 / ior; the path's wavelength sets the IOR of a dispersive one.

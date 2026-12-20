@@ -77,7 +77,8 @@ namespace br::render {
 		}
 	} // namespace
 
-	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy) {
+	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy, bool transmits,
+		bool sceneTransmits) {
 		PathTraceProgramLibrary out;
 		std::wstring ns;
 		for (const auto& define : binDefines) {
@@ -94,6 +95,7 @@ namespace br::render {
 		out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM", L"1");
 		out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_EXPORT", exportName);
 		if (proxy) out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_PROXY", L"1");
+		out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_TRANSMITS", sceneTransmits && (transmits || proxy) ? L"1" : L"0");
 		// A check that the hit groups run: their primary hits glow (pathTrace.lib.hlsl).
 		static const bool tint = [] {
 			const char* value = std::getenv("BR_PT_PROGRAM_TINT");
@@ -103,6 +105,18 @@ namespace br::render {
 		out.library.shaders.push_back({ rhi::ShaderStage::ClosestHit, Narrow(exportName) });
 		out.hitGroup = "PathTraceProgram_" + Narrow(ns);
 		return out;
+	}
+
+	bool PathTraceSceneTransmits() {
+		const auto set = BrMaterialPathTraceProgramSet();
+		return set && set->transmits;
+	}
+
+	bool PathTraceSceneTransmitsIn(const std::vector<std::pair<std::wstring, std::wstring>>& defines) {
+		for (const auto& [name, value] : defines) {
+			if (name == kPathTraceSceneTransmitsDefine) return value != L"0";
+		}
+		return true;
 	}
 
 	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<PathTraceProgramUnion>& unions,
@@ -176,9 +190,13 @@ namespace br::render {
 			std::map<std::vector<std::pair<std::wstring, std::wstring>>, size_t> byDefines;
 			for (const size_t m : sharing[g]) {
 				const PathTraceProgramUnion& programUnion = unions[mains[m].unionIndex];
+				const bool sceneTransmits = PathTraceSceneTransmitsIn(programUnion.leading);
 				for (size_t index = 0; index < programUnion.binDefines.size(); ++index) {
-					PathTraceProgramLibrary library = MakePathTraceProgramLibrary(programUnion.binDefines[index],
-						index < programUnion.proxy.size() && programUnion.proxy[index]);
+					const bool proxy = index < programUnion.proxy.size() && programUnion.proxy[index];
+					const bool transmits = index < programUnion.transmits.size() && programUnion.transmits[index];
+					// A program that transmits makes its scene transmit: none is in a scene that does not.
+					if (transmits && !proxy && !sceneTransmits) continue;
+					PathTraceProgramLibrary library = MakePathTraceProgramLibrary(programUnion.binDefines[index], proxy, transmits, sceneTransmits);
 					if (library.library.path.empty()) continue;
 					const auto [found, added] = byDefines.try_emplace(library.library.defines, work.size());
 					if (added) work.push_back({ g, std::move(library), {} });
@@ -244,6 +262,8 @@ namespace br::render {
 		const auto set = BrMaterialPathTraceProgramSet();
 		const uint64_t mainKey = MainLibraryKey(base);
 		selection.library = mainKey;
+		// The hits' payload layout and lobes follow the main library's scene (D136), even while a new set waits for its graph.
+		const bool sceneTransmits = PathTraceSceneTransmitsIn(base.defines);
 		struct Ready {
 			uint32_t index = 0;
 			bool proxy = false;
@@ -260,7 +280,10 @@ namespace br::render {
 			}();
 			for (const auto& program : set->programs) {
 				if (proxyOnly && !program.proxy) continue;
-				PathTraceProgramLibrary library = MakePathTraceProgramLibrary(program.defines, program.proxy);
+				// A program that transmits in a set the main library was not made for (its graph is being rebuilt for the new scene:
+				// RendererFrameUpdate.cpp): no hit group until then, as the preprocess compiles none for it (its rows take the proxy's).
+				if (program.transmits && !program.proxy && !sceneTransmits) continue;
+				PathTraceProgramLibrary library = MakePathTraceProgramLibrary(program.defines, program.proxy, program.transmits, sceneTransmits);
 				if (library.library.path.empty()) continue;
 				const uint64_t key = LibraryKey(mainKey, library.library);
 				const auto found = m_shared->libraries.find(key);

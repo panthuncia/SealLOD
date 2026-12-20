@@ -473,6 +473,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	std::vector<std::pair<uint32_t, std::string>> coverageFlags; // programmable coverage's bucket flags (OP6.3b), and names
 	std::vector<std::vector<org::modules::PipelineShaderDefine>> pathTraceDefines; // each program's bin defines (stage 9), and
 	std::vector<bool> pathTraceProxy;                                              // whether it is the proxy
+	std::vector<bool> pathTraceTransmits;                                          // whether its surface transmits (D136)
 	std::vector<std::vector<std::string>> pathTraceResources;                      // the resource sets it reads (OP9.7)
 	for (const auto& [hash, source] : programs) {
 		std::string error;
@@ -552,6 +553,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			coverageCases.push_back(source);
 		pathTraceDefines.push_back(programDefines);
 		pathTraceProxy.push_back(false);
+		pathTraceTransmits.push_back(source.transmits);
 		pathTraceResources.push_back(source.resources);
 		defines.push_back(std::move(all));
 		names.push_back(source.fileName);
@@ -567,6 +569,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			std::vector<org::modules::PipelineShaderDefine> all = programDefines;
 			pathTraceDefines.push_back(programDefines);
 			pathTraceProxy.push_back(true);
+			pathTraceTransmits.push_back(true);
 			pathTraceResources.emplace_back();
 			all.push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" }); // as the table registers the proxy (BrMaterialPrograms.cpp)
 			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL", L"PSO_CLOD_RAY_HIT" }) {
@@ -716,18 +719,24 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	// recorded pipeline that traces CLod's BVH (CLodRtHitShader) compiled again with its defines ahead of its own, as the runtime
 	// declares them (CLodRtHitDefines). No case: no dispatch, and those pipelines stay as recorded. The path tracer's library takes
 	// the same defines first (below; PathTracePass.h MakePathTraceState).
+	// D173: the ray hit defines end with BR_RAY_TRANSLUCENT_ROWS (BrMaterialRayHitDefines), whether any row is ray translucent, which
+	// a launch's scene decides and changes at runtime: every recorded ray pass is compiled for both values, with or without a dispatch.
 	std::string error;
-	std::vector<std::pair<std::wstring, std::wstring>> leading;
-	if (const auto dispatch = br::render::WriteContentCoverageDispatch(coverageCases, error)) {
-		result.coverageCases = dispatch->cases.size();
-		result.coverageDispatch = dispatch->includePath;
-		for (auto& define : br::render::BrMaterialCoverageDispatchDefines(*dispatch)) leading.emplace_back(std::move(define.name), std::move(define.value));
-		InitializeShaderArtifactCompiler();
-		result.coverageRayBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithLeadingDefines(leading,
-			[](const ShaderInfo& compute) { return br::render::CLodRtHitShader(compute.filename, compute.target); });
+	const auto coverageDispatch = br::render::WriteContentCoverageDispatch(coverageCases, error);
+	if (coverageDispatch) {
+		result.coverageCases = coverageDispatch->cases.size();
+		result.coverageDispatch = coverageDispatch->includePath;
 	} else if (!error.empty()) {
 		spdlog::error("Content material programs: no coverage dispatch: {}", error);
 		result.derivedFailures.push_back("coverage dispatch: " + error);
+	}
+	std::array<std::vector<std::pair<std::wstring, std::wstring>>, 2> rayLeadings;
+	for (std::size_t translucent = 0; translucent < rayLeadings.size(); ++translucent) {
+		for (auto& define : br::render::BrMaterialRayHitDefines(coverageDispatch.get(), translucent != 0u))
+			rayLeadings[translucent].emplace_back(std::move(define.name), std::move(define.value));
+		InitializeShaderArtifactCompiler();
+		result.coverageRayBundles += PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithLeadingDefines(rayLeadings[translucent],
+			[](const ShaderInfo& compute) { return br::render::CLodRtHitShader(compute.filename, compute.target); });
 	}
 
 	// The terrain RVT's host bake under the land form: every recorded page generation pipeline (the custom form's, which
@@ -788,10 +797,17 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			std::ranges::sort(names);
 			if (std::ranges::find(unions, names) == unions.end()) unions.push_back(std::move(names));
 		}
-		pathTraceUnions = unions;
-		for (const auto& names : unions) {
-			auto& pathTraceLeading = pathTraceLeadings.emplace_back(leading);
-			for (auto& define : br::render::BrProviderResourceSlotDefines(names)) pathTraceLeading.emplace_back(std::move(define.name), std::move(define.value));
+		// Each union once per ray hit variant (D173) and per scene transmission (PATH_TRACE_SCENE_TRANSMITS, D136): the closest hits
+		// key on the main library's slot list, not its defines.
+		for (const auto& rayLeading : rayLeadings) {
+			for (const auto& names : unions) {
+				for (const wchar_t* transmits : { L"0", L"1" }) {
+					pathTraceUnions.push_back(names);
+					auto& pathTraceLeading = pathTraceLeadings.emplace_back(rayLeading);
+					for (auto& define : br::render::BrProviderResourceSlotDefines(names)) pathTraceLeading.emplace_back(std::move(define.name), std::move(define.value));
+					pathTraceLeading.emplace_back(br::render::kPathTraceSceneTransmitsDefine, transmits);
+				}
+			}
 		}
 	}
 
@@ -810,6 +826,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 				if (!covered) continue;
 				programUnion.binDefines.push_back(pathTraceDefines[i]);
 				programUnion.proxy.push_back(pathTraceProxy[i]);
+				programUnion.transmits.push_back(pathTraceTransmits[i]);
 			}
 			if (programUnion.binDefines.empty()) continue;
 			programUnion.leading = pathTraceLeadings[u];

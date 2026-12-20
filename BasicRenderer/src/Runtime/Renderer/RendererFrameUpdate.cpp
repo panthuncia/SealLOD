@@ -42,6 +42,7 @@
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Programs/BrProviderResources.h"
+#include "Lighting/PathTracing/PathTracePrograms.h"
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Integrations/CLod/BrCLodInstanceChanges.h"
 #include "Runtime/Resources/ResourceManager.h"
@@ -302,6 +303,28 @@ void Renderer::Update(float elapsedSeconds) {
             // Its raster buckets declare the provider resource sets while there is a dispatch.
             br::render::RefreshBrCLodRasterInterface();
             if (!first) RequestGraphRebuild(std::format("material coverage dispatch {:016x}", id));
+        }
+    }
+    // O(1): whether any material row is ray translucent (D173: BR_RAY_TRANSLUCENT_ROWS in CLodRtHitDefines) changed. The ray passes'
+    // pipelines are declared again by a new graph; until it is attached, a translucent row's hits take its coverage as a test.
+    {
+        static int translucentRows = -1;
+        const int now = br::render::BrMaterialRayTranslucentRows() ? 1 : 0;
+        if (now != translucentRows) {
+            const bool first = translucentRows < 0 && !currentRenderGraph;
+            translucentRows = now;
+            if (!first) RequestGraphRebuild(std::format("material ray translucent rows {}", now != 0 ? "present" : "absent"));
+        }
+    }
+    // O(1): whether any program the path tracer gives a hit group transmits changed (D136: PATH_TRACE_SCENE_TRANSMITS, which
+    // MakePathTraceState reads). A new graph makes the path tracer's state again.
+    {
+        static int sceneTransmits = -1;
+        const int now = br::render::PathTraceSceneTransmits() ? 1 : 0;
+        if (now != sceneTransmits) {
+            const bool first = sceneTransmits < 0 && !currentRenderGraph;
+            sceneTransmits = now;
+            if (!first) RequestGraphRebuild(std::format("path tracer programs {} transmission", now != 0 ? "with" : "without"));
         }
     }
     // O(1) but for a growth: the material programs' provider resource sets grew (OP8.2, BrProviderResources.h): a program reading

@@ -124,7 +124,8 @@ namespace br::render {
 		// Ray hits through programmable coverage (OP6.3c; include/materials/clodHostRayMaterial.hlsli): the program table's
 		// coverage dispatch, and the program host's reads (not its footprint feedback), which every tracing pass declares, so
 		// a pass declared before the dispatch changes still binds what a pipeline compiled with it reads.
-		services.rayHitDefines = [] { return BrMaterialCoverageDispatchDefines(); };
+		// Then whether any row is ray translucent (D173: BR_RAY_TRANSLUCENT_ROWS), whose change also rebuilds the graph.
+		services.rayHitDefines = [] { return BrMaterialRayHitDefines(); };
 		// With a coverage dispatch, they also declare the provider resource sets (OP9.2): a case reading a record list or a view
 		// reads it in the hit tests as in the rasterizers (clod.material.raster) and the material evaluation. The dispatch's change
 		// and the sets' growth both rebuild the graph, so a pass declares the sets of the dispatch its pipelines compile with.

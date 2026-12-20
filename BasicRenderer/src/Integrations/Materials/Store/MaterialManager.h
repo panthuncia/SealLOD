@@ -367,6 +367,9 @@ private:
 		slab::mg::MaterialRayThrough rayThrough;
 	};
 	std::vector<SlotCoverage> m_slotCoverage;
+	// Each slot's journaled row has CLOD_RASTER_FLAG_RAY_TRANSLUCENT, and how many do (D173: BrMaterialRayTranslucentRows).
+	std::vector<uint8_t> m_slotRayTranslucent;
+	int64_t m_rayTranslucentRows = 0;
 	void SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage);
 	// The program table's raster key for the slot (OP6.5): the program's (alphaTest, twoSided) when they give other raster flags
 	// than the material's technique, else none.

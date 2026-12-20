@@ -202,8 +202,8 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
         { "PathTraceGeneralRadiance", "PathTraceUnboundClosestHit", "PathTraceRadianceAnyHit" },
         { "PathTraceGeneralShadow", "", "PathTraceShadowAnyHit" },
     };
-    // pathTrace.lib.hlsl: PathTracePayload, 23 words, 32 when a registered kind transmits (SLAB_SURFACE_TRANSMISSION: the Slab
-    // kind does since OP10.5; OP10.6's subsurface medium added 4; OP10.9's wavelength 1, 32). A maximum, so the larger size serves both.
+    // pathTrace.lib.hlsl: PathTracePayload, 32 words (PATH_TRACE_PAYLOAD_INTERIOR: OP10.4's interiors, OP10.6's subsurface medium,
+    // OP10.9's wavelength), whether the scene's programs transmit or not (D136). A maximum, so a smaller layout would fit too.
     state->recipe.maxPayloadBytes = 128u;
     // The BVH's alpha-tested CLAS may carry opacity micromaps (ICLodRayTracingSystem::RequestOpacityMicromaps), where the
     // device has them: a pipeline that allows them can't be created below ray tracing tier 1.2.
@@ -222,6 +222,10 @@ inline std::shared_ptr<PathTraceState> MakePathTraceState() {
     // so a program's closest hit that reads them finds them in its slot list. After the coverage dispatch's, as the preprocess
     // compiles it. A new set rebuilds the graph, which makes a new state.
     for (auto& define : br::render::BrProviderResources()->slotDefines) state->recipe.defines.emplace_back(std::move(define.name), std::move(define.value));
+    // Whether any program of the scene transmits (pathTrace.lib.hlsl PATH_TRACE_SCENE_TRANSMITS, D136): ray generation's interiors,
+    // random walk and dispersion only then. After the slot defines, as the preprocess compiles it; a change rebuilds the graph
+    // (RendererFrameUpdate.cpp).
+    state->recipe.defines.emplace_back(br::render::kPathTraceSceneTransmitsDefine, br::render::PathTraceSceneTransmits() ? L"1" : L"0");
     state->recipe.debugName = "PathTrace.PSO";
     state->arguments = CreateAliasedUnmaterializedRawBuffer(sizeof(rhi::RayTracingDispatchRaysArguments), true, false);
     state->arguments->SetName("Path trace dispatch arguments");

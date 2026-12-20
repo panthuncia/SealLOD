@@ -151,6 +151,11 @@ bool ClodHostRayThrough(CLodRasterSample sample, float footprintUv, bool testMip
     // The flags alone first, the rest of the row after the program's dispatch: loading the whole row here cost alpha-tested shadow
     // rays 4% more (runs 20261219_182051, 20261219_183629; D173).
     translucent = (ClodHostLoadCoverage(sample.rasterMaterial).rasterFlags & CLOD_RASTER_FLAG_RAY_TRANSLUCENT) != 0u;
+#if defined(BR_RAY_TRANSLUCENT_ROWS) && !BR_RAY_TRANSLUCENT_ROWS
+    // No row of the scene is translucent to rays (BrMaterialRayHitDefines: the pass's variant, D173): the translucency paths of
+    // every caller compile out, as they did before D168.
+    translucent = false;
+#endif
     translucency = (CLodRtTranslucency)0;
     bool covered = false;
     float alpha = 1.0f;
@@ -165,6 +170,11 @@ bool ClodHostRayThrough(CLodRasterSample sample, float footprintUv, bool testMip
         input.instanceRow = record.binding.x - 1u;
         const MaterialsInstanceRow row = rows[input.instanceRow];
         programmed = MaterialsCoverageDispatch(record.coverage.x, MaterialsHostFetch(input, row, 0u), row, covered, alpha);
+    }
+    // An opaque program's test answers alone, before the coverage row is loaded (D136: the path tracer's any-hit on programmable
+    // coverage was 5% slower than before OP10.4 with the load ahead of this branch).
+    if (programmed && !translucent) {
+        return !covered;
     }
 #endif
     const MaterialCoverageInfo coverage = ClodHostLoadCoverage(sample.rasterMaterial);

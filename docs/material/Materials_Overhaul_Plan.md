@@ -2976,7 +2976,29 @@ Fixes the owner asked for before OP11, each with its own gate profile (`scripts/
 - *Cost.* Path tracer on content without blended or transmitting objects +0.4-2.0% (`optical-slab` 12.35 to 12.54 ms,
   `coverage` baked 10.62 to 10.66, programmable 9.63 to 9.73). Raster: RT shadows +10% and the stochastic trace +9-11% on
   alpha-tested content (D173); `avboit` (blended, no rays) unchanged.
-- *Open.* D173, D174.
+- *Open.* D173 (fixed in fix 2), D174.
+
+**2. Unused features cost nothing: D136 (with D147, D156, D162) and D173** (profile `pre11_cost`, run 20261219_200620).
+- *Cause.* Since OP10.5 the Slab kind transmits, so the path tracer compiled transmission into every closest hit and ray
+  generation (`SLAB_SURFACE_TRANSMISSION` 1), and OP10.6-OP10.9 grew it: the walk, the hybrid, interiors, volume, wavelength.
+  Measured apart on `coverage` programmable (path tracer alone): HEAD 10.11 ms, lean closest hits 8.30, lean ray generation as
+  well 7.45. The payload's size measured within noise and keeps one layout (32 words).
+- *Path tracer.* A closest hit compiles transmission only when its program's surface can transmit
+  (`PATH_TRACE_PROGRAM_TRANSMITS`; SlabCore `GeneratedProgram::transmits`); ray generation only when some program of the
+  scene can (`PATH_TRACE_SCENE_TRANSMITS`, from the published program set; a graph rebuild when it changes). The preprocess
+  compiles each main library for both scene values; closest hits key on the slot list, so a lean program's hit is shared by
+  both. W251 (a lean hit ends a walk's path), W252 (field closures count as transmitting; the rebuild's transient).
+- *Ray passes (D173).* The ray hit variant carries `BR_RAY_TRANSLUCENT_ROWS` (`BrMaterialRayHitDefines`, from the rows with
+  `CLOD_RASTER_FLAG_RAY_TRANSLUCENT`); without translucent rows the translucency paths compile out, and an opaque program's
+  coverage answers before the coverage row is loaded. Every ray pass is preprocessed for both values.
+- *Cost.* Path tracer against pre-OP10.4 (BR 6303aa32, interleaved): `coverage` baked +2.0%, programmable +3.2%,
+  `optical-slab` +1.1%; against HEAD -26%. The programmable remainder is the coverage dispatch's case count (five against
+  one, D175). With the features (`optical-transmission-gltf`, `optical-subsurface`): unchanged to 3% faster. Raster:
+  `RayTracedShadowTrace` -8% (back to before D168), `StochasticTrace` -8 to -15%.
+- *Harness.* A pre-side launch no longer adds to the compile manifests (`materials_gate.py` `compile_manifests`): its
+  recipes, made with the pre bundle's defines, were dropped by the next preprocess as "no longer compiles".
+- *Gate.* ctest 58 of 58; the path traced transmission, subsurface, dispersion and blended checks pass; 0 compiles after the
+  `Select` fix (run 20261219_202759). *Open.* D175.
 
 #### References (researched 2026-12-17)
 

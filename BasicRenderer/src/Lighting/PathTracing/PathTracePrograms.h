@@ -35,12 +35,23 @@ namespace org {
 namespace br::render {
 
 	// The library of a program's closest hit, from its bin's defines (BrMaterialProgramDefines), and its hit group's name. Empty
-	// path when the defines name no program.
+	// path when the defines name no program. D136 (pathTrace.lib.hlsl): transmits says the program's surface can transmit
+	// (slab::mg::GeneratedProgram::transmits), so its closest hit compiles the transmission lobe and the interior events
+	// (PATH_TRACE_PROGRAM_TRANSMITS) in a scene that does (sceneTransmits: the main library's PATH_TRACE_SCENE_TRANSMITS). The proxy
+	// stands in for any program, so it compiles them whenever the scene does.
 	struct PathTraceProgramLibrary {
 		RayTracingPipelineRecipe::Library library;
 		std::string hitGroup;
 	};
-	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy);
+	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy, bool transmits,
+		bool sceneTransmits);
+
+	// The path tracer's main library's scene define (pathTrace.lib.hlsl PATH_TRACE_SCENE_TRANSMITS; D136): whether any program of the
+	// published set but the proxy transmits. Ray generation compiles the interiors, the random walk and dispersion only then. MakePathTraceState's defines are followed by it, then by the lens's; the preprocess compiles every
+	// main library for both values. PathTraceSceneTransmitsIn reads it from a library's defines (true when absent).
+	inline constexpr const wchar_t* kPathTraceSceneTransmitsDefine = L"PATH_TRACE_SCENE_TRANSMITS";
+	bool PathTraceSceneTransmits();
+	bool PathTraceSceneTransmitsIn(const std::vector<std::pair<std::wstring, std::wstring>>& defines);
 
 	// The preprocess: each program's closest hit compiled against the path tracer's library, as the runtime asks for it: for each
 	// union (a provider-resource union's programs, D138), the default library, then the library with each of mainDefineSets (the
@@ -56,6 +67,7 @@ namespace br::render {
 	struct PathTraceProgramUnion {
 		std::vector<std::vector<org::modules::PipelineShaderDefine>> binDefines;
 		std::vector<bool> proxy;
+		std::vector<bool> transmits;
 		std::vector<std::pair<std::wstring, std::wstring>> leading;
 	};
 	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<PathTraceProgramUnion>& unions,

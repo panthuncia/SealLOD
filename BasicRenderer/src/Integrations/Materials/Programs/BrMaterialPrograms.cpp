@@ -1,6 +1,7 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -320,6 +321,25 @@ namespace br::render {
 		// Every raster sample field a programmable coverage may read: a ray hit fills the ones its row asks for (record.coverage.y).
 		// Set here, not in the shader: a pass may include clodRasterSample.hlsli before the ray hit hook.
 		return { { kMaterialCoverageDispatchDefine, dispatch.defineValue }, { L"CLOD_HOST_RASTER_SAMPLE_REQUIREMENTS", L"0xFFu" } };
+	}
+
+	namespace {
+		std::atomic<int64_t> g_rayTranslucentRows{ 0 };
+	}
+
+	void AddBrMaterialRayTranslucentRows(int64_t delta) { g_rayTranslucentRows.fetch_add(delta, std::memory_order_relaxed); }
+
+	bool BrMaterialRayTranslucentRows() { return g_rayTranslucentRows.load(std::memory_order_relaxed) > 0; }
+
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialRayHitDefines() {
+		const auto dispatch = BrMaterialCoverageDispatchTarget();
+		return BrMaterialRayHitDefines(dispatch.get(), BrMaterialRayTranslucentRows());
+	}
+
+	std::vector<org::modules::PipelineShaderDefine> BrMaterialRayHitDefines(const BrMaterialCoverageDispatch* dispatch, bool translucentRows) {
+		std::vector<org::modules::PipelineShaderDefine> out = dispatch ? BrMaterialCoverageDispatchDefines(*dispatch) : std::vector<org::modules::PipelineShaderDefine>{};
+		out.push_back({ kMaterialRayTranslucentRowsDefine, translucentRows ? L"1" : L"0" });
+		return out;
 	}
 
 	std::shared_ptr<const BrMaterialCoverageDispatch> WriteContentCoverageDispatch(std::span<const slab::mg::GeneratedProgram> cases,
@@ -1709,6 +1729,8 @@ namespace br::render {
 			program.index = index;
 			program.defines = BrMaterialProgramDefines(m_programs[index]->key);
 			program.proxy = index == m_proxyProgram;
+			program.transmits = m_programs[index]->rt && m_programs[index]->rt->source.source.transmits;
+			set->transmits = set->transmits || (program.transmits && !program.proxy && !program.defines.empty());
 			if (!program.defines.empty()) set->programs.push_back(std::move(program));
 		}
 		std::scoped_lock lock(g_pathTraceProgramsMutex);

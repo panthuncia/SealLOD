@@ -3393,6 +3393,11 @@ namespace slab::mg {
 		}
 		std::sort(out.resources.begin(), out.resources.end());
 		out.resources.erase(std::unique(out.resources.begin(), out.resources.end()), out.resources.end());
+		out.transmits = std::any_of(out.surface.closures.begin(), out.surface.closures.end(), [](const HlslClosureSlot &slot) {
+			if (slot.field || (slot.kind != ClosureKind::Slab && KindOf(slot.kind).Transmits())) return true;
+			return std::any_of(slot.extensions.begin(), slot.extensions.end(),
+							   [](ExtensionKind kind) { return KindOf(kind).Interface() == ExtensionInterface::Interior; });
+		});
 		return out;
 	}
 
