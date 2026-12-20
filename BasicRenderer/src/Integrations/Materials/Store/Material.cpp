@@ -554,6 +554,8 @@ void Material::ForEachReferencedTexture(const std::function<void(const std::shar
     for (const auto& additional : m_additionalTextures) visitTexture(additional.binding.texture);
     visitTexture(m_skyrimTextures.softLight.texture);
     visitTexture(m_skyrimTextures.environmentMask.texture);
+    visitTexture(m_skyrimTextures.innerLayer.texture);
+    visitTexture(m_skyrimTextures.backlight.texture);
     // A graph source's images (OP9.5, OP9.6b; CS1b): the program binds them, and a graph-sourced row has no fixed slots. A Skyrim
     // source's are its description's slots, visited above.
     if (m_graphSource && m_graphSource->kind != MaterialGraphSourceKind::Skyrim) {
@@ -672,7 +674,8 @@ MaterialDescription Material::ToCacheDescription() const
     for (TextureAndConstant* slot : { &desc.baseColor, &desc.normal, &desc.aoMap, &desc.heightMap, &desc.metallic, &desc.roughness,
              &desc.emissive, &desc.opacity, &desc.openPBRTextures.coatColor, &desc.openPBRTextures.coatWeight,
              &desc.openPBRTextures.coatRoughness, &desc.openPBRTextures.fuzzColor, &desc.openPBRTextures.fuzzWeight,
-             &desc.openPBRTextures.fuzzRoughness, &desc.skyrimTextures.softLight, &desc.skyrimTextures.environmentMask }) {
+             &desc.openPBRTextures.fuzzRoughness, &desc.skyrimTextures.softLight, &desc.skyrimTextures.environmentMask,
+             &desc.skyrimTextures.innerLayer, &desc.skyrimTextures.backlight }) {
         if (slot->texture && slot->sourceColorSpace == TextureSourceColorSpace::Default) {
             slot->sourceColorSpace = slot->texture->Meta().preferSRGB ? TextureSourceColorSpace::Srgb : TextureSourceColorSpace::Raw;
         }

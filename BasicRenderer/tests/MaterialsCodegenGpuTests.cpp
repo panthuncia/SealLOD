@@ -42,6 +42,7 @@
 #include "Materials/MaterialInstanceData.h"
 #include "Materials/MaterialProgramSources.h"
 #include "Materials/MaterialsMtlx.h"
+#include "MaterialsSkyrim/SkyrimMaterial.h"
 #include "SlabCore/MaterialCompiler.h"
 #include "SlabCore/MaterialDerivatives.h"
 #include "SlabCore/MaterialHlsl.h"
@@ -1374,6 +1375,46 @@ namespace {
 			t.name = "library br_openpbr_surface registered kind, one record parameter";
 			t.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(t));
+		}
+		// The Skyrim library's OP11.5a functions (multilayer parallax, snow, skin, hair, eye), each one br_openpbr_surface call.
+		{
+			namespace sk = slab::mg::library::skyrim;
+			const auto lit = [&](sk::ShaderType type, const char *name) {
+				sk::SkyrimMaterialArguments a;
+				a.name = name;
+				a.surface.base = slot("C:/textures/skyrim_diffuse.png", slab::mg::ColorSpace::SrgbRec709);
+				a.surface.normal.texture = slot("C:/textures/skyrim_normal.png");
+				a.shader.property = sk::ShaderProperty::Lighting;
+				a.shader.type = type;
+				a.shader.flags1 = sk::kFlag1Specular;
+				a.shader.lighting.glossiness = 120.0;
+				return a;
+			};
+			std::vector<sk::SkyrimMaterialArguments> functions;
+			sk::SkyrimMaterialArguments m = lit(sk::ShaderType::MultiLayerParallax, "skyrim multilayer parallax");
+			m.surface.innerLayer = slot("C:/textures/skyrim_inner.png", slab::mg::ColorSpace::SrgbRec709);
+			m.shader.lighting.parallaxInnerLayerThickness = 24.0;
+			m.shader.lighting.parallaxRefractionScale = 0.5;
+			m.shader.lighting.parallaxInnerLayerTextureScale = {2.0, 2.0};
+			functions.push_back(m);
+			functions.push_back(lit(sk::ShaderType::Snow, "skyrim snow"));
+			sk::SkyrimMaterialArguments k = lit(sk::ShaderType::SkinTint, "skyrim skin");
+			k.shader.lighting.skinTintColor = {1.0, 0.85, 0.75};
+			k.surface.softLight = slot("C:/textures/skyrim_sk.png", slab::mg::ColorSpace::SrgbRec709);
+			k.surface.backlight = slot("C:/textures/skyrim_s.png");
+			functions.push_back(k);
+			sk::SkyrimMaterialArguments h = lit(sk::ShaderType::HairTint, "skyrim hair");
+			h.shader.lighting.hairTintColor = {0.6, 0.4, 0.25};
+			functions.push_back(h);
+			sk::SkyrimMaterialArguments e = lit(sk::ShaderType::Eye, "skyrim eye");
+			e.surface.environmentMask = slot("C:/textures/skyrim_cornea.png");
+			functions.push_back(e);
+			for (const sk::SkyrimMaterialArguments &a : functions) {
+				Case c;
+				c.name = std::string("library ") + sk::SkyrimFunctionName(sk::SkyrimFunctionFor(a).built);
+				c.source = sk::BuildSkyrimMaterial(a);
+				cases.push_back(std::move(c));
+			}
 		}
 		return cases;
 	}

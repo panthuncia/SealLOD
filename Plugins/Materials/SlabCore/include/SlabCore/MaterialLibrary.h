@@ -149,6 +149,16 @@ namespace slab::mg::library {
 		std::array<double, 3> baseColor{ 0.8, 0.8, 0.8 };
 		TextureSlot baseColorTexture;
 		bool vertexColor = true; // multiply the base colour by stream color0 (default white)
+		// An inner layer seen through the base (OP11.5a, a host's multilayer parallax): where the base colour texture's alpha is below
+		// 1 its rgb gives way to the inner texture's, mix(base.rgb, inner.rgb, 1 - base.a), read in the base's UV set at
+		// uv * innerLayerScale + innerLayerDepth * (d.t, d.b) / max(|d.n|, 0.05) - innerLayerDepth * innerLayerRefraction * (m.t, m.b),
+		// d the view (camera to sample), t, b, n the coordinate's frame and geometric normal, m the normal map's (absent: none): the
+		// point a ray reaches at the layer's depth (in texture coordinates), shifted by the cover's tilt. Structure when present
+		// (and the base colour texture is); the scale, depth and refraction are values. Not under object triplanar.
+		TextureSlot innerLayerTexture;
+		std::array<double, 2> innerLayerScale{ 1.0, 1.0 };
+		double innerLayerDepth = 0.0;
+		double innerLayerRefraction = 0.0;
 		double metalness = 0.0;
 		TextureSlot metalnessTexture;
 		double roughness = 0.5;
@@ -221,8 +231,9 @@ namespace slab::mg::library {
 		std::array<double, 3> subsurfaceColor{ 0.8, 0.8, 0.8 };
 		std::array<double, 3> subsurfaceRadius{ 1.0, 0.5, 0.25 };
 		double subsurfaceAnisotropy = 0.0;
-		// Thin-walled only (OP11.4b, a host's soft lighting as diffuse transmission): the subsurface colour times the base colour (its
-		// texture and the vertex colour included) with subsurfaceColorFromBase, and times a present texture's rgb. Structure.
+		// The subsurface colour times the base colour (its texture and the vertex colour included) with subsurfaceColorFromBase, and
+		// times a present texture's rgb. Structure. Thin-walled (OP11.4b, a host's soft lighting as diffuse transmission) and
+		// volumetric (OP11.5a, a skin's subsurface map: the local fallback's colour and the medium's).
 		bool subsurfaceColorFromBase = false;
 		TextureSlot subsurfaceColorTexture;
 		// Specular transmission (SPECULAR_TRANSMISSION; OP10.9): weight x (1 - metalness), tinted by transmissionColor, dispersion

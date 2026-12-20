@@ -113,6 +113,8 @@ namespace {
 		f.objectTexelDensity = 0.5;
 		f.environmentMask = Tex("textures/m.dds", 1);
 		f.softLight = Tex("textures/sk.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		f.innerLayer = Tex("textures/inner.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		f.backlight = Tex("textures/s.dds", 1);
 		f.softLightTransmission = true;
 		f.normalAlphaSpecularMask = false;
 		f.glint = true;
@@ -184,9 +186,9 @@ namespace {
 		Require(choose(sk::ShaderType::LodLandscape).selected == F::Land, "land types");
 		for (uint32_t t = 0; t < static_cast<uint32_t>(sk::ShaderType::Count); ++t) {
 			const sk::SkyrimFunctionChoice c = choose(static_cast<sk::ShaderType>(t));
-			const bool built = c.selected == F::Default || c.selected == F::Parallax || c.selected == F::Glow || c.selected == F::EnvironmentMap;
+			const bool built = c.selected != F::Pbr && c.selected != F::Land;
 			Require(c.built == (built ? c.selected : F::Default) && c.fallback == !built,
-				"OP11.4 builds default, parallax, glow and envmap, and says when it falls back");
+				"OP11.5a builds every function but pbr and land, and says when it falls back");
 		}
 		sk::SkyrimMaterialArguments glowFlag;
 		glowFlag.shader.property = sk::ShaderProperty::Lighting;
@@ -347,13 +349,95 @@ namespace {
 		std::printf("[pass] skyrim inputs (OP11.4b)\n");
 	}
 
+	// OP11.5a: skyrim_multilayer_parallax, skyrim_snow, skyrim_skin, skyrim_hair, skyrim_eye.
+	void TestFunctions5a() {
+		using F = sk::SkyrimFunction;
+		const auto lit = [](sk::ShaderType type) {
+			sk::SkyrimMaterialArguments a;
+			a.surface.base = Tex("textures/d.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+			a.surface.normal.texture = Tex("textures/n.dds");
+			a.shader.property = sk::ShaderProperty::Lighting;
+			a.shader.type = type;
+			return a;
+		};
+		const auto graphOf = [](const sk::SkyrimMaterialArguments& a) { return slab::mg::SerializeMaterialGraph(sk::BuildSkyrimMaterial(a)); };
+		const std::string plain = graphOf(lit(sk::ShaderType::Default));
+
+		// Multilayer parallax: the cover always; the inner layer where slot 6 is bound, its depth in the engine's 1/1024 units.
+		sk::SkyrimMaterialArguments m = lit(sk::ShaderType::MultiLayerParallax);
+		Require(sk::SkyrimFunctionFor(m).built == F::MultiLayerParallax && !sk::SkyrimFunctionFor(m).fallback, "MULTILAYERPARALLAX builds its function");
+		m.shader.lighting.parallaxEnvmapStrength = 0.7;
+		library::OpenPBRSurfaceArguments s = sk::SkyrimSurfaceArguments(m);
+		Require(s.coat && std::abs(s.coatWeight - 0.7) < 1e-12 && s.coatIor == sk::kMultiLayerCoverIor && !s.innerLayerTexture.Present(),
+			"the cover alone without slot 6");
+		m.surface.innerLayer = Tex("textures/inner.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		m.shader.lighting.parallaxInnerLayerThickness = 16.0;
+		m.shader.lighting.parallaxRefractionScale = 0.5;
+		m.shader.lighting.parallaxInnerLayerTextureScale = { 2.0, 3.0 };
+		s = sk::SkyrimSurfaceArguments(m);
+		Require(s.innerLayerTexture.file == "textures/inner.dds" && std::abs(s.innerLayerDepth - 16.0 / 1024.0) < 1e-15 && s.innerLayerRefraction == 0.5 &&
+				s.innerLayerScale[1] == 3.0,
+			"the inner layer's read, depth, refraction and scale");
+		const std::string layered = graphOf(m);
+		Require(layered.find("inner_layer_file") != std::string::npos && layered.find("inner_layer_refraction") != std::string::npos, "the inner layer is read");
+
+		// Snow: a glint on the base.
+		s = sk::SkyrimSurfaceArguments(lit(sk::ShaderType::MultiIndexSnow));
+		Require(s.glint && s.glintDensity == sk::kSnowGlintDensity, "snow: the glint");
+
+		// Skin: the tint (SKINTINT only), volumetric subsurface coloured by the base and slot 2, slot 7 as the specular mask.
+		sk::SkyrimMaterialArguments k = lit(sk::ShaderType::SkinTint);
+		k.shader.lighting.skinTintColor = { 0.5, 1.0, 1.0 };
+		k.surface.softLight = Tex("textures/sk.dds", 0, slab::mg::ColorSpace::SrgbRec709);
+		k.surface.backlight = Tex("textures/s.dds");
+		k.surface.softLightTransmission = true;
+		k.shader.flags2 = sk::kFlag2SoftLighting;
+		k.shader.lighting.softLighting = 0.6;
+		s = sk::SkyrimSurfaceArguments(k);
+		const library::OpenPBRSurfaceArguments base = sk::SkyrimSurfaceArguments(lit(sk::ShaderType::Default));
+		Require(std::abs(s.baseColor[0] - 0.5 * base.baseColor[0]) < 1e-12 && s.baseColor[1] == base.baseColor[1], "SKINTINT's tint");
+		Require(s.subsurface && !s.thinWalled && s.subsurfaceWeight == sk::kSkinSubsurfaceWeight && s.subsurfaceColorFromBase &&
+					s.subsurfaceColorTexture.file == "textures/sk.dds" && s.subsurfaceRadius == sk::kSkinSubsurfaceRadius,
+			"skin: volumetric subsurface from the base and the subsurface map, not Q8's thin transmission");
+		Require(s.specularWeightTexture.file == "textures/s.dds" && s.specularWeightNormalAlphaAmount == 0.0, "skin: slot 7 masks the specular");
+		Require(!library::SubsurfaceAvailable() || graphOf(k).find("subsurface_color_file") != std::string::npos, "skin: the subsurface map is read");
+		k.shader.lighting.subsurfaceRolloff = 0.3;
+		Require(std::abs(sk::SkyrimSurfaceArguments(k).subsurfaceWeight - 0.3) < 1e-12, "skin: the rolloff weights the subsurface");
+		sk::SkyrimMaterialArguments face = lit(sk::ShaderType::Face);
+		face.shader.lighting.skinTintColor = { 0.5, 0.5, 0.5 };
+		Require(sk::SkyrimSurfaceArguments(face).baseColor == base.baseColor && sk::SkyrimSurfaceArguments(face).subsurface, "FACE: no tint, subsurface");
+
+		// Hair: the tint and anisotropy along the tangent.
+		sk::SkyrimMaterialArguments h = lit(sk::ShaderType::HairTint);
+		h.shader.lighting.hairTintColor = { 0.5, 0.25, 1.0 };
+		s = sk::SkyrimSurfaceArguments(h);
+		Require(std::abs(s.baseColor[1] - 0.25 * base.baseColor[1]) < 1e-12 && s.anisotropy && s.specularRoughnessAnisotropy == sk::kHairAnisotropy &&
+					s.anisotropyRotationCosSin[0] == 1.0,
+			"hair: tint and anisotropy");
+
+		// Eye: the cornea as a coat, masked by slot 5.
+		sk::SkyrimMaterialArguments e = lit(sk::ShaderType::Eye);
+		e.shader.lighting.eyeCubemapScale = 0.4;
+		e.surface.environmentMask = Tex("textures/m.dds");
+		s = sk::SkyrimSurfaceArguments(e);
+		Require(s.coat && std::abs(s.coatWeight - 0.4) < 1e-12 && s.coatIor == sk::kEyeCorneaIor && s.coatWeightTexture.file == "textures/m.dds" &&
+					!s.specularWeightTexture.Present(),
+			"eye: the cornea coat, masked by slot 5 (not envmap's mask)");
+
+		// Each function is structure of its own; the default with the same block stays as it was.
+		for (const sk::SkyrimMaterialArguments& a : { m, lit(sk::ShaderType::Snow), k, h, e }) {
+			Require(graphOf(a) != plain, std::string(sk::SkyrimFunctionName(sk::SkyrimFunctionFor(a).built)) + " adds structure");
+		}
+		std::printf("[pass] functions 5a\n");
+	}
+
 } // namespace
 
 int main() {
 	int failed = 0;
 	for (const auto& [name, test] : { std::pair{ "round trip", &TestRoundTrip }, std::pair{ "rejects", &TestRejects },
 			 std::pair{ "functions", &TestFunctions }, std::pair{ "build", &TestBuild }, std::pair{ "skyrim_base", &TestSkyrimBase },
-			 std::pair{ "skyrim inputs 4b", &TestSkyrimInputs4b } }) {
+			 std::pair{ "skyrim inputs 4b", &TestSkyrimInputs4b }, std::pair{ "functions 5a", &TestFunctions5a } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

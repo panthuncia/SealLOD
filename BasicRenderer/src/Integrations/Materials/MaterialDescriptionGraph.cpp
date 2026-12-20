@@ -45,6 +45,13 @@ namespace br::materials {
 			return off;
 		}
 
+		// Test switch (OP11.5a): BR_TEST_SKYRIM_5A_OFF=1 lowers OP11.5a's types (multilayer parallax, snow, skin, hair, eye) as the
+		// default and drops slots 6 and 7, so the library lowers as in OP11.4b (read at run time; no cache stores it).
+		bool SkyrimInputs5aOff() {
+			static const bool off = EnvironmentFlag("BR_TEST_SKYRIM_5A_OFF");
+			return off;
+		}
+
 		// Q8's setting (registered by RendererSettings from SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION, off by default); a process without
 		// settings (a preprocessor) reads the variable itself. Read as each material is made: a change applies to materials made
 		// after it.
@@ -570,6 +577,10 @@ namespace br::materials {
 			if (!SkyrimInputs4bOff()) {
 				s.environmentMask = ScalarSlot(m_desc.skyrimTextures.environmentMask, 0);
 				s.softLight = ColorSlot(m_desc.skyrimTextures.softLight);
+				if (!SkyrimInputs5aOff()) {
+					s.innerLayer = ColorSlot(m_desc.skyrimTextures.innerLayer);
+					s.backlight = ScalarSlot(m_desc.skyrimTextures.backlight, 0);
+				}
 				s.softLightTransmission = SkyrimSoftLightTransmission();
 			} else {
 				s.normalAlphaSpecularMask = false;
@@ -700,6 +711,18 @@ namespace br::materials {
 		namespace skyrim = slab::mg::library::skyrim;
 		skyrim::ShaderInputs result = shader;
 		if (SkyrimInputs4bOff() && result.type == skyrim::ShaderType::EnvironmentMap) result.type = skyrim::ShaderType::Default;
+		if (SkyrimInputs5aOff() || SkyrimInputs4bOff()) {
+			switch (result.type) {
+			case skyrim::ShaderType::MultiLayerParallax:
+			case skyrim::ShaderType::Snow:
+			case skyrim::ShaderType::MultiIndexSnow:
+			case skyrim::ShaderType::Face:
+			case skyrim::ShaderType::SkinTint:
+			case skyrim::ShaderType::HairTint:
+			case skyrim::ShaderType::Eye: result.type = skyrim::ShaderType::Default; break; // OP11.5a's functions
+			default: break;
+			}
+		}
 		return result;
 	}
 

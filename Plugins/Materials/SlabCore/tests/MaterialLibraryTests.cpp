@@ -1306,6 +1306,37 @@ namespace {
 		skin.transmission = true; // stays thin under the volumetric subsurface (W232): no INTERIOR
 		skin.transmissionWeight = 0.3;
 		check(skin, { kSubsurfaceExtensionId, kSpecularTransmissionExtensionId });
+		// OP11.5a (a host's skin): the volumetric subsurface's colour from the base and a map; and an inner layer under the base
+		// (multilayer parallax) under a coat.
+		OpenPBRSurfaceArguments mapped = skin;
+		mapped.name = "openpbr volumetric subsurface, mapped colour";
+		mapped.transmission = false;
+		mapped.subsurfaceColor = { 1.0, 1.0, 1.0 };
+		mapped.subsurfaceColorFromBase = true;
+		mapped.subsurfaceColorTexture = Slot("skin_sk.png", ColorSpace::SrgbRec709);
+		check(mapped, { kSubsurfaceExtensionId });
+		Require(SerializeMaterialGraph(BuildOpenPBRSurface(mapped)).find("subsurface_color_file") != std::string::npos,
+			"openpbr volumetric subsurface, mapped colour: the map is read");
+		OpenPBRSurfaceArguments ice = Textured();
+		ice.name = "openpbr inner layer under a coat";
+		ice.innerLayerTexture = Slot("inner.png", ColorSpace::SrgbRec709);
+		ice.innerLayerScale = { 2.0, 3.0 };
+		ice.innerLayerDepth = 0.02;
+		ice.innerLayerRefraction = 0.5;
+		ice.coat = true;
+		ice.coatWeight = 1.0;
+		ice.coatRoughness = 0.1;
+		ice.coatIor = 1.31;
+		check(ice, {});
+		const std::string iceGraph = SerializeMaterialGraph(BuildOpenPBRSurface(ice));
+		Require(iceGraph.find("inner_layer_file") != std::string::npos && iceGraph.find("inner_layer_depth") != std::string::npos,
+			"openpbr inner layer: the inner layer is read at its depth");
+		OpenPBRSurfaceArguments noBase = ice;
+		noBase.baseColorTexture = {};
+		OpenPBRSurfaceArguments noInner = noBase;
+		noInner.innerLayerTexture = {};
+		Require(SerializeMaterialGraph(BuildOpenPBRSurface(noBase)) == SerializeMaterialGraph(BuildOpenPBRSurface(noInner)),
+			"openpbr inner layer: no base colour texture, no inner layer");
 	}
 
 	// With THIN_FILM and ANISOTROPY registered: the extensions build, compile, evaluate as their source and generate HLSL, textured

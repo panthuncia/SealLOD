@@ -295,7 +295,18 @@ namespace slab::mg::library {
 
 				// Base colour B = base_color * texel.rgb * color0.
 				const Port baseTexel = Image("base_color_file", tBaseColor);
-				Port base = Mul(BaseType::Color3, P("base_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8)), Rgb(baseTexel, tBaseColor));
+				std::optional<Port> normal;
+				Port baseRgb = Rgb(baseTexel, tBaseColor);
+				if (a.innerLayerTexture.Present() && a.baseColorTexture.Present() && !a.objectTriplanar) {
+					// The inner layer (OP11.5a): mix(texel.rgb, inner.rgb, 1 - texel.a). Its read needs the normal map first (the cover's
+					// tilt), so programs with an inner layer read the normal here.
+					if (a.normal.texture.Present()) {
+						normal = Normal();
+					}
+					baseRgb = B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", baseRgb), Arg("fg", InnerLayer(tBaseColor, normal)),
+						Arg("mix", Op2("subtract", BaseType::Float, fb.Float(1.0), Channel(baseTexel, tBaseColor.channels[3]))) }));
+				}
+				Port base = Mul(BaseType::Color3, P("base_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8)), baseRgb);
 				if (a.vertexColor) {
 					const Port vc = B::Out(fb.GeomProp("color0", BaseType::Color3, Value::Color3(1.0, 1.0, 1.0)));
 					base = Mul(BaseType::Color3, base, vc);
@@ -311,9 +322,10 @@ namespace slab::mg::library {
 					const TextureSlot& t = a.specularWeightTexture;
 					dielectric = Mul(BaseType::Color3, dielectric, Channel(Image("specular_weight_file", t), t.channels[0]));
 				}
-				std::optional<Port> normal;
 				if (a.specularWeightFromNormalAlpha && a.normal.texture.Present() && !(a.objectTriplanar && !a.normal.objectSpace)) {
-					normal = Normal();
+					if (!normal) {
+						normal = Normal();
+					}
 					// 1 + amount * (alpha - 1): the amount is a value, so a host turns the mask off without another program.
 					const Port amount = P("specular_normal_alpha_amount", BaseType::Float, Value::Float(1.0));
 					const Port alphaLess1 = Op2("subtract", BaseType::Float, Channel(*m_normalTexel, 3), fb.Float(1.0));
@@ -328,6 +340,7 @@ namespace slab::mg::library {
 				const auto sqrtOf = [&](Port in) { return B::Out(fb.Node("sqrt", BaseType::Float, { Arg("in", in) })); };
 				std::optional<std::pair<Port, Port>> thinTransmission; // DIFFUSE_TRANSMISSION's weight and colour
 				std::optional<Port> subsurfaceWeight;                  // SUBSURFACE's weight
+				std::optional<Port> volumeColor;                       // SUBSURFACE's colour when maps make it (OP11.5a)
 				if (optical && a.subsurface && a.thinWalled && DiffuseTransmissionAvailable()) {
 					// Thin-walled (OpenPBR §7): the thin lobe reflects S (1 - g) / 2 and transmits S (1 + g) / 2 of weight w; the extension
 					// takes t = w (1 + g) / 2 of the diffuse through, so the diffuse is ((1 - w) B + w S (1 - g) / 2) / (1 - t).
@@ -351,7 +364,18 @@ namespace slab::mg::library {
 				} else if (optical && a.subsurface && !a.thinWalled && SubsurfaceAvailable()) {
 					// Volumetric (OpenPBR §4.3): the local fallback mix(B, S, w) as the diffuse; the extension carries the medium.
 					const Port w = P("subsurface_weight", BaseType::Float, Value::Float(0.0));
-					const Port s = P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8));
+					Port s = P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8));
+					// OP11.5a (a skin's subsurface map): the colour from the base and a texture, as the thin-walled one takes them; the
+					// fallback's colour and the medium's are the same.
+					if (a.subsurfaceColorFromBase || a.subsurfaceColorTexture.Present()) {
+						if (a.subsurfaceColorFromBase) {
+							s = Mul(BaseType::Color3, s, base);
+						}
+						if (a.subsurfaceColorTexture.Present()) {
+							s = Mul(BaseType::Color3, s, Rgb(Image("subsurface_color_file", a.subsurfaceColorTexture), a.subsurfaceColorTexture));
+						}
+						volumeColor = s;
+					}
 					diffuse = Mul(BaseType::Color3, B::Out(fb.Node("mix", BaseType::Color3, { Arg("bg", base), Arg("fg", s), Arg("mix", w) })), dielectricShare);
 					subsurfaceWeight = Mul(BaseType::Float, w, dielectricShare);
 				}
@@ -443,7 +467,7 @@ namespace slab::mg::library {
 				}
 				if (subsurfaceWeight) {
 					surface = B::Out(fb.Extension(RegisteredExtensionNodeName(SubsurfaceExtension().Name()), surface,
-						{ Arg("weight", *subsurfaceWeight), Arg("color", P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8))),
+						{ Arg("weight", *subsurfaceWeight), Arg("color", volumeColor ? *volumeColor : P("subsurface_color", BaseType::Color3, Value::Color3(0.8, 0.8, 0.8))),
 							Arg("radius", P("subsurface_radius", BaseType::Color3, Value::Color3(1.0, 0.5, 0.25))),
 							Arg("anisotropy", P("subsurface_anisotropy", BaseType::Float, Value::Float(0.0))) },
 						"subsurface"));
@@ -867,6 +891,39 @@ namespace slab::mg::library {
 				m_parallaxSet = h.uvSet;
 			}
 
+			// The inner layer's texel (OP11.5a; OpenPBRSurfaceArguments::innerLayerTexture): read in the base's UV set at
+			// uv * scale + depth * (d.t, d.b) / max(|d.n|, 0.05) - depth * refraction * (m.t, m.b), with the frame Parallax() uses
+			// (the base's coordinate carried through the affine map), d the view and m the normal map's normal when there is one.
+			Port InnerLayer(const TextureSlot& base, const std::optional<Port>& mapped) {
+				const OpenPBRSurfaceArguments& a = m_a;
+				const TextureSlot inner = S(a.innerLayerTexture, Canonical(ColorSpace::SrgbRec709, 0, 1, 2));
+				const Port coordinate = Coordinate(base.uvSet, true, GroupOf(base));
+				const int32_t frameSet = static_cast<int32_t>(a.normal.texture.Present() ? a.normal.texture.uvSet : base.uvSet);
+				const Port t = Geometric("tangent", frameSet);
+				const Port b = Geometric("bitangent", frameSet);
+				const std::array<Port, 6>& m_affine = m_affines[0];
+				const Port tangent = Add(BaseType::Vector3, Mul(BaseType::Vector3, t, m_affine[0]), Mul(BaseType::Vector3, b, m_affine[1]));
+				const Port bitangent = Add(BaseType::Vector3, Mul(BaseType::Vector3, t, m_affine[3]), Mul(BaseType::Vector3, b, m_affine[4]));
+				const Port n = Geometric("normal", -1);
+				const Port view = B::Out(fb.External(kViewDirectionWorld, { BaseType::Vector3, Space::World }, Value::Vector3(0.0, 0.0, 0.0)));
+				const auto dot = [&](Port x, Port y) { return B::Out(fb.Node("dotproduct", BaseType::Float, { Arg("in1", x), Arg("in2", y) })); };
+				const Port depth = P("inner_layer_depth", BaseType::Float, Value::Float(0.0));
+				const Port reach = Op2("divide", BaseType::Float, depth,
+					Op2("max", BaseType::Float, B::Out(fb.Node("absval", BaseType::Float, { Arg("in", dot(view, n)) })), fb.Float(0.05)));
+				Port du = Mul(BaseType::Float, dot(view, tangent), reach);
+				Port dv = Mul(BaseType::Float, dot(view, bitangent), reach);
+				if (mapped) {
+					const Port tilt = Mul(BaseType::Float, depth, P("inner_layer_refraction", BaseType::Float, Value::Float(0.0)));
+					du = Op2("subtract", BaseType::Float, du, Mul(BaseType::Float, dot(*mapped, tangent), tilt));
+					dv = Op2("subtract", BaseType::Float, dv, Mul(BaseType::Float, dot(*mapped, bitangent), tilt));
+				}
+				const auto at = [&](Port v, int32_t i) { return B::Out(fb.Node("extract", BaseType::Float, { Arg("in", v), Arg("index", Value::Integer(i)) })); };
+				const Port u = Add(BaseType::Float, Mul(BaseType::Float, at(coordinate, 0), P("inner_layer_scale_u", BaseType::Float, Value::Float(1.0))), du);
+				const Port v = Add(BaseType::Float, Mul(BaseType::Float, at(coordinate, 1), P("inner_layer_scale_v", BaseType::Float, Value::Float(1.0))), dv);
+				const Port c = B::Out(fb.Node("combine2", BaseType::Vector2, { Arg("in1", u), Arg("in2", v) }));
+				return Rgb(ImageAt("inner_layer_file", inner, c, "inner layer"), inner);
+			}
+
 			// The normal map: decode the swizzled texel to MaterialX's [0, 1] encoding with the green inverted and z rebuilt as asked,
 			// then normalmap with the scale (tangent space) or transformnormal (object space); negate flips the result.
 			Port Normal() {
@@ -1093,6 +1150,13 @@ namespace slab::mg::library {
 			Arg("emission", Color(a.emission)), Arg("emission_file", Value::Filename(a.emissionTexture.file)),
 			Arg("diffuse_roughness", a.diffuseRoughness),
 		};
+		if (a.innerLayerTexture.Present() && a.baseColorTexture.Present() && !a.objectTriplanar) { // OP11.5a
+			args.emplace_back("inner_layer_file", Value::Filename(a.innerLayerTexture.file));
+			args.emplace_back("inner_layer_scale_u", a.innerLayerScale[0]);
+			args.emplace_back("inner_layer_scale_v", a.innerLayerScale[1]);
+			args.emplace_back("inner_layer_depth", a.innerLayerDepth);
+			if (a.normal.texture.Present()) args.emplace_back("inner_layer_refraction", a.innerLayerRefraction);
+		}
 		if (a.specularWeightTexture.Present()) {
 			args.emplace_back("specular_weight_file", Value::Filename(a.specularWeightTexture.file));
 		}
@@ -1128,7 +1192,7 @@ namespace slab::mg::library {
 					std::clamp(a.subsurfaceColor[2], 0.0, 1.0)));
 				args.emplace_back("subsurface_anisotropy", std::clamp(a.subsurfaceAnisotropy, -1.0, 1.0));
 				if (volumeSubsurface) args.emplace_back("subsurface_radius", Color(a.subsurfaceRadius));
-				if (thinSubsurface && a.subsurfaceColorTexture.Present()) {
+				if (a.subsurfaceColorTexture.Present()) { // thin-walled (OP11.4b) and volumetric (OP11.5a)
 					args.emplace_back("subsurface_color_file", Value::Filename(a.subsurfaceColorTexture.file));
 				}
 			}

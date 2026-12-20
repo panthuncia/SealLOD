@@ -81,6 +81,8 @@ struct OpenPBRTextureBindings {
 struct SkyrimTextureBindings {
     TextureAndConstant softLight = {};
     TextureAndConstant environmentMask = {};
+    TextureAndConstant innerLayer = {}; // slot 6: multilayer parallax's inner layer (OP11.5a)
+    TextureAndConstant backlight = {};  // slot 7: a skin's specular map, a back-lit shape's mask (OP11.5a)
 };
 
 // A texture a slab program binds beyond the fixed slots and the OpenPBR coat/fuzz textures: published in the material's

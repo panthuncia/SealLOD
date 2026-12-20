@@ -38,7 +38,8 @@ namespace slab::mg::library::skyrim {
 	// content cache that stores the block names this version beside its own.
 	// 2 (OP11.2b): LightingAttributes::softLighting.
 	// 3 (OP11.4b): SurfaceInputs::environmentMask, softLight, softLightTransmission, normalAlphaSpecularMask.
-	inline constexpr uint32_t kSkyrimArgumentsVersion = 3;
+	// 4 (OP11.5a): SurfaceInputs::innerLayer, backlight.
+	inline constexpr uint32_t kSkyrimArgumentsVersion = 4;
 
 	// BSLightingShaderProperty's shader types, in the game's order (BRNifly main.cpp kLightingShaderTypeNames).
 	enum class ShaderType : uint32_t {
@@ -230,6 +231,11 @@ namespace slab::mg::library::skyrim {
 		// colour of Q8's transmission, rgb).
 		TextureSlot environmentMask;
 		TextureSlot softLight;
+		// OP11.5a: slot 6's inner layer (skyrim_multilayer_parallax, rgb) and slot 7's map (a skin's specular map, channels[0];
+		// the back-light mask of a back-lit shape, not read: W282). On FACE and SKINTINT, slot 2 (softLight above) is the skin's
+		// subsurface map.
+		TextureSlot innerLayer;
+		TextureSlot backlight;
 		// Q8 (provisional): soft, rim and back lighting as thin-walled diffuse transmission, when the host turns it on (SARP's
 		// setting, off by default: BasicRenderer's skyrimSoftLightTransmission).
 		bool softLightTransmission = false;
@@ -274,7 +280,9 @@ namespace slab::mg::library::skyrim {
 	bool operator==(const SurfaceInputs& a, const SurfaceInputs& b);
 	bool operator==(const SkyrimMaterialArguments& a, const SkyrimMaterialArguments& b);
 
-	// The library's functions (§11.8.3.1). OP11.2 builds Default only.
+	// The library's functions (§11.8.3.1). Built: default, parallax, glow (OP11.4a), envmap (OP11.4b), multilayer parallax, snow,
+	// skin, hair and eye (OP11.5a). Pbr lowers as the default (its values are the surface part's) until OP11.5b; land is the
+	// terrain module's.
 	enum class SkyrimFunction : uint8_t {
 		Default = 0,
 		Parallax,
@@ -311,14 +319,37 @@ namespace slab::mg::library::skyrim {
 	};
 	std::optional<SkyrimRowFlags> SkyrimRowFlagsFor(const ShaderInputs& shader);
 
+	// The functions' provisional constants (OP11.5a, owner away; Materials_Overhaul_Plan.md §13 "OP11.5a choices").
+	inline constexpr double kMultiLayerDepthUnit = 1.0 / 1024.0; // texture coordinates per unit of inner-layer thickness (the engine's)
+	inline constexpr double kMultiLayerCoverIor = 1.31;           // ice
+	inline constexpr double kMultiLayerCoverRoughness = 0.1;      // the cover without the specular flag
+	inline constexpr double kSnowGlintDensity = 2.0e7;            // per UV area (the glint demo's sparse density)
+	inline constexpr double kSnowGlintMicroRoughness = 0.02;
+	inline constexpr double kSkinSubsurfaceWeight = 0.5;          // without a rolloff (Skyrim's NIFs carry none: W268)
+	inline constexpr std::array<double, 3> kSkinSubsurfaceRadius{ 0.0037, 0.0014, 0.0007 }; // metres (human skin's mean free path)
+	inline constexpr double kHairAnisotropy = 0.8;
+	inline constexpr double kEyeCorneaIor = 1.376;
+	inline constexpr double kEyeCorneaRoughness = 0.02;
+
 	// skyrim_default's version: its body is br_openpbr_surface's call, so it is that function's version.
 	inline constexpr uint32_t kSkyrimDefaultVersion = kOpenPBRSurfaceVersion;
 
 	// The block lowered to br_openpbr_surface's arguments: the surface part (OP11.2's lowering of a NIF material), then, with a
 	// lighting shader part, skyrim_base's values over it (roughness from glossiness, F0 from specular colour and strength masked by
 	// the normal map's alpha, emission from the emissive colour and the glow map, sides from the double-sided flag, soft lighting
-	// as transmission when the host turns it on) and skyrim_envmap's (F0 times the environment mask and scale). Exposed for a
-	// host's proxy arguments and tests.
+	// as transmission when the host turns it on) and the built function's (OP11.4b-OP11.5a, provisional values; the plan's §11.8
+	// "As built, OP11.5"):
+	//   skyrim_envmap               F0 times the environment mask and scale;
+	//   skyrim_multilayer_parallax  slot 6's inner layer under the diffuse where its alpha is below 1, at the depth
+	//                               thickness / 1024 (the engine's unit) and the refraction scale, under a dielectric cover (a coat:
+	//                               weight the envmap strength, IOR 1.31, roughness from glossiness with the specular flag);
+	//   skyrim_snow                 a glint on the base's specular (density kSnowGlintDensity);
+	//   skyrim_skin                 SKINTINT's tint on the base; volumetric subsurface, weight the rolloff (else kSkinSubsurfaceWeight),
+	//                               colour the base times slot 2's subsurface map, radius kSkinSubsurfaceRadius; slot 7's specular map
+	//                               in place of the normal map's alpha; no Q8 transmission;
+	//   skyrim_hair                 the hair tint on the base; anisotropic specular, stretched across the tangent (strands along v);
+	//   skyrim_eye                  a coat over the iris (the cornea: weight the eye cubemap scale times slot 5's mask, IOR 1.376).
+	// Exposed for a host's proxy arguments and tests.
 	OpenPBRSurfaceArguments SkyrimSurfaceArguments(const SkyrimMaterialArguments& arguments);
 
 	// The material: one call of the function SkyrimFunctionFor builds.

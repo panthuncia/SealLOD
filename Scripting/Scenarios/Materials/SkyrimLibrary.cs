@@ -12,6 +12,11 @@
 //                 without a mask (the normal's alpha masks); the unmasked specular
 //   soft          OP11.4b, Q8: soft lighting as diffuse transmission without and with the slot-2 soft-light map, back lighting,
 //                 none (the scenario turns the skyrimSoftLightTransmission setting on before the rows load)
+//   multilayer    OP11.5a, skyrim_multilayer_parallax: the inner layer deep and at depth 0, the cover alone, the default
+//   snow          skyrim_snow: SNOW and MULTIINDEXSNOW with specular (the glint), SNOW without, the default with specular
+//   skin          skyrim_skin: SKINTINT with tint, subsurface and specular maps; FACE with the subsurface map; SKINTINT bare; default
+//   hair          skyrim_hair: HAIRTINT tinted and glossy (anisotropic), without specular, very glossy; the default
+//   eye           skyrim_eye: EYE with the cornea mask, without, at cubemap scale 0.3; the default
 // SARP scripts/materials_gate.py (check_skyrim_library) judges the steps: raster against path traced per row, base equal to same.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
@@ -24,10 +29,10 @@
 using System.IO;
 using System.Linq;
 
-[Scenario("skyrim-library", TimeoutSeconds = 60, Description = "Materials OP11.4: the Skyrim library's functions, one row per function or rule.")]
+[Scenario("skyrim-library", TimeoutSeconds = 60, Description = "Materials OP11.4-OP11.5: the Skyrim library's functions, one row per function or rule.")]
 public sealed class SkyrimLibrary : Scenario
 {
-    static readonly string[] Rows = { "base", "same", "default", "glow", "parallax", "alpha", "masks", "soft" };
+    static readonly string[] Rows = { "base", "same", "default", "glow", "parallax", "alpha", "masks", "soft", "multilayer", "snow", "skin", "hair", "eye" };
     const int Spheres = 4;
     static readonly Vec3 Stage = (0.0, 0.5, 0.0);
 

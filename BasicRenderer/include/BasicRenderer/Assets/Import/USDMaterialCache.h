@@ -36,7 +36,8 @@ namespace USDMaterialCache {
 // (slab::mg::library::skyrim::WriteSkyrimMaterialArguments) after the row's description; a replay makes it from the row with
 // the block's shader part (Material::CreateFromGraphSource).
 // Version 18 (OP11.4b): MaterialDescription::skyrimTextures (the soft-light map and the environment mask) after the other bindings.
-inline constexpr std::uint32_t kManifestVersion = 18;
+// Version 19 (OP11.5a): MaterialDescription::skyrimTextures' inner layer and back-light map (slots 6 and 7).
+inline constexpr std::uint32_t kManifestVersion = 19;
 
 struct AssemblyMaterialEntry {
 	CLodCacheLoader::MeshCacheIdentity identity;

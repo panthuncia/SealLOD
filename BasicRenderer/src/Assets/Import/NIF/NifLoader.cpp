@@ -780,7 +780,8 @@ fs::path AssetManifestPath()
 // 57 (OP11.2b): the material's source after its description (WriteMaterialSource: a Skyrim source's argument block, field by
 // field), and OpenPBRMaterialParameters without its padding bytes (D111: payloads of one NIF are byte-identical between runs).
 // 58 (OP11.4b): MaterialDescription::skyrimTextures (the NIF's soft-light map and environment mask) after the registered kind.
-constexpr std::uint32_t kPayloadCacheVersion = 58u;
+// 59 (OP11.5a): skyrimTextures' inner layer and back-light map (slots 6 and 7).
+constexpr std::uint32_t kPayloadCacheVersion = 59u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -941,7 +942,8 @@ std::uint64_t ComputeMaterialHash(const MaterialDescription& desc)
         }
     }
     // The Skyrim slots (OP11.4b), likewise only when bound.
-    for (const TextureAndConstant* binding : { &desc.skyrimTextures.softLight, &desc.skyrimTextures.environmentMask }) {
+    for (const TextureAndConstant* binding : { &desc.skyrimTextures.softLight, &desc.skyrimTextures.environmentMask,
+             &desc.skyrimTextures.innerLayer, &desc.skyrimTextures.backlight }) {
         if (binding->texture || !binding->sourcePath.empty()) {
             HashBinding(hash, *binding);
         }
@@ -2014,6 +2016,9 @@ void WriteMaterialDescription(BinaryWriter& writer, const MaterialDescription& d
     // Version 58: the Skyrim slots the fixed ones do not hold (OP11.4b).
     WriteTextureBinding(writer, desc.skyrimTextures.softLight, TextureSemantic::OpenPBRColor, true);
     WriteTextureBinding(writer, desc.skyrimTextures.environmentMask, TextureSemantic::OpenPBRScalar, false);
+    // Version 59: slots 6 and 7 (OP11.5a).
+    WriteTextureBinding(writer, desc.skyrimTextures.innerLayer, TextureSemantic::OpenPBRColor, true);
+    WriteTextureBinding(writer, desc.skyrimTextures.backlight, TextureSemantic::OpenPBRScalar, false);
 }
 
 // Version 56's fields and version 58's (WriteMaterialDescription).
@@ -2054,7 +2059,9 @@ bool ReadMaterialDescriptionTail(
         desc.extensionKind.parameters.size() <= 64u &&
         ReadTextureBinding(reader, desc.skyrimTextures.softLight, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.skyrimTextures.environmentMask, TextureSemantic::OpenPBRScalar, false, textureSearchRoots,
-            loadMaterialTextures);
+            loadMaterialTextures) &&
+        ReadTextureBinding(reader, desc.skyrimTextures.innerLayer, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
+        ReadTextureBinding(reader, desc.skyrimTextures.backlight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures);
 }
 
 bool ReadMaterialDescription(
@@ -3190,6 +3197,8 @@ PreprocessResult PreprocessNifWithCacheKey(std::string filePath, std::string cac
 			clearTexture(metadata.description.openPBRTextures.fuzzRoughness);
 			clearTexture(metadata.description.skyrimTextures.softLight);
 			clearTexture(metadata.description.skyrimTextures.environmentMask);
+			clearTexture(metadata.description.skyrimTextures.innerLayer);
+			clearTexture(metadata.description.skyrimTextures.backlight);
 			result.materials.push_back(std::move(metadata));
         }
     }

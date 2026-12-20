@@ -50,6 +50,8 @@ namespace USDLoader {
         }
         fn(desc.skyrimTextures.softLight);
         fn(desc.skyrimTextures.environmentMask);
+        fn(desc.skyrimTextures.innerLayer);
+        fn(desc.skyrimTextures.backlight);
     }
 
     template <typename Fn>
@@ -62,6 +64,8 @@ namespace USDLoader {
         }
         fn(desc.skyrimTextures.softLight);
         fn(desc.skyrimTextures.environmentMask);
+        fn(desc.skyrimTextures.innerLayer);
+        fn(desc.skyrimTextures.backlight);
     }
 
     bool IsBlack(const DirectX::XMFLOAT4& value);

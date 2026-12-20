@@ -58,7 +58,8 @@ namespace USDLoader {
 				&material.baseColor, &material.metallic, &material.roughness, &material.emissive, &material.opacity, &material.aoMap,
 				&material.heightMap, &material.normal, &material.openPBRTextures.coatColor, &material.openPBRTextures.coatWeight,
 				&material.openPBRTextures.coatRoughness, &material.openPBRTextures.fuzzColor, &material.openPBRTextures.fuzzWeight,
-				&material.openPBRTextures.fuzzRoughness, &material.skyrimTextures.softLight, &material.skyrimTextures.environmentMask }) {
+				&material.openPBRTextures.fuzzRoughness, &material.skyrimTextures.softLight, &material.skyrimTextures.environmentMask,
+				&material.skyrimTextures.innerLayer, &material.skyrimTextures.backlight }) {
 				if (binding->texture && seen.insert(binding->texture->PipelineCacheKey()).second) textures.push_back(binding->texture);
 			}
 			for (const auto& additional : material.additionalTextures) {

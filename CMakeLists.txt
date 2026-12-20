@@ -513,7 +513,7 @@ if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
         "Plugins/Materials/src/MaterialInstanceData.cpp"
         "Plugins/Materials/src/MaterialDynamicRecord.cpp"
         "Plugins/Materials/src/MaterialProgramSources.cpp")
-    target_link_libraries(MaterialsCodegenGpuTests PRIVATE ORGMaterialsMtlx Microsoft::DirectX-Headers d3d12 dxgi)
+    target_link_libraries(MaterialsCodegenGpuTests PRIVATE ORGMaterialsMtlx ORGMaterials::MaterialsSkyrim Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(MaterialsCodegenGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests" "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/include")
     target_compile_features(MaterialsCodegenGpuTests PRIVATE cxx_std_23)

@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-20, OP11.4b done, uncommitted)
+# Materials overhaul: session handoff (2026-12-20, OP11.5a done, uncommitted)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read §0 first, then
 the rest top to bottom once, then work from the plan. §1 onwards was written at OP10's close-out (2026-12-19) and is
@@ -8,6 +8,17 @@ still accurate except where §0 says otherwise.
 
 ### 0.1 State
 
+- **OP11.5a done, uncommitted (2026-12-20; plan section 11.8 "As built, OP11.5", section 13 "OP11.5a choices", all provisional).**
+  `skyrim_multilayer_parallax` (inner layer under a coat: `br_openpbr_surface` gains an inner layer, structure only when asked),
+  `skyrim_snow` (glint), `skyrim_skin` (volumetric subsurface coloured by slot 2's map; slot 7 specular map), `skyrim_hair`
+  (tint, anisotropy), `skyrim_eye` (masked coat). `kSkyrimArgumentsVersion` 4 (slots 6 and 7), NIF payload 59, USD manifest
+  19, SARP static schema 26. Opened W286-W289 (protocol lacks Skyrim-only maps; attributes not exported; no FACE tint mask;
+  skin radius in metres); D191 opened and closed (not reproduced); W208 and W268 updated. Demo rows multilayer, snow, skin,
+  hair, eye judged; SaveLab look unchanged (references kept), programs 18 to 21. Gate profile `op11_5a` (pre side
+  `BR_TEST_SKYRIM_5A_OFF=1`): run 20261220_113634 (fails only on one census timing sample +4.1% and D60 publication), SaveLab
+  rerun 20261220_114642 10/10 PASS (+0.8%, +1.5%). `build/materials_gate/pre` is OP11.5a's pre tree (run 20261220_113634).
+  Next: OP11.5b (`skyrim_pbr` with the CS PBR record, `kSkyrimArgumentsVersion` 5; the CS PBR closed set within budget, D182
+  (c), W274; W284; D184).
 - **OP11.4b done, uncommitted (2026-12-20; plan §11.8 "As built, OP11.4", §13 "OP11.4b choices", all provisional).** The
   normal-alpha specular mask (structure where a normal is bound, amount a value), `skyrim_envmap` (F0 x scale x slot-5 mask, no
   cubemap: W281), Q8 behind the off-by-default setting `skyrimSoftLightTransmission` / `SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION`
@@ -43,11 +54,11 @@ still accurate except where §0 says otherwise.
   - D177: unchanged. Stochastic's thin-medium pipelines take the driver up to 47.8 s cold (HEAD's 50.3), 0.28 s warm, with no
     DXC compile.
 - **Gate state:**
-  - `build/materials_gate/pre` is OP11.4b's working tree (run 20261220_104849's pre-snapshot; profile `op11_4b`'s pre side
+  - `build/materials_gate/pre` is OP11.5a's working tree (run 20261220_113634's pre-snapshot; profile `op11_5a`'s pre side runs it with `BR_TEST_SKYRIM_5A_OFF=1`). Before: OP11.4b's (run 20261220_104849's pre-snapshot; profile `op11_4b`'s pre side
     runs it with `BR_TEST_SKYRIM_4B_OFF=1`).
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
-- **Disk:** 47 GB free on C: (2026-12-20, after OP11.4b; 41 GB at its low point). The runs directory holds 120 runs.
-- **Next free numbers:** D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+- **Disk:** 43 GB free on C: (2026-12-20, after OP11.5a; 36 GB at its low point, before deleting run 20261220_112428's captures). Before: 47 GB after OP11.4b. The runs directory holds 120 runs.
+- **Next free numbers:** D192 and W290 (OP11.5a added W286-W289 and D191, closed D191). Before that: D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 

@@ -506,6 +506,16 @@ namespace USDLoader {
 			result.skyrimTextures.environmentMask.sourcePath = std::move(path);
 			result.skyrimTextures.environmentMask.channels = { 0 };
 			break;
+		case 6:
+			// The inner layer (skyrim_multilayer_parallax, OP11.5a) or a tint mask; read only by the multilayer parallax type.
+			result.skyrimTextures.innerLayer.sourcePath = std::move(path);
+			result.skyrimTextures.innerLayer.channels = { 0, 1, 2 };
+			break;
+		case 7:
+			// A skin's specular map, or a back-lit shape's back-light mask (OP11.5a; read only by skyrim_skin, W282).
+			result.skyrimTextures.backlight.sourcePath = std::move(path);
+			result.skyrimTextures.backlight.channels = { 0 };
+			break;
 		default:
 			break;
 		}
@@ -612,7 +622,10 @@ namespace USDLoader {
 			// Slot 2 is drawn as emission only by a glow map: the GLOWMAP type or the glow-map flag (D185). On a soft-, rim- or
 			// back-lit shape it is the soft-light map (OP11.4b, Q8's transmission colour), kept in the Skyrim slots.
 			const bool glowMap = shader->value("shaderType", 0u) == 2u || (shaderFlags2 & (1u << 6)) != 0u;
-			const bool softLit = (shaderFlags2 & ((1u << 25) | (1u << 26) | (1u << 27))) != 0u;
+			// On FACE and SKINTINT slot 2 is the skin's subsurface map (skyrim_skin's subsurface colour, OP11.5a), kept in the same
+			// Skyrim slot.
+			const uint32_t shaderType = shader->value("shaderType", 0u);
+			const bool softLit = (shaderFlags2 & ((1u << 25) | (1u << 26) | (1u << 27))) != 0u || shaderType == 4u || shaderType == 5u;
 			if (shader->contains("shaderFlags2") && !glowMap && softLit && !result.emissive.sourcePath.empty()) {
 				result.skyrimTextures.softLight.sourcePath = result.emissive.sourcePath;
 				result.skyrimTextures.softLight.channels = { 0, 1, 2 };
@@ -872,6 +885,8 @@ namespace USDLoader {
 		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzRoughness, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.skyrimTextures.softLight, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.skyrimTextures.environmentMask, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.skyrimTextures.innerLayer, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.skyrimTextures.backlight, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
 		for (auto& additional : result.additionalTextures) {
 			LoadSourcePathTextureBinding(additional.binding, stage,
 				additional.color ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, additional.color, NormalMapConvention::DirectX);

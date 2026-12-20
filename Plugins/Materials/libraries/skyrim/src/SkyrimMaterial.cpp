@@ -266,6 +266,8 @@ namespace slab::mg::library::skyrim {
 			Field(io, s.softLight);               // version 3
 			Field(io, s.softLightTransmission);   // version 3
 			Field(io, s.normalAlphaSpecularMask); // version 3
+			Field(io, s.innerLayer);              // version 4
+			Field(io, s.backlight);               // version 4
 			Field(io, s.glint);
 			Field(io, s.glintDensity);
 			Field(io, s.glintMicroRoughness);
@@ -302,6 +304,71 @@ namespace slab::mg::library::skyrim {
 			Writer w(out);
 			Surface(w, const_cast<SurfaceInputs&>(s)); // Writer reads only
 			return out;
+		}
+
+		std::array<double, 3> Tinted(const std::array<double, 3>& base, const std::array<double, 3>& tint) {
+			return { base[0] * (std::max)(tint[0], 0.0), base[1] * (std::max)(tint[1], 0.0), base[2] * (std::max)(tint[2], 0.0) };
+		}
+
+		// The OP11.5a functions over skyrim_base's arguments (SkyrimSurfaceArguments' comment in the header; provisional values).
+		void ApplyFunction(SkyrimFunction built, const SkyrimMaterialArguments& arguments, bool specular, OpenPBRSurfaceArguments& a) {
+			const SurfaceInputs& s = arguments.surface;
+			const LightingAttributes& l = arguments.shader.lighting;
+			switch (built) {
+			case SkyrimFunction::MultiLayerParallax:
+				// The inner layer under the diffuse where its alpha is below 1, read at the layer's depth and refracted by the
+				// cover's tilt; the cover a dielectric coat (the engine's environment reflection is the renderer's: W281).
+				if (s.innerLayer.Present()) {
+					a.innerLayerTexture = s.innerLayer;
+					a.innerLayerScale = l.parallaxInnerLayerTextureScale;
+					a.innerLayerDepth = (std::max)(l.parallaxInnerLayerThickness, 0.0) * kMultiLayerDepthUnit;
+					a.innerLayerRefraction = (std::max)(l.parallaxRefractionScale, 0.0);
+				}
+				a.coat = true;
+				a.coatWeight = Clamp01(l.parallaxEnvmapStrength);
+				a.coatColor = { 1.0, 1.0, 1.0 };
+				a.coatRoughness = specular ? a.roughness : kMultiLayerCoverRoughness;
+				a.coatIor = kMultiLayerCoverIor;
+				break;
+			case SkyrimFunction::Snow:
+				a.glint = true;
+				a.glintDensity = kSnowGlintDensity;
+				a.glintMicroRoughness = kSnowGlintMicroRoughness;
+				a.glintFilterWidth = 1.0;
+				break;
+			case SkyrimFunction::Skin:
+				if (arguments.shader.type == ShaderType::SkinTint) {
+					a.baseColor = Tinted(a.baseColor, l.skinTintColor);
+				}
+				a.subsurface = true;
+				a.thinWalled = false;
+				a.subsurfaceWeight = l.subsurfaceRolloff > 0.0 ? Clamp01(l.subsurfaceRolloff) : kSkinSubsurfaceWeight;
+				a.subsurfaceColor = { 1.0, 1.0, 1.0 };
+				a.subsurfaceColorFromBase = true;
+				a.subsurfaceColorTexture = s.softLight; // slot 2: the subsurface map
+				a.subsurfaceRadius = kSkinSubsurfaceRadius;
+				a.subsurfaceAnisotropy = 0.0;
+				if (s.backlight.Present()) { // slot 7: the specular map, in place of the normal map's alpha
+					a.specularWeightTexture = s.backlight;
+					a.specularWeightNormalAlphaAmount = 0.0;
+				}
+				break;
+			case SkyrimFunction::Hair:
+				a.baseColor = Tinted(a.baseColor, l.hairTintColor);
+				a.anisotropy = true;
+				a.specularRoughnessAnisotropy = kHairAnisotropy;
+				a.anisotropyRotationCosSin = { 1.0, 0.0 }; // rough along the tangent (u): strands run along v
+				break;
+			case SkyrimFunction::Eye:
+				a.coat = true;
+				a.coatWeight = Clamp01(l.eyeCubemapScale);
+				a.coatColor = { 1.0, 1.0, 1.0 };
+				a.coatRoughness = kEyeCorneaRoughness;
+				a.coatIor = kEyeCorneaIor;
+				a.coatWeightTexture = s.environmentMask; // slot 5: where the cornea is
+				break;
+			default: break;
+			}
 		}
 
 	} // namespace
@@ -353,14 +420,19 @@ namespace slab::mg::library::skyrim {
 		if (arguments.surface.openPBR) {
 			choice.selected = SkyrimFunction::Pbr;
 		}
-		// OP11.4a: default, parallax and glow are built (one br_openpbr_surface call each, SkyrimSurfaceArguments), OP11.4b envmap;
-		// the others lower as the default, counted. The surface part already covers the PBR values (OP11.5's skyrim_pbr) and the
-		// height.
+		// OP11.4a: default, parallax and glow are built (one br_openpbr_surface call each, SkyrimSurfaceArguments), OP11.4b envmap,
+		// OP11.5a multilayer parallax, snow, skin, hair and eye; pbr and land lower as the default, counted. The surface part already
+		// covers the PBR values (OP11.5b's skyrim_pbr) and the height.
 		switch (choice.selected) {
 		case SkyrimFunction::Default:
 		case SkyrimFunction::Parallax:
 		case SkyrimFunction::Glow:
-		case SkyrimFunction::EnvironmentMap: choice.built = choice.selected; break;
+		case SkyrimFunction::EnvironmentMap:
+		case SkyrimFunction::MultiLayerParallax:
+		case SkyrimFunction::Snow:
+		case SkyrimFunction::Skin:
+		case SkyrimFunction::Hair:
+		case SkyrimFunction::Eye: choice.built = choice.selected; break;
 		default: choice.built = SkyrimFunction::Default; break;
 		}
 		choice.fallback = choice.selected != choice.built;
@@ -589,10 +661,11 @@ namespace slab::mg::library::skyrim {
 			// eight programs more in SaveLab).
 			a.specularWeightFromNormalAlpha = s.normalAlphaSpecularMask && a.normal.texture.Present();
 			a.specularWeightNormalAlphaAmount = specular ? 1.0 : 0.0;
+			const SkyrimFunction built = SkyrimFunctionFor(arguments).built;
 			// skyrim_envmap (OP11.4b, Q7 (a), provisional): the environment's reflection is the renderer's own; the mask (slot 5's
 			// first channel) and the scale weight the dielectric's specular, F0 x mask x scale. The cubemap is not read (W281). The
 			// mask, where bound, states the reflective areas in place of the normal map's alpha.
-			if (SkyrimFunctionFor(arguments).built == SkyrimFunction::EnvironmentMap) {
+			if (built == SkyrimFunction::EnvironmentMap) {
 				const double scale = (std::max)(l.environmentMapScale, 0.0);
 				for (double& f : a.dielectricF0) f = std::clamp(f * scale, 0.0, 1.0);
 				if (s.environmentMask.Present()) {
@@ -605,7 +678,7 @@ namespace slab::mg::library::skyrim {
 			// lighting; the colour is the base colour times the soft-light map (slot 2) where bound. Rim power and the backlight
 			// mask are not read (W282).
 			const uint32_t lit = sh.flags2 & (kFlag2SoftLighting | kFlag2RimLighting | kFlag2BackLighting);
-			if (s.softLightTransmission && lit != 0) {
+			if (s.softLightTransmission && lit != 0 && built != SkyrimFunction::Skin) { // skin's own subsurface wins (OP11.5a)
 				const double weight = (sh.flags2 & kFlag2SoftLighting) != 0 ? Clamp01(l.softLighting) : 0.5;
 				if (weight > 0.0) {
 					a.subsurface = true;
@@ -631,6 +704,7 @@ namespace slab::mg::library::skyrim {
 			// Sides (W267, provisional): the NIF's double-sided flag, as the engine draws them, not the diffuse alpha's variation;
 			// a constant alpha below 1 (blended) stays two-sided.
 			a.twoSided = (sh.flags2 & kFlag2DoubleSided) != 0 || s.opacityFactor < 1.0;
+			ApplyFunction(built, arguments, specular, a);
 		}
 		return a;
 	}

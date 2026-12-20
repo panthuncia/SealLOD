@@ -1231,6 +1231,7 @@ SK_F1_PARALLAX_OCCLUSION, SK_F1_ZBUFFER_TEST = 1 << 28, 1 << 31
 SK_F2_ZBUFFER_WRITE, SK_F2_DOUBLE_SIDED, SK_F2_VERTEX_COLORS, SK_F2_GLOW_MAP = 1 << 0, 1 << 4, 1 << 5, 1 << 6
 SK_F2_SOFT_LIGHTING, SK_F2_RIM_LIGHTING, SK_F2_BACK_LIGHTING = 1 << 25, 1 << 26, 1 << 27
 SK_DEFAULT, SK_ENVMAP, SK_GLOWMAP, SK_PARALLAX, SK_PARALLAXOCC = 0, 1, 2, 3, 7
+SK_FACE, SK_SKINTINT, SK_HAIRTINT, SK_SNOW, SK_MULTILAYERPARALLAX, SK_MULTIINDEXSNOW, SK_EYE = 4, 5, 6, 10, 11, 14, 16
 SK_TEXTURES = "textures/skyrim_library/"
 SK_DIFFUSE, SK_NORMAL = SK_TEXTURES + "diffuse.png", SK_TEXTURES + "normal.png"
 
@@ -1247,7 +1248,7 @@ def skyrim_shape(shader_type=SK_DEFAULT, flags1=0, flags2=0, textures=None, alph
 
 
 def skyrim_library_rows():
-    """SkyrimLibrary.cs's rows: four shapes each, the functions OP11.4a builds and the rules they apply."""
+    """SkyrimLibrary.cs's rows: four shapes each, the functions OP11.4 and OP11.5a build and the rules they apply."""
     glow = SK_TEXTURES + "glow.png"
     height = SK_TEXTURES + "height.png"
     leaf = SK_TEXTURES + "leaf.png"
@@ -1255,6 +1256,10 @@ def skyrim_library_rows():
     flat_normal = SK_TEXTURES + "normal_flat.png"
     env_mask = SK_TEXTURES + "envmask.png"
     soft_light = SK_TEXTURES + "softlight.png"
+    layered, inner = SK_TEXTURES + "diffuse_layered.png", SK_TEXTURES + "inner.png"
+    snow = SK_TEXTURES + "snow.png"
+    skin, skin_sk, skin_s = SK_TEXTURES + "skin.png", SK_TEXTURES + "skin_sk.png", SK_TEXTURES + "skin_s.png"
+    hair, iris, cornea = SK_TEXTURES + "hair.png", SK_TEXTURES + "iris.png", SK_TEXTURES + "cornea.png"
     alpha_test = {"flags": 0x20EC | 0x0200, "threshold": 128}
     return {
         # skyrim_default without the specular flag: the surface part's rough dielectric. same: base again (the launch's noise).
@@ -1311,6 +1316,53 @@ def skyrim_library_rows():
             skyrim_shape(flags2=SK_F2_BACK_LIGHTING),
             skyrim_shape(),
         ],
+        # OP11.5a, skyrim_multilayer_parallax: slot 6's inner layer (a dot grid) under the diffuse's transparent stripes, deep
+        # (thickness 24 / 1024, refraction 0.5, inner scale 2) and at depth 0; the cover alone (no slot 6); the default with the
+        # same diffuse (its alpha unread).
+        "multilayer": [
+            skyrim_shape(SK_MULTILAYERPARALLAX, flags1=SK_F1_SPECULAR, textures=[layered, SK_NORMAL, "", "", "", "", inner],
+                         glossiness=300.0, parallaxInnerLayerThickness=24.0, parallaxRefractionScale=0.5,
+                         parallaxInnerLayerTextureScale=[2.0, 2.0], parallaxEnvmapStrength=1.0),
+            skyrim_shape(SK_MULTILAYERPARALLAX, flags1=SK_F1_SPECULAR, textures=[layered, SK_NORMAL, "", "", "", "", inner],
+                         glossiness=300.0, parallaxInnerLayerThickness=0.0, parallaxRefractionScale=0.0,
+                         parallaxInnerLayerTextureScale=[2.0, 2.0], parallaxEnvmapStrength=1.0),
+            skyrim_shape(SK_MULTILAYERPARALLAX, textures=[layered, SK_NORMAL], parallaxEnvmapStrength=1.0),
+            skyrim_shape(textures=[layered, SK_NORMAL]),
+        ],
+        # skyrim_snow: SNOW and MULTIINDEXSNOW with the specular flag (the glint on the specular); SNOW without it; the default with
+        # the same specular.
+        "snow": [
+            skyrim_shape(SK_SNOW, flags1=SK_F1_SPECULAR, textures=[snow, SK_NORMAL], glossiness=60.0, specularStrength=3.0),
+            skyrim_shape(SK_MULTIINDEXSNOW, flags1=SK_F1_SPECULAR, textures=[snow, SK_NORMAL], glossiness=60.0, specularStrength=3.0),
+            skyrim_shape(SK_SNOW, textures=[snow, SK_NORMAL]),
+            skyrim_shape(flags1=SK_F1_SPECULAR, textures=[snow, SK_NORMAL], glossiness=60.0, specularStrength=3.0),
+        ],
+        # skyrim_skin: SKINTINT with a tint, slot 2's subsurface map and slot 7's specular map (bands); FACE with the subsurface
+        # map; SKINTINT without maps; the default with the same specular.
+        "skin": [
+            skyrim_shape(SK_SKINTINT, flags1=SK_F1_SPECULAR, flags2=SK_F2_SOFT_LIGHTING,
+                         textures=[skin, SK_NORMAL, skin_sk, "", "", "", "", skin_s], glossiness=40.0,
+                         skinTintColor=[1.0, 0.85, 0.75]),
+            skyrim_shape(SK_FACE, flags1=SK_F1_SPECULAR, textures=[skin, SK_NORMAL, skin_sk], glossiness=40.0),
+            skyrim_shape(SK_SKINTINT, flags1=SK_F1_SPECULAR, textures=[skin, SK_NORMAL], glossiness=40.0),
+            skyrim_shape(flags1=SK_F1_SPECULAR, textures=[skin, SK_NORMAL], glossiness=40.0),
+        ],
+        # skyrim_hair: HAIRTINT with a tint and glossy specular (anisotropic along the strands); without specular; very glossy; the
+        # default with the first's specular.
+        "hair": [
+            skyrim_shape(SK_HAIRTINT, flags1=SK_F1_SPECULAR, textures=[hair, SK_NORMAL], glossiness=100.0, specularStrength=2.0,
+                         hairTintColor=[0.6, 0.4, 0.25]),
+            skyrim_shape(SK_HAIRTINT, textures=[hair, SK_NORMAL], hairTintColor=[0.6, 0.4, 0.25]),
+            skyrim_shape(SK_HAIRTINT, flags1=SK_F1_SPECULAR, textures=[hair, SK_NORMAL], glossiness=400.0, specularStrength=2.0),
+            skyrim_shape(flags1=SK_F1_SPECULAR, textures=[hair, SK_NORMAL], glossiness=100.0, specularStrength=2.0),
+        ],
+        # skyrim_eye: EYE with slot 5's cornea mask (a band) at cubemap scale 1; without a mask; at scale 0.3; the default.
+        "eye": [
+            skyrim_shape(SK_EYE, flags1=SK_F1_SPECULAR, textures=[iris, SK_NORMAL, "", "", "", cornea], eyeCubemapScale=1.0),
+            skyrim_shape(SK_EYE, flags1=SK_F1_SPECULAR, textures=[iris, SK_NORMAL], eyeCubemapScale=1.0),
+            skyrim_shape(SK_EYE, flags1=SK_F1_SPECULAR, textures=[iris, SK_NORMAL], eyeCubemapScale=0.3),
+            skyrim_shape(flags1=SK_F1_SPECULAR, textures=[iris, SK_NORMAL]),
+        ],
     }
 
 
@@ -1345,6 +1397,17 @@ def skyrim_library_textures():
         "normal_mask.png": rgba_png(size, lambda x, y: (128, 128, 255, 255 if (x * 8 // size) % 2 == 0 else 0)),
         "envmask.png": rgba_png(size, lambda x, y: (255, 255, 255, 255) if (y * 8 // size) % 2 == 0 else (0, 0, 0, 255)),
         "softlight.png": rgba_png(size, lambda x, y: (255, 150, 40, 255)),
+        # OP11.5a: the multilayer diffuse (its alpha 0 on alternate vertical stripes) and the inner layer's dot grid; snow; skin, its
+        # subsurface map (red) and specular map (bands); hair (strands along v); the iris and the cornea mask (a band).
+        "diffuse_layered.png": rgba_png(size, lambda x, y: (200, 215, 230, 255 if (x * 8 // size) % 2 == 0 else 0)),
+        "inner.png": rgba_png(size, lambda x, y: (40, 90, 200, 255) if (x % 16 < 6 and y % 16 < 6) else (220, 235, 245, 255)),
+        "snow.png": rgba_png(size, lambda x, y: (235, 238, 245, 255)),
+        "skin.png": rgba_png(size, lambda x, y: (205, 160, 135, 255)),
+        "skin_sk.png": rgba_png(size, lambda x, y: (230, 70, 50, 255)),
+        "skin_s.png": rgba_png(size, lambda x, y: (255, 255, 255, 255) if (y * 8 // size) % 2 == 0 else (40, 40, 40, 255)),
+        "hair.png": rgba_png(size, lambda x, y: (150, 110, 70, 255) if (x * 32 // size) % 2 == 0 else (110, 80, 50, 255)),
+        "iris.png": rgba_png(size, lambda x, y: (70, 110, 150, 255) if (x * 16 // size) % 2 == 0 else (40, 60, 90, 255)),
+        "cornea.png": rgba_png(size, lambda x, y: (255, 255, 255, 255) if 3 * size // 8 <= y < 5 * size // 8 else (0, 0, 0, 255)),
     }
 
 
