@@ -72,7 +72,7 @@ BasicRenderer's C++ side is `src/Integrations/Stochastic/`. `Plugins/Terrain/` (
 terrain material and its runtime virtual texture (`ORGTerrain::Terrain`, `terrain::MakeExtension` in `Terrain/Terrain.h`), staged
 into `TerrainShaders/`. BasicRenderer keeps the material rows (`src/Terrain/Residency/TerrainManager`), implements
 `shaders/host/terrain/terrain_textures.hlsli` over its texture streaming, adapts samples in `shaders/Include/materials/terrainMaterial.hlsli`,
-and its C++ side is `src/Integrations/Terrain/`. `Plugins/Materials/` (in-tree, not a submodule) is the materials module
+and its C++ side is `src/Integrations/Terrain/`. `Plugins/Materials/` (the ORG-Materials submodule, split out with its history on 2026-12-20) is the materials module
 ([plan](docs/material/Materials_Module_Plan.md)): SlabCore (`Plugins/Materials/SlabCore/`), the program model, GPU rows, surface
 contract, closure-lighting declarations and the classification/evaluation passes (`ORGMaterials::Materials`, `Materials/*.h`), and
 the closure, surface and material-input HLSL, staged into `MaterialsShaders/`; BR implements its host interfaces in

@@ -1,8 +1,0 @@
-<?xml version="1.0"?>
-<materialx version="1.39">
-  <!-- Must fail: a misspelt node category, which MaterialX's validate() alone accepts (no definition of it exists at all). -->
-  <br_slabb name="typo" type="brsurface" />
-  <br_material name="M_unknown_node" type="material">
-    <input name="surface" type="brsurface" nodename="typo" />
-  </br_material>
-</materialx>

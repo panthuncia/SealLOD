@@ -72,3 +72,7 @@
 [submodule "ThirdParty/MaterialX"]
 	path = ThirdParty/MaterialX
 	url = https://github.com/AcademySoftwareFoundation/MaterialX.git
+[submodule "Plugins/Materials"]
+	path = Plugins/Materials
+	url = git@github.com:panthuncia/ORG-Materials.git
+	branch = main
