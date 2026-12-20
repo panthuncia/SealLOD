@@ -3872,6 +3872,27 @@ OP11.5a builds the five legacy functions; OP11.5b builds `skyrim_pbr` and compil
   SaveLab; 12 PASS, the two demo comparisons FAIL on the pbr rows before the fixture fixes, SaveLab post WARN only on its row count varying with load order), 20261220_145438 (demo 12/12),
   20261220_122823 (cost), 20261220_144456 (crops), 20261220_144729 and 145100 (D194's numbers).
 
+#### As built, OP11.6 (costs: not needed; 2026-12-20)
+
+OP11.6 runs only if OP11.4 or OP11.5 failed the 3% rule (§11.8.4). Neither did, so nothing was built. The record:
+
+| Stage | SaveLab `EvaluateMaterialGroupsPass`, post against pre | Run |
+|---|---|---|
+| OP11.2b | within 3% (identical programs) | 20261220_064348 |
+| OP11.4a | census -0.7%, terrain +1.6% | 20261220_092750 |
+| OP11.4b | census +0.3%, +0.4%; terrain +0.1%, +0.5% | 20261220_104849, 20261220_110558 |
+| OP11.5a | census +0.8%, terrain +1.5% (one +4.1% census sample, noise against its second) | 20261220_114642 |
+| OP11.5b | census 1.138 against 1.125 ms (+1.2%; SaveLab has no CS PBR content) | 20261220_142619 |
+
+- *D175 (coverage dispatch case count):* SaveLab binds its 559 alpha-tested rows as class 1, so it has no coverage dispatch
+  cases (only the displacement dispatch, over 2 programs; the close-out's preprocess again: 2 programs). The case count did
+  not grow with Skyrim content, so (c) stands and neither split is taken. It grows only with W278 (vertex alpha in coverage),
+  which is not built; measure D175 again with it.
+- *What failed the rule was kept off, so it binds no default:* Q8's soft-light transmission (census +11%, terrain +3%: the
+  setting stays off, W282) and `skyrim_pbr`'s `Full` structure (2.1x material evaluation, 3.6x path tracing: a test switch,
+  D193). `Exact` costs what the record states; SaveLab has no CS PBR content, and its per-material cost is the demo's (W295).
+- *Cumulative:* the stages' deltas sum to at most about +3.6% on terrain and +1.7% on census, each inside its sample spread.
+  The close-out measured all of OP11 at once ("As built, OP11.7").
 
 #### 11.8.5 Owner questions (decided provisionally as recommended, 2026-12-20, owner away; §13)
 
