@@ -27,6 +27,21 @@ namespace br::render {
 	// (TERRAIN_RVT_TELEMETRY).
 	inline constexpr MaterialBinKey kMaterialProgramHostDebugViews = 1ull << 59;
 	inline constexpr MaterialBinKey kMaterialProgramHostRvtTelemetry = 1ull << 58;
+	// A program's gate variant bin (D193 (b)): the program's instances whose constants close the gates in bits 32-47 (SlabCore's
+	// ClosedGateMask: the generated code skips those layers), listed apart so that one dispatch never mixes code paths. It runs
+	// the program's own pipeline: the gate bits are not shader dimensions (MaterialProgramShaderKey drops them). The program's bin
+	// (no gate bits) holds the instances that close none.
+	inline constexpr MaterialBinKey kMaterialProgramGateVariant = 1ull << 57;
+	inline constexpr unsigned kMaterialProgramGateShift = 32u;
+	inline constexpr MaterialBinKey kMaterialProgramGateMask = 0xFFFFull << kMaterialProgramGateShift;
+	inline constexpr MaterialBinKey MaterialProgramGateBinKey(MaterialBinKey programKey, std::uint32_t closedGates) {
+		return closedGates == 0u ? programKey
+			: programKey | kMaterialProgramGateVariant | ((MaterialBinKey(closedGates) << kMaterialProgramGateShift) & kMaterialProgramGateMask);
+	}
+	// The key of the pipeline a bin runs: its key without the gate variant's bits.
+	inline constexpr MaterialBinKey MaterialProgramShaderKey(MaterialBinKey key) {
+		return key & ~(kMaterialProgramGateVariant | kMaterialProgramGateMask);
+	}
 
 	inline constexpr bool IsMaterialProgramBinKey(MaterialBinKey key) { return (key & kMaterialProgramBinFlag) != 0u; }
 

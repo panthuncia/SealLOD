@@ -14,6 +14,8 @@
 //                   BR_MATERIAL_FORWARD_BUCKET_HELD while held
 //   coverage        (coverage case, raster sample bits) while the row is bound to a programmable coverage (OP6.3c); (0, 0) not
 //   compose         1 while an object drawing the row opted into a Field source: its pixels list for the compose pass (OP7.6)
+//   closedGates     the runtime gates its instance closes (ProgramRuntime::ClosedGates; D193 (b)): the generated code skips those
+//                   layers; the path tracer's reorder hint carries them
 // The raster buckets' flags are Builtin::MaterialPrograms::BucketFlags (one uint per published bucket).
 
 #include "include/cbuffers.hlsli"
@@ -27,7 +29,7 @@ struct BrMaterialRowRecord
     uint2 forwardBuckets;
     uint2 coverage;
     uint compose;
-    uint reserved;
+    uint closedGates;
 };
 
 BrMaterialRowRecord BrLoadMaterialRowRecord(uint materialRow)

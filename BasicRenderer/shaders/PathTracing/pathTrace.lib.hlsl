@@ -508,8 +508,10 @@ void PathTraceWritePrimaryMiss(uint2 pixel, float3 direction, Camera camera)
 // 0 for none). A row whose program has no group there yet takes the proxy's, when the row has a proxy instance
 // (its row record's proxyRow).
 #define PATH_TRACE_PROGRAM_GROUPS UintRootConstant21 // PathTracePass.h: kPathTraceProgramGroupsSlot
-uint PathTraceProgramGroup(uint instanceID, uint instanceIndex, uint clasSlot)
+// closedGates: the gates the hit material's instance closes (the row record's; D193 (b)), for the reorder hint.
+uint PathTraceProgramGroup(uint instanceID, uint instanceIndex, uint clasSlot, out uint closedGates)
 {
+    closedGates = 0u;
     if (PATH_TRACE_PROGRAM_GROUPS == CLOD_RT_PT_NO_DESCRIPTOR)
     {
         return 0u;
@@ -533,6 +535,7 @@ uint PathTraceProgramGroup(uint instanceID, uint instanceIndex, uint clasSlot)
 
     const BrMaterialRowRecord record = BrLoadMaterialRowRecord(row);
     const uint instance = record.binding.x;
+    closedGates = record.closedGates;
     if (instance != 0u)
     {
         StructuredBuffer<uint4> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
@@ -711,8 +714,9 @@ void PathTraceRayGen()
 #endif
         dx::HitObject hit = dx::HitObject::TraceRay(scene, cullFlags | ommFlags, 0xFFu, 0u, 1u, 0u, ray, payload);
         // A hit on a material that renders through a program shades in the program's hit group.
+        uint closedGates = 0u;
         if (hit.IsHit() && hit.GetShaderTableIndex() == 0u) {
-            const uint programGroup = PathTraceProgramGroup(hit.GetInstanceID(), hit.GetInstanceIndex(), hit.GetClusterID());
+            const uint programGroup = PathTraceProgramGroup(hit.GetInstanceID(), hit.GetInstanceIndex(), hit.GetClusterID(), closedGates);
             if (programGroup != 0u) {
                 hit.SetShaderTableIndex(programGroup);
             }
@@ -725,9 +729,10 @@ void PathTraceRayGen()
 #endif
         const bool reorder = (flags & (bounce == 0u ? CLOD_RT_PT_FLAG_REORDER_PRIMARY : CLOD_RT_PT_FLAG_REORDER_SECONDARY)) != 0u;
         if (reorder) {
-            // After the hit group, rays heading the same way are likely to touch the same memory next.
+            // After the hit group, the generated code's path (the gates the material closes, D193 (b): one program's hits that skip
+            // different layers sort apart), then rays heading the same way, which are likely to touch the same memory next.
             const uint octant = (ray.Direction.x < 0.0f ? 1u : 0u) | (ray.Direction.y < 0.0f ? 2u : 0u) | (ray.Direction.z < 0.0f ? 4u : 0u);
-            dx::MaybeReorderThread(hit, octant, 3u);
+            dx::MaybeReorderThread(hit, ((closedGates & 0xFFu) << 3u) | octant, 11u);
         }
         dx::HitObject::Invoke(hit, payload);
 

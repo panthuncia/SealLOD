@@ -204,6 +204,12 @@ namespace materials {
 		}
 		uint32_t ProgramOf(InstanceHandle handle) const { return IsLive(handle) ? m_instances.Rows()[handle.Row()].program : kNoProgram; }
 		uint32_t Uses(InstanceHandle handle) const { return IsLive(handle) ? m_uses[handle.Row()] : 0u; }
+		// The runtime gates its program's generated code closes for the instance (slab::mg::ClosedGateMask of its constant block;
+		// D193 (b)): a host batches instances by it, so a dispatch never mixes the gated code paths. 0 for a stale handle.
+		uint32_t ClosedGates(InstanceHandle handle) const {
+			return IsLive(handle) && handle.Row() < m_closedGates.size() ? m_closedGates[handle.Row()] : 0u;
+		}
+		uint32_t ClosedGates(uint32_t row) const { return row < m_closedGates.size() && Uses(row) != 0u ? m_closedGates[row] : 0u; }
 		// The textures a displacing instance's displacement slice reads, each at kFinestFootprint: a dicer reads the top mip of
 		// the height's resident window at once, before any footprint. Empty for a non-displacing one.
 		std::vector<TextureFootprint> DisplacementTextures(InstanceHandle handle) const;
@@ -303,6 +309,7 @@ namespace materials {
 		std::map<uint64_t, std::vector<std::array<uint32_t, 4>>> m_objectOverlays; // ordered: stable records
 		std::vector<std::vector<float>> m_feedbackOffsets; // per instance row, per role
 		std::vector<std::optional<float>> m_displacementBounds; // per instance row
+		std::vector<uint32_t> m_closedGates;                    // per instance row (ClosedGates)
 		slab::mg::HostValueRanges m_hostValueRanges;            // SetHostValueRanges
 		// Per live row of a displacing program: its instance, to bound again when the host's ranges change.
 		std::unordered_map<uint32_t, slab::mg::Instance> m_displacingInstances;

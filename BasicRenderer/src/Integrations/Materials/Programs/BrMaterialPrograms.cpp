@@ -7,6 +7,7 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_set>
@@ -198,6 +199,19 @@ namespace br::render {
 		// of it is requested or goes live until they do.
 		bool held = false;
 		bool hostEvaluationDebug = false; // its binding's (MaterialProgramBinding::hostEvaluationDebug)
+		// Gate variant bins (D193 (b); MaterialBinKeys.h kMaterialProgramGateVariant), by the gates an instance closes
+		// (ProgramRuntime::ClosedGates): instances whose constants make the generated code skip a layer list apart from the others,
+		// so one dispatch never mixes its code paths. A gate bin runs the program's pipeline and is live once published.
+		struct GateBin {
+			uint32_t bin = UINT32_MAX;
+			bool live = false;
+		};
+		std::map<uint32_t, GateBin> gateBins;
+		// The bin an instance closing `closed` lists under: its gate bin while live, else the program's.
+		uint32_t BinFor(uint32_t closed) const {
+			const auto found = gateBins.find(closed);
+			return closed != 0u && found != gateBins.end() && found->second.live ? found->second.bin : bin;
+		}
 		// The Reyes patch and voxel variants (stage 3f), made at bind (stage 5b): Reyes for a displacing program, voxel for a
 		// program bound to a material row whose CLod geometry has voxels (NoteBrMaterialVoxelGeometryRows).
 		struct GeometryVariant {
@@ -1122,6 +1136,13 @@ namespace br::render {
 				}
 				variant = Program::GeometryVariant{ variant.flag };
 			}
+			for (const auto& [closed, gate] : program->gateBins) {
+				if (gate.bin != UINT32_MAX) {
+					releaseSlot(MaterialProgramGateBinKey(program->key, closed));
+					m_dirty = true;
+				}
+			}
+			program->gateBins.clear();
 			spdlog::info("Material programs: {} retired after {} commits unused; bin {} released", program->rt->name, program->rt->idleCommits,
 				program->bin);
 			for (const auto& bucket : program->forward.buckets) {
@@ -1173,6 +1194,13 @@ namespace br::render {
 			if (!program->rayHitLive && program->rayHit.Ready()) {
 				program->rayHitLive = true;
 				m_dirty = true;
+			}
+			// Its gate variant bins (D193 (b)): live once published (the pipeline is the program's).
+			for (auto& [closed, gate] : program->gateBins) {
+				if (gate.live || gate.bin == UINT32_MAX || !published(MaterialProgramGateBinKey(program->key, closed))) continue;
+				gate.live = true;
+				m_dirty = true;
+				spdlog::info("Material programs: {} gate variant {:#x} (closed gates) live in bin {}", program->rt->name, closed, gate.bin);
 			}
 		}
 		// A displacing program's Reyes variant is made when it is bound, not on demand: a displaced material is a Reyes one.
@@ -1269,16 +1297,36 @@ namespace br::render {
 		// A row whose own program is the proxy's (its generated source is the proxy's, as a blended untextured surface's is
 		// under the path tracer: D186) goes live on it like any other; it used to wait for ever.
 		for (auto it = m_pending.begin(); it != m_pending.end();) {
-			const Program& program = *m_programs[it->program];
+			Program& program = *m_programs[it->program];
 			if (program.held || !program.pipeline.Ready() || !published(program.key)
 				|| it->commits++ < liveDelay) {
 				++it;
 				continue;
 			}
+			// D193 (b): an instance that closes gates lists under the program's gate variant bin for them, acquired here and live
+			// once published; the binding waits for it.
+			const uint32_t closed = m_runtime.ClosedGates(it->instance);
+			if (closed != 0u) {
+				Program::GateBin& gate = program.gateBins[closed];
+				const MaterialBinKey gateKey = MaterialProgramGateBinKey(program.key, closed);
+				if (gate.bin == UINT32_MAX) {
+					gate.bin = acquireSlot(gateKey);
+					if (gate.bin >= m_binRecordWords.size()) m_binRecordWords.resize(gate.bin + 1u, 0u);
+					m_dirty = true;
+				}
+				if (!gate.live && published(gateKey)) {
+					gate.live = true;
+					spdlog::info("Material programs: {} gate variant {:#x} (closed gates) live in bin {}", program.rt->name, closed, gate.bin);
+				}
+				if (!gate.live) {
+					++it;
+					continue;
+				}
+			}
 			for (const uint32_t row : it->materialRows) {
 				if (2u * row + 1u >= m_bindingWords.size()) m_bindingWords.resize(2u * row + 2u, 0u);
 				m_bindingWords[2u * row] = it->instance.Row() + 1u;
-				m_bindingWords[2u * row + 1u] = program.bin;
+				m_bindingWords[2u * row + 1u] = program.BinFor(closed);
 				// The row's live binding holds a use; the one it replaces gives its use back.
 				AddInstanceUse(it->instance);
 				if (const auto live = m_liveRows.find(row); live != m_liveRows.end()) ReleaseInstanceUse(live->second);
@@ -1554,7 +1602,7 @@ namespace br::render {
 	void BrMaterialProgramTable::MoveLiveRow(uint32_t materialRow, ::materials::InstanceHandle instance, uint32_t program) {
 		if (2u * materialRow + 1u >= m_bindingWords.size()) m_bindingWords.resize(2u * materialRow + 2u, 0u);
 		m_bindingWords[2u * materialRow] = instance.Row() + 1u;
-		m_bindingWords[2u * materialRow + 1u] = m_programs[program]->bin;
+		m_bindingWords[2u * materialRow + 1u] = m_programs[program]->BinFor(m_runtime.ClosedGates(instance));
 		AddInstanceUse(instance);
 		if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) ReleaseInstanceUse(live->second);
 		m_liveRows[materialRow] = instance;
@@ -1672,6 +1720,11 @@ namespace br::render {
 			if (program.retired) continue;
 			programPixels[p] = pixelsOf(program.bin);
 			programBinsWithPixels += programPixels[p] != 0u ? 1u : 0u;
+			for (const auto& [closed, gate] : program.gateBins) {
+				const uint32_t pixels = gate.bin != UINT32_MAX ? pixelsOf(gate.bin) : 0u;
+				programPixels[p] += pixels;
+				programBinsWithPixels += pixels != 0u ? 1u : 0u;
+			}
 			for (const auto& variant : program.geometryVariants) {
 				const uint32_t pixels = pixelsOf(variant.bin);
 				programPixels[p] += variant.bin != UINT32_MAX ? pixels : 0u;
@@ -1760,6 +1813,11 @@ namespace br::render {
 		std::vector<ForwardBucketEntry> forwardBuckets(entries.size());
 		std::vector<CoverageEntry> coverageEntries(entries.size());
 		std::vector<uint32_t> rayHitBins(entries.size(), UINT32_MAX);
+		// D193 (b): per row, the gates its instance closes (the path tracer's reorder hint reads them from the row record); per bin,
+		// whether its rows close different gates (a bin mixing the generated code's paths; 0 by construction).
+		std::vector<uint32_t> closedGates(entries.size(), 0u);
+		std::unordered_map<uint32_t, uint32_t> binGates;
+		std::set<uint32_t> mixedBins;
 		{
 			uint32_t forwardLive = 0;
 			uint32_t coverageLive = 0;
@@ -1800,6 +1858,8 @@ namespace br::render {
 				if (entry.instance == 0u || entry.instance - 1u >= instanceRows.size()) continue;
 				const uint32_t programIndex = instanceRows[entry.instance - 1u].program;
 				if (programIndex >= m_programs.size()) continue;
+				closedGates[row] = m_runtime.ClosedGates(entry.instance - 1u);
+				if (const auto [bin, added] = binGates.try_emplace(entry.bin, closedGates[row]); !added && bin->second != closedGates[row]) mixedBins.insert(entry.bin);
 				// Its reflection hits evaluate through the program once its ray hit variant is built (stage 7), in the bin its pixels
 				// use.
 				if (m_programs[programIndex]->rayHitLive) {
@@ -1890,6 +1950,15 @@ namespace br::render {
 			}
 			m_coverageLiveRows = coverageLive;
 			m_rayHitLiveRows = rayHitLive;
+			// The gate bins' evidence (D193 (b)): bins whose rows close gates, and bins whose rows close different ones.
+			uint32_t gatedBins = 0;
+			for (const auto& [bin, gates] : binGates) gatedBins += gates != 0u ? 1u : 0u;
+			const std::array<uint32_t, 3> gateKey{ gatedBins, static_cast<uint32_t>(binGates.size()), static_cast<uint32_t>(mixedBins.size()) };
+			if (gateKey != m_loggedGateBins && gatedBins != 0u) {
+				spdlog::info("Material programs: {} bound bins, {} of them gate variants (rows closing gates); {} bins mix rows closing different gates",
+					gateKey[1], gateKey[0], gateKey[2]);
+				m_loggedGateBins = gateKey;
+			}
 		}
 		uint32_t proxyRows = 1024u;
 		for (const auto& [row, proxyInstance] : m_rowProxies) proxyRows = (std::max)(proxyRows, row + 1u);
@@ -1902,6 +1971,9 @@ namespace br::render {
 				const Program& program = *m_programs[index];
 				if (program.retired) continue;
 				if (program.bin != UINT32_MAX) bins.push_back({ program.bin, index });
+				for (const auto& [closed, gate] : program.gateBins) {
+					if (gate.bin != UINT32_MAX) bins.push_back({ gate.bin, index });
+				}
 				for (const auto& variant : program.geometryVariants) {
 					if (variant.bin != UINT32_MAX) bins.push_back({ variant.bin, index });
 				}
@@ -1928,6 +2000,7 @@ namespace br::render {
 				record.displacement = displacement[row];
 				record.forwardBuckets = forwardBuckets[row];
 				record.coverage = coverageEntries[row];
+				record.closedGates = closedGates[row];
 			}
 			if (row < proxies.size()) record.proxyRow = proxies[row];
 		}

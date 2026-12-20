@@ -115,6 +115,19 @@ includes `materialKernel.hlsli`.
   them. Each block still keeps its own record of emitted values.
 - The reference and the equivalence check do not change: a branch computes what the select computes.
 
+**Runtime gates (generator 20, Cutover D193 (b)).**
+- A `Weight` node's subtree, and an extension whose kind says it is absent at zero weight (`AbsentAtZeroWeight`:
+  subsurface), are built inside `[branch] if (asfloat(kN.c) != 0.0f && ...)` when the weight is a product reaching material
+  constants: any of them zero makes the weight zero. The closure (or extension) is declared before the branch with its
+  default, so a closed gate leaves weight 0, which the kernel prunes.
+- Only nodes exclusive to the gated cone are built inside (as for lazy conditionals); a surface under a parameter-mode
+  `Mix`, a field or custom surface, a fold op or a weights-only slice is not gated.
+- `GeneratedProgram::gates` lists each gate's constant offsets; `ClosedGateMask` gives an instance's mask (bit i: gate i
+  closed). The host bins an instance by program and mask, so a bin never mixes rows taking different paths
+  (`MaterialProgramGateBinKey`); the row record's `closedGates` feeds the path tracer's reorder hint.
+- `SetRuntimeGates(false)` (`BR_TEST_NO_RUNTIME_GATES=1`) turns them off and changes the program key. A program with no
+  gate generates the same text as generator 19.
+
 **Externals.**
 - Dynamic slots (per-frame and per-instance) read `MaterialsHostLoadDynamicRow(s, class, slot offset, row)` and fall back
   to the default when it returns false. The host returns false when the sample has no record or the record does not set

@@ -26,6 +26,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,8 +58,10 @@ namespace slab::mg {
 	// coordinate and before a fold's loop). 18: CS1 (coverage statistics read the kind-aware leaf transmittance,
 	// MaterialsKindLeafTransmittance); 17 is skipped: an uncommitted build of 2026-12-16 wrote generator 17 files
 	// with other bytes, and a generated file is never rewritten. 19: OP10.4 (an extension's parameters are two float4 per slot,
-	// MATERIALS_EXTENSION_PARAMETER_VECTORS, whatever its stored size: eight floats for a one-unit kind, the interior's).
-	inline constexpr uint32_t kHlslGeneratorVersion = 19;
+	// MATERIALS_EXTENSION_PARAMETER_VECTORS, whatever its stored size: eight floats for a one-unit kind, the interior's). 20: D193
+	// (b) (runtime gates, HlslGate: a Weight node's closures and an extension absent at zero weight are evaluated inside a branch
+	// on the material constants that zero their weight).
+	inline constexpr uint32_t kHlslGeneratorVersion = 20;
 
 	// Where an input comes from (MATERIALS_INPUT_* in materialProgram.hlsli).
 	enum class HlslInputSource : uint8_t {
@@ -128,6 +131,7 @@ namespace slab::mg {
 		// parameters in floats (the count its Encode takes).
 		std::vector<ExtensionKind> extensions;
 		std::vector<uint32_t> extensionComponents;
+		std::vector<bool> extensionGated; // per extension: behind a runtime gate (HlslGate; D193 (b))
 		std::vector<HlslPathStep> path;
 	};
 
@@ -146,6 +150,16 @@ namespace slab::mg {
 		OverlayOperator op = OverlayOperator::MixOver;
 		uint32_t preset = 0;
 		FitPlan plan;
+	};
+
+	// A runtime gate (D193 (b)): the generated surface evaluates a layer (a Weight node's closures, or an extension that is absent
+	// at zero weight, ExtensionKindModel::AbsentAtZeroWeight) inside `[branch] if` on material constants, any of which at zero makes
+	// the layer's weight zero: a closed gate leaves its closures at weight 0 (the form prunes them, as it prunes any zero-weight
+	// closure) and its extension off. The condition reads only the instance's constant block, so it is uniform per instance: a
+	// host batches instances by the gates they close (ClosedGateMask) so that one dispatch never mixes code paths.
+	struct HlslGate {
+		std::vector<uint32_t> offsets; // the float slots (bytes, in the material constant block) that must all be non-zero to open it
+		std::string label;			   // the gated node's name, for reports
 	};
 
 	struct HlslOptions {
@@ -210,8 +224,20 @@ namespace slab::mg {
 		// compiles the transmission lobe only for programs that transmit (BasicRenderer: the path tracer's closest hit,
 		// pathTrace.lib.hlsl PATH_TRACE_PROGRAM_TRANSMITS; Materials_Cutover.md D136). Not part of the file or its key.
 		bool transmits = false;
+		// The surface slice's runtime gates (HlslGate), bit i of ClosedGateMask for gate i. Not part of the file's key (the file
+		// holds their conditions).
+		std::vector<HlslGate> gates;
 		std::vector<Diagnostic> diagnostics;
 	};
+
+	// Whether the backend emits runtime gates (HlslGate; on by default). Process-wide, read as each program is generated; off, a
+	// program's file key differs from the gated file's (a test switch: BasicRenderer's BR_TEST_NO_RUNTIME_GATES=1, D193 (b)).
+	void SetRuntimeGates(bool enabled);
+	bool RuntimeGates();
+
+	// The gates of `program` (GeneratedProgram::gates, the first 32) an instance's constant block closes: bit i set when one of
+	// gate i's slots is zero, so the generated code skips that layer. 0: every gate open (or none).
+	uint32_t ClosedGateMask(const GeneratedProgram &program, std::span<const uint8_t> block);
 
 	// The content key of a program's generated file.
 	uint64_t ProgramSourceKey(const ProgramHash &program);

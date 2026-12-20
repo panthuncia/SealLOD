@@ -238,6 +238,8 @@ namespace materials {
 		// The displacement bound: the program's displacement slice over the instance's values.
 		if (row >= m_displacementBounds.size()) m_displacementBounds.resize(row + 1u);
 		m_displacementBounds[row] = BoundOf(program, instance);
+		if (row >= m_closedGates.size()) m_closedGates.resize(row + 1u, 0u);
+		m_closedGates[row] = slab::mg::ClosedGateMask(entry.source.source, instance.block);
 		if (entry.displacementCase != 0u) m_displacingInstances.insert_or_assign(row, instance);
 		else m_displacingInstances.erase(row);
 		// Family data: kept from the instance's family block when it is added; a replacement with a family block refreshes it.

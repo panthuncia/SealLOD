@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <format>
 #include <functional>
 #include <map>
@@ -257,6 +259,7 @@ namespace slab::mg {
 			// each one's parameter floats; staticGlint: the leaf's glint is the literal true (the compiler's ClosureExtensions rule).
 			std::vector<uint32_t> extensions;
 			std::vector<uint32_t> extensionComponents;
+			std::vector<bool> extensionGated; // per extension: behind a runtime gate (D193 (b))
 			bool staticGlint = false;
 			string source; // Merged pending: the other closure's variable
 			string m;	   // Merged pending: the mix weight
@@ -282,10 +285,37 @@ namespace slab::mg {
 		h = Fnv64(h, tag, sizeof(tag) - 1);
 		h = Fnv64(h, &program.value, sizeof(program.value));
 		h = Fnv64(h, &kHlslGeneratorVersion, sizeof(kHlslGeneratorVersion));
+		if (!RuntimeGates()) {
+			const char off[] = "no-runtime-gates";
+			h = Fnv64(h, off, sizeof(off) - 1);
+		}
 		return h;
 	}
 
+	namespace {
+		std::atomic<bool> g_runtimeGates{true};
+	} // namespace
+
+	void SetRuntimeGates(bool enabled) { g_runtimeGates.store(enabled, std::memory_order_relaxed); }
+	bool RuntimeGates() { return g_runtimeGates.load(std::memory_order_relaxed); }
+
 	std::string ProgramSourceFileName(const ProgramHash &program) { return "p_" + Hex16(ProgramSourceKey(program)) + ".hlsli"; }
+
+	uint32_t ClosedGateMask(const GeneratedProgram &program, std::span<const uint8_t> block) {
+		uint32_t mask = 0;
+		for (size_t i = 0; i < program.gates.size() && i < 32; ++i) {
+			for (uint32_t offset : program.gates[i].offsets) {
+				float value = 1.0f;
+				if (size_t{offset} + sizeof(float) <= block.size()) {
+					std::memcpy(&value, block.data() + offset, sizeof(float));
+				}
+				if (value == 0.0f) {
+					mask |= 1u << i;
+				}
+			}
+		}
+		return mask;
+	}
 
 	namespace {
 		// The first words of a generated program file (GenerateProgramHlsl), before its generator version.
@@ -2028,7 +2058,7 @@ namespace slab::mg {
 				const Node &node = m_g.body.nodes[n];
 				const KindSchema &schema = GetKindSchema(node.def);
 				const string c = "cl" + std::to_string(n);
-				Line(std::format("MaterialsClosure {} = MaterialsDefaultClosure();", c));
+				DeclareClosure(c, "MaterialsDefaultClosure()");
 				Line(std::format("{}.kind = {}u;", c, static_cast<uint32_t>(schema.kind)));
 				string medium = "false", glint = "false", glintCoord = "0u";
 				struct RecordPart {
@@ -2463,8 +2493,198 @@ namespace slab::mg {
 
 			string FloatVar(const char *prefix, const string &expr) {
 				const string v = m_gen.Unique(prefix);
-				Line(std::format("const float {} = {};", v, expr));
+				if (m_gateDecls) {
+					// Inside a gate's block (Gated): declared before the outermost gate's branch, which the form reads after it; 0 while
+					// the gate is closed (the weights beneath it are 0 then).
+					m_gateDecls->push_back(std::format("float {} = 0.0f;", v));
+					Line(std::format("{} = {};", v, expr));
+				} else {
+					Line(std::format("const float {} = {};", v, expr));
+				}
 				return v;
+			}
+
+			// --- Runtime gates (D193 (b); MaterialHlsl.h HlslGate) ---
+
+			// A closure variable: declared in place, or inside a gate's block declared before the outermost gate's branch (the form
+			// reads it after the block) and assigned in place.
+			void DeclareClosure(const string &var, const string &init) {
+				if (m_gateDecls) {
+					m_gateDecls->push_back(std::format("MaterialsClosure {} = MaterialsDefaultClosure();", var));
+					Line(std::format("{} = {};", var, init));
+				} else {
+					Line(std::format("MaterialsClosure {} = {};", var, init));
+				}
+			}
+
+			// The float material-constant slots any one of which at zero makes input k of node n zero: through multiplies and dot and
+			// constant nodes. Empty when none is known.
+			void ZeroSlots(NodeId n, uint32_t k, std::set<uint32_t> &out, int depth = 0) const {
+				if (depth > 32 || k == kInvalid) {
+					return;
+				}
+				const Input &in = In(n, k);
+				if (in.source == InputSource::Literal) {
+					const auto slot = m_gen.slotOfLiteral.find(in.literal);
+					if (slot != m_gen.slotOfLiteral.end() && m_gen.program.Constants().slots[slot->second].type == BaseType::Float) {
+						out.insert(slot->second);
+					}
+					return;
+				}
+				const NodeId x = in.port.node;
+				const Node &src = m_g.body.nodes[x];
+				if (src.cls != NodeClass::Value || src.inputCount == 0 || src.outputCount != 1) {
+					return;
+				}
+				const NodeDef &def = GetNodeDef(src.def);
+				if (def.op == Op::Multiply) {
+					for (const char *name : {"in1", "in2"}) {
+						ZeroSlots(x, def.InputIndex(name), out, depth + 1);
+					}
+				} else if (def.op == Op::Dot || def.op == Op::Constant) {
+					ZeroSlots(x, 0, out, depth + 1);
+				}
+			}
+
+			// Whether node n sits beneath a Parameter-mode Mix (whose merge reads both sides' parameters, so neither may be skipped).
+			bool UnderBlend(NodeId n) {
+				if (m_underBlend.empty()) {
+					m_underBlend.assign(m_g.body.nodes.size() + 1, false);
+					for (NodeId x = 0; x < m_g.body.nodes.size(); ++x) {
+						const Node &node = m_g.body.nodes[x];
+						if (node.cls != NodeClass::Mix) {
+							continue;
+						}
+						const std::optional<string> mode = StaticString(x, GetNodeDef(node.def).InputIndex("mode"));
+						if (!mode || *mode != "parameter") {
+							continue;
+						}
+						const std::vector<bool> cone = Cone(x, kInvalid);
+						for (NodeId y = 0; y < cone.size(); ++y) {
+							m_underBlend[y] = m_underBlend[y] || cone[y];
+						}
+					}
+				}
+				return n < m_underBlend.size() && m_underBlend[n];
+			}
+
+			// Whether what input k of n reads can be emitted inside a gate's block: the surface slice, no Parameter-mode Mix above n,
+			// and below it only closures, extensions, layers, weights and mixes no one else reads (field and custom surfaces and folds
+			// keep their place). Value nodes others read are emitted before the branch (GateShared).
+			bool Gateable(NodeId n, uint32_t k) {
+				if (!RuntimeGates() || m_weightsOnly || m_slice != Slice::Surface || k == kInvalid || UnderBlend(n)) {
+					return false;
+				}
+				const std::vector<bool> only = m_gen.Exclusive(n, k);
+				const std::vector<bool> cone = Cone(n, k);
+				for (NodeId x = 0; x < cone.size(); ++x) {
+					if (!cone[x]) {
+						continue;
+					}
+					const Node &node = m_g.body.nodes[x];
+					switch (node.cls) {
+					case NodeClass::Closure:
+					case NodeClass::Extension:
+					case NodeClass::Layer:
+					case NodeClass::Weight:
+						if (!only[x] || m_tree[x] != -2) {
+							return false;
+						}
+						break;
+					case NodeClass::Mix: {
+						const std::optional<string> mode = StaticString(x, GetNodeDef(node.def).InputIndex("mode"));
+						if (!only[x] || m_tree[x] != -2 || (mode && *mode == "parameter")) {
+							return false;
+						}
+						break;
+					}
+					case NodeClass::External:
+						if (m_g.externals[node.external].type.base == BaseType::Surface) {
+							return false;
+						}
+						break;
+					case NodeClass::Custom:
+						if (m_g.customDefs[node.def].IsSurface()) {
+							return false;
+						}
+						break;
+					case NodeClass::Value:
+						if (IsBrFoldCombineOp(GetNodeDef(node.def).op) || GetNodeDef(node.def).op == Op::BrFoldMix) {
+							return false;
+						}
+						break;
+					default: break;
+					}
+				}
+				return true;
+			}
+
+			// The value nodes input k of n reads that others read too: emitted before the gate's branch.
+			void GateShared(NodeId n, uint32_t k) {
+				const std::vector<bool> only = m_gen.Exclusive(n, k);
+				const std::vector<bool> cone = Cone(n, k);
+				for (NodeId x = 0; x < cone.size(); ++x) {
+					if (cone[x] && !only[x] && m_g.body.nodes[x].cls != NodeClass::Closure) {
+						Emit(x);
+					}
+				}
+			}
+
+			// The gate's condition over its slots, and its entry in the program's gates (one per distinct slot set).
+			string GateCondition(const std::set<uint32_t> &slots, const string &label) {
+				HlslGate gate;
+				gate.label = label;
+				string condition;
+				for (uint32_t s : slots) {
+					const ConstantSlot &slot = m_gen.program.Constants().slots[s];
+					const string read = SlotRead(slot.type, slot.offset, [this](uint32_t r) {
+						m_rows.insert(r);
+						return "k" + std::to_string(r);
+					});
+					condition += (condition.empty() ? "" : " && ") + std::format("{} != 0.0f", read);
+					gate.offsets.push_back(slot.offset);
+				}
+				std::vector<HlslGate> &gates = m_gen.out.gates;
+				if (std::none_of(gates.begin(), gates.end(), [&](const HlslGate &g) { return g.offsets == gate.offsets; })) {
+					gates.push_back(std::move(gate));
+				}
+				return condition;
+			}
+
+			// Emits build() inside `[branch] if (condition)`. Variables it declares stay in the block, except closure and float
+			// variables (DeclareClosure, FloatVar), which go before the outermost gate's branch. Implicit inputs first read in the
+			// block are forgotten after it; lazy conditionals inside fuse only with each other (the block is id's).
+			void Gated(NodeId id, const string &condition, const std::function<void()> &build) {
+				string outer = std::move(body);
+				body.clear();
+				std::vector<string> decls;
+				const bool outermost = m_gateDecls == nullptr;
+				if (outermost) {
+					m_gateDecls = &decls;
+				}
+				const std::map<string, string> implicit = m_implicit;
+				const NodeId block = m_block;
+				const int side = m_side;
+				m_indent += "\t";
+				m_block = id;
+				m_side = 0;
+				build();
+				m_indent.pop_back();
+				m_block = block;
+				m_side = side;
+				m_implicit = implicit;
+				string inner = std::move(body);
+				body = std::move(outer);
+				if (outermost) {
+					m_gateDecls = nullptr;
+					for (const string &d : decls) {
+						Line(d);
+					}
+				}
+				Line(std::format("[branch] if ({})", condition));
+				Line("{");
+				body += inner;
+				Line("}");
 			}
 
 			int Tree(const Input &in) {
@@ -2519,7 +2739,25 @@ namespace slab::mg {
 				case NodeClass::Weight: {
 					const NodeDef &def = GetNodeDef(node.def);
 					const uint32_t kw = def.InputIndex("weight");
-					const int a = Tree(In(n, def.InputIndex("in")));
+					const uint32_t ki = def.InputIndex("in");
+					// A runtime gate (D193 (b)): the weight first, then what it weighs inside a branch on the material constants that
+					// zero it; closed, its closures keep weight 0 and are pruned.
+					std::set<uint32_t> zero;
+					if (In(n, ki).source == InputSource::Connection && Gateable(n, ki)) {
+						ZeroSlots(n, kw, zero);
+					}
+					if (!zero.empty()) {
+						const string w = FloatVar("sw", "MaterialsWeight01(" + Bcast(Raw(n, kw), InType(n, kw), BaseType::Float) + ")");
+						GateShared(n, ki);
+						const string condition = GateCondition(zero, node.name);
+						int a = -1;
+						Gated(n, condition, [&] { a = Tree(In(n, ki)); });
+						if (a < 0) {
+							return -1;
+						}
+						return Weight(a, w, Identity(n, kw), false);
+					}
+					const int a = Tree(In(n, ki));
 					if (a < 0) {
 						return -1;
 					}
@@ -2633,40 +2871,65 @@ namespace slab::mg {
 				}
 				const uint32_t k = static_cast<uint32_t>(t.extensions.size());
 				uint32_t components = 0;
+				bool gated = false;
 				t.label = t.label + "+e" + std::to_string(n);
 				if (!m_weightsOnly) {
 					const string v = "ex" + std::to_string(n);
-					Line(std::format("MaterialsClosure {} = {};", v, t.var));
-					Line(std::format("{0}.extensions = ({0}.extensions & ~3u) | ({1}u << {2}u) | {3}u;", v, kind, 2u + 5u * k, k + 1u));
-					struct Part {
-						uint32_t index = 0;
-						uint32_t order = 0;
-					};
-					std::vector<Part> parts;
-					for (uint32_t i = 1; i < schema.inputs.size(); ++i) {
-						parts.push_back({schema.inputs[i].recordIndex, i});
-					}
-					std::stable_sort(parts.begin(), parts.end(), [](const Part &a, const Part &b) { return a.index < b.index; });
-					for (const Part &part : parts) {
-						const KindSchemaInput &si = schema.inputs[part.order];
-						const BaseType ty = si.type.base;
-						string value = Bcast(Raw(n, part.order), InType(n, part.order), ty);
-						if (IsFloatValued(ty)) {
-							Value def = si.defaultValue;
-							def.type = ty;
-							value = std::format("MaterialsFinite({}, {})", value, LiteralText(def));
+					DeclareClosure(v, t.var);
+					const auto parameters = [&] {
+						Line(std::format("{0}.extensions = ({0}.extensions & ~3u) | ({1}u << {2}u) | {3}u;", v, kind, 2u + 5u * k, k + 1u));
+						struct Part {
+							uint32_t index = 0;
+							uint32_t order = 0;
+						};
+						std::vector<Part> parts;
+						for (uint32_t i = 1; i < schema.inputs.size(); ++i) {
+							parts.push_back({schema.inputs[i].recordIndex, i});
 						}
-						const uint32_t count = std::max(FloatComponents(ty), 1u);
-						for (uint32_t comp = 0; comp < count; ++comp) {
-							if (components >= 8) {
-								m_gen.Report(Severity::Error, n, "an extension's parameters exceed eight components");
-								break;
+						std::stable_sort(parts.begin(), parts.end(), [](const Part &a, const Part &b) { return a.index < b.index; });
+						for (const Part &part : parts) {
+							const KindSchemaInput &si = schema.inputs[part.order];
+							const BaseType ty = si.type.base;
+							string value = Bcast(Raw(n, part.order), InType(n, part.order), ty);
+							if (IsFloatValued(ty)) {
+								Value def = si.defaultValue;
+								def.type = ty;
+								value = std::format("MaterialsFinite({}, {})", value, LiteralText(def));
 							}
-							const string scalar = FloatComponents(ty) > 1 ? "(" + value + ")." + kSwizzle[comp] : Bcast(value, ty, BaseType::Float);
-							Line(std::format("{}.extensionParameters[{}u * MATERIALS_EXTENSION_PARAMETER_VECTORS + {}u].{} = {};", v, k, components / 4,
-											 kSwizzle[components % 4], scalar));
-							++components;
+							const uint32_t count = std::max(FloatComponents(ty), 1u);
+							for (uint32_t comp = 0; comp < count; ++comp) {
+								if (components >= 8) {
+									m_gen.Report(Severity::Error, n, "an extension's parameters exceed eight components");
+									break;
+								}
+								const string scalar = FloatComponents(ty) > 1 ? "(" + value + ")." + kSwizzle[comp] : Bcast(value, ty, BaseType::Float);
+								Line(std::format("{}.extensionParameters[{}u * MATERIALS_EXTENSION_PARAMETER_VECTORS + {}u].{} = {};", v, k, components / 4,
+												 kSwizzle[components % 4], scalar));
+								++components;
+							}
 						}
+					};
+					// A runtime gate (D193 (b)): an extension that is absent at zero weight is left off where the material constants
+					// zeroing its weight are zero, and its parameters are not evaluated.
+					std::set<uint32_t> zero;
+					const uint32_t kw = schema.InputIndex("weight");
+					if (kw != kInvalid && KindOf(static_cast<ExtensionKind>(kind)).AbsentAtZeroWeight()) {
+						bool gateable = true;
+						for (uint32_t i = 1; i < schema.inputs.size() && i < m_g.body.nodes[n].inputCount; ++i) {
+							gateable = gateable && Gateable(n, i);
+						}
+						if (gateable) {
+							ZeroSlots(n, kw, zero);
+						}
+					}
+					if (zero.empty()) {
+						parameters();
+					} else {
+						for (uint32_t i = 1; i < schema.inputs.size() && i < m_g.body.nodes[n].inputCount; ++i) {
+							GateShared(n, i);
+						}
+						Gated(n, GateCondition(zero, m_g.body.nodes[n].name), parameters);
+						gated = true;
 					}
 					t.var = v;
 				} else {
@@ -2677,6 +2940,7 @@ namespace slab::mg {
 				}
 				t.extensions.push_back(kind);
 				t.extensionComponents.push_back(components);
+				t.extensionGated.push_back(gated);
 				return Push(t);
 			}
 
@@ -2926,6 +3190,8 @@ namespace slab::mg {
 			int m_side = -1;
 			std::map<NodeId, NodeId> m_alias; // a fused conditional -> the first conditional of its branch
 			std::map<NodeId, int> m_foldTree;  // a parameter fold's leaf (EmitFold)
+			std::vector<string> *m_gateDecls = nullptr; // inside a gate's block: the outermost gate's declarations (Gated)
+			std::vector<bool> m_underBlend;			   // per node: beneath a Parameter-mode Mix (UnderBlend; computed once)
 		};
 
 		string Signature(const char *ret, const char *name) {
@@ -3054,6 +3320,7 @@ namespace slab::mg {
 				}
 				for (size_t e = 0; e < t.extensions.size(); ++e) {
 					slot.extensions.push_back(static_cast<ExtensionKind>(t.extensions[e]));
+					slot.extensionGated.push_back(e < t.extensionGated.size() && t.extensionGated[e]);
 					slot.extensionComponents.push_back(t.extensionComponents[e]);
 				}
 				slot.path = leaf.path;
@@ -3393,10 +3660,12 @@ namespace slab::mg {
 		}
 		std::sort(out.resources.begin(), out.resources.end());
 		out.resources.erase(std::unique(out.resources.begin(), out.resources.end()), out.resources.end());
-		out.transmits = std::any_of(out.surface.closures.begin(), out.surface.closures.end(), [](const HlslClosureSlot &slot) {
+		out.transmits = std::any_of(out.surface.closures.begin(), out.surface.closures.end(), [&](const HlslClosureSlot &slot) {
 			if (slot.field || (slot.kind != ClosureKind::Slab && KindOf(slot.kind).Transmits())) return true;
-			return std::any_of(slot.extensions.begin(), slot.extensions.end(),
-							   [](ExtensionKind kind) { return KindOf(kind).Interface() == ExtensionInterface::Interior; });
+			for (size_t e = 0; e < slot.extensions.size(); ++e) {
+				if (KindOf(slot.extensions[e]).Interface() == ExtensionInterface::Interior) return true;
+			}
+			return false;
 		});
 		return out;
 	}

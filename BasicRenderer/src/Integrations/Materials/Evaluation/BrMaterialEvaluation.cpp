@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cstdlib>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -17,6 +18,7 @@
 #include <Materials/Materials.h>
 #include <Materials/MaterialsModule.h>
 #include <Materials/SurfaceContract.h>
+#include <SlabCore/MaterialHlsl.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -291,9 +293,9 @@ namespace br::render {
                 if (!context.update || !materials) return false;
                 // The bin keys, without the pixel evaluation's debug dimensions (a ray hit writes no debug view).
                 VisitMaterialEvaluationPrograms(*materials, OutputType::COLOR,
-                    [&](MaterialBinKey key, MaterialBinKey, uint32_t slot) {
-                        if (!IsMaterialProgramBinKey(key) || (key & (kMaterialProgramReyesPatchGeometry | kMaterialProgramVoxelGeometry)) != 0u) return;
-                        frame.programs.push_back({ key | kMaterialProgramRayHitGeometry, slot });
+                    [&](MaterialBinKey binKey, MaterialBinKey, uint32_t slot) {
+                        if (!IsMaterialProgramBinKey(binKey) || (binKey & (kMaterialProgramReyesPatchGeometry | kMaterialProgramVoxelGeometry)) != 0u) return;
+                        frame.programs.push_back({ MaterialProgramShaderKey(binKey) | kMaterialProgramRayHitGeometry, slot });
                     });
                 return true;
             default:
@@ -304,6 +306,14 @@ namespace br::render {
     } // namespace
 
     std::shared_ptr<::materials::Module> CreateBrMaterialsModule() {
+        // Test switch (D193 (b)): BR_TEST_NO_RUNTIME_GATES=1 generates programs without runtime gates (their files have their own
+        // keys), for the A/B against the gated code on one build. Programs a preprocess generated keep their gates.
+        {
+            char* value = nullptr;
+            size_t length = 0;
+            if (_dupenv_s(&value, &length, "BR_TEST_NO_RUNTIME_GATES") == 0 && value != nullptr && value[0] == '1') slab::mg::SetRuntimeGates(false);
+            free(value);
+        }
         ::materials::ModuleOptions options;
         options.classifications = { std::string(kBrMaterialsMainClassification), std::string(kBrMaterialsHitClassification) };
         if (const uint64_t forced = BrMaterialTableMinCapacity(); forced != 0u)
@@ -393,7 +403,8 @@ namespace br::render {
             // terrain's) adds the evaluation's debug dimensions: its debug views under a debug output type, the RVT telemetry
             // under its debug switch.
             if (!IsMaterialProgramBinKey(binKey)) continue;
-            MaterialBinKey key = binKey;
+            // A gate variant bin (D193 (b)) runs its program's pipeline.
+            MaterialBinKey key = MaterialProgramShaderKey(binKey);
             if (BrMaterialProgramHasHostEvaluationDebug(binKey)) {
                 if (outputType != OutputType::COLOR) key |= kMaterialProgramHostDebugViews;
                 if (IsTerrainRvtTelemetryDebugEnabled()) key |= kMaterialProgramHostRvtTelemetry;

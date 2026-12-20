@@ -275,7 +275,14 @@ void MaterialsChainInterreflection(MaterialsForm f, MaterialsChainData d, int i,
 // N8: the root emission at V, every closure's emission attenuated by its chain at V with g's emission scale.
 float3 MaterialsFormEmissionAt(MaterialsForm f, float3 v)
 {
-    if (f.root < 0)
+    // Nothing emits (D193 (b)): no chain to walk.
+    bool emits = false;
+    [unroll]
+    for (uint c = 0; c < MATERIALS_FORM_MAX_CLOSURES; ++c)
+    {
+        emits = emits || (c < f.closureCount && f.alive[c] && f.weight[c] > 0.0f && any(f.closures[c].emission != 0.0f));
+    }
+    if (f.root < 0 || !emits)
     {
         return 0.0f.xxx;
     }

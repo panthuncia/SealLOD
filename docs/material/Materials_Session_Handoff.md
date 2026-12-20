@@ -8,6 +8,16 @@ still accurate except where §0 says otherwise.
 
 ### 0.1 State
 
+- **D193 (b) tested, uncommitted (2026-12-20, owner's request: skip zero-weight layers at run time).** Generator 20 gates a
+  zero-weight layer's closure and the subsurface extension on the material constant that zeroes them; instances closing
+  different gates evaluate in separate bins (same pipeline), the row record carries the mask (`closedGates`) and the path
+  tracer's reorder hint includes it. Result (runs 20261220_155301 / 155609 / 155828, Full without gates / with gates / Exact):
+  shading and subsurface recovered, EvaluateMaterialGroups 2.63 / 2.39 / 1.49 ms and PathTrace 29.4 / 33.0 / 9.5 not, so
+  **Exact stays the default**, `skyrim_pbr`'s set stays 384 and SARP's preprocess keeps it opt-in (W296). Gates kept on (switch
+  `BR_TEST_NO_RUNTIME_GATES=1`), plus an exact emission-fold skip. Batching shown (0 bins mixing gate masks, run
+  20261220_160114); images: `pbr` fuzz-in-bands sphere 1.0-1.5% darker under Full, the rest equal (Cutover D193). Opened D195
+  (Full without gates never settles in `skyrim-library`). The generator bump recompiles every program once. Gate profile
+  `d193_skip` (SARP, cost case only). D193 still needs the owner: (a) accept 384 or (c) tiers.
 - **OP11.5b done, uncommitted (2026-12-20; plan section 11.8 "As built, OP11.5", section 13 "OP11.5b choices", all provisional).**
   `skyrim_pbr` built from the raw CS PBR record (`kSkyrimArgumentsVersion` 5; NIF payload 60, USD manifest 20, SARP static
   schema 27); `br_openpbr_surface` gains opt-in packed feature-map reads. Structure `Exact` (Full costs 2.1x material
@@ -67,7 +77,7 @@ still accurate except where §0 says otherwise.
     runs it with `BR_TEST_SKYRIM_4B_OFF=1`).
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
 - **Disk:** 81 GB free on C: (2026-12-20, after OP11.5b). Before: 43 GB (after OP11.5a; 36 GB at its low point, before deleting run 20261220_112428's captures). Before: 47 GB after OP11.4b. The runs directory holds 120 runs.
-- **Next free numbers:** D195 and W297 (W296: CS PBR protocol set opt-in in SARP's preprocess, orchestrator after OP11.5b). Before that: D195 and W296 (OP11.5b added D192-D194 and W290-W295, fixed D192, closed D184, retired W274). Before that: D192 and W290 (OP11.5a added W286-W289 and D191, closed D191). Before that: D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+- **Next free numbers:** D196 and W297 (D193 (b) added D195). Before that: D195 and W297 (W296: CS PBR protocol set opt-in in SARP's preprocess, orchestrator after OP11.5b). Before that: D195 and W296 (OP11.5b added D192-D194 and W290-W295, fixed D192, closed D184, retired W274). Before that: D192 and W290 (OP11.5a added W286-W289 and D191, closed D191). Before that: D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 

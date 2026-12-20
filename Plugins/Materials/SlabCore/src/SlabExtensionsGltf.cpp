@@ -479,6 +479,8 @@ namespace slab {
 			std::string_view HlslInclude() const override { return "MaterialsShaders/include/slabExtensionSubsurface.hlsli"; }
 			ExtensionInterface Interface() const override { return ExtensionInterface::Interior; }
 			uint32_t Units() const override { return 1; }
+			// Weight 0: no subsurface lobe, the closure's diffuse as it is (D193 (b)).
+			bool AbsentAtZeroWeight() const override { return true; }
 
 			SurfaceInterior Interior(const SurfaceExtension& e) const override {
 				SurfaceInterior m;

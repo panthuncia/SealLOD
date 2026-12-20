@@ -557,7 +557,7 @@ namespace br::render {
 			ForwardBucketEntry forwardBuckets;
 			CoverageEntry coverage;
 			uint32_t compose = 0;  // 1: an object drawing the row opted into a Field source (OP7.6)
-			uint32_t reserved = 0;
+			uint32_t closedGates = 0; // the gates its instance closes (ProgramRuntime::ClosedGates; D193 (b))
 		};
 		static_assert(sizeof(RowRecord) == 64u);
 		// The table's families in the module's program storage group (above).
@@ -581,6 +581,7 @@ namespace br::render {
 		std::shared_ptr<WordsReadback> m_pixelReadback;
 		uint32_t m_commitsSincePixelReadback = 0;
 		std::array<uint32_t, 4> m_loggedPixelKey{}; // the bins-with-pixels summary last logged
+		std::array<uint32_t, 3> m_loggedGateBins{}; // the gate bins' summary last logged (Upload)
 		std::shared_ptr<org::IResourceResolver> m_hitCounts;
 		std::shared_ptr<WordsReadback> m_hitReadback = std::make_shared<WordsReadback>();
 		std::pair<uint32_t, uint64_t> m_loggedHits{}; // the reflection hits' bins and total last logged

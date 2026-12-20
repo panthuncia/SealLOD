@@ -260,6 +260,9 @@ namespace slab {
 		virtual ExtensionInterface Interface() const { return ExtensionInterface::Distribution; }
 		// The stored payload's size in 16-byte units, 1 or 2 (registration rejects others).
 		virtual uint32_t Units() const { return 1; }
+		// Whether the extension at its parameter "weight" 0 is no extension (the closure is lit as without it): the generated code
+		// then leaves it off where the weight's material constants are zero (a runtime gate, MaterialHlsl.h HlslGate; D193 (b)).
+		virtual bool AbsentAtZeroWeight() const { return false; }
 
 		// Distribution: S(h), the factor on D at the half vector h (the closure's local frame), whose GGX alpha is alpha (Shape's
 		// roughness squared); mean 1, zero below the horizon. The strength is applied by the surface (S' = 1 + s (S - 1)), not here.
