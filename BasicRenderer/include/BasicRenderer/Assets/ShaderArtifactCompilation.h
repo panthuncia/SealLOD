@@ -56,7 +56,9 @@ RecordedShaderArtifacts PrecompileRecordedShaderArtifacts();
 struct MaterialProgramContent {
 	std::string name;                                     // a material it is for (diagnostics and the archive)
 	std::shared_ptr<const slab::mg::MaterialGraph> graph; // as the bind compiles it
-	std::string options = "content";                      // "content" (ContentProgramOptions) or "plain" (default options)
+	// "content" (ContentProgramOptions), "content-maximal" (the same compiling the family's maximal program: a material bound on it,
+	// D182) or "plain" (default options)
+	std::string options = "content";
 	bool hostDebug = false;                               // the host's evaluation debug dimensions (a terrain binding's)
 };
 // Descriptions lowered as a content bind lowers them (MaterialDescriptionGraph): each once, and one with a normal texture also
@@ -154,6 +156,7 @@ struct ContentProgramIdentity {
 	uint64_t program = 0;
 	uint64_t familyMaximal = 0;
 	std::string familyFunction;
+	std::string coverageClass; // the program's coverage class (slab::mg::CoverageClassName)
 	std::string error; // why it did not compile
 };
 ContentProgramIdentity IdentifyContentProgram(const MaterialProgramContent& content);

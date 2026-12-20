@@ -352,6 +352,11 @@ namespace br::render {
 	void EnsureBrMaterialProviders();
 	std::shared_ptr<const slab::mg::ProviderRegistry> ContentProgramProviders();
 	const slab::mg::CompileOptions& ContentProgramOptions();
+	// ContentProgramOptions with CompileOptions::familyMaximal: the options a material binds with when its bind policy puts it on
+	// its family's maximal program (MaterialGraphSource::bindFamilyMaximal, D182). Known usage and the preprocess name them
+	// kContentMaximalOptionsName.
+	const slab::mg::CompileOptions& ContentMaximalProgramOptions();
+	inline constexpr const char* kContentMaximalOptionsName = "content-maximal";
 	// Writes a generated program's file to this process's generated folder and to the archive beside the compile manifest, as
 	// a binding does, and returns the program bin's shader defines without the renderer's base defines
 	// (materials::evaluation::ProgramBinDefines); empty with `error` set when the file cannot be written.

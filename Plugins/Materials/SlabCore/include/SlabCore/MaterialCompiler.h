@@ -37,6 +37,10 @@ namespace slab::mg {
 		std::string parameter;
 		Value neutral;											// the absent value (a filename: usually "")
 		std::array<double, 4> neutralTexel{1.0, 1.0, 1.0, 1.0}; // filename parameters: what an absent texture samples (white)
+		// Read by the coverage slice (base colour's alpha, opacity): CompileOptions::familyMaximal leaves it absent in a material that
+		// is not opaque, since a placeholder there changes the coverage class (one read is class 1, two are not), so how alpha
+		// tests run. Not part of program identity.
+		bool coverage = false;
 	};
 	struct FamilySpec {
 		std::string function; // GraphFunction::name (ND_...) or ::node
@@ -55,6 +59,14 @@ namespace slab::mg {
 		// The sample the errors are measured at. Unset: the default sample (geometric values at their defaults) with every texel
 		// 0.5, so texture-driven weights sit inside their range.
 		std::optional<ReferenceInputs> fitInputs;
+		// Compile the member's largest superset in its coalescing family instead of the member the graph gives (Materials_Fit.md
+		// §9; D182): each absent optional input becomes a placeholder binding (its neutral texel; a host binds no texture there,
+		// which samples white), except, in a material that is not opaque, inputs the coverage slice reads (FamilyOptionalInput::
+		// coverage), so the coverage class is the member's. For an opaque material that is the family's maximal program
+		// (`program->hash == program->family.maximal`); a masked or blended one has one per set of its coverage inputs. Its
+		// instance holds the member's values, the placeholders neutral. Graphs outside a family compile as usual. Not part of
+		// program identity.
+		bool familyMaximal = false;
 	};
 
 	// One fit's error at an instance (plan §4.1 stage 7): the fitted form against the unfitted one, which the normal form's

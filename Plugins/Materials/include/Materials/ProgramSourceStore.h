@@ -43,6 +43,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "Materials/MaterialProgramSources.h"
@@ -140,6 +141,9 @@ namespace materials {
 		// The offline compile: the archive's programs, its generation and the provider registrations, beside the sets the Write*Set
 		// calls wrote (an archive of another compiled side is replaced by one of this process's).
 		bool WriteProgramEntries(std::vector<ProgramSetEntry> programs, uint32_t generation, std::vector<std::string> providers, std::string &error);
+		// Whether the archive this process may seed from holds the program: the offline compile built it and its variants, so a
+		// bind of it compiles nothing (a host's bind policy, D182). False without an accepted archive.
+		bool Archived(uint64_t program);
 		// A runtime's known usage: writes the entry as MaterialsPrograms/usage/u_<identity>.bin unless that file exists. The offline
 		// compile deletes the files it takes, so each launch after one records what it registers again.
 		void RecordUsage(const ProgramSetEntry &entry);
@@ -203,6 +207,7 @@ namespace materials {
 		bool UpdateArchiveLocked(const std::function<void(ProgramSetArchive &)> &edit, std::string &error);
 		bool m_archiveLoaded = false;
 		std::optional<ProgramSetArchive> m_accepted;
+		std::optional<std::unordered_set<uint64_t>> m_archivedPrograms; // the accepted archive's identities, made on first ask
 		std::function<bool(std::string_view)> m_resourceFilter;
 		uint64_t AddResourcesLocked(std::span<const std::string> names);
 		bool m_resourcesSeeded = false;

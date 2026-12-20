@@ -3561,7 +3561,7 @@ cannot move, so its gate is build and ctest (profile `scripts/gates/op11_2.json`
   generation, independently of the Skyrim source (the switch's runs above): **D181**, open. The preprocess's program count
   varies between runs of one build (48, 46, 45) with its known-usage inputs; not a defect of this stage.
 
-#### As built, OP11.3 (OP11.3a done 2026-12-20; OP11.3b waits on D182)
+#### As built, OP11.3 (OP11.3a and OP11.3b done 2026-12-20)
 
 OP11.3a carries the argument block over the protocol and measures the closed set; it does not compile the set, because the
 measurement shows §11.8.3.5's assumption is wrong (below). Images cannot change: protocol materials still lower through
@@ -3595,15 +3595,50 @@ today's description, and SaveLab launches carry no protocol materials.
   holds today: each absent optional file slot of `br_openpbr_surface` is a distinct member (the runtime coalesces a row onto
   a live family parent, but the member is still compiled), so legacy content alone is 180 members over 54 maximals, and
   Community Shaders PBR's value-driven structure (subsurface, coat, fuzz, glint, tinted F0) multiplies past any budget.
-  Which form the closed set takes is **D182**, an owner question; OP11.3b waits on it.
+  Which form the closed set takes is **D182**, decided provisionally in OP11.3b (below).
 - *Found:* a Community Shaders PBR material with a displacement map does not compile, opaque or not (`StageViolation`:
-  `ND_br_parallax_uv` read by the coverage slice): **D183**, open. Statics with such maps would hit it too; SaveLab has none.
+  `ND_br_parallax_uv` read by the coverage slice): **D183**. Statics with such maps would hit it too; SaveLab has none. Fixed in OP11.3b.
 - *Preprocessor:* `SARP_PROTOCOL_PROGRAM_SET=report` prints both sets' counts; `=compile` adds the legacy set's 180 members to
-  the content compile. Off by default (D182).
+  the content compile. Off by default in OP11.3a; OP11.3b replaces it (below).
 - *Gate:* `op11_3` (build and ctest; SaveLab, demo and cost steps skipped, nothing they render changed), run
   20261220_071314: build PASS, ctest 61/61.
-- *Remains (OP11.3b):* decide D182; compile or bind the chosen set in the preprocess; the 0-compile check needs a launch with
-  protocol content (SaveLab has none, so a game-connected or fixture run; an owner question with D182); D183.
+- *OP11.3b (2026-12-20), D182 decided provisionally (owner away):* (b) for legacy protocol materials, adapted; (c) for
+  Community Shaders PBR until OP11.5.
+  - *Bind policy.* A protocol material from a legacy record (no texture set, no NIF texture:
+    `MaterialBridge::ProtocolBindsFamilyMaximal`) is a Skyrim source with `bindFamilyMaximal` (`MaterialGraphSource`; a bind
+    policy, not identity or serialized). `MaterialManager::CompileContentProgram` keeps the member's own program when the
+    archive holds it (`ProgramSourceStore::Archived`), so content that binds an exact program today keeps it; otherwise it
+    compiles the member with `ContentMaximalProgramOptions` (options `content-maximal`): SlabCore `CompileOptions::familyMaximal`
+    turns every absent optional family input into a placeholder (bound to the neutral texture, as a family parent's row is),
+    and accepts the result only if family and coverage class are unchanged, else it keeps the member (a warning).
+  - *Coverage stays.* A placeholder for `base_color_file` or `opacity_file` makes the coverage slice read a texture, moving a
+    canonical (class 1) masked or blended member to bakeable (class 2), a different coverage pass. So those two inputs carry
+    `FamilyOptionalInput::coverage` and stay absent in non-opaque materials: the superset is the largest family member with
+    the same coverage class, not always the family maximal. Equivalence (the superset's reference output equals the member's
+    for every argument) is checked in `MaterialLibraryTests` `TestFamily`; images are equal by construction.
+  - *The set.* `ProtocolMaterialProgramSet` now also lowers what each legacy case binds: legacy 1600 graphs, 0 gaps, 180
+    members, **78 bound programs** (18 opaque family maximals, 60 coverage-preserving supersets of masked and blended members),
+    0 family or coverage mismatches. 78 is over the 64 budget: **D184**. Community Shaders PBR: 0 gaps (D183 fixed), 1824
+    members over 672 maximals, 832 bound if it took the same policy; it does not yet (W274).
+  - *Preprocess:* SARP's content compile includes the 78 by default (`SARP_PROTOCOL_PROGRAM_SET`: `off` leaves them out,
+    `report` prints both sets); BR's preprocess compiles options `content-maximal` like `content`.
+  - *D183 fixed:* `br_openpbr_surface` states coverage 1 for an opaque surface with parallax and a coat or fuzz; the root
+    coverage was read through the coat and fuzz `Weight` nodes at the marched coordinate (W273: fixed in the library, not
+    the slice analysis).
+  - *0-compile check:* a fixture, not a game-connected run (W272). `SARP_TEST_PROTOCOL_FIXTURE=1` places one rock-pile object
+    per bound legacy program (and every third member) in front of the SaveLab camera, its bindings' materials made offline
+    (`MaterialBridge::AddOfflineMaterial`); gate pose `protocol-fixture` deletes known usage before each launch and fails the
+    post side on any compile or with no family-maximal bind. The pre side runs `BR_MATERIAL_BIND_FAMILY_MAXIMAL=0` (members).
+  - *Gate:* profile `op11_3b`. Run 20261220_074150: build PASS, ctest 71/71, preprocess PASS (123 programs, 0 gaps; cold, the
+    fingerprints changed); its fixture did not apply (the free-camera benchmark path never set the fixture's camera; fixed).
+    Run 20261220_080528 (build, deploy, census and protocol-fixture, pre,post,pre,post): census counts equal pre and post,
+    `EvaluateMaterialGroupsPass` post 1.093/1.059 ms within pre 1.078/1.061 (statics bind exactly as before); protocol-fixture
+    post 0 compiled, 0 compiles logged, 74 objects over 52 bound programs (the fixture takes the first normal-decode twin, so
+    52 of the 78), 65 family-maximal binds, twice. The pre side (members, known usage deleted) never settles inside 90 s: it
+    compiles each member's pipelines on first use, which is the defect D182 removes. Run 20261220_081757 repeats the fixture
+    pose with the same result. So the cost of a superset against its member is not measured (W275); the fixture's 65 maximal
+    binds put the pass at 1.056-1.109 ms against 1.059-1.093 ms without them. The census post side's FAIL is against the
+    stale reference (objects 16873, load-order table numbers), the same as every launch since OP11.2.
 
 #### 11.8.5 Owner questions (decided provisionally as recommended, 2026-12-20, owner away; §13)
 
@@ -3771,7 +3806,7 @@ look stage keeps each stage's own judgement against a reference that shows only 
 | Pre-OP11 fix 4 used kinds (2026-12-20) | Keep fix 4's kinds compiled only where used (`CompiledWhereUsed`, `SLAB_USED_KINDS` per path tracer closest hit and per scene) | Decided by the owner 2026-12-20: (b) dropped. D178's path tracer cost was the coverage dispatch's case count (D175, D179), not the registered cover dispatch, so the mechanism had no measured gain (§11.7 "Pre-OP11 fixes" item 4). D176's table and cover changes kept. |
 | D175 coverage dispatch cost (2026-12-20) | The coverage dispatch's cost per case (Materials_Cutover.md D175; §11.7 "Pre-OP11 fixes" item 5): (a) per-program callable shaders in the path tracer's shadow loop, (b) heavy programs kept out of the ray dispatch, (c) accept | Decided provisionally 2026-12-20 by the orchestrator, owner away, until the owner reviews: (c) accept. Case count alone costs +2.7% at 32 cases, inside the 3% target, and OP11's statics are alpha tests of similar weight. (a) and (b) are left for later: OP11.4 measures D175 at SaveLab's case count, and OP11.6 takes (a) or (b) only if the 3% rule fails. OP11.1 found that 81% of SaveLab's alpha-tested placements also carry vertex alpha, so OP11.4 measures with that weight in. |
 | OP11 Q1-Q12 (2026-12-20) | The OP11 owner questions (§11.8.5) | Decided provisionally 2026-12-20 by the orchestrator, owner away, until the owner reviews: all twelve as recommended. Q1 (b), amended by OP11.1's census (`skyrim_envmap` to OP11.4, `skyrim_pbr` to OP11.5; §11.8 "As built, OP11.1"). Q2 (a): the NIF payload stores the library call. Q3 (b): the library lives in `Plugins/Materials/libraries/skyrim/`. Q4 (a): rows come from programs. Q5 (a): the protocol carries the argument block (schema 24). Q6 (a): the preprocess compiles each function's closed set. Q7 (a): a physically based mapping. Q8 (b): transmission behind a SARP setting, turned on in OP11.4 if SaveLab passes the 3% rule. Q9 (a): identity through the host hook; the names stay. Q10 (a): grass gets no coat. Q11 (a): SARP registers no thin medium. Q12 (a): references are retaken per look stage. |
-| OP11.3 closed set (D182, 2026-12-20) | The protocol closed set's form (§11.8 "As built, OP11.3"): (a) compile every member (legacy 180), (b) bind protocol materials on the family maximal (legacy 54) with neutral textures for absent slots, a BR bind change, (c) restructure the functions in OP11.4 so absent slots and value structure stop being members; and for Community Shaders PBR, reduce its structure or accept known usage for it | Open, owner. Recommended: (b) for legacy now, (c) for CS PBR in OP11.4. OP11.3b waits on it. Provisional in OP11.3a: texture slots by identity (W270), foliage from `kTreeAnim` (W271). |
+| OP11.3 closed set (D182, 2026-12-20) | The protocol closed set's form (§11.8 "As built, OP11.3"): (a) compile every member (legacy 180), (b) bind protocol materials on the family maximal (legacy 54) with neutral textures for absent slots, a BR bind change, (c) restructure the functions in OP11.4 so absent slots and value structure stop being members; and for Community Shaders PBR, reduce its structure or accept known usage for it | Decided provisionally 2026-12-20 (orchestrator, owner away): (b) for legacy, adapted so the superset keeps the member's coverage class (78 bound programs, over budget: D184), exact programs kept where archived; (c) for CS PBR, known usage until OP11.5 (W274). Owner to confirm. OP11.3b done. Provisional in OP11.3a: texture slots by identity (W270), foliage from `kTreeAnim` (W271). |
 
 ## 14. Risks
 
@@ -3958,7 +3993,7 @@ Items 16 to 20 were added in the review of 2026-12-08.
 | OP11 staging (Skyrim content) | Planned 2026-12-20 (§11.8); OP11 Q1-Q12 decided provisionally as recommended, owner away (§13) | Renumbered from OP10 on 2026-12-17. Seven stages: OP11.1 the census, OP11.2 the source switch (identical images), OP11.3 protocol materials, OP11.4 and OP11.5 the Skyrim functions, OP11.6 costs (conditional), OP11.7 the close-out. |
 | OP11.1 (census) | Done 2026-12-20 | §11.8 "As built, OP11.1". Offline, from the NIFs a SaveLab r20 launch loaded (1,852 models, 5,213 shapes). DEFAULT is 98.8% of placed shapes, then ENVMAP, GLOWMAP and MULTILAYERPARALLAX at 0.2% each. SaveLab has no parallax-type, CS PBR or actor content. Soft lighting covers 35% of placed shapes, and 81% of alpha-tested placements carry vertex alpha. Grouping amended, provisionally: `skyrim_envmap` to OP11.4, `skyrim_pbr` to OP11.5. |
 | OP11.2 (the source switch) | Done 2026-12-20 (OP11.2a, OP11.2b) | §11.8 "As built, OP11.2". SaveLab's static materials, payload NIF shapes and BRNifly USD prims are Skyrim graph sources whose program equals the description's; payload 57, manifest 17, D111 and W139 closed. Provisional: row stays the description (W266), technique stays the description's (W267), schema stays 23. Gate `op11_2b` as an A/B of one build (`BR_TEST_SKYRIM_SOURCE_OFF`): counts, program identities and picks identical, captures within launch noise. Opened D181 (counts moved from the old reference with the payload generation), W264-W269. |
-| OP11.3 (protocol materials) | OP11.3a done 2026-12-20; OP11.3b waits on D182 | §11.8 "As built, OP11.3". Schema 24 (`MaterialShaderSource`, v23 adapter), the plugin gathers the shader part and family flags, protocol materials are Skyrim sources with shader inputs; the closed set measured (legacy 180 members over 54 maximals, CS PBR 1576 over 576, both past the 64 budget: D182); CS PBR displacement does not compile (D183). Provisional: slot order by identity (W270), foliage from `kTreeAnim` (W271). Gate `op11_3` run 20261220_071314: build, ctest 61/61. |
+| OP11.3 (protocol materials) | OP11.3a and OP11.3b done 2026-12-20 | §11.8 "As built, OP11.3". Schema 24 (`MaterialShaderSource`, v23 adapter), the plugin gathers the shader part and family flags, protocol materials are Skyrim sources with shader inputs (W270, W271). OP11.3b: D182 decided provisionally, (b) adapted for legacy (a member not archived binds its largest coverage-preserving family superset, `content-maximal`; 78 programs in SARP's preprocess by default, over budget: D184), (c) for CS PBR (W274); D183 fixed (W273); 0-compile fixture `SARP_TEST_PROTOCOL_FIXTURE` and gate pose `protocol-fixture` (W272). Gate `op11_3b`: runs 20261220_074150 (ctest 71/71, preprocess), 20261220_080528 and 20261220_081757 (fixture post 0 compiled; pre cannot settle, W275). |
 
 Open issues (not blocking a gate):
 

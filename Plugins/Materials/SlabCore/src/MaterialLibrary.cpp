@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -507,6 +508,10 @@ namespace slab::mg::library {
 						}
 						unmarchedCoverage = Mul(BaseType::Float, c, Channel(Image("opacity_file", tOpacity, false), tOpacity.channels[0]));
 					}
+				} else if (m_parallax && (a.coat || a.fuzz)) {
+					// D183: an opaque surface covers fully, but without a coverage output the slice analysis takes the root coverage
+					// through the coat's and fuzz's weights, which read the marched coordinate (a surface-stage node). Say it is 1.
+					unmarchedCoverage = fb.Float(1.0);
 				}
 				outputs.emplace_back("surface", surface);
 				if (unmarchedCoverage) {
@@ -1670,7 +1675,8 @@ namespace slab::mg::library {
 		spec.version = kGltfMaterialVersion;
 		for (const char* file : { "base_color_file", "metallic_file", "roughness_file", "emissive_file", "clearcoat_file", "clearcoat_roughness_file",
 				 "sheen_color_file", "sheen_roughness_file" }) {
-			spec.optional.push_back({ file, Value::Filename(""), { 1.0, 1.0, 1.0, 1.0 } });
+			const std::string_view name = file; // coverage reads (FamilyOptionalInput::coverage)
+			spec.optional.push_back({ file, Value::Filename(""), { 1.0, 1.0, 1.0, 1.0 }, name == "base_color_file" || name == "opacity_file" });
 		}
 		return spec;
 	}
@@ -1716,7 +1722,8 @@ namespace slab::mg::library {
 		spec.version = kOpenPBRSurfaceVersion;
 		for (const char* file : { "base_color_file", "metalness_file", "roughness_file", "emission_file", "opacity_file", "coat_color_file", "coat_roughness_file",
 				 "coat_weight_file", "fuzz_color_file", "fuzz_roughness_file", "fuzz_weight_file" }) {
-			spec.optional.push_back({ file, Value::Filename(""), { 1.0, 1.0, 1.0, 1.0 } });
+			const std::string_view name = file; // coverage reads (FamilyOptionalInput::coverage)
+			spec.optional.push_back({ file, Value::Filename(""), { 1.0, 1.0, 1.0, 1.0 }, name == "base_color_file" || name == "opacity_file" });
 		}
 		return spec;
 	}

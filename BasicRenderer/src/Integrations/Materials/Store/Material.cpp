@@ -314,7 +314,7 @@ namespace {
 
 std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSource& source, MaterialSourceFamily family) {
     // A Skyrim source is made from its row, the description its block states (W266), with its shader part.
-    if (source.kind == MaterialGraphSourceKind::Skyrim && source.row) return CreateSkyrimShared(*source.row, family, &source.skyrim.shader);
+    if (source.kind == MaterialGraphSourceKind::Skyrim && source.row) return CreateSkyrimShared(*source.row, family, &source.skyrim.shader, source.bindFamilyMaximal);
     auto graphSource = std::make_shared<MaterialGraphSource>(source);
     if (graphSource->kind == MaterialGraphSourceKind::Gltf) {
         slab::mg::library::GltfMaterialArguments& g = graphSource->gltf;
@@ -386,7 +386,7 @@ namespace {
 }
 
 std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription& sourceDesc, MaterialSourceFamily family,
-    const slab::mg::library::skyrim::ShaderInputs* shader) {
+    const slab::mg::library::skyrim::ShaderInputs* shader, bool bindFamilyMaximal) {
     MaterialDescription desc = sourceDesc;
     desc.sourceFamily = family;
     // BR_TEST_GLINT_ALL applies to the block as CreateShared applies it to a description.
@@ -407,6 +407,7 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
     std::shared_ptr<Material> material = CreateShared(desc);
     graphSource->kind = MaterialGraphSourceKind::Skyrim;
     graphSource->skyrim = std::move(*arguments);
+    graphSource->bindFamilyMaximal = bindFamilyMaximal;
     graphSource->row = material->m_programSource;
     material->m_programSource.reset();
 

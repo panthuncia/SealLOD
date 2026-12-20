@@ -773,6 +773,7 @@ struct MaterialManager::ContentCompileResult {
 	br::materials::MaterialDescriptionGraph converted;
 	std::shared_ptr<const slab::mg::ProviderRegistry> providers; // the snapshot it compiled against (OP8.2)
 	slab::mg::CompileResult compiled;
+	std::string compileOptions = "content"; // the options' name for known usage (kContentMaximalOptionsName: on the family maximal)
 	std::optional<slab::mg::Instance> proxy; // the proxy program's instance (stage 5c), until the program goes live
 	slab::mg::CoverageRow coverage;          // the program's coverage row (stage 10)
 	slab::mg::MaterialRayThrough rayThrough; // what rays let through it when it transmits (D168)
@@ -954,6 +955,29 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	result.proxy = br::render::MakeBrMaterialProxyInstance(result.converted.arguments);
 	result.outcome = result.compiled.Ok() && !slab::mg::HasErrors(result.compiled.diagnostics)
 		? ContentCompileResult::Outcome::Compiled : ContentCompileResult::Outcome::Failed;
+	// D182 (MaterialGraphSource::bindFamilyMaximal): a material of a host's closed set binds its family's maximal program (its
+	// absent optional textures neutral; a masked or blended one keeps its coverage reads, CompileOptions::familyMaximal) unless the
+	// program-set archive holds its own program. A preprocess compiles the set's maximal programs, so this bind compiles nothing;
+	// content whose own program the preprocess built keeps it.
+	// Test switch: BR_MATERIAL_BIND_FAMILY_MAXIMAL=0 turns the policy off (every material binds its own program; the A/B of
+	// the maximal programs' cost and images).
+	static const bool bindFamilyMaximal = [] { const char* v = std::getenv("BR_MATERIAL_BIND_FAMILY_MAXIMAL"); return !(v && v[0] == '0'); }();
+	if (bindFamilyMaximal && result.outcome == ContentCompileResult::Outcome::Compiled && result.job.graphSource &&
+		result.job.graphSource->bindFamilyMaximal) {
+		const slab::mg::Program& member = *result.compiled.program;
+		if (member.family.valid && !(member.hash == member.family.maximal) && !br::render::BrMaterialProgramSources().Archived(member.hash.value)) {
+			slab::mg::CompileResult maximal = slab::mg::CompileMaterial(result.converted.graph, *result.providers, br::render::ContentMaximalProgramOptions());
+			if (maximal.Ok() && !slab::mg::HasErrors(maximal.diagnostics) && maximal.program->family.valid && maximal.program->family.id == member.family.id &&
+				maximal.program->coverage.cls == member.coverage.cls) {
+				if (!(maximal.program->hash == member.hash)) {
+					result.compiled = std::move(maximal);
+					result.compileOptions = br::render::kContentMaximalOptionsName;
+				}
+			} else {
+				spdlog::warn("Material programs: '{}' cannot bind its family's maximal program; it binds its own", result.job.name);
+			}
+		}
+	}
 	if (result.outcome == ContentCompileResult::Outcome::Compiled) {
 		result.coverage = slab::mg::DeriveCoverageRow(*result.compiled.program, result.compiled.instance, *result.providers);
 		// What ray tests let through a transmitting material (D168); nothing is evaluated for one that does not transmit.
@@ -1084,6 +1108,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	binding.hostEvaluationDebug = result.converted.terrain;
 	// Known usage (OP9.7): read while the bind registers a new program, within this call, so not owned.
 	binding.sourceGraph = std::shared_ptr<const slab::mg::MaterialGraph>(std::shared_ptr<const void>(), &result.converted.graph);
+	binding.compileOptions = result.compileOptions;
 	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve, result.proxy ? &*result.proxy : nullptr);
 	stats.compileMicroseconds += result.microseconds;
 	if (!error.empty()) {
@@ -1098,8 +1123,9 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	static const bool bindLog = [] { const char* v = std::getenv("BR_MATERIAL_PROGRAM_BIND_LOG"); return v && v[0] == '1'; }();
 	if (bindLog) {
 		const MaterialDescription* d = result.job.source.get();
-		spdlog::info("Material programs: bind '{}' id {} slot {} rev {} -> {} blend {} cutoff {} opacity {}{} base '{}' normal '{}' height '{}' override '{}' normalfmt {} known {} channels {}",
+		spdlog::info("Material programs: bind '{}' id {} slot {} rev {} -> {}{} blend {} cutoff {} opacity {}{} base '{}' normal '{}' height '{}' override '{}' normalfmt {} known {} channels {}",
 			name, result.job.materialID, materialSlot, result.job.revision, binding.source.fileName,
+			result.compileOptions == br::render::kContentMaximalOptionsName ? " (family maximal)" : "",
 			d ? static_cast<int>(d->blendState) : -1, d ? d->alphaCutoff : 0.0f, d ? d->opacity.factor.Get() : 0.0f,
 			d && HasMaterialTextureBinding(d->opacity) ? " tex" : "", d ? d->baseColor.sourcePath : std::string{},
 			d ? d->normal.sourcePath : std::string{}, d ? d->heightMap.sourcePath : std::string{},

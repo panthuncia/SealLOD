@@ -310,6 +310,8 @@ br::assets::ContentProgramIdentity br::assets::IdentifyContentProgram(const Mate
 	if (content.options == "plain") {
 		plain.emplace();
 		plain->tables = &slab::BakedSlabTables();
+	} else if (content.options == br::render::kContentMaximalOptionsName) {
+		plain = br::render::ContentMaximalProgramOptions();
 	} else if (content.options != "content") {
 		return identity;
 	}
@@ -321,6 +323,7 @@ br::assets::ContentProgramIdentity br::assets::IdentifyContentProgram(const Mate
 		return identity;
 	}
 	identity.program = compiled.program->hash.value;
+	identity.coverageClass = slab::mg::CoverageClassName(compiled.program->coverage.cls);
 	if (compiled.program->family.valid) {
 		identity.familyMaximal = compiled.program->family.maximal.value;
 		identity.familyFunction = compiled.program->family.function;
@@ -340,6 +343,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	if (registries.empty()) registries.push_back(br::render::ContentProgramProviders());
 	const auto optionsFor = [](const std::string& name) -> std::optional<slab::mg::CompileOptions> {
 		if (name == "content") return br::render::ContentProgramOptions();
+		if (name == br::render::kContentMaximalOptionsName) return br::render::ContentMaximalProgramOptions();
 		if (name == "plain") {
 			slab::mg::CompileOptions plain;
 			plain.tables = &slab::BakedSlabTables();

@@ -66,6 +66,11 @@ struct MaterialGraphSource {
     std::shared_ptr<const MaterialDescription> row; // Network and Document: the importer's description (the material's identity);
                                                     // Skyrim: the full description the block was made from
     std::map<std::string, std::shared_ptr<TextureAsset>> textures;
+    // Bind policy (D182, Materials_Overhaul_Plan.md §11.8.3.5): a material of a host's closed set binds its coalescing family's
+    // maximal program, its absent optional textures neutral (CompileOptions::familyMaximal), unless the program-set archive
+    // already holds its own program. So a preprocess that compiled the set's maximal programs leaves nothing to compile at bind.
+    // Not part of the material's identity or program; not serialized (a runtime policy of the host that makes the material).
+    bool bindFamilyMaximal = false;
 };
 
 // The description a row's fixed data and description coverage come from: a description material's program source, or a Skyrim
@@ -351,8 +356,9 @@ public:
     // equals the description's (one br_openpbr_surface call, skyrim_default). What the block cannot state (terrain, a
     // registered closure kind, additional textures) is a description material, as CreateShared makes it (counted in
     // SkyrimCounts).
+    // `bindFamilyMaximal` sets the source's bind policy (MaterialGraphSource::bindFamilyMaximal).
     static std::shared_ptr<Material> CreateSkyrimShared(const MaterialDescription& desc, MaterialSourceFamily family,
-        const slab::mg::library::skyrim::ShaderInputs* shader = nullptr);
+        const slab::mg::library::skyrim::ShaderInputs* shader = nullptr, bool bindFamilyMaximal = false);
     // Counts for a host's report: Skyrim sources made, descriptions the block refused, and Skyrim sources whose program's row
     // traits (alpha mode, sides, displacement) give another technique than the description's (PickTechnique, which is kept: W267).
     struct SkyrimCreationCounts {

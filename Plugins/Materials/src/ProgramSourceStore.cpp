@@ -453,6 +453,17 @@ namespace materials {
 		return m_accepted ? &*m_accepted : nullptr;
 	}
 
+	bool ProgramSourceStore::Archived(uint64_t program) {
+		std::scoped_lock lock(m_mutex);
+		if (!m_archivedPrograms) {
+			m_archivedPrograms.emplace();
+			if (const ProgramSetArchive *archive = AcceptedArchiveLocked()) {
+				for (const ProgramSetEntry &entry : archive->programs) m_archivedPrograms->insert(entry.identity);
+			}
+		}
+		return m_archivedPrograms->contains(program);
+	}
+
 	bool ProgramSourceStore::UpdateArchiveLocked(const std::function<void(ProgramSetArchive &)> &edit, std::string &error) {
 		const ProgramSetIdentity current = CurrentProgramSetIdentity();
 		ProgramSetRead read = ReadProgramSetArchive(ArchiveFile(), current);

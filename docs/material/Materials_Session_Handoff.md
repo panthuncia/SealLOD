@@ -34,10 +34,11 @@ still accurate except where §0 says otherwise.
   - D177: unchanged. Stochastic's thin-medium pipelines take the driver up to 47.8 s cold (HEAD's 50.3), 0.28 s warm, with no
     DXC compile.
 - **Gate state:**
-  - `build/materials_gate/pre` is HEAD 49b7686e (run 20261220_012029, taken with `--git-head`), fix 4's A/B baseline.
+  - `build/materials_gate/pre` is OP11.3b's working tree (run 20261220_080528's pre-snapshot; its pre side runs with
+    `BR_MATERIAL_BIND_FAMILY_MAXIMAL=0`).
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
-- **Disk:** 83 GB free on C:. The runs directory holds 81 runs, all marked KEEP.
-- **Next free numbers:** D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+- **Disk:** 71 GB free on C: (2026-12-20, after OP11.3b). The runs directory holds 108 runs.
+- **Next free numbers:** D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 
@@ -104,7 +105,16 @@ still accurate except where §0 says otherwise.
    legacy 180 members over 54 family maximals, CS PBR 1576 over 576, both past the 64 budget (**D182**, owner: the set's form).
    CS PBR displacement maps do not compile (**D183**). Preprocess opt-in `SARP_PROTOCOL_PROGRAM_SET=report|compile`, off by
    default. Gate `op11_3` (build, ctest 61/61; run 20261220_071314, KEEP). Images cannot change (SaveLab has no protocol content).
-   **Next: OP11.3b** once D182 is decided (compile or bind the set; a 0-compile launch with protocol content), or OP11.4.
+   Then OP11.3b once D182 is decided (compile or bind the set; a 0-compile launch with protocol content), or OP11.4.
+9. **OP11.3b, the protocol closed set: done 2026-12-20, uncommitted** (plan §11.8 "As built, OP11.3"). D182 decided
+   provisionally (owner away; owner to confirm): legacy protocol materials bind their largest coverage-preserving family
+   superset (`MaterialGraphSource::bindFamilyMaximal`, options `content-maximal`, SlabCore `CompileOptions::familyMaximal`),
+   exact archived programs kept; SARP's preprocess compiles the 78 by default (`SARP_PROTOCOL_PROGRAM_SET=off|report`); 78 > 64
+   is **D184**. CS PBR keeps known usage until OP11.5 (W274). D183 fixed in `br_openpbr_surface` (W273); both sets 0 gaps.
+   0-compile check: fixture `SARP_TEST_PROTOCOL_FIXTURE` + gate pose `protocol-fixture` (W272); post 0 compiled, 65 maximal
+   binds; its pre side cannot settle in 90 s (W275), so that pose's pre/post check fails by construction. Gate `op11_3b`:
+   runs 20261220_074150 (ctest 71/71, preprocess 123 programs 0 gaps), 20261220_080528, 20261220_081757 (all KEEP).
+   Material.h/.cpp changed: NIF/USD payloads go cold once. **Next: OP11.4.**
 
 ### 0.3 Build-time census (gate runs 2026-12-17 22:53 to 2026-12-20 01:23)
 

@@ -547,6 +547,15 @@ namespace br::render {
 		return options;
 	}
 
+	const slab::mg::CompileOptions& ContentMaximalProgramOptions() {
+		static const slab::mg::CompileOptions options = [] {
+			slab::mg::CompileOptions o = ContentProgramOptions();
+			o.familyMaximal = true;
+			return o;
+		}();
+		return options;
+	}
+
 	bool RegisterMaterialOverlaySource(::materials::OverlaySourceDesc source, std::string* error) {
 		auto& registry = OverlaySources();
 		std::scoped_lock lock(registry.mutex);

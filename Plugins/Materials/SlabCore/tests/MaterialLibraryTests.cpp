@@ -329,6 +329,36 @@ namespace {
 		edited.normal.scale = 2.0;
 		edited.baseColorTexture.file = "other.png";
 		Require(Compile(BuildOpenPBRSurface(edited)).program->hash == rf.program->hash, "a value or texture edit changes the program");
+		// CompileOptions::familyMaximal (D182): a member compiled as its family's maximal program, each absent texture a neutral
+		// placeholder, is the full member's program, its instance the member's family data, and it evaluates as the member does
+		// (an empty file samples white, as a host's absent binding does).
+		CompileOptions maximal = Options();
+		maximal.familyMaximal = true;
+		for (const auto& [arguments, member] : { std::pair{ &noMetal, &rm }, std::pair{ &bare, &rb }, std::pair{ &full, &rf } }) {
+			const MaterialGraph g = BuildOpenPBRSurface(*arguments);
+			const CompileResult rx = CompileMaterial(g, Host(), maximal);
+			Require(rx.Ok() && !HasErrors(rx.diagnostics), "familyMaximal does not compile:\n" + FormatDiagnostics(rx.diagnostics));
+			Require(rx.program->hash == rf.program->hash && rx.program->family.maximal == rf.program->hash, "familyMaximal gives the maximal program");
+			Require(rx.instance.block == member->instance.familyBlock, "the maximal instance's block is the member's family block");
+			Require(rx.instance.bindings.size() == rf.instance.bindings.size(), "the maximal instance binds every role");
+			RequireEquivalent(g, rx, "familyMaximal");
+		}
+		// A masked member keeps its coverage reads absent (FamilyOptionalInput::coverage): its coverage class is the member's (one
+		// read, class 1), not the maximal program's, and it is a superset of the member in the family below the maximal.
+		OpenPBRSurfaceArguments masked = noMetal;
+		masked.alphaMode = AlphaMode::Mask;
+		masked.coverageFromBaseAlpha = true;
+		masked.alphaCutoff = 0.4;
+		const MaterialGraph gm = BuildOpenPBRSurface(masked);
+		const CompileResult member = Compile(gm);
+		const CompileResult rx = CompileMaterial(gm, Host(), maximal);
+		Require(rx.Ok() && !HasErrors(rx.diagnostics), "familyMaximal (masked) does not compile:\n" + FormatDiagnostics(rx.diagnostics));
+		Require(rx.program->coverage.cls == member.program->coverage.cls && member.program->coverage.cls == CoverageClass::Canonical,
+			"familyMaximal (masked) keeps the member's coverage class");
+		Require(rx.program->family.id == member.program->family.id && !(rx.program->hash == member.program->hash) &&
+					(member.program->family.presentMask & ~rx.program->family.presentMask) == 0u,
+			"familyMaximal (masked) is a larger member of the family");
+		RequireEquivalent(gm, rx, "familyMaximal (masked)");
 	}
 
 	void TestCoverageClass() {

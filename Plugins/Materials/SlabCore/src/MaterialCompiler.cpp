@@ -2767,6 +2767,23 @@ namespace slab::mg {
 		result.proxy = link.proxy;
 
 		std::optional<FamilyPlan> plan = FindFamily(graph, options);
+		// CompileOptions::familyMaximal: every absent optional input a placeholder (in a material that is not opaque, those the
+		// coverage slice reads stay absent), so this compiles the member's largest superset (the internal maximal plan below, with
+		// this member's values, when the material is opaque).
+		if (plan && options.familyMaximal) {
+			const bool keepCoverage = graph.outputs.alphaMode != AlphaMode::Opaque;
+			for (uint32_t k = 0; k < plan->modes.size(); ++k) {
+				if (plan->modes[k] != ArgMode::Absent || plan->optional[k] < 0) {
+					continue;
+				}
+				const FamilyOptionalInput &o = plan->spec->optional[plan->optional[k]];
+				if (keepCoverage && o.coverage) {
+					continue;
+				}
+				plan->modes[k] = ArgMode::Placeholder;
+				plan->presentMask |= 1u << plan->optional[k];
+			}
+		}
 		FrontResult front;
 		try {
 			front = RunFront(graph, link, registry, plan ? &*plan : nullptr);
