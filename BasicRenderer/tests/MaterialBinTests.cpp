@@ -9,7 +9,7 @@
 #include "Integrations/Materials/Evaluation/MaterialBinRegistry.h"
 
 // The material evaluation bins and the keys around them (docs/material/Materials_Cutover.md stage 14f): the bin registry's
-// host slots and program slots, the draw workload key's blend bits, and the raster bucket traits CLod reads.
+// host slots and program slots, the gate variant keys, the draw workload key's blend bits, and the raster bucket traits CLod reads.
 namespace {
 void Require(bool condition, const char* message)
 {
@@ -58,6 +58,30 @@ void TestProgramBins()
     Require(registry.GetSlotsUsed() == kMaterialFirstProgramBin + 2u, "reusing a slot does not grow the bins");
 }
 
+// A program's gate variant bins (D193 (b)): no closed gate is the program's own bin; closed gates set the variant flag and the
+// gate field, which every gate bit fits (kMaxRuntimeGates); the shader key drops both, and every other bit survives.
+void TestGateBinKeys()
+{
+    using namespace br::render;
+    const MaterialBinKey program = ProgramKey(42u, kMaterialProgramReyesPatchGeometry);
+    Require(MaterialProgramGateBinKey(program, 0u) == program, "no closed gate is the program's own bin");
+    for (std::uint32_t gate = 0; gate < slab::mg::kMaxRuntimeGates; ++gate) {
+        const std::uint32_t closed = 1u << gate;
+        const MaterialBinKey key = MaterialProgramGateBinKey(program, closed);
+        Require((key & kMaterialProgramGateVariant) != 0u, "a closed gate sets the variant flag");
+        Require(((key & kMaterialProgramGateMask) >> kMaterialProgramGateShift) == closed, "each gate bit round trips");
+        Require(MaterialProgramShaderKey(key) == program, "the shader key drops the gate bits");
+        Require(IsMaterialProgramBinKey(key), "a gate variant is a program bin");
+    }
+    const std::uint32_t all = (1u << slab::mg::kMaxRuntimeGates) - 1u;
+    const MaterialBinKey every = MaterialProgramGateBinKey(program, all);
+    Require(((every & kMaterialProgramGateMask) >> kMaterialProgramGateShift) == all, "every gate closed round trips");
+    Require((every & 0xFFFFFFFFull) == 42u, "the program index survives the gate bits");
+    Require(MaterialProgramGateBinKey(program, 0x5u) != MaterialProgramGateBinKey(program, 0x6u), "different closed sets are different bins");
+    Require(MaterialProgramGateBinKey(program, 1u << slab::mg::kMaxRuntimeGates) == (program | kMaterialProgramGateVariant),
+            "a gate bit past kMaxRuntimeGates is not kept");
+}
+
 void TestDrawWorkloadKey()
 {
     DrawWorkloadKey key{};
@@ -94,6 +118,7 @@ int main()
     try {
         TestHostBins();
         TestProgramBins();
+        TestGateBinKeys();
         TestDrawWorkloadKey();
         TestRasterBucketTraits();
         std::cout << "MaterialBinTests passed\n";

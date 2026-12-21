@@ -8,6 +8,8 @@ fixture's generated code against the f64 reference. Nothing in the renderer call
 | File | Contents |
 |---|---|
 | `SlabCore/include/SlabCore/MaterialHlsl.h`, `src/MaterialHlsl.cpp` | `GenerateProgramHlsl`, `GeneratedProgram`, the content key (§2-3) |
+| `SlabCore/src/MaterialHlslGen.h` and `MaterialHlslProgram.cpp`, `MaterialHlslValues.cpp`, `MaterialHlslExternals.cpp`, `MaterialHlslDerivatives.cpp`, `MaterialHlslClosures.cpp`, `MaterialHlslTree.cpp` | The generator's internals (`Gen`, `Fn`) by concern: the program file, value nodes and lazy conditionals, images/externals/lists/custom nodes, gradients, closures/folds/runtime gates, the surface tree |
+| `SlabCore/include/SlabCore/MaterialRuntimeGates.h` | `kMaxRuntimeGates`, the runtime gate limit a host's bin keys check |
 | `shaders/include/materialProgram.hlsli` | What generated files build on: instance row, `MaterialsClosure`, numeric rules, the host interface (§6) |
 | `shaders/include/materialKernel.hlsli` | The kernel: fetch, values; the fitted kernel (form, compose, emission fold, fit) behind `MATERIALS_KERNEL_FIT` (§6; Materials_Surface_Gpu.md §7) |
 | `include/Materials/MaterialProgramSources.h`, `src/MaterialProgramSources.cpp` | Writes `MaterialsPrograms/p_<key>.hlsli` once (§4) |

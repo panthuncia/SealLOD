@@ -11,7 +11,8 @@
 // materialParallax.hlsli) against the CPU twin, through the marched coordinate every sample reads (Materials_Cutover.md stage
 // 4b); its displacement output (stage 4c), EvaluateDisplacement against the reference, from an atlas in UV set 1 read untransformed
 // and clamped, and from a height map under the UV transform; object triplanar (stage 4d), brlib's MaterialX function with
-// lazy taps. With --testsuite, MaterialX's stdlib test documents' value graphs (compiled, and a sample of them run).
+// lazy taps. Runtime gates (D193 (b)): a gated layer open, closed, and closed in a program generated without gates. With
+// --testsuite, MaterialX's stdlib test documents' value graphs (compiled, and a sample of them run).
 //
 //   MaterialsCodegenGpuTests --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>... [--testsuite <dir>]
 
@@ -392,6 +393,11 @@ namespace {
 		std::string failure;
 		// The program's record lists are unavailable this frame (their state's [0].x is 0): every list is empty (OP9.2).
 		bool listsUnavailable = false;
+		// Runtime gates (D193 (b)). closeGates: the slots of every gate the program has are zeroed in the instance's block, which
+		// the reference reads too, so the gated layers are compared at weight 0. ungated: the program is generated without gates
+		// (SetRuntimeGates(false)), the same layers evaluated in line.
+		bool closeGates = false;
+		bool ungated = false;
 		// The run.
 		std::vector<float> values;
 		// Worst differences per slice.
@@ -1008,9 +1014,34 @@ namespace {
 		}
 		c.program = r.program;
 		c.instance = r.instance;
+		if (c.closeGates) {
+			const GeneratedProgram gated = GenerateProgramHlsl(*r.program, Providers());
+			if (gated.gates.empty()) {
+				return "no runtime gate to close";
+			}
+			for (const HlslGate &gate : gated.gates) {
+				for (uint32_t offset : gate.offsets) {
+					if (size_t{offset} + sizeof(float) <= c.instance.block.size()) {
+						std::memset(c.instance.block.data() + offset, 0, sizeof(float));
+					}
+				}
+			}
+			if (ClosedGateMask(gated, c.instance.block) != (1u << gated.gates.size()) - 1u) {
+				return "the zeroed block does not close every gate";
+			}
+		}
+		// The generator's switch is process-wide; Prepare runs the cases one at a time.
+		struct GateSwitch {
+			bool previous = RuntimeGates();
+			explicit GateSwitch(bool enabled) { SetRuntimeGates(enabled && previous); }
+			~GateSwitch() { SetRuntimeGates(previous); }
+		} gateSwitch(!c.ungated);
 		c.generated = GenerateProgramHlsl(*r.program, Providers());
 		if (!c.generated.ok) {
 			return "no HLSL:\n" + FormatDiagnostics(c.generated.diagnostics);
+		}
+		if (c.ungated && !c.generated.gates.empty()) {
+			return "the ungated program has gates";
 		}
 		const materials::MaterialProgramSources::Result written = sources.Ensure(c.generated);
 		if (!written.ok) {
@@ -1419,6 +1450,32 @@ namespace {
 		return cases;
 	}
 
+	// Runtime gates (D193 (b)): a layer under a constant weight (gated) over a base, open and closed, and closed without gates.
+	// Each compares with the reference at the instance's block, so the gated and ungated programs match where the gate's weight
+	// is 0; the closed layer's closure is weight 0 there (its parameters are not compared).
+	std::vector<Case> GateCases() {
+		const auto layered = [] {
+			MaterialGraphBuilder b("runtime gate");
+			const NodeId base = b.Closure("br_slab", {Arg("diffuse_albedo", Value::Color3(0.5, 0.4, 0.3)), Arg("roughness", 0.7)}, "base");
+			const NodeId tex = b.Node("image", BaseType::Color3, {Arg("file", Value::Filename("C:/textures/gate_tint.png"))}, "tint");
+			const NodeId top = b.Closure("br_slab", {Arg("f0", MaterialGraphBuilder::Out(tex)), Arg("roughness", 0.2)}, "top");
+			const NodeId weighted = b.Weight(MaterialGraphBuilder::Out(top), 0.6, "gated");
+			b.Outputs().surface = MaterialGraphBuilder::Out(b.Layer(MaterialGraphBuilder::Out(weighted), MaterialGraphBuilder::Out(base), 1.0e-3, 1.0, "layer"));
+			return b.Build();
+		};
+		std::vector<Case> cases(3);
+		cases[0].name = "runtime gate open";
+		cases[1].name = "runtime gate closed";
+		cases[1].closeGates = true;
+		cases[2].name = "runtime gate closed, ungated";
+		cases[2].closeGates = true;
+		cases[2].ungated = true;
+		for (Case &c : cases) {
+			c.source = layered();
+		}
+		return cases;
+	}
+
 	std::vector<Case> TestSuiteCases() {
 		std::vector<std::filesystem::path> files;
 		for (const auto &e : std::filesystem::recursive_directory_iterator(g_args.testsuite)) {
@@ -1476,6 +1533,9 @@ int main(int argc, char **argv) {
 		}
 		std::vector<Case> cases = FixtureCases();
 		for (Case &c : LibraryCases()) {
+			cases.push_back(std::move(c));
+		}
+		for (Case &c : GateCases()) {
 			cases.push_back(std::move(c));
 		}
 		return RunCases(cases, "fixtures", static_cast<size_t>(-1));

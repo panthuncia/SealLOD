@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include <SlabCore/MaterialRuntimeGates.h>
+
 // Material evaluation bins (docs/material/Materials_Cutover.md stage 14f). The material classification lists every visible
 // pixel under a bin, and the evaluation runs one pipeline per bin. A bin's key names what that pipeline evaluates: a program's
 // bin, kMaterialProgramBinFlag, the program's index in its table in the low 32 bits, and a host geometry variant (Reyes patches
@@ -34,6 +36,8 @@ namespace br::render {
 	inline constexpr MaterialBinKey kMaterialProgramGateVariant = 1ull << 57;
 	inline constexpr unsigned kMaterialProgramGateShift = 32u;
 	inline constexpr MaterialBinKey kMaterialProgramGateMask = 0xFFFFull << kMaterialProgramGateShift;
+	static_assert(kMaterialProgramGateMask >> kMaterialProgramGateShift == (MaterialBinKey(1) << slab::mg::kMaxRuntimeGates) - 1u,
+				  "the gate bits hold every gate a program has (SlabCore's kMaxRuntimeGates)");
 	inline constexpr MaterialBinKey MaterialProgramGateBinKey(MaterialBinKey programKey, std::uint32_t closedGates) {
 		return closedGates == 0u ? programKey
 			: programKey | kMaterialProgramGateVariant | ((MaterialBinKey(closedGates) << kMaterialProgramGateShift) & kMaterialProgramGateMask);

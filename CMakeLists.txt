@@ -438,6 +438,11 @@ add_subdirectory("Plugins/StochasticLighting")
 add_subdirectory("Plugins/Terrain")
 # The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): SlabCore (the slab material language's CPU
 # side), the module's names and lookup tables (ORGMaterials::Materials) and the closure and surface shaders.
+# Its tests and tools (SlabCore's included) are BasicRenderer's too: the module builds them only when it is told to (or is the top-level
+# project), and the terrain library's checks below run its tools.
+if(NOT DEFINED ORGMATERIALS_BUILD_TESTS)
+    set(ORGMATERIALS_BUILD_TESTS ON)
+endif()
 add_subdirectory("Plugins/Materials")
 # Slab kinds defined outside the materials module and registered with it (P5b.5, OP8.1): the generic kind tests' external kinds,
 # which the demo registers at startup (example_kinds::RegisterExampleKinds).

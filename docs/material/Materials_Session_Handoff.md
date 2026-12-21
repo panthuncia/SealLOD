@@ -53,6 +53,41 @@ below points to where it is recorded. Review them, confirm or change them, and r
 Still open from before OP11 and still the owner's: D134 and D151 (mechanism only; references retaken), D176 and D177
 (thin medium), W64, W72 and W74 (blend questions); §6.1 has the classes.
 
+**Library reuse decisions (owner, 2026-12-20)**, from two reviews of the material path after OP11: one on architecture, one
+on code. All are accepted as recommended, except that `br_` naming is deleted, with no alias. Order of work:
+
+1. **Compile-time and cache work.**
+   - Key compiled programs by a hash of their generated text. The generator version no longer appears in file names or
+     include guards, so a bump recompiles only the programs whose text changed.
+   - Move the warm-cache policy into the module: usage, expiry, relinking and case selection, today in BasicRenderer's
+     `ShaderArtifactCompilation.cpp`. The host supplies only its variant list and a compile function.
+   - Runtime gates stay on by default. They become a per-compile option in the program key, replacing the process-wide
+     flag.
+   - Then fold constants and zero terms in the generated text, and make W296's `all` the default.
+2. **One breaking API pass, before outside content or hosts depend further.**
+   - Naming:
+     - The host API moves to namespace `org::materials`, with includes under `<ORGMaterials/...>`.
+     - `slab` stays the name of the closure-model language.
+     - The MaterialX node and attribute prefix `br_`/`br*` (`brhlsl`, `brshape`, `brresources`, `brlib`) becomes `orgm_`
+       (`orgm*`).
+     - **No `br_` read alias:** existing documents, fixtures and serialized graphs are converted, and the payload and
+       manifest versions bumped.
+   - Public headers: stable ones stay public; internals move to `detail/`.
+   - Target split: `ORGMaterials::Core` has no OpenRenderGraph (SlabCore, the program runtime, the archive, the source
+     store and provider libraries); `ORGMaterials::Org` holds the passes, surface contract and closure lighting. Tests and
+     BasicRenderer link Core instead of compiling module sources.
+   - Kind ids: a reservation table with a block per module, and registration errors that name the conflicting modules.
+     Ids assigned at registration only when a third party needs them.
+3. **Standalone build.**
+   - Use the parent's targets when present, with clear errors otherwise.
+   - Gate the BasicRHI test on that target existing.
+   - Vendor the openpbr header if its license allows.
+   - Move the host-facing reference docs into the module.
+   - No nested ORG or ORGModuleServices submodules.
+   - Install and export come after item 2.
+4. **Small items.** W207's fallback switches become one path-tracer setting; test switches no gate profile uses are retired;
+   `ParallelFor` gets an executor hook, done with the target split.
+
 ### 0.1 State
 
 - **OP11.6 and OP11.7 done (2026-12-20; plan §11.8 "As built, OP11.6", "As built, OP11.7", §17 "OP11 close-out").**
