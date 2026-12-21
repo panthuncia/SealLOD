@@ -966,6 +966,17 @@ target_compile_features(GraphTraceReport PRIVATE cxx_std_23)
 target_include_directories(GraphTraceReport PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_link_libraries(GraphTraceReport PRIVATE BasicRendererHeaders)
 target_compile_definitions(GraphTraceReport PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+# PSOManager's BRSL step (prune and slot rewrite) as a tool, for timing shader compiles offline
+# (scripts/material_program_compile_time.py).
+if(TARGET ORGModuleServices::ShaderSlots)
+    add_executable(ShaderSlotsRewrite "${BASICRENDERER_SOURCE_ROOT}/src/Pipeline/ShaderCompilation/ShaderSlotsRewriteTool.cpp")
+    target_compile_features(ShaderSlotsRewrite PRIVATE cxx_std_20)
+    target_link_libraries(ShaderSlotsRewrite PRIVATE ORGModuleServices::ShaderSlots)
+endif()
+# In-process DXC scaling (one compiler on many threads, as the preprocess compiles) against separate dxc.exe processes.
+add_executable(DxcCompileBench "${BASICRENDERER_SOURCE_ROOT}/src/Pipeline/ShaderCompilation/DxcCompileBenchTool.cpp")
+target_compile_features(DxcCompileBench PRIVATE cxx_std_20)
+target_include_directories(DxcCompileBench PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
 add_executable(StatisticalSamplingControl "${BASICRENDERER_SAMPLING_CONTROL_SOURCE}")
 target_compile_features(StatisticalSamplingControl PRIVATE cxx_std_23)
 target_link_libraries(StatisticalSamplingControl PRIVATE nlohmann_json::nlohmann_json)

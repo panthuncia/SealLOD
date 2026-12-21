@@ -54,7 +54,8 @@ includes `materialKernel.hlsli`.
   `kBlendCount`, `kAlphaMode`, `kTwoSided`, `kCoverageClass`, `kDisplacementComponents`, `kMaxPath`.
 - Arrays: `kClosureKinds`, `kClosurePathLength`, `kClosurePaths` (`split << 1 | side`, root first) and `kSplitKinds`.
 - The fit (generator 2, Materials_Surface_Gpu.md §4): `kMergeTargets`; `kFitPresetCount`, `kFitPlanCount`,
-  `kFitPlanStart`, `kFitOps` (each preset's plan, then SurfaceLite's). Before the namespace, the macros
+  `kFitPlanStart`, `kFitOps` (each preset's plan, then SurfaceLite's); `kFitOpCount` (generator 21), every plan's ops, a scalar the
+  kernel tests so a program with none compiles no fit step. Before the namespace, the macros
   `mp_<key>_FORM_CLOSURES` and `_FORM_SINKS` size the kernel's form. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12:
   composition's plans are data, `ComposePlans.h`.)
 - `struct Surface`: closures, merge sources and weights, split weights, `coverage` (C), `occupied` (U) and `occlusion`.

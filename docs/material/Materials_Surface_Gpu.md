@@ -119,6 +119,7 @@ rules apply afterwards.
 | `kMergeTargets` | Merge m's target slot |
 | `kFitPresetCount`, `kFitPlanCount` | The plan counts: `kFitPlanCount` is `kFitPresetCount + 1`, or 0 when the program is not fitted |
 | `kFitPlanStart`, `kFitOps` | One plan per preset in `Program::fits` order, then SurfaceLite's |
+| `kFitOpCount` | Every plan's ops (generator 21). 0: the kernel's fit loop is not compiled (a front-end constant, unlike the arrays) |
 | `mp_<key>_FORM_CLOSURES`, `_FORM_SINKS` | Macros before the namespace. They size the kernel's form; the surface files test them with `#if`. |
 
 The compiler makes its plans for `Program::fitShape`. Before using them, the generator checks that the generated slots

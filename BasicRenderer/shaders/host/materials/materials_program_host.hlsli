@@ -443,12 +443,11 @@ bool MaterialsProgramTangentFrameOffered(MaterialsHostSample s)
 #endif
 }
 
-// The cotangent frame of a UV set in D3D texture space (T along +u, B along +v; scaled by the longer one's length, as
-// cotangent_frame_from_derivs); false when the UV set does not vary over the pixel.
-bool MaterialsProgramCotangentFrame(MaterialsHostSample s, uint uvSet, out float3 t, out float3 b)
+// The cotangent frame of a UV set (uv: MaterialsProgramUvSet's) in D3D texture space (T along +u, B along +v; scaled by the
+// longer one's length, as cotangent_frame_from_derivs); false when the UV set does not vary over the pixel.
+bool MaterialsProgramCotangentFrame(MaterialsHostSample s, MaterialsHostUv uv, out float3 t, out float3 b)
 {
     const float3 n = normalize(s.geo.normalWS);
-    const MaterialsHostUv uv = MaterialsProgramUvSet(s, uvSet);
     const float3 dp2perp = cross(s.geo.dpdyWS, n);
     const float3 dp1perp = cross(n, s.geo.dpdxWS);
     t = dp2perp * uv.dUVdx.x + dp1perp * uv.dUVdy.x;
@@ -506,12 +505,11 @@ float MaterialsProgramParallaxFade(MaterialsHostSample s)
 // A named geometry stream (MATERIALS_INPUT_STREAM; Materials_Overhaul_Plan.md §11.4 Q2 (c), OP8.3): a named attribute set of the
 // sample's mesh, found by name id in the mesh template's row of Builtin::MaterialPrograms::MeshStreams (BrMeshStreams.h: word 0
 // the row count, word 1 + t the offset of row t's list or 0, a list [count, (id, set) ...]). False where the mesh has no such
-// set: the declaration's default. Raster samples, points and voxels carry no named sets.
-bool MaterialsProgramMeshStream(MaterialsHostSample s, uint id, out float4 value, out float4 ddx, out float4 ddy)
+// set: the declaration's default. Raster samples, points and voxels carry no named sets. Gives the UV set the stream reads; where
+// it is true, MaterialsProgramUvSet reads it as CLod's fetch does.
+bool MaterialsProgramMeshStreamSet(MaterialsHostSample s, uint id, out uint uvSet)
 {
-    value = 0.0f.xxxx;
-    ddx = 0.0f.xxxx;
-    ddy = 0.0f.xxxx;
+    uvSet = 0u;
 #if defined(MATERIALS_HOST_RASTER_SAMPLE) || defined(MATERIALS_HOST_POINT_ONLY) || defined(PSO_CLOD_VOXEL)
     return false;
 #else
@@ -536,10 +534,7 @@ bool MaterialsProgramMeshStream(MaterialsHostSample s, uint id, out float4 value
     {
         if (table[list + 1u + entry * 2u] == id)
         {
-            const ClodUvSample uv = ClodFetchUvSet(s.geo, table[list + 2u + entry * 2u]);
-            value = float4(uv.uv, 0.0f, 0.0f);
-            ddx = float4(uv.dUVdx, 0.0f, 0.0f);
-            ddy = float4(uv.dUVdy, 0.0f, 0.0f);
+            uvSet = table[list + 2u + entry * 2u];
             return true;
         }
     }
@@ -552,17 +547,23 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     value = 0.0f.xxxx;
     ddx = 0.0f.xxxx;
     ddy = 0.0f.xxxx;
-    if (source == MATERIALS_INPUT_STREAM)
+    // The inputs that read a UV set (a mesh stream, a tangent frame, a UV set) choose it first and fetch it at one place below. A
+    // program calls this once per input, and DXC inlines the whole body at each call before the input's id folds the rest away:
+    // one fetch site is one copy of CLod's UV decode per call instead of three (compile time; the code that runs is the same).
+    uint uvSet = 0xFFFFFFFFu;
+    uint uvUse = 0u; // 1: the set's value and gradients, 2: a tangent frame axis, 3: a mesh stream
+    bool tangent = false;
+    if (source == MATERIALS_INPUT_STREAM && id != MATERIALS_PROGRAM_INPUT_UV1 && id != MATERIALS_PROGRAM_INPUT_UV2 &&
+        id != MATERIALS_PROGRAM_INPUT_UV3 && id != MATERIALS_PROGRAM_INPUT_UV0 && id != MATERIALS_PROGRAM_INPUT_COLOR0)
     {
         // A geometric name read as a stream (uv1, color0) is the host's own; any other name is the mesh's.
-        if (id != MATERIALS_PROGRAM_INPUT_UV1 && id != MATERIALS_PROGRAM_INPUT_UV2 && id != MATERIALS_PROGRAM_INPUT_UV3 &&
-            id != MATERIALS_PROGRAM_INPUT_UV0 && id != MATERIALS_PROGRAM_INPUT_COLOR0)
+        if (!MaterialsProgramMeshStreamSet(s, id, uvSet))
         {
-            return MaterialsProgramMeshStream(s, id, value, ddx, ddy);
+            return false;
         }
+        uvUse = 3u;
     }
-    uint uvSet = 0xFFFFFFFFu;
-    switch (id)
+    else switch (id)
     {
     case MATERIALS_PROGRAM_INPUT_PWORLD:
         value = float4(s.geo.positionWS, 1.0f);
@@ -603,18 +604,17 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     case MATERIALS_PROGRAM_INPUT_TWORLD3:
     case MATERIALS_PROGRAM_INPUT_BWORLD3:
     {
-        const bool tangent = id == MATERIALS_PROGRAM_INPUT_TWORLD || id == MATERIALS_PROGRAM_INPUT_TWORLD1 || id == MATERIALS_PROGRAM_INPUT_TWORLD2 ||
+        tangent = id == MATERIALS_PROGRAM_INPUT_TWORLD || id == MATERIALS_PROGRAM_INPUT_TWORLD1 || id == MATERIALS_PROGRAM_INPUT_TWORLD2 ||
             id == MATERIALS_PROGRAM_INPUT_TWORLD3;
-        const uint frameSet = (id == MATERIALS_PROGRAM_INPUT_TWORLD1 || id == MATERIALS_PROGRAM_INPUT_BWORLD1) ? 1u
+        uvSet = (id == MATERIALS_PROGRAM_INPUT_TWORLD1 || id == MATERIALS_PROGRAM_INPUT_BWORLD1) ? 1u
             : (id == MATERIALS_PROGRAM_INPUT_TWORLD2 || id == MATERIALS_PROGRAM_INPUT_BWORLD2) ? 2u
             : (id == MATERIALS_PROGRAM_INPUT_TWORLD3 || id == MATERIALS_PROGRAM_INPUT_BWORLD3) ? 3u : 0u;
-        float3 t, b;
-        if (!MaterialsProgramTangentFrameOffered(s) || !MaterialsProgramCotangentFrame(s, frameSet, t, b))
+        if (!MaterialsProgramTangentFrameOffered(s))
         {
             return false;
         }
-        value = float4(tangent ? t : -b, 0.0f);
-        return true;
+        uvUse = 2u;
+        break;
     }
     case MATERIALS_PROGRAM_INPUT_VWORLD:
     {
@@ -663,26 +663,48 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         return true;
     case MATERIALS_PROGRAM_INPUT_UV0:
         uvSet = 0u;
+        uvUse = 1u;
         break;
     case MATERIALS_PROGRAM_INPUT_UV1:
         uvSet = 1u;
+        uvUse = 1u;
         break;
     case MATERIALS_PROGRAM_INPUT_UV2:
         uvSet = 2u;
+        uvUse = 1u;
         break;
     case MATERIALS_PROGRAM_INPUT_UV3:
         uvSet = 3u;
+        uvUse = 1u;
         break;
     default:
         return false;
     }
-    // MaterialX space (Materials_Language_Reference.md §1.2): the streams are stored top-left, so texcoord is (u, 1 - v) with
-    // its v gradients negated; every sample flips back.
-    if (!MaterialsProgramHasUvSet(s, uvSet))
+    if (uvUse == 1u && !MaterialsProgramHasUvSet(s, uvSet))
     {
         return false;
     }
     const MaterialsHostUv uv = MaterialsProgramUvSet(s, uvSet);
+    if (uvUse == 2u)
+    {
+        float3 t, b;
+        if (!MaterialsProgramCotangentFrame(s, uv, t, b))
+        {
+            return false;
+        }
+        value = float4(tangent ? t : -b, 0.0f);
+        return true;
+    }
+    if (uvUse == 3u)
+    {
+        // A mesh stream reads as stored.
+        value = float4(uv.uv, 0.0f, 0.0f);
+        ddx = float4(uv.dUVdx, 0.0f, 0.0f);
+        ddy = float4(uv.dUVdy, 0.0f, 0.0f);
+        return true;
+    }
+    // MaterialX space (Materials_Language_Reference.md §1.2): the streams are stored top-left, so texcoord is (u, 1 - v) with
+    // its v gradients negated; every sample flips back.
     value = float4(uv.uv.x, 1.0f - uv.uv.y, 0.0f, 0.0f);
     ddx = float4(uv.dUVdx.x, -uv.dUVdx.y, 0.0f, 0.0f);
     ddy = float4(uv.dUVdy.x, -uv.dUVdy.y, 0.0f, 0.0f);
