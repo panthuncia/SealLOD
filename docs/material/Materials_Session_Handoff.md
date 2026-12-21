@@ -1,4 +1,4 @@
-# Materials overhaul: session handoff (2026-12-20, OP11.5a done, uncommitted)
+# Materials overhaul: session handoff (2026-12-20, OP11 closed: the overhaul plan's last stage is done)
 
 For a new Claude session that continues the materials overhaul from where the previous session paused. Read §0 first, then
 the rest top to bottom once, then work from the plan. §1 onwards was written at OP10's close-out (2026-12-19) and is
@@ -6,8 +6,67 @@ still accurate except where §0 says otherwise.
 
 ## 0. Pause point (2026-12-20, 03:20)
 
+### 0.0 OP11 closed (2026-12-20): what the owner must decide
+
+OP11.6 was not needed and OP11.7 closed OP11, the last stage of the plan (plan §11.8 "As built, OP11.6" and "As built,
+OP11.7", §17 "OP11 close-out"). The owner was away for most of OP11, so most of its choices are provisional. Each item
+below points to where it is recorded. Review them, confirm or change them, and record the answers in plan §13.
+
+1. **OP11 Q1-Q12** (plan §11.8.5, §13 "OP11 Q1-Q12"): all decided as recommended. Q1's order was amended by the census
+   (`skyrim_envmap` moved to OP11.4, `skyrim_pbr` to OP11.5). Q8 (soft-light transmission) stays off: it costs +11% on census
+   (W282).
+2. **D175** (coverage dispatch cost, §13): (c) accept. SaveLab has no coverage dispatch cases, so it was not split in
+   OP11.6. Measure it again if W278 (vertex alpha in coverage) is built.
+3. **OP11.2b** (handoff §0.2 item 7): the row stays the description (W266, which keeps W158 and W160 open); statics carry a
+   default shader part (W269, retired in OP11.4a); BRNifly's export limits (W268, W287, W294).
+4. **D182, the protocol closed set's form** (§13 "OP11.3 closed set"): (b), adapted for legacy content: bind the largest
+   coverage-preserving superset. The legacy set is 78 programs, which fits when counted per function (D184 closed). Texture
+   slots are mapped by identity (W270), foliage comes from `kTreeAnim` (W271), and the no-compile check is a fixture (W272, W275).
+5. **OP11.4a choices** (§13): the functions are `br_openpbr_surface` mappings (W276); `skyrim_base`'s roughness, F0 and
+   emission formulas; W267's alpha-test sidedness rule; raster draws alpha tests two-sided (W277); vertex alpha is not in
+   coverage (W278).
+6. **OP11.4b choices** (§13): the normal-alpha specular mask; `skyrim_envmap` without a cubemap (W281); Q8's form (W282);
+   TXST overrides (W283); protocol structure (W284); two-channel normals (W285). The SaveLab look changed on static rocks
+   (references retaken; the backups `reference_backup_op11_4a_20261220` and `_op11_4b_` can be deleted once the look is
+   accepted).
+7. **OP11.5a choices** (§13): the multilayer, snow, skin, hair and eye values. Fit them by eye against Skyrim once actor
+   content can be checked (W286-W289).
+8. **OP11.5b choices** (§13): the `skyrim_pbr` mapping (W290-W295) and the `Exact` structure.
+9. **D193: decided by the owner (2026-12-20): (a), accept 384 programs for `skyrim_pbr` for now.** Option (b) was tested
+   (runtime gates, generator 20). It recovered shading and the subsurface passes, but not evaluation (+60%) or path tracing
+   (3.5x), so `Exact` stays the default. **W296 stays:** SARP compiles the 384 programs only with
+   `SARP_PROTOCOL_PROGRAM_SET=all`. The owner asked for compile-time and shader-cache work next, after which `all` becomes the
+   default. Evidence for that work: OP11.7's first full gate ran the cold compile after generator 20 (legacy set and
+   statics: 547 programs, 6732 shader compiles). It took about 2 hours on 24 cores (run 20261220_165411, past the gate's
+   3600 s preprocess timeout). The slowest program took 110 s (Reyes, debug views, RVT telemetry).
+10. **W297** (OP11.7): the cache-tree compare (cold against warm) was not rerun at payload 60. Run it with the next payload
+    bump.
+11. **A game-connected check** of protocol (actor) content: SaveLab launches carry no protocol materials. The skin, hair, eye
+    and CS PBR functions were judged on demo fixtures only (§11.8 "As built, OP11.1", "Actors").
+12. **ORG's D159 commit** is on branch `materials/d159-resolver-hint` of OpenRenderGraph, because ORG's remote `dev` moved on.
+    It needs merging into `dev`.
+13. **The close-out's demo regressions** (Cutover D196-D198). D198 (`contributor-coat` removes the device) is a real
+    regression, to bisect first. For D197 (terrain and displacement drift), choose between a bisect and a retake. For D196
+    (scenarios that need a current demo archive), choose between a run-time fix and having the gate rebuild the archive when
+    its key changes.
+
+Still open from before OP11 and still the owner's: D134 and D151 (mechanism only; references retaken), D176 and D177
+(thin medium), W64, W72 and W74 (blend questions); §6.1 has the classes.
+
 ### 0.1 State
 
+- **OP11.6 and OP11.7 done (2026-12-20; plan §11.8 "As built, OP11.6", "As built, OP11.7", §17 "OP11 close-out").**
+  OP11.6 was not needed: every stage is within the 3% rule. Full gate run 20261220_185955: ctest 200/200; warm preprocess
+  compiled nothing, with 0 description fallbacks; SaveLab compiled nothing, with identical counts and picks. Demo failures,
+  each a row:
+  - D174 (known).
+  - D196: the demo's program-set archive goes stale after a generator bump, and `dynamic`, `instance` and `fold-pt` need it.
+    I rebuilt it with `BasicRenderer_gate.exe --preprocess --preprocess-documents Scripting/Scenarios`, which took 50 minutes.
+  - D197: terrain and displacement drifted from the 03:39 references.
+  - D198: `contributor-coat` removes the device. It is the first thing to bisect.
+
+  W208 retired; W297 opened (the cache-tree compare was not rerun). The cold content-program compile after generator 20 took
+  about 2 hours (run 20261220_165411). Next: the owner's compile-time and shader-cache work (D193, W296), then D198 and D197.
 - **D193 (b) tested, uncommitted (2026-12-20, owner's request: skip zero-weight layers at run time).** Generator 20 gates a
   zero-weight layer's closure and the subsurface extension on the material constant that zeroes them; instances closing
   different gates evaluate in separate bins (same pipeline), the row record carries the mask (`closedGates`) and the path
@@ -76,8 +135,8 @@ still accurate except where §0 says otherwise.
   - `build/materials_gate/pre` is OP11.5a's working tree (run 20261220_113634's pre-snapshot; profile `op11_5a`'s pre side runs it with `BR_TEST_SKYRIM_5A_OFF=1`). Before: OP11.4b's (run 20261220_104849's pre-snapshot; profile `op11_4b`'s pre side
     runs it with `BR_TEST_SKYRIM_4B_OFF=1`).
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
-- **Disk:** 81 GB free on C: (2026-12-20, after OP11.5b). Before: 43 GB (after OP11.5a; 36 GB at its low point, before deleting run 20261220_112428's captures). Before: 47 GB after OP11.4b. The runs directory holds 120 runs.
-- **Next free numbers:** D196 and W297 (D193 (b) added D195). Before that: D195 and W297 (W296: CS PBR protocol set opt-in in SARP's preprocess, orchestrator after OP11.5b). Before that: D195 and W296 (OP11.5b added D192-D194 and W290-W295, fixed D192, closed D184, retired W274). Before that: D192 and W290 (OP11.5a added W286-W289 and D191, closed D191). Before that: D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
+- **Disk:** 78 GB free on C: (2026-12-20, after OP11.7). Before: 81 GB (after OP11.5b). Before: 43 GB (after OP11.5a; 36 GB at its low point, before deleting run 20261220_112428's captures). Before: 47 GB after OP11.4b. The runs directory holds 120 runs.
+- **Next free numbers:** D199 and W298 (OP11.7 added D196-D198 and W297, retired W208). Before that: D196 and W297 (D193 (b) added D195). Before that: D195 and W297 (W296: CS PBR protocol set opt-in in SARP's preprocess, orchestrator after OP11.5b). Before that: D195 and W296 (OP11.5b added D192-D194 and W290-W295, fixed D192, closed D184, retired W274). Before that: D192 and W290 (OP11.5a added W286-W289 and D191, closed D191). Before that: D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.
 
@@ -408,6 +467,12 @@ commits and talks to the owner.
     pre bundle and reverts only shader and module trees to HEAD: with a stage's work built and not yet committed, add
     `--keep-exes` (keeps the bundle's HEAD exes), or the pre side is the stage's exes on HEAD's shaders (OP10.6's full run
     20261218_223901 did this; its pre/post lines are not a comparison).
+- **Identical A/Bs are skipped (owner, 2026-12-20).** Before savelab, cost and hdr-noise the harness checks `ab_identical`
+  (pre bundle exes and shader trees against the deployed and built ones); if they match and no --pre-env/--post-env is given,
+  savelab runs one post launch per pose and cost and hdr-noise report INFO "not judged" (`--force-ab` overrides).
+- **The demo's program-set archive** goes stale with any generator, compiler or kinds bump and the gate never rebuilds it
+  (D196): after such a bump, run `BasicRenderer_gate.exe --preprocess --preprocess-documents <SARP>/BasicRenderer/Scripting/Scenarios`
+  from the runtime dir with `ThirdParty/NvPerf/bin/x64` on PATH (about 50 minutes after generator 20) before judging the demo.
 - **Launches compile on demand (owner, 2026-12-20).** The gate runs no shader preprocess. `demo-preprocess`,
   `--preprocess-only/--preprocess-list`, `--preprocess-mode` and the `demo-preprocess state` check are gone from the harness.
   Every demo, cost and SaveLab launch compiles what it uses, and the store keeps it: an artifact is reused while every file
@@ -567,7 +632,7 @@ future work: (b).
 | (c) | D134, D151 | Demo `terrain`, `terrain-rays`, `terrain-displacement` (D134) and `displacement`, `displacement-rays` (D151) differ deterministically from their OP9.5d references, cause unknown, entered between OP9.8 and OP10.6; they fail every full gate. Decide: bisect (several builds and cold demo preprocesses) or accept and retake those references. |
 | (c) | D176, D177 | THIN_MEDIUM (pre-OP11 fix 3, D139 built; the demo registers it, SARP does not): its own per-pixel cost (after fix 4, deferred shading 13.0 against 1.5 ms on a full-screen card, the path tracer 15.2 against 9.3) and its pipelines' long driver builds after a shader change (up to 48 s cold). Decide whether these block OP11 content that uses the film. (D178 closed in fix 4: it was D175's case count, D179.) |
 | (c) | W64, W72, W74 | The open OP7.6b blend questions (the opt-out default, the depth push per source); OD31 keeps mesh blending out of SARP, so they can wait, but only the owner can answer them. |
-| (b) OP11's own work | W138, W139, W158, W160, W208 | The description path's limits (USD displacement, BRNifly content, per-slot transforms, one coverage UV set, dropped subsurface fields) are what OP11's lowering replaces. |
+| (b) OP11's own work | W138, W139, W158, W160 (W208 retired at OP11's close-out) | The description path's limits (USD displacement, BRNifly content, per-slot transforms, one coverage UV set, dropped subsurface fields) are what OP11's lowering replaces. |
 | (b) accepted or recorded | D76, D90, D157, D163, W67, W100, W101, W111, W133, W136, W146, W154, W174, W176 | Accepted by the owner or recorded under OP10 Q5 ("measure, do not block"). |
 | (b) later lighting stage | D83, D85, D145, W140, W157, W171, W175, W180, W188, W191, W198, W222, W223 | Raster's lighting approximations against the path tracer; the owner put them in a later lighting stage (2026-12-18). |
 | (b) optical follow-ups | D140, D153, D167, W166-W170, W172, W173, W177-W179, W182, W183, W189, W190, W193-W197, W199, W203-W207, W209, W211-W221, W224-W236, W238-W250 | Limits of OP10's features as built, each with its exit; none is on OP11's path (Skyrim content uses no specular transmission, subsurface or dispersion yet). W179 and W205 were re-stated at the close-out; W199's exit is unblocked (D141 fixed). |
@@ -582,7 +647,20 @@ CS1 moved hair's registration onto `materials::RegisterContributorProgram` with 
 `shaders/Include/slab/surfaceContributor.hlsli`. Hair also passes `BrSurfaceHostNaming()` to
 `WriteInterfaceResources` (per-call host naming).
 
-## 8. The next stage: OP11 (Skyrim content); OP10 (optical features) done
+## 8. After OP11: the overhaul plan is done; OP11 (Skyrim content) closed 2026-12-20
+
+**OP11 is closed** (plan §17 "OP11 close-out"). With it every phase of §11 is done (OP0-OP11). What is left:
+- **The owner's review** of OP11's provisional decisions (§0.0).
+- **Compile time and the shader cache**, which the owner asked for next (2026-12-20, with D193 (a)). Two numbers to start from: the
+  CS PBR set's 384 programs take about 100 minutes cold, and the default set (547 programs, 6732 shader compiles) took about
+  2 hours after generator 20 (run 20261220_165411). After that work, SARP's preprocess compiles `all` by default (W296).
+- **The close-out's regressions:** D198, D197 and D196 (§0.0 item 13).
+- Open rows are carried in Materials_Cutover.md §7. OP11 left W266 (which keeps W158 and W160 open), the open rows of W276-W297, and D189, D190 and D193-D198,
+  each with its exit.
+
+The OP11 planning brief follows, for the record.
+
+### 8.1 OP11 planning brief (OP10 done)
 
 The owner reordered the plan on 2026-12-17: the optical features come before Skyrim content. Skyrim content was OP10 and is
 now OP11 (every doc renumbered). **OP10 is planned** in the plan's §11.7: a survey of each feature per consumer, the per-feature
