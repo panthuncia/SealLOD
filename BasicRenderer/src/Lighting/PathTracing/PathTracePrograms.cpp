@@ -100,9 +100,19 @@ namespace br::render {
 		// A check that the hit groups run: their primary hits glow (pathTrace.lib.hlsl).
 		static const bool tint = br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_PT_PROGRAM_TINT");
 		if (tint) out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_TINT", L"1");
+		// The pixel watch's records of a program hit (PathTraceWatchProgramHit), compiled only with the watch on.
+		if (PathTraceWatchRequested()) out.library.defines.emplace_back(L"PATH_TRACE_WATCH", L"1");
 		out.library.shaders.push_back({ rhi::ShaderStage::ClosestHit, Narrow(exportName) });
 		out.hitGroup = "PathTraceProgram_" + Narrow(ns);
 		return out;
+	}
+
+	bool PathTraceWatchRequested() {
+		static const bool requested = [] {
+			const auto watch = br::runtime::renderer_settings::ReadEnvironmentString("BR_RT_PIXEL_WATCH");
+			return watch && std::strtof(watch->c_str(), nullptr) > 0.0f;
+		}();
+		return requested;
 	}
 
 	bool PathTraceSceneTransmits() {
@@ -182,6 +192,7 @@ namespace br::render {
 			size_t group = 0;
 			PathTraceProgramLibrary library;
 			std::vector<size_t> mains; // the mains it counts for
+			uint64_t cost = 0;         // estimated: the program's text, twice with transmission (its lobe and interior events)
 		};
 		std::vector<Work> work;
 		for (size_t g = 0; g < sharing.size(); ++g) {
@@ -196,12 +207,15 @@ namespace br::render {
 					if (transmits && !proxy && !sceneTransmits) continue;
 					PathTraceProgramLibrary library = MakePathTraceProgramLibrary(programUnion.binDefines[index], proxy, transmits, sceneTransmits);
 					if (library.library.path.empty()) continue;
+					const uint64_t cost = (index < programUnion.cost.size() ? programUnion.cost[index] : 1u) * (transmits && sceneTransmits ? 2u : 1u);
 					const auto [found, added] = byDefines.try_emplace(library.library.defines, work.size());
-					if (added) work.push_back({ g, std::move(library), {} });
+					if (added) work.push_back({ g, std::move(library), {}, cost });
 					work[found->second].mains.push_back(m);
 				}
 			}
 		}
+		// Longest first (CT2): the lanes below take them in order, so the long ones start at once and the loop ends on short ones.
+		std::ranges::stable_sort(work, [](const Work& a, const Work& b) { return a.cost > b.cost; });
 		std::atomic<size_t> compiled{ 0 };
 		std::mutex failedMutex;
 		// Each lane takes the next closest hit until none is left: their compiles take from seconds to minutes, so a lane that

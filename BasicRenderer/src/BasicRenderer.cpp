@@ -3259,7 +3259,7 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     if (const std::string expect = args.value("expect", std::string()); !expect.empty()) {
         std::ofstream csv(expect, std::ios::trunc);
         csv << "u,v,header,closures,base_r,base_g,base_b,roughness,spec_r,spec_g,spec_b\n";
-        const slab::mg::GeneratedProgram generated = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
+        const slab::mg::GeneratedProgram generated = slab::mg::GenerateProgramHlsl(*compiled.program, providers, br::render::MaterialProgramHlslOptions());
         const uint32_t kGrid = std::clamp(args.value("expect_grid", 64u), 2u, 256u);
         for (uint32_t j = 0; j < kGrid; ++j) {
             for (uint32_t i = 0; i < kGrid; ++i) {
@@ -3287,7 +3287,7 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     binding.material = material;
     binding.program = compiled.program;
     binding.instance = compiled.instance;
-    binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers);
+    binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers, br::render::MaterialProgramHlslOptions());
     if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
     // Known usage (OP9.7): the document's graph, compiled with default options ("plain"), so the demo's preprocess compiles it.
     binding.sourceGraph = std::make_shared<const slab::mg::MaterialGraph>(source->graph);

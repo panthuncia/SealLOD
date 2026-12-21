@@ -117,8 +117,8 @@ std::shared_ptr<PathTraceState> MakePathTraceState() {
         state->recipe.flags = static_cast<rhi::RayTracingPipelineFlags>(state->recipe.flags | rhi::RTPipeline_AllowOpacityMicromaps);
     }
     // The pixel watch (pathTracingWatch.hlsli) costs registers even when off, so it is compiled only when asked for.
-    // BR_RT_PIXEL_WATCH=<luminance> (above 0) turns it on.
-    if (const auto watch = ReadEnvironmentString("BR_RT_PIXEL_WATCH"); watch && std::strtof(watch->c_str(), nullptr) > 0.0f) {
+    // BR_RT_PIXEL_WATCH=<luminance> (above 0) turns it on (PathTraceWatchRequested; the programs' closest hits get it too).
+    if (br::render::PathTraceWatchRequested()) {
         state->recipe.defines.emplace_back(L"PATH_TRACE_WATCH", L"1");
     }
     // The ray hit test's variant (CLodRtHitDefines: the material program table's coverage dispatch, OP6.3c2), for the any-hit

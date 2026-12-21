@@ -281,8 +281,17 @@ namespace br::render {
 		BrMaterialProgramTableStats g_lastStats;
 	}
 
+	const slab::mg::HlslOptions& MaterialProgramHlslOptions() { return BrMaterialProgramSources().Hlsl(); }
+
 	::materials::ProgramSourceStore& BrMaterialProgramSources() {
-		static ::materials::ProgramSourceStore store(br::shaderstore::SourceRoot() / L"generated", GetCacheRootPath() / L"shaders", ModuleLog);
+		// The generator options of every program this process generates, read once (the store's identity carries them). Test
+		// switch (D193 (b)): BR_TEST_NO_RUNTIME_GATES=1 generates programs without runtime gates; their text differs, so they
+		// have their own files, and the archive of a gated preprocess is not this launch's (its sets are not used).
+		static ::materials::ProgramSourceStore store(br::shaderstore::SourceRoot() / L"generated", GetCacheRootPath() / L"shaders", ModuleLog, [] {
+			slab::mg::HlslOptions hlsl;
+			hlsl.runtimeGates = !br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_TEST_NO_RUNTIME_GATES");
+			return hlsl;
+		}());
 		// The archive's resource union names every set the preprocess's registries read; this launch declares those its own
 		// registered providers name (a launch without the demo splats does not declare theirs). OP9.7. ContentProgramProviders
 		// registers the renderer's own first (EnsureBrMaterialProviders, which does not use the store): a seed before them would
@@ -295,8 +304,8 @@ namespace br::render {
 			return true;
 		}();
 		(void)filtered;
-		// Program files and dispatches another generator version wrote: the compile manifest's replay skips the pipelines that name
-		// them (they are never requested again), which after a shader edit were most of a full recompile's work.
+		// Program files of the version-keyed naming (before generator 22) and dispatches over them: the compile manifest's replay
+		// skips the pipelines that name them (they are never requested again).
 		static const bool retiredCheck = [] {
 			br::RegisterRetiredSourceCheck(slab::mg::kProgramsIncludePrefix, &::materials::ProgramSourceStore::Retired);
 			return true;
@@ -642,7 +651,7 @@ namespace br::render {
 		struct ProxyProgramState {
 			::materials::ProxyProgram program;
 			MaterialProgramBinding binding;
-			ProxyProgramState() : program(*ContentProgramProviders(), ContentProgramOptions()) {
+			ProxyProgramState() : program(*ContentProgramProviders(), ContentProgramOptions(), BrMaterialProgramSources().Hlsl()) {
 				if (!program.Ok()) return;
 				const ::materials::ProgramSource& source = program.Source();
 				binding = { source.material, source.program, source.instance, source.source };

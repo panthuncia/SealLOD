@@ -162,7 +162,8 @@ source, the library's `GltfMaterialArguments`, not a description: a field added 
 **Program-set archive.** `cache/shaders/MaterialsPrograms/program_set.bin` (Materials `ProgramSetArchive.h`) holds every
 material program's source graph and the sets a launch seeds from. It is keyed by the compiled side
 (`kHlslGeneratorVersion`, `kMaterialCompilerVersion`, the registered kinds): a bump of either rejects it, and the next
-preprocess recompiles its programs from their graphs while the content caches above stay warm. Bump
+preprocess regenerates its programs from their graphs while the content caches above stay warm. Program files are named by a
+hash of their text, not the generator version, so only programs whose text changed compile again. Bump
 `kProgramSetArchiveVersion` with a layout change, `kMaterialGraphSerialVersion` with a change to how graphs serialize.
 The demo is preprocessed (`BasicRenderer.exe --preprocess`, `docs/scripting.md`); run it after a build or a shader edit.
 

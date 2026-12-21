@@ -27,3 +27,11 @@ else()
         message(FATAL_ERROR "tbb.dll was not found in ${SOURCE_DIR}.")
     endif()
 endif()
+
+# The scalable allocator DXC compiles on (PSOManager.cpp DxcScalableMalloc loads tbbmalloc.dll by name, in every config: its C
+# entry points share no CRT state). Without it in-process DXC falls back to the process heap and concurrent compiles serialize.
+if(EXISTS "${SOURCE_DIR}/tbbmalloc.dll")
+    file(COPY "${SOURCE_DIR}/tbbmalloc.dll" DESTINATION "${DESTINATION_DIR}")
+else()
+    message(WARNING "tbbmalloc.dll was not found in ${SOURCE_DIR}; in-process DXC uses the process heap.")
+endif()

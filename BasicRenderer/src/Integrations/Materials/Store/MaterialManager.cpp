@@ -1089,7 +1089,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	}
 	auto sourceIt = m_contentSources.find(compiled.program->hash.value);
 	if (sourceIt == m_contentSources.end()) {
-		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, *result.providers)).first;
+		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, *result.providers, br::render::BrMaterialProgramSources().Hlsl())).first;
 	}
 	br::render::MaterialProgramBinding binding;
 	binding.material = name;

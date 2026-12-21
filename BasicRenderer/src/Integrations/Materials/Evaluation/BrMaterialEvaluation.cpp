@@ -301,9 +301,6 @@ namespace br::render {
     } // namespace
 
     std::shared_ptr<::materials::Module> CreateBrMaterialsModule() {
-        // Test switch (D193 (b)): BR_TEST_NO_RUNTIME_GATES=1 generates programs without runtime gates (their files have their own
-        // keys), for the A/B against the gated code on one build. Programs a preprocess generated keep their gates.
-        if (br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_TEST_NO_RUNTIME_GATES")) slab::mg::SetRuntimeGates(false);
         ::materials::ModuleOptions options;
         options.classifications = { std::string(kBrMaterialsMainClassification), std::string(kBrMaterialsHitClassification) };
         if (const uint64_t forced = BrMaterialTableMinCapacity(); forced != 0u)

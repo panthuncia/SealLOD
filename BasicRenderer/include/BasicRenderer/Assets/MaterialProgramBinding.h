@@ -35,4 +35,8 @@ namespace br::render {
 		std::string compileOptions = "content";
 	};
 
+	// The generator options the renderer generates every program with (`source` above must be generated with them, else its file is
+	// not the one a preprocess compiled): runtime gates, off under BR_TEST_NO_RUNTIME_GATES=1 (read once).
+	const slab::mg::HlslOptions& MaterialProgramHlslOptions();
+
 } // namespace br::render

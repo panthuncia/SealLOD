@@ -1651,11 +1651,24 @@ add_custom_command(
         "-DCONFIG=$<CONFIG>"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/SyncTbbRuntime.cmake"
     COMMAND ${CMAKE_COMMAND} -E touch "${_tbb_config_sync_stamp}"
-    DEPENDS "${BASICRENDERER_USD_ROOT}/usd_$<IF:$<CONFIG:Debug>,dbg,rel>/bin/tbb.dll"
+    DEPENDS "${BASICRENDERER_USD_ROOT}/usd_$<IF:$<CONFIG:Debug>,dbg,rel>/bin/tbb.dll" "${CMAKE_CURRENT_LIST_DIR}/cmake/SyncTbbRuntime.cmake"
 )
 add_custom_target(tbb_config_sync DEPENDS "${_tbb_config_sync_stamp}")
 add_dependencies(${PROJECT_NAME} tbb_config_sync)
 add_dependencies(${BASICRENDERER_DEMO_TARGET} tbb_config_sync)
+# tbbmalloc.dll beside each executable that compiles shaders with DXC in process, wherever it is built (the multi-config build
+# puts them in a per-config folder, not the runtime root above): PSOManager's DxcScalableMalloc and DxcCompileBench load it by
+# name, and without it DXC compiles on the process heap, whose lock serializes concurrent compiles (about 2.6x slower).
+set(_br_tbbmalloc_dll "${BASICRENDERER_USD_ROOT}/usd_rel/bin/tbbmalloc.dll")
+if(EXISTS "${_br_tbbmalloc_dll}")
+    foreach(_br_dxc_target ${BASICRENDERER_DEMO_TARGET} DxcCompileBench PipelineRecipeTests)
+        if(TARGET ${_br_dxc_target})
+            add_custom_command(TARGET ${_br_dxc_target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_br_tbbmalloc_dll}" "$<TARGET_FILE_DIR:${_br_dxc_target}>"
+                VERBATIM)
+        endif()
+    endforeach()
+endif()
 
 add_symlink_or_copy_per_config(
     "${USD_DIR}/lib/usd"

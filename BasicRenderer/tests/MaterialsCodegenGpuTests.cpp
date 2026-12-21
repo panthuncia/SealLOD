@@ -395,7 +395,7 @@ namespace {
 		bool listsUnavailable = false;
 		// Runtime gates (D193 (b)). closeGates: the slots of every gate the program has are zeroed in the instance's block, which
 		// the reference reads too, so the gated layers are compared at weight 0. ungated: the program is generated without gates
-		// (SetRuntimeGates(false)), the same layers evaluated in line.
+		// (HlslOptions::runtimeGates off), the same layers evaluated in line.
 		bool closeGates = false;
 		bool ungated = false;
 		// The run.
@@ -1030,13 +1030,9 @@ namespace {
 				return "the zeroed block does not close every gate";
 			}
 		}
-		// The generator's switch is process-wide; Prepare runs the cases one at a time.
-		struct GateSwitch {
-			bool previous = RuntimeGates();
-			explicit GateSwitch(bool enabled) { SetRuntimeGates(enabled && previous); }
-			~GateSwitch() { SetRuntimeGates(previous); }
-		} gateSwitch(!c.ungated);
-		c.generated = GenerateProgramHlsl(*r.program, Providers());
+		HlslOptions hlsl;
+		hlsl.runtimeGates = !c.ungated;
+		c.generated = GenerateProgramHlsl(*r.program, Providers(), hlsl);
 		if (!c.generated.ok) {
 			return "no HLSL:\n" + FormatDiagnostics(c.generated.diagnostics);
 		}
@@ -1048,7 +1044,7 @@ namespace {
 			return "source: " + written.error;
 		}
 		// Generation is a pure function of the program.
-		if (GenerateProgramHlsl(*r.program, Providers()).source != c.generated.source) {
+		if (GenerateProgramHlsl(*r.program, Providers(), hlsl).source != c.generated.source) {
 			return "the generated source is not deterministic";
 		}
 		return {};
@@ -1127,8 +1123,8 @@ namespace {
 
 	int RunCases(std::vector<Case> &cases, const char *what, size_t runLimit) {
 		const auto start = std::chrono::steady_clock::now();
-		// The test owns its output tree: a source left by an earlier build of the generator (same kHlslGeneratorVersion while it
-		// is being developed) would trip the written-once check. Within one run that check still holds every program.
+		// The test owns its output tree. Files are named by their text, so an earlier build's cannot trip the written-once check;
+		// the tree is cleared only so it holds this run's programs. Within one run that check still holds every program.
 		std::error_code ignored;
 		std::filesystem::remove_all(OutputRoot() / "MaterialsPrograms", ignored);
 		materials::MaterialProgramSources sources(OutputRoot());

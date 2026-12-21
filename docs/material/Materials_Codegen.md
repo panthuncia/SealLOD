@@ -37,14 +37,18 @@ includes `materialKernel.hlsli`.
 
 ## 2. Identity
 
-- **Key.** `ProgramSourceKey(program hash)` hashes the program's identity (`ProgramHash`: canonical graph, layouts, link)
-  with `kHlslGeneratorVersion`. The file is `p_<key>.hlsli`; its namespace is `mp_<key>`; its include guard is
-  `MATERIALS_PROGRAM_<key>`.
-- **Determinism.** The output is a pure function of the program and the generator version. There are no timestamps, no
-  pointer order and no unordered containers in the output. The T2 test generates every program twice and compares the
-  bytes.
-- **Version.** Bump `kHlslGeneratorVersion` whenever the same program would produce different text. Otherwise the
-  written-once check (§4) reports the old file as a collision.
+- **Key (CT2, generator 22).** `ProgramSourceKey(text)` hashes the generated file's text, with a placeholder
+  (`@MATERIALS_PROGRAM_KEY@`) where the key goes; the generator then puts the key in. The file is `p_<key>.hlsli`; its
+  namespace is `mp_<key>`; its include guard is `MATERIALS_PROGRAM_<key>`. The text's first line names the program hash
+  (`ProgramHash`: canonical graph, layouts, link), so two programs never share a key, and names no generator version.
+- **Determinism.** The output is a pure function of the program, the options (`HlslOptions`) and the generator. There are
+  no timestamps, no pointer order and no unordered containers in the output. The T2 test generates every program twice
+  and compares the bytes; `text-keyed programs` (MaterialCompilerTests) checks that the key hashes the text alone.
+- **Version.** Bump `kHlslGeneratorVersion` whenever the same program would produce different text. It is not in the text
+  or the key: it keys the program-set archive (`ProgramSetIdentity`), so a bump regenerates every archived program from its
+  graph, and only the programs whose text changed get new files. The rest keep their names, so the shader store's compiles
+  of them stay valid and a preprocess compiles nothing for them. Files of generators 1 to 21 were named by program hash and
+  version (`ProgramSourceGeneratorVersion` reads their header); `ProgramSourceStore::Retired` retires them all.
 
 ## 3. The generated file
 
@@ -128,8 +132,9 @@ includes `materialKernel.hlsli`.
 - `GeneratedProgram::gates` lists each gate's constant offsets; `ClosedGateMask` gives an instance's mask (bit i: gate i
   closed). The host bins an instance by program and mask, so a bin never mixes rows taking different paths
   (`MaterialProgramGateBinKey`); the row record's `closedGates` feeds the path tracer's reorder hint.
-- `SetRuntimeGates(false)` (`BR_TEST_NO_RUNTIME_GATES=1`) turns them off and changes the program key. A program with no
-  gate generates the same text as generator 19.
+- `HlslOptions::runtimeGates = false` (BasicRenderer reads `BR_TEST_NO_RUNTIME_GATES=1` once and passes it to every
+  generation; `ProgramSourceStore` keeps it in the archive identity, `ProgramSetIdentity::options`) turns them off. The text
+  differs, so the file does; a program with no gate generates the same file either way.
 
 **Externals.**
 - Dynamic slots (per-frame and per-instance) read `MaterialsHostLoadDynamicRow(s, class, slot offset, row)` and fall back

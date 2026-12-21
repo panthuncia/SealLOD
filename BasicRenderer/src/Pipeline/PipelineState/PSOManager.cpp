@@ -987,6 +987,10 @@ void PSOManager::initializeShaderCompiler() {
         DxcCreateInstance2(malloc, CLSID_DxcCompiler, IID_PPV_ARGS(pCompiler.GetAddressOf()));
     }
     if (!pUtils || !pCompiler) {
+        // Each compile then allocates on the process heap, whose lock serializes concurrent compiles (DxcScalableMalloc).
+        spdlog::warn("Shader compiler: {}; DXC uses the process heap, and concurrent shader compiles run about 2-3x slower",
+            !DxcScalableMalloc::Instance() ? "tbbmalloc.dll was not found beside the executable"
+            : !DxcCreateInstance2 ? "dxcompiler.dll has no DxcCreateInstance2" : "DxcCreateInstance2 failed on the scalable allocator");
         pUtils.Reset();
         pCompiler.Reset();
         DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(pUtils.GetAddressOf()));

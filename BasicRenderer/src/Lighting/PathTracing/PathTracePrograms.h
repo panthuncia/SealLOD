@@ -46,6 +46,12 @@ namespace br::render {
 	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy, bool transmits,
 		bool sceneTransmits);
 
+	// Whether the pixel watch is on (pathTracingWatch.hlsli; BR_RT_PIXEL_WATCH=<luminance> above 0, read once). The path tracer's
+	// main library and every program's closest hit then compile with PATH_TRACE_WATCH=1; without it the watch is not in the
+	// code at all (a program closest hit's watch, PathTraceWatchProgramHit, was about an eighth of its DXC work: CT2). A debug
+	// session with the watch on compiles its closest hits on demand unless the preprocess ran with it too.
+	bool PathTraceWatchRequested();
+
 	// The path tracer's main library's scene define (pathTrace.lib.hlsl PATH_TRACE_SCENE_TRANSMITS; D136): whether any program of the
 	// published set but the proxy transmits. Ray generation compiles the interiors, the random walk and dispersion only then. MakePathTraceState's defines are followed by it, then by the lens's; the preprocess compiles every
 	// main library for both values. PathTraceSceneTransmitsIn reads it from a library's defines (true when absent).
@@ -75,6 +81,9 @@ namespace br::render {
 		std::vector<std::vector<org::modules::PipelineShaderDefine>> binDefines;
 		std::vector<bool> proxy;
 		std::vector<bool> transmits;
+		// Each program's estimated compile cost (its generated file's bytes; empty: equal): the closest hits compile longest
+		// first, so the loop does not end on one long compile started late (CT2).
+		std::vector<uint64_t> cost;
 		std::vector<std::pair<std::wstring, std::wstring>> leading;
 	};
 	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<PathTraceProgramUnion>& unions,

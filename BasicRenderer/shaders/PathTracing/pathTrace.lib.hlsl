@@ -1278,6 +1278,7 @@ void PathTraceShadowAnyHit(inout PathTraceShadowPayload payload, BuiltInTriangle
 }
 #else // PATH_TRACE_PROGRAM
 
+#if PATH_TRACE_WATCH
 // The pixel watch's records of a program hit (pathTracingWatch.hlsli): a primary hit that ended with nothing to trace, a
 // surface or a BSDF result out of range, and the hit at a picked pixel.
 void PathTraceWatchProgramHit(PathTracePayload payload, PathBsdfContext context, PathTraceProgramHit hit, PathLightSample light, float t)
@@ -1346,6 +1347,7 @@ void PathTraceWatchProgramHit(PathTracePayload payload, PathBsdfContext context,
             uint3(palette[8], palette[9], palette[10]), uint3(palette[11], palette[12], palette[13]));
     }
 }
+#endif // PATH_TRACE_WATCH
 
 // A material program's closest hit (OP5 stage 9): its fitted kernel at the hit (pathTracingProgram.hlsli), shaded as a fixed
 // material's form is. The hit group is selected only for rows bound to the program, or for the proxy's fallback, so a sample
@@ -1461,9 +1463,13 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
         payload.throughOrigin = position + inward * max(1.0e-4f, magnitude * 3e-7f);
     }
 #endif
+#if PATH_TRACE_WATCH
+    // Only with the watch on (PathTraceWatchRequested): it evaluates the BSDF once more, about an eighth of the hit's DXC work
+    // even where PathWatchEnabled() folds to false.
     if (PathWatchEnabled()) {
         PathTraceWatchProgramHit(payload, context, hit, light, t);
     }
+#endif
 #if defined(PATH_TRACE_PROGRAM_TINT)
     // BR_PT_PROGRAM_TINT=1 (PathTracePrograms.cpp): primary hits glow green, or magenta through the proxy, to show the hit group ran.
     if (payload.bounce == 0u)
