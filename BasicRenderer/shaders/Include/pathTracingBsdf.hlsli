@@ -79,13 +79,11 @@ SlabSurfaceResponse PathBsdfDirectionalAlbedo(PathBsdfContext context)
             continue;
         }
         const SlabSurfaceResponse albedo = SlabClosureKindAlbedo(closure, muV);
-        float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
-        MaterialsLightingCoverTransmission(context.lit, reflect(-context.viewDir, closure.normal), tauL);
-        sum.specular += albedo.specular * MaterialsLightingTransfer(context.lit, i, tauL).specular;
-        MaterialsLightingCoverTransmission(context.lit, closure.normal, tauL);
-        sum.diffuse += albedo.diffuse * MaterialsLightingTransfer(context.lit, i, tauL).diffuse;
+        const SlabSurfaceResponse transfer = MaterialsLightingDominantTransfer(context.lit, i, closure.normal, context.viewDir);
+        sum.specular += albedo.specular * transfer.specular;
+        sum.diffuse += albedo.diffuse * transfer.diffuse;
 #if SLAB_SURFACE_TRANSMISSION
-        sum.transmission += albedo.transmission * MaterialsLightingTransmissionTransfer(context.lit, i);
+        sum.transmission += albedo.transmission * transfer.transmission;
 #endif
     }
     return sum;

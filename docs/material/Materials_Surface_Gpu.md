@@ -121,6 +121,7 @@ rules apply afterwards.
 | `kFitPlanStart`, `kFitOps` | One plan per preset in `Program::fits` order, then SurfaceLite's |
 | `kFitOpCount` | Every plan's ops (generator 21). 0: the kernel's fit loop is not compiled (a front-end constant, unlike the arrays) |
 | `mp_<key>_FORM_CLOSURES`, `_FORM_SINKS` | Macros before the namespace. They size the kernel's form; the surface files test them with `#if`. |
+| `mp_<key>_EXTENSION_KINDS` | The extension kinds the closures can hold, bit n for kind n (0 the glint). Lighting compiles only their interfaces' dispatch (`MATERIALS_LIGHTING_EXTENSION_KINDS`). |
 
 The compiler makes its plans for `Program::fitShape`. Before using them, the generator checks that the generated slots
 have the same shape: the same closures in order, with the same kinds and paths, and the same split kinds.

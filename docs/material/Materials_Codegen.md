@@ -63,6 +63,9 @@ includes `materialKernel.hlsli`.
   `mp_<key>_FORM_CLOSURES` and `_FORM_SINKS` size the kernel's form; a program with a fold defines them before its includes
   (generator 23), since `materialFold.hlsli` includes the surface files ahead of the kernel and sizes the form by them. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12:
   composition's plans are data, `ComposePlans.h`.)
+  `mp_<key>_EXTENSION_KINDS` (generator 24, every program) is the mask of the extension kinds the closures can hold, bit n for
+  kind n: bit 0, the glint, when some closure's glint input is not the literal false. Lighting compiles only the dispatch of
+  those kinds' interfaces.
 - `struct Surface`: closures, merge sources and weights, split weights, `coverage` (C), `occupied` (U) and `occlusion`.
 
 **Functions, one per slice (plan §4.1 stage 5).** Each takes `(MaterialsHostSample s, MaterialsInstanceRow row)`:
