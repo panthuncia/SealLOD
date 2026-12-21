@@ -92,6 +92,21 @@ includes `materialKernel.hlsli`.
   (`Materials*` functions in `materialProgram.hlsli`), `convert` padding and matrices as rows with `mul(v, M)`.
 - Imported MaterialX functions (`mxStdlib.hlsli`) are called by name.
 
+**Folded text (generator 25, CT8; `Times`, `Plus`, `UniformLiteral` and `FiniteLiteral` in `MaterialHlslGen.h`).**
+- What the generator knows is written folded. A literal closure input is its value after its finite test and range (an F90 of
+  1 as saturate(50 F0)). A literal component index is a swizzle. A product with a literal 1 and a sum with a literal 0 are the
+  other operand. A closure flag is written only where it can be set, and a slab whose medium input is the literal false writes
+  no medium parameters. A value that is another value's variable, or a literal, gets no variable of its own. The coverage slice
+  writes no transmittance.
+- A literal here is one in the program's text, such as an input at its default. A material's own constants are instance data
+  (`asfloat(kN.c)`), so nothing about them folds, and a runtime gate's branch stays.
+- A product with 0 is not folded, because the other operand may be NaN or infinite: `uv * scale`'s gradient keeps its
+  `uv * 0.0f` term.
+- `MaterialsFraction(w, 1.0f)` is not written as `saturate(w)`, though it equals it: DXC then kept one alloca more in two and
+  three closure programs.
+- Folding does not merge programs. The program hash already covers a canonical graph with its constants folded, and the text's
+  first line names it.
+
 **Gradients (Materials_Compiler.md §8).**
 - Only the derivative plan's dual nodes carry gradients (`v<n>dx`, `v<n>dy`).
 - Hand rules (`Tangent`) exist for the operations that UV and position chains use. Other analytic primitives, and rule

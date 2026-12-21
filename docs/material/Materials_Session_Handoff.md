@@ -34,9 +34,9 @@ below points to where it is recorded. Review them, confirm or change them, and r
 8. **OP11.5b choices** (§13): the `skyrim_pbr` mapping (W290-W295) and the `Exact` structure.
 9. **D193: decided by the owner (2026-12-20): (a), accept 384 programs for `skyrim_pbr` for now.** Option (b) was tested
    (runtime gates, generator 20). It recovered shading and the subsurface passes, but not evaluation (+60%) or path tracing
-   (3.5x), so `Exact` stays the default. **W296 stays:** SARP compiles the 384 programs only with
-   `SARP_PROTOCOL_PROGRAM_SET=all`. The owner asked for compile-time and shader-cache work next, after which `all` becomes the
-   default. Evidence for that work: OP11.7's first full gate ran the cold compile after generator 20 (legacy set and
+   (3.5x), so `Exact` stays the default. The owner asked for compile-time and shader-cache work next. It is done (CT1-CT8), and
+   SARP's preprocess compiles the 384 programs by default since CT8 (2026-12-21; W296 retired;
+   `SARP_PROTOCOL_PROGRAM_SET=legacy` leaves them out). Evidence for that work: OP11.7's first full gate ran the cold compile after generator 20 (legacy set and
    statics: 547 programs, 6732 shader compiles). It took about 2 hours on 24 cores (run 20261220_165411, past the gate's
    3600 s preprocess timeout). The slowest program took 110 s (Reyes, debug views, RVT telemetry).
 10. **W297** (OP11.7): the cache-tree compare (cold against warm) was not rerun at payload 60. Run it with the next payload
@@ -63,7 +63,8 @@ on code. All are accepted as recommended, except that `br_` naming is deleted, w
      `ShaderArtifactCompilation.cpp`. The host supplies only its variant list and a compile function.
    - Runtime gates stay on by default. They become a per-compile option in the program key, replacing the process-wide
      flag.
-   - Then fold constants and zero terms in the generated text, and make W296's `all` the default.
+   - Then fold constants and zero terms in the generated text, and make W296's `all` the default. Done (CT8, 2026-12-21):
+     generator 25, D212; W296 retired. Item 1 is complete.
 2. **One breaking API pass, before outside content or hosts depend further.**
    - Naming:
      - The host API moves to namespace `org::materials`, with includes under `<ORGMaterials/...>`.
@@ -107,7 +108,7 @@ on code. All are accepted as recommended, except that `br_` naming is deleted, w
   different gates evaluate in separate bins (same pipeline), the row record carries the mask (`closedGates`) and the path
   tracer's reorder hint includes it. Result (runs 20261220_155301 / 155609 / 155828, Full without gates / with gates / Exact):
   shading and subsurface recovered, EvaluateMaterialGroups 2.63 / 2.39 / 1.49 ms and PathTrace 29.4 / 33.0 / 9.5 not, so
-  **Exact stays the default**, `skyrim_pbr`'s set stays 384 and SARP's preprocess keeps it opt-in (W296). Gates kept on (switch
+  **Exact stays the default**, `skyrim_pbr`'s set stays 384 and SARP's preprocess kept it opt-in (W296, retired by CT8). Gates kept on (switch
   `BR_TEST_NO_RUNTIME_GATES=1`), plus an exact emission-fold skip. Batching shown (0 bins mixing gate masks, run
   20261220_160114); images: `pbr` fuzz-in-bands sphere 1.0-1.5% darker under Full, the rest equal (Cutover D193). Opened D195
   (Full without gates never settles in `skyrim-library`). The generator bump recompiles every program once. Gate profile
@@ -688,7 +689,7 @@ CS1 moved hair's registration onto `materials::RegisterContributorProgram` with 
 - **The owner's review** of OP11's provisional decisions (§0.0).
 - **Compile time and the shader cache**, which the owner asked for next (2026-12-20, with D193 (a)). Two numbers to start from: the
   CS PBR set's 384 programs take about 100 minutes cold, and the default set (547 programs, 6732 shader compiles) took about
-  2 hours after generator 20 (run 20261220_165411). After that work, SARP's preprocess compiles `all` by default (W296).
+  2 hours after generator 20 (run 20261220_165411). Done: SARP's preprocess compiles `all` by default since CT8 (2026-12-21).
 - **The close-out's regressions:** D198, D197 and D196 (§0.0 item 13).
 - Open rows are carried in Materials_Cutover.md §7. OP11 left W266 (which keeps W158 and W160 open), the open rows of W276-W297, and D189, D190 and D193-D198,
   each with its exit.
