@@ -10,10 +10,10 @@
   -->
   <nodegraph name="NG_offset">
     <texcoord name="uv" type="vector2" />
-    <br_external name="offset" type="vector2">
+    <orgm_external name="offset" type="vector2">
       <input name="name" type="string" value="material.uvOffset" />
       <input name="default" type="vector2" value="0.0, 0.0" />
-    </br_external>
+    </orgm_external>
     <add name="shifted" type="vector2">
       <input name="in1" type="vector2" nodename="uv" />
       <input name="in2" type="vector2" nodename="offset" />
@@ -24,13 +24,13 @@
     </image>
     <output name="out" type="color3" nodename="tex" />
   </nodegraph>
-  <br_slab name="offset_surface" type="brsurface">
+  <orgm_slab name="offset_surface" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodegraph="NG_offset" output="out" />
     <input name="roughness" type="float" value="0.5" />
-  </br_slab>
-  <br_material name="M_dyn_offset" type="material">
-    <input name="surface" type="brsurface" nodename="offset_surface" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_dyn_offset" type="material">
+    <input name="surface" type="orgmsurface" nodename="offset_surface" />
+  </orgm_material>
 
   <nodegraph name="NG_time">
     <texcoord name="uv" type="vector2" />
@@ -49,13 +49,13 @@
     </image>
     <output name="out" type="color3" nodename="tex" />
   </nodegraph>
-  <br_slab name="time_surface" type="brsurface">
+  <orgm_slab name="time_surface" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodegraph="NG_time" output="out" />
     <input name="roughness" type="float" value="0.5" />
-  </br_slab>
-  <br_material name="M_dyn_time" type="material">
-    <input name="surface" type="brsurface" nodename="time_surface" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_dyn_time" type="material">
+    <input name="surface" type="orgmsurface" nodename="time_surface" />
+  </orgm_material>
 
   <nodegraph name="NG_static">
     <texcoord name="uv" type="vector2" />
@@ -69,11 +69,11 @@
     </image>
     <output name="out" type="color3" nodename="tex" />
   </nodegraph>
-  <br_slab name="static_surface" type="brsurface">
+  <orgm_slab name="static_surface" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodegraph="NG_static" output="out" />
     <input name="roughness" type="float" value="0.5" />
-  </br_slab>
-  <br_material name="M_dyn_static" type="material">
-    <input name="surface" type="brsurface" nodename="static_surface" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_dyn_static" type="material">
+    <input name="surface" type="orgmsurface" nodename="static_surface" />
+  </orgm_material>
 </materialx>

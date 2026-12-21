@@ -219,7 +219,7 @@ namespace USDLoader {
 				const std::string where = "node '" + shader.GetPrim().GetName().GetString() + "' (" + nodedef + ")";
 				Visit visit(*this, key, where);
 				// A row of the node table, or a function of the library table (a stdlib node MaterialX implements as a graph, or
-				// brlib's: place2d, tiledimage, ...).
+				// orgmlib's: place2d, tiledimage, ...).
 				const slab::mg::NodeDefId defId = slab::mg::FindNodeDef(nodedef);
 				const slab::mg::library::LibraryFunctionSignature* function =
 					defId == slab::mg::kInvalid ? slab::mg::library::FindLibraryFunction(nodedef) : nullptr;

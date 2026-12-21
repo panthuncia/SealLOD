@@ -41,6 +41,9 @@ includes `materialKernel.hlsli`.
   (`@MATERIALS_PROGRAM_KEY@`) where the key goes; the generator then puts the key in. The file is `p_<key>.hlsli`; its
   namespace is `mp_<key>`; its include guard is `MATERIALS_PROGRAM_<key>`. The text's first line names the program hash
   (`ProgramHash`: canonical graph, layouts, link), so two programs never share a key, and names no generator version.
+  The hash writes definitions by name (`ND_orgm_slab`), and canonical order ranks nodes by hashes of those names. So renaming a
+  library definition moves every program hash, and with it every text key, although the generator and the rest of the text do
+  not change; now and then it also swaps two commutative operands or renumbers constants (AP1, D213).
 - **Determinism.** The output is a pure function of the program, the options (`HlslOptions`) and the generator. There are
   no timestamps, no pointer order and no unordered containers in the output. The T2 test generates every program twice
   and compares the bytes; `text-keyed programs` (MaterialCompilerTests) checks that the key hashes the text alone.
@@ -134,7 +137,7 @@ includes `materialKernel.hlsli`.
 - The emitted form: `T v; [branch] if (cond) { v = side 1; } else { v = side 2; }`. Each block keeps its own record of
   emitted values, so nothing emitted inside one block is used outside it.
 - Gradients: a conditional whose value carries duals stays a select. Lazy branches apply to value-only conditionals.
-- Nesting works: brlib's `br_object_triplanar` gates each plane by its weight, and each tap inside a plane by its
+- Nesting works: orgmlib's `orgm_object_triplanar` gates each plane by its weight, and each tap inside a plane by its
   barycentric weight, so a pixel reads only the taps it uses (12 branches in a two-texture program, fused).
 - Fused branches (generator 10). Lazy conditionals in the same block with the same condition share one branch. Same
   condition means the same operator, the same connected operands and the same condition text. A literal operand is an
@@ -174,7 +177,7 @@ includes `materialKernel.hlsli`.
   false the program takes the default and calls `MATERIALS_PROGRAM_NOTE_DEFAULT()`, and a `marker` declaration with no
   provider calls it unconditionally; the file defines the macro empty unless the host defined it first
   (`GeneratedProgram::notesDefaults`; the provider defaults debug view, `materialProgramEvaluation.hlsli`).
-- (OP9.2) A record list read (`br_list_count`, `br_list_get_<type>`) opens the list at the sample's coordinate:
+- (OP9.2) A record list read (`orgm_list_count`, `orgm_list_get_<type>`) opens the list at the sample's coordinate:
   `MaterialsListOpen(addressing, c, exportIndex, stateIndex, strideRows)` from `materialProviderView.hlsli`, with `c` the
   host input the provider's addressing names (`Pworld` or `uv0`). It reads the count, or `MaterialsListRow(list, index,
   row)` for a field when the index is below the count. Otherwise it takes the default. A list is opened once per function and
@@ -184,7 +187,7 @@ includes `materialKernel.hlsli`.
   these to the host. The buffers load through `ResourceDescriptorHeap` (SM 6.6), in every host: the codegen test serves
   them from a heap too. A program with no list reads generates the same
   text as before, so the generator version did not move.
-- (OP9.3) A fold (`br_fold_sum_<T>`, `br_fold_argmax_<T>`, `br_fold_mix_brsurface` over `br_fold_index`; language reference
+- (OP9.3) A fold (`orgm_fold_sum_<T>`, `orgm_fold_argmax_<T>`, `orgm_fold_mix_orgmsurface` over `orgm_fold_index`; language reference
   §3.8) is one `[loop]` over `n = clamp(count, 0, max)` (`fn<id>`), the canonical graph's loop region (the nodes between the
   index and the combine that read the index) emitted inside it once per element. Before the loop it emits what the region reads
   that is not per element (arguments, externals, custom node outputs) and opens every list the region reads, so an element
@@ -208,7 +211,7 @@ includes `materialKernel.hlsli`.
 
 **Custom surface nodes (OP7.2, Materials_Layered_Study.md §5).**
 - A custom node whose one output has type `surface` declares a static shape (`CustomNodeDef::surface`, a
-  `CustomSurfaceShape`: closures by kind and glint; MaterialX `brshape`, language reference §3.7). This stage builds one
+  `CustomSurfaceShape`: closures by kind and glint; MaterialX `orgmshape`, language reference §3.7). This stage builds one
   Slab closure, with or without a glint; validation refuses any other shape, a surface output without a shape and a surface
   node with other outputs (`DiagnosticCode::SurfaceShape`, the material is its proxy; Materials_Cutover.md W28).
 - Signature: `bool F(MaterialsHostSample s, inputs…, out MaterialsClosure c)`, inputs as a value node passes them (texture
@@ -335,7 +338,7 @@ Displacement metadata (OP5 stage 4c). For a program with a displacement output, 
 - `displacementInputs`: the host inputs it reads (for example `uv1`).
 - `displacementUvSet`: the one UV set it reads, or `kInvalid` when it reads none or several.
 
-The generated text does not change, so the generator version did not either. `br_openpbr_surface` exports displacement
+The generated text does not change, so the generator version did not either. `orgm_openpbr_surface` exports displacement
 as one scalar, `mix(min, max, clamp(h, 0, 1))` along the normal in object units; renderer scales are the host's.
 
 BasicRenderer's host (stage 4c2) uses the metadata to pick displacing programs: a program displaces when it names a

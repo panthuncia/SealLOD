@@ -47,17 +47,17 @@
     <output name="key" type="float" />
   </nodedef>
   <nodegraph name="NG_fold_layer_height" nodedef="ND_fold_layer_height">
-    <br_list_get name="tex" type="filename">
+    <orgm_list_get name="tex" type="filename">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tex" />
       <input name="index" type="integer" interfacename="index" />
-    </br_list_get>
-    <br_list_get name="scale" type="float">
+    </orgm_list_get>
+    <orgm_list_get name="scale" type="float">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="scale" />
       <input name="index" type="integer" interfacename="index" />
       <input name="default" type="float" value="1.0" />
-    </br_list_get>
+    </orgm_list_get>
     <multiply name="uv" type="vector2">
       <input name="in1" type="vector2" interfacename="planar" />
       <input name="in2" type="float" nodename="scale" />
@@ -78,31 +78,31 @@
   <!-- Fold body: a layer's closure and its height-blend weight against the highest layer's height `top`. -->
   <nodedef name="ND_fold_layer_surface" node="fold_layer_surface" nodegroup="pbr">
     <input name="index" type="integer" value="0" />
-    <input name="default" type="brsurface" value="" doc="The fold's default (not read by the body)." />
+    <input name="default" type="orgmsurface" value="" doc="The fold's default (not read by the body)." />
     <input name="planar" type="vector2" value="0.0, 0.0" />
     <input name="top" type="float" value="0.0" />
     <input name="depth" type="float" value="0.25" />
-    <output name="out" type="brsurface" />
+    <output name="out" type="orgmsurface" />
     <output name="weight" type="float" />
   </nodedef>
   <nodegraph name="NG_fold_layer_surface" nodedef="ND_fold_layer_surface">
-    <br_list_get name="tex" type="filename">
+    <orgm_list_get name="tex" type="filename">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tex" />
       <input name="index" type="integer" interfacename="index" />
-    </br_list_get>
-    <br_list_get name="tint" type="color3">
+    </orgm_list_get>
+    <orgm_list_get name="tint" type="color3">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tint" />
       <input name="index" type="integer" interfacename="index" />
       <input name="default" type="color3" value="1.0, 1.0, 1.0" />
-    </br_list_get>
-    <br_list_get name="scale" type="float">
+    </orgm_list_get>
+    <orgm_list_get name="scale" type="float">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="scale" />
       <input name="index" type="integer" interfacename="index" />
       <input name="default" type="float" value="1.0" />
-    </br_list_get>
+    </orgm_list_get>
     <multiply name="uv" type="vector2">
       <input name="in1" type="vector2" interfacename="planar" />
       <input name="in2" type="float" nodename="scale" />
@@ -143,11 +143,11 @@
       <input name="in1" type="float" value="0.75" />
       <input name="in2" type="float" nodename="smooth" />
     </subtract>
-    <br_slab name="layer" type="brsurface">
+    <orgm_slab name="layer" type="orgmsurface">
       <input name="diffuse_albedo" type="color3" nodename="albedo" />
       <input name="roughness" type="float" nodename="roughness" />
-    </br_slab>
-    <output name="out" type="brsurface" nodename="layer" />
+    </orgm_slab>
+    <output name="out" type="orgmsurface" nodename="layer" />
     <output name="weight" type="float" nodename="blend" />
   </nodegraph>
 
@@ -199,29 +199,29 @@
   <!-- Fold body: a coated layer (a clear coat over the record's slab) at weight 0.5. -->
   <nodedef name="ND_fold_coated_layer" node="fold_coated_layer" nodegroup="pbr">
     <input name="index" type="integer" value="0" />
-    <input name="default" type="brsurface" value="" doc="The fold's default (not read by the body)." />
+    <input name="default" type="orgmsurface" value="" doc="The fold's default (not read by the body)." />
     <input name="planar" type="vector2" value="0.0, 0.0" />
-    <output name="out" type="brsurface" />
+    <output name="out" type="orgmsurface" />
     <output name="weight" type="float" />
   </nodedef>
   <nodegraph name="NG_fold_coated_layer" nodedef="ND_fold_coated_layer">
-    <br_list_get name="tex" type="filename">
+    <orgm_list_get name="tex" type="filename">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tex" />
       <input name="index" type="integer" interfacename="index" />
-    </br_list_get>
-    <br_list_get name="tint" type="color3">
+    </orgm_list_get>
+    <orgm_list_get name="tint" type="color3">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tint" />
       <input name="index" type="integer" interfacename="index" />
       <input name="default" type="color3" value="1.0, 1.0, 1.0" />
-    </br_list_get>
-    <br_list_get name="scale" type="float">
+    </orgm_list_get>
+    <orgm_list_get name="scale" type="float">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="scale" />
       <input name="index" type="integer" interfacename="index" />
       <input name="default" type="float" value="1.0" />
-    </br_list_get>
+    </orgm_list_get>
     <multiply name="uv" type="vector2">
       <input name="in1" type="vector2" interfacename="planar" />
       <input name="in2" type="float" nodename="scale" />
@@ -235,70 +235,70 @@
       <input name="in1" type="color3" nodename="map" />
       <input name="in2" type="color3" nodename="tint" />
     </multiply>
-    <br_slab name="body" type="brsurface">
+    <orgm_slab name="body" type="orgmsurface">
       <input name="diffuse_albedo" type="color3" nodename="albedo" />
       <input name="roughness" type="float" value="0.6" />
-    </br_slab>
-    <br_slab name="coat" type="brsurface">
+    </orgm_slab>
+    <orgm_slab name="coat" type="orgmsurface">
       <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
       <input name="roughness" type="float" value="0.08" />
       <input name="medium" type="boolean" value="true" />
       <input name="medium_transmittance" type="color3" value="0.9, 0.85, 0.7" />
-    </br_slab>
-    <br_layer name="coated" type="brsurface">
-      <input name="top" type="brsurface" nodename="coat" />
-      <input name="base" type="brsurface" nodename="body" />
-    </br_layer>
+    </orgm_slab>
+    <orgm_layer name="coated" type="orgmsurface">
+      <input name="top" type="orgmsurface" nodename="coat" />
+      <input name="base" type="orgmsurface" nodename="body" />
+    </orgm_layer>
     <constant name="half" type="float">
       <input name="value" type="float" value="0.5" />
     </constant>
-    <output name="out" type="brsurface" nodename="coated" />
+    <output name="out" type="orgmsurface" nodename="coated" />
     <output name="weight" type="float" nodename="half" />
   </nodegraph>
 
   <fold_planar name="planar" type="vector2" />
-  <br_slab name="base" type="brsurface">
+  <orgm_slab name="base" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.5, 0.5, 0.5" />
     <input name="roughness" type="float" value="0.8" />
-  </br_slab>
+  </orgm_slab>
 
   <!-- C4: the highest layer's height, then the layers merged by height. -->
-  <fold_layer_height name="highest" type="multioutput" brfold="argmax" brlist="demo.splats" brmax="4">
+  <fold_layer_height name="highest" type="multioutput" orgmfold="argmax" orgmlist="demo.splats" orgmmax="4">
     <input name="planar" type="vector2" nodename="planar" />
   </fold_layer_height>
-  <fold_layer_surface name="layers" type="multioutput" brfold="parameter" brlist="demo.splats" brmax="4">
+  <fold_layer_surface name="layers" type="multioutput" orgmfold="parameter" orgmlist="demo.splats" orgmmax="4">
     <input name="planar" type="vector2" nodename="planar" />
     <input name="top" type="float" nodename="highest" output="key" />
-    <input name="default" type="brsurface" nodename="base" />
+    <input name="default" type="orgmsurface" nodename="base" />
   </fold_layer_surface>
-  <br_material name="M_fold_layers" type="material">
-    <input name="surface" type="brsurface" nodename="layers" output="out" />
-  </br_material>
+  <orgm_material name="M_fold_layers" type="material">
+    <input name="surface" type="orgmsurface" nodename="layers" output="out" />
+  </orgm_material>
 
   <!-- C5: one record per point. -->
-  <br_list_count name="count" type="integer">
+  <orgm_list_count name="count" type="integer">
     <input name="name" type="string" value="demo.splats" />
-  </br_list_count>
+  </orgm_list_count>
   <stochastic_record name="chosen" type="integer">
     <input name="count" type="integer" nodename="count" />
   </stochastic_record>
-  <br_list_get name="chosen_tex" type="filename">
+  <orgm_list_get name="chosen_tex" type="filename">
     <input name="name" type="string" value="demo.splats" />
     <input name="field" type="string" value="tex" />
     <input name="index" type="integer" nodename="chosen" />
-  </br_list_get>
-  <br_list_get name="chosen_tint" type="color3">
+  </orgm_list_get>
+  <orgm_list_get name="chosen_tint" type="color3">
     <input name="name" type="string" value="demo.splats" />
     <input name="field" type="string" value="tint" />
     <input name="index" type="integer" nodename="chosen" />
     <input name="default" type="color3" value="0.5, 0.5, 0.5" />
-  </br_list_get>
-  <br_list_get name="chosen_scale" type="float">
+  </orgm_list_get>
+  <orgm_list_get name="chosen_scale" type="float">
     <input name="name" type="string" value="demo.splats" />
     <input name="field" type="string" value="scale" />
     <input name="index" type="integer" nodename="chosen" />
     <input name="default" type="float" value="1.0" />
-  </br_list_get>
+  </orgm_list_get>
   <multiply name="chosen_uv" type="vector2">
     <input name="in1" type="vector2" nodename="planar" />
     <input name="in2" type="float" nodename="chosen_scale" />
@@ -312,20 +312,20 @@
     <input name="in1" type="color3" nodename="chosen_map" />
     <input name="in2" type="color3" nodename="chosen_tint" />
   </multiply>
-  <br_slab name="stochastic" type="brsurface">
+  <orgm_slab name="stochastic" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodename="chosen_albedo" />
     <input name="roughness" type="float" value="0.6" />
-  </br_slab>
-  <br_material name="M_fold_layers_stochastic" type="material">
-    <input name="surface" type="brsurface" nodename="stochastic" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_fold_layers_stochastic" type="material">
+    <input name="surface" type="orgmsurface" nodename="stochastic" />
+  </orgm_material>
 
   <!-- An exact fold over budget. -->
-  <fold_coated_layer name="coated_layers" type="multioutput" brfold="exact" brlist="demo.splats" brmax="2">
+  <fold_coated_layer name="coated_layers" type="multioutput" orgmfold="exact" orgmlist="demo.splats" orgmmax="2">
     <input name="planar" type="vector2" nodename="planar" />
-    <input name="default" type="brsurface" nodename="base" />
+    <input name="default" type="orgmsurface" nodename="base" />
   </fold_coated_layer>
-  <br_material name="M_fold_exact_budget" type="material">
-    <input name="surface" type="brsurface" nodename="coated_layers" output="out" />
-  </br_material>
+  <orgm_material name="M_fold_exact_budget" type="material">
+    <input name="surface" type="orgmsurface" nodename="coated_layers" output="out" />
+  </orgm_material>
 </materialx>

@@ -782,7 +782,9 @@ fs::path AssetManifestPath()
 // 58 (OP11.4b): MaterialDescription::skyrimTextures (the NIF's soft-light map and environment mask) after the registered kind.
 // 59 (OP11.5a): skyrimTextures' inner layer and back-light map (slots 6 and 7).
 // 60 (OP11.5b): the source's argument block is version 5 (the Community Shaders PBR record).
-constexpr std::uint32_t kPayloadCacheVersion = 60u;
+// 61 (AP1): the material library's names are orgm_ (br_ before). A payload stores no library name, so its bytes are version
+// 60's; the bump separates the caches made before the breaking API pass.
+constexpr std::uint32_t kPayloadCacheVersion = 61u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {

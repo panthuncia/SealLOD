@@ -15,7 +15,7 @@
                               stochastic tiling and parallax as the layer rows say, vertex colour 0) as one surface. Then the
                               rules below.
 
-    The rules, the same in both, as area mixtures (br_mix) of the terrain's surface with two slabs:
+    The rules, the same in both, as area mixtures (orgm_mix) of the terrain's surface with two slabs:
       moss  a stochastic detail layer: world cells of 0.25 m (cellnoise3d) where the cell's random value is above 0.7 take a dark,
             wet, fairly smooth moss, 80% of the cell, never on snow;
       snow  a slope and altitude rule: flat ground (the world normal's y above 0.8, whole above 0.95) above 0.05 m (whole above
@@ -99,11 +99,11 @@
   </multiply>
 
   <!-- The rules' slabs. -->
-  <br_slab name="moss" type="brsurface">
+  <orgm_slab name="moss" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.06, 0.11, 0.035" />
     <input name="f0" type="color3" value="0.03, 0.03, 0.03" />
     <input name="roughness" type="float" value="0.35" />
-  </br_slab>
+  </orgm_slab>
   <multiply name="snow_detail_position" type="vector3">
     <input name="in1" type="vector3" nodename="terrain_position" />
     <input name="in2" type="float" value="12.0" />
@@ -124,23 +124,23 @@
     <input name="in1" type="color3" value="0.95, 0.97, 1.0" />
     <input name="in2" type="float" nodename="snow_brightness" />
   </multiply>
-  <br_slab name="snow" type="brsurface">
+  <orgm_slab name="snow" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodename="snow_albedo" />
     <input name="f0" type="color3" value="0.02, 0.02, 0.02" />
     <input name="roughness" type="float" value="0.6" />
-  </br_slab>
+  </orgm_slab>
 
   <!-- M_terrain_land_rules: the graph form. -->
-  <br_slab name="land_base" type="brsurface">
+  <orgm_slab name="land_base" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.18, 0.18, 0.18" />
     <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
     <input name="roughness" type="float" value="0.9" />
     <!-- A parameter fold's default has the body's structure: a slab with a glint, here of density 0 (none). -->
     <input name="glint" type="boolean" value="true" />
     <input name="glint_density" type="float" value="0.0" />
-  </br_slab>
-  <terrain_land_layer name="land_layers" type="multioutput" brfold="parameter" brlist="terrain.layers" brmax="8">
-    <input name="default" type="brsurface" nodename="land_base" />
+  </orgm_slab>
+  <terrain_land_layer name="land_layers" type="multioutput" orgmfold="parameter" orgmlist="terrain.layers" orgmmax="8">
+    <input name="default" type="orgmsurface" nodename="land_base" />
     <input name="position" type="vector3" nodename="terrain_position" />
     <input name="normal" type="vector3" nodename="terrain_normal" />
     <input name="color" type="color3" nodename="vertex_color" />
@@ -148,23 +148,23 @@
     <input name="sample_flags" type="integer" nodename="sample_flags" />
     <input name="sharpness" type="float" nodename="land_sharpness" />
   </terrain_land_layer>
-  <br_mix name="land_moss" type="brsurface">
-    <input name="bg" type="brsurface" nodename="land_layers" output="out" />
-    <input name="fg" type="brsurface" nodename="moss" />
+  <orgm_mix name="land_moss" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="land_layers" output="out" />
+    <input name="fg" type="orgmsurface" nodename="moss" />
     <input name="mix" type="float" nodename="moss_weight" />
-  </br_mix>
-  <br_mix name="land_snow" type="brsurface">
-    <input name="bg" type="brsurface" nodename="land_moss" />
-    <input name="fg" type="brsurface" nodename="snow" />
+  </orgm_mix>
+  <orgm_mix name="land_snow" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="land_moss" />
+    <input name="fg" type="orgmsurface" nodename="snow" />
     <input name="mix" type="float" nodename="snow_weight" />
-  </br_mix>
-  <br_material name="M_terrain_land_rules" type="material">
-    <input name="surface" type="brsurface" nodename="land_snow" />
+  </orgm_mix>
+  <orgm_material name="M_terrain_land_rules" type="material">
+    <input name="surface" type="orgmsurface" nodename="land_snow" />
     <input name="blend_height" type="float" nodename="height" />
-  </br_material>
+  </orgm_material>
 
   <!-- M_terrain_custom_rules: the custom-node form. -->
-  <terrain_surface name="custom_surface" type="brsurface">
+  <terrain_surface name="custom_surface" type="orgmsurface">
     <input name="position" type="vector3" nodename="terrain_position" />
     <input name="normal" type="vector3" nodename="terrain_normal" />
     <input name="color" type="color3" nodename="vertex_color" />
@@ -178,19 +178,19 @@
     <input name="terrain_set" type="integer" nodename="terrain_set" />
     <input name="sample_flags" type="integer" nodename="sample_flags" />
   </terrain_occlusion>
-  <br_mix name="custom_moss" type="brsurface">
-    <input name="bg" type="brsurface" nodename="custom_surface" />
-    <input name="fg" type="brsurface" nodename="moss" />
+  <orgm_mix name="custom_moss" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="custom_surface" />
+    <input name="fg" type="orgmsurface" nodename="moss" />
     <input name="mix" type="float" nodename="moss_weight" />
-  </br_mix>
-  <br_mix name="custom_snow" type="brsurface">
-    <input name="bg" type="brsurface" nodename="custom_moss" />
-    <input name="fg" type="brsurface" nodename="snow" />
+  </orgm_mix>
+  <orgm_mix name="custom_snow" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="custom_moss" />
+    <input name="fg" type="orgmsurface" nodename="snow" />
     <input name="mix" type="float" nodename="snow_weight" />
-  </br_mix>
-  <br_material name="M_terrain_custom_rules" type="material">
-    <input name="surface" type="brsurface" nodename="custom_snow" />
+  </orgm_mix>
+  <orgm_material name="M_terrain_custom_rules" type="material">
+    <input name="surface" type="orgmsurface" nodename="custom_snow" />
     <input name="occlusion" type="float" nodename="custom_occlusion" />
     <input name="blend_height" type="float" nodename="height" />
-  </br_material>
+  </orgm_material>
 </materialx>

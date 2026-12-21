@@ -5,9 +5,9 @@
 // provider library (Plugins/Terrain/shaders/terrain_providers.mtlx, which names this file under TerrainHost/): BasicRenderer's
 // implementations, which the terrain material's custom nodes bind (the module's terrain_material.mtlx, loaded by BrTerrain.cpp;
 // the library is registered by BrTerrain.cpp RegisterBrTerrainProviders):
-//   ND_terrain_surface          TerrainSurfaceNode         one Slab with the dominant layer's glint (brshape slab+glint)
+//   ND_terrain_surface          TerrainSurfaceNode         one Slab with the dominant layer's glint (orgmshape slab+glint)
 //   ND_terrain_height           TerrainHeightNode          the blended layer height (blend.height), sampled on its own
-//   ND_terrain_occlusion        TerrainOcclusionNode       the layers' ambient occlusion (br_material's occlusion)
+//   ND_terrain_occlusion        TerrainOcclusionNode       the layers' ambient occlusion (orgm_material's occlusion)
 // and, since OP9.4, the graph form's pieces (M_terrain_land, terrain_land.mtlx's fold bodies; see "The layer nodes" below):
 //   ND_terrain_layer            TerrainLayerNode           one layer of the region: paint weight, base colour, normal, ...
 //   ND_terrain_layer_occlusion  TerrainLayerOcclusionNode  one layer's paint weight and ambient occlusion

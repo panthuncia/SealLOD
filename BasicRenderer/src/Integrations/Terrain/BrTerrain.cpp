@@ -233,7 +233,7 @@ namespace br::render {
 #if BASICRENDERER_HAS_MTLX
 			const std::filesystem::path materials = BrModuleShaderDirectory(::materials::kShaderPrefix);
 			sources.mtlxLibraries = ::materials::mtlx::Libraries::StagedLibraries(materials);
-			sources.brlib = ::materials::mtlx::Libraries::StagedBrlib(materials);
+			sources.orgmlib = ::materials::mtlx::Libraries::StagedOrgmlib(materials);
 #endif
 			sources.terrainShaders = BrModuleShaderDirectory(terrain::kShaderPrefix);
 			return sources;
@@ -251,7 +251,7 @@ namespace br::render {
 				const BrTerrainMaterialSources sources = TerrainMaterialSources();
 				const std::filesystem::path document = sources.terrainShaders / std::string(terrain::kMaterialDocument);
 				try {
-					const auto libraries = ::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.brlib, BrTerrainMaterialLibraries());
+					const auto libraries = ::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.orgmlib, BrTerrainMaterialLibraries());
 					const ::materials::mtlx::LoadResult result = ::materials::mtlx::LoadFile(*libraries, document);
 					for (const auto form : { TerrainMaterialForm::CustomNode, TerrainMaterialForm::Land }) {
 						const std::string_view name = form == TerrainMaterialForm::Land ? terrain::kLandMaterial : terrain::kCustomNodeMaterial;

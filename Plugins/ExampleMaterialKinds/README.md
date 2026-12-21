@@ -13,7 +13,7 @@ Target `ORGExampleMaterialKinds` (links SlabCore publicly and the materials modu
 |---|---|---|---|
 | `EXTERNAL_DIFFUSE` | closure kind 16 | 16 B | The Fujii Oren-Nayar diffuse lobe (FON, as Portsmouth, Kutz and Hill 2024 define it, without EON's energy compensation). Record: sigma and an RGB tint; it turns a Slab closure into FON over the base's albedo times the tint. `ExternalDiffuse.h`, `shaders/externalDiffuse.hlsli`. |
 | `EXTERNAL_TWO_TONE` | closure kind 17 | 32 B | A reciprocal two-colour diffuse that turns from A toward B where light and view both graze. Record: the two colours, six floats. `ExampleKinds.h`, `shaders/externalTwoTone.hlsli`. |
-| `EXAMPLE_BRUSH` | Distribution extension 16 | one 16 B unit | A mean-1 modulation of a closure's D, S = 1 + a cos 2 phi about a world direction projected into the tangent plane (amplitude at most 0.95). Node `br_ext_example_brush` (amplitude, direction). `ExampleKinds.h`, `shaders/exampleBrush.hlsli`. |
+| `EXAMPLE_BRUSH` | Distribution extension 16 | one 16 B unit | A mean-1 modulation of a closure's D, S = 1 + a cos 2 phi about a world direction projected into the tangent plane (amplitude at most 0.95). Node `orgm_ext_example_brush` (amplitude, direction). `ExampleKinds.h`, `shaders/exampleBrush.hlsli`. |
 
 Each closure kind keeps the default cover role (a dielectric cover of its base) when it sits in a top: covers are each
 closure kind's role, not kinds of their own (plan decision Q3 (c)). `EXTERNAL_TWO_TONE`'s examples include a white case (A = B =

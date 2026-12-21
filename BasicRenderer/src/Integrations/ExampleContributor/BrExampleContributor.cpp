@@ -45,7 +45,7 @@ namespace br::example_contributor {
 			return variants;
 		}
 
-		// br_openpbr_surface over the vertex colour (the host answers COLOR0 with the sphere's tint).
+		// orgm_openpbr_surface over the vertex colour (the host answers COLOR0 with the sphere's tint).
 		slab::mg::library::OpenPBRSurfaceArguments VariantArguments(bool coat) {
 			slab::mg::library::OpenPBRSurfaceArguments a;
 			a.name = coat ? "example.contributor.coat" : "example.contributor.plain";

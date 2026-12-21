@@ -356,7 +356,7 @@ public:
     // A Skyrim material (Materials_Overhaul_Plan.md §11.8, OP11.2b): `desc` as the Skyrim library's argument block (the surface
     // part and identity from the description, BasicRenderer's SkyrimArgumentsFromDescription; the shader part `shader`'s when
     // given), a MaterialGraphSourceKind::Skyrim source whose row is the description (MaterialGraphSource's comment). Its program
-    // equals the description's (one br_openpbr_surface call, skyrim_default). What the block cannot state (terrain, a
+    // equals the description's (one orgm_openpbr_surface call, skyrim_default). What the block cannot state (terrain, a
     // registered closure kind, additional textures) is a description material, as CreateShared makes it (counted in
     // SkyrimCounts).
     // `bindFamilyMaximal` sets the source's bind policy (MaterialGraphSource::bindFamilyMaximal).

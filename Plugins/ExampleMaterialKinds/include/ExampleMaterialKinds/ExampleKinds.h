@@ -47,7 +47,7 @@ namespace example_kinds {
 	//
 	// phi_h the half vector's azimuth about the closure's normal measured from d's projection into the tangent plane (S = 1 where
 	// d is parallel to the normal: a fades out as the projection falls below 1% of d, so S stays continuous). S >= 1 - a > 0, and the mean of cos(2 phi) over the azimuth is 0, so S has mean exactly 1
-	// under any isotropic D. Parameters (br_ext_example_brush): amplitude (float, default 0.5) and direction (vector3, world,
+	// under any isotropic D. Parameters (orgm_ext_example_brush): amplitude (float, default 0.5) and direction (vector3, world,
 	// default (1, 0, 0)). Stored words: word 1 the amplitude (a float), word 2 the direction octahedral (two 16-bit snorms, x
 	// low), words 0 and 3 zero (word 0's bits 26-31 are the strength). Payload p0 = (a, d) with d unit length. HLSL twin:
 	// shaders/exampleBrush.hlsli.

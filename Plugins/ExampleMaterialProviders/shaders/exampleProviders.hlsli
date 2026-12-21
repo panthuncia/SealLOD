@@ -3,7 +3,7 @@
 
 // The example module's Function provider example.ripple (include/ExampleMaterialProviders/ExampleProviders.h; CPU twin
 // RippleTwin), included by a program that binds it, after the materials module's program header (materialProgram.hlsli): it reads
-// the sample's world position from the host like any program input. Its library declares brrequires="position", so every host
+// the sample's world position from the host like any program input. Its library declares orgmrequires="position", so every host
 // fetches one for it.
 #include "MaterialsShaders/include/materialInputIds.hlsli"
 

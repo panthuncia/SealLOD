@@ -39,7 +39,8 @@ namespace USDMaterialCache {
 // Version 19 (OP11.5a): MaterialDescription::skyrimTextures' inner layer and back-light map (slots 6 and 7).
 // Version 20 (OP11.5b): the Skyrim source's argument block is version 5 (its Community Shaders PBR record, read from BRNifly's
 // brnifly:communityShadersPbr; the demo's fixtures only).
-inline constexpr std::uint32_t kManifestVersion = 20;
+// Version 21 (AP1): a network names its nodes and types as MaterialX does, and the library's are orgm_ (br_ before); same layout.
+inline constexpr std::uint32_t kManifestVersion = 21;
 
 struct AssemblyMaterialEntry {
 	CLodCacheLoader::MeshCacheIdentity identity;

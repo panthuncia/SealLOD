@@ -301,7 +301,7 @@ record bytes, error), overlay plans with `endpointExact`, the family, and the di
 `MaterialsCompileReport` (Plugins/Materials/tools) prints them:
 
 ```
-MaterialsCompileReport --mtlx-libraries <MaterialX>/libraries --brlib <brlib> [--json] [--material <name>]
+MaterialsCompileReport --mtlx-libraries <MaterialX>/libraries --orgmlib <orgmlib> [--json] [--material <name>]
                        [--host name=value]... <document.mtlx>...
 ```
 
@@ -333,7 +333,7 @@ It compiles with the host providers and the baked slab tables. `MaterialsCompile
 14. **A 64-bit hash.** Collisions are not handled. The program store (OP3) can compare canonical graphs on a hit.
 15. **Function-body literals are static** (OP5 stage 2b). A literal inside a function body, a node input or a nested
     call's argument, is part of the function's definition: no instance can change it. Only the root's literals and the
-    root call's arguments are slots. So a library function's defaults (`br_slab`'s `f90` of 1 in `br_openpbr_surface`)
+    root call's arguments are slots. So a library function's defaults (`orgm_slab`'s `f90` of 1 in `orgm_openpbr_surface`)
     fold and decide structure: the slab stays `maySimple`, and a program bin reserves no records for it. Before, they were
     material constants, zeroed in the canonical graph, and every content program reserved a record per pixel. Their
     values now enter the hash, as every static literal's does.

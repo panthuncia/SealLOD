@@ -14,19 +14,19 @@
     (the other two are "default", the usual case, and unmarked until a sample has no value).
   -->
   <nodegraph name="NG_providers">
-    <br_external name="ripple" type="float">
+    <orgm_external name="ripple" type="float">
       <input name="name" type="string" value="example.ripple" />
       <input name="default" type="float" value="0.0" />
       <input name="missing" type="string" value="marker" />
-    </br_external>
-    <br_external name="wetness" type="float">
+    </orgm_external>
+    <orgm_external name="wetness" type="float">
       <input name="name" type="string" value="example.wetness" />
       <input name="default" type="float" value="0.0" />
-    </br_external>
-    <br_external name="mask" type="float">
+    </orgm_external>
+    <orgm_external name="mask" type="float">
       <input name="name" type="string" value="example.mask" />
       <input name="default" type="float" value="0.0" />
-    </br_external>
+    </orgm_external>
     <combine3 name="channels" type="color3">
       <input name="in1" type="float" nodename="ripple" />
       <input name="in2" type="float" nodename="wetness" />
@@ -43,11 +43,11 @@
     <output name="out" type="color3" nodename="albedo" />
   </nodegraph>
 
-  <br_slab name="surface" type="brsurface">
+  <orgm_slab name="surface" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodegraph="NG_providers" output="out" />
     <input name="roughness" type="float" value="0.7" />
-  </br_slab>
-  <br_material name="M_providers" type="material">
-    <input name="surface" type="brsurface" nodename="surface" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_providers" type="material">
+    <input name="surface" type="orgmsurface" nodename="surface" />
+  </orgm_material>
 </materialx>

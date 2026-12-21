@@ -19,7 +19,7 @@
 // storage layout 9 with the extension table, two extensions on a closure and registered kinds in tops (record), the fit's
 // extension merges (fit) and the cover roles in lighting (lighting). Without it every compile takes the checked-in stub.
 //
-//   MaterialsSurfaceGpuTests [--registered] --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>...
+//   MaterialsSurfaceGpuTests [--registered] --mtlx-libraries <dir> --orgmlib <dir> <fixture.mtlx>...
 
 #include <algorithm>
 #include <array>
@@ -66,7 +66,7 @@ namespace {
 
 	struct Arguments {
 		std::string mtlxLibraries;
-		std::string brlib;
+		std::string orgmlib;
 		std::vector<std::string> fixtures;
 	} g_args;
 
@@ -706,7 +706,7 @@ namespace {
 
 	std::vector<Fixture> LoadFixtures() {
 		std::vector<Fixture> out;
-		const std::shared_ptr<const mtlx::Libraries> libs = mtlx::Libraries::Load(g_args.mtlxLibraries, g_args.brlib);
+		const std::shared_ptr<const mtlx::Libraries> libs = mtlx::Libraries::Load(g_args.mtlxLibraries, g_args.orgmlib);
 		for (const std::string &path : g_args.fixtures) {
 			mtlx::LoadOptions options;
 			options.hostAttributes["texturesRoot"] = "C:/textures";
@@ -1963,8 +1963,8 @@ int main(int argc, char **argv) {
 			only = argv[++i];
 		} else if (a == "--mtlx-libraries" && i + 1 < argc) {
 			g_args.mtlxLibraries = argv[++i];
-		} else if (a == "--brlib" && i + 1 < argc) {
-			g_args.brlib = argv[++i];
+		} else if (a == "--orgmlib" && i + 1 < argc) {
+			g_args.orgmlib = argv[++i];
 		} else if (a == "--registered") {
 			g_registered = true;
 		} else {

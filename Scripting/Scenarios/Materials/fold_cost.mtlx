@@ -13,23 +13,23 @@
     <output name="out" type="color3" />
   </nodedef>
   <nodegraph name="NG_fold_cost_record" nodedef="ND_fold_cost_record">
-    <br_list_get name="tex" type="filename">
+    <orgm_list_get name="tex" type="filename">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tex" />
       <input name="index" type="integer" interfacename="index" />
-    </br_list_get>
-    <br_list_get name="tint" type="color3">
+    </orgm_list_get>
+    <orgm_list_get name="tint" type="color3">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tint" />
       <input name="index" type="integer" interfacename="index" />
       <input name="default" type="color3" value="1.0, 1.0, 1.0" />
-    </br_list_get>
-    <br_list_get name="scale" type="float">
+    </orgm_list_get>
+    <orgm_list_get name="scale" type="float">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="scale" />
       <input name="index" type="integer" interfacename="index" />
       <input name="default" type="float" value="1.0" />
-    </br_list_get>
+    </orgm_list_get>
     <multiply name="uv" type="vector2">
       <input name="in1" type="vector2" interfacename="planar" />
       <input name="in2" type="float" nodename="scale" />
@@ -66,36 +66,36 @@
       <input name="in1" type="float" nodename="px" />
       <input name="in2" type="float" nodename="pz" />
     </combine2>
-    <fold_cost_record name="sum" type="color3" brfold="sum" brlist="demo.splats" brmax="3">
+    <fold_cost_record name="sum" type="color3" orgmfold="sum" orgmlist="demo.splats" orgmmax="3">
       <input name="planar" type="vector2" nodename="planar" />
     </fold_cost_record>
     <output name="fold_out" type="color3" nodename="sum" />
-    <br_list_count name="count" type="integer">
+    <orgm_list_count name="count" type="integer">
       <input name="name" type="string" value="demo.splats" />
-    </br_list_count>
+    </orgm_list_count>
     <convert name="count_f" type="float">
       <input name="in" type="integer" nodename="count" />
     </convert>
     <constant name="base" type="color3">
       <input name="value" type="color3" value="0.3, 0.3, 0.3" />
     </constant>
-    <br_list_get name="r0_tex" type="filename">
+    <orgm_list_get name="r0_tex" type="filename">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tex" />
       <input name="index" type="integer" value="0" />
-    </br_list_get>
-    <br_list_get name="r0_tint" type="color3">
+    </orgm_list_get>
+    <orgm_list_get name="r0_tint" type="color3">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tint" />
       <input name="index" type="integer" value="0" />
       <input name="default" type="color3" value="1.0, 1.0, 1.0" />
-    </br_list_get>
-    <br_list_get name="r0_scale" type="float">
+    </orgm_list_get>
+    <orgm_list_get name="r0_scale" type="float">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="scale" />
       <input name="index" type="integer" value="0" />
       <input name="default" type="float" value="1.0" />
-    </br_list_get>
+    </orgm_list_get>
     <multiply name="r0_uv" type="vector2">
       <input name="in1" type="vector2" nodename="planar" />
       <input name="in2" type="float" nodename="r0_scale" />
@@ -123,23 +123,23 @@
       <input name="in1" type="color3" nodename="r0_sum" />
       <input name="in2" type="color3" nodename="base" />
     </ifgreater>
-    <br_list_get name="r1_tex" type="filename">
+    <orgm_list_get name="r1_tex" type="filename">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tex" />
       <input name="index" type="integer" value="1" />
-    </br_list_get>
-    <br_list_get name="r1_tint" type="color3">
+    </orgm_list_get>
+    <orgm_list_get name="r1_tint" type="color3">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tint" />
       <input name="index" type="integer" value="1" />
       <input name="default" type="color3" value="1.0, 1.0, 1.0" />
-    </br_list_get>
-    <br_list_get name="r1_scale" type="float">
+    </orgm_list_get>
+    <orgm_list_get name="r1_scale" type="float">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="scale" />
       <input name="index" type="integer" value="1" />
       <input name="default" type="float" value="1.0" />
-    </br_list_get>
+    </orgm_list_get>
     <multiply name="r1_uv" type="vector2">
       <input name="in1" type="vector2" nodename="planar" />
       <input name="in2" type="float" nodename="r1_scale" />
@@ -167,23 +167,23 @@
       <input name="in1" type="color3" nodename="r1_sum" />
       <input name="in2" type="color3" nodename="r0_acc" />
     </ifgreater>
-    <br_list_get name="r2_tex" type="filename">
+    <orgm_list_get name="r2_tex" type="filename">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tex" />
       <input name="index" type="integer" value="2" />
-    </br_list_get>
-    <br_list_get name="r2_tint" type="color3">
+    </orgm_list_get>
+    <orgm_list_get name="r2_tint" type="color3">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="tint" />
       <input name="index" type="integer" value="2" />
       <input name="default" type="color3" value="1.0, 1.0, 1.0" />
-    </br_list_get>
-    <br_list_get name="r2_scale" type="float">
+    </orgm_list_get>
+    <orgm_list_get name="r2_scale" type="float">
       <input name="name" type="string" value="demo.splats" />
       <input name="field" type="string" value="scale" />
       <input name="index" type="integer" value="2" />
       <input name="default" type="float" value="1.0" />
-    </br_list_get>
+    </orgm_list_get>
     <multiply name="r2_uv" type="vector2">
       <input name="in1" type="vector2" nodename="planar" />
       <input name="in2" type="float" nodename="r2_scale" />
@@ -214,18 +214,18 @@
     <output name="unrolled_out" type="color3" nodename="r2_acc" />
   </nodegraph>
 
-  <br_slab name="folded" type="brsurface">
+  <orgm_slab name="folded" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodegraph="NG_fold_cost_planar" output="fold_out" />
     <input name="roughness" type="float" value="0.7" />
-  </br_slab>
-  <br_material name="M_fold_sum" type="material">
-    <input name="surface" type="brsurface" nodename="folded" />
-  </br_material>
-  <br_slab name="unrolled" type="brsurface">
+  </orgm_slab>
+  <orgm_material name="M_fold_sum" type="material">
+    <input name="surface" type="orgmsurface" nodename="folded" />
+  </orgm_material>
+  <orgm_slab name="unrolled" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodegraph="NG_fold_cost_planar" output="unrolled_out" />
     <input name="roughness" type="float" value="0.7" />
-  </br_slab>
-  <br_material name="M_fold_sum_unrolled" type="material">
-    <input name="surface" type="brsurface" nodename="unrolled" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_fold_sum_unrolled" type="material">
+    <input name="surface" type="orgmsurface" nodename="unrolled" />
+  </orgm_material>
 </materialx>

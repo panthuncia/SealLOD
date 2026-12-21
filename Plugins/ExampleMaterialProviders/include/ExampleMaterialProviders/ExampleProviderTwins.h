@@ -15,11 +15,11 @@ namespace example_providers {
 	// The provider library, a file in that folder.
 	inline constexpr std::string_view kProviderLibrary = "example_providers.mtlx";
 
-	// The providers' names (the declaration names a material's br_external names).
+	// The providers' names (the declaration names a material's orgm_external names).
 	inline constexpr std::string_view kRippleProvider = "example.ripple";
 	inline constexpr std::string_view kWetnessProvider = "example.wetness";
 	inline constexpr std::string_view kMaskStream = "example.mask";
-	// The wetness view's resource set (its brresources).
+	// The wetness view's resource set (its orgmresources).
 	inline constexpr std::string_view kWetnessResources = "example.wetness";
 
 	namespace res {

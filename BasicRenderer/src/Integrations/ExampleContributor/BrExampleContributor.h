@@ -6,7 +6,7 @@
 // (materials::RegisterContributorProgram; GetContributorProgramHost), and the pass placed after the frame's material evaluation.
 // Like the example providers' binding, its own library: only a host that links it (the demo) pulls in the module.
 //
-// The variants (kPlainVariant, kCoatVariant): br_openpbr_surface over the vertex colour (the sphere's tint), roughness 0.5; the
+// The variants (kPlainVariant, kCoatVariant): orgm_openpbr_surface over the vertex colour (the sphere's tint), roughness 0.5; the
 // coat variant adds a clear coat (weight 1, roughness 0.1, IOR 1.6) over a base of roughness 0.6, so its pixels are complex (two
 // closures under a dielectric cover) and store records. The plain one is one slab.
 

@@ -2,7 +2,7 @@
 // two analytic spheres the example contributor's pass ray casts after material evaluation and writes into the canonical surface
 // with its material program, over the floor. Steps, per mode:
 //   off     the contributor off (the floor alone)
-//   plain   its one-slab program (br_openpbr_surface over the sphere's tint, roughness 0.5): simple pixels, no record
+//   plain   its one-slab program (orgm_openpbr_surface over the sphere's tint, roughness 0.5): simple pixels, no record
 //   coat    its coated program (a clear coat of roughness 0.1, IOR 1.6, over a base of roughness 0.6): complex pixels, two closures
 //           under a dielectric cover, each with a record from the pool's tail (MaterialsWriteSurfaceForm)
 // Per step <dir>/<mode>/<step>/: the surface and hdr at a deterministic frame; <dir>/contributor.json the example.contributor

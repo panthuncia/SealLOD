@@ -954,7 +954,7 @@ if(BASICRENDERER_WITH_MATERIALX AND TARGET MaterialXCore)
     target_link_libraries(${BASICRENDERER_DEMO_TARGET} PRIVATE ORGMaterialsMtlx ORGTerrain::Terrain)
     target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=1
         "BASICRENDERER_DEMO_MTLX_LIBRARIES=\"${_demo_mtlx_libraries}\""
-        "BASICRENDERER_DEMO_MTLX_BRLIB=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/brlib\""
+        "BASICRENDERER_DEMO_MTLX_ORGMLIB=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/orgmlib\""
         "BASICRENDERER_DEMO_TERRAIN_SHADERS=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders\"")
 else()
     target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=0)
@@ -2174,7 +2174,7 @@ target_compile_definitions(MaterialDescriptionGraphTests PRIVATE
     "TERRAIN_PROVIDER_LIBRARY=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders/terrain_providers.mtlx\""
     # The terrain material's document and its libraries, from the source trees (BrTerrain.h SetBrTerrainMaterialSources).
     "TERRAIN_SHADERS_DIR=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders\""
-    "TERRAIN_BRLIB_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/brlib\"")
+    "TERRAIN_ORGMLIB_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/orgmlib\"")
 if(BASICRENDERER_WITH_MATERIALX AND TARGET MaterialXCore)
     get_target_property(_terrain_test_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
     target_compile_definitions(MaterialDescriptionGraphTests PRIVATE "TERRAIN_MTLX_LIBRARIES=\"${_terrain_test_mtlx_libraries}\""

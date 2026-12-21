@@ -37,13 +37,13 @@ namespace br::demo_splats {
 
 		// The provider library: one record list. Its view resources are the extensions' exports; no HLSL of its own (the
 		// materials module generates the accessor), so no shader root. Its document's elements, built here (the module reads no XML;
-		// Materials/ProviderLibrary.h, "Reading"): a <br_external> as a provider library document would declare it.
+		// Materials/ProviderLibrary.h, "Reading"): an <orgm_external> as a provider library document would declare it.
 		::materials::LibraryElement Library() {
 			::materials::LibraryElement external;
-			external.name = "br_external";
-			external.attributes = { { "name", "demo_splats" }, { "brshape", "view" }, { "brexport", "DemoSplats::Records" },
-				{ "brstate", "DemoSplats::State" }, { "braddressing", "world-planar" }, { "brresources", "demo.splats" },
-				{ "brrecord", "tex:filename, tint:color3, scale:float" }, { "brversion", "1" } };
+			external.name = "orgm_external";
+			external.attributes = { { "name", "demo_splats" }, { "orgmshape", "view" }, { "orgmexport", "DemoSplats::Records" },
+				{ "orgmstate", "DemoSplats::State" }, { "orgmaddressing", "world-planar" }, { "orgmresources", "demo.splats" },
+				{ "orgmrecord", "tex:filename, tint:color3, scale:float" }, { "orgmversion", "1" } };
 			external.children.push_back({ .name = "input", .attributes = { { "name", "name" }, { "type", "string" }, { "value", "demo.splats" } } });
 			::materials::LibraryElement root;
 			root.name = "materialx";

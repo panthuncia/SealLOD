@@ -9,41 +9,41 @@
       M_inst_default   albedo = (0.5, 0.5, 0.5) as a constant: the default
   -->
   <nodegraph name="NG_tint">
-    <br_external name="tint" type="color3">
+    <orgm_external name="tint" type="color3">
       <input name="name" type="string" value="instance.tint" />
       <input name="default" type="color3" value="0.5, 0.5, 0.5" />
-    </br_external>
+    </orgm_external>
     <output name="out" type="color3" nodename="tint" />
   </nodegraph>
-  <br_slab name="tint_surface" type="brsurface">
+  <orgm_slab name="tint_surface" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" nodegraph="NG_tint" output="out" />
     <input name="roughness" type="float" value="0.5" />
-  </br_slab>
-  <br_material name="M_inst_tint" type="material">
-    <input name="surface" type="brsurface" nodename="tint_surface" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_inst_tint" type="material">
+    <input name="surface" type="orgmsurface" nodename="tint_surface" />
+  </orgm_material>
 
-  <br_slab name="a_surface" type="brsurface">
+  <orgm_slab name="a_surface" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.9, 0.3, 0.2" />
     <input name="roughness" type="float" value="0.5" />
-  </br_slab>
-  <br_material name="M_inst_a" type="material">
-    <input name="surface" type="brsurface" nodename="a_surface" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_inst_a" type="material">
+    <input name="surface" type="orgmsurface" nodename="a_surface" />
+  </orgm_material>
 
-  <br_slab name="b_surface" type="brsurface">
+  <orgm_slab name="b_surface" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.2, 0.4, 0.9" />
     <input name="roughness" type="float" value="0.5" />
-  </br_slab>
-  <br_material name="M_inst_b" type="material">
-    <input name="surface" type="brsurface" nodename="b_surface" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_inst_b" type="material">
+    <input name="surface" type="orgmsurface" nodename="b_surface" />
+  </orgm_material>
 
-  <br_slab name="default_surface" type="brsurface">
+  <orgm_slab name="default_surface" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.5, 0.5, 0.5" />
     <input name="roughness" type="float" value="0.5" />
-  </br_slab>
-  <br_material name="M_inst_default" type="material">
-    <input name="surface" type="brsurface" nodename="default_surface" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_inst_default" type="material">
+    <input name="surface" type="orgmsurface" nodename="default_surface" />
+  </orgm_material>
 </materialx>

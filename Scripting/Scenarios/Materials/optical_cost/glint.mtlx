@@ -1,14 +1,14 @@
 <?xml version="1.0"?>
 <materialx version="1.39">
   <!-- OP10.3: the optical cost case's card material (SARP scripts/materials_gate.py COST_CASES "optical-*"; MaterialBaselines.cs
-       binds it to the close-up coverage card). The slab with glints (the Glint Distribution extension, br_slab glint), its density and micro-roughness the defaults. -->
-  <br_slab name="S" type="brsurface">
+       binds it to the close-up coverage card). The slab with glints (the Glint Distribution extension, orgm_slab glint), its density and micro-roughness the defaults. -->
+  <orgm_slab name="S" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.6, 0.45, 0.3" />
     <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
     <input name="roughness" type="float" value="0.35" />
     <input name="glint" type="boolean" value="true" />
-  </br_slab>
-  <br_material name="M_optical_cost_glint" type="material">
-    <input name="surface" type="brsurface" nodename="S" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_optical_cost_glint" type="material">
+    <input name="surface" type="orgmsurface" nodename="S" />
+  </orgm_material>
 </materialx>

@@ -3173,7 +3173,7 @@ std::shared_ptr<const ::materials::mtlx::Libraries> DemoMtlxLibraries() {
         std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kProviderLibrary),
         std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kLandLibrary) };
     static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
-        ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_BRLIB, terrainLibraries);
+        ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_ORGMLIB, terrainLibraries);
     return libraries;
 }
 #endif

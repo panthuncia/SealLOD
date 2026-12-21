@@ -5,6 +5,9 @@ Proposed 2026-12-08. Status: proposal, nothing started. It answers [Materials_Sy
 [slab plan](Slab_Implementation_Plan.md) that hold up: the operator semantics (its §4.3), the closure and cover kind
 contract (Phase 5b) and the closure lighting API. The decisions in §13 need an answer before OP1 starts.
 
+**Renamed 2026-12-21 (AP1):** the library's MaterialX prefix `br_`/`br*` is `orgm_`/`orgm*` (`brlib` is `orgmlib`), with no read
+alias. §1 to §9 use the new names; §10 onwards is dated history and keeps the names it was written with.
+
 IDs: phases are `OP0`–`OP9` (with `OP5c` and `OP6b`, added 2026-12-11), work items `OP3.2`, decisions `OD1`–`OD27`.
 "TG" is the [slab technical guide](Slab_Technical_Guide.md).
 
@@ -101,7 +104,7 @@ with three different answers:
 Consequences:
 
 - **The authoring and interchange format is a MaterialX document.** Value graphs use the standard library. Surfaces use
-  a custom library, `brlib`, that defines our closure kinds, operators and external-value nodes as MaterialX node
+  a custom library, `orgmlib`, that defines our closure kinds, operators and external-value nodes as MaterialX node
   definitions. Custom node definitions are MaterialX's own extension mechanism, so MaterialX-aware editors can author
   these materials. There is no second, invented text format.
 - **`MaterialGraph` is the in-memory compiled-side IR**: compact, typed, id-indexed as `SlabGraph` is now. A MaterialX
@@ -131,7 +134,7 @@ against MaterialX's own test documents (OP1).
 
 MaterialX's: `float`, `integer`, `boolean`, `color3/4`, `vector2/3/4`, `matrix33/44`, `filename` (a texture). Directions
 carry a **space** (MaterialX's `object`, `world`, `tangent`, `model`) and colours a colour space, so a transform is a
-checked node and not a convention. Added by `brlib`: typed texture handles beyond 2D (array, 3D, cube) and `surface`,
+checked node and not a convention. Added by `orgmlib`: typed texture handles beyond 2D (array, 3D, cube) and `surface`,
 the result of a closure node or a surface operator.
 
 ### 3.2 Value nodes
@@ -165,7 +168,7 @@ when it is absent. It says nothing about who supplies it:
 
 In MaterialX terms: a geometry-bound value is the standard `geompropvalue` node, which already has exactly this shape
 (a named property and a `default` input). The built-ins are the standard geometric nodes (`position`, `normal`,
-`tangent`, `texcoord`, `geomcolor`, `time`, `frame`). Any other source is `brlib`'s `external` node, with the same
+`tangent`, `texcoord`, `geomcolor`, `time`, `frame`). Any other source is `orgmlib`'s `external` node, with the same
 fields.
 
 **A provider satisfies a declaration.** The host and modules register providers with the materials module. A provider
@@ -606,9 +609,9 @@ As built at OP9's close (2026-12-16; OP8's close, 2026-12-15, with OP9's additio
 
 | Extension | How | Notes | Example |
 |---|---|---|---|
-| Input (provider) | §3.3. Host inputs: the host's registry (`ContentProgramProviders`). Modules: a provider library (MaterialX `br_external` declarations and `nodedef`s with `brhlsl`), registered by the host with `materials::RegisterProviderLibrary(path, shaderRoot)` (OP8.2). MaterialX reads the document (`ORGMaterialsMtlx`) where the host installed the reader; otherwise `ORGMaterials` loads its checked-in serialized form `<library>.mtlx.bin` (tool `MaterialsProviderLibraries`, check `MaterialsProviderLibrariesCheck`; OP9.7b). | Three shapes: `Function`, resource view (world-planar and UV addressing; screen and instance not built, W94) and geometry stream (a mesh's named CLod attribute set behind the host's per-mesh table, OP8.3). Late registration recompiles exactly the dependents (`ProviderDependents`). A resource view can be a record list (`brrecord` records; `br_list_count`, `br_list_get_<type>`, OP9.2), which a bounded `fold` iterates (OP9.3: sum, `Mix(Parameter)`, argmax, `Mix(Exact)` with max at most 4). Missing cases take the declaration's default and are noted (debug view, output type 80; W98). | `Plugins/ExampleMaterialProviders`; terrain's `terrain_providers.mtlx` (its `land` fold over the region's layer list, OP9.4); the demo's `demo.splats` list |
-| Custom node | §3.4: a `nodedef` with a `brhlsl` implementation, or a registered `Function` provider of its name. Optional CPU twin (LS2). Texture handles are graph values (`filename` inputs, or `br_list_get_filename` from a record, OP9.2). | Custom surface nodes (OP7.2) output one Slab closure, with or without a glint (W28). | terrain's `ND_terrain_surface` (`M_terrain`); `pom_texture_handle.mtlx` |
-| Library surface function | A `brlib` function written in MaterialX (checked-in node tables), called by an importer or a document: glTF, OpenPBR, Standard Surface and UsdPreviewSurface (`br_usd_preview_surface_*`), and SlabCore's `br_gltf_material` (OP9.5, OP9.6). | glTF stores the call's arguments (`GltfMaterialArguments`, scene cache 7); USD networks and `sourceAsset` documents build graphs through `MaterialSurfaceShaders` and `BuildSurfaceNetwork` (manifest 13). NIF content and USD displacement still lower a `MaterialDescription` (W138, W139; OP11). | the glTF and USD importers; `gltf-extensions`, `usd-materials` |
+| Input (provider) | §3.3. Host inputs: the host's registry (`ContentProgramProviders`). Modules: a provider library (MaterialX `orgm_external` declarations and `nodedef`s with `orgmhlsl`), registered by the host with `materials::RegisterProviderLibrary(path, shaderRoot)` (OP8.2). MaterialX reads the document (`ORGMaterialsMtlx`) where the host installed the reader; otherwise `ORGMaterials` loads its checked-in serialized form `<library>.mtlx.bin` (tool `MaterialsProviderLibraries`, check `MaterialsProviderLibrariesCheck`; OP9.7b). | Three shapes: `Function`, resource view (world-planar and UV addressing; screen and instance not built, W94) and geometry stream (a mesh's named CLod attribute set behind the host's per-mesh table, OP8.3). Late registration recompiles exactly the dependents (`ProviderDependents`). A resource view can be a record list (`orgmrecord` records; `orgm_list_count`, `orgm_list_get_<type>`, OP9.2), which a bounded `fold` iterates (OP9.3: sum, `Mix(Parameter)`, argmax, `Mix(Exact)` with max at most 4). Missing cases take the declaration's default and are noted (debug view, output type 80; W98). | `Plugins/ExampleMaterialProviders`; terrain's `terrain_providers.mtlx` (its `land` fold over the region's layer list, OP9.4); the demo's `demo.splats` list |
+| Custom node | §3.4: a `nodedef` with an `orgmhlsl` implementation, or a registered `Function` provider of its name. Optional CPU twin (LS2). Texture handles are graph values (`filename` inputs, or `orgm_list_get_filename` from a record, OP9.2). | Custom surface nodes (OP7.2) output one Slab closure, with or without a glint (W28). | terrain's `ND_terrain_surface` (`M_terrain`); `pom_texture_handle.mtlx` |
+| Library surface function | An `orgmlib` function written in MaterialX (checked-in node tables), called by an importer or a document: glTF, OpenPBR, Standard Surface and UsdPreviewSurface (`orgm_usd_preview_surface_*`), and SlabCore's `orgm_gltf_material` (OP9.5, OP9.6). | glTF stores the call's arguments (`GltfMaterialArguments`, scene cache 7); USD networks and `sourceAsset` documents build graphs through `MaterialSurfaceShaders` and `BuildSurfaceNetwork` (manifest 13). NIF content and USD displacement still lower a `MaterialDescription` (W138, W139; OP11). | the glTF and USD importers; `gltf-extensions`, `usd-materials` |
 | Closure kind | `materials::RegisterClosureKind(model, shaderRoot)` (OP8.1): a `ClosureKindModel` (evaluate, albedo, sampling, shape, `RecordInputs`, `EncodeRecord`, `FromBase`, cover role, CPU twin) and an HLSL struct implementing `ISlabClosureKind`; ids 16-31. | Stored as a Slab base plus a record of 16 or 32 B (layout 8). Per-pixel inputs from the graph; any number per pixel within the budget. The fit merges or folds it through the generic `ToSlab` (from its shape and albedos), not a per-kind `Merge`. | `EXTERNAL_DIFFUSE`, `EXTERNAL_TWO_TONE` |
 | Cover | A closure kind's role (`CoverModel`, `MakeCover`), registered with its closure kind (Q3 (c)). | No standalone cover kind (`RegisterCoverKind` removed in OP8.1): a cover is its closure's interface and stores nothing of its own. | `TEST_VEIL` (tests) |
 | Closure extension | `materials::RegisterExtensionKind(model, shaderRoot)` (OP8.1): an `ExtensionKindModel` (interface, units, parameters, `Encode`, `PayloadOf`, CPU twin) and its HLSL; ids 16-31. | Up to two per closure, in 16-byte units, listed in the record's extension table. Each interface has its lighting dispatch (OP9.5b): Distribution modulates the specular lobe, Fresnel scales it by `FresnelFactor` over Schlick's, Frame turns the closure's local frame (`TangentFrame`) and scales the lobe (`FrameModulation`). Each has a drop-or-bake fit move (Distribution drops; Fresnel and Frame `Bake` into F0, F90 and roughness). Glint is the first Distribution extension. | `EXAMPLE_BRUSH`; `TEST_RIPPLE` (tests); the Materials module's `THIN_FILM` (Fresnel) and `ANISOTROPY` (Frame), registered by `materials::RegisterGltfExtensionKinds` |
@@ -624,14 +627,14 @@ GPU the same fit checks run over random forms with every registered kind in `Mat
 
 ## 9. Authoring and content
 
-- **MaterialX documents are the authoring and interchange form** (§3.0): the standard library for values, `brlib` for
+- **MaterialX documents are the authoring and interchange form** (§3.0): the standard library for values, `orgmlib` for
   surfaces and external values. `MaterialGraph` is what they load into, and it also has a builder API (C++, and the C#
   scenario bindings) for importers and tests. Content caches store the material's source (a library call's arguments, a
   network or a document reference), and the program set is its own archive (OP9 Q2 (b), amending OD9; OP9.7).
 - **Standard library** of graph functions: `OpenPBRSurface`, `GltfMetallicRoughness` and the `KHR_materials_*`
   extensions, `TerrainLayer`, triplanar and parallax addressing, normal blending.
 - **Importers produce graphs.** glTF and USD call library functions (OP9.5, OP9.6). NIF still lowers a
-  `MaterialDescription` to `br_openpbr_surface` (OP11's). Graph sources' rows come from their graph and program since CS1b; NIF and USD displacement rows still come from descriptions.
+  `MaterialDescription` to `orgm_openpbr_surface` (OP11's). Graph sources' rows come from their graph and program since CS1b; NIF and USD displacement rows still come from descriptions.
 - **SARP** (OP11, §11.5). A Skyrim library with one function per lighting-shader type (default, environment map, glow, parallax,
   multilayer parallax, skin, hair, eye, tree, LOD, land). Vertex colour and vertex alpha become inputs and multilayer
   parallax a real `Layer`. `AssetBridge` and the protocol path call it. The static path lowers offline: caches store

@@ -1331,7 +1331,7 @@ struct GltfSceneDescriber {
         }
 
         // KHR_materials_unlit: the base colour (factor x texture) is the radiance the surface leaves with, lit by nothing
-        // (br_gltf_unlit). The other properties are ignored, as the extension says: the normal and occlusion are dropped.
+        // (orgm_gltf_unlit). The other properties are ignored, as the extension says: the normal and occlusion are dropped.
         const json* unlit = extension("KHR_materials_unlit");
         if (unlit) {
             g.unlit = true;
@@ -1340,7 +1340,7 @@ struct GltfSceneDescriber {
         }
 
         // KHR_materials_ior and KHR_materials_specular: the dielectric's F0 = min(F0(ior) x specularColorFactor, 1) x
-        // specularFactor (br_gltf_pbr_base). F90 = specularFactor is not stored: lighting derives F90 from F0 (SlabF90FromF0).
+        // specularFactor (orgm_gltf_pbr_base). F90 = specularFactor is not stored: lighting derives F90 from F0 (SlabF90FromF0).
         const json* iorExtension = extension("KHR_materials_ior");
         const json* specular = extension("KHR_materials_specular");
         if (!unlit && iorExtension) g.ior = (std::max)(iorExtension->value("ior", 1.5f), 1.0f);
@@ -1351,7 +1351,7 @@ struct GltfSceneDescriber {
             if (specular->contains("specularColorTexture")) notRead.push_back("KHR_materials_specular.specularColorTexture");
         }
 
-        // KHR_materials_clearcoat (br_gltf_clearcoat): weight clearcoatFactor x clearcoatTexture.r, roughness
+        // KHR_materials_clearcoat (orgm_gltf_clearcoat): weight clearcoatFactor x clearcoatTexture.r, roughness
         // clearcoatRoughnessFactor x clearcoatRoughnessTexture.g, the extension's fixed IOR 1.5, untinted, on the geometric
         // normal (clearcoatNormalTexture is not read yet).
         if (const json* clearcoat = unlit ? nullptr : extension("KHR_materials_clearcoat")) {
@@ -1374,7 +1374,7 @@ struct GltfSceneDescriber {
             }
         }
 
-        // KHR_materials_sheen (br_gltf_sheen): colour sheenColorFactor x sheenColorTexture.rgb, roughness sheenRoughnessFactor x
+        // KHR_materials_sheen (orgm_gltf_sheen): colour sheenColorFactor x sheenColorTexture.rgb, roughness sheenRoughnessFactor x
         // sheenRoughnessTexture.a. A sheen of colour 0 is none.
         if (const json* sheen = unlit ? nullptr : extension("KHR_materials_sheen")) {
             const DirectX::XMFLOAT3 color = sheen->contains("sheenColorFactor")
@@ -1397,7 +1397,7 @@ struct GltfSceneDescriber {
             }
         }
 
-        // KHR_materials_iridescence (OP9.5b; br_ext_thin_film): a thin film on the base's specular, factor iridescenceFactor x
+        // KHR_materials_iridescence (OP9.5b; orgm_ext_thin_film): a thin film on the base's specular, factor iridescenceFactor x
         // iridescenceTexture.r, thickness mix(min, max, iridescenceThicknessTexture.g) in nm (the maximum without the texture),
         // the film's IOR. A factor of 0 is none. Rendered when the host registered the thin-film kind.
         if (const json* iridescence = unlit ? nullptr : extension("KHR_materials_iridescence")) {
@@ -1425,7 +1425,7 @@ struct GltfSceneDescriber {
             }
         }
 
-        // KHR_materials_anisotropy (OP9.5b; br_ext_anisotropy): strength anisotropyStrength x anisotropyTexture.b, direction the
+        // KHR_materials_anisotropy (OP9.5b; orgm_ext_anisotropy): strength anisotropyStrength x anisotropyTexture.b, direction the
         // texture's rg ([-1, 1]; (1, 0) without it) turned by anisotropyRotation, in the mesh's tangent frame. A strength of 0 is
         // none. Rendered when the host registered the anisotropy kind.
         if (const json* anisotropy = unlit ? nullptr : extension("KHR_materials_anisotropy")) {
@@ -1469,7 +1469,7 @@ struct GltfSceneDescriber {
             }
         }
 
-        // KHR_materials_transmission and KHR_materials_volume (OP10.9; br_ext_specular_transmission, br_ext_interior): weight
+        // KHR_materials_transmission and KHR_materials_volume (OP10.9; orgm_ext_specular_transmission, orgm_ext_interior): weight
         // transmissionFactor x transmissionTexture.r. Transmission is never alpha: the surface keeps its coverage. Volume's
         // attenuationColor at attenuationDistance is the absorption sigma_a = -ln(color) / distance in metres; infinite distance
         // absorbs nothing. thicknessFactor 0 is a thin-walled surface. Volume without transmission does nothing, as the extension
@@ -1506,7 +1506,7 @@ struct GltfSceneDescriber {
             }
         }
 
-        // KHR_materials_diffuse_transmission (OP10.5; br_ext_diffuse_transmission): weight diffuseTransmissionFactor x
+        // KHR_materials_diffuse_transmission (OP10.5; orgm_ext_diffuse_transmission): weight diffuseTransmissionFactor x
         // diffuseTransmissionTexture.a, colour diffuseTransmissionColorFactor x diffuseTransmissionColorTexture.rgb (sRGB). A weight
         // of 0 is none. Rendered when the host registered the kind (materials::RegisterBuiltInExtensionKinds). With
         // KHR_materials_transmission (OP10.9), specular transmission takes the place of the diffuse one (W228).
@@ -1537,7 +1537,7 @@ struct GltfSceneDescriber {
 
         // BR_materials_subsurface (BasicRenderer's vendor extension for the demo's fixtures, OP10.6 and the owner's OP10 Q6: no Khronos
         // extension exists): OpenPBR's volumetric subsurface on the base, {"weight", "color" (the multiple-scattering albedo),
-        // "radius" (the mean free path per channel, metres), "anisotropy"}, as the library's br_ext_subsurface takes them. No textures.
+        // "radius" (the mean free path per channel, metres), "anisotropy"}, as the library's orgm_ext_subsurface takes them. No textures.
         if (const json* ss = unlit ? nullptr : extension("BR_materials_subsurface")) {
             const float weight = std::clamp(ss->value("weight", 0.0f), 0.0f, 1.0f);
             if (weight > 0.0f) {

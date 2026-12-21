@@ -512,7 +512,7 @@ namespace br::render {
 			slab::mg::ProviderRegistry host;
 			slab::mg::RegisterHostProviders(host);
 			// BasicRenderer's own per-sample values (materials_program_host.hlsli MaterialsHostInput): the parallax scale and fade
-			// the converter names in br_openpbr_surface's arguments (MaterialDescriptionGraph.h).
+			// the converter names in orgm_openpbr_surface's arguments (MaterialDescriptionGraph.h).
 			for (const char* name : { br::materials::kParallaxScaleInput, br::materials::kParallaxFadeInput }) {
 				slab::mg::ProviderRegistration p;
 				p.name = name;

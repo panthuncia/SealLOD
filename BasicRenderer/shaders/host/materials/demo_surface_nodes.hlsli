@@ -3,8 +3,8 @@
 
 // The demo's custom surface node (Materials_Overhaul_Plan.md OP7.2; Scripting/Scenarios/Materials/custom_surface.mtlx's
 // ND_demo_stripes, the scenario CustomSurface.cs): one slab whose albedo alternates in stripes along world x. A program that
-// uses the node includes this file (the node definition's brhlsl implementation names it under the MaterialsHost/ prefix).
-// The world position arrives as a dual (brderivative passthrough:position), so the stripes are box filtered over the sample's
+// uses the node includes this file (the node definition's orgmhlsl implementation names it under the MaterialsHost/ prefix).
+// The world position arrives as a dual (orgmderivative passthrough:position), so the stripes are box filtered over the sample's
 // footprint, which keeps raster and path traced images of them comparable.
 
 // The integral of a unit-period square wave that is 1 on [0.5, 1).

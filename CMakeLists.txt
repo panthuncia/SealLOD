@@ -453,7 +453,7 @@ add_subdirectory("Plugins/ExampleMaterialProviders")
 # A surface contributor outside the materials module (OP8.4): analytic spheres a compute pass writes into the canonical surface
 # with a material program, a coated one storing records; the demo adds it (src/Integrations/ExampleContributor).
 add_subdirectory("Plugins/ExampleContributor")
-# The modules' provider libraries (OP8.2, OP8.3), with MaterialX: the terrain's is a valid MaterialX document over brlib, and each
+# The modules' provider libraries (OP8.2, OP8.3), with MaterialX: the terrain's is a valid MaterialX document over orgmlib, and each
 # library's serialized form (<library>.mtlx.bin, checked in beside it; OP9.7b) is what MaterialsProviderLibraries writes from
 # the document through MaterialX and gives the same library as the document does (rerun the tool without --check after editing
 # a library). Here, after the materials module defines the tools (BasicRenderer/ is added before it).

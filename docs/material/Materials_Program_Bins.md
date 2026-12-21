@@ -85,8 +85,8 @@ bindless SRVs.
 
 Glints (`MATERIALS_PROGRAM_GLINTS`, OP5 stage 4g; the module encodes since OP6b.5): a closure with
 `MATERIALS_CLOSURE_GLINT_COORD` lays the glint lattice at its `glintUv`, with `glintGrad` as the footprint. The kernel flips v
-back to D3D texture space. brlib's
-`br_openpbr_surface` feeds `glint_texcoord` the base colour's UV set under the UV transform, or object triplanar's
+back to D3D texture space. orgmlib's
+`orgm_openpbr_surface` feeds `glint_texcoord` the base colour's UV set under the UV transform, or object triplanar's
 dominant-axis projection, as the fixed path does. Without the flag the lattice lies at the host's `MaterialsHostDefaultGlintUv`
 (BasicRenderer's: UV set 0).
 
@@ -344,7 +344,7 @@ bench, same machine), not a fresh run.
 - A program with no instance rows retires after a grace period (600 commits, `BR_MATERIAL_PROGRAM_RETIRE_COMMITS`) and
   returns its bin; the registry reuses the slot for the next program (Materials_Cutover.md §5, stage 3a).
 - A content program reserves no record words when it is `maySimple`. Literals inside a library function's body are
-  static (Materials_Compiler.md decision 15), so `br_openpbr_surface`'s F90 default no longer blocks that, and the
+  static (Materials_Compiler.md decision 15), so `orgm_openpbr_surface`'s F90 default no longer blocks that, and the
   fixtures scene keeps the pool at 64 KiB (Materials_Cutover.md §5, stage 2b).
 
 ## 9. Environment switches on the material path

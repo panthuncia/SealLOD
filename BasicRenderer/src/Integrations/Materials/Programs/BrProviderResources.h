@@ -15,7 +15,7 @@ namespace org { class RenderPassBuilder; using PassBuilder = RenderPassBuilder; 
 namespace slab::mg { class ProviderRegistry; }
 
 // Provider resource sets (Materials_Overhaul_Plan.md §11.4, OP8.2). A provider names the
-// resource sets its HLSL reads (a provider library's brresources, slab::mg::ProviderRegistration::resources); a program records
+// resource sets its HLSL reads (a provider library's orgmresources, slab::mg::ProviderRegistration::resources); a program records
 // the sets of the providers it binds (GeneratedProgram::resources), and the program sources' store keeps their union over the
 // programs it holds (ProgramSourceStore::Resources: bound this run, or archived by the preprocess). BasicRenderer maps each set to
 // the resources it stands for (RegisterBrProviderResourceInterface; the terrain module's terrain.sampling is

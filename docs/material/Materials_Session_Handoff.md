@@ -31,7 +31,7 @@ GPU A/Bs were within 3% at every stage that changed the compiled code.
 - BR `meshopt_improvements`: 8 commits, up to `8d4a5a38` plus this handoff.
 - SARP `org-rebuild`: 8 commits, up to `04de8da` plus this handoff's bump.
 
-**Next free rows:** D213, W304.
+**Next free rows:** D215, W304 (AP1 took D213 and D214).
 
 ### 00.2 State of the machine the next session inherits
 
@@ -68,8 +68,11 @@ How big it is (counted at HEAD, 2026-12-21):
 The owner's decision is: no `br_` read alias; documents, fixtures and serialized graphs are converted; NIF payload, USD manifest and SARP static schema versions bumped.
 
 Suggested order, one step agent each, with a build and ctest between steps and the gate once at the end:
-1. **The `orgm_` rename.** It is mechanical but touches serialized data. Bump the NIF payload (60), the USD manifest (20),
-   the SARP static schema (27), and `kMaterialGraphSerialVersion` if serialized graphs store the names.
+1. **The `orgm_` rename (AP1): done 2026-12-21, uncommitted.** Nodes, types, attributes and `orgmlib` are renamed in the four
+   repositories. An old name is an error (`Materials/RetiredNames.h`). Versions: NIF payload 61, USD manifest 21, SARP static
+   schema 28, `kMaterialGraphSerialVersion` 2, `kProgramSetArchiveVersion` 5 (older versions no longer read) and
+   `kSerializedLibraryVersion` 2; the generator (25), compiler (3) and glTF scene cache (12) stay. Program hashes and text keys
+   all moved (D213). Before the gate, read D214: the demo's pre side cannot load documents.
 2. **Namespace and include paths:** `org::materials` and `<ORGMaterials/...>`. Stable headers stay public, internals move to
    `detail/`. `slab` stays the language's name.
 3. **The target split:** `ORGMaterials::Core` (no OpenRenderGraph) and `ORGMaterials::Org`. CT7's `ProgramWarmCache` is

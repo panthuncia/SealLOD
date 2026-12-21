@@ -39,7 +39,7 @@ Every input of every node instance ends in exactly one class. The class decides 
 **Normative.** The class of an input is decided in this order:
 
 1. **Connected** to a node output: no class of its own; it is that node's value.
-2. **Connected to a `br_external`** whose name binds to the materials module's dynamic provider (`material.*`): per-frame
+2. **Connected to an `orgm_external`** whose name binds to the materials module's dynamic provider (`material.*`): per-frame
    dynamic, with the external's `default` as a material constant used when the record is absent. Bound to the instance-data
    provider (`instance.*`): per-instance, the same way. Any other provider: the provider's own class (§3.3 of the plan).
    The class follows the provider bound at link, not the document.
@@ -50,7 +50,7 @@ Every input of every node instance ends in exactly one class. The class decides 
    static, because it is code: outside [0, 1] the node returns its `default`, sampled with a clamp sampler.
 5. **`uniform="true"` of type `string`, `boolean` or `integer`**: static. These select streams, spaces, swizzles and
    structure (`texcoord` and `geomcolor` `index`, `space`, `geomprop`, `extract` `index`, `triplanarprojection` `upaxis`,
-   brlib's `medium`, `glint`, `mode`, `missing`, `name`, `alpha_mode`, `two_sided`).
+   orgmlib's `medium`, `glint`, `mode`, `missing`, `name`, `alpha_mode`, `two_sided`).
 6. **`uniform="true"` of a numeric type** (`float`, colours, vectors, matrices; e.g. `UsdUVTexture` `scale` and `bias`):
    material constant. MaterialX's `uniform` restricts connections (no per-sample value), not editability.
 7. **Anything else unconnected**, including non-uniform integers (`fractal2d` `octaves`, `ramp` `num_intervals`,
@@ -64,9 +64,9 @@ Consequences:
   connection is a data edit.
 - A loop bound that is a material constant (`octaves`) compiles to a loop with a run-time count. One that is static (a
   uniform integer, as the POM fixture's `steps`) compiles to a constant count.
-- **Plan change (brlib).** `br_material`'s `alpha_cutoff` is `uniform="true"` today. By rule 6 it is a material constant
-  anyway, but `uniform` forbids connecting it to a `br_external`, and Skyrim animates alpha-test thresholds (findings
-  item 5). Drop `uniform` from `alpha_cutoff` in both `br_material` definitions. The README's sentence "uniform on inputs
+- **Plan change (orgmlib).** `orgm_material`'s `alpha_cutoff` is `uniform="true"` today. By rule 6 it is a material constant
+  anyway, but `uniform` forbids connecting it to an `orgm_external`, and Skyrim animates alpha-test thresholds (findings
+  item 5). Drop `uniform` from `alpha_cutoff` in both `orgm_material` definitions. The README's sentence "uniform on inputs
   that select structure" then holds exactly.
 
 Fixture (new): `mapping_input_classes.mtlx`, one input of each class, with the expected class in its header.
@@ -138,13 +138,13 @@ table of transfer functions and primaries matrices for the spaces of the specifi
 
 | Where the colour space applies | Handling | Class |
 |---|---|---|
-| A colour value (constant, unconnected input, `br_external` default) | Converted at load, in f64, then rounded to float. The slot holds the converted value. An editor writes values in the document's space; the edit API converts. | material constant |
+| A colour value (constant, unconnected input, `orgm_external` default) | Converted at load, in f64, then rounded to float. The slot holds the converted value. An editor writes values in the document's space; the edit API converts. | material constant |
 | A texture in `srgb_rec709_scene` or `srgb_texture` | An sRGB view; the hardware decodes. No code. | binding |
 | A texture in `lin_rec709_scene`, `lin_rec709` or `data` | Nothing. | binding |
 | A texture in any other linear space | A 3×3 matrix after the sample. | static |
 | A texture in a gamma or other encoded space (`g22_*`, `g18_*`, `g24_*`, `srgb_ap1_scene`, `srgb_p3d65_scene`) | The transfer function, then the matrix if the primaries differ. | static |
 | `geomcolor`, `geompropvalue` with a `colorspace` | Its default is `data` (MaterialX). Otherwise as a texture in that space: decode code after the fetch. | static |
-| `br_external` with a `colorspace` | The provider registers the space of its value. If it differs, the link inserts the conversion. | static |
+| `orgm_external` with a `colorspace` | The provider registers the space of its value. If it differs, the link inserts the conversion. | static |
 | An unknown colour space name | Load error for the material (renders as proxy) with a diagnostic, as MaterialX 1.39.6 does. | — |
 
 The colour space of a texture is part of its binding role (it decides the view format), so two instances whose textures
@@ -161,7 +161,7 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
 
 **Normative.**
 
-- The scene distance unit is the **meter**. brlib's distances are meters (README).
+- The scene distance unit is the **meter**. orgmlib's distances are meters (README).
 - A value with a `unit` is converted at load to the scene unit of its `unittype`, or, when the node definition declares a
   `unit` on that input, to that unit (MaterialX: `place2d`'s `rotate` is in degrees, so a value given in radians becomes
   degrees, not a scene unit). The slot holds the converted value.
@@ -179,7 +179,7 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
   warning and the row is no Reyes candidate. Neither content nor a script supplies a bound (`material.program`'s
   `displacement_bound` argument is gone).
 - **Displacement scale.** The slice returns the final offset, in the mesh's units; a host applies nothing on top.
-  A host's own scale is a value its graphs read: a `br_external` (BasicRenderer's `br.displacement_scale` for objects,
+  A host's own scale is a value its graphs read: an `orgm_external` (BasicRenderer's `br.displacement_scale` for objects,
   `terrain.displacement_scale` for terrain; `OpenPBRSurfaceArguments::displacementScaleInput` in the library), read per
   frame by the shaders. The host states the value's range to the bound (`ProgramRuntime::SetHostValueRanges`), which
   recomputes the live instances' bounds when a range changes. A document or script displaces by what it says: it is
@@ -277,7 +277,7 @@ and a frame sequence. MaterialX accepts all of it, so the rejection cases are an
   definition marked `isdefaultversion`. A version the pinned library does not have is a load error (proxy and diagnostic).
 - **Shader nodes mapped to library functions** (`open_pbr_surface`, `standard_surface`, `gltf_pbr`, `UsdPreviewSurface`,
   plan §3.0) are recognised by (node, version). An unrecognised version is a load error naming it; it is not silently
-  treated as another version. The functions they map to are brlib's (§1.9).
+  treated as another version. The functions they map to are orgmlib's (§1.9).
 - **Upgrading the pin** is one reviewed change that:
   1. bumps the submodule to a release tag;
   2. regenerates `mxStdlib.hlsli` (its test fails until the diff is checked in, plan §4.3), the primitive list
@@ -312,29 +312,29 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
 
 **Normative.**
 
-- **Surface shaders are brlib functions** (`brlib_ng.mtlx`): `br_gltf_pbr_base`, `br_gltf_unlit`, `br_gltf_clearcoat`,
-  `br_gltf_sheen`; `br_open_pbr_base`, `_coat`, `_fuzz`; `br_standard_surface_base`, `_coat`, `_sheen` (thin wrappers over
-  the OpenPBR ones); `br_usd_preview_surface_base` (metallic workflow), `_specular_base` (specular workflow) and
+- **Surface shaders are orgmlib functions** (`orgmlib_ng.mtlx`): `orgm_gltf_pbr_base`, `orgm_gltf_unlit`, `orgm_gltf_clearcoat`,
+  `orgm_gltf_sheen`; `orgm_open_pbr_base`, `_coat`, `_fuzz`; `orgm_standard_surface_base`, `_coat`, `_sheen` (thin wrappers over
+  the OpenPBR ones); `orgm_usd_preview_surface_base` (metallic workflow), `_specular_base` (specular workflow) and
   `_clearcoat`. The loader's `open_pbr_surface`, `standard_surface`, `gltf_pbr` and `UsdPreviewSurface` call one function
   per layer the shader has; a layer whose weight is a literal 0 is not called. The mapping, with the inputs each shader
   reads and their MaterialX defaults, is SlabCore's `MaterialSurfaceShaders.h` (`RecogniseSurfaceShader`,
-  `BuildSurfaceShader`, `SurfaceShaderInputDefs`). A `brsurface` definition with a node graph expands as a function, not a
+  `BuildSurfaceShader`, `SurfaceShaderInputDefs`). An `orgmsurface` definition with a node graph expands as a function, not a
   kind.
-- **Hazy specular** (OP10.3) is a brlib function, not a kind: `br_haze` takes `br_slab`'s inputs (no medium or glint) and
-  OpenPBR's planned `specular_haze` (w) and `specular_haze_spread` (xi), and is `br_mix` (exact) of two `br_slab` closures
+- **Hazy specular** (OP10.3) is an orgmlib function, not a kind: `orgm_haze` takes `orgm_slab`'s inputs (no medium or glint) and
+  OpenPBR's planned `specular_haze` (w) and `specular_haze_spread` (xi), and is `orgm_mix` (exact) of two `orgm_slab` closures
   sharing F0, F90, the diffuse and the normal, the second at roughness (1 - xi) r + xi: the lobe (1 - w) f_core + w f_haze,
-  one more closure per hazy pixel and no storage. `br_haze_gloss` is Barla et al. 2018's perceptual front end over it
-  (`haziness`, `haze_extent`; Unity HDRP StackLit's mapping, its formula in `brlib_ng.mtlx`). No importer maps haze: no
+  one more closure per hazy pixel and no storage. `orgm_haze_gloss` is Barla et al. 2018's perceptual front end over it
+  (`haziness`, `haze_extent`; Unity HDRP StackLit's mapping, its formula in `orgmlib_ng.mtlx`). No importer maps haze: no
   shader the library reads carries it (OpenPBR 1.1 lists it as planned).
 - **glTF** builds graphs. The importer writes `GltfMaterialArguments` (SlabCore `MaterialLibrary.h`), not a
-  `MaterialDescription`, and the scene cache stores them (`kSceneCacheMaterialVersion`). `br_gltf_material`
-  (`BuildGltfMaterial`) calls the brlib functions with numeric arguments. It reads the eight extensions it read before,
+  `MaterialDescription`, and the scene cache stores them (`kSceneCacheMaterialVersion`). `orgm_gltf_material`
+  (`BuildGltfMaterial`) calls the orgmlib functions with numeric arguments. It reads the eight extensions it read before,
   `KHR_texture_transform` (per slot, CS2: each slot reads under its own transform; the anisotropy direction turns with its
   texture's rotation; the proxy row keeps the first, Materials_Cutover.md W158), `KHR_materials_iridescence` and
   `KHR_materials_anisotropy` (typed extensions, §1.10) and `KHR_texture_procedurals` (below).
   `KHR_materials_dispersion` and `KHR_materials_diffuse_transmission` are refused with a warning, the base kept;
-  `KHR_materials_variants` is out of scope. `br_gltf_base_inputs` turns glTF's metallic-roughness inputs into a closure's
-  (diffuse albedo, F0, emission); `br_gltf_pbr_base` is `br_slab` on it, and a registered kind's base takes the same
+  `KHR_materials_variants` is out of scope. `orgm_gltf_base_inputs` turns glTF's metallic-roughness inputs into a closure's
+  (diffuse albedo, F0, emission); `orgm_gltf_pbr_base` is `orgm_slab` on it, and a registered kind's base takes the same
   outputs, in the importer's function and in a document alike. The material's row comes from
   its graph and program (below, "Rows").
 - **`KHR_texture_procedurals`** (SlabCore `MaterialProcedurals.h`: `ProceduralGraph`, `BuildProceduralOutput`). A texture
@@ -344,7 +344,7 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   warns and keeps the slot's fallback texture. No MaterialX at run time.
   - Nodes: the node table's, images, and the library table's value functions: MaterialX's stdlib nodes that a
     node graph implements (`place2d`, `tiledimage`, `checkerboard`, `triplanarprojection`, the noise nodes, ...) and
-    brlib's. A node that takes or returns a surface is refused. The table holds every such stdlib definition but
+    orgmlib's. A node that takes or returns a surface is refused. The table holds every such stdlib definition but
     `ND_UsdPrimvarReader_*`, whose primvar name is a parameter.
   - An image's file input names a glTF texture by its index, as `"texture": n` or as an integer `value`, with an optional
     `"colorspace"` (`srgb_texture`, ...); without one the texel is in the working space, as in a MaterialX document.
@@ -364,7 +364,7 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
     shader inputs from `SurfaceShaderInputDefs`. USD's own nodes are written as MaterialX's `usd_preview_surface.mtlx`
     implements them: UsdUVTexture as `ND_image_color4`, `UsdPrimvarReader_*` as `geompropvalue`, UsdTransform2d as scale,
     `rotate2d` and offset on st (§1.2). A node of the library table (above) is called as a function, its images loaded with
-    the network's; brlib's surface nodes are refused.
+    the network's; orgmlib's surface nodes are refused.
   - Primvars a network reads are streams (§1.5).
   - Kept on the description path, with a warning naming the reason: a displacement (W138), content with BRNifly's
     metadata (W139), an unmapped node, a network `CheckSurfaceNetwork` refuses. A network that does not build or a document
@@ -417,20 +417,20 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   shadow is looked up from the lit side) and the path tracer samples it and continues across the wall. `SUBSURFACE` (OP10.6)
   is a medium raster never reads: its local fallback is in the lowering (below), and the path tracer walks it. `INTERIOR`'s
   media wait for the path tracer's interior (OP10.9).
-- **Kinds.** `THIN_FILM` (Fresnel, `KHR_materials_iridescence`, node `br_ext_thin_film`), `ANISOTROPY` (Frame,
-  `KHR_materials_anisotropy`, node `br_ext_anisotropy`; its direction is in its payload, W125) and `F82` (Fresnel, node
-  `br_ext_f82`: OpenPBR's F82-tint with Hoffman 2023's exponent, inputs `color82` and `exponent`, as MaterialX's
-  `generalized_schlick_bsdf` states them; OP10.2) and `INTERIOR` (Interior, node `br_ext_interior`, OP10.4: inputs
+- **Kinds.** `THIN_FILM` (Fresnel, `KHR_materials_iridescence`, node `orgm_ext_thin_film`), `ANISOTROPY` (Frame,
+  `KHR_materials_anisotropy`, node `orgm_ext_anisotropy`; its direction is in its payload, W125) and `F82` (Fresnel, node
+  `orgm_ext_f82`: OpenPBR's F82-tint with Hoffman 2023's exponent, inputs `color82` and `exponent`, as MaterialX's
+  `generalized_schlick_bsdf` states them; OP10.2) and `INTERIOR` (Interior, node `orgm_ext_interior`, OP10.4: inputs
   `absorption` and `scattering` (color3, 1/m), `anisotropy` (Henyey-Greenstein g) and `thin_walled`; 16 B, Storage
-  Layout §5.6) and `DIFFUSE_TRANSMISSION` (Interior, node `br_ext_diffuse_transmission`, OP10.5: inputs `weight` (float, 0)
+  Layout §5.6) and `DIFFUSE_TRANSMISSION` (Interior, node `orgm_ext_diffuse_transmission`, OP10.5: inputs `weight` (float, 0)
   and `color` (color3, 1); weight t of the closure's diffuse goes through the surface as a Lambert lobe of colour c, the rest
-  reflects; thin-walled; 16 B, Storage Layout §5.6) and `SUBSURFACE` (Interior, node `br_ext_subsurface`, OP10.6: inputs `weight`
+  reflects; thin-walled; 16 B, Storage Layout §5.6) and `SUBSURFACE` (Interior, node `orgm_ext_subsurface`, OP10.6: inputs `weight`
   (float, 0), `color` (color3, 0.8: the multiple-scattering albedo A), `radius` (color3, 1, 0.5, 0.25: the mean free path in
   scene units) and `anisotropy` (Henyey-Greenstein g); it stores INTERIOR's medium, converted from A, radius and g by OpenPBR
   §3.1.2 (van de Hulst inverted, then the similarity relation), and the weight as unorm9; the record's header bit 25 marks the
   pixel; 16 B, Storage Layout §5.6). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
   registers them for every host (`materials::RegisterBuiltInExtensionKinds()`, `Materials/MaterialKinds.h`).
-  `br_gltf_material` puts the glTF ones over the base, before the coat and sheen.
+  `orgm_gltf_material` puts the glTF ones over the base, before the coat and sheen.
 - **Surface shaders (OP10.1, OP10.2).** OpenPBR `specular_roughness_anisotropy` (along `geometry_tangent`) and standard_surface
   `specular_anisotropy` and `specular_rotation` lower to `ANISOTROPY` over the base, exactly: the base takes roughness
   sqrt(alpha_y) and the extension the strength that makes alpha_x. OpenPBR `thin_film_*` and standard_surface `thin_film_*` lower
@@ -450,7 +450,7 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `subsurface_scale` and `subsurface_anisotropy`. Every raster consumer so shades a diffuse of albedo A, which leaves the
   surface as the walk's light leaves it; the path tracer takes w A out of the diffuse and walks the medium instead
   (`BR_PT_SUBSURFACE_FALLBACK=1` keeps the fallback). The glTF extension `BR_materials_subsurface` (the demo's fixtures only,
-  owner OP10 Q6: `weight`, `color`, `radius`, `anisotropy`) lowers the same way in `br_gltf_material`.
+  owner OP10 Q6: `weight`, `color`, `radius`, `anisotropy`) lowers the same way in `orgm_gltf_material`.
   glTF `KHR_materials_diffuse_transmission` lowers the
   same way (the colour times 1 - metallic). A closure holds two extensions: a third
   (anisotropy, a film and an edge tint together) is dropped by the compiler with a warning.
@@ -469,6 +469,9 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   document through MaterialX where the host installed the reader (`InstallLibraryDocumentReader`). Diagnostics name the
   document but no line; a name repeated among one element's children is refused before MaterialX reads the document
 (which would keep the first without a word).
+- **Retired names** (`Materials/RetiredNames.h`, 2026-12-21). The library's names began with `br` before `orgm`. A document or
+  provider library that uses an old attribute, type, target, `<br_material>`, `<br_external>` or `br_ext_` node is refused
+  with an error that gives the new name; any other old node name is an unknown node. Nothing reads the old spelling.
 - **Graph serialization** (SlabCore `MaterialGraphSerial.h`, `kMaterialGraphSerialVersion`): a `MaterialGraph` to bytes
   and back, definitions by name, so a read graph compiles to the same program. Another version fails the read.
 - **The program-set archive** (`Materials/ProgramSetArchive.h`, `MaterialsPrograms/program_set.bin`,
@@ -748,19 +751,19 @@ rules.
   `splittb` take their texcoord as a coordinate (§3.1). Generated and custom code never calls `ddx`/`ddy`: they are not
   defined in compute.
 - **Registration in a document.** A custom node defined in a document (not registered from C++) carries its registration
-  as attributes on its `brhlsl` `implementation`: `brpure`, `brderivative` (one of the rules above), `brrequires`,
-  `brstages`. MaterialX accepts custom attributes. The C++ registration has the same fields. Absent attributes: impure,
+  as attributes on its `orgmhlsl` `implementation`: `orgmpure`, `orgmderivative` (one of the rules above), `orgmrequires`,
+  `orgmstages`. MaterialX accepts custom attributes. The C++ registration has the same fields. Absent attributes: impure,
   no stated rule, no requirements, all stages; so a coordinate-subgraph use fails until the author states purity.
-- **Custom surface nodes** (OP7.2). A custom node definition whose one output has type `brsurface` declares its static
-  shape with `brshape` on the `nodedef` (or on its `brhlsl` implementation): `slab` (one Slab closure) or `slab+glint`
+- **Custom surface nodes** (OP7.2). A custom node definition whose one output has type `orgmsurface` declares its static
+  shape with `orgmshape` on the `nodedef` (or on its `orgmhlsl` implementation): `slab` (one Slab closure) or `slab+glint`
   (one Slab closure that may carry a glint). The C++ registration's field is `CustomNodeDef::surface`
   (`CustomSurfaceShape`, closures by kind and glint). Its HLSL function is
   `bool F(MaterialsHostSample s, inputs…, out MaterialsClosure c)`, the inputs passed as a value node's (duals by its
-  `brderivative` rule, texture handles by role); it returns false where the node has no surface. A surface output without
-  `brshape`, an unknown `brshape`, another shape (several closures, another kind: W28) or other outputs beside the surface
+  `orgmderivative` rule, texture handles by role); it returns false where the node has no surface. A surface output without
+  `orgmshape`, an unknown `orgmshape`, another shape (several closures, another kind: W28) or other outputs beside the surface
   are errors, and the material renders as its proxy. The node has no coverage or displacement slice (coverage 1) and needs
-  no CPU twin (LS2 open). It composes like any surface: `br_mix`, `br_weight`, `br_layer` (an exact Mix; a
-  `parameter`-mode Mix over it is refused, as over a field surface). A `brsurface` definition without a `brhlsl`
+  no CPU twin (LS2 open). It composes like any surface: `orgm_mix`, `orgm_weight`, `orgm_layer` (an exact Mix; a
+  `parameter`-mode Mix over it is refused, as over a field surface). An `orgmsurface` definition without an `orgmhlsl`
   implementation is a closure kind (§3.5), not a custom node. Fixture `custom_surface.mtlx`.
 
 ### 3.8 Iterative techniques and texture handles
@@ -774,7 +777,7 @@ MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping an
   instance layout carries it in the binding span. The generated call passes the span entry as a `MaterialsTexture`
   value (descriptor index, sampler index, streaming id, packed bits, and the role); the node samples through the module's helpers, never through a
   raw descriptor.
-- **Handles from data (OP9.2, LS3).** A handle can also come from a record list: `br_list_get_filename(name, field, index)`
+- **Handles from data (OP9.2, LS3).** A handle can also come from a record list: `orgm_list_get_filename(name, field, index)`
   reads a record's `filename` field. Connected to an `image`'s `file` or to a custom node's handle input, it selects a
   texture per sample. Such a handle is not a binding role. It is the record's four words laid out as a span entry
   (`MaterialsDataTexture`, role `MATERIALS_ROLE_DATA`), and it is sampled through `NonUniformResourceIndex` like every
@@ -784,12 +787,12 @@ MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping an
   §11.5 OP9.2).
 - A literal handle is uniform. Besides a handle from data, a per-sample choice between textures is an array texture and
   an index value (plan §3.2). In generated code the handle is a `MaterialsTexture` (span entry and role).
-- **Handles beyond 2D.** brlib types `brtexture2darray`, `brtexture3d` and `brtexturecube` are handles of a 2D
-  array, a 3D texture and a cube. They come from data only: a record list field of that type (`br_list_get_<type>`); a
-  literal value binds nothing and is the empty handle. `filename` stays the 2D handle. brlib samples them:
-  `br_image2darray(file, layer, default, texcoord)` reads layer `layer` (an integer; the texture clamps it to its layers)
-  at the coordinate, `br_image3d(file, default, texcoord)` at a `vector3` coordinate (u, v, w), and
-  `br_imagecube(file, default, direction)` along a direction (default the world normal; not normalised first). Each
+- **Handles beyond 2D.** orgmlib types `orgmtexture2darray`, `orgmtexture3d` and `orgmtexturecube` are handles of a 2D
+  array, a 3D texture and a cube. They come from data only: a record list field of that type (`orgm_list_get_<type>`); a
+  literal value binds nothing and is the empty handle. `filename` stays the 2D handle. orgmlib samples them:
+  `orgm_image2darray(file, layer, default, texcoord)` reads layer `layer` (an integer; the texture clamps it to its layers)
+  at the coordinate, `orgm_image3d(file, default, texcoord)` at a `vector3` coordinate (u, v, w), and
+  `orgm_imagecube(file, default, direction)` along a direction (default the world normal; not normalised first). Each
   returns `float`, `color3`, `color4`, `vector2`, `vector3` or `vector4` like `image`, decodes by the file input's
   colour space as `image` does, and returns its `default` for an empty handle. The array and the 3D coordinate follow
   §1.2 (v flipped, the depth not); a cube direction is used as given. The array honours the handle's address modes as
@@ -807,7 +810,7 @@ MaterialX graphs have no loops, so parallax occlusion mapping, relief mapping an
 - **Loop bounds** that are uniform integers are static (§1.1 rule 5), so the march count is a compile-time constant.
 - **Stages.** A march that needs the view direction declares the requirement (`view_tangent`) and the stage `surface`.
   It cannot feed coverage or displacement unless it declares those stages and its requirements are available there.
-  `br_parallax_uv` takes `view` in world space (`Vworld`) and the tangent frame as inputs, so it needs no `view_tangent`.
+  `orgm_parallax_uv` takes `view` in world space (`Vworld`) and the tangent frame as inputs, so it needs no `view_tangent`.
 
 Fixture (new): `pom_texture_handle.mtlx`: `fixture_pom` with a `filename` height map, a uniform `steps`, the four
 registration attributes, and two samples at its output coordinate. `custom_node.mtlx` (existing) is the procedural case
@@ -817,18 +820,18 @@ without handles.
 *body*) with three attributes on the calling node.
 
 ```xml
-<fold_layer_surface name="layers" type="multioutput" brfold="parameter" brlist="demo.splats" brmax="4">
+<fold_layer_surface name="layers" type="multioutput" orgmfold="parameter" orgmlist="demo.splats" orgmmax="4">
   <input name="top" type="float" nodename="highest" output="key" />
-  <input name="default" type="brsurface" nodename="base" />
+  <input name="default" type="orgmsurface" nodename="base" />
 </fold_layer_surface>
 ```
 
-- `brlist` names the record list; `brmax` is the bound, a program constant (it enters program identity; the list's
+- `orgmlist` names the record list; `orgmmax` is the bound, a program constant (it enters program identity; the list's
   contents and length do not). The loop runs `n = clamp(count, 0, max)` times, the count read at the sample.
 - The body's integer input `index` is the element's and is never given. Its other inputs are the fold's arguments, the same
   for every element. Its `default` input, when it has one, is also the fold's result over no element (else the output
   type's zero, or the empty surface); it is passed to the body only if the body reads it.
-- `brfold` is the combine, over the body's outputs by name:
+- `orgmfold` is the combine, over the body's outputs by name:
   - `sum` (output `out`, any float type): `default + sum of out_i`, in element order.
   - `argmax` (outputs `out` and `key`): the `out` of the first element with the strictly largest `key`; with no element the
     default and key 0.
@@ -841,7 +844,7 @@ without handles.
     each a `Mix(Exact)`: every element's closures are kept (elements past the count at weight 0), so the program's shape is
     the body's `max` times and the fit brings it to budget at compile time. The compiler unrolls it before compiling.
 - Limits: `max` at most 64 (`kFoldMaxLimit`); folds do not nest (a body has no fold).
-- Lowering: the loader lowers the call to brlib's `br_fold_index` and `br_fold_*` nodes; `ExpandFolds` (`MaterialFold.h`)
+- Lowering: the loader lowers the call to orgmlib's `orgm_fold_index` and `orgm_fold_*` nodes; `ExpandFolds` (`MaterialFold.h`)
   unrolls an `exact` fold before compiling. Code generation emits a `[loop]` with an early exit at the count, and a
   `parameter` fold merges in the program (`materialFold.hlsli` `MaterialsFoldMerge`, the fit's merge, so its host binds the
   fit tables). A list is opened once per function body and coordinate.
@@ -889,9 +892,9 @@ Fixture: `fold.mtlx` (a sum, an argmax, a parameter fold with and without a defa
 | §4.3 | `MaterialsNodeImport` must rewrite matrix products for row-major storage, `mod` to GLSL semantics, and derivative intrinsics into parameters (`mx_aastep`: `splitlr`, `splittb`). CPU twins are float32. |
 | §5.4 class 1 | Its affine transform is converted from MaterialX to D3D UV space on the CPU (§1.2). |
 | §9 importers | glTF stops flipping normal-map green; Skyrim's library inverts green and converts NIF UV transforms to MaterialX space; mesh streams declare their UV origin and a name table. |
-| brlib | Drop `uniform` from `br_material` `alpha_cutoff` (both definitions). Document-defined custom nodes carry `brpure`, `brderivative`, `brrequires`, `brstages` on their `brhlsl` implementation. |
+| orgmlib | Drop `uniform` from `orgm_material` `alpha_cutoff` (both definitions). Document-defined custom nodes carry `orgmpure`, `orgmderivative`, `orgmrequires`, `orgmstages` on their `orgmhlsl` implementation. |
 | §10 | Add the fixtures of §1.8, `numeric_edges.mtlx`, `derivative_rules.mtlx` and `pom_texture_handle.mtlx` to the set and to `MATERIALS_MTLX_FIXTURES`. |
-| §11.5 OP9.3 (as built) | `fold` is a call of a node-graph definition with `brfold`, `brlist` and `brmax`, not a `br_fold` node taking a function (§3.8): MaterialX has no function values. |
+| §11.5 OP9.3 (as built) | `fold` is a call of a node-graph definition with `orgmfold`, `orgmlist` and `orgmmax`, not an `orgm_fold` node taking a function (§3.8): MaterialX has no function values. |
 | §11.5 OP9.5 (as built) | `ANISOTROPY`'s direction is in its extension payload, not a tangent in the basis table (Materials_Cutover.md W125). |
 | §11.5 OP9.7 (as built) | Provider libraries are read through MaterialX offline or by a host that installs the reader, and reach `ORGMaterials` as serialized element trees (§1.11); `ORGMaterials` links no MaterialX. |
 

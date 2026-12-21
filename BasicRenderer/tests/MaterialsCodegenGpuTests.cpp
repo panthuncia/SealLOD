@@ -7,14 +7,14 @@
 //   displacement, occlusion, blend exports
 //   gradients   every texture sample's coordinate and screen gradients against EvaluateGradients
 // at several sample points with seeded gradients. Value graphs of the fixtures run as blend exports. The material library's
-// parallax (br_openpbr_surface with a height slot) runs with the fixtures: its br_parallax_uv HLSL (MaterialsShaders/include/
+// parallax (orgm_openpbr_surface with a height slot) runs with the fixtures: its orgm_parallax_uv HLSL (MaterialsShaders/include/
 // materialParallax.hlsli) against the CPU twin, through the marched coordinate every sample reads (Materials_Cutover.md stage
 // 4b); its displacement output (stage 4c), EvaluateDisplacement against the reference, from an atlas in UV set 1 read untransformed
-// and clamped, and from a height map under the UV transform; object triplanar (stage 4d), brlib's MaterialX function with
+// and clamped, and from a height map under the UV transform; object triplanar (stage 4d), orgmlib's MaterialX function with
 // lazy taps. Runtime gates (D193 (b)): a gated layer open, closed, and closed in a program generated without gates. With
 // --testsuite, MaterialX's stdlib test documents' value graphs (compiled, and a sample of them run).
 //
-//   MaterialsCodegenGpuTests --mtlx-libraries <dir> --brlib <dir> <fixture.mtlx>... [--testsuite <dir>]
+//   MaterialsCodegenGpuTests --mtlx-libraries <dir> --orgmlib <dir> <fixture.mtlx>... [--testsuite <dir>]
 
 #include <algorithm>
 #include <array>
@@ -69,13 +69,13 @@ namespace {
 
 	struct Arguments {
 		std::string mtlxLibraries;
-		std::string brlib;
+		std::string orgmlib;
 		std::string testsuite;
 		std::vector<std::string> fixtures;
 	} g_args;
 
 	const mtlx::Libraries &Libs() {
-		static const std::shared_ptr<const mtlx::Libraries> libs = mtlx::Libraries::Load(g_args.mtlxLibraries, g_args.brlib);
+		static const std::shared_ptr<const mtlx::Libraries> libs = mtlx::Libraries::Load(g_args.mtlxLibraries, g_args.orgmlib);
 		return *libs;
 	}
 
@@ -215,7 +215,7 @@ namespace {
 			splats.stateResource = "TestSplatState";
 			splats.requirements.bits = kRequireTexcoord;
 			// arr, vol and cube: texture_handles.mtlx's handles beyond 2D.
-			splats.record = *ParseRecordSchema("tint:color3, weight:float, tex:filename, arr:brtexture2darray, vol:brtexture3d, cube:brtexturecube");
+			splats.record = *ParseRecordSchema("tint:color3, weight:float, tex:filename, arr:orgmtexture2darray, vol:orgmtexture3d, cube:orgmtexturecube");
 			if (HasErrors(r.Register(std::move(splats)))) {
 				throw std::runtime_error("test.splats does not register");
 			}
@@ -359,7 +359,7 @@ namespace {
 			}
 		}
 		MaterialGraphBuilder b;
-		const NodeId closure = b.Closure("br_slab", {Arg("normal", Value::Vector3(0.0, 0.0, 1.0))}, "value_graph_surface");
+		const NodeId closure = b.Closure("orgm_slab", {Arg("normal", Value::Vector3(0.0, 0.0, 1.0))}, "value_graph_surface");
 		const MaterialGraph c = b.Build();
 		const uint32_t n0 = static_cast<uint32_t>(g.body.nodes.size()), i0 = static_cast<uint32_t>(g.body.inputs.size());
 		const uint32_t o0 = static_cast<uint32_t>(g.body.outputTypes.size()), l0 = static_cast<uint32_t>(g.literals.size());
@@ -1297,7 +1297,7 @@ namespace {
 			a.uvTransform.m = {0.8, 0.3, -0.2, 1.1};
 			a.uvTransform.offset = {0.1, 0.25};
 			Case c;
-			c.name = "library br_openpbr_surface parallax";
+			c.name = "library orgm_openpbr_surface parallax";
 			c.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(c));
 		}
@@ -1312,7 +1312,7 @@ namespace {
 			a.coverageFromBaseAlpha = true;
 			a.alphaCutoff = 0.4;
 			Case c;
-			c.name = "library br_openpbr_surface parallax from base alpha, masked";
+			c.name = "library orgm_openpbr_surface parallax from base alpha, masked";
 			c.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(c));
 		}
@@ -1328,7 +1328,7 @@ namespace {
 			a.heightUntransformed = true;
 			a.uvTransform.m = {0.8, 0.3, -0.2, 1.1};
 			Case c;
-			c.name = "library br_openpbr_surface displacement, atlas in UV set 1";
+			c.name = "library orgm_openpbr_surface displacement, atlas in UV set 1";
 			c.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(c));
 			a.name = "displacement transformed";
@@ -1338,13 +1338,13 @@ namespace {
 			a.displacementMax = 0.25;
 			a.uvTransform.offset = {0.1, 0.25};
 			Case t;
-			t.name = "library br_openpbr_surface displacement, transformed height map";
+			t.name = "library orgm_openpbr_surface displacement, transformed height map";
 			t.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(t));
 		}
 		{
-			// Object triplanar (stage 4d): brlib's br_object_triplanar (a MaterialX node graph) with lazy taps, the tangent-space
-			// normal by br_object_triplanar_normal, coverage from the base alpha; and with the Reyes atlas displacement.
+			// Object triplanar (stage 4d): orgmlib's orgm_object_triplanar (a MaterialX node graph) with lazy taps, the tangent-space
+			// normal by orgm_object_triplanar_normal, coverage from the base alpha; and with the Reyes atlas displacement.
 			library::OpenPBRSurfaceArguments a;
 			a.name = "triplanar";
 			a.baseColorTexture = slot("C:/textures/rock_albedo.png", slab::mg::ColorSpace::SrgbRec709);
@@ -1360,7 +1360,7 @@ namespace {
 			a.objectTriplanar = true;
 			a.objectTexelDensity = 3.0;
 			Case c;
-			c.name = "library br_openpbr_surface object triplanar";
+			c.name = "library orgm_openpbr_surface object triplanar";
 			c.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(c));
 			a.name = "triplanar reyes";
@@ -1372,7 +1372,7 @@ namespace {
 			a.displacementMax = 0.5;
 			a.heightUntransformed = true;
 			Case t;
-			t.name = "library br_openpbr_surface object triplanar, Reyes atlas displacement";
+			t.name = "library orgm_openpbr_surface object triplanar, Reyes atlas displacement";
 			t.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(t));
 		}
@@ -1389,21 +1389,21 @@ namespace {
 			a.coat = true;
 			a.coatWeight = 0.5;
 			a.coatRoughness = 0.2;
-			a.kindNode = "br_codegen_tinted";
+			a.kindNode = "orgm_codegen_tinted";
 			a.kindParameters = {1.7, 0.4, 1.3, 0.8};
 			Case c;
-			c.name = "library br_openpbr_surface registered kind under a coat";
+			c.name = "library orgm_openpbr_surface registered kind under a coat";
 			c.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(c));
 			a.name = "kind one parameter";
 			a.coat = false;
 			a.kindParameters = {0.25};
 			Case t;
-			t.name = "library br_openpbr_surface registered kind, one record parameter";
+			t.name = "library orgm_openpbr_surface registered kind, one record parameter";
 			t.source = library::BuildOpenPBRSurface(a);
 			cases.push_back(std::move(t));
 		}
-		// The Skyrim library's OP11.5a functions (multilayer parallax, snow, skin, hair, eye), each one br_openpbr_surface call.
+		// The Skyrim library's OP11.5a functions (multilayer parallax, snow, skin, hair, eye), each one orgm_openpbr_surface call.
 		{
 			namespace sk = slab::mg::library::skyrim;
 			const auto lit = [&](sk::ShaderType type, const char *name) {
@@ -1452,9 +1452,9 @@ namespace {
 	std::vector<Case> GateCases() {
 		const auto layered = [] {
 			MaterialGraphBuilder b("runtime gate");
-			const NodeId base = b.Closure("br_slab", {Arg("diffuse_albedo", Value::Color3(0.5, 0.4, 0.3)), Arg("roughness", 0.7)}, "base");
+			const NodeId base = b.Closure("orgm_slab", {Arg("diffuse_albedo", Value::Color3(0.5, 0.4, 0.3)), Arg("roughness", 0.7)}, "base");
 			const NodeId tex = b.Node("image", BaseType::Color3, {Arg("file", Value::Filename("C:/textures/gate_tint.png"))}, "tint");
-			const NodeId top = b.Closure("br_slab", {Arg("f0", MaterialGraphBuilder::Out(tex)), Arg("roughness", 0.2)}, "top");
+			const NodeId top = b.Closure("orgm_slab", {Arg("f0", MaterialGraphBuilder::Out(tex)), Arg("roughness", 0.2)}, "top");
 			const NodeId weighted = b.Weight(MaterialGraphBuilder::Out(top), 0.6, "gated");
 			b.Outputs().surface = MaterialGraphBuilder::Out(b.Layer(MaterialGraphBuilder::Out(weighted), MaterialGraphBuilder::Out(base), 1.0e-3, 1.0, "layer"));
 			return b.Build();
@@ -1507,8 +1507,8 @@ int main(int argc, char **argv) {
 		const std::string a = argv[i];
 		if (a == "--mtlx-libraries" && i + 1 < argc) {
 			g_args.mtlxLibraries = argv[++i];
-		} else if (a == "--brlib" && i + 1 < argc) {
-			g_args.brlib = argv[++i];
+		} else if (a == "--orgmlib" && i + 1 < argc) {
+			g_args.orgmlib = argv[++i];
 		} else if (a == "--testsuite" && i + 1 < argc) {
 			g_args.testsuite = argv[++i];
 		} else if (a == "--testsuite-runs" && i + 1 < argc) {
@@ -1517,8 +1517,8 @@ int main(int argc, char **argv) {
 			g_args.fixtures.push_back(a);
 		}
 	}
-	if (g_args.mtlxLibraries.empty() || g_args.brlib.empty()) {
-		std::fprintf(stderr, "usage: MaterialsCodegenGpuTests --mtlx-libraries <dir> --brlib <dir> (<fixture.mtlx>... | --testsuite <dir>)\n");
+	if (g_args.mtlxLibraries.empty() || g_args.orgmlib.empty()) {
+		std::fprintf(stderr, "usage: MaterialsCodegenGpuTests --mtlx-libraries <dir> --orgmlib <dir> (<fixture.mtlx>... | --testsuite <dir>)\n");
 		return 2;
 	}
 	try {

@@ -75,7 +75,7 @@ namespace br::render {
 	// Where the document and the libraries are read from: by default the staged folders (MaterialsShaders/mtlx/, TerrainShaders/).
 	// A test sets its source trees before the first load.
 	struct BrTerrainMaterialSources {
-		std::filesystem::path mtlxLibraries, brlib, terrainShaders;
+		std::filesystem::path mtlxLibraries, orgmlib, terrainShaders;
 	};
 	void SetBrTerrainMaterialSources(BrTerrainMaterialSources sources);
 	// The folders in use (the staged ones unless a test set its own): every document the renderer loads reads its libraries from

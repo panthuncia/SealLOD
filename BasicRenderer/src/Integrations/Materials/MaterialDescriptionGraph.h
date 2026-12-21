@@ -1,6 +1,6 @@
 #pragma once
 
-// Converts a MaterialDescription to a material graph: one call of the material library's br_openpbr_surface
+// Converts a MaterialDescription to a material graph: one call of the material library's orgm_openpbr_surface
 // (docs/material/Materials_Cutover.md stage 1, decision C1; SlabCore/MaterialLibrary.h). It reads the description the way
 // the old SlabGraph lowering (deleted in stage 14e) did, so the two agreed on every closure parameter, weight and coverage,
 // with the differences Materials_Cutover.md §5 lists (vertex colour, normal scale, occlusion strength, the base colour alpha
@@ -28,10 +28,10 @@ namespace br::render { enum class TerrainMaterialForm : uint8_t; }
 namespace br::materials {
 
 	// DescriptionGraphGap: no description is a gap since OP7.2, so the namespace holds no bits. Retired: 1u << 0 Height (Reyes
-	// displacement, covered since stage 4c, as parallax since 4b); 1u << 1 ObjectTriplanar (covered since stage 4d, brlib
-	// br_object_triplanar); 1u << 2 ExtensionKind and 1u << 4 AdditionalTextures (approximations since stage 14a, below); 1u << 3
+	// displacement, covered since stage 4c, as parallax since 4b); 1u << 1 ObjectTriplanar (covered since stage 4d, orgmlib
+	// orgm_object_triplanar); 1u << 2 ExtensionKind and 1u << 4 AdditionalTextures (approximations since stage 14a, below); 1u << 3
 	// Terrain (the terrain program since OP7.2, BuildTerrainMaterialGraph); 1u << 5 GlintFootprint (covered since stage 4g,
-	// br_slab glint_texcoord). MaterialDescriptionGraph::gaps stays for a future gap.
+	// orgm_slab glint_texcoord). MaterialDescriptionGraph::gaps stays for a future gap.
 
 	// What a covered description binds without (stage 14a): the program is the description less the feature, counted and
 	// logged. No content had either at 4f (0 rows), and the old path that kept them goes in 14b.
@@ -62,7 +62,7 @@ namespace br::materials {
 	// position with its gradients (passthrough), the shading normal, vertex colour 0, the terrain set and the sample flags.
 	inline constexpr const char* kTerrainSurfaceNode = "ND_terrain_surface";     // surface, one Slab with a glint
 	inline constexpr const char* kTerrainHeightNode = "ND_terrain_height";       // float, blend.height
-	inline constexpr const char* kTerrainOcclusionNode = "ND_terrain_occlusion"; // float, br_material's occlusion
+	inline constexpr const char* kTerrainOcclusionNode = "ND_terrain_occlusion"; // float, orgm_material's occlusion
 	// TerrainEvaluateSurface's sample flags (TerrainShaders/include/terrain.hlsli TERRAIN_SAMPLE_*).
 	inline constexpr uint32_t kTerrainSampleGeometricDisplacement = 1u << 0;
 
@@ -77,7 +77,7 @@ namespace br::materials {
 		float displacementMax = 0.0f;
 	};
 
-	// The terrain material's two forms (OP9.4; the terrain module's terrain_material.mtlx): CustomNode (M_terrain: br_material's
+	// The terrain material's two forms (OP9.4; the terrain module's terrain_material.mtlx): CustomNode (M_terrain: orgm_material's
 	// surface is terrain_surface, its occlusion terrain_occlusion) and Land (M_terrain_land: the layers folded over the record list
 	// terrain.layers, terrain_land.mtlx). In both, blend.height is terrain_height and the displacement is the height mapped onto the
 	// row's displacement range (mix(displacement_min, displacement_max, clamp(terrain_height, 0, 1))): Reyes patches displace
@@ -101,7 +101,7 @@ namespace br::materials {
 		bool Covered() const { return gaps == 0; }
 	};
 
-	// A SarpTerrain description converts to the terrain graph with `terrain`'s instance values; any other to br_openpbr_surface.
+	// A SarpTerrain description converts to the terrain graph with `terrain`'s instance values; any other to orgm_openpbr_surface.
 	MaterialDescriptionGraph BuildMaterialDescriptionGraph(const MaterialDescription& description, const TerrainGraphArguments& terrain = {});
 
 	// A graph source (OP9.5: a glTF material, Material::CreateFromGraphSource) converts to the library's glTF graph
@@ -116,7 +116,7 @@ namespace br::materials {
 	MaterialDescriptionGraph BuildMaterialGraphSourceGraph(const MaterialGraphSource& source);
 
 	// A MaterialX document's material (OP9.6, a USD shader's sourceAsset), loaded through the materials module's loader
-	// (ORGMaterialsMtlx, owner Q1) over the staged MaterialX libraries and brlib and the terrain module's libraries, as the terrain
+	// (ORGMaterialsMtlx, owner Q1) over the staged MaterialX libraries and orgmlib and the terrain module's libraries, as the terrain
 	// material is (BrTerrain.h). Each document is loaded once a run; `material` empty takes its first material. `error` holds the
 	// loader's diagnostics when the material does not load (or the build has no MaterialX).
 	struct MaterialDocumentGraph {

@@ -16,8 +16,8 @@ materials module's reader and the CPU twins.
 | `example.wetness` | Resource view, world-planar | A 128 x 128 texture the module's own compute pass (`shaders/exampleWetness.hlsl`) writes each frame, with a 1 x 1 fallback (0.5) and a state buffer (availability this frame, and the planar rows U and V). Read through the materials module's generated accessor (`materialProviderView.hlsli`, `MaterialsViewRead`). Resource set `example.wetness`. |
 | `example.mask` | Geometry stream | A mesh's one-component attribute set named `example.mask`, answered by the host per mesh. A mesh without it takes the default, and the host reports the (material, mesh) pair once. |
 
-They are declared in a **provider library**, `shaders/example_providers.mtlx`: MaterialX `br_external` declarations whose
-`br*` attributes carry the provider contract (shape, file and function, requirements, export names, fallback, state,
+They are declared in a **provider library**, `shaders/example_providers.mtlx`: MaterialX `orgm_external` declarations whose
+`orgm*` attributes carry the provider contract (shape, file and function, requirements, export names, fallback, state,
 addressing, resource set, version). The module ships it as data; the host registers it with
 `materials::RegisterProviderLibrary(path, shaderRoot)` (OP8.2, plan decision Q4 (a)). No module links another.
 Beside it is its checked-in serialized form, `example_providers.mtlx.bin`, which a host without MaterialX reads (OP9.7b):

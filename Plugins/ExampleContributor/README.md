@@ -31,7 +31,7 @@ BasicRenderer's binding is `BasicRenderer/src/Integrations/ExampleContributor/` 
 `BasicRenderer/shaders/host/example_contributor/` (the view interface, as `ExampleContributorHost/`). It compiles two
 variants through `GetContributorProgramHost()`:
 
-- `plain`: `br_openpbr_surface` over the tint, roughness 0.5. One slab, no record.
+- `plain`: `orgm_openpbr_surface` over the tint, roughness 0.5. One slab, no record.
 - `coat`: the same base at roughness 0.6 under a clear coat (weight 1, roughness 0.1, IOR 1.6). Two closures under a
   dielectric cover, 10 record words.
 

@@ -11,7 +11,7 @@ Each node definition is in exactly one class, tested in this order:
 
 | Class | Rule | Meaning |
 |---|---|---|
-| excluded | an output of a closure, shader or material type, or node group `light`, `shader`, `material` | Not imported. Surfaces are `brlib`'s; standard surface shaders map at the shader node (§9). |
+| excluded | an output of a closure, shader or material type, or node group `light`, `shader`, `material` | Not imported. Surfaces are `orgmlib`'s; standard surface shaders map at the shader node (§9). |
 | flattened | defined by a node graph | MaterialX's flattening rewrites it into other nodes. |
 | provider | node group `geometric` or `application` | Satisfied by providers and the host fetch (§3.3), not by generated code. |
 | ours | node group `texture2d`, `texture3d` or `convolution2d`, or a `filename` input named `file` | Texture reads with binding spans, explicit gradients and streaming feedback (§4.3). |

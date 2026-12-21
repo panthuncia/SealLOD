@@ -28,7 +28,7 @@ namespace br::render {
 
 	namespace {
 
-		// The record's fields as terrain_providers.mtlx declares them (brrecord), laid out by the materials module's rule.
+		// The record's fields as terrain_providers.mtlx declares them (orgmrecord), laid out by the materials module's rule.
 		constexpr const char* kRecordSchema = "slot:integer, layer:integer, flags:integer, uv_scale:float";
 		constexpr uint32_t kStateRows = 4;
 

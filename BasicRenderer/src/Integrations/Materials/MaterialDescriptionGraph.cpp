@@ -231,7 +231,7 @@ namespace br::materials {
 			}
 
 			uint32_t Gaps() const {
-				// Glints are not a gap since stage 4g: br_openpbr_surface lays the lattice where the fixed path does (glint_texcoord);
+				// Glints are not a gap since stage 4g: orgm_openpbr_surface lays the lattice where the fixed path does (glint_texcoord);
 				// terrain since OP7.2 (BuildTerrainMaterialGraph).
 				return 0u;
 			}
@@ -408,7 +408,7 @@ namespace br::materials {
 				a.diffuseRoughness = 0.0;
 			}
 			// Object triplanar (stage 4d): the slots the fixed body samples (base colour, opacity, metalness, roughness, occlusion,
-			// emission, normal) read by br_object_triplanar; coat and fuzz textures stay unbound, as the fixed body samples none.
+			// emission, normal) read by orgm_object_triplanar; coat and fuzz textures stay unbound, as the fixed body samples none.
 			const bool triplanar = Triplanar();
 			a.objectTriplanar = triplanar;
 			a.objectTexelDensity = (std::max)(static_cast<double>(m_desc.objectSurfaceTexelDensity), 1.0e-6);
@@ -807,7 +807,7 @@ namespace br::materials {
 			if (!cache.libraries && cache.librariesError.empty()) {
 				try {
 					const br::render::BrTerrainMaterialSources sources = br::render::BrTerrainMaterialSourcesInUse();
-					cache.libraries = ::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.brlib, br::render::BrTerrainMaterialLibraries());
+					cache.libraries = ::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.orgmlib, br::render::BrTerrainMaterialLibraries());
 				} catch (const std::exception& e) {
 					cache.librariesError = std::string("the MaterialX libraries do not load: ") + e.what();
 				}

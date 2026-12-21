@@ -27,7 +27,7 @@
 // by instance row; per-instance (instance.*) records by the object's stable scene id (its instance transform row's) and the program.
 // A slot its record does not set reads the program's default. Field surfaces are not provided yet (the defaults apply).
 //
-// Glints (MATERIALS_PROGRAM_GLINTS): the glint lattice lies at the closure's glint_texcoord (stage 4g: br_openpbr_surface
+// Glints (MATERIALS_PROGRAM_GLINTS): the glint lattice lies at the closure's glint_texcoord (stage 4g: orgm_openpbr_surface
 // feeds the base colour's transformed UV set, or object triplanar's dominant-axis projection, as the fixed path's
 // GetGlintUvSample and ObjectSurfaceProjection), in D3D texture space; a closure without one takes UV set 0
 // (MaterialsHostDefaultGlintUv).

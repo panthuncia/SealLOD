@@ -18,7 +18,7 @@ yet.
 | `tests/MaterialsMtlxLoadTests.cpp` | Loader tests and MaterialX's test suite |
 
 Normative sources: Materials_Language_Reference.md (types, colour, numerics, derivatives),
-Materials_Normal_Form.md (surfaces), Materials_Fit.md (Parameter mode), brlib.
+Materials_Normal_Form.md (surfaces), Materials_Fit.md (Parameter mode), orgmlib.
 
 ## 1. Shape
 
@@ -31,36 +31,36 @@ Materials_Normal_Form.md (surfaces), Materials_Fit.md (Parameter mode), brlib.
   output of an earlier node. Nothing is implicit: the builder fills unset inputs with the definition's default, and an
   input with a `defaultgeomprop` gets the geometric node that supplies it (one per property per body).
 - `MaterialGraph` holds the root body, one literal pool shared by every body, the external declarations, the functions,
-  the custom node definitions and the named outputs (`MaterialOutputs`: `br_material`'s inputs).
+  the custom node definitions and the named outputs (`MaterialOutputs`: `orgm_material`'s inputs).
 - No values fold here. Canonicalisation is OP2's.
 
 ## 2. Node definitions
 
 - The table has one row per MaterialX node definition: the 96 primitives of Materials_Language_Primitives.md in all
-  their signatures, the geometric and application nodes, the image nodes, and brlib. It is generated from the pinned
-  MaterialX and brlib, so a row's inputs, types, defaults, uniform flags, `defaultgeomprop` and enums are MaterialX's.
+  their signatures, the geometric and application nodes, the image nodes, and orgmlib. It is generated from the pinned
+  MaterialX and orgmlib, so a row's inputs, types, defaults, uniform flags, `defaultgeomprop` and enums are MaterialX's.
 - Definitions implemented by a MaterialX node graph (most `convert` signatures, `separate*`, `place2d`, ...) are not
   rows. MaterialX's flattening expands them into primitives before the loader sees them.
 - Semantics are keyed by node name (`Op`). Every signature of `add` is `Op::Add`.
 - `ResolveNodeDef(node, outputTypes, inputTypes)` picks the first matching row, as MaterialX's `getNodeDef` does.
   `FindNodeDef("ND_...")` finds a row by name.
-- Regenerate the table with `python Plugins/Materials/tools/mtlx_nodedef_table.py` after a MaterialX or brlib update.
+- Regenerate the table with `python Plugins/Materials/tools/mtlx_nodedef_table.py` after a MaterialX or orgmlib update.
 
 ## 3. Values
 
 - Types are MaterialX's names: boolean, integer, float, color3/4, vector2/3/4, matrix33/44, string, filename,
-  `brsurface`, material. Texture array, 3D and cube handles are reserved; brlib has no names for them yet.
+  `orgmsurface`, material. Texture array, 3D and cube handles are reserved; orgmlib has no names for them yet.
 - A value type carries a **space** (none, object, world, tangent, model). Geometric nodes take their `space` input;
   transforms their `tospace`; element-wise operations their operands' common space (`InferOutputTypes`). Object and model
   operands combine to object: model space is the undeformed object frame.
 - A colour inside the graph is in the working space (lin_rec709). A node that reads encoded data (image, geomcolor,
-  geompropvalue, br_external) carries its colour space, and decoding is part of that node. Constants are converted at
+  geompropvalue, orgm_external) carries its colour space, and decoding is part of that node. Constants are converted at
   load (the loader's job).
 - Literals are f64. Matrices are row-major. A surface literal is the empty surface.
 
 ## 4. Externals, functions, custom nodes, surfaces
 
-- **External values** are `ExternalDecl`s: a `br_external`, a `geompropvalue`, or a standard geometric node (position,
+- **External values** are `ExternalDecl`s: an `orgm_external`, a `geompropvalue`, or a standard geometric node (position,
   normal, tangent, bitangent, texcoord, geomcolor, time, frame). Geometric nodes use canonical names: `Pobject`,
   `Nworld`, `Tworld1`, `uv0`, `color0`, `time`, `frame`. A geompropvalue name goes through the same aliases (`UV1`,
   `TEXCOORD_1`, `COLOR_0`).
@@ -68,11 +68,11 @@ Materials_Normal_Form.md (surfaces), Materials_Fit.md (Parameter mode), brlib.
   function calls only functions defined before it.
 - **Custom nodes** carry the registration terms of language reference §3.7: purity, derivative rule, requirements,
   stages, and an HLSL file or a registered function provider of the definition's name.
-- **Closure nodes** follow a kind schema. Slab and Fuzz are built from `ND_br_slab` and `ND_br_fuzz`. A module
+- **Closure nodes** follow a kind schema. Slab and Fuzz are built from `ND_orgm_slab` and `ND_orgm_fuzz`. A module
   registering a kind registers its schema; its own parameters are `Record` inputs, encoded by its `EncodeRecord`.
 - **Registered kinds' schemas** (OP5 stage 4e). `materials::RegisterClosureKind` registers the kind's schema with the
-  kind: `RegisteredKindSchema(model)`. It is node `br_<name in lower case>`, definition `ND_<node>`, with br_slab's
-  `diffuse_albedo`, `f0`, `f90`, `roughness`, `diffuse_roughness`, `emission` and `normal` (br_slab's defaults; the normal is
+  kind: `RegisteredKindSchema(model)`. It is node `orgm_<name in lower case>`, definition `ND_<node>`, with orgm_slab's
+  `diffuse_albedo`, `f0`, `f90`, `roughness`, `diffuse_roughness`, `emission` and `normal` (orgm_slab's defaults; the normal is
   the geometric one when unset), then the model's `RecordInputs()` in order. These are the base inputs `FromBase` starts
   from. A document can declare the same definition. The loader and the registration derive roles the same way
   (`AssignRegisteredKindRoles`: role by name and type, a normal in world space, the rest `Record` in order), and a
@@ -80,7 +80,7 @@ Materials_Normal_Form.md (surfaces), Materials_Fit.md (Parameter mode), brlib.
   geometric normal's default), or it is a `KindSchema` error. One kind id has at most one schema (`FindKindSchema(kind)`).
   `KindRecordValues` turns a material's record parameters into the closure's record floats: parameter k is component k, a
   missing one takes its input's default, extra ones are dropped.
-- **Operators** are brlib's: `br_mix` (fg, bg, mix, mode), `br_weight`, `br_layer` (top, base, thickness, darkening).
+- **Operators** are orgmlib's: `orgm_mix` (fg, bg, mix, mode), `orgm_weight`, `orgm_layer` (top, base, thickness, darkening).
 
 ## 5. Validation
 
@@ -155,7 +155,7 @@ the rest.
 1. Geometric nodes and geompropvalue are external declarations with canonical names, bound to host providers like
    any other. One link path for all values.
 2. Colour decoding belongs to the reading node, and the link decodes provider data by the provider's space.
-3. `br_material` is the graph's outputs, not a node.
+3. `orgm_material` is the graph's outputs, not a node.
 4. Parameter mode is the fit's merge rule (plan §3.5, §6.4); its structure check is validation's.
 5. A Screen value read by coverage is a link error, since only the link knows a provider's domain (plan §4.1 stage 1).
 6. `splitlr` and `splittb` at the reference's zero footprint are steps, by `mx_smoothstep_float`'s rule.
@@ -188,20 +188,20 @@ the rest.
 material. It links MaterialXCore and MaterialXFormat and exists only with `BASICRENDERER_WITH_MATERIALX`. SlabCore and
 `ORGMaterials` do not link MaterialX.
 
-- `Libraries::Load` reads MaterialX's `libraries/` and brlib once. A load sets them as the document's data library, so
+- `Libraries::Load` reads MaterialX's `libraries/` and orgmlib once. A load sets them as the document's data library, so
   library elements keep their own scope (colour space, file prefix).
 - `LoadFile`/`LoadString` read the document, upgrade it (`upgradeVersion`: a 1.38 document loads as its 1.39 form) and run
   MaterialX's `validate()`. A failure there is a document error.
-- Materials are `br_material` and `surfacematerial` nodes. `LoadOptions::valueGraphs` also loads every top-level node graph
+- Materials are `orgm_material` and `surfacematerial` nodes. `LoadOptions::valueGraphs` also loads every top-level node graph
   without a definition as a value graph (its outputs as ports).
 - A node resolves to the definition MaterialX picks (its `version`, else the default). A row of the node table becomes
   that node. A definition implemented by a node graph is expanded in place, with the instance's interface and tokens
   (MaterialX's flattening). A shader version the loader does not know is `UnknownVersion`.
-- A document definition whose output is `brsurface` is a registered kind: its schema goes to `RegisterKindSchema`. Its kind
-  id comes from `LoadOptions::kindId`, else from the node name without `br_`, upper-case (`br_external_diffuse`:
+- A document definition whose output is `orgmsurface` is a registered kind: its schema goes to `RegisterKindSchema`. Its kind
+  id comes from `LoadOptions::kindId`, else from the node name without `orgm_`, upper-case (`orgm_external_diffuse`:
   `EXTERNAL_DIFFUSE`). When the kind's module registered its schema first, the document's definition must be the same
-  (`SameKindSchema`, §4), defaults included. A definition with a `brhlsl` implementation is a custom node (`brpure`, `brderivative`,
-  `brrequires`, `brstages`).
+  (`SameKindSchema`, §4), defaults included. A definition with an `orgmhlsl` implementation is a custom node (`orgmpure`, `orgmderivative`,
+  `orgmrequires`, `orgmstages`).
 - Constants: a colour converts from its active colour space to lin_rec709. An unknown colour space is `UnknownColorSpace`.
   A value with a unit converts to the unit its definition declares, else to the scene unit (meter; degree for angles). A
   texture or geometric property with a unit gets a multiply after its fetch. An image reads its file's colour space; a
@@ -210,7 +210,7 @@ material. It links MaterialXCore and MaterialXFormat and exists only with `BASIC
   `LoadOptions::hostAttributes`. UDIMs, image sequences, a layer and unknown attributes leave the image unresolvable: the
   node becomes its `default` input, with `ImageUnresolved` (MaterialX's rule).
 - Standard surfaces (`open_pbr_surface`, `standard_surface`, `gltf_pbr`, `UsdPreviewSurface`) are mapped at the shader node
-  to calls of brlib's surface functions (`br_open_pbr_*`, `br_standard_surface_*`, `br_gltf_*`, `br_usd_preview_surface_*`;
+  to calls of orgmlib's surface functions (`orgm_open_pbr_*`, `orgm_standard_surface_*`, `orgm_gltf_*`, `orgm_usd_preview_surface_*`;
   OP9.5, OP9.6), one per layer the shader has, with opacity as coverage, glTF occlusion and USD's mask cutoff. The mapping
   is SlabCore's `MaterialSurfaceShaders.h`, shared with the network walker that reads USD's MaterialX networks
   (`MaterialProcedurals.h` `BuildSurfaceNetwork`). A note lists the inputs they do not read. Any other shader node is
@@ -224,12 +224,12 @@ output: 79 documents, 616 outputs, all finite but one known case. Its 11 load er
 output naming a node graph as a node (`cascade_nodegraphs`), space-separated vector2 values (`tiledimage_unit`), a
 malformed matrix, a `dot` feeding a uniform filename (`organization`).
 
-**Library functions from brlib definitions (OP5 stage 4d, decision C2/OD14).** brlib's definitions implemented by node
-graphs (`brlib_ng.mtlx`, names `ND_br_*`) are usable from C++ code that does not link MaterialX:
+**Library functions from orgmlib definitions (OP5 stage 4d, decision C2/OD14).** orgmlib's definitions implemented by node
+graphs (`orgmlib_ng.mtlx`, names `ND_orgm_*`) are usable from C++ code that does not link MaterialX:
 - `Loader::LoadFunctionBody` loads a definition's node graph as a `GraphFunction`: each interface input is a
   `Parameter` (its value the default, `uniform` kept, `defaultgeomprop` recorded on the parameter), each output a
   function output. Nested node-graph definitions expand inside the body, as in documents. `LoadLibraryFunctions` does
-  this for every `ND_br_*` node-graph definition.
+  this for every `ND_orgm_*` node-graph definition.
 - The build tool `MaterialsLibraryFunctions` (`tools/MaterialsLibraryFunctions.cpp`) writes the result as a node table,
   `SlabCore/src/MaterialLibraryFunctions.inc`, checked in. The ctest `MaterialsLibraryFunctionsCheck` fails when the
   table is stale. Regenerate it with the same command without `--check`.
@@ -252,5 +252,5 @@ Open:
   follows it (TestSuite `definition_using_definitions`, `layered_normal_map_output`).
 - A `dot` carrying a filename into a uniform input is rejected as a connected uniform.
 - The stand-ins are not checked against MaterialX's renderer. Golden values (§9) are still open.
-- Node graphs with a definition are expanded in a document, not made `AddFunction` bodies. brlib's own node-graph
+- Node graphs with a definition are expanded in a document, not made `AddFunction` bodies. orgmlib's own node-graph
   definitions are functions for the C++ library since OP5 stage 4d (below).

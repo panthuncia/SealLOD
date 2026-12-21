@@ -7,7 +7,7 @@
       M_blend_rock     the sphere's program: a light rough dielectric slab, exporting blend_height (0.05 sin(40 u)), which the
                        height policy adds to its threshold, so the blend's edge waves around the sphere
       M_blend_ground   the source's surface as a program: one slab with the record's base colour (0.35, 0.25, 0.15) and
-                       roughness 0.8, f0 0.04 (br_slab's default), so a sphere bound to it renders what MixOver at w = 1 does
+                       roughness 0.8, f0 0.04 (orgm_slab's default), so a sphere bound to it renders what MixOver at w = 1 does
   -->
   <nodegraph name="NG_rock">
     <texcoord name="uv" type="vector2" />
@@ -28,22 +28,22 @@
     </multiply>
     <output name="blend_height" type="float" nodename="height_m" />
   </nodegraph>
-  <br_slab name="rock" type="brsurface">
+  <orgm_slab name="rock" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.75, 0.72, 0.68" />
     <input name="roughness" type="float" value="0.35" />
-  </br_slab>
-  <br_material name="M_blend_rock" type="material">
-    <input name="surface" type="brsurface" nodename="rock" />
+  </orgm_slab>
+  <orgm_material name="M_blend_rock" type="material">
+    <input name="surface" type="orgmsurface" nodename="rock" />
     <input name="blend_height" type="float" nodegraph="NG_rock" output="blend_height" />
-  </br_material>
+  </orgm_material>
 
-  <br_slab name="ground" type="brsurface">
+  <orgm_slab name="ground" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.35, 0.25, 0.15" />
     <input name="roughness" type="float" value="0.8" />
-  </br_slab>
-  <br_material name="M_blend_ground" type="material">
-    <input name="surface" type="brsurface" nodename="ground" />
-  </br_material>
+  </orgm_slab>
+  <orgm_material name="M_blend_ground" type="material">
+    <input name="surface" type="orgmsurface" nodename="ground" />
+  </orgm_material>
 
   <!--
     TerrainBlend.cs (OP7.4): M_blend_layered, an over-budget program once composed: four slabs mixed by waves of u and v (no
@@ -98,39 +98,39 @@
     <output name="wv_out" type="float" nodename="wv" />
     <output name="blend_height" type="float" nodename="height_l" />
   </nodegraph>
-  <br_slab name="layer_a" type="brsurface">
+  <orgm_slab name="layer_a" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.8, 0.78, 0.7" />
     <input name="roughness" type="float" value="0.3" />
-  </br_slab>
-  <br_slab name="layer_b" type="brsurface">
+  </orgm_slab>
+  <orgm_slab name="layer_b" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.3, 0.45, 0.6" />
     <input name="roughness" type="float" value="0.6" />
-  </br_slab>
-  <br_slab name="layer_c" type="brsurface">
+  </orgm_slab>
+  <orgm_slab name="layer_c" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.6, 0.3, 0.25" />
     <input name="roughness" type="float" value="0.45" />
-  </br_slab>
-  <br_slab name="layer_d" type="brsurface">
+  </orgm_slab>
+  <orgm_slab name="layer_d" type="orgmsurface">
     <input name="diffuse_albedo" type="color3" value="0.2, 0.2, 0.22" />
     <input name="roughness" type="float" value="0.2" />
-  </br_slab>
-  <br_mix name="mix_ab" type="brsurface">
-    <input name="bg" type="brsurface" nodename="layer_a" />
-    <input name="fg" type="brsurface" nodename="layer_b" />
+  </orgm_slab>
+  <orgm_mix name="mix_ab" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="layer_a" />
+    <input name="fg" type="orgmsurface" nodename="layer_b" />
     <input name="mix" type="float" nodegraph="NG_layered" output="wu_out" />
-  </br_mix>
-  <br_mix name="mix_cd" type="brsurface">
-    <input name="bg" type="brsurface" nodename="layer_c" />
-    <input name="fg" type="brsurface" nodename="layer_d" />
+  </orgm_mix>
+  <orgm_mix name="mix_cd" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="layer_c" />
+    <input name="fg" type="orgmsurface" nodename="layer_d" />
     <input name="mix" type="float" nodegraph="NG_layered" output="wu_out" />
-  </br_mix>
-  <br_mix name="layered" type="brsurface">
-    <input name="bg" type="brsurface" nodename="mix_ab" />
-    <input name="fg" type="brsurface" nodename="mix_cd" />
+  </orgm_mix>
+  <orgm_mix name="layered" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="mix_ab" />
+    <input name="fg" type="orgmsurface" nodename="mix_cd" />
     <input name="mix" type="float" nodegraph="NG_layered" output="wv_out" />
-  </br_mix>
-  <br_material name="M_blend_layered" type="material">
-    <input name="surface" type="brsurface" nodename="layered" />
+  </orgm_mix>
+  <orgm_material name="M_blend_layered" type="material">
+    <input name="surface" type="orgmsurface" nodename="layered" />
     <input name="blend_height" type="float" nodegraph="NG_layered" output="blend_height" />
-  </br_material>
+  </orgm_material>
 </materialx>

@@ -1,4 +1,4 @@
-// MaterialDescription -> br_openpbr_surface graph (docs/material/Materials_Cutover.md stage 1). Every description of an
+// MaterialDescription -> orgm_openpbr_surface graph (docs/material/Materials_Cutover.md stage 1). Every description of an
 // importer-shaped corpus and of a seeded random sweep converts, compiles, evaluates as its source (CheckEquivalence) and
 // generates HLSL; its f64 reference's occlusion (glTF's strength), glint and alpha and two-sided modes are checked against the
 // description. Until stage 14e it was also compared closure by closure with the old SlabGraph lowering's normal form, which
@@ -544,7 +544,7 @@ namespace {
 					r.arguments.heightUntransformed && r.arguments.displacementMin == -0.25 && r.arguments.displacementMax == 0.75 &&
 					r.arguments.parallaxScaleInput.empty() && r.graph.outputs.displacement.Valid(),
 			"Reyes displacement is covered: the displacement output from the atlas, untransformed (stage 4c)");
-		// Object triplanar is covered (stage 4d): the fixed body's slots read by br_object_triplanar, no parallax, coat and fuzz
+		// Object triplanar is covered (stage 4d): the fixed body's slots read by orgm_object_triplanar, no parallax, coat and fuzz
 		// textures unbound, a tangent-space normal's green sign raw, opacity's alpha; glints keep the footprint gap.
 		MaterialDescription triplanar;
 		triplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
@@ -600,7 +600,7 @@ namespace {
 		MaterialDescription kind;
 		kind.extensionKind = MaterialExtensionKind{ "EXTERNAL_DIFFUSE", { 0.3f, 0.4f, 1.0f, 1.0f } };
 		const MaterialDescriptionGraph k = BuildMaterialDescriptionGraph(kind);
-		Require(k.Covered() && k.arguments.kindNode == "br_external_diffuse" && k.arguments.kindParameters.size() == 4, "a registered kind is covered");
+		Require(k.Covered() && k.arguments.kindNode == "orgm_external_diffuse" && k.arguments.kindParameters.size() == 4, "a registered kind is covered");
 		const slab::mg::CompileResult kc = slab::mg::CompileMaterial(k.graph, Host(), Options());
 		Require(kc.Ok(), "a registered kind compiles");
 		const slab::mg::GeneratedProgram kh = slab::mg::GenerateProgramHlsl(*kc.program, Host());
@@ -664,7 +664,7 @@ namespace {
 		// The terrain examples (TerrainExamples.cs): the graph form with rules and the custom-node form with the same rules load
 		// over the terrain module's libraries and compile; the graph form folds, the rules add two slabs to each.
 		{
-			const auto libraries = ::materials::mtlx::Libraries::Load(TERRAIN_MTLX_LIBRARIES, TERRAIN_BRLIB_DIR, br::render::BrTerrainMaterialLibraries());
+			const auto libraries = ::materials::mtlx::Libraries::Load(TERRAIN_MTLX_LIBRARIES, TERRAIN_ORGMLIB_DIR, br::render::BrTerrainMaterialLibraries());
 			Require(libraries != nullptr, "the MaterialX libraries and the terrain module's load");
 			const ::materials::mtlx::LoadResult examples = ::materials::mtlx::LoadFile(*libraries, TERRAIN_EXAMPLES_DOCUMENT);
 			for (const std::string name : { "M_terrain_land_rules", "M_terrain_custom_rules" }) {
@@ -1147,7 +1147,7 @@ int main() {
 	example_kinds::RegisterExampleKinds({}); // EXTERNAL_DIFFUSE and its schema (stage 4e)
 #if defined(TERRAIN_MTLX_LIBRARIES)
 	// The terrain material's document from the source trees (the staged folders are the renderer's).
-	br::render::SetBrTerrainMaterialSources({ TERRAIN_MTLX_LIBRARIES, TERRAIN_BRLIB_DIR, TERRAIN_SHADERS_DIR });
+	br::render::SetBrTerrainMaterialSources({ TERRAIN_MTLX_LIBRARIES, TERRAIN_ORGMLIB_DIR, TERRAIN_SHADERS_DIR });
 #endif
 	int failed = 0;
 	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "skyrim", &TestSkyrim }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
