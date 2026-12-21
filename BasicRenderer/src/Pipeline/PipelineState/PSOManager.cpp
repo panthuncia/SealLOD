@@ -1881,8 +1881,10 @@ std::string MissingGeneratedInclude(const RecordedShaderBundle& recorded)
 // is a quoted path under a prefix with a check that says so. Empty when there is none. Each file is checked once per replay.
 class RetiredGeneratedIncludes {
 public:
-    RetiredGeneratedIncludes()
+    // `deleted`: include paths retired whatever the checks say (files about to be deleted).
+    explicit RetiredGeneratedIncludes(const std::vector<std::string>& deleted = {})
     {
+        for (const std::string& include : deleted) m_known.emplace(include, true);
         auto& registry = GetRetiredSourceChecks();
         std::scoped_lock lock(registry.mutex);
         m_checks = registry.checks;
@@ -2071,9 +2073,9 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
     return { resolved.load(), sourceMissing.load(), failed.load(), retired.load() };
 }
 
-std::size_t PSOManager::PruneRetiredRecordedShaderBundles()
+std::size_t PSOManager::PruneRetiredRecordedShaderBundles(const std::vector<std::string>& deletedIncludes)
 {
-    RetiredGeneratedIncludes retiredIncludes;
+    RetiredGeneratedIncludes retiredIncludes(deletedIncludes);
     auto& manifest = GetShaderBundleManifest();
     std::scoped_lock lock(manifest.mutex);
     std::vector<std::string> lines;
@@ -2102,7 +2104,7 @@ std::size_t PSOManager::PruneRetiredRecordedShaderBundles()
         out << line << '\n';
         manifest.lines.insert(line);
     }
-    spdlog::info("Compile manifest: {} recorded lines dropped: they name generated files this build no longer makes", pruned);
+    spdlog::info("Compile manifest: {} recorded lines dropped: they name generated files this build no longer makes, or that nothing uses", pruned);
     return pruned;
 }
 

@@ -488,7 +488,9 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `content`), under `usageName`. After a generator change the preprocess compiles every recorded pipeline that
   included a known program's old file again with its new file and namespace (`PrecompileRecordedShaderBundlesRenamingDefines`:
   a contributor's pass, which no program bin covers).
-- **Preprocess.** `PreprocessMaterialPrograms` (`BasicRenderer/Assets/ShaderArtifactCompilation.h`) compiles content
+- **Preprocess.** The policy is the module's `UpdateWarmCache` (`Materials/ProgramWarmCache.h`, CT7): usage, expiry,
+  relinking, variant and case selection, the archive and pruning. BasicRenderer supplies its variant list and compile function:
+  `PreprocessMaterialPrograms` (`BasicRenderer/Assets/ShaderArtifactCompilation.h`) compiles content
   graphs, the terrain forms, the archive's programs and the usage files against the registries it is given, a known
   program against the one that binds exactly its link (`ProgramSetLinkMatches`), else the first. The demo runs it as
   `BasicRenderer.exe --preprocess [--preprocess-documents <dir>]`, device free (DXC only), and takes scene content through

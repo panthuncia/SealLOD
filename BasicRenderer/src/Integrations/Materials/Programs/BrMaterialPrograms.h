@@ -74,7 +74,7 @@
 // Reyes displacement (stage 4c2; docs/material/Materials_Cutover.md): a program with a displacement output is a displacement case,
 // and the module's program sources (Materials/ProgramSourceStore.h, one store per process here) keep the displacement dispatch over
 // every case this process has bound, which the host's displacing passes compile with (MATERIALS_DISPLACEMENT_DISPATCH;
-// clodProgramDisplacement.hlsli). The set starts from the one the last preprocess wrote (WriteContentDisplacementDispatch), so a
+// clodProgramDisplacement.hlsli). The set starts from the one the last preprocess wrote (the program-set archive), so a
 // warm launch starts with the dispatch the preprocess compiled.
 // The passes build a new dispatch in the background and report which one they run (SetBrMaterialDisplacementDispatchActive);
 // the table marks a row's displacement live (the row records' displacement) only while the active dispatch has its case and
@@ -219,15 +219,13 @@ namespace br::render {
 	// The process's program sources: files under <shader source root>/generated/MaterialsPrograms (the MaterialsPrograms/ include
 	// prefix, BrModuleShaderRoots.cpp), archived beside the compile manifest (<cache root>/shaders/MaterialsPrograms).
 	::materials::ProgramSourceStore& BrMaterialProgramSources();
+	// The materials module's log sink: the renderer's log.
+	void BrMaterialModuleLog(::materials::LogLevel level, const std::string& message);
 	// The dispatch over every case this process has bound (or the last preprocess's set), which the displacing passes should
 	// build. Thread-safe; the first call reads the preprocess's set.
 	std::shared_ptr<const BrMaterialDisplacementDispatch> BrMaterialDisplacementDispatchTarget();
 	// How the table learns which dispatch the displacing passes run (the CLod host: its active displacement variant's id).
 	void SetBrMaterialDisplacementDispatchActive(std::function<uint64_t()> active);
-	// The preprocess: the dispatch over the displacement cases among `sources` (their files already written), written beside the
-	// compile manifest as the set a runtime starts with. Null with `error` set when a file cannot be written.
-	std::shared_ptr<const BrMaterialDisplacementDispatch> WriteContentDisplacementDispatch(std::span<const slab::mg::GeneratedProgram> sources,
-		std::string& error);
 
 	// The coverage dispatch (OP6.3c, above): a generated file over the programmable coverages, which the passes that test coverage
 	// in inline ray queries compile with (MATERIALS_COVERAGE_DISPATCH; clodHostRayMaterial.hlsli).
@@ -250,10 +248,6 @@ namespace br::render {
 	// BR_RAY_TRANSLUCENT_ROWS. The preprocess compiles every ray pass for both values (ShaderArtifactCompilation.cpp).
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialRayHitDefines();
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialRayHitDefines(const BrMaterialCoverageDispatch* dispatch, bool translucentRows);
-	// The preprocess: the dispatch over `cases` (the programmable coverages' sources, files already written), written beside the
-	// compile manifest as the set a runtime starts with. Null without cases, or with `error` set when a file cannot be written.
-	std::shared_ptr<const BrMaterialCoverageDispatch> WriteContentCoverageDispatch(std::span<const slab::mg::GeneratedProgram> cases,
-		std::string& error);
 
 	// The evaluation defines of a program bin's key (empty for a key the table does not know).
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramDefines(uint64_t key);
@@ -288,11 +282,11 @@ namespace br::render {
 	// compile ahead of a runtime (as RegisterBrMaterialForwardPrecompileSlot).
 	uint32_t RegisterBrMaterialCoveragePrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines,
 		const slab::mg::Program& program);
-	// The preprocess (stage 6): a forward slot for a blended program, from its bin defines (WriteContentProgramSource's), so the
+	// The preprocess (stage 6): a forward slot for a blended program, from its bin defines (ContentProgramBinDefines), so the
 	// AVBOIT pipelines of the slot's bucket compile ahead of a runtime (their keys hold the program, not the slot). The slots are
 	// this process's own; a process with a program table does not call it. Thread-safe.
 	uint32_t RegisterBrMaterialForwardPrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines);
-	// The preprocess: a program bin key for a written program, from its bin defines (WriteContentProgramSource's; the proxy's with
+	// The preprocess: a program bin key for a written program, from its bin defines (ContentProgramBinDefines; the proxy's with
 	// MATERIALS_PROGRAM_PROXY after them, as the table registers it), so its evaluation variants' defines are the runtime's
 	// (BrMaterialEvaluationProgramDefines of the key with the variant's bits). The keys are this process's own, as the slots above.
 	// Thread-safe.
@@ -361,10 +355,9 @@ namespace br::render {
 	// kContentMaximalOptionsName.
 	const slab::mg::CompileOptions& ContentMaximalProgramOptions();
 	inline constexpr const char* kContentMaximalOptionsName = "content-maximal";
-	// Writes a generated program's file to this process's generated folder and to the archive beside the compile manifest, as
-	// a binding does, and returns the program bin's shader defines without the renderer's base defines
-	// (materials::evaluation::ProgramBinDefines); empty with `error` set when the file cannot be written.
-	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error);
+	// A generated program's bin defines, without the renderer's base defines (materials::evaluation::ProgramBinDefines). The
+	// program's file is the caller's to write (BrMaterialProgramSources).
+	std::vector<org::modules::PipelineShaderDefine> ContentProgramBinDefines(const slab::mg::GeneratedProgram& source);
 
 	// RegisterContributorProgram: BasicRenderer/Assets/ContributorProgram.h (stage 11).
 	using BrMaterialProgramTableStats = br::diagnostics::MaterialProgramStats;

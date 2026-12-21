@@ -118,9 +118,10 @@ public:
         std::size_t retired = 0;
     };
     RecordedShaderReplay PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {});
-    // Drops from the compile manifest the lines the replay skips as retired (above), once nothing reads them: the offline
-    // compile's last step, after its renames of known programs read their old lines. Returns the lines dropped.
-    std::size_t PruneRetiredRecordedShaderBundles();
+    // Drops from the compile manifest the lines the replay skips as retired (above), and those that name `deletedIncludes`
+    // (generated files about to be deleted: ProgramSourceStore::PlanPrune), once nothing reads them: the offline compile's last
+    // step, after its renames of known programs read their old lines. Returns the lines dropped.
+    std::size_t PruneRetiredRecordedShaderBundles(const std::vector<std::string>& deletedIncludes = {});
     // Compiles again, with `value`, every recorded bundle that has the define `name`: a generated include the host replaces
     // as content changes (the program table's displacement dispatch, MATERIALS_DISPLACEMENT_DISPATCH), so the runtime that
     // starts with the new value finds its pipelines compiled. Returns the bundles compiled; failures are logged, not dropped.

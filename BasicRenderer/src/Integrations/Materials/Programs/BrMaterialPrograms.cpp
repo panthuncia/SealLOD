@@ -140,15 +140,6 @@ namespace br::render {
 			return defines;
 		}
 
-		// The module's log lines, through the renderer's log.
-		void ModuleLog(::materials::LogLevel level, const std::string& message) {
-			switch (level) {
-			case ::materials::LogLevel::Info: spdlog::info("{}", message); break;
-			case ::materials::LogLevel::Warn: spdlog::warn("{}", message); break;
-			case ::materials::LogLevel::Error: spdlog::error("{}", message); break;
-			}
-		}
-
 		// Which displacement dispatch the displacing passes run (SetBrMaterialDisplacementDispatchActive).
 		struct DisplacementActive {
 			std::mutex mutex;
@@ -281,13 +272,21 @@ namespace br::render {
 		BrMaterialProgramTableStats g_lastStats;
 	}
 
+	void BrMaterialModuleLog(::materials::LogLevel level, const std::string& message) {
+		switch (level) {
+		case ::materials::LogLevel::Info: spdlog::info("{}", message); break;
+		case ::materials::LogLevel::Warn: spdlog::warn("{}", message); break;
+		case ::materials::LogLevel::Error: spdlog::error("{}", message); break;
+		}
+	}
+
 	const slab::mg::HlslOptions& MaterialProgramHlslOptions() { return BrMaterialProgramSources().Hlsl(); }
 
 	::materials::ProgramSourceStore& BrMaterialProgramSources() {
 		// The generator options of every program this process generates, read once (the store's identity carries them). Test
 		// switch (D193 (b)): BR_TEST_NO_RUNTIME_GATES=1 generates programs without runtime gates; their text differs, so they
 		// have their own files, and the archive of a gated preprocess is not this launch's (its sets are not used).
-		static ::materials::ProgramSourceStore store(br::shaderstore::SourceRoot() / L"generated", GetCacheRootPath() / L"shaders", ModuleLog, [] {
+		static ::materials::ProgramSourceStore store(br::shaderstore::SourceRoot() / L"generated", GetCacheRootPath() / L"shaders", BrMaterialModuleLog, [] {
 			slab::mg::HlslOptions hlsl;
 			hlsl.runtimeGates = !br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_TEST_NO_RUNTIME_GATES");
 			return hlsl;
@@ -322,11 +321,6 @@ namespace br::render {
 		registry.active = std::move(active);
 	}
 
-	std::shared_ptr<const BrMaterialDisplacementDispatch> WriteContentDisplacementDispatch(std::span<const slab::mg::GeneratedProgram> sources,
-		std::string& error) {
-		return BrMaterialProgramSources().WriteDisplacementSet(sources, error);
-	}
-
 	std::shared_ptr<const BrMaterialCoverageDispatch> BrMaterialCoverageDispatchTarget() { return BrMaterialProgramSources().CoverageTarget(); }
 
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialCoverageDispatchDefines() {
@@ -357,11 +351,6 @@ namespace br::render {
 		std::vector<org::modules::PipelineShaderDefine> out = dispatch ? BrMaterialCoverageDispatchDefines(*dispatch) : std::vector<org::modules::PipelineShaderDefine>{};
 		out.push_back({ kMaterialRayTranslucentRowsDefine, translucentRows ? L"1" : L"0" });
 		return out;
-	}
-
-	std::shared_ptr<const BrMaterialCoverageDispatch> WriteContentCoverageDispatch(std::span<const slab::mg::GeneratedProgram> cases,
-		std::string& error) {
-		return BrMaterialProgramSources().WriteCoverageSet(cases, error);
 	}
 
 }
@@ -616,17 +605,8 @@ namespace br::render {
 		return ::materials::evaluation::FieldComposeDefines(std::move(host), L"MaterialsHost/materials_compose.hlsli", made->defineValue);
 	}
 
-	std::vector<org::modules::PipelineShaderDefine> WriteContentProgramSource(const slab::mg::GeneratedProgram& source, std::string& error) {
-		const ::materials::ProgramSourceStore::Written written = BrMaterialProgramSources().Ensure(source);
-		if (!written.ok) {
-			error = "cannot write the program's file: " + written.error;
-			return {};
-		}
-		if (!written.archiveError.empty()) {
-			error = "cannot archive the program's file: " + written.archiveError;
-			return {};
-		}
-		return HostProgramBinDefines(written.includePath, source);
+	std::vector<org::modules::PipelineShaderDefine> ContentProgramBinDefines(const slab::mg::GeneratedProgram& source) {
+		return HostProgramBinDefines(source.includePath, source);
 	}
 
 	ContributorProgramHost GetContributorProgramHost() {
@@ -809,7 +789,7 @@ namespace br::render {
 					binding.source.fileName, registration.archiveError);
 			});
 		}
-		for (const auto& [level, message] : registration.notes) ModuleLog(level, message);
+		for (const auto& [level, message] : registration.notes) BrMaterialModuleLog(level, message);
 		const uint32_t programIndex = registration.program;
 		spdlog::info("Material programs: program {} is {} (first bound for '{}')", programIndex, fileKey, binding.material);
 		if (programIndex != m_programs.size()) throw std::logic_error("the program table and the runtime disagree on program indices");

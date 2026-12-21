@@ -42,7 +42,8 @@ struct RecordedShaderArtifacts {
 RecordedShaderArtifacts PrecompileRecordedShaderArtifacts();
 
 // BasicRenderer's preprocess of material programs (docs/material/Materials_Overhaul_Plan.md §11.5 OP9.7; first stage 3d3 of
-// Materials_Cutover.md): device-free, DXC only. It compiles a host's program set and writes it as the program-set archive
+// Materials_Cutover.md): device-free, DXC only. The materials module's warm program cache (Materials/ProgramWarmCache.h) with this
+// renderer's variants and compile function. It compiles a host's program set and writes it as the program-set archive
 // (Materials/ProgramSetArchive.h) beside the compile manifest, with the shader store's artifacts:
 //   - the content it is given (MaterialProgramContent: a material graph and the options it compiles with), compiled against the
 //     first provider registry;
@@ -99,6 +100,7 @@ struct ContentMaterialPrograms {
 	std::size_t knownCompiled = 0;   // known programs compiled again with their identity
 	std::size_t notReproduced = 0;   // known programs no registry gives the identity of (logged by name; a runtime compiles them)
 	std::size_t dropped = 0;         // archived programs dropped unused (ProgramSetEntryExpired)
+	std::size_t prunedFiles = 0;     // generated program files deleted: nothing names them (ProgramSourceStore::PlanPrune)
 	// Known programs whose file was another generator's, and the recorded bundles that included an old file compiled again with
 	// the new one (a contributor's pass).
 	std::size_t renamedPrograms = 0;

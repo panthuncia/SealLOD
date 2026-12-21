@@ -49,6 +49,12 @@ includes `materialKernel.hlsli`.
   graph, and only the programs whose text changed get new files. The rest keep their names, so the shader store's compiles
   of them stay valid and a preprocess compiles nothing for them. Files of generators 1 to 21 were named by program hash and
   version (`ProgramSourceGeneratorVersion` reads their header); `ProgramSourceStore::Retired` retires them all.
+- **Pruning (CT7).** A text-keyed file may be any generator's, so its age by version cannot be judged. The offline compile
+  (`UpdateWarmCache`, Materials `ProgramWarmCache.h`) deletes the `p_`, `d_` and `c_` files that nothing names: not the
+  archive (its programs, its cases and the dispatches over them), a usage file, the running process, nor a dispatch that stays.
+  A file whose generated or archived copy a process wanted less than 24 hours ago (`kProgramPruneMinAge`) stays: finding a
+  file already written marks it used (its write time, `MarkProgramFileUsed`), and `RestoreArchived` keeps the archive's
+  time. If the archive or a usage file cannot be read, only retired files go.
 
 ## 3. The generated file
 
