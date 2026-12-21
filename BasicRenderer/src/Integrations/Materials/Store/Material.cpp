@@ -2,6 +2,7 @@
 #include "BasicRenderer/Assets/Material.h"
 #include "Assets/Textures/TextureFactory.h"
 #include "Runtime/Resources/ResourceManager.h"
+#include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include <CLod/Runtime/CLodCommon.h>
 #include <algorithm>
@@ -113,21 +114,9 @@ namespace {
         return channels.empty() ? fallback : channels[0];
     }
 
+    // SARP_HEIGHT_ATLAS_STREAMING: on unless set to turn it off ("0", "false", "no", "off").
     bool ReadHeightAtlasStreamingEnabled() {
-        char* value = nullptr;
-        size_t valueSize = 0;
-        if (_dupenv_s(&value, &valueSize, "SARP_HEIGHT_ATLAS_STREAMING") != 0 || value == nullptr || *value == '\0') {
-            if (value) {
-                std::free(value);
-            }
-            return true;
-        }
-        std::string text(value);
-        std::free(value);
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-        return text != "0" && text != "false" && text != "no" && text != "off";
+        return !br::runtime::renderer_settings::ReadFalsyEnvironmentFlag("SARP_HEIGHT_ATLAS_STREAMING");
     }
 
     bool HeightAtlasStreamingEnabledForMaterialUpload() {
@@ -407,13 +396,7 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
     // the reads the block's graph makes depend on it (SkyrimArgumentsFromDescription's textures).
     // Test switch (OP11.4a): BR_TEST_SKYRIM_SHADER_OFF=1 drops every shader part, so the library lowers the surface part alone as
     // in OP11.2/OP11.3: an A/B of skyrim_base on one build and one cache generation (read at run time; no cache stores it).
-    static const bool shaderOff = [] {
-        char* value = nullptr;
-        size_t length = 0;
-        const bool off = _dupenv_s(&value, &length, "BR_TEST_SKYRIM_SHADER_OFF") == 0 && value != nullptr && value[0] == '1';
-        free(value);
-        return off;
-    }();
+    static const bool shaderOff = br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_TEST_SKYRIM_SHADER_OFF");
     if (shaderOff) {
         desc.skyrimShader.reset();
     } else if (shader) {

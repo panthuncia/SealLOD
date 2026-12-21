@@ -1,7 +1,7 @@
 #ifndef PATH_TRACING_WATCH_HLSLI
 #define PATH_TRACING_WATCH_HLSLI
 
-// The pixel watch (SARP_RT_PIXEL_WATCH): see the CLOD_RT_WATCH_* layout in clodRayTracingSetupRootConstants.h, and
+// The pixel watch (BR_RT_PIXEL_WATCH): see the CLOD_RT_WATCH_* layout in clodRayTracingSetupRootConstants.h, and
 // CLodRayTracingSystem::LogPixelWatch for what the CPU makes of it. Off when CLOD_RT_PT_WATCH_UAV is CLOD_RT_PT_NO_DESCRIPTOR.
 //
 // A record is 16 words:
@@ -13,7 +13,7 @@
 
 #include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 
-// Compiled in only when PathTracePass asks (SARP_RT_PIXEL_WATCH): left in, its state costs registers in ray generation, and
+// Compiled in only when PathTracePass asks (BR_RT_PIXEL_WATCH): left in, its state costs registers in ray generation, and
 // every ray shader runs at the occupancy the largest of them allows.
 #ifndef PATH_TRACE_WATCH
 #define PATH_TRACE_WATCH 0
@@ -49,7 +49,7 @@ void PathWatchRecord(uint kind, uint bounce, uint flags, uint2 pixel, uint4 hitI
     watch.Store4(offset + 48u, uint4(b.z, c.x, c.y, c.z));
 }
 
-// Whether pixel is one SARP_RT_PIXEL_WATCH_PICK names (CLOD_RT_PT_WATCH_PICK0..3), of a dispatch of size dimensions.
+// Whether pixel is one BR_RT_PIXEL_WATCH_PICK names (CLOD_RT_PT_WATCH_PICK0..3), of a dispatch of size dimensions.
 bool PathWatchIsPicked(uint2 pixel, uint2 dimensions)
 {
     const uint picks[CLOD_RT_WATCH_PICKS] = { CLOD_RT_PT_WATCH_PICK0, CLOD_RT_PT_WATCH_PICK1, CLOD_RT_PT_WATCH_PICK2, CLOD_RT_PT_WATCH_PICK3 };

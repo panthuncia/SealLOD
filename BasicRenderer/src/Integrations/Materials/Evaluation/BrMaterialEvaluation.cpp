@@ -36,6 +36,7 @@
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
+#include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
 
 namespace br::render {
@@ -223,13 +224,7 @@ namespace br::render {
                     [&](MaterialBinKey, MaterialBinKey shaderKey, uint32_t slot) {
                         // Test switch (it measures what empty steps cost): steps of bins empty at the last pixel count readback are left out. Not safe: a bin
                         // that gains pixels before the next readback is not evaluated.
-                        static const bool skipEmpty = [] {
-                            char* value = nullptr;
-                            size_t length = 0;
-                            const bool set = _dupenv_s(&value, &length, "BR_TEST_SKIP_EMPTY_BINS") == 0 && value != nullptr && value[0] == '1';
-                            free(value);
-                            return set;
-                        }();
+                        static const bool skipEmpty = br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_TEST_SKIP_EMPTY_BINS");
                         if (skipEmpty && BrMaterialBinWasEmpty(slot)) return;
                         frame.programs.push_back({ shaderKey, slot });
                     });
@@ -308,12 +303,7 @@ namespace br::render {
     std::shared_ptr<::materials::Module> CreateBrMaterialsModule() {
         // Test switch (D193 (b)): BR_TEST_NO_RUNTIME_GATES=1 generates programs without runtime gates (their files have their own
         // keys), for the A/B against the gated code on one build. Programs a preprocess generated keep their gates.
-        {
-            char* value = nullptr;
-            size_t length = 0;
-            if (_dupenv_s(&value, &length, "BR_TEST_NO_RUNTIME_GATES") == 0 && value != nullptr && value[0] == '1') slab::mg::SetRuntimeGates(false);
-            free(value);
-        }
+        if (br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_TEST_NO_RUNTIME_GATES")) slab::mg::SetRuntimeGates(false);
         ::materials::ModuleOptions options;
         options.classifications = { std::string(kBrMaterialsMainClassification), std::string(kBrMaterialsHitClassification) };
         if (const uint64_t forced = BrMaterialTableMinCapacity(); forced != 0u)

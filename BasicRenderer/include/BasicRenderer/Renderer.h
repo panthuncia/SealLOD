@@ -325,7 +325,7 @@ public:
         std::vector<std::uint32_t> slabHeaders;
         std::vector<std::string> missingReadbacks;      // optional readbacks that had not arrived when it was handed over
         bool pathTraced = false;  // read after PathTracePass: surface records only, no visibility or clusters
-        // Path traced frames: the primary hits the pixel watch recorded at picked pixels (SARP_RT_PIXEL_WATCH_PICK), which
+        // Path traced frames: the primary hits the pixel watch recorded at picked pixels (BR_RT_PIXEL_WATCH_PICK), which
         // stand in for visibility keys there. The watch reads back a frame or two behind the surfaces.
         struct PathTracedHit {
             uint32_t x = 0, y = 0;

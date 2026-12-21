@@ -331,16 +331,67 @@ br::assets::ContentProgramIdentity br::assets::IdentifyContentProgram(const Mate
 	return identity;
 }
 
-br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const MaterialProgramPreprocess& request)
-{
-	ContentMaterialPrograms result;
-	result.content = request.content.size();
-	auto& store = br::render::BrMaterialProgramSources();
-	const auto preprocessStart = std::chrono::steady_clock::now();
+namespace {
 
-	// The providers, the modules' provider libraries among them (OP8.2: registered before anything compiles), as snapshots.
-	std::vector<std::shared_ptr<const slab::mg::ProviderRegistry>> registries = request.providers;
-	if (registries.empty()) registries.push_back(br::render::ContentProgramProviders());
+// PreprocessMaterialPrograms' steps, in order: identify the programs (IdentifyPrograms), write their sources and list their variants
+// (WritePrograms), compile the variants (CompileProgramVariants), the ray tracing work over them (CompileRayTracing), the recorded
+// passes that name them (RecompileRecordedPasses), and the program-set archive (WriteProgramArchive).
+
+// The most known programs not reproduced that the preprocess lists by name (the rest are counted).
+constexpr std::size_t kListedFailures = 16u;
+
+using ProviderRegistries = std::vector<std::shared_ptr<const slab::mg::ProviderRegistry>>;
+
+// What to compile (OP9.7): the content given, the terrain program in both its forms (OP7.2; OP9.4: custom node and land,
+// BR_TERRAIN_FORM), which every terrain row binds whatever its description (its terrain set and sample flags are instance
+// values), and known usage: the archive's programs and the runtimes' usage files, each with the identity it must reproduce.
+struct PreprocessItem {
+	std::string name;
+	std::shared_ptr<const slab::mg::MaterialGraph> graph;
+	std::string options;
+	bool hostDebug = false;
+	uint64_t identity = 0;   // known: the identity to reproduce (0: content)
+	std::string source;      // known: the archived graph's bytes
+	::materials::ProgramSetEntry link; // known: the program's link (bound and unbound), which picks its registry
+	bool seen = true;        // content and usage: seen this generation (an archived entry's last sighting is in `link`)
+};
+
+// The programs the items give, by hash (IdentifyPrograms).
+struct IdentifiedPrograms {
+	std::vector<PreprocessItem> items;
+	// One generated file per program.
+	std::map<uint64_t, slab::mg::GeneratedProgram> programs;
+	std::unordered_set<uint64_t> twoSided; // programs with two-sided coverage, by hash (their voxel variant, below)
+	std::unordered_set<uint64_t> blended;  // blended programs, by hash (their forward AVBOIT pipelines, below)
+	// Programmable coverage's programs, by hash (their coverage buckets' pipelines, below; OP6.3b).
+	std::map<uint64_t, std::shared_ptr<const slab::mg::Program>> coverage;
+	// Programs with the host's evaluation debug dimensions (MaterialProgramBinding::hostEvaluationDebug: the terrain program, and
+	// a program whose reads note their defaults, GeneratedProgram::notesDefaults, as BrMaterialPrograms.cpp EnsureProgram has it).
+	std::unordered_set<uint64_t> hostDebug;
+	// The archive's entries, by program: the source that made it and when it was last seen (OP9.7).
+	std::map<uint64_t, ::materials::ProgramSetEntry> entries;
+	uint32_t generation = 0;
+};
+
+// The written programs and the variants to compile for them (WritePrograms).
+struct WrittenPrograms {
+	// Each evaluation variant's program bin key (the program's precompile key with the variant's bits) and name.
+	std::vector<std::pair<br::render::MaterialBinKey, std::string>> evaluation;
+	std::vector<slab::mg::GeneratedProgram> written;
+	std::vector<slab::mg::GeneratedProgram> coverageCases; // programmable coverage's cases (OP6.3c)
+	std::vector<std::pair<uint32_t, std::string>> forwardFlags; // blended programs' forward bucket flags (stages 6, 6c), and names
+	std::vector<std::pair<uint32_t, std::string>> coverageFlags; // programmable coverage's bucket flags (OP6.3b), and names
+	std::vector<std::vector<org::modules::PipelineShaderDefine>> pathTraceDefines; // each program's bin defines (stage 9), and
+	std::vector<bool> pathTraceProxy;                                              // whether it is the proxy
+	std::vector<bool> pathTraceTransmits;                                          // whether its surface transmits (D136)
+	std::vector<std::vector<std::string>> pathTraceResources;                      // the resource sets it reads (OP9.7)
+};
+
+IdentifiedPrograms IdentifyPrograms(const br::assets::MaterialProgramPreprocess& request, const ProviderRegistries& registries,
+	br::assets::ContentMaterialPrograms& result)
+{
+	IdentifiedPrograms out;
+	auto& store = br::render::BrMaterialProgramSources();
 	const auto optionsFor = [](const std::string& name) -> std::optional<slab::mg::CompileOptions> {
 		if (name == "content") return br::render::ContentProgramOptions();
 		if (name == br::render::kContentMaximalOptionsName) return br::render::ContentMaximalProgramOptions();
@@ -352,21 +403,8 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		return std::nullopt;
 	};
 
-	// What to compile (OP9.7): the content given, the terrain program in both its forms (OP7.2; OP9.4: custom node and land,
-	// BR_TERRAIN_FORM), which every terrain row binds whatever its description (its terrain set and sample flags are instance
-	// values), and known usage: the archive's programs and the runtimes' usage files, each with the identity it must reproduce.
-	struct Item {
-		std::string name;
-		std::shared_ptr<const slab::mg::MaterialGraph> graph;
-		std::string options;
-		bool hostDebug = false;
-		uint64_t identity = 0;   // known: the identity to reproduce (0: content)
-		std::string source;      // known: the archived graph's bytes
-		::materials::ProgramSetEntry link; // known: the program's link (bound and unbound), which picks its registry
-		bool seen = true;        // content and usage: seen this generation (an archived entry's last sighting is in `link`)
-	};
-	std::vector<Item> items;
-	for (const MaterialProgramContent& content : request.content) {
+	std::vector<PreprocessItem>& items = out.items;
+	for (const br::assets::MaterialProgramContent& content : request.content) {
 		if (content.graph) items.push_back({ content.name, content.graph, content.options, content.hostDebug, 0u, {}, {}, true });
 	}
 	for (const auto form : { br::materials::TerrainMaterialForm::CustomNode, br::materials::TerrainMaterialForm::Land }) {
@@ -401,19 +439,16 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	const uint32_t generation = request.completeContent ? previousGeneration + 1u : (std::max)(previousGeneration, 1u);
 	const uint32_t today = ::materials::ProgramSetToday();
 	result.generation = generation;
+	out.generation = generation;
 
 	// Convert (known items) and compile in parallel; keep one generated file per program.
 	std::mutex mutex;
-	std::map<uint64_t, slab::mg::GeneratedProgram> programs;
-	std::unordered_set<uint64_t> twoSided; // programs with two-sided coverage, by hash (their voxel variant, below)
-	std::unordered_set<uint64_t> blended;  // blended programs, by hash (their forward AVBOIT pipelines, below)
-	// Programmable coverage's programs, by hash (their coverage buckets' pipelines, below; OP6.3b).
-	std::map<uint64_t, std::shared_ptr<const slab::mg::Program>> coverage;
-	// Programs with the host's evaluation debug dimensions (MaterialProgramBinding::hostEvaluationDebug: the terrain program, and
-	// a program whose reads note their defaults, GeneratedProgram::notesDefaults, as BrMaterialPrograms.cpp EnsureProgram has it).
-	std::unordered_set<uint64_t> hostDebug;
-	// The archive's entries, by program: the source that made it and when it was last seen (OP9.7).
-	std::map<uint64_t, ::materials::ProgramSetEntry> entries;
+	auto& programs = out.programs;
+	auto& twoSided = out.twoSided;
+	auto& blended = out.blended;
+	auto& coverage = out.coverage;
+	auto& hostDebug = out.hostDebug;
+	auto& entries = out.entries;
 	std::unordered_set<uint64_t> usedByRuntime; // the programs of the usage files taken
 	// The items giving each program (indices into `items`): its entry's name, options and source graph are the smallest item's,
 	// by name, then options, then the graph's bytes, so the archive does not depend on which compile finished first.
@@ -421,7 +456,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	std::atomic<std::size_t> failed{ 0 }, knownCompiled{ 0 }, notReproduced{ 0 }, dropped{ 0 };
 	std::vector<std::string> notReproducedNames;
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Compile", items.size(), [&](std::size_t index) {
-		const Item& item = items[index];
+		const PreprocessItem& item = items[index];
 		const bool known = item.identity != 0u;
 		// An archived entry the content stopped giving, or that no runtime has used for long enough (ProgramSetArchive.h).
 		if (known && !item.seen && ::materials::ProgramSetEntryExpired(item.link, generation, today)) {
@@ -538,57 +573,47 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	result.notReproduced = notReproduced.load();
 	result.dropped = dropped.load();
 	std::sort(notReproducedNames.begin(), notReproducedNames.end());
-	for (std::size_t i = 0; i < notReproducedNames.size() && i < 16u; ++i)
+	for (std::size_t i = 0; i < notReproducedNames.size() && i < kListedFailures; ++i)
 		spdlog::warn("Material programs (preprocess): known program not reproduced: {}", notReproducedNames[i]);
+	return out;
+}
 
-	// Each program's evaluation shader, as the program bin's pipeline compiles it (RequestBrMaterialEvaluationProgram): the
-	// program's defines only (BrMaterialEvaluationProgramDefines, OP5c.4).
-	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
-	std::vector<std::string> names;
-	std::vector<slab::mg::GeneratedProgram> written;
-	std::vector<slab::mg::GeneratedProgram> coverageCases; // programmable coverage's cases (OP6.3c)
-	std::vector<std::pair<uint32_t, std::string>> forwardFlags; // blended programs' forward bucket flags (stages 6, 6c), and names
-	std::vector<std::pair<uint32_t, std::string>> coverageFlags; // programmable coverage's bucket flags (OP6.3b), and names
-	std::vector<std::vector<org::modules::PipelineShaderDefine>> pathTraceDefines; // each program's bin defines (stage 9), and
-	std::vector<bool> pathTraceProxy;                                              // whether it is the proxy
-	std::vector<bool> pathTraceTransmits;                                          // whether its surface transmits (D136)
-	std::vector<std::vector<std::string>> pathTraceResources;                      // the resource sets it reads (OP9.7)
-	for (const auto& [hash, source] : programs) {
+WrittenPrograms WritePrograms(const IdentifiedPrograms& identified, br::assets::ContentMaterialPrograms& result)
+{
+	using namespace br::render;
+	WrittenPrograms out;
+	// Each program's evaluation variants, as the program bin's pipeline compiles them (RequestBrMaterialEvaluationProgram): the
+	// bin keys a runtime dispatches, whose defines BrMaterialEvaluationProgramDefines gives (OP5c.4), under a precompile key of this
+	// process's own (RegisterBrMaterialProgramPrecompileKey).
+	for (const auto& [hash, source] : identified.programs) {
 		std::string error;
-		auto programDefines = br::render::WriteContentProgramSource(source, error);
+		auto programDefines = WriteContentProgramSource(source, error);
 		if (programDefines.empty()) {
 			++result.unwritten;
 			spdlog::warn("Content material programs: {} not compiled: {}", source.fileName, error);
 			continue;
 		}
-		std::vector<org::modules::PipelineShaderDefine> all = programDefines;
-		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h), as BrMaterialProgramDefines
-		// adds it (the terrain program's too: it displaces through its slice, OP7.3).
-		if (::materials::DisplacementCase(source) != 0u) {
-			auto reyes = all;
-			reyes.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
-			defines.push_back(std::move(reyes));
-			names.push_back(source.fileName + " (Reyes)");
+		const MaterialBinKey key = RegisterBrMaterialProgramPrecompileKey(programDefines, false);
+		const bool displaces = ::materials::DisplacementCase(source) != 0u;
+		// A displacing program's Reyes fetch variant (stage 4c2: made at bind, BrMaterialPrograms.h; the terrain program's too: it
+		// displaces through its slice, OP7.3).
+		if (displaces) {
+			out.evaluation.emplace_back(key | kMaterialProgramReyesPatchGeometry, source.fileName + " (Reyes)");
 			++result.reyesVariants;
 		}
-		// The terrain program's debug views (MaterialBinKeys.h kMaterialProgramHostDebugViews, as BrMaterialEvaluationProgramDefines
-		// adds them), on both its geometries, as the terrain evaluation's warm list had them; a program noting its defaults the same
-		// (on the Reyes geometry only when it displaces).
+		// The terrain program's debug views (MaterialBinKeys.h kMaterialProgramHostDebugViews), on both its geometries, as the terrain
+		// evaluation's warm list had them; a program noting its defaults the same (on the Reyes geometry only when it displaces).
 		// The RVT telemetry variants too (kMaterialProgramHostRvtTelemetry, with and without the debug views; owner decision
 		// 2026-12-14: no first-use compile for the telemetry switch).
-		if (hostDebug.contains(hash)) {
+		if (identified.hostDebug.contains(hash)) {
 			for (const bool reyesPatch : { false, true }) {
-				if (reyesPatch && ::materials::DisplacementCase(source) == 0u) continue;
+				if (reyesPatch && !displaces) continue;
 				for (const uint32_t dims : { 1u, 2u, 3u }) {
-					auto debug = all;
-					if (reyesPatch) debug.push_back({ L"PSO_CLOD_REYES_PATCH", L"1" });
-					if ((dims & 1u) != 0u) {
-						debug.push_back({ L"BR_MATERIALS_HOST_DEBUG_VIEWS", L"1" });
-						debug.push_back({ L"MATERIALS_PROGRAM_DEFAULTS_VIEW", L"1" });
-					}
-					if ((dims & 2u) != 0u) debug.push_back({ L"TERRAIN_RVT_TELEMETRY", L"1" });
-					defines.push_back(std::move(debug));
-					names.push_back(source.fileName + (reyesPatch ? " (Reyes" : " (") + (reyesPatch ? ", " : "") +
+					MaterialBinKey variant = key;
+					if (reyesPatch) variant |= kMaterialProgramReyesPatchGeometry;
+					if ((dims & 1u) != 0u) variant |= kMaterialProgramHostDebugViews;
+					if ((dims & 2u) != 0u) variant |= kMaterialProgramHostRvtTelemetry;
+					out.evaluation.emplace_back(variant, source.fileName + (reyesPatch ? " (Reyes" : " (") + (reyesPatch ? ", " : "") +
 						(dims == 1u ? "debug views)" : dims == 2u ? "RVT telemetry)" : "debug views, RVT telemetry)"));
 					++result.debugVariants;
 				}
@@ -597,83 +622,83 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		// A two-sided program's voxel fetch variant (stage 5b): the runtime makes it at bind when a material row bound to the
 		// program has voxel geometry, and CLod forks voxels for double-sided parts. The preprocess does not see meshes, so it
 		// compiles the variant for every two-sided program.
-		if (twoSided.contains(hash)) {
-			auto voxel = all;
-			voxel.push_back({ L"PSO_CLOD_VOXEL", L"1" });
-			defines.push_back(std::move(voxel));
-			names.push_back(source.fileName + " (voxel)");
+		if (identified.twoSided.contains(hash)) {
+			out.evaluation.emplace_back(key | kMaterialProgramVoxelGeometry, source.fileName + " (voxel)");
 			++result.voxelVariants;
 		}
 		// Its ray hit variant (stage 7: made with the program, BrMaterialPrograms.h), what reflection hits evaluate through.
-		{
-			auto rayHit = all;
-			rayHit.push_back({ L"PSO_CLOD_RAY_HIT", L"1" });
-			defines.push_back(std::move(rayHit));
-			names.push_back(source.fileName + " (ray hit)");
-			++result.rayHitVariants;
-		}
+		out.evaluation.emplace_back(key | kMaterialProgramRayHitGeometry, source.fileName + " (ray hit)");
+		++result.rayHitVariants;
 		// A blended program's forward buckets (stages 6 and 6c: made at bind, BrMaterialPrograms.h), without displacement, as the
 		// table makes them. The preprocess does not see meshes, so it compiles the skinned geometry key for every blended program.
-		if (blended.contains(hash) && ::materials::DisplacementCase(source) == 0u) {
-			const uint32_t slot = br::render::RegisterBrMaterialForwardPrecompileSlot(programDefines);
+		if (identified.blended.contains(hash) && !displaces) {
+			const uint32_t slot = RegisterBrMaterialForwardPrecompileSlot(programDefines);
 			for (const bool skinned : { false, true })
-				forwardFlags.emplace_back(br::render::BrMaterialProgramForwardFlags(twoSided.contains(hash), skinned, slot), source.fileName);
+				out.forwardFlags.emplace_back(BrMaterialProgramForwardFlags(identified.twoSided.contains(hash), skinned, slot), source.fileName);
 		}
 		// A programmable coverage's buckets (OP6.3b: made at bind, BrMaterialPrograms.h), without displacement, as the table makes
 		// them, both geometry keys.
-		if (const auto found = coverage.find(hash); found != coverage.end() && ::materials::DisplacementCase(source) == 0u) {
-			const uint32_t slot = br::render::RegisterBrMaterialCoveragePrecompileSlot(programDefines, *found->second);
+		const auto coverage = identified.coverage.find(hash);
+		if (coverage != identified.coverage.end() && !displaces) {
+			const uint32_t slot = RegisterBrMaterialCoveragePrecompileSlot(programDefines, *coverage->second);
 			for (const bool skinned : { false, true })
-				coverageFlags.emplace_back(br::render::BrMaterialProgramCoverageFlags(twoSided.contains(hash), skinned, slot), source.fileName);
+				out.coverageFlags.emplace_back(BrMaterialProgramCoverageFlags(identified.twoSided.contains(hash), skinned, slot), source.fileName);
 		}
-		// A coverage case (OP6.3c): its coverage in the ray tracing pipelines' dispatch, below.
-		if (const auto found = coverage.find(hash); found != coverage.end() && ::materials::CoverageCase(*found->second, source) != 0u)
-			coverageCases.push_back(source);
-		pathTraceDefines.push_back(programDefines);
-		pathTraceProxy.push_back(false);
-		pathTraceTransmits.push_back(source.transmits);
-		pathTraceResources.push_back(source.resources);
-		defines.push_back(std::move(all));
-		names.push_back(source.fileName);
-		written.push_back(source);
+		// A coverage case (OP6.3c): its coverage in the ray tracing pipelines' dispatch (CompileRayTracing).
+		if (coverage != identified.coverage.end() && ::materials::CoverageCase(*coverage->second, source) != 0u)
+			out.coverageCases.push_back(source);
+		out.pathTraceDefines.push_back(programDefines);
+		out.pathTraceProxy.push_back(false);
+		out.pathTraceTransmits.push_back(source.transmits);
+		out.pathTraceResources.push_back(source.resources);
+		out.evaluation.emplace_back(key, source.fileName);
+		out.written.push_back(source);
 	}
-	// The proxy program (stage 5c): every material renders through it until its own program is live, on every geometry.
-	if (const auto* proxy = br::render::BrMaterialProxyProgram()) {
+	// The proxy program (stage 5c): every material renders through it until its own program is live, on every geometry. Its key's
+	// defines end with MATERIALS_PROGRAM_PROXY, as the table registers the proxy (BrMaterialPrograms.cpp).
+	if (const auto* proxy = BrMaterialProxyProgram()) {
 		std::string error;
-		auto programDefines = br::render::WriteContentProgramSource(proxy->source, error);
+		auto programDefines = WriteContentProgramSource(proxy->source, error);
 		if (programDefines.empty()) {
 			spdlog::warn("Content material programs: the proxy program not written: {}", error);
 		} else {
-			std::vector<org::modules::PipelineShaderDefine> all = programDefines;
-			pathTraceDefines.push_back(programDefines);
-			pathTraceProxy.push_back(true);
-			pathTraceTransmits.push_back(true);
-			pathTraceResources.emplace_back();
-			all.push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" }); // as the table registers the proxy (BrMaterialPrograms.cpp)
-			for (const wchar_t* variant : { L"", L"PSO_CLOD_REYES_PATCH", L"PSO_CLOD_VOXEL", L"PSO_CLOD_RAY_HIT" }) {
-				auto defs = all;
-				if (variant[0] != L'\0') defs.push_back({ variant, L"1" });
-				defines.push_back(std::move(defs));
-				names.push_back(proxy->source.fileName + " (proxy)");
-				++(std::wstring_view(variant) == L"PSO_CLOD_RAY_HIT" ? result.rayHitVariants : result.proxyVariants);
+			out.pathTraceDefines.push_back(programDefines);
+			out.pathTraceProxy.push_back(true);
+			out.pathTraceTransmits.push_back(true);
+			out.pathTraceResources.emplace_back();
+			const MaterialBinKey key = RegisterBrMaterialProgramPrecompileKey(std::move(programDefines), true);
+			for (const MaterialBinKey variant : { MaterialBinKey{ 0u }, kMaterialProgramReyesPatchGeometry, kMaterialProgramVoxelGeometry,
+					kMaterialProgramRayHitGeometry }) {
+				out.evaluation.emplace_back(key | variant, proxy->source.fileName + " (proxy)");
+				++(variant == kMaterialProgramRayHitGeometry ? result.rayHitVariants : result.proxyVariants);
 			}
 		}
 	}
-	result.programs = defines.size() - result.reyesVariants - result.voxelVariants - result.proxyVariants - result.rayHitVariants -
+	result.programs = out.evaluation.size() - result.reyesVariants - result.voxelVariants - result.proxyVariants - result.rayHitVariants -
 		result.debugVariants;
-	if (!defines.empty()) InitializeShaderArtifactCompiler();
+	return out;
+}
+
+// The evaluation variants, the compose stages, and blended and programmable coverage programs' raster pipelines.
+void CompileProgramVariants(WrittenPrograms& written, br::assets::ContentMaterialPrograms& result)
+{
+	std::mutex mutex;
+	std::vector<std::vector<org::modules::PipelineShaderDefine>> defines;
+	for (const auto& [key, name] : written.evaluation) defines.push_back(br::render::BrMaterialEvaluationProgramDefines(key));
+	if (!defines.empty()) br::assets::InitializeShaderArtifactCompiler();
 	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Shaders", defines.size(),
 		[&](std::size_t index) {
-			const auto desc = ::materials::evaluation::ProgramPipelineDesc(br::render::kMaterialProgramBinFlag, defines[index]);
+			const auto& name = written.evaluation[index].second;
+			const auto desc = ::materials::evaluation::ProgramPipelineDesc(written.evaluation[index].first, defines[index]);
 			ShaderInfoBundle info;
 			info.computeShader = ToShaderInfo(desc.shader);
 			const auto start = std::chrono::steady_clock::now();
 			try {
 				PrecompileDescription(desc, info);
 			} catch (const std::exception& error) {
-				spdlog::error("Content material programs: {} did not compile: {}", names[index], error.what());
+				spdlog::error("Content material programs: {} did not compile: {}", name, error.what());
 				std::scoped_lock lock(mutex);
-				result.derivedFailures.push_back(names[index]);
+				result.derivedFailures.push_back(name);
 				return;
 			}
 			// The slowest program's resolve, a compile on a store miss (Materials_Cutover.md stage 4f, P2).
@@ -681,7 +706,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 			std::scoped_lock lock(mutex);
 			if (ms > result.slowestMs) {
 				result.slowestMs = ms;
-				result.slowest = names[index];
+				result.slowest = name;
 			}
 		});
 	// The compose stages' pipelines (OP7.6), which no program changes, over the registered overlay sources (the terrain's,
@@ -706,8 +731,9 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	// switchable host flag set
 	// (the same list as the switchable variants above), as the program table requests them for the bucket (stage 6b: all at
 	// the first commit).
+	const auto& forwardFlags = written.forwardFlags;
 	if (!forwardFlags.empty()) {
-		InitializeShaderArtifactCompiler();
+		br::assets::InitializeShaderArtifactCompiler();
 		std::vector<std::pair<CLodRasterOutputKind, uint32_t>> kinds{ { CLodRasterOutputKind::AVBOITOccupancy, 0u },
 			{ CLodRasterOutputKind::AVBOIT, 0u } };
 		for (const uint32_t flags : br::render::BrSwitchableHostPipelineFlagSets()) {
@@ -745,8 +771,9 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	// Program raster keys (OP6.5): a row whose program's alpha test or two-sidedness gives other raster flags than its
 	// material's draws in that key's bucket with every raster's pipeline (BrMaterialProgramTable::CommitKeyBuckets). The
 	// preprocess does not see which rows differ, so it compiles every key, both geometry keys, as a coverage bucket's.
+	auto& coverageFlags = written.coverageFlags;
 	std::size_t keyFlagSets = 0;
-	if (!written.empty()) {
+	if (!written.written.empty()) {
 		std::vector<uint32_t> keys;
 		for (const bool alphaTest : { false, true }) {
 			for (const bool twoSided : { false, true }) keys.push_back(br::render::BrMaterialProgramKeyFlags(alphaTest, twoSided));
@@ -761,7 +788,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		}
 	}
 	if (!coverageFlags.empty()) {
-		InitializeShaderArtifactCompiler();
+		br::assets::InitializeShaderArtifactCompiler();
 		std::atomic<std::size_t> coverageFailed{ 0 };
 		constexpr std::size_t kPerBucket = 5u;
 		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Coverage", coverageFlags.size() * kPerBucket,
@@ -792,7 +819,13 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		result.coveragePrograms = (coverageFlags.size() - keyFlagSets) / 2u;
 		result.coveragePipelines = coverageFlags.size() * kPerBucket - coverageFailed.load();
 	}
+}
 
+// The ray tracing work over the written programs: the coverage dispatch and the recorded ray passes compiled with it, the terrain
+// RVT's land-form bake, the provider resource sets, and the path tracer's closest hits.
+void CompileRayTracing(const ProviderRegistries& registries, const WrittenPrograms& programs, br::assets::ContentMaterialPrograms& result)
+{
+	const auto& written = programs.written;
 	// The coverage dispatch over the programmable coverage cases (OP6.3c): written as the set a runtime starts with, and every
 	// recorded pipeline that traces CLod's BVH (CLodRtHitShader) compiled again with its defines ahead of its own, as the runtime
 	// declares them (CLodRtHitDefines). No case: no dispatch, and those pipelines stay as recorded. The path tracer's library takes
@@ -800,7 +833,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	// D173: the ray hit defines end with BR_RAY_TRANSLUCENT_ROWS (BrMaterialRayHitDefines), whether any row is ray translucent, which
 	// a launch's scene decides and changes at runtime: every recorded ray pass is compiled for both values, with or without a dispatch.
 	std::string error;
-	const auto coverageDispatch = br::render::WriteContentCoverageDispatch(coverageCases, error);
+	const auto coverageDispatch = br::render::WriteContentCoverageDispatch(programs.coverageCases, error);
 	if (coverageDispatch) {
 		result.coverageCases = coverageDispatch->cases.size();
 		result.coverageDispatch = coverageDispatch->includePath;
@@ -812,7 +845,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	for (std::size_t translucent = 0; translucent < rayLeadings.size(); ++translucent) {
 		for (auto& define : br::render::BrMaterialRayHitDefines(coverageDispatch.get(), translucent != 0u))
 			rayLeadings[translucent].emplace_back(std::move(define.name), std::move(define.value));
-		InitializeShaderArtifactCompiler();
+		br::assets::InitializeShaderArtifactCompiler();
 		result.coverageRayBundles += PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithLeadingDefines(rayLeadings[translucent],
 			[](const ShaderInfo& compute) { return br::render::CLodRtHitShader(compute.filename, compute.target); });
 	}
@@ -823,7 +856,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	if (const auto bake = br::render::BrTerrainLandRvtBake()) {
 		std::vector<std::pair<std::wstring, std::wstring>> trailing = { { L"TERRAIN_RVT_HOST_BAKE", L"1" } };
 		for (const auto& define : bake->defines) trailing.emplace_back(define.name, define.value);
-		InitializeShaderArtifactCompiler();
+		br::assets::InitializeShaderArtifactCompiler();
 		result.terrainBakeBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithTrailingDefines(trailing,
 			[](const ShaderInfo& compute) {
 				return compute.entryPoint == L"TerrainRvtGeneratePagesCS" && compute.filename.ends_with(L"TerrainRvt.hlsl");
@@ -893,18 +926,18 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	// PathTracePrograms.h), against the path tracer's default library and against its library for each polynomial lens, which
 	// a setting turns on at runtime (stage 10), each with the coverage dispatch's defines first (OP6.3c2). Every union's
 	// closest hits compile in one parallel loop (D138): one loop per union waited on each union's slowest closest hit.
-	if (!pathTraceDefines.empty()) {
-		InitializeShaderArtifactCompiler();
+	if (!programs.pathTraceDefines.empty()) {
+		br::assets::InitializeShaderArtifactCompiler();
 		std::vector<br::render::PathTraceProgramUnion> unions;
 		for (std::size_t u = 0; u < pathTraceLeadings.size(); ++u) {
 			br::render::PathTraceProgramUnion programUnion;
-			for (std::size_t i = 0; i < pathTraceDefines.size(); ++i) {
-				const bool covered = std::ranges::all_of(pathTraceResources[i], [&](const std::string& set) {
+			for (std::size_t i = 0; i < programs.pathTraceDefines.size(); ++i) {
+				const bool covered = std::ranges::all_of(programs.pathTraceResources[i], [&](const std::string& set) {
 					return std::ranges::find(pathTraceUnions[u], set) != pathTraceUnions[u].end(); });
 				if (!covered) continue;
-				programUnion.binDefines.push_back(pathTraceDefines[i]);
-				programUnion.proxy.push_back(pathTraceProxy[i]);
-				programUnion.transmits.push_back(pathTraceTransmits[i]);
+				programUnion.binDefines.push_back(programs.pathTraceDefines[i]);
+				programUnion.proxy.push_back(programs.pathTraceProxy[i]);
+				programUnion.transmits.push_back(programs.pathTraceTransmits[i]);
 			}
 			if (programUnion.binDefines.empty()) continue;
 			programUnion.leading = pathTraceLeadings[u];
@@ -914,14 +947,19 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 		result.pathTraceHits += pathTrace.compiled;
 		for (auto& failure : pathTrace.failed) result.derivedFailures.push_back("path tracer closest hit " + std::move(failure));
 	}
+}
 
+// Recorded passes that name the programs: displacing passes with the displacement dispatch, and passes that include a program file
+// another generator named.
+void RecompileRecordedPasses(const IdentifiedPrograms& identified, const WrittenPrograms& programs, br::assets::ContentMaterialPrograms& result)
+{
 	// The displacement dispatch over the displacing programs (stage 4c2): written as the set a runtime starts with, and every
 	// recorded displacing pass (a bundle with MATERIALS_DISPLACEMENT_DISPATCH) compiled again with it.
-	error.clear();
-	if (const auto dispatch = br::render::WriteContentDisplacementDispatch(written, error)) {
+	std::string error;
+	if (const auto dispatch = br::render::WriteContentDisplacementDispatch(programs.written, error)) {
 		result.displacementCases = dispatch->cases.size();
 		result.displacementDispatch = dispatch->includePath;
-		InitializeShaderArtifactCompiler();
+		br::assets::InitializeShaderArtifactCompiler();
 		result.displacingBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithDefine(
 			br::render::kMaterialDisplacementDispatchDefine, dispatch->defineValue);
 	} else {
@@ -931,60 +969,83 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	// Known programs whose file was another generator's: a recorded pipeline that includes the old file (a contributor's
 	// pass names its program's file and namespace; no program bin of the preprocess's covers it) compiled again with the new one,
 	// so the runtime that registers the program again finds its pipelines compiled.
-	{
-		std::map<std::pair<std::wstring, std::wstring>, std::wstring> renames;
-		for (const Item& item : items) {
-			if (item.identity == 0u || item.link.fileName.empty()) continue;
-			const auto found = programs.find(item.identity);
-			if (found == programs.end() || found->second.fileName == item.link.fileName) continue;
-			const auto before = ::materials::evaluation::ProgramBinDefines(std::string(slab::mg::kProgramsIncludePrefix) + item.link.fileName, item.link.ns);
-			const auto after = ::materials::evaluation::ProgramBinDefines(found->second.includePath,
-				found->second.ns);
-			for (std::size_t i = 0; i < before.size() && i < after.size(); ++i) {
-				if (before[i].name != L"MATERIAL_PROGRAM_FILE" && before[i].name != L"MATERIAL_PROGRAM") continue;
-				renames[{ before[i].name, before[i].value }] = after[i].value;
-			}
-			++result.renamedPrograms;
+	std::map<std::pair<std::wstring, std::wstring>, std::wstring> renames;
+	for (const PreprocessItem& item : identified.items) {
+		if (item.identity == 0u || item.link.fileName.empty()) continue;
+		const auto found = identified.programs.find(item.identity);
+		if (found == identified.programs.end() || found->second.fileName == item.link.fileName) continue;
+		const auto before = ::materials::evaluation::ProgramBinDefines(std::string(slab::mg::kProgramsIncludePrefix) + item.link.fileName, item.link.ns);
+		const auto after = ::materials::evaluation::ProgramBinDefines(found->second.includePath,
+			found->second.ns);
+		for (std::size_t i = 0; i < before.size() && i < after.size(); ++i) {
+			if (before[i].name != L"MATERIAL_PROGRAM_FILE" && before[i].name != L"MATERIAL_PROGRAM") continue;
+			renames[{ before[i].name, before[i].value }] = after[i].value;
 		}
-		if (!renames.empty()) {
-			InitializeShaderArtifactCompiler();
-			result.renamedBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesRenamingDefines(renames);
-		}
+		++result.renamedPrograms;
 	}
+	if (!renames.empty()) {
+		br::assets::InitializeShaderArtifactCompiler();
+		result.renamedBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesRenamingDefines(renames);
+	}
+}
 
-	// The program-set archive (OP9.7): each written program with its source and the variants compiled for it, the generation and
-	// the provider registrations, beside the sets written above. A runtime of this build seeds from it.
-	{
-		std::vector<::materials::ProgramSetEntry> archived;
-		for (const auto& source : written) {
-			auto found = entries.find(source.program.value);
-			if (found == entries.end()) continue;
-			::materials::ProgramSetEntry entry = found->second;
-			const bool displaces = ::materials::DisplacementCase(source) != 0u;
-			entry.variants = ::materials::kProgramVariantRayHit | ::materials::kProgramVariantPathTrace;
-			if (displaces) entry.variants |= ::materials::kProgramVariantReyes;
-			if (twoSided.contains(source.program.value)) entry.variants |= ::materials::kProgramVariantVoxel;
-			if (hostDebug.contains(source.program.value)) entry.variants |= ::materials::kProgramVariantDebug;
-			if (blended.contains(source.program.value) && !displaces) entry.variants |= ::materials::kProgramVariantForward;
-			if (const auto c = coverage.find(source.program.value); c != coverage.end()) {
-				if (!displaces) entry.variants |= ::materials::kProgramVariantCoverageBuckets;
-				if (::materials::CoverageCase(*c->second, source) != 0u) entry.variants |= ::materials::kProgramVariantCoverageCase;
-			}
-			archived.push_back(std::move(entry));
+// The program-set archive (OP9.7): each written program with its source and the variants compiled for it, the generation and
+// the provider registrations, beside the sets written above. A runtime of this build seeds from it.
+void WriteProgramArchive(const ProviderRegistries& registries, const IdentifiedPrograms& identified, const WrittenPrograms& programs,
+	br::assets::ContentMaterialPrograms& result)
+{
+	std::vector<::materials::ProgramSetEntry> archived;
+	for (const auto& source : programs.written) {
+		auto found = identified.entries.find(source.program.value);
+		if (found == identified.entries.end()) continue;
+		::materials::ProgramSetEntry entry = found->second;
+		const bool displaces = ::materials::DisplacementCase(source) != 0u;
+		entry.variants = ::materials::kProgramVariantRayHit | ::materials::kProgramVariantPathTrace;
+		if (displaces) entry.variants |= ::materials::kProgramVariantReyes;
+		if (identified.twoSided.contains(source.program.value)) entry.variants |= ::materials::kProgramVariantVoxel;
+		if (identified.hostDebug.contains(source.program.value)) entry.variants |= ::materials::kProgramVariantDebug;
+		if (identified.blended.contains(source.program.value) && !displaces) entry.variants |= ::materials::kProgramVariantForward;
+		if (const auto c = identified.coverage.find(source.program.value); c != identified.coverage.end()) {
+			if (!displaces) entry.variants |= ::materials::kProgramVariantCoverageBuckets;
+			if (::materials::CoverageCase(*c->second, source) != 0u) entry.variants |= ::materials::kProgramVariantCoverageCase;
 		}
-		std::vector<std::string> providerNames;
-		for (const std::string& name : registries.front()->Names()) {
-			const auto registration = registries.front()->Find(name);
-			providerNames.push_back(std::format("{}@{}", name, registration ? registration->version : 0u));
-		}
-		std::string archiveError;
-		result.archiveWritten = store.WriteProgramEntries(std::move(archived), generation, std::move(providerNames), archiveError);
-		if (!result.archiveWritten) {
-			spdlog::error("Content material programs: the program-set archive was not written: {}", archiveError);
-			result.derivedFailures.push_back("program-set archive: " + archiveError);
-		}
+		archived.push_back(std::move(entry));
 	}
-	(void)preprocessStart;
+	std::vector<std::string> providerNames;
+	for (const std::string& name : registries.front()->Names()) {
+		const auto registration = registries.front()->Find(name);
+		providerNames.push_back(std::format("{}@{}", name, registration ? registration->version : 0u));
+	}
+	std::string archiveError;
+	result.archiveWritten = br::render::BrMaterialProgramSources().WriteProgramEntries(std::move(archived), identified.generation,
+		std::move(providerNames), archiveError);
+	if (!result.archiveWritten) {
+		spdlog::error("Content material programs: the program-set archive was not written: {}", archiveError);
+		result.derivedFailures.push_back("program-set archive: " + archiveError);
+	}
+}
+
+} // namespace
+
+br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const MaterialProgramPreprocess& request)
+{
+	ContentMaterialPrograms result;
+	result.content = request.content.size();
+
+	// The providers, the modules' provider libraries among them (OP8.2: registered before anything compiles), as snapshots.
+	ProviderRegistries registries = request.providers;
+	if (registries.empty()) registries.push_back(br::render::ContentProgramProviders());
+
+	const IdentifiedPrograms identified = IdentifyPrograms(request, registries, result);
+	WrittenPrograms written = WritePrograms(identified, result);
+	CompileProgramVariants(written, result);
+	CompileRayTracing(registries, written, result);
+	RecompileRecordedPasses(identified, written, result);
+	WriteProgramArchive(registries, identified, written, result);
+	// Last, once the renames above read them: the compile manifest's lines that name another generator version's files, then the
+	// files themselves.
+	PSOManager::GetInstance().PruneRetiredRecordedShaderBundles();
+	br::render::BrMaterialProgramSources().PruneRetired();
 	return result;
 }
 

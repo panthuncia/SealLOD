@@ -138,12 +138,12 @@ namespace br::diagnostics {
 			key = clod::DescribeCLodVisKey(frame.visibility[pixelIndex], tables);
 		}
 		else {
-			// Path traced: the hit the pixel watch recorded there, when the pixel was picked (SARP_RT_PIXEL_WATCH_PICK).
+			// Path traced: the hit the pixel watch recorded there, when the pixel was picked (BR_RT_PIXEL_WATCH_PICK).
 			const auto hit = std::ranges::find_if(frame.pathTracedHits, [&](const auto& candidate) { return candidate.x == x && candidate.y == y; });
 			if (!frame.pathTraced || hit == frame.pathTracedHits.end()) {
 				pick.hit = pick.hasRecord && pick.recordObjectId != 0u;
 				pick.error = !frame.pathTraced ? "the frame has no visibility keys"
-					: "path traced: no visibility keys, and the pixel watch recorded no hit here (SARP_RT_PIXEL_WATCH=1e30 with SARP_RT_PIXEL_WATCH_PICK at this pixel)";
+					: "path traced: no visibility keys, and the pixel watch recorded no hit here (BR_RT_PIXEL_WATCH=1e30 with BR_RT_PIXEL_WATCH_PICK at this pixel)";
 				return pick;
 			}
 			pick.pathTracedHit = true;

@@ -51,6 +51,13 @@ namespace br::render {
 	// main library for both values. PathTraceSceneTransmitsIn reads it from a library's defines (true when absent).
 	inline constexpr const wchar_t* kPathTraceSceneTransmitsDefine = L"PATH_TRACE_SCENE_TRANSMITS";
 	bool PathTraceSceneTransmits();
+	// How path traced subsurface shades (the setting pathTracingSubsurfaceMode): the hybrid estimator (OP10.7, the default), its
+	// local fallback (OP10.6, pathTrace.lib.hlsl PATH_TRACE_FLAG_SUBSURFACE_FALLBACK), or the full random walk, the reference (OP10.7,
+	// PATH_TRACE_FLAG_SUBSURFACE_WALK). Its default comes from BR_PT_SUBSURFACE_FALLBACK=1, else BR_PT_SUBSURFACE_WALK=1.
+	inline constexpr const char* kPathTracingSubsurfaceModeSetting = "pathTracingSubsurfaceMode";
+	inline constexpr uint32_t kPathTraceSubsurfaceHybrid = 0u;
+	inline constexpr uint32_t kPathTraceSubsurfaceFallback = 1u;
+	inline constexpr uint32_t kPathTraceSubsurfaceWalk = 2u;
 	bool PathTraceSceneTransmitsIn(const std::vector<std::pair<std::wstring, std::wstring>>& defines);
 
 	// The preprocess: each program's closest hit compiled against the path tracer's library, as the runtime asks for it: for each

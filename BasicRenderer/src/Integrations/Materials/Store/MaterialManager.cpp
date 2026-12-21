@@ -23,6 +23,7 @@
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include "Render/Runtime/IUploadService.h"
 #include "Render/Runtime/IDescriptorService.h"
+#include "Runtime/Settings/RendererSettingsHelpers.h"
 
 #include <algorithm>
 #include <array>
@@ -79,15 +80,7 @@ namespace {
 
 	const std::string& MaterialTextureTraceFilter() {
 		static const std::string filter = [] {
-			char* value = nullptr;
-			size_t valueLength = 0;
-			if (_dupenv_s(&value, &valueLength, "SARP_MATERIAL_TEXTURE_TRACE_FILTER") != 0 ||
-				value == nullptr) {
-				std::free(value);
-				return std::string{};
-			}
-			std::string result(value);
-			std::free(value);
+			std::string result = br::runtime::renderer_settings::ReadEnvironmentString("SARP_MATERIAL_TEXTURE_TRACE_FILTER").value_or(std::string{});
 			std::ranges::transform(result, result.begin(), [](unsigned char ch) {
 				return static_cast<char>(std::tolower(ch));
 			});
@@ -961,7 +954,7 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	// content whose own program the preprocess built keeps it.
 	// Test switch: BR_MATERIAL_BIND_FAMILY_MAXIMAL=0 turns the policy off (every material binds its own program; the A/B of
 	// the maximal programs' cost and images).
-	static const bool bindFamilyMaximal = [] { const char* v = std::getenv("BR_MATERIAL_BIND_FAMILY_MAXIMAL"); return !(v && v[0] == '0'); }();
+	static const bool bindFamilyMaximal = !br::runtime::renderer_settings::ReadFalsyEnvironmentFlag("BR_MATERIAL_BIND_FAMILY_MAXIMAL");
 	if (bindFamilyMaximal && result.outcome == ContentCompileResult::Outcome::Compiled && result.job.graphSource &&
 		result.job.graphSource->bindFamilyMaximal) {
 		const slab::mg::Program& member = *result.compiled.program;
@@ -1120,7 +1113,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	++stats.bound;
 	// BR_MATERIAL_PROGRAM_BIND_LOG=1: one line per content bind, with what of the description picks the program's structure, so two
 	// launches' conversions can be compared material by material (Materials_Cutover.md D38).
-	static const bool bindLog = [] { const char* v = std::getenv("BR_MATERIAL_PROGRAM_BIND_LOG"); return v && v[0] == '1'; }();
+	static const bool bindLog = br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_MATERIAL_PROGRAM_BIND_LOG");
 	if (bindLog) {
 		const MaterialDescription* d = result.job.source.get();
 		spdlog::info("Material programs: bind '{}' id {} slot {} rev {} -> {}{} blend {} cutoff {} opacity {}{} base '{}' normal '{}' height '{}' override '{}' normalfmt {} known {} channels {}",

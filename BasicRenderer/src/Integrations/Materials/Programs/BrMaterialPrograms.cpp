@@ -39,9 +39,13 @@
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Runtime/Publication/BrModulePublicationService.h"
+#include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "Runtime/Settings/SettingsManager.h"
 
 namespace br::render {
+
+	using br::runtime::renderer_settings::ReadEnvironmentUnsigned;
+	using br::runtime::renderer_settings::ReadTruthyEnvironmentFlag;
 
 	namespace {
 		// The defines of each program bin's key, by the program's index (thread-safe: pipelines compile off the acceptance domain).
@@ -114,10 +118,7 @@ namespace br::render {
 			auto defines = ::materials::evaluation::ProgramBinDefines(includePath, source.ns);
 			for (const auto& [name, value] : BrProgramHostInterface().defines)
 				defines.push_back({ std::wstring(name.begin(), name.end()), std::wstring(value.begin(), value.end()) });
-			static const bool keepDebugInfo = [] {
-				const char* value = std::getenv("BR_PROGRAM_SHADER_DEBUG_INFO");
-				return value && value[0] == '1';
-			}();
+			static const bool keepDebugInfo = ReadTruthyEnvironmentFlag("BR_PROGRAM_SHADER_DEBUG_INFO");
 			if (!keepDebugInfo) defines.push_back({ L"BR_SHADER_OMIT_DEBUG_INFO", L"1" });
 			return defines;
 		}
@@ -269,16 +270,9 @@ namespace br::render {
 		// BR_MATERIAL_PROGRAM_RETIRE_COMMITS overrides it (tests: the lifetime scenario uses a short grace).
 		uint32_t RetireIdleCommits() {
 			static const uint32_t commits = [] {
-				char* value = nullptr;
-				size_t length = 0;
-				uint32_t result = 600u;
-				if (_dupenv_s(&value, &length, "BR_MATERIAL_PROGRAM_RETIRE_COMMITS") == 0 && value != nullptr) {
-					const unsigned long parsed = std::strtoul(value, nullptr, 10);
-					// At least 8: past the frames in flight, so the reclaimed slot is free of any recording (registry Reclaim).
-					if (parsed > 0ul) result = (std::max)(8u, static_cast<uint32_t>(parsed));
-				}
-				free(value);
-				return result;
+				const uint64_t parsed = ReadEnvironmentUnsigned("BR_MATERIAL_PROGRAM_RETIRE_COMMITS").value_or(0u);
+				// At least 8: past the frames in flight, so the reclaimed slot is free of any recording (registry Reclaim).
+				return parsed > 0u ? (std::max)(8u, static_cast<uint32_t>(parsed)) : 600u;
 			}();
 			return commits;
 		}
@@ -373,14 +367,7 @@ namespace br::diagnostics {
 
 namespace br::render {
 	uint64_t BrMaterialTableMinCapacity() {
-		static const uint64_t value = [] {
-			char* text = nullptr;
-			size_t length = 0;
-			uint64_t parsed = 0;
-			if (_dupenv_s(&text, &length, "BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY") == 0 && text) parsed = std::strtoull(text, nullptr, 10);
-			std::free(text);
-			return parsed;
-		}();
+		static const uint64_t value = ReadEnvironmentUnsigned("BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY").value_or(0u);
 		return value;
 	}
 
@@ -491,6 +478,14 @@ namespace br::render {
 		std::scoped_lock lock(registry.mutex);
 		registry.forwardDefines.push_back(ForwardDefinesFromBin(binDefines));
 		return static_cast<uint32_t>(registry.forwardDefines.size());
+	}
+
+	uint64_t RegisterBrMaterialProgramPrecompileKey(std::vector<org::modules::PipelineShaderDefine> binDefines, bool proxy) {
+		if (proxy) binDefines.push_back({ L"MATERIALS_PROGRAM_PROXY", L"1" });
+		auto& registry = Registry();
+		std::scoped_lock lock(registry.mutex);
+		registry.defines.push_back(std::move(binDefines));
+		return kMaterialProgramBinFlag | static_cast<uint64_t>(registry.defines.size() - 1u);
 	}
 
 	void SetBrMaterialForwardShadingFlags(uint32_t hostPipelineFlags) { g_forwardShadingFlags.store(hostPipelineFlags, std::memory_order_release); }
@@ -1284,22 +1279,12 @@ namespace br::render {
 				}
 			}
 		}
-		// Bindings whose program is built and whose bin the published state lists. BR_TEST_PROGRAM_LIVE_DELAY_COMMITS holds each
-		// for that many commits first (the proxy's image check).
-		static const uint32_t liveDelay = [] {
-			char* value = nullptr;
-			size_t length = 0;
-			uint32_t commits = 0;
-			if (_dupenv_s(&value, &length, "BR_TEST_PROGRAM_LIVE_DELAY_COMMITS") == 0 && value != nullptr) commits = static_cast<uint32_t>(std::strtoul(value, nullptr, 10));
-			free(value);
-			return commits;
-		}();
+		// Bindings whose program is built and whose bin the published state lists.
 		// A row whose own program is the proxy's (its generated source is the proxy's, as a blended untextured surface's is
 		// under the path tracer: D186) goes live on it like any other; it used to wait for ever.
 		for (auto it = m_pending.begin(); it != m_pending.end();) {
 			Program& program = *m_programs[it->program];
-			if (program.held || !program.pipeline.Ready() || !published(program.key)
-				|| it->commits++ < liveDelay) {
+			if (program.held || !program.pipeline.Ready() || !published(program.key)) {
 				++it;
 				continue;
 			}
@@ -1674,27 +1659,12 @@ namespace br::render {
 	}
 
 	namespace {
-		// Coalescing's pixel threshold (Materials_Overhaul_Census.md: 8,192, about 0.4% of 1080p); 0 turns coalescing off.
+		// Coalescing's pixel threshold (Materials_Overhaul_Census.md: 8,192, about 0.4% of 1080p).
+		constexpr uint32_t kDefaultCoalescePixels = 8192u;
+		// The threshold, or BR_MATERIAL_COALESCE_PIXELS; 0 turns coalescing off.
 		uint32_t CoalescePixels() {
-			static const uint32_t pixels = [] {
-				char* value = nullptr;
-				size_t length = 0;
-				uint32_t result = 8192u;
-				if (_dupenv_s(&value, &length, "BR_MATERIAL_COALESCE_PIXELS") == 0 && value != nullptr) result = static_cast<uint32_t>(std::strtoul(value, nullptr, 10));
-				free(value);
-				return result;
-			}();
+			static const uint32_t pixels = static_cast<uint32_t>(ReadEnvironmentUnsigned("BR_MATERIAL_COALESCE_PIXELS").value_or(kDefaultCoalescePixels));
 			return pixels;
-		}
-		bool CoalesceAllForTest() {
-			static const bool all = [] {
-				char* value = nullptr;
-				size_t length = 0;
-				const bool set = _dupenv_s(&value, &length, "BR_TEST_COALESCE_ALL") == 0 && value != nullptr && value[0] == '1';
-				free(value);
-				return set;
-			}();
-			return all;
 		}
 	} // namespace
 
@@ -1732,7 +1702,7 @@ namespace br::render {
 			}
 		}
 		// The runtime decides (ProgramRuntime::Coalesce); here a parent must have its geometry variants live where the child's are.
-		const auto made = m_runtime.Coalesce(programPixels, { .pixels = CoalescePixels(), .all = CoalesceAllForTest() },
+		const auto made = m_runtime.Coalesce(programPixels, { .pixels = CoalescePixels() },
 			[this](uint32_t q) { return ProgramLive(q); }, [this](uint32_t parent, uint32_t child) { return CoversVariants(parent, child); });
 		for (const auto& c : made) {
 			spdlog::info("Material programs: {} ({} pixels) coalesced into {} ({} pixels)", m_programs[c.program]->rt->name, c.pixels,

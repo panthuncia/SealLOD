@@ -19,36 +19,31 @@
 #include "SlabCore/MaterialRow.h"
 #if BASICRENDERER_HAS_MTLX
 #include "Materials/MaterialsMtlx.h"
+#include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "Runtime/Settings/SettingsManager.h"
 #endif
 
 namespace br::materials {
 
 	namespace {
+		// Switches read here: on for "1" or a truthy word (RendererSettingsHelpers.h).
+		using br::runtime::renderer_settings::ReadTruthyEnvironmentFlag;
 
 		namespace library = slab::mg::library;
 		using slab::mg::ColorSpace;
-
-		bool EnvironmentFlag(const char* name) {
-			char* value = nullptr;
-			size_t length = 0;
-			const bool on = _dupenv_s(&value, &length, name) == 0 && value != nullptr && value[0] == '1';
-			free(value);
-			return on;
-		}
 
 		// Test switch (OP11.4b): BR_TEST_SKYRIM_4B_OFF=1 drops OP11.4b's inputs (the normal map's alpha as specular mask, the
 		// environment mask and skyrim_envmap, Q8's transmission, the row's flag traits), so the library lowers as in OP11.4a: an A/B
 		// on one build and one payload generation (read at run time; no cache stores it).
 		bool SkyrimInputs4bOff() {
-			static const bool off = EnvironmentFlag("BR_TEST_SKYRIM_4B_OFF");
+			static const bool off = ReadTruthyEnvironmentFlag("BR_TEST_SKYRIM_4B_OFF");
 			return off;
 		}
 
 		// Test switch (OP11.5a): BR_TEST_SKYRIM_5A_OFF=1 lowers OP11.5a's types (multilayer parallax, snow, skin, hair, eye) as the
 		// default and drops slots 6 and 7, so the library lowers as in OP11.4b (read at run time; no cache stores it).
 		bool SkyrimInputs5aOff() {
-			static const bool off = EnvironmentFlag("BR_TEST_SKYRIM_5A_OFF");
+			static const bool off = ReadTruthyEnvironmentFlag("BR_TEST_SKYRIM_5A_OFF");
 			return off;
 		}
 
@@ -58,10 +53,10 @@ namespace br::materials {
 		// first call.
 		bool SkyrimInputs5bOff() {
 			static const bool off = [] {
-				if (EnvironmentFlag("BR_TEST_SKYRIM_PBR_FULL")) {
+				if (ReadTruthyEnvironmentFlag("BR_TEST_SKYRIM_PBR_FULL")) {
 					slab::mg::library::skyrim::SetSkyrimPbrStructure(slab::mg::library::skyrim::SkyrimPbrStructure::Full);
 				}
-				return EnvironmentFlag("BR_TEST_SKYRIM_5B_OFF") || SkyrimInputs5aOff() || SkyrimInputs4bOff();
+				return ReadTruthyEnvironmentFlag("BR_TEST_SKYRIM_5B_OFF") || SkyrimInputs5aOff() || SkyrimInputs4bOff();
 			}();
 			return off;
 		}
@@ -73,7 +68,7 @@ namespace br::materials {
 			try {
 				return SettingsManager::GetInstance().getSettingGetter<bool>(kSkyrimSoftLightTransmissionSetting)();
 			} catch (const std::exception&) {
-				static const bool fromEnvironment = EnvironmentFlag("SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION");
+				static const bool fromEnvironment = ReadTruthyEnvironmentFlag("SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION");
 				return fromEnvironment;
 			}
 		}
@@ -700,13 +695,7 @@ namespace br::materials {
 		// Test switch (OP11.2b): BR_TEST_SKYRIM_SOURCE_OFF=1 refuses every description, so Material::CreateSkyrimShared falls back to
 		// the description path: an A/B of the Skyrim source on one build and one cache generation (this file is in no runtime
 		// cache's fingerprint).
-		static const bool skyrimSourceOff = [] {
-			char* value = nullptr;
-			size_t length = 0;
-			const bool off = _dupenv_s(&value, &length, "BR_TEST_SKYRIM_SOURCE_OFF") == 0 && value != nullptr && value[0] == '1';
-			free(value);
-			return off;
-		}();
+		static const bool skyrimSourceOff = ReadTruthyEnvironmentFlag("BR_TEST_SKYRIM_SOURCE_OFF");
 		if (skyrimSourceOff) return std::nullopt;
 		Converter converter(description);
 		auto args = converter.Skyrim();

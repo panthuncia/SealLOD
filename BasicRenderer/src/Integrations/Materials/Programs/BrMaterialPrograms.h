@@ -90,8 +90,7 @@
 // are. The table moves the child's live rows: each gets an instance of the parent from its target instance's family data
 // (ProgramRuntime::AddFamilyInstance; the neutral values in the absent inputs), so the child's bin runs empty. The child keeps its instances and its bin; the coalescing stays until the
 // row rebinds (a coalesced bin's pixels are not counted apart). A program that is a parent does not coalesce, and a coalesced one
-// is no parent. A row waiting for its program also renders through such a parent, before the constant proxy. Test switch:
-// BR_TEST_COALESCE_ALL=1 coalesces every family member with a parent, whatever its pixels (the image check).
+// is no parent. A row waiting for its program also renders through such a parent, before the constant proxy.
 //
 // Forward/AVBOIT (stages 6 and 6c; docs/material/Materials_Cutover.md C6): a blended program (alpha mode blend, no displacement)
 // gets raster buckets of its own, keyed by its slot (program index + 1) in the raster flags' program bits and by geometry: one
@@ -293,6 +292,11 @@ namespace br::render {
 	// AVBOIT pipelines of the slot's bucket compile ahead of a runtime (their keys hold the program, not the slot). The slots are
 	// this process's own; a process with a program table does not call it. Thread-safe.
 	uint32_t RegisterBrMaterialForwardPrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines);
+	// The preprocess: a program bin key for a written program, from its bin defines (WriteContentProgramSource's; the proxy's with
+	// MATERIALS_PROGRAM_PROXY after them, as the table registers it), so its evaluation variants' defines are the runtime's
+	// (BrMaterialEvaluationProgramDefines of the key with the variant's bits). The keys are this process's own, as the slots above.
+	// Thread-safe.
+	uint64_t RegisterBrMaterialProgramPrecompileKey(std::vector<org::modules::PipelineShaderDefine> binDefines, bool proxy);
 	// The compile manifest names generated program files, which live under the shader source root of the process that bound them
 	// (generated/MaterialsPrograms). Binding also archives each file beside the manifest (<cache root>/shaders/MaterialsPrograms).
 	// The manifest's replay calls this first: it copies archived files missing from this process's own generated folder, so a
@@ -465,7 +469,6 @@ namespace br::render {
 			uint32_t program = 0;
 			::materials::InstanceHandle instance;
 			std::vector<uint32_t> materialRows;
-			uint32_t commits = 0; // commits it has waited (BR_TEST_PROGRAM_LIVE_DELAY_COMMITS)
 		};
 		// The proxy program's table entry, made at the first content bind (UINT32_MAX: none, or it does not compile).
 		void EnsureProxyProgram();

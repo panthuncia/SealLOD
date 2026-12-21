@@ -114,10 +114,13 @@ public:
         std::size_t sourceMissing = 0;
         std::size_t failed = 0; // lines dropped because they no longer compile
         // Lines skipped, not compiled, because a generated include they name is one this build no longer makes
-        // (br::RegisterRetiredSourceCheck): kept in the manifest.
+        // (br::RegisterRetiredSourceCheck): kept in the manifest until PruneRetiredRecordedShaderBundles.
         std::size_t retired = 0;
     };
     RecordedShaderReplay PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {});
+    // Drops from the compile manifest the lines the replay skips as retired (above), once nothing reads them: the offline
+    // compile's last step, after its renames of known programs read their old lines. Returns the lines dropped.
+    std::size_t PruneRetiredRecordedShaderBundles();
     // Compiles again, with `value`, every recorded bundle that has the define `name`: a generated include the host replaces
     // as content changes (the program table's displacement dispatch, MATERIALS_DISPLACEMENT_DISPATCH), so the runtime that
     // starts with the new value finds its pipelines compiled. Returns the bundles compiled; failures are logged, not dropped.

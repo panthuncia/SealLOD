@@ -18,6 +18,7 @@
 #include "Integrations/Materials/Programs/BrProgramHostInterface.h"
 #include "Render/PassBuilders.h"
 #include "Render/ShaderAPI.h"
+#include "Runtime/Settings/RendererSettingsHelpers.h"
 
 namespace br::render {
 
@@ -97,10 +98,7 @@ namespace br::render {
 		if (proxy) out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_PROXY", L"1");
 		out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_TRANSMITS", sceneTransmits && (transmits || proxy) ? L"1" : L"0");
 		// A check that the hit groups run: their primary hits glow (pathTrace.lib.hlsl).
-		static const bool tint = [] {
-			const char* value = std::getenv("BR_PT_PROGRAM_TINT");
-			return value && value[0] == '1';
-		}();
+		static const bool tint = br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BR_PT_PROGRAM_TINT");
 		if (tint) out.library.defines.emplace_back(L"PATH_TRACE_PROGRAM_TINT", L"1");
 		out.library.shaders.push_back({ rhi::ShaderStage::ClosestHit, Narrow(exportName) });
 		out.hitGroup = "PathTraceProgram_" + Narrow(ns);
@@ -273,13 +271,7 @@ namespace br::render {
 		bool compiling = false;
 		{
 			std::scoped_lock lock(m_shared->mutex);
-			// A test switch: only the proxy gets a hit group, so every program row shades through it.
-			static const bool proxyOnly = [] {
-				const char* value = std::getenv("BR_TEST_PT_PROXY_ONLY");
-				return value && value[0] == '1';
-			}();
 			for (const auto& program : set->programs) {
-				if (proxyOnly && !program.proxy) continue;
 				// A program that transmits in a set the main library was not made for (its graph is being rebuilt for the new scene:
 				// RendererFrameUpdate.cpp): no hit group until then, as the preprocess compiles none for it (its rows take the proxy's).
 				if (program.transmits && !program.proxy && !sceneTransmits) continue;

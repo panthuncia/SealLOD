@@ -2006,7 +2006,8 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
         }
         if (!retiredInclude.empty()) {
             // Recorded by a build whose generated files this one never names (another generator version's program, or a dispatch
-            // over one): no launch of this build requests it. Kept in the manifest, as a line this build did not record.
+            // over one): no launch of this build requests it. Kept in the manifest for the offline compile's renames of known
+            // programs, which read it; PruneRetiredRecordedShaderBundles drops it after them.
             keep[index] = 1;
             if (retired.fetch_add(1, std::memory_order_relaxed) == 0u) {
                 std::scoped_lock lock(firstRetiredMutex);
@@ -2064,6 +2065,41 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
             retired.load(), lines.size(), firstRetired);
     }
     return { resolved.load(), sourceMissing.load(), failed.load(), retired.load() };
+}
+
+std::size_t PSOManager::PruneRetiredRecordedShaderBundles()
+{
+    RetiredGeneratedIncludes retiredIncludes;
+    auto& manifest = GetShaderBundleManifest();
+    std::scoped_lock lock(manifest.mutex);
+    std::vector<std::string> lines;
+    {
+        std::ifstream in(ShaderBundleManifestPath(), std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            if (!line.empty()) lines.push_back(std::move(line));
+        }
+    }
+    std::size_t pruned = 0;
+    std::erase_if(lines, [&](const std::string& line) {
+        const auto recorded = ParseShaderBundle(line);
+        if (!recorded) return false;
+        bool retired = !retiredIncludes.Find(*recorded).empty();
+        if (!retired) {
+            if (const auto source = RecordedSlotsLibrary(*recorded)) retired = !retiredIncludes.Find(*source).empty();
+        }
+        pruned += retired ? 1u : 0u;
+        return retired;
+    });
+    if (pruned == 0u) return 0u;
+    manifest.loaded = true;
+    manifest.lines.clear();
+    std::ofstream out(ShaderBundleManifestPath(), std::ios::binary | std::ios::trunc);
+    for (const std::string& line : lines) {
+        out << line << '\n';
+        manifest.lines.insert(line);
+    }
+    spdlog::info("Compile manifest: {} recorded lines dropped: they name generated files this build no longer makes", pruned);
+    return pruned;
 }
 
 std::size_t PSOManager::PrecompileRecordedShaderBundlesWithDefine(const std::wstring& name, const std::wstring& value)

@@ -346,3 +346,32 @@ bench, same machine), not a fresh run.
 - A content program reserves no record words when it is `maySimple`. Literals inside a library function's body are
   static (Materials_Compiler.md decision 15), so `br_openpbr_surface`'s F90 default no longer blocks that, and the
   fixtures scene keeps the pool at 64 KiB (Materials_Cutover.md §5, stage 2b).
+
+## 9. Environment switches on the material path
+
+Read through `Runtime/Settings/RendererSettingsHelpers.h` (`ReadTruthyEnvironmentFlag`: on for `1` or any value starting with
+`1`, `true`, `yes`, `on`; `ReadFalsyEnvironmentFlag`: off for `0` or any value starting with `0`, `false`, `no`, `off`; any case;
+`ReadEnvironmentUnsigned`, `ReadEnvironmentString`), once per process unless noted.
+
+| Switch | Effect |
+|---|---|
+| `BR_PROGRAM_SHADER_DEBUG_INFO=1` | Program bins keep embedded debug info (stage 5b; off, they compile without it). |
+| `BR_MATERIAL_PROGRAM_RETIRE_COMMITS=<n>` | Commits an idle program waits before it retires (default 600, at least 8). |
+| `BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY=<n>` | Every published materials family starts at this capacity (a growth test; 0 or unset: its own). |
+| `BR_MATERIAL_COALESCE_PIXELS=<n>` | Coalescing's pixel threshold (default 8192; 0 turns coalescing off). |
+| `BR_MATERIAL_BIND_FAMILY_MAXIMAL=0` | Turns the maximal-program bind policy off: every material binds its own program. |
+| `BR_MATERIAL_PROGRAM_BIND_LOG=1` | One log line per content bind (D38). |
+| `SARP_MATERIAL_TEXTURE_TRACE_FILTER=<text>` | Traces material textures whose identifier contains the text (any case). |
+| `SARP_HEIGHT_ATLAS_STREAMING=0` | Turns height atlas streaming off for material uploads (on by default). |
+| `SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION=1` | The `skyrimSoftLightTransmission` setting's default (Q8); a process without settings reads it directly. |
+| `BR_PT_SUBSURFACE_FALLBACK=1`, `BR_PT_SUBSURFACE_WALK=1` | The `pathTracingSubsurfaceMode` setting's default (0 the hybrid estimator, 1 its local fallback, 2 the full random walk; the fallback wins when both are set). |
+| `BR_PT_PROGRAM_TINT=1` | Path traced primary hits glow green (magenta through the proxy): the programs' hit groups ran. |
+| `BR_RT_PIXEL_WATCH=<luminance>` | Compiles the path tracer's pixel watch in (above 0) and logs suspicious pixels and hits. Was `SARP_RT_PIXEL_WATCH`. |
+| `BR_RT_PIXEL_WATCH_PICK=u,v;u,v` | Pixels whose primary hits the watch records (up to four). Was `SARP_RT_PIXEL_WATCH_PICK`. |
+| `BR_RT_PIXEL_WATCH_CSV=<path>` | With the watch on, also writes its records to a CSV (CLod's `CLodRayTracingSystem`). Was `SARP_RT_PIXEL_WATCH_CSV`. |
+| `BR_TEST_SKIP_EMPTY_BINS=1` | Test: skips the evaluation steps of bins empty at the last readback (unsafe; measures empty steps). |
+| `BR_TEST_NO_RUNTIME_GATES=1` | Test (D193 (b)): programs generated at runtime have no runtime gates. |
+| `BR_TEST_SKYRIM_SOURCE_OFF=1`, `BR_TEST_SKYRIM_SHADER_OFF=1`, `BR_TEST_SKYRIM_4B_OFF=1`, `BR_TEST_SKYRIM_5A_OFF=1`, `BR_TEST_SKYRIM_5B_OFF=1`, `BR_TEST_SKYRIM_PBR_FULL=1` | Tests (OP11): A/Bs of the Skyrim library's stages on one build (`MaterialDescriptionGraph.cpp`, `Material.cpp`). |
+
+Retired 2026-12-20, used by no gate profile, scenario or script: `BR_TEST_PT_PROXY_ONLY`, `BR_TEST_PROGRAM_LIVE_DELAY_COMMITS`,
+`BR_TEST_COALESCE_ALL`.

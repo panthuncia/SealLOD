@@ -325,6 +325,8 @@ set(SOURCES
     "src/Lighting/Lights/LocalShadowSelection.cpp"
     "src/Lighting/PathTracing/PathTracePrograms.cpp"
     "src/Lighting/PathTracing/PathTracePrograms.h"
+    "src/Lighting/PathTracing/RenderPasses/PathTracePass.cpp"
+    "src/Lighting/PathTracing/RenderPasses/PathTracePass.h"
     "src/Integrations/Materials/MaterialDescriptionGraph.cpp"
     "src/Integrations/Materials/MaterialDescriptionGraph.h"
     "src/Integrations/Stochastic/BrStochastic.cpp"
@@ -1058,6 +1060,17 @@ if(WIN32)
     target_include_directories(SlabKindGenericGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include" "${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/tests")
     target_compile_features(SlabKindGenericGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(SlabKindGenericGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "SLAB_KIND_GENERIC_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_kind_generic_test.hlsl\""
+        "EXAMPLE_KINDS_SHADER_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/shaders\""
+        "TEST_KINDS_SHADER_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/tests/TestKinds\""
+        "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
+    # W170's canary: DXC compiling a kind method that calls a sibling method, in a child process (the crash takes it down).
+    # Passes while DXC crashes there; fails once a DXC update compiles it, when the kinds' free-function workaround can go.
+    add_executable(DxcSiblingMethodTests "tests/DxcSiblingMethodTests.cpp")
+    target_link_libraries(DxcSiblingMethodTests PRIVATE ORGExampleMaterialKinds::ExampleMaterialKinds Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(DxcSiblingMethodTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include" "${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/tests")
+    target_compile_features(DxcSiblingMethodTests PRIVATE cxx_std_23)
+    target_compile_definitions(DxcSiblingMethodTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
         "SLAB_KIND_GENERIC_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_kind_generic_test.hlsl\""
         "EXAMPLE_KINDS_SHADER_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/shaders\""
         "TEST_KINDS_SHADER_DIR=\"${BASICRENDERER_REPO_ROOT}/Plugins/ExampleMaterialKinds/tests/TestKinds\""
@@ -2216,6 +2229,7 @@ if(WIN32)
     add_test(NAME SlabComposeGpuTests COMMAND SlabComposeGpuTests)
     add_test(NAME SlabSurfaceGpuTests COMMAND SlabSurfaceGpuTests)
     add_test(NAME SlabKindGenericGpuTests COMMAND SlabKindGenericGpuTests)
+    add_test(NAME DxcSiblingMethodTests COMMAND DxcSiblingMethodTests)
     add_test(NAME MaterialsNodeImportGpuTests COMMAND MaterialsNodeImportGpuTests)
 endif()
 add_test(NAME CLodCoordinatorTests COMMAND CLodCoordinatorTests)
@@ -2235,6 +2249,7 @@ if(WIN32)
         SlabComposeGpuTests
         SlabSurfaceGpuTests
         SlabKindGenericGpuTests
+        DxcSiblingMethodTests
         MaterialsNodeImportGpuTests
         VirtualShadowBudgetTests
         BoundedSpscQueueTests

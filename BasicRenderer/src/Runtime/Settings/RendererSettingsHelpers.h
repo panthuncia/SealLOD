@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <rhi.h>
@@ -50,25 +51,40 @@ inline void ProbeGraphicsCommandListCreation(rhi::Device device, std::string_vie
 }
 
 namespace br::runtime::renderer_settings {
-inline bool ReadTruthyEnvironmentFlag(const char* name) {
+// Environment switches. Each reader reads the variable when called; callers that read once keep the value in a static.
+// An environment variable's value; nullopt when it is unset.
+inline std::optional<std::string> ReadEnvironmentString(const char* name) {
     char* value = nullptr;
     size_t valueSize = 0;
-    if (_dupenv_s(&value, &valueSize, name) != 0 || value == nullptr) return false;
-    const bool result = std::strcmp(value, "1") == 0 || _stricmp(value, "true") == 0
-        || _stricmp(value, "yes") == 0 || _stricmp(value, "on") == 0;
+    if (_dupenv_s(&value, &valueSize, name) != 0 || value == nullptr) return std::nullopt;
+    std::string result(value);
     std::free(value);
     return result;
 }
 
-// Whether an environment variable is set to turn something off ("0", "false", "no", "off"). Unset: false.
+// Whether an environment variable is set to turn something on: "1" (or any value starting with '1'), "true", "yes", "on" (any
+// case). Unset: false.
+inline bool ReadTruthyEnvironmentFlag(const char* name) {
+    const auto value = ReadEnvironmentString(name);
+    if (!value) return false;
+    const char* text = value->c_str();
+    return text[0] == '1' || _stricmp(text, "true") == 0 || _stricmp(text, "yes") == 0 || _stricmp(text, "on") == 0;
+}
+
+// Whether an environment variable is set to turn something off: "0" (or any value starting with '0'), "false", "no", "off"
+// (any case). Unset: false.
 inline bool ReadFalsyEnvironmentFlag(const char* name) {
-    char* value = nullptr;
-    size_t valueSize = 0;
-    if (_dupenv_s(&value, &valueSize, name) != 0 || value == nullptr) return false;
-    const bool result = std::strcmp(value, "0") == 0 || _stricmp(value, "false") == 0
-        || _stricmp(value, "no") == 0 || _stricmp(value, "off") == 0;
-    std::free(value);
-    return result;
+    const auto value = ReadEnvironmentString(name);
+    if (!value) return false;
+    const char* text = value->c_str();
+    return text[0] == '0' || _stricmp(text, "false") == 0 || _stricmp(text, "no") == 0 || _stricmp(text, "off") == 0;
+}
+
+// An environment variable's decimal value (its leading digits, as strtoull reads them: 0 for none); nullopt when it is unset.
+inline std::optional<uint64_t> ReadEnvironmentUnsigned(const char* name) {
+    const auto value = ReadEnvironmentString(name);
+    if (!value) return std::nullopt;
+    return std::strtoull(value->c_str(), nullptr, 10);
 }
 
 // SARP_CLOD_VSM_FRAME_TELEMETRY=<csv path>: every frame's VSM page and receiver

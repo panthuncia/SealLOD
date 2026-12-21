@@ -26,6 +26,7 @@
 #include <BasicRenderer/Pipeline/RendererSettings.h>
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "Integrations/Terrain/BrTerrain.h"
+#include "Lighting/PathTracing/PathTracePrograms.h"
 #include "PostProcessing/ToneMapping/TonemapTypes.h"
 #include "Utilities/Utilities.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
@@ -38,22 +39,7 @@
 
 namespace {
 
-bool ReadTruthyEnvironmentFlag(const char* name)
-{
-    char* value = nullptr;
-    size_t valueSize = 0;
-    if (_dupenv_s(&value, &valueSize, name) != 0 || value == nullptr) {
-        return false;
-    }
-
-    const bool result =
-        std::strcmp(value, "1") == 0 ||
-        _stricmp(value, "true") == 0 ||
-        _stricmp(value, "yes") == 0 ||
-        _stricmp(value, "on") == 0;
-    std::free(value);
-    return result;
-}
+using br::runtime::renderer_settings::ReadTruthyEnvironmentFlag;
 
 uint32_t ReadUintEnvironmentValue(const char* name, uint32_t fallback)
 {
@@ -598,6 +584,11 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<uint32_t>("pathTracingSampleLimit", pathTracingEnvironmentNumber("SARP_RT_PT_SAMPLE_LIMIT", 0u));
     // 0 never, 1 secondary rays, 2 every ray.
     settingsManager.registerSetting<uint32_t>("pathTracingReorderMode", pathTracingEnvironmentNumber("SARP_RT_PT_REORDER", 2u));
+    // Subsurface (PathTracePrograms.h kPathTracingSubsurfaceModeSetting): the hybrid estimator, unless the environment asks for its
+    // fallback or the walk.
+    settingsManager.registerSetting<uint32_t>(br::render::kPathTracingSubsurfaceModeSetting,
+        ReadTruthyEnvironmentFlag("BR_PT_SUBSURFACE_FALLBACK") ? br::render::kPathTraceSubsurfaceFallback
+        : ReadTruthyEnvironmentFlag("BR_PT_SUBSURFACE_WALK") ? br::render::kPathTraceSubsurfaceWalk : br::render::kPathTraceSubsurfaceHybrid);
     // Averages samples while the camera is still: the reference image, with nothing biased left on.
     settingsManager.registerSetting<bool>("pathTracingAccumulate", ReadTruthyEnvironmentFlag("SARP_RT_PT_ACCUMULATE"));
     // A hash of whatever else shapes primary rays (a physical lens's file, focus and wavelength mode). Accumulation restarts
