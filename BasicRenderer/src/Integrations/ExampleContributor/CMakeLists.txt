@@ -11,4 +11,4 @@ target_compile_features(BrExampleContributorIntegration PUBLIC cxx_std_20)
 get_filename_component(_brExampleContributorIntegrationSrc "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 target_include_directories(BrExampleContributorIntegration PUBLIC "${_brExampleContributorIntegrationSrc}")
 target_link_libraries(BrExampleContributorIntegration PUBLIC ORGExampleContributor::ExampleContributor BasicRenderer::BasicRenderer
-    PRIVATE ORGMaterials::Materials)
+    PRIVATE ORGMaterials::Org)

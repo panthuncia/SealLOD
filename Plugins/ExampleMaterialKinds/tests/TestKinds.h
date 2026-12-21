@@ -134,8 +134,8 @@ namespace test_kinds {
 
 	// Registers both, once per process (registration must precede CloseKindRegistration).
 	inline void RegisterTestKinds() {
-		if (FindClosureKind(kTestVeil.Name()) == nullptr) RegisterClosureKind(kTestVeil);
-		if (FindExtensionKind(kTestRipple.Name()) == nullptr) RegisterExtensionKind(kTestRipple);
+		if (FindClosureKind(kTestVeil.Name()) == nullptr) RegisterClosureKind(kTestVeil, kind_modules::kTests);
+		if (FindExtensionKind(kTestRipple.Name()) == nullptr) RegisterExtensionKind(kTestRipple, kind_modules::kTests);
 	}
 
 } // namespace test_kinds

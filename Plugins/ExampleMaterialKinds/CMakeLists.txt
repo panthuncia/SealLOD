@@ -13,7 +13,7 @@ add_library(ORGExampleMaterialKinds STATIC
 add_library(ORGExampleMaterialKinds::ExampleMaterialKinds ALIAS ORGExampleMaterialKinds)
 set_target_properties(ORGExampleMaterialKinds PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 target_include_directories(ORGExampleMaterialKinds PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(ORGExampleMaterialKinds PUBLIC SlabCore PRIVATE ORGMaterials::Materials)
+target_link_libraries(ORGExampleMaterialKinds PUBLIC ORGMaterials::Core)
 if(MSVC)
     target_compile_options(ORGExampleMaterialKinds PRIVATE /EHsc)
 endif()

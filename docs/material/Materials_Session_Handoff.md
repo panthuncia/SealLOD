@@ -31,7 +31,7 @@ GPU A/Bs were within 3% at every stage that changed the compiled code.
 - BR `meshopt_improvements`: 8 commits, up to `8d4a5a38` plus this handoff.
 - SARP `org-rebuild`: 8 commits, up to `04de8da` plus this handoff's bump.
 
-**Next free rows:** D216, W305 (AP1 took D213 and D214, AP2 D215 and W304).
+**Next free rows:** D216, W306 (AP1 took D213 and D214, AP2 D215 and W304, AP3 W305).
 
 ### 00.2 State of the machine the next session inherits
 
@@ -81,9 +81,18 @@ Suggested order, one step agent each, with a build and ctest between steps and t
    only the NIF, USD and content-material fingerprints change (their sources did). The module README ("Headers and namespaces")
    has the rules and the list of headers that need OpenRenderGraph, for step 3. The hair file `BrHairShaderInterfaces.cpp`
    carries the mechanical edits, with the owner's permission. Rows D215 and W304.
-3. **The target split:** `ORGMaterials::Core` (no OpenRenderGraph) and `ORGMaterials::Org`. CT7's `ProgramWarmCache` is
-   already Core-clean. Do item 4's `ParallelFor` executor hook here as well.
-4. **The kind-id reservation table.**
+3. **The target split (AP3): done 2026-12-21, uncommitted.** `ORGMaterials::Core` has no OpenRenderGraph (SlabCore is part of it; the
+   `SlabCore` and `ORGMaterials::Materials` targets are gone), and `ORGMaterials::Org` has the module object, the passes, the surface
+   contract, closure lighting, contributor programs and shader roots. Tests and tools link Core instead of compiling module sources.
+   `MaterialsCoreBoundaryAudit` keeps OpenRenderGraph out of Core, and `ORGMATERIALS_BUILD_ORG=OFF` builds Core alone. The plane
+   names and record pool sizing moved to `SurfacePlanes.h`. `slab::ParallelFor` takes a host's executor; BR sets a oneTBB one
+   (`BrMaterialsExecutor.cpp`). D215 is fixed; W305 lists the loops that do not use `ParallelFor`.
+4. **The kind-id reservation table (AP3): done 2026-12-21, uncommitted.** `slab::kKindIdReservations` (`SlabKindIds.h`) reserves ids
+   per module. `RegisterClosureKind` and `RegisterExtensionKind` take the module's name, and their errors name both modules. No id a
+   renderer uses moved.
+5. **Next: the end-of-pass gate** for AP1 to AP3 (read D214 first), with the one full preprocess.
+
+No version moved in AP3, and the 123 sample graphs (107 programs, gates on and off) are byte-identical.
 
 Each step that changes generated text or serialized data costs a cold recompile. Batch the steps so that the one full
 preprocess falls at the end. Then do items 3 and 4 of the reuse decisions.

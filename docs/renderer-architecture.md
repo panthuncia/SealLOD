@@ -185,7 +185,7 @@ record, mesh template, culling camera) are CLod's types (`CLod/Runtime/CLodScene
 under the renderer's names, and CLod finds its draw lists by its own phase key (`clod::CLodPhase`), which `BrRenderPhaseOf` maps onto the renderer's passes. `CLodConsumerBoundaryAudit` fails on an include of CLod's implementation anywhere else and ratchets
 the adapters' remaining ones; `CLodRuntimeBoundaryAudit` ratchets the other direction.
 
-The material system's model is the materials module (`Plugins/Materials`, target `ORGMaterials::Materials`, with SlabCore under it;
+The material system's model is the materials module (`Plugins/Materials`, targets `ORGMaterials::Core`, which has no OpenRenderGraph, and `ORGMaterials::Org` on top of it;
 [plan](material/Materials_Module_Plan.md)): the slab language and its compiler (SlabCore), the material language's program sources (`MaterialProgramSources.h`),
 binding entries (`MaterialBindingSpans.h`), the surface contract (`SurfaceContract.h`: the surface planes and the `materials.surface.write` interface), the
 lighting passes' declarations of what they read (`ClosureLighting.h`), material classification and evaluation

@@ -685,22 +685,22 @@ namespace {
 int main() {
 	try {
 		example_kinds::RegisterExampleKinds({});
-		RegisterClosureKind(kTestVeil);
-		RegisterClosureKind(kTestTranslucent);
-		RegisterExtensionKind(kTestRipple);
-		RegisterExtensionKind(ThinFilmExtension());
-		RegisterExtensionKind(AnisotropyExtension());
-		RegisterExtensionKind(F82Extension());
-		RegisterExtensionKind(InteriorExtension());
-		RegisterExtensionKind(DiffuseTransmissionExtension());
-		RegisterExtensionKind(SubsurfaceExtension());
-		RegisterExtensionKind(SpecularTransmissionExtension());
-		RegisterClosureKind(ThinMediumKind()); // D139: the materials module's thin scattering medium (id 19) and its cover role
+		RegisterClosureKind(kTestVeil, kind_modules::kTests);
+		RegisterClosureKind(kTestTranslucent, kind_modules::kTests);
+		RegisterExtensionKind(kTestRipple, kind_modules::kTests);
+		RegisterExtensionKind(ThinFilmExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(AnisotropyExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(F82Extension(), kind_modules::kMaterials);
+		RegisterExtensionKind(InteriorExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(DiffuseTransmissionExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(SubsurfaceExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(SpecularTransmissionExtension(), kind_modules::kMaterials);
+		RegisterClosureKind(ThinMediumKind(), kind_modules::kMaterials); // D139: the materials module's thin scattering medium (id 19) and its cover role
 		CloseKindRegistration();
 		Check(KindRegistrationClosed(), "registration closes");
 		bool threw = false;
 		try {
-			RegisterClosureKind(example_kinds::ExternalDiffuseKind());
+			RegisterClosureKind(example_kinds::ExternalDiffuseKind(), kind_modules::kExamples);
 		}
 		catch (const std::logic_error&) {
 			threw = true;

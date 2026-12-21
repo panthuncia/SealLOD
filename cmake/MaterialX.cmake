@@ -1,6 +1,6 @@
 # MaterialX (ThirdParty/MaterialX, a submodule pinned to a release tag): the document model and XML reader only, as static
 # libraries for import-side code (importers, tools, the preprocessor) and the materials module's loader (ORGMaterialsMtlx).
-# Never linked by SlabCore or another module (docs/material/Materials_Overhaul_Plan.md, OD14); the renderer library reaches it
+# Never linked by ORGMaterials::Core, ORGMaterials::Org or another module (docs/material/Materials_Overhaul_Plan.md, OD14); the renderer library reaches it
 # only through the materials module's loader, which loads the terrain module's document at run time (OP9.4, owner answer Q1).
 #
 # The upstream top-level CMakeLists.txt is not added: it forces CMAKE_INSTALL_PREFIX when it was defaulted, always configures

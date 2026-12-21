@@ -152,14 +152,14 @@ int main() {
 	try {
 		example_kinds::RegisterExampleKinds({});
 		test_kinds::RegisterTestKinds();
-		RegisterExtensionKind(ThinFilmExtension());
-		RegisterExtensionKind(AnisotropyExtension());
-		RegisterExtensionKind(F82Extension());
-		RegisterExtensionKind(InteriorExtension());
-		RegisterExtensionKind(DiffuseTransmissionExtension());
-		RegisterExtensionKind(SubsurfaceExtension());
-		RegisterExtensionKind(SpecularTransmissionExtension());
-		RegisterClosureKind(ThinMediumKind()); // D139 (its HLSL resolves under MaterialsShaders/, the test's include root)
+		RegisterExtensionKind(ThinFilmExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(AnisotropyExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(F82Extension(), kind_modules::kMaterials);
+		RegisterExtensionKind(InteriorExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(DiffuseTransmissionExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(SubsurfaceExtension(), kind_modules::kMaterials);
+		RegisterExtensionKind(SpecularTransmissionExtension(), kind_modules::kMaterials);
+		RegisterClosureKind(ThinMediumKind(), kind_modules::kMaterials); // D139 (its HLSL resolves under MaterialsShaders/, the test's include root)
 		CloseKindRegistration();
 		// The registered kinds' dispatch and the example kind's HLSL under the prefixes the generated file includes them by.
 		const std::filesystem::path generated = std::filesystem::temp_directory_path() / ("SlabKindGenericGpuTests-" + std::to_string(GetCurrentProcessId()));

@@ -5,7 +5,7 @@ closure extension, each with a CPU twin (`src/`) and HLSL (`shaders/`, included 
 the materials overhaul's open kinds (P5b.5; OP8.1 in [plan §11.4](../../docs/material/Materials_Overhaul_Plan.md)): an
 external kind used per pixel in a `Mix`, registered closure records of 16 and 32 bytes, and typed closure extensions.
 
-Target `ORGExampleMaterialKinds` (links SlabCore publicly and the materials module privately, for the registration).
+Target `ORGExampleMaterialKinds` (links `ORGMaterials::Core`).
 
 ## The kinds
 

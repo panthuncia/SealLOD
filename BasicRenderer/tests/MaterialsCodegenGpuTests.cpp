@@ -172,11 +172,11 @@ namespace {
 	void RegisterTestKind() {
 		static const ExternalDiffuseStandIn kind;
 		if (!FindClosureKind(kind.Name())) {
-			RegisterClosureKind(kind);
+			RegisterClosureKind(kind, kind_modules::kExamples);
 		}
 		static const TintedKindStandIn tinted;
 		if (!FindClosureKind(tinted.Name())) {
-			RegisterClosureKind(tinted);
+			RegisterClosureKind(tinted, kind_modules::kExamples);
 			RegisterKindSchema(RegisteredKindSchema(tinted));
 		}
 	}

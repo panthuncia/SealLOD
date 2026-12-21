@@ -12,6 +12,11 @@ alias. §1 to §9 use the new names; §10 onwards is dated history and keeps the
 `org::materials::skyrim`, included as `<ORGMaterials/...>` (`Materials/`, `SlabCore/` and `MaterialsSkyrim/` before), with internal
 headers in `detail/`; `slab` stays the closure-model language's namespace. §1 to §9 are updated.
 
+**Split 2026-12-21 (AP3):** the module is two libraries, `ORGMaterials::Core` (SlabCore, the program runtime and everything else
+without OpenRenderGraph) and `ORGMaterials::Org` (the module object, the passes, the surface contract, closure lighting, contributor
+programs); the targets `SlabCore` and `ORGMaterials::Materials` are gone. Kinds register under their module's name, against the id table
+`slab::kKindIdReservations`; `slab::ParallelFor` takes a host's executor.
+
 IDs: phases are `OP0`–`OP9` (with `OP5c` and `OP6b`, added 2026-12-11), work items `OP3.2`, decisions `OD1`–`OD27`.
 "TG" is the [slab technical guide](Slab_Technical_Guide.md).
 

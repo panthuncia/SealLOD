@@ -13,6 +13,7 @@
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
 
 #include "BasicRenderer/Extensions/ShaderCompilationTypes.h"
+#include "Integrations/Materials/BrMaterialsExecutor.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 
 #include <spdlog/spdlog.h>
@@ -71,6 +72,10 @@ namespace br {
 		// The module ABI headers, which the renderer stages beside the VSM's shaders: the complete set. Modules that stage their
 		// own copy register the prefix only when nobody has.
 		RegisterIfFree("ORGModuleServices/", BrModuleShaderDirectory(vsm::kShaderPrefix) / L"ORGModuleServices");
+		// The materials module's parallel loops run on the renderer's oneTBB from here on. Its lookup tables use them once
+		// per process: when the module object is made (CreateBrMaterialsModule, at startup, on this thread), or before that when a
+		// program with a THIN_MEDIUM closure is fitted. No frame waits on one.
+		br::render::InstallBrMaterialsExecutor();
 		// The materials module's roots, by its one call (ORGMaterials/ShaderRoots.h): its shaders, the compiled programs under
 		// generated/MaterialsPrograms (Materials_Program_Bins.md; written when a program is bound) and the slab kinds' dispatch
 		// (P5b.5), which closes kind registration here, before anything compiles, so every slab consumer sees one set of kinds.

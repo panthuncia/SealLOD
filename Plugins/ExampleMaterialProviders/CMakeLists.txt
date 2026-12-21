@@ -51,7 +51,7 @@ endfunction()
 # materials module, as a host does).
 add_executable(ExampleProvidersTests tests/ExampleProvidersTests.cpp include/ExampleMaterialProviders/ExampleProviderTwins.h)
 target_include_directories(ExampleProvidersTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(ExampleProvidersTests PRIVATE ORGMaterials::Materials SlabCore)
+target_link_libraries(ExampleProvidersTests PRIVATE ORGMaterials::Core)
 set_target_properties(ExampleProvidersTests PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 if(MSVC)
     target_compile_options(ExampleProvidersTests PRIVATE /EHsc)

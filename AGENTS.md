@@ -73,12 +73,13 @@ terrain material and its runtime virtual texture (`ORGTerrain::Terrain`, `terrai
 into `TerrainShaders/`. BasicRenderer keeps the material rows (`src/Terrain/Residency/TerrainManager`), implements
 `shaders/host/terrain/terrain_textures.hlsli` over its texture streaming, adapts samples in `shaders/Include/materials/terrainMaterial.hlsli`,
 and its C++ side is `src/Integrations/Terrain/`. `Plugins/Materials/` (the ORG-Materials submodule, split out with its history on 2026-12-20) is the materials module
-([plan](docs/material/Materials_Module_Plan.md)): SlabCore (`Plugins/Materials/SlabCore/`), the program model, GPU rows, surface
-contract, closure-lighting declarations and the classification/evaluation passes (`ORGMaterials::Materials`, `<ORGMaterials/...>`, namespace `org::materials`; `detail/` headers are the module's own), and
+([plan](docs/material/Materials_Module_Plan.md)): `ORGMaterials::Core` (no OpenRenderGraph: SlabCore in `Plugins/Materials/SlabCore/`,
+the program runtime, GPU rows, source store and archive) and `ORGMaterials::Org` (the module object, surface contract, closure-lighting
+declarations and the classification/evaluation passes); headers `<ORGMaterials/...>`, namespace `org::materials`; `detail/` headers are the module's own), and
 the closure, surface and material-input HLSL, staged into `MaterialsShaders/`; BR implements its host interfaces in
 `shaders/host/materials/`.
 Each has a boundary audit (`DepthPyramidModuleBoundaryAudit`, `StochasticModuleBoundaryAudit`, `TerrainModuleBoundaryAudit`,
-`MaterialsModuleOwnBoundaryAudit`; BR's side of the materials boundary is the strict `MaterialsModuleBoundaryAudit`). A module owns its shader prefix
+`MaterialsModuleOwnBoundaryAudit`; `MaterialsCoreBoundaryAudit` keeps OpenRenderGraph out of `ORGMaterials::Core`; BR's side of the materials boundary is the strict `MaterialsModuleBoundaryAudit`). A module owns its shader prefix
 (`kShaderPrefix`) and, when the host implements HLSL for it, its host prefix (`kHostShaderPrefix`, BR's implementations in
 `shaders/host/<module>/`), and registers its root from its options' `shaderDirectory`. BR still registers every linked module's
 prefixes up front in `br::RegisterRendererShaderIncludePrefixes` (`src/Integrations/BrModuleShaderRoots.cpp`), which `BrModuleHost`
@@ -169,7 +170,7 @@ with it) with a change to how graphs serialize or to a library definition's name
 The demo is preprocessed (`BasicRenderer.exe --preprocess`, `docs/scripting.md`); run it after a build or a shader edit.
 
 **Provider libraries.** A module's provider library (`terrain_providers.mtlx`, `example_providers.mtlx`) has a checked-in
-serialized form beside it, `<library>.mtlx.bin`, which `ORGMaterials` reads in builds without MaterialX (Materials
+serialized form beside it, `<library>.mtlx.bin`, which `ORGMaterials::Core` reads in builds without MaterialX (Materials
 `ProviderLibrary.h`, "Reading"). After editing a library, rerun `MaterialsProviderLibraries <library.mtlx>`;
 `MaterialsProviderLibrariesCheck` fails until then.
 

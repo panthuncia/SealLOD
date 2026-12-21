@@ -10,7 +10,7 @@ target_compile_features(BrDemoSplatsIntegration PUBLIC cxx_std_20)
 get_filename_component(_brDemoSplatsIntegrationSrc "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 target_include_directories(BrDemoSplatsIntegration PUBLIC "${_brDemoSplatsIntegrationSrc}")
 target_link_libraries(BrDemoSplatsIntegration PUBLIC BasicRenderer::BasicRenderer
-    PRIVATE ORGMaterials::Materials OpenRenderGraph::OpenRenderGraph ORGModuleServices::ORGModuleServices)
+    PRIVATE ORGMaterials::Core OpenRenderGraph::OpenRenderGraph ORGModuleServices::ORGModuleServices)
 if(MSVC)
     target_compile_options(BrDemoSplatsIntegration PRIVATE /EHsc)
 endif()

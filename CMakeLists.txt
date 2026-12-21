@@ -390,8 +390,8 @@ if(BASICRHI_ENABLE_RESHAPE)
 endif()
 
 add_subdirectory("ThirdParty")
-# MaterialX's document model and XML reader, import side only: the materials module's tools link it, SlabCore and the renderer
-# never do (cmake/MaterialX.cmake; docs/material/Materials_Overhaul_Plan.md, OD14).
+# MaterialX's document model and XML reader, import side only: the materials module's tools link it, ORGMaterials::Core and
+# ORGMaterials::Org never do (cmake/MaterialX.cmake; docs/material/Materials_Overhaul_Plan.md, OD14).
 if(BASICRENDERER_WITH_MATERIALX)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/MaterialX.cmake")
     basicrenderer_add_materialx("${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/MaterialX")
@@ -436,8 +436,9 @@ add_subdirectory("Plugins/DepthPyramid")
 add_subdirectory("Plugins/StochasticLighting")
 # Terrain texturing (Plugins/Terrain): the layered terrain material and its runtime virtual texture.
 add_subdirectory("Plugins/Terrain")
-# The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): SlabCore (the slab material language's CPU
-# side), the module's names and lookup tables (ORGMaterials::Materials) and the closure and surface shaders.
+# The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): ORGMaterials::Core (the slab
+# material language, SlabCore, and the program runtime; no OpenRenderGraph), ORGMaterials::Org (the module object and its passes)
+# and the closure and surface shaders.
 # Its tests and tools (SlabCore's included) are BasicRenderer's too: the module builds them only when it is told to (or is the top-level
 # project), and the terrain library's checks below run its tools.
 if(NOT DEFINED ORGMATERIALS_BUILD_TESTS)
@@ -507,20 +508,17 @@ if(TARGET MaterialsNodeImportGpuTests)
 endif()
 # Gate T2 of the materials overhaul (docs/material/Materials_Codegen.md): every fixture material's generated HLSL on WARP against
 # the f64 reference, per slice. Needs the MaterialX loader (ORGMaterialsMtlx) and the WARP harness the slab GPU tests use; it
-# compiles the module's program-source and instance-data sources itself (no graph-facing library), and writes the generated
+# links ORGMaterials::Core (no graph-facing library), and writes the generated
 # programs under its own include root in the build tree.
 if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
     find_package(DirectX-Headers CONFIG REQUIRED)
     get_property(_materials_codegen_fixtures GLOBAL PROPERTY MATERIALS_MTLX_FIXTURES)
     get_property(_materials_codegen_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
     add_executable(MaterialsCodegenGpuTests
-        "BasicRenderer/tests/MaterialsCodegenGpuTests.cpp"
-        "Plugins/Materials/src/MaterialInstanceData.cpp"
-        "Plugins/Materials/src/MaterialDynamicRecord.cpp"
-        "Plugins/Materials/src/MaterialProgramSources.cpp")
-    target_link_libraries(MaterialsCodegenGpuTests PRIVATE ORGMaterialsMtlx ORGMaterials::MaterialsSkyrim Microsoft::DirectX-Headers d3d12 dxgi)
+        "BasicRenderer/tests/MaterialsCodegenGpuTests.cpp")
+    target_link_libraries(MaterialsCodegenGpuTests PRIVATE ORGMaterials::Core ORGMaterialsMtlx ORGMaterials::MaterialsSkyrim Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(MaterialsCodegenGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/include"
-        "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests" "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/include")
+        "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests")
     target_compile_features(MaterialsCodegenGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(MaterialsCodegenGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
         "MATERIALS_CODEGEN_TEST_SHADER=L\"${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests/data/materials_codegen_test.hlsl\""
@@ -551,11 +549,11 @@ endif()
 if(TARGET MaterialsNodeImportGpuTests AND TARGET ORGMaterialsMtlx)
     get_property(_materials_surface_fixtures GLOBAL PROPERTY MATERIALS_MTLX_FIXTURES)
     get_property(_materials_surface_args GLOBAL PROPERTY MATERIALS_MTLX_ARGS)
-    add_executable(MaterialsSurfaceGpuTests "BasicRenderer/tests/MaterialsSurfaceGpuTests.cpp" "Plugins/Materials/src/OverlaySources.cpp")
-    target_link_libraries(MaterialsSurfaceGpuTests PRIVATE ORGMaterialsMtlx ORGExampleMaterialKinds::ExampleMaterialKinds
+    add_executable(MaterialsSurfaceGpuTests "BasicRenderer/tests/MaterialsSurfaceGpuTests.cpp")
+    target_link_libraries(MaterialsSurfaceGpuTests PRIVATE ORGMaterials::Core ORGMaterialsMtlx ORGExampleMaterialKinds::ExampleMaterialKinds
         Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(MaterialsSurfaceGpuTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/include"
-        "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests" "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/BasicRenderer/tests"
         "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/ExampleMaterialKinds/tests")
     target_compile_features(MaterialsSurfaceGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(MaterialsSurfaceGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN

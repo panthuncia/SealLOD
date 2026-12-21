@@ -31,6 +31,7 @@
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdShade/material.h>
 #include "ExampleMaterialKinds/ExampleKinds.h"
+#include "Integrations/Materials/BrMaterialsExecutor.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include <ORGMaterials/ProviderLibrary.h>
@@ -44,7 +45,9 @@
 #include <ORGMaterials/Graph/MaterialProgram.h>
 #include <ORGMaterials/Graph/MaterialProviders.h>
 #include <ORGMaterials/Graph/MaterialReference.h>
+#include <ORGMaterials/Slab/ParallelFor.h>
 #include <ORGMaterials/Slab/SlabTables.h>
+#include <ORGMaterials/Slab/SlabThinMedium.h>
 
 using br::materials::BuildMaterialDescriptionGraph;
 using br::materials::MaterialDescriptionGraph;
@@ -509,6 +512,43 @@ namespace {
 		}
 		o.geometryOpacity = chance(0.8f) ? 1.0f : unit(rng);
 		return d;
+	}
+
+	// The renderer's oneTBB executor for the materials module's ParallelFor (BrMaterialsExecutor.h): the tables it uploads are the
+	// default threads', byte for byte, and an exception and a nested loop behave the same.
+	void TestParallelForExecutor() {
+		const auto tables = [] {
+			const std::vector<std::array<float, 2>> texels = slab::ThinMediumTexelsFrom(slab::BakedThinMediumBits());
+			const slab::ThinMediumTable walked = slab::ThinMediumTable::Build(3, 4, 4, 500, 7);
+			std::vector<float> all;
+			for (const auto& t : texels) all.insert(all.end(), t.begin(), t.end());
+			all.insert(all.end(), walked.reflected.begin(), walked.reflected.end());
+			all.insert(all.end(), walked.transmitted.begin(), walked.transmitted.end());
+			return all;
+		};
+		const slab::ParallelForExecutor before = slab::GetParallelForExecutor();
+		slab::SetParallelForExecutor(nullptr);
+		const std::vector<float> expected = tables();
+		br::render::InstallBrMaterialsExecutor();
+		Require(slab::GetParallelForExecutor() == &br::render::BrMaterialsParallelFor, "the renderer's executor is set");
+		const std::vector<float> got = tables();
+		Require(got.size() == expected.size() && std::memcmp(got.data(), expected.data(), got.size() * sizeof(float)) == 0,
+			"the oneTBB executor's tables are the default threads'");
+		std::string thrown;
+		try {
+			slab::ParallelFor(64, [](size_t i) {
+				if (i % 20 == 7) throw std::runtime_error(std::to_string(i));
+			});
+		} catch (const std::runtime_error& e) {
+			thrown = e.what();
+		}
+		Require(thrown == "7", "the oneTBB executor rethrows the lowest index's exception");
+		std::vector<std::array<int, 33>> nested(16);
+		slab::ParallelFor(nested.size(), [&](size_t i) { slab::ParallelFor(33, [&](size_t j) { nested[i][j] += 1; }); });
+		for (const auto& row : nested) {
+			for (const int n : row) Require(n == 1, "a nested loop on the oneTBB executor runs every index once");
+		}
+		slab::SetParallelForExecutor(before);
 	}
 
 	void TestGaps() {
@@ -1150,7 +1190,7 @@ int main() {
 	br::render::SetBrTerrainMaterialSources({ TERRAIN_MTLX_LIBRARIES, TERRAIN_ORGMLIB_DIR, TERRAIN_SHADERS_DIR });
 #endif
 	int failed = 0;
-	for (const auto& [name, test] : { std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "skyrim", &TestSkyrim }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
+	for (const auto& [name, test] : { std::pair{ "ParallelFor executor", &TestParallelForExecutor }, std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "skyrim", &TestSkyrim }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

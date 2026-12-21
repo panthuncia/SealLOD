@@ -43,6 +43,8 @@ namespace br::render {
     namespace {
         using org::materials::evaluation::Frame;
         using org::materials::evaluation::HostBindings;
+        using org::materials::evaluation::kMaterialsClassifyRootConstantMask;
+        using org::materials::evaluation::kMaterialsOverlayRootConstantMask;
         using org::materials::evaluation::Stage;
         using org::materials::evaluation::ValueConstant;
         using org::materials::evaluation::ViewConstant;

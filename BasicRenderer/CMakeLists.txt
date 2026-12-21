@@ -523,6 +523,8 @@ set(SOURCES
     "src/Integrations/BrModuleFrames.cpp"
     "src/Integrations/BrModuleShaderRoots.h"
     "src/Integrations/BrModuleShaderRoots.cpp"
+    "src/Integrations/Materials/BrMaterialsExecutor.h"
+    "src/Integrations/Materials/BrMaterialsExecutor.cpp"
     "src/Integrations/CLod/BrCLodSceneInputs.cpp"
     "src/Integrations/CLod/BrCLodPublishedState.cpp"
     "src/Integrations/CLod/BrCLodInstanceChanges.cpp"
@@ -627,11 +629,11 @@ target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/
 # path tracer's lens data with it. lenses/ is linked beside the runtime like shaders/ (below); the source directory is the
 # last place LensManager looks.
 target_link_libraries(${PROJECT_NAME} PRIVATE LensCore)
-# The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): its names and lookup tables, and SlabCore, the
-# slab material language Integrations/Materials lowers descriptions to. SlabCore is public: MaterialProgramBinding.h names its
-# programs. The Skyrim library (Plugins/Materials/libraries/skyrim, OP11) is public too: MaterialDescriptionGraph.h names its
+# The materials module (Plugins/Materials, docs/material/Materials_Module_Plan.md): Core, without OpenRenderGraph (the slab
+# material language Integrations/Materials lowers descriptions to, the program runtime), and Org, the module object and its passes.
+# Core is public: MaterialProgramBinding.h names its programs. The Skyrim library (Plugins/Materials/libraries/skyrim, OP11) is public too: MaterialDescriptionGraph.h names its
 # argument block.
-target_link_libraries(${PROJECT_NAME} PUBLIC SlabCore ORGMaterials::MaterialsSkyrim PRIVATE ORGMaterials::Materials)
+target_link_libraries(${PROJECT_NAME} PUBLIC ORGMaterials::Core ORGMaterials::MaterialsSkyrim PRIVATE ORGMaterials::Org)
 target_compile_definitions(${PROJECT_NAME} PRIVATE BASICRENDERER_LENS_SOURCE_DIR="${BASICRENDERER_REPO_ROOT}/lenses")
 include(${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/AsyncStateGraph.cmake)
 # The default module publication service (ORGModuleServices::ModulePublication), built with the renderer so it stays compiling.
@@ -1039,9 +1041,9 @@ if(WIN32)
     target_compile_features(GraphJobTests PRIVATE cxx_std_23)
     target_compile_definitions(GraphJobTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     # slabClosureEval.hlsli on WARP against SlabCore's f64 reference (docs/material/Slab_Implementation_Plan.md P1.5).
-    add_executable(SlabGpuTests "tests/SlabGpuTests.cpp" "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/src/MaterialBindingSpans.cpp")
-    target_link_libraries(SlabGpuTests PRIVATE SlabCore Microsoft::DirectX-Headers d3d12 dxgi)
-    target_include_directories(SlabGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include" "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/include")
+    add_executable(SlabGpuTests "tests/SlabGpuTests.cpp")
+    target_link_libraries(SlabGpuTests PRIVATE ORGMaterials::Core Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(SlabGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
     target_compile_features(SlabGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(SlabGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
         "SLAB_GPU_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_gpu_test.hlsl\""
@@ -1050,7 +1052,7 @@ if(WIN32)
         "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
     # slabCompose.hlsli on WARP against SlabCore's f64 composition reference (P2.3).
     add_executable(SlabComposeGpuTests "tests/SlabComposeGpuTests.cpp")
-    target_link_libraries(SlabComposeGpuTests PRIVATE SlabCore Microsoft::DirectX-Headers d3d12 dxgi)
+    target_link_libraries(SlabComposeGpuTests PRIVATE ORGMaterials::Core Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(SlabComposeGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
     target_compile_features(SlabComposeGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(SlabComposeGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
@@ -1058,7 +1060,7 @@ if(WIN32)
         "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
     # slabSurface.hlsli (the shared closure lighting API, P4.0) on WARP against SlabCore's SlabSurfaceModel.
     add_executable(SlabSurfaceGpuTests "tests/SlabSurfaceGpuTests.cpp")
-    target_link_libraries(SlabSurfaceGpuTests PRIVATE SlabCore Microsoft::DirectX-Headers d3d12 dxgi)
+    target_link_libraries(SlabSurfaceGpuTests PRIVATE ORGMaterials::Core Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(SlabSurfaceGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
     target_compile_features(SlabSurfaceGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(SlabSurfaceGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
@@ -1090,7 +1092,7 @@ if(WIN32)
     # SlabCore, every function through the generated dispatch; also compiled at cs_6_6. Reads the staged MaterialsShaders/
     # (the root CMakeLists makes it depend on the staging).
     add_executable(MaterialsNodeImportGpuTests "tests/MaterialsNodeImportGpuTests.cpp")
-    target_link_libraries(MaterialsNodeImportGpuTests PRIVATE SlabCore Microsoft::DirectX-Headers d3d12 dxgi)
+    target_link_libraries(MaterialsNodeImportGpuTests PRIVATE ORGMaterials::Core Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(MaterialsNodeImportGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include")
     target_compile_features(MaterialsNodeImportGpuTests PRIVATE cxx_std_23)
     target_compile_definitions(MaterialsNodeImportGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
@@ -2158,7 +2160,7 @@ target_link_libraries(PipelineRecipeTests PRIVATE ${PROJECT_NAME})
 # Its material pass headers name the terrain module's sampling declarations (Integrations/Terrain/BrTerrain.h).
 target_link_libraries(PipelineRecipeTests PRIVATE ORGTerrain::Terrain)
 # The materials module's classification and evaluation passes (ORGMaterials/MaterialEvaluation.h).
-target_link_libraries(PipelineRecipeTests PRIVATE ORGMaterials::Materials)
+target_link_libraries(PipelineRecipeTests PRIVATE ORGMaterials::Org)
 target_link_libraries(RendererShaderStoreTests PRIVATE ${PROJECT_NAME})
 target_include_directories(RendererShaderStoreTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_compile_features(RendererShaderStoreTests PRIVATE cxx_std_23)
@@ -2166,7 +2168,7 @@ target_include_directories(PipelineRecipeTests PRIVATE "${BASICRENDERER_SOURCE_R
 target_link_libraries(MaterialBinTests PRIVATE ${PROJECT_NAME})
 target_include_directories(MaterialBinTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_link_libraries(MaterialOwnershipGuardTests PRIVATE ${PROJECT_NAME})
-target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} SlabCore ORGExampleMaterialKinds::ExampleMaterialKinds ORGTerrain::Terrain)
+target_link_libraries(MaterialDescriptionGraphTests PRIVATE ${PROJECT_NAME} ORGMaterials::Core ORGExampleMaterialKinds::ExampleMaterialKinds ORGTerrain::Terrain)
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")
 target_include_directories(MaterialDescriptionGraphTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_features(MaterialDescriptionGraphTests PRIVATE cxx_std_23)
