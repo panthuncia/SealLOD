@@ -60,7 +60,8 @@ includes `materialKernel.hlsli`.
 - The fit (generator 2, Materials_Surface_Gpu.md §4): `kMergeTargets`; `kFitPresetCount`, `kFitPlanCount`,
   `kFitPlanStart`, `kFitOps` (each preset's plan, then SurfaceLite's); `kFitOpCount` (generator 21), every plan's ops, a scalar the
   kernel tests so a program with none compiles no fit step. Before the namespace, the macros
-  `mp_<key>_FORM_CLOSURES` and `_FORM_SINKS` size the kernel's form. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12:
+  `mp_<key>_FORM_CLOSURES` and `_FORM_SINKS` size the kernel's form; a program with a fold defines them before its includes
+  (generator 23), since `materialFold.hlsli` includes the surface files ahead of the kernel and sizes the form by them. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12:
   composition's plans are data, `ComposePlans.h`.)
 - `struct Surface`: closures, merge sources and weights, split weights, `coverage` (C), `occupied` (U) and `occlusion`.
 
