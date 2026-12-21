@@ -1,8 +1,121 @@
-# Materials overhaul: session handoff (2026-12-20, OP11 closed: the overhaul plan's last stage is done)
+# Materials overhaul: session handoff (2026-12-21, compile-time and cache work done; next: the breaking API pass)
 
-For a new Claude session that continues the materials overhaul from where the previous session paused. Read §0 first, then
-the rest top to bottom once, then work from the plan. §1 onwards was written at OP10's close-out (2026-12-19) and is
-still accurate except where §0 says otherwise.
+For a new Claude session that continues the materials work from where the previous session paused. Read §00 first, then
+§0's owner decisions (§0.0, especially "Library reuse decisions"), then the rest once. §1 onwards was written at OP10's
+close-out (2026-12-19) and is still accurate except where §00 and §0 say otherwise.
+
+## 00. Pause point (2026-12-21, after CT8)
+
+The owner asked for a pause after CT8 and for this handoff. **Don't start item 2 without the owner's go-ahead**, and don't
+push without being asked.
+
+### 00.1 What is done: item 1 of the library reuse decisions (CT1-CT8, 2026-12-21)
+
+Each stage is a Cutover row group, and its details are in Materials_Codegen.md.
+
+| Stage | What | Rows |
+|---|---|---|
+| CT1 | Fit and merge guards, a single UV fetch, lighting without extensions (generator 21): about -45% compile time on the handful | — |
+| CT2 | Programs named and keyed by a hash of their text, so a generator bump recompiles only changed text (generator 22, archive 4). Runtime gates became a per-compile option, the path tracer's watch hit became a define, compiles are scheduled longest first, and the demo uses tbbmalloc | W300-W302 |
+| CT3 | DXC options and versions (report only). DXC 1.10.2611 is -8% but up to +1.1% instructions: on hold. Lifetime markers off is -25 to -40% but changes codegen and needs a GPU A/B: deferred. The DXC fork was skipped by the owner | D200, D201 |
+| CT4 | Fold programs had been compiled at 4 closures (terrain PT hit 115 s to 15 s); evaluation flattened (generator 23) | D202, D203 |
+| CT5 | `MaterialsLightingTransfer` written as flat loops; the fold's body moved into the plan-op | D204-D206 |
+| CT6 | Tree sums as flat loops; a per-program extension-kind mask (generator 24). PT hits compile 27-53% faster: the 5-closure program went from 150 s (before CT5) to 54 s | D207-D209 |
+| CT7 | The warm-cache policy moved into the module (`Materials/ProgramWarmCache.h`; host contract §3.7); files nothing names are pruned after 24 h (W299 retired) | D210, D211, W303 |
+| CT8 | The generated text folds constants and zero terms (generator 25): 12-14% less text, but no measurable compile or GPU gain and no programs merged. `SARP_PROTOCOL_PROGRAM_SET` defaults to `all` (W296 retired) | D212 |
+
+GPU A/Bs were within 3% at every stage that changed the compiled code.
+
+**Commits, all local and unpushed:**
+- ORG-Materials `main`: 7 commits, up to `30dab35`.
+- BR `meshopt_improvements`: 8 commits, up to `8d4a5a38` plus this handoff.
+- SARP `org-rebuild`: 8 commits, up to `04de8da` plus this handoff's bump.
+
+**Next free rows:** D213, W304.
+
+### 00.2 State of the machine the next session inherits
+
+- **The deployed cache is cold for materials.** Its program-set archive is from generator 20, and the shader basis predates
+  this build. Consequences:
+  - `--shaders-only` refuses until a full preprocess runs.
+  - The next full `scripts\sarp_mo2_preprocess.cmd` compiles everything, now including `skyrim_pbr`'s 384 programs.
+  - CT8 estimated **about 50 minutes** for the 384 alone (range 45-56, on 24 threads), from a real compile of 6 of them.
+  - The legacy set and the statics come on top of that. Before CT1 to CT8 they took about 2 hours (run 20261220_165411).
+  - Run it once, unattended, before any SARP timing work. That run is also the first time reachability pruning runs on the
+    real caches: check its log line ("deleted N generated files nothing names any more").
+  - The demo's archive (D196) is stale for the same reason.
+- **Some recorded usage may be lost.** CT7 moved the deployed `usage` folder aside for a test, and a launch rewrote 20 of
+  its 22 files. Three of the old copies were 8-32 bytes larger. At worst, a few variants compile on demand once.
+- **D60 is effectively constant, not intermittent.** Since at least 2026-12-20, almost every SaveLab launch, on either side,
+  logs one of D60's two messages: usually "Static scene publication remains in flight", occasionally "owned groups but no
+  selectable pages" (about 15% of launches). The gate excuses them run-wide (W87), so check that they appear on both sides.
+  It is static streaming, not materials, but it is worth a row of its own before it hides a real regression.
+- **The terrain-pt gate references are stale.** The pre side fails them too. Compare post against pre until they are retaken
+  (with D197).
+- **`build.cmd 16 all` does not build `BasicRendererDemo`.** A demo "post" side may then be the old exe (CT8 lost one stress
+  A/B to this). Build the demo target explicitly.
+- **Disk:** C: has 71 GB free. `build/materials_gate/runs` holds 195 runs (43 GB). Most of the KEEP-marked runs from before
+  CT1 are no longer cited by any open row; prune them by exact name.
+
+### 00.3 Next: item 2, the breaking API pass (owner decisions in §0.0, "Library reuse decisions")
+
+How big it is (counted at HEAD, 2026-12-21):
+- **`br_` and `br*` names:** 93 files in ORG-Materials (32 `.mtlx`, 31 `.cpp`, 18 `.h`), 64 in BR (20 `.mtlx`, 11 `.cpp`, 13
+  `.md`) and 8 in SARP (6 `.json`).
+- **Includes:** 149 files in ORG-Materials and 62 in BR include `Materials/` or `SlabCore/`.
+- **Namespaces:** `slab::mg` (50 files), `slab` (43), `materials` (39).
+
+The owner's decision is: no `br_` read alias; documents, fixtures and serialized graphs are converted; NIF payload, USD manifest and SARP static schema versions bumped.
+
+Suggested order, one step agent each, with a build and ctest between steps and the gate once at the end:
+1. **The `orgm_` rename.** It is mechanical but touches serialized data. Bump the NIF payload (60), the USD manifest (20),
+   the SARP static schema (27), and `kMaterialGraphSerialVersion` if serialized graphs store the names.
+2. **Namespace and include paths:** `org::materials` and `<ORGMaterials/...>`. Stable headers stay public, internals move to
+   `detail/`. `slab` stays the language's name.
+3. **The target split:** `ORGMaterials::Core` (no OpenRenderGraph) and `ORGMaterials::Org`. CT7's `ProgramWarmCache` is
+   already Core-clean. Do item 4's `ParallelFor` executor hook here as well.
+4. **The kind-id reservation table.**
+
+Each step that changes generated text or serialized data costs a cold recompile. Batch the steps so that the one full
+preprocess falls at the end. Then do items 3 and 4 of the reuse decisions.
+
+### 00.4 Open from the compile-time work (not started, owner's call)
+
+- **Remaining compile costs (D206, D209):**
+  - LLVM loop unrolling is still about two thirds of a 5-closure PT hit.
+  - The 5-closure base compile is 17-19 s, with 107 allocas from the fit's node-indexed form.
+  - There are per-closure loops in `MaterialsSamplingPrepare` and `MaterialsLightingEvaluate`.
+  - D209 records a trade: the original interreflection nest was the fastest on the GPU (DeferredShading 17.6 ms against 17.8-18.0) but
+    16% slower to compile.
+- **Lifetime markers off:** a GPU A/B is needed (D200). DXC 1.10.2611 is on hold (D201).
+- **Smaller items:**
+  - W300: the compile schedule's weights are estimated, not timed. Time them on the next cold preprocess.
+  - W302: the GPU test harness's DXC isn't on tbbmalloc.
+  - W303: a renderer's own generated folder is not pruned.
+  - D210: the coverage dispatch leaves out blended class 3 programs.
+  - D211: an empty `unbound` list for providers' defaults.
+- **Still open from OP11:** §0.0's 13 owner items, including D198's bisect, D197, D196 and ORG's
+  `materials/d159-resolver-hint` merge.
+
+### 00.5 How the compile-time stages ran
+
+These add to §3 and §0.4.
+
+- **No broad baselines (owner).** Iterate on compile time with a handful of programs. Use
+  `scripts\material_program_compile_time.py <program> --variants base,pt,...` (SARP), with `--dxc-args=`, `--overlay`,
+  `--keep`, `--pt-library` and `--dxc` as needed.
+  - The usual handful were a 5-closure, a 3-closure, p_4433, p_0ecb and p_d607. Their names change whenever their text
+    changes.
+  - Check instruction mix and alloca counts in the disassembly, not just time. DXC's dead-store and alloca results shift
+    with code layout, and CT6 found that a form with 770 fewer instructions ran 1.4% slower on the GPU.
+- **Gate harness:**
+  - `materials_gate.py` skips A/Bs whose two sides are identical (executables compared outside link stamps, and shader
+    trees). `--force-ab` overrides that.
+  - Deploy with `.\build.cmd 16`. Don't use `SARP_SKIP_INSTALL`, which leaves the deployed host stale.
+  - `--keep-run` needs a reason.
+- **Test setup:** set up tests that need the caches on private copies. Don't move or replace files in the deployed caches.
+- **Flaky tests under load:** `OpenRenderGraphRangePoolTests` and `OpenRenderGraphExternalResourceTests` can fail; rerun a
+  failure alone.
 
 ## 0. Pause point (2026-12-20, 03:20)
 
