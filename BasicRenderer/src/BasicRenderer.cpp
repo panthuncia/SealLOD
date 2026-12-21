@@ -50,8 +50,8 @@
 #include "Integrations/DemoSplats/BrDemoSplats.h"
 #include <Terrain/Terrain.h>
 #include <ExampleContributor/ExampleContributor.h>
-#include <Materials/MaterialKinds.h>
-#include <Materials/ProviderLibrary.h>
+#include <ORGMaterials/MaterialKinds.h>
+#include <ORGMaterials/ProviderLibrary.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
@@ -99,7 +99,7 @@
 #include <BasicRenderer/Assets/ShaderArtifactCompilation.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <CLod/CachePaths.h>
-#include <SlabCore/SlabReference.h>
+#include <ORGMaterials/Slab/SlabReference.h>
 #include <rhi_interop_dx12.h>
 #include <d3d12sdklayers.h>
 #include "Runtime/Device/RenderDeviceAccess.h"
@@ -117,14 +117,14 @@
 #include "Render/Runtime/IStatisticsService.h"
 #include <BasicRenderer/Assets/MaterialProgramBinding.h>
 #if BASICRENDERER_DEMO_HAS_MTLX
-#include <Materials/MaterialsMtlx.h>
-#include <SlabCore/MaterialCompiler.h>
-#include <SlabCore/MaterialHlsl.h>
-#include <SlabCore/MaterialProviders.h>
-#include <SlabCore/MaterialReference.h>
-#include <SlabCore/SlabFit.h>
-#include <SlabCore/SlabRecord.h>
-#include <SlabCore/SlabTables.h>
+#include <ORGMaterials/MaterialsMtlx.h>
+#include <ORGMaterials/Graph/MaterialCompiler.h>
+#include <ORGMaterials/Graph/MaterialHlsl.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
+#include <ORGMaterials/Graph/MaterialReference.h>
+#include <ORGMaterials/Slab/SlabFit.h>
+#include <ORGMaterials/Slab/SlabRecord.h>
+#include <ORGMaterials/Slab/SlabTables.h>
 #endif
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 
@@ -2179,7 +2179,7 @@ DemoLaunchDefaults ApplyDemoLaunchDefaults(std::string_view commandLine)
 // the terrain and proxy programs, against the registry with each opt-in provider library a launch may register. The log says what
 // it did; the exit code is 1 when a shader did not compile.
 #if BASICRENDERER_DEMO_HAS_MTLX
-std::shared_ptr<const ::materials::mtlx::Libraries> DemoMtlxLibraries();
+std::shared_ptr<const ::org::materials::mtlx::Libraries> DemoMtlxLibraries();
 #endif
 
 int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path& exampleProvidersShaders)
@@ -2209,14 +2209,14 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
         std::ranges::sort(files);
         for (const auto& file : files) {
             if (!libraries) break;
-            const ::materials::mtlx::LoadResult loaded = ::materials::mtlx::LoadFile(*libraries, file.string());
+            const ::org::materials::mtlx::LoadResult loaded = ::org::materials::mtlx::LoadFile(*libraries, file.string());
             ++documents;
             if (loaded.materials.empty() || loaded.HasErrors()) ++documentErrors;
             for (const auto& material : loaded.materials) {
                 if (material.proxy) continue;
                 br::assets::MaterialProgramContent content;
                 content.name = file.filename().string() + "#" + material.name;
-                content.graph = std::make_shared<const slab::mg::MaterialGraph>(material.graph);
+                content.graph = std::make_shared<const org::materials::graph::MaterialGraph>(material.graph);
                 content.options = "plain"; // as material.program compiles them
                 request.content.push_back(std::move(content));
             }
@@ -2433,12 +2433,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // Hair is an ORG module: it reaches the renderer through the module host's services, its shader interfaces (the
     // renderer's HLSL for lighting, surfaces, shadows) and its bindings (logical names and symbolic anchors to the renderer's).
     // The demo's overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1): "demo.ground", the materials module's plane
-    // source (a horizontal plane holding one slab; Materials/OverlaySources.h), MixOver. Registered before anything compiles a
+    // source (a horizontal plane holding one slab; ORGMaterials/OverlaySources.h), MixOver. Registered before anything compiles a
     // program (the hair contributor below does), so every program carries its overlay plans and every kernel composes; objects
     // opt in with material.overlay. BR_DEMO_OVERLAY_SOURCES=0 registers none (kernels without the compose step).
     if (const char* overlays = std::getenv("BR_DEMO_OVERLAY_SOURCES"); !overlays || overlays[0] != '0') {
         std::string error;
-        if (!br::render::RegisterMaterialOverlaySource(::materials::PlaneOverlaySource("demo.ground"), &error)) {
+        if (!br::render::RegisterMaterialOverlaySource(::org::materials::PlaneOverlaySource("demo.ground"), &error)) {
             spdlog::error("demo.ground overlay source: {}", error);
         }
     }
@@ -2447,14 +2447,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
     example_kinds::RegisterExampleKinds(std::filesystem::current_path() / "ExampleKindsShaders");
     spdlog::info("registered the example material kinds");
-    // The materials module's extension kinds (THIN_FILM, ANISOTROPY, F82, INTERIOR) are built in since OP10.1 (materials::RegisterShaderRoots
+    // The materials module's extension kinds (THIN_FILM, ANISOTROPY, F82, INTERIOR) are built in since OP10.1 (org::materials::RegisterShaderRoots
     // registers them for every host); registering them here as well makes them visible to anything the demo imports first.
-    ::materials::RegisterBuiltInExtensionKinds();
+    ::org::materials::RegisterBuiltInExtensionKinds();
     // The materials module's thin scattering medium (D139: THIN_MEDIUM, a closure kind with its own cover role), opt-in per host.
     // BR_DEMO_THIN_MEDIUM=0 leaves it out: the registered kinds' dispatch is then what it was before D139, so every shader is the
     // one the store already holds (the A/B of its cost on content without it).
     if (const char* thin = std::getenv("BR_DEMO_THIN_MEDIUM"); !thin || thin[0] != '0') {
-        ::materials::RegisterThinMediumKind();
+        ::org::materials::RegisterThinMediumKind();
     }
     // The example module's material providers (Plugins/ExampleMaterialProviders, OP8.3: a function, a world-planar view its own pass
     // writes and a geometry stream), opt-in: BR_DEMO_EXAMPLE_PROVIDERS=startup registers its provider library now, =late only when
@@ -3150,12 +3150,12 @@ const char* DemoStatisticalSamplingRun::PhaseName() const
     }
 
 // Script program bindings (material.program) and their providers (OP8.3): each compiles against the materials module's provider
-// registry as of the call (::materials::Providers(), which the renderer fills with its host values and the modules' libraries),
+// registry as of the call (::org::materials::Providers(), which the renderer fills with its host values and the modules' libraries),
 // noting the names its link left unbound. A registration that adds one of them (example.providers {register: true}) recompiles
 // and rebinds that material's program with its original arguments (ProviderDependents), on the registering thread.
 struct ScriptProgramBindings {
     std::mutex mutex;
-    ::materials::ProviderDependents dependents;
+    ::org::materials::ProviderDependents dependents;
     std::map<uint64_t, nlohmann::json> args; // by material name hash
     std::atomic<uint64_t> rebinds{ 0 };
     uint64_t listener = 0;
@@ -3168,12 +3168,12 @@ ScriptProgramBindings& ScriptPrograms() {
 #if BASICRENDERER_DEMO_HAS_MTLX
 // The MaterialX libraries scripted documents load against: with the terrain module's libraries (its nodes and the land blend's
 // bodies, OP9.4), so documents may use them. Null when they do not load.
-std::shared_ptr<const ::materials::mtlx::Libraries> DemoMtlxLibraries() {
+std::shared_ptr<const ::org::materials::mtlx::Libraries> DemoMtlxLibraries() {
     static const std::vector<std::filesystem::path> terrainLibraries{
         std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kProviderLibrary),
         std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kLandLibrary) };
-    static const std::shared_ptr<const ::materials::mtlx::Libraries> libraries =
-        ::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_ORGMLIB, terrainLibraries);
+    static const std::shared_ptr<const ::org::materials::mtlx::Libraries> libraries =
+        ::org::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_ORGMLIB, terrainLibraries);
     return libraries;
 }
 #endif
@@ -3184,35 +3184,35 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     const std::string file = args.value("file", std::string());
     const std::string name = args.value("name", std::string());
     if (material.empty() || file.empty()) throw std::runtime_error("material.program needs 'material' and 'file'");
-    const std::shared_ptr<const ::materials::mtlx::Libraries> libraries = DemoMtlxLibraries();
+    const std::shared_ptr<const ::org::materials::mtlx::Libraries> libraries = DemoMtlxLibraries();
     if (!libraries) throw std::runtime_error("material.program: cannot load the MaterialX libraries");
     // The module registry as of now: the renderer's host values and the modules' libraries. Before the renderer has registered
     // its own (its first content program does), the host's built-ins with what is there.
-    std::shared_ptr<const slab::mg::ProviderRegistry> registry = ::materials::Providers().Snapshot();
+    std::shared_ptr<const org::materials::graph::ProviderRegistry> registry = ::org::materials::Providers().Snapshot();
     if (!registry || !registry->Find("Pworld")) {
-        auto made = registry ? std::make_shared<slab::mg::ProviderRegistry>(*registry) : std::make_shared<slab::mg::ProviderRegistry>();
-        slab::mg::RegisterHostProviders(*made);
+        auto made = registry ? std::make_shared<org::materials::graph::ProviderRegistry>(*registry) : std::make_shared<org::materials::graph::ProviderRegistry>();
+        org::materials::graph::RegisterHostProviders(*made);
         registry = std::move(made);
     }
-    const slab::mg::ProviderRegistry& providers = *registry;
-    const ::materials::mtlx::LoadResult loaded = ::materials::mtlx::LoadFile(*libraries, file);
-    const ::materials::mtlx::LoadedMaterial* source = nullptr;
+    const org::materials::graph::ProviderRegistry& providers = *registry;
+    const ::org::materials::mtlx::LoadResult loaded = ::org::materials::mtlx::LoadFile(*libraries, file);
+    const ::org::materials::mtlx::LoadedMaterial* source = nullptr;
     for (const auto& candidate : loaded.materials) {
         if (name.empty() || candidate.name == name) {
             source = &candidate;
             break;
         }
     }
-    const auto firstError = [](const std::vector<slab::mg::Diagnostic>& diagnostics) {
+    const auto firstError = [](const std::vector<org::materials::graph::Diagnostic>& diagnostics) {
         for (const auto& d : diagnostics) {
-            if (d.severity == slab::mg::Severity::Error) return d.nodeName + ": " + d.message;
+            if (d.severity == org::materials::graph::Severity::Error) return d.nodeName + ": " + d.message;
         }
         return std::string();
     };
     if (!source) throw std::runtime_error("material.program: no material '" + name + "' in '" + file + "' " + firstError(loaded.diagnostics));
-    slab::mg::CompileOptions options;
+    org::materials::graph::CompileOptions options;
     options.tables = &slab::BakedSlabTables();
-    const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(source->graph, providers, options);
+    const org::materials::graph::CompileResult compiled = org::materials::graph::CompileMaterial(source->graph, providers, options);
     if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
     {
         // The names its link left unbound: a registration adding one rebinds the material with these arguments.
@@ -3222,7 +3222,7 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
         bindings.args[key] = args;
         bindings.dependents.Note(key, compiled.unboundNames);
         if (!bindings.listener) {
-            bindings.listener = ::materials::Providers().Listen([&renderer](const std::vector<std::string>& names) {
+            bindings.listener = ::org::materials::Providers().Listen([&renderer](const std::vector<std::string>& names) {
                 auto& b = ScriptPrograms();
                 std::vector<nlohmann::json> again;
                 {
@@ -3250,7 +3250,7 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     };
     // materials_program_host.hlsli's procedural texture (MaterialsCodegenGpuTests' TestTexel), at a coordinate the reference
     // has already addressed.
-    const slab::mg::TexelFixture proceduralTexels = [fnv](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
+    const org::materials::graph::TexelFixture proceduralTexels = [fnv](const org::materials::graph::TextureQuery& q) -> std::optional<std::array<double, 4>> {
         const double k = [](double x) { return x - std::floor(x); }(static_cast<double>(static_cast<float>(fnv(q.file) % 997u + 1u) * 0.618034f));
         const double tau = 6.28318530718, a = q.uv[0] - std::floor(q.uv[0]), b = q.uv[1] - std::floor(q.uv[1]);
         return std::array<double, 4>{ 0.5 + 0.35 * std::sin(tau * (a + k)), 0.5 + 0.35 * std::cos(tau * (b + 0.5 * k)),
@@ -3259,17 +3259,17 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     if (const std::string expect = args.value("expect", std::string()); !expect.empty()) {
         std::ofstream csv(expect, std::ios::trunc);
         csv << "u,v,header,closures,base_r,base_g,base_b,roughness,spec_r,spec_g,spec_b\n";
-        const slab::mg::GeneratedProgram generated = slab::mg::GenerateProgramHlsl(*compiled.program, providers, br::render::MaterialProgramHlslOptions());
+        const org::materials::graph::GeneratedProgram generated = org::materials::graph::GenerateProgramHlsl(*compiled.program, providers, br::render::MaterialProgramHlslOptions());
         const uint32_t kGrid = std::clamp(args.value("expect_grid", 64u), 2u, 256u);
         for (uint32_t j = 0; j < kGrid; ++j) {
             for (uint32_t i = 0; i < kGrid; ++i) {
                 const double u = (i + 0.5) / kGrid, v = (j + 0.5) / kGrid;
-                slab::mg::ReferenceInputs inputs;
+                org::materials::graph::ReferenceInputs inputs;
                 for (const auto& input : generated.inputs) {
-                    if (input.type == slab::mg::BaseType::Vector2) inputs.sample.values[input.name] = slab::mg::Value::Vector2(u, v);
+                    if (input.type == org::materials::graph::BaseType::Vector2) inputs.sample.values[input.name] = org::materials::graph::Value::Vector2(u, v);
                 }
                 inputs.texels = proceduralTexels;
-                const auto form = slab::mg::FitForm(*compiled.program, compiled.instance, providers, &slab::BakedSlabTables(), inputs);
+                const auto form = org::materials::graph::FitForm(*compiled.program, compiled.instance, providers, &slab::BakedSlabTables(), inputs);
                 if (!form) continue;
                 slab::RecordSurface surface;
                 surface.form = slab::ApplyFitPlan(slab::BakedSlabTables(), *form, compiled.program->fits.front().plan);
@@ -3287,20 +3287,20 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     binding.material = material;
     binding.program = compiled.program;
     binding.instance = compiled.instance;
-    binding.source = slab::mg::GenerateProgramHlsl(*compiled.program, providers, br::render::MaterialProgramHlslOptions());
+    binding.source = org::materials::graph::GenerateProgramHlsl(*compiled.program, providers, br::render::MaterialProgramHlslOptions());
     if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
     // Known usage (OP9.7): the document's graph, compiled with default options ("plain"), so the demo's preprocess compiles it.
-    binding.sourceGraph = std::make_shared<const slab::mg::MaterialGraph>(source->graph);
+    binding.sourceGraph = std::make_shared<const org::materials::graph::MaterialGraph>(source->graph);
     binding.compileOptions = "plain";
     // The displacement's bound is the program's own, from its slice over the instance's values (ProgramRuntime::DisplacementBound):
     // no argument.
     // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the
     // reference reads through their CPU twin. `mask_size` (default 256) squared texels.
-    if (compiled.program->alphaMode == slab::mg::AlphaMode::Mask && compiled.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {
+    if (compiled.program->alphaMode == org::materials::graph::AlphaMode::Mask && compiled.program->coverage.cls == org::materials::graph::CoverageClass::Bakeable) {
         const uint32_t size = std::clamp(args.value("mask_size", 256u), 4u, 4096u);
         const auto start = std::chrono::steady_clock::now();
-        auto mask = std::make_shared<slab::mg::CoverageMask>(
-            slab::mg::BakeCoverageMask(*compiled.program, compiled.instance, providers, proceduralTexels, { size, size }));
+        auto mask = std::make_shared<org::materials::graph::CoverageMask>(
+            org::materials::graph::BakeCoverageMask(*compiled.program, compiled.instance, providers, proceduralTexels, { size, size }));
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         if (mask->ok) spdlog::info("material.program: '{}' coverage baked into a {}x{} mask ({}) in {:.1f} ms", source->name, size, size, mask->wrap ? "wrap" : "clamp", ms);
         else spdlog::error("material.program: '{}' coverage does not bake: {}", source->name, mask->reason);
@@ -3730,7 +3730,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             return nlohmann::json{ { "posted", true }, { "object", object }, { "slot", slot } };
         });
         // material.overlay {object | id, source, policy, weight, offset, band, thickness, source_a, source_b | clear:true}:
-        // opts objects into an overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1; Materials/OverlaySources.h), or
+        // opts objects into an overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1; ORGMaterials/OverlaySources.h), or
         // out (clear). `object` and `id` name objects as material.instance's do. policy "constant" (w = weight), "height"
         // (w = weight * saturate((d - offset) / band), d the depth below the source's surface) or "view_depth" (the same ramp of
         // the depth behind the source's surface along the view: Community Shaders' look, OP7.6b). light_at_source: the composed
@@ -3738,18 +3738,18 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
         // term is gone (OP7.6, owner answer 4): height_scale is refused.
         // source_a, source_b: the source's parameters (demo.ground: A = (height, roughness, sample normal > 0.5), B = base colour).
         m_commands.Register("material.overlay", [&renderer](const br::diagnostics::ControlRequest& request) {
-            std::shared_ptr<::materials::OverlayBinding> binding;
+            std::shared_ptr<::org::materials::OverlayBinding> binding;
             if (!request.args.value("clear", false)) {
-                binding = std::make_shared<::materials::OverlayBinding>();
+                binding = std::make_shared<::org::materials::OverlayBinding>();
                 binding->source = request.args.value("source", std::string("demo.ground"));
                 if (!br::render::MaterialOverlaySources()->Find(binding->source))
                     throw std::runtime_error("material.overlay: no overlay source '" + binding->source + "'");
                 const std::string policy = request.args.value("policy", std::string("constant"));
-                if (policy == "constant") binding->policy = ::materials::OverlayPolicy::Constant;
-                else if (policy == "height") binding->policy = ::materials::OverlayPolicy::Height;
-                else if (policy == "view_depth") binding->policy = ::materials::OverlayPolicy::ViewDepth;
+                if (policy == "constant") binding->policy = ::org::materials::OverlayPolicy::Constant;
+                else if (policy == "height") binding->policy = ::org::materials::OverlayPolicy::Height;
+                else if (policy == "view_depth") binding->policy = ::org::materials::OverlayPolicy::ViewDepth;
                 else throw std::runtime_error("material.overlay: policy is 'constant', 'height' or 'view_depth'");
-                if (request.args.value("light_at_source", false)) binding->flags |= ::materials::kOverlayFlagLightAtSource;
+                if (request.args.value("light_at_source", false)) binding->flags |= ::org::materials::kOverlayFlagLightAtSource;
                 binding->weight = request.args.value("weight", 1.0f);
                 binding->offset = request.args.value("offset", 0.0f);
                 binding->band = request.args.value("band", 0.0f);

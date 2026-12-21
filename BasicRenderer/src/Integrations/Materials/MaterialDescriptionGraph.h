@@ -1,7 +1,7 @@
 #pragma once
 
 // Converts a MaterialDescription to a material graph: one call of the material library's orgm_openpbr_surface
-// (docs/material/Materials_Cutover.md stage 1, decision C1; SlabCore/MaterialLibrary.h). It reads the description the way
+// (docs/material/Materials_Cutover.md stage 1, decision C1; ORGMaterials/Graph/MaterialLibrary.h). It reads the description the way
 // the old SlabGraph lowering (deleted in stage 14e) did, so the two agreed on every closure parameter, weight and coverage,
 // with the differences Materials_Cutover.md §5 lists (vertex colour, normal scale, occlusion strength, the base colour alpha
 // channel).
@@ -16,9 +16,9 @@
 #include <string>
 #include <vector>
 
-#include "SlabCore/MaterialGraph.h"
-#include "SlabCore/MaterialLibrary.h"
-#include "MaterialsSkyrim/SkyrimMaterial.h"
+#include <ORGMaterials/Graph/MaterialGraph.h>
+#include <ORGMaterials/Graph/MaterialLibrary.h>
+#include <ORGMaterials/Skyrim/SkyrimMaterial.h>
 
 struct MaterialDescription;
 struct MaterialGraphSource;
@@ -87,12 +87,12 @@ namespace br::materials {
 	// The terrain program's graph in a form (default: the run's, BrTerrainMaterialFormInUse): the module's document (BrTerrain.h
 	// BrTerrainMaterialGraph) with the row's instance values set on its constant nodes (terrain_set, sample_flags,
 	// displacement_min, displacement_max; terrain::kMaterialConstants). Throws when the document does not load.
-	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain);
-	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain, TerrainMaterialForm form);
+	org::materials::graph::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain);
+	org::materials::graph::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain, TerrainMaterialForm form);
 
 	struct MaterialDescriptionGraph {
-		slab::mg::MaterialGraph graph;
-		slab::mg::library::OpenPBRSurfaceArguments arguments; // what the graph was built from (defaults for terrain)
+		org::materials::graph::MaterialGraph graph;
+		org::materials::graph::library::OpenPBRSurfaceArguments arguments; // what the graph was built from (defaults for terrain)
 		bool terrain = false; // the terrain program's graph (a SarpTerrain description; BuildTerrainMaterialGraph)
 		std::string error;    // a terrain description whose document did not load (gaps holds no bit for it: the row binds its proxy)
 		uint32_t gaps = 0;                                     // DescriptionGraphGap bits
@@ -108,7 +108,7 @@ namespace br::materials {
 	// (BuildGltfMaterial). Each texture slot's key resolves to its asset, which names the texture as a description's slot does
 	// (the asset's file, else its address) in the asset's colour space; a key with no asset is an absent texture. `arguments` is
 	// the material's proxy arguments (GltfProxyArguments).
-	// A network source (OP9.6, a UsdShade network read by the USD importer) builds slab::mg::BuildSurfaceNetwork's graph, each
+	// A network source (OP9.6, a UsdShade network read by the USD importer) builds org::materials::graph::BuildSurfaceNetwork's graph, each
 	// image's file renamed to its asset's (as a glTF slot is), its colour space the asset's; a document source builds the material
 	// LoadMaterialDocument loads. Either takes its two-sidedness and its proxy arguments from the row's description
 	// (MaterialGraphSource::row); a network the walker refuses, or a document that does not load, leaves `error` set and the graph
@@ -120,7 +120,7 @@ namespace br::materials {
 	// material is (BrTerrain.h). Each document is loaded once a run; `material` empty takes its first material. `error` holds the
 	// loader's diagnostics when the material does not load (or the build has no MaterialX).
 	struct MaterialDocumentGraph {
-		std::shared_ptr<const slab::mg::MaterialGraph> graph;
+		std::shared_ptr<const org::materials::graph::MaterialGraph> graph;
 		std::string error;
 	};
 	MaterialDocumentGraph LoadMaterialDocument(const std::string& document, const std::string& material);
@@ -131,8 +131,8 @@ namespace br::materials {
 		std::string file;
 		bool srgb = false;
 	};
-	std::vector<MaterialGraphImage> MaterialGraphImages(const slab::mg::MaterialGraph& graph);
-	// The named streams a MaterialX document's material reads (its geompropvalue nodes, slab::mg::DeriveMaterialRowTraits), for
+	std::vector<MaterialGraphImage> MaterialGraphImages(const org::materials::graph::MaterialGraph& graph);
+	// The named streams a MaterialX document's material reads (its geompropvalue nodes, org::materials::graph::DeriveMaterialRowTraits), for
 	// an importer to extract from the mesh; empty when the document does not load.
 	std::vector<std::string> MaterialDocumentStreams(const std::string& document, const std::string& material);
 
@@ -142,7 +142,7 @@ namespace br::materials {
 	// description does not carry the NIF's type and flags). skyrim_default's graph for the result equals the description's
 	// (MaterialDescriptionGraphTests "skyrim"). Empty for what the block cannot state: terrain, a registered closure kind,
 	// additional textures. `textures` (optional) receives the graph's file names, as MaterialDescriptionGraph::textures.
-	std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> SkyrimArgumentsFromDescription(const MaterialDescription& description,
+	std::optional<org::materials::skyrim::SkyrimMaterialArguments> SkyrimArgumentsFromDescription(const MaterialDescription& description,
 		std::map<std::string, std::shared_ptr<TextureAsset>>* textures = nullptr);
 
 	// The renderer setting that turns on Q8's soft-light transmission for Skyrim sources (OP11.4b, off by default; registered from
@@ -150,8 +150,8 @@ namespace br::materials {
 	inline constexpr const char* kSkyrimSoftLightTransmissionSetting = "skyrimSoftLightTransmission";
 	// The shader part a material is made with: `shader`, but under the test switch BR_TEST_SKYRIM_4B_OFF=1 an ENVMAP type lowers as
 	// DEFAULT (OP11.4a's lowering), as the switch drops the rest of OP11.4b's inputs from the surface part.
-	slab::mg::library::skyrim::ShaderInputs SkyrimShaderForTest(const slab::mg::library::skyrim::ShaderInputs& shader);
-	// Whether a lighting shader part's flag traits (slab::mg::library::skyrim::SkyrimRowFlagsFor) replace the description's: not
+	org::materials::skyrim::ShaderInputs SkyrimShaderForTest(const org::materials::skyrim::ShaderInputs& shader);
+	// Whether a lighting shader part's flag traits (org::materials::skyrim::SkyrimRowFlagsFor) replace the description's: not
 	// under BR_TEST_SKYRIM_4B_OFF=1.
 	bool SkyrimRowFlagsApply();
 

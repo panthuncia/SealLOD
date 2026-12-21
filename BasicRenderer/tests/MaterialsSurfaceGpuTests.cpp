@@ -43,24 +43,24 @@
 
 #include <ExampleMaterialKinds/ExampleKinds.h>
 
-#include "Materials/MaterialsMtlx.h"
-#include "Materials/OverlaySources.h"
-#include "SlabCore/MaterialCompiler.h"
-#include "SlabCore/MaterialHlsl.h"
-#include "SlabCore/MaterialProgram.h"
-#include "SlabCore/MaterialProviders.h"
-#include "SlabCore/ParallelFor.h"
-#include "SlabCore/SlabFit.h"
-#include "SlabCore/SlabKinds.h"
-#include "SlabCore/SlabNormalForm.h"
-#include "SlabCore/SlabRecord.h"
-#include "SlabCore/SlabStorage.h"
-#include "SlabCore/SlabTables.h"
+#include <ORGMaterials/MaterialsMtlx.h>
+#include <ORGMaterials/OverlaySources.h>
+#include <ORGMaterials/Graph/MaterialCompiler.h>
+#include <ORGMaterials/Graph/MaterialHlsl.h>
+#include <ORGMaterials/Graph/MaterialProgram.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
+#include <ORGMaterials/Slab/ParallelFor.h>
+#include <ORGMaterials/Slab/SlabFit.h>
+#include <ORGMaterials/Slab/SlabKinds.h>
+#include <ORGMaterials/Slab/SlabNormalForm.h>
+#include <ORGMaterials/Slab/SlabRecord.h>
+#include <ORGMaterials/Slab/SlabStorage.h>
+#include <ORGMaterials/Slab/SlabTables.h>
 
 using namespace slab_gpu_test;
 using namespace slab;
-using namespace slab::mg;
-namespace mtlx = materials::mtlx;
+using namespace org::materials::graph;
+namespace mtlx = org::materials::mtlx;
 
 namespace {
 
@@ -1472,12 +1472,12 @@ namespace {
 		}
 	}
 
-	// Overlay weight policies (OP7.1; Materials/OverlaySources.h): surfaceOverlayPolicy.hlsli against OverlayWeight over sweeps of
+	// Overlay weight policies (OP7.1; ORGMaterials/OverlaySources.h): surfaceOverlayPolicy.hlsli against OverlayWeight over sweeps of
 	// the distance, both policies, with and without a band. The weight is what the compose pass composes with, so its endpoints
 	// (0 and 1 at the band's ends, the step without a band) are exact.
 	void TestPolicy() {
 		struct Case {
-			materials::OverlayPolicy policy;
+			org::materials::OverlayPolicy policy;
 			float weight, offset, band, distance;
 			std::array<float, 3> normal{0.0f, 1.0f, 0.0f}, view{0.0f, 1.0f, 0.0f};
 		};
@@ -1486,17 +1486,17 @@ namespace {
 			for (const float offset : {0.0f, -band, 0.25f}) {
 				for (int k = 0; k <= 64; ++k) {
 					const float d = -12.0f + 24.0f * static_cast<float>(k) / 64.0f;
-					cases.push_back({materials::OverlayPolicy::Height, 1.0f, offset, band, d});
-					cases.push_back({materials::OverlayPolicy::Height, 0.6f, offset, band, d * 0.05f});
+					cases.push_back({org::materials::OverlayPolicy::Height, 1.0f, offset, band, d});
+					cases.push_back({org::materials::OverlayPolicy::Height, 0.6f, offset, band, d * 0.05f});
 				}
 			}
 		}
 		for (const float w : {0.0f, 0.3f, 1.0f, 1.5f, -0.5f}) {
-			cases.push_back({materials::OverlayPolicy::Constant, w, 0.0f, 1.0f, 3.0f});
+			cases.push_back({org::materials::OverlayPolicy::Constant, w, 0.0f, 1.0f, 3.0f});
 		}
 		// The band's ends exactly.
-		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 0.0f});
-		cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 10.0f});
+		cases.push_back({org::materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 0.0f});
+		cases.push_back({org::materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 10.0f});
 		// The view-depth policy (OP7.6b, R4): sloped sources, oblique and grazing views, views from below the source's plane.
 		const auto unit = [](float x, float y, float z) {
 			const float l = std::sqrt(x * x + y * y + z * z);
@@ -1509,9 +1509,9 @@ namespace {
 			for (const auto &view : views) {
 				for (int k = 0; k <= 16; ++k) {
 					const float d = -2.0f + 4.0f * static_cast<float>(k) / 16.0f;
-					cases.push_back({materials::OverlayPolicy::ViewDepth, 1.0f, 0.0f, 1.0f, d, normal, view});
-					cases.push_back({materials::OverlayPolicy::ViewDepth, 0.7f, -0.25f, 0.25f, d, normal, view});
-					cases.push_back({materials::OverlayPolicy::Height, 1.0f, 0.0f, 1.0f, d, normal, view});
+					cases.push_back({org::materials::OverlayPolicy::ViewDepth, 1.0f, 0.0f, 1.0f, d, normal, view});
+					cases.push_back({org::materials::OverlayPolicy::ViewDepth, 0.7f, -0.25f, 0.25f, d, normal, view});
+					cases.push_back({org::materials::OverlayPolicy::Height, 1.0f, 0.0f, 1.0f, d, normal, view});
 				}
 			}
 		}
@@ -1529,13 +1529,13 @@ namespace {
 		for (uint32_t i = 0; i < n; ++i) {
 			const Case &c = cases[i];
 			const float cpu =
-				materials::OverlayWeight(c.policy, c.weight, c.offset, c.band, materials::OverlayPolicyDistance(c.policy, c.distance, c.normal, c.view));
+				org::materials::OverlayWeight(c.policy, c.weight, c.offset, c.band, org::materials::OverlayPolicyDistance(c.policy, c.distance, c.normal, c.view));
 			const float gpu = std::bit_cast<float>(out[i]);
 			exact += gpu == cpu ? 1u : 0u;
 			e.Add(std::abs(static_cast<double>(gpu) - cpu), std::format("case {} (d {}, band {})", i, c.distance, c.band));
 			// The endpoints are exact for a given distance; the view-depth distance is a division (DXIL's fdiv is not IEEE exact), so a
 			// sample whose distance lands on the band's end may round either side by an ulp: held to the tolerance below instead.
-			if (c.policy != materials::OverlayPolicy::ViewDepth && (cpu == 0.0f || cpu == 1.0f) && gpu != cpu) {
+			if (c.policy != org::materials::OverlayPolicy::ViewDepth && (cpu == 0.0f || cpu == 1.0f) && gpu != cpu) {
 				Fail(std::format("policy {}: an endpoint differs (GPU {}, CPU {})", i, gpu, cpu));
 			}
 		}

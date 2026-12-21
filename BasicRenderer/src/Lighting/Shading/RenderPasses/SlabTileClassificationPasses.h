@@ -24,7 +24,7 @@
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include "Pipeline/PassSupport/PassRevision.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include <Materials/Materials.h>
+#include <ORGMaterials/Materials.h>
 
 namespace br::render::slab_tiles {
 

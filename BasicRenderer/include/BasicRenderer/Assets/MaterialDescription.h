@@ -15,9 +15,9 @@
 
 class TextureAsset;
 
-namespace slab::mg::library::skyrim {
-    struct ShaderInputs;              // MaterialsSkyrim/SkyrimMaterial.h
-    struct CommunityShadersPbrInputs; // MaterialsSkyrim/SkyrimMaterial.h
+namespace org::materials::skyrim {
+    struct ShaderInputs;              // ORGMaterials/Skyrim/SkyrimMaterial.h
+    struct CommunityShadersPbrInputs; // ORGMaterials/Skyrim/SkyrimMaterial.h
 }
 
 enum class MaterialModel : uint32_t {
@@ -88,7 +88,7 @@ struct SkyrimTextureBindings {
 
 // A texture a slab program binds beyond the fixed slots and the OpenPBR coat/fuzz textures: published in the material's
 // binding span (Slab_Implementation_Plan.md P3.3) under `role`, a value in [8, 32) the program assigns
-// (::materials::kMaterialBindingRoleFirstAdditional). Streamed like every material texture.
+// (::org::materials::kMaterialBindingRoleFirstAdditional). Streamed like every material texture.
 struct MaterialAdditionalTexture {
     std::uint32_t role = 8;
     bool color = false; // loaded as colour (sRGB) rather than data
@@ -170,7 +170,7 @@ inline void BuildMaterialUvTransformGpu(const MaterialUvTransform& transform, Di
     offset = transform.offset;
 }
 
-// A registered closure kind for the material's base (P5b.5; Materials/MaterialKinds.h): the kind's name (its SLAB_CLOSURE_KIND_
+// A registered closure kind for the material's base (P5b.5; ORGMaterials/MaterialKinds.h): the kind's name (its SLAB_CLOSURE_KIND_
 // suffix, e.g. "EXTERNAL_DIFFUSE") and constant parameters it encodes into its 16-byte record. Empty name: the base is a Slab
 // closure. A name no module registered renders as a Slab closure (MaterialDescriptionGraph).
 struct MaterialExtensionKind {
@@ -236,10 +236,10 @@ struct MaterialDescription {
     // lighting attributes), carried with the description through a host's edits so Material::CreateSkyrimShared makes the source
     // with it. Null: none known (the library lowers the surface part alone). Not serialized with the description: the NIF payload
     // and the USD manifest store it in the Skyrim source written beside the description, and set it again on read.
-    std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs> skyrimShader;
+    std::shared_ptr<const org::materials::skyrim::ShaderInputs> skyrimShader;
     // The Skyrim library's raw Community Shaders PBR record (OP11.5b; the block's `pbr` part), carried as skyrimShader is: null
     // without one. Not serialized with the description: the payload and the manifest store it in the Skyrim source.
-    std::shared_ptr<const slab::mg::library::skyrim::CommunityShadersPbrInputs> skyrimPbr;
+    std::shared_ptr<const org::materials::skyrim::CommunityShadersPbrInputs> skyrimPbr;
 };
 
 inline OpenPBRMaterialParameters TranslateLegacyMaterialDescriptionToOpenPBR(const MaterialDescription& desc) {

@@ -5,9 +5,9 @@
 // the baked tables). SlabKindGenericTests checks them on the CPU; BasicRenderer's SlabKindGenericGpuTests and MaterialsSurfaceGpuTests
 // register them and compare their HLSL twins (TestKinds/testRipple.hlsli, TestKinds/testVeil.hlsli beside this file) on WARP.
 
-#include <SlabCore/SlabKinds.h>
-#include <SlabCore/SlabSurface.h>
-#include <SlabCore/SlabTables.h>
+#include <ORGMaterials/Slab/SlabKinds.h>
+#include <ORGMaterials/Slab/SlabSurface.h>
+#include <ORGMaterials/Slab/SlabTables.h>
 
 #include <algorithm>
 #include <bit>

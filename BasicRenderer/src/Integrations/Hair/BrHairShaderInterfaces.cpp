@@ -1,8 +1,8 @@
 #include "Integrations/Hair/BrHairShaderInterfaces.h"
 
 #include "Hair/HairExtension.h"
-#include <Materials/Materials.h>
-#include <Materials/SurfaceContract.h>
+#include <ORGMaterials/Materials.h>
+#include <ORGMaterials/SurfaceContract.h>
 
 #include <BasicRenderer/Assets/ContributorProgram.h>
 #include "Integrations/Materials/BrSurfaceNames.h"
@@ -60,12 +60,12 @@ constexpr std::pair<uint32_t, uint32_t> kMip0 = { 0u, 1u };
 constexpr const char* kSurfaceRole = "br.hair.surface";
 constexpr const char* kEmissionRole = "br.hair.emission";
 
-// The surface path's material (hairResolve.hlsl's placeholder) as br_openpbr_surface: base colour 1 times vertex colour (the
+// The surface path's material (hairResolve.hlsl's placeholder) as orgm_openpbr_surface: base colour 1 times vertex colour (the
 // groom's colour), roughness and occlusion from the surface role, emission from the emission role, F0 0.04, opaque. The
 // values are the sample's, so one program serves every groom.
-slab::mg::library::OpenPBRSurfaceArguments HairArguments()
+org::materials::graph::library::OpenPBRSurfaceArguments HairArguments()
 {
-    slab::mg::library::OpenPBRSurfaceArguments a;
+    org::materials::graph::library::OpenPBRSurfaceArguments a;
     a.name = "br.hair";
     a.baseColor = { 1.0, 1.0, 1.0 };
     a.vertexColor = true;
@@ -80,7 +80,7 @@ slab::mg::library::OpenPBRSurfaceArguments HairArguments()
     a.occlusionTexture.file = kSurfaceRole;
     a.occlusionTexture.channels = { 1, 1, 1, 1 };
     a.occlusionStrength = 1.0;
-    a.alphaMode = slab::mg::AlphaMode::Opaque;
+    a.alphaMode = org::materials::graph::AlphaMode::Opaque;
     a.twoSided = false;
     return a;
 }
@@ -104,8 +104,8 @@ std::vector<std::pair<std::string, std::string>> HairProgramDefines()
     // records (host.options.records false).
     br::render::ContributorProgramHost host = br::render::GetContributorProgramHost();
     host.options.usageName = "hair";
-    const ::materials::ContributorProgram program =
-        ::materials::RegisterContributorProgram(slab::mg::library::BuildOpenPBRSurface(HairArguments()), *host.providers, host.options);
+    const ::org::materials::ContributorProgram program =
+        ::org::materials::RegisterContributorProgram(org::materials::graph::library::BuildOpenPBRSurface(HairArguments()), *host.providers, host.options);
     if (!program.ok) {
         spdlog::warn("hair: no material program ({}); the resolve writes the sample's values", program.error);
         return {};
@@ -205,7 +205,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         surfaceWrite.include = "HairHost/hairSurfaceWrite.hlsli";
         // The surface through materials.surface.write (MaterialsShaders/include/materialSurfaceWrite.hlsli) under BasicRenderer's
         // surface names (W13), and the depth hair writes itself.
-        surfaceWrite.resources = ::materials::surface::WriteInterfaceResources(br::render::BrSurfaceHostNaming());
+        surfaceWrite.resources = ::org::materials::surface::WriteInterfaceResources(br::render::BrSurfaceHostNaming());
         surfaceWrite.resources.insert(surfaceWrite.resources.end(), {
             Resource(Builtin::PrimaryCamera::LinearDepthMap, ShaderInterfaceAccess::UnorderedAccess, false, kMip0),
             Uav(Builtin::PrimaryCamera::ProjectedDepthTexture),
@@ -216,11 +216,11 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         surfaceWrite.defines = HairProgramDefines();
         if (!surfaceWrite.defines.empty()) {
             surfaceWrite.resources.insert(surfaceWrite.resources.end(), {
-                Srv(::materials::res::Slab::GgxAlbedo),
-                Srv(::materials::res::Slab::FonAlbedo),
-                Srv(::materials::res::Slab::SpecularMoments),
-                Srv(::materials::res::Slab::FuzzTable),
-                Srv(::materials::res::Slab::DielectricAlbedo),
+                Srv(::org::materials::res::Slab::GgxAlbedo),
+                Srv(::org::materials::res::Slab::FonAlbedo),
+                Srv(::org::materials::res::Slab::SpecularMoments),
+                Srv(::org::materials::res::Slab::FuzzTable),
+                Srv(::org::materials::res::Slab::DielectricAlbedo),
             });
         }
         service.RegisterInterface(std::move(surfaceWrite));

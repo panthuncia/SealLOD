@@ -19,8 +19,8 @@
 #include "Resources/PixelBuffer.h"
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
-#include <Materials/ClosureLighting.h>
-#include <Materials/SurfaceContract.h>
+#include <ORGMaterials/ClosureLighting.h>
+#include <ORGMaterials/SurfaceContract.h>
 #include "Integrations/Materials/BrSurfaceNames.h"
 
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
@@ -91,7 +91,7 @@ public:
             Builtin::Light::DirectionalLightCascadeBuffer,
             Builtin::Noise::BlueNoise2D);
         // Hits are lit through the shared slab closure API: the tables.
-        ::materials::DeclareClosureLighting(builder, { .surface = false });
+        ::org::materials::DeclareClosureLighting(builder, { .surface = false });
         if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
         // Materials seen in reflections ask for their mips like any others.
         builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
@@ -111,7 +111,7 @@ public:
             return bindings;
         }
         // The program hits' shade: the hit surface under the surface's names.
-        for (const std::string_view plane : ::materials::surface::TargetNames(::materials::surface::kLightingRead, br::render::BrSurfaceHostNaming())) {
+        for (const std::string_view plane : ::org::materials::surface::TargetNames(::org::materials::surface::kLightingRead, br::render::BrSurfaceHostNaming())) {
             const std::string host = br::render::BrRayHitResourceName(plane);
             if (host == plane) {
                 builder.ShaderResource(plane);

@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include <SlabCore/MaterialProviders.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
 #include <Terrain/Terrain.h>
 
 #include "Integrations/Materials/Programs/BrProviderResources.h"
@@ -37,10 +37,10 @@ namespace br::render {
 		};
 		const Layout& RecordLayout() {
 			static const Layout layout = [] {
-				auto fields = slab::mg::ParseRecordSchema(kRecordSchema);
+				auto fields = org::materials::graph::ParseRecordSchema(kRecordSchema);
 				if (!fields) throw std::logic_error("terrain.layers: the record schema does not parse");
 				Layout l;
-				l.stride = slab::mg::LayoutRecord(*fields);
+				l.stride = org::materials::graph::LayoutRecord(*fields);
 				for (const auto& f : *fields) {
 					if (f.name == "slot") l.slot = f.word;
 					else if (f.name == "layer") l.layer = f.word;

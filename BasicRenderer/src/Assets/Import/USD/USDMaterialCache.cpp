@@ -130,12 +130,12 @@ bool ReadMaterial(Reader& in, MaterialDescription& value) {
 
 // The source (version 13): its kind, then the network (name, type, interface inputs, outputs, nodes) and its shader node, or
 // the document and material.
-void WriteInput(Writer& out, const slab::mg::ProceduralInput& in) {
+void WriteInput(Writer& out, const org::materials::graph::ProceduralInput& in) {
 	out.String(in.name); out.String(in.type); out.Pod(in.hasValue); out.Vector(in.value); out.String(in.text); out.Pod(in.node);
 	out.String(in.output); out.String(in.interfaceName); out.String(in.colorspace);
 }
 
-bool ReadInput(Reader& in, slab::mg::ProceduralInput& value) {
+bool ReadInput(Reader& in, org::materials::graph::ProceduralInput& value) {
 	return in.String(value.name) && in.String(value.type) && in.Pod(value.hasValue) && in.Vector(value.value) && value.value.size() <= 16u &&
 		in.String(value.text) && in.Pod(value.node) && in.String(value.output) && in.String(value.interfaceName) && in.String(value.colorspace);
 }
@@ -144,11 +144,11 @@ void WriteSource(Writer& out, const MaterialGraphSource& source) {
 	out.Pod(source.kind);
 	if (source.kind == MaterialGraphSourceKind::Skyrim) { // version 17
 		std::string bytes;
-		slab::mg::library::skyrim::WriteSkyrimMaterialArguments(source.skyrim, bytes);
+		org::materials::skyrim::WriteSkyrimMaterialArguments(source.skyrim, bytes);
 		out.String(bytes);
 		return;
 	}
-	const slab::mg::ProceduralGraph& g = source.network;
+	const org::materials::graph::ProceduralGraph& g = source.network;
 	out.String(g.name); out.String(g.type);
 	out.Pod(static_cast<std::uint32_t>(g.inputs.size()));
 	for (const auto& input : g.inputs) WriteInput(out, input);
@@ -173,10 +173,10 @@ bool ReadSource(Reader& in, MaterialGraphSource& source) {
 	if (!in.Pod(source.kind)) return false;
 	if (source.kind == MaterialGraphSourceKind::Skyrim) {
 		std::string bytes;
-		return in.String(bytes) && slab::mg::library::skyrim::ReadSkyrimMaterialArguments(bytes, source.skyrim);
+		return in.String(bytes) && org::materials::skyrim::ReadSkyrimMaterialArguments(bytes, source.skyrim);
 	}
 	if (source.kind != MaterialGraphSourceKind::Network && source.kind != MaterialGraphSourceKind::Document) return false;
-	slab::mg::ProceduralGraph& g = source.network;
+	org::materials::graph::ProceduralGraph& g = source.network;
 	std::uint32_t count = 0;
 	if (!in.String(g.name) || !in.String(g.type) || !in.Pod(count) || count > kMaxItems) return false;
 	g.inputs.resize(count);

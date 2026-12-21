@@ -2,7 +2,7 @@
 #define HOST_MATERIALS_TERRAIN_OVERLAY_SOURCE_HLSLI
 
 // The terrain overlay source (Materials_Overhaul_Plan.md §7, OP7.4): a Field source BasicRenderer's terrain integration
-// registers as "terrain" (BrTerrain.cpp). Its two functions (Materials/OverlaySources.h; OP7.6's R1: the weight first):
+// registers as "terrain" (BrTerrain.cpp). Its two functions (ORGMaterials/OverlaySources.h; OP7.6's R1: the weight first):
 //   distance  the sample's depth below the terrain: the base surface's height (TerrainSampleSurfaceHeight) plus the terrain's
 //             blend height (its layers' geometric height, TerrainSampleGeometricHeight*, times a.y), minus the sample's height;
 //             the normal the base surface's (the view-depth policy's local plane)

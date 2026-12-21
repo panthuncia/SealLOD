@@ -7,11 +7,11 @@ built §1-7; stage 2 added derivatives (§8), the budget fit (§9) and reports (
 
 | File | Contents |
 |---|---|
-| `SlabCore/include/SlabCore/MaterialProgram.h`, `src/MaterialProgram.cpp` | `Program`, `Instance`, constant layouts and their packing, `InstantiateProgram`, `DescribeProgram`, budget presets |
-| `SlabCore/include/SlabCore/MaterialCompiler.h`, `src/MaterialCompiler.cpp` | `CompileMaterial`, `RebuildInstance`, families, `CheckEquivalence` |
-| `SlabCore/include/SlabCore/MaterialDerivatives.h`, `src/MaterialDerivatives.cpp` | The derivative plan and the CPU gradient evaluator (§8) |
+| `SlabCore/include/ORGMaterials/Graph/MaterialProgram.h`, `src/MaterialProgram.cpp` | `Program`, `Instance`, constant layouts and their packing, `InstantiateProgram`, `DescribeProgram`, budget presets |
+| `SlabCore/include/ORGMaterials/Graph/MaterialCompiler.h`, `src/MaterialCompiler.cpp` | `CompileMaterial`, `RebuildInstance`, families, `CheckEquivalence` |
+| `SlabCore/include/ORGMaterials/Graph/MaterialDerivatives.h`, `src/MaterialDerivatives.cpp` | The derivative plan and the CPU gradient evaluator (§8) |
 | `SlabCore/src/MaterialFitCompile.cpp` | `FitProgram`, `FitForm`, `MeasureFitErrors` (§9) |
-| `SlabCore/include/SlabCore/MaterialReport.h`, `src/MaterialReport.cpp` | The report as text and JSON (§10) |
+| `SlabCore/include/ORGMaterials/Graph/detail/MaterialReport.h`, `src/MaterialReport.cpp` | The report as text and JSON (§10) |
 | `SlabCore/tests/MaterialCompilerTests.cpp` | Purpose-built graphs (target `MaterialCompilerTests`) |
 | `SlabCore/tests/MaterialDerivativeTests.cpp` | Hand rules and the evaluator against finite differences (target `MaterialDerivativeTests`) |
 | `SlabCore/tests/MaterialFitCompileTests.cpp` | Fits per preset, the kind-pair error table, last resorts, overlays, the report (target `MaterialFitCompileTests`) |

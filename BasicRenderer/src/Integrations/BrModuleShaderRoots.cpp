@@ -3,8 +3,8 @@
 #include <CLod/Runtime/CLodHost.h>
 #include <CORTAO/Cortao.h>
 #include <DepthPyramid/DepthPyramid.h>
-#include <Materials/Materials.h>
-#include <Materials/ShaderRoots.h>
+#include <ORGMaterials/Materials.h>
+#include <ORGMaterials/ShaderRoots.h>
 #include <OIT/OitAvboitExtension.h>
 #include <StochasticLighting/StochasticLighting.h>
 #include <Terrain/Terrain.h>
@@ -67,14 +67,14 @@ namespace br {
 		RegisterIfFree(oit::kHostShaderPrefix, host / L"oit");
 		RegisterIfFree(terrain::kHostShaderPrefix, host / L"terrain");
 		RegisterIfFree(stochastic::kHostShaderPrefix, host / L"stochastic");
-		RegisterIfFree(::materials::kHostShaderPrefix, host / L"materials");
+		RegisterIfFree(::org::materials::kHostShaderPrefix, host / L"materials");
 		// The module ABI headers, which the renderer stages beside the VSM's shaders: the complete set. Modules that stage their
 		// own copy register the prefix only when nobody has.
 		RegisterIfFree("ORGModuleServices/", BrModuleShaderDirectory(vsm::kShaderPrefix) / L"ORGModuleServices");
-		// The materials module's roots, by its one call (Materials/ShaderRoots.h): its shaders, the compiled programs under
+		// The materials module's roots, by its one call (ORGMaterials/ShaderRoots.h): its shaders, the compiled programs under
 		// generated/MaterialsPrograms (Materials_Program_Bins.md; written when a program is bound) and the slab kinds' dispatch
 		// (P5b.5), which closes kind registration here, before anything compiles, so every slab consumer sees one set of kinds.
-		const ::materials::ShaderRootsResult roots = ::materials::RegisterShaderRoots(
+		const ::org::materials::ShaderRootsResult roots = ::org::materials::RegisterShaderRoots(
 			{ .stagedRoot = br::shaderstore::SourceRoot(), .generatedRoot = br::shaderstore::SourceRoot() / L"generated" });
 		if (!roots.kindsWritten) {
 			spdlog::error("slab kinds: cannot write the registered kinds' dispatch to '{}'; registered kinds will not compile",

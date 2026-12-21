@@ -24,7 +24,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include <CLod/Runtime/CLodRayTracing.h>
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
-#include <Materials/ClosureLighting.h>
+#include <ORGMaterials/ClosureLighting.h>
 #include "../shaders/PerPassRootConstants/rayTracedSubsurfaceRootConstants.h"
 
 // The ray traced subsurface pass (OP10.7; Materials_Overhaul_Plan.md §11.7, "As built, OP10.7"), after deferred or stochastic
@@ -116,7 +116,7 @@ public:
 		}
 		// The surface (FormSurfaceLoad) and the closure tables; the lights and the environment the exits sample; CLod's scene for the
 		// ray queries and the exits' triangles.
-		::materials::DeclareClosureLighting(builder, { .naming = br::render::BrSurfaceHostNaming() });
+		::org::materials::DeclareClosureLighting(builder, { .naming = br::render::BrSurfaceHostNaming() });
 		builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::CameraBuffer, Builtin::Light::InfoBuffer,
 			Builtin::Light::ActiveLightIndices, Builtin::Environment::InfoBuffer, Builtin::Environment::IrradianceSHBuffer,
 			Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer,

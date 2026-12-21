@@ -11,7 +11,7 @@
 //     through, MATERIALS_PROGRAM_HOST_FILE). The host answers every input the program reads from the module's own data: the
 //     sphere's position, normal, tangent frame and UV, the view vector, and the vertex colour stream ("COLOR0") from the
 //     sphere's tint. Nothing else is fetched; Materials needs nothing more.
-//   - The programs: the host compiles them (it owns the materials registry; materials::RegisterContributorProgram with its
+//   - The programs: the host compiles them (it owns the materials registry; org::materials::RegisterContributorProgram with its
 //     injected providers) and hands each variant's defines and instance block to Options. The module links no materials library.
 //   - Shader interfaces it declares and includes: materials.surface.write (the guide targets and the identity), with
 //     materials.surface.write.records for a variant whose program stores records, and kViewInterface, which the host implements
@@ -43,7 +43,7 @@ namespace example_contributor {
 	// The host's implementation of the module's view interface (shaders/exampleContributorView.hlsli).
 	inline constexpr std::string_view kViewInterface = "example.contributor.view";
 	inline constexpr std::string_view kViewHostInclude = "ExampleContributorHost/exampleContributorView.hlsli";
-	// The materials module's contributor interfaces (Materials/SurfaceContract.h kWriteInterface, kRecordWriteInterface), by id.
+	// The materials module's contributor interfaces (ORGMaterials/SurfaceContract.h kWriteInterface, kRecordWriteInterface), by id.
 	inline constexpr std::string_view kSurfaceWriteInterface = "materials.surface.write";
 	inline constexpr std::string_view kSurfaceRecordWriteInterface = "materials.surface.write.records";
 	inline constexpr uint32_t kMaxSpheres = 4;
@@ -57,7 +57,7 @@ namespace example_contributor {
 		std::array<float, 3> tint{ 1.0f, 1.0f, 1.0f }; // the vertex colour stream the host answers
 	};
 
-	// A program variant the host compiled: the program's defines (materials::ContributorProgram::defines: its file, namespace,
+	// A program variant the host compiled: the program's defines (org::materials::ContributorProgram::defines: its file, namespace,
 	// the host's program defines, and MATERIALS_CONTRIBUTOR_RECORD_WORDS for one that stores records) and its instance block
 	// (32-bit words, padded to 16 bytes). The module adds its program host and the inline block.
 	struct Variant {

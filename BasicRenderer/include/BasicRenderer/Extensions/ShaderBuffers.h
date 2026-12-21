@@ -330,7 +330,7 @@ inline PerMaterialCB MakePerMaterialCB(const MaterialData& data) {
 
 // A material's coverage (docs/material/Materials_Cutover.md stage 10): the row every alpha test reads (raster, software raster,
 // ray any-hit) and the raster flags CLod decides by. Coverage is factor x read 0's channel x read 1's channel at the transformed
-// UV, against cutoff. A row bound to a program carries the program's coverage (slab::mg::DeriveCoverageRow); any other row
+// UV, against cutoff. A row bound to a program carries the program's coverage (org::materials::graph::DeriveCoverageRow); any other row
 // carries the description's (base colour alpha, opacity alpha). HLSL MaterialCoverageInfo (structs.hlsli).
 inline constexpr const char* kPerMaterialCoverageBuffer = "Builtin::PerMaterialCoverageBuffer";
 inline constexpr unsigned int kMaterialCoverageReadCountMask = 0x3u;  // reads: read count (0-2)

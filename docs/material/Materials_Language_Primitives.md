@@ -71,7 +71,7 @@ writes three checked-in files:
 - `shaders/include/mxStdlibDispatch.hlsli`: `mx_stdlib_dispatch`, which calls a function by table index on packed 32-bit
   words. Only the reference and the WARP test use it; generated code calls the functions by name.
 - `SlabCore/src/MaterialNodeImport.inc`: the table (node definition, function, source file, and each parameter's port, type
-  and role), behind `SlabCore/MaterialNodeImport.h`.
+  and role), behind `ORGMaterials/Graph/MaterialNodeImport.h`.
 
 `MaterialsNodeImportCheck` fails while any of the three differs from the tool's output. After a MaterialX pin change, rerun
 the tool and review the diff.

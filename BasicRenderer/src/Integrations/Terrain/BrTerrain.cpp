@@ -20,12 +20,12 @@
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Assets/MaterialOverlay.h>
 #include <BasicRenderer/Assets/ContributorProgram.h>
-#include <Materials/ContributorProgram.h>
-#include <Materials/Materials.h>
-#include <Materials/ProviderLibrary.h>
+#include <ORGMaterials/ContributorProgram.h>
+#include <ORGMaterials/Materials.h>
+#include <ORGMaterials/ProviderLibrary.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 #if BASICRENDERER_HAS_MTLX
-#include <Materials/MaterialsMtlx.h>
+#include <ORGMaterials/MaterialsMtlx.h>
 #endif
 #include "Integrations/Terrain/BrTerrainLayerList.h"
 
@@ -48,10 +48,10 @@ namespace br::render {
 				spdlog::info("Terrain: the terrain overlay source is not registered (BR_TERRAIN_OVERLAY_SOURCE=0)");
 				return;
 			}
-			::materials::OverlaySourceDesc source;
+			::org::materials::OverlaySourceDesc source;
 			source.name = kTerrainOverlaySourceName;
 			source.op = slab::OverlayOperator::MixOver;
-			source.shape = ::materials::OverlaySlabShape();
+			source.shape = ::org::materials::OverlaySlabShape();
 			source.include = "MaterialsHost/terrain_overlay_source.hlsli";
 			source.distanceFunction = "BrTerrainOverlayDistance";
 			source.surfaceFunction = "BrTerrainOverlaySurface";
@@ -69,10 +69,10 @@ namespace br::render {
 			// The record list terrain.layers' exports (BrTerrainLayerList.h), which the library's declaration names.
 			RegisterBrTerrainLayerListResources();
 			const std::filesystem::path library = BrModuleShaderDirectory(terrain::kShaderPrefix) / std::string(terrain::kProviderLibrary);
-			const auto registered = ::materials::RegisterProviderLibrary(library, terrain::kHostShaderPrefix);
+			const auto registered = ::org::materials::RegisterProviderLibrary(library, terrain::kHostShaderPrefix);
 			if (!registered.Ok()) {
 				spdlog::error("Terrain: the provider library {} does not register; terrain renders through the proxy:\n{}", library.string(),
-					slab::mg::FormatDiagnostics(registered.diagnostics));
+					org::materials::graph::FormatDiagnostics(registered.diagnostics));
 				return;
 			}
 			spdlog::info("Terrain: provider library {} registered ({} providers)", library.string(), registered.names.size());
@@ -231,16 +231,16 @@ namespace br::render {
 			if (g_sources) return *g_sources;
 			BrTerrainMaterialSources sources;
 #if BASICRENDERER_HAS_MTLX
-			const std::filesystem::path materials = BrModuleShaderDirectory(::materials::kShaderPrefix);
-			sources.mtlxLibraries = ::materials::mtlx::Libraries::StagedLibraries(materials);
-			sources.orgmlib = ::materials::mtlx::Libraries::StagedOrgmlib(materials);
+			const std::filesystem::path materials = BrModuleShaderDirectory(::org::materials::kShaderPrefix);
+			sources.mtlxLibraries = ::org::materials::mtlx::Libraries::StagedLibraries(materials);
+			sources.orgmlib = ::org::materials::mtlx::Libraries::StagedOrgmlib(materials);
 #endif
 			sources.terrainShaders = BrModuleShaderDirectory(terrain::kShaderPrefix);
 			return sources;
 		}
 
 		struct LoadedTerrainMaterial {
-			std::shared_ptr<const slab::mg::MaterialGraph> forms[2];
+			std::shared_ptr<const org::materials::graph::MaterialGraph> forms[2];
 			std::string error;
 		};
 
@@ -251,18 +251,18 @@ namespace br::render {
 				const BrTerrainMaterialSources sources = TerrainMaterialSources();
 				const std::filesystem::path document = sources.terrainShaders / std::string(terrain::kMaterialDocument);
 				try {
-					const auto libraries = ::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.orgmlib, BrTerrainMaterialLibraries());
-					const ::materials::mtlx::LoadResult result = ::materials::mtlx::LoadFile(*libraries, document);
+					const auto libraries = ::org::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.orgmlib, BrTerrainMaterialLibraries());
+					const ::org::materials::mtlx::LoadResult result = ::org::materials::mtlx::LoadFile(*libraries, document);
 					for (const auto form : { TerrainMaterialForm::CustomNode, TerrainMaterialForm::Land }) {
 						const std::string_view name = form == TerrainMaterialForm::Land ? terrain::kLandMaterial : terrain::kCustomNodeMaterial;
-						const ::materials::mtlx::LoadedMaterial* material = result.Find(name);
+						const ::org::materials::mtlx::LoadedMaterial* material = result.Find(name);
 						if (!material || material->proxy) {
-							std::string why = slab::mg::FormatDiagnostics(result.diagnostics);
-							if (material) why += slab::mg::FormatDiagnostics(material->diagnostics);
+							std::string why = org::materials::graph::FormatDiagnostics(result.diagnostics);
+							if (material) why += org::materials::graph::FormatDiagnostics(material->diagnostics);
 							made.error += std::string(name) + " does not load from " + document.string() + ":\n" + why;
 							continue;
 						}
-						made.forms[form == TerrainMaterialForm::Land ? 1 : 0] = std::make_shared<const slab::mg::MaterialGraph>(material->graph);
+						made.forms[form == TerrainMaterialForm::Land ? 1 : 0] = std::make_shared<const org::materials::graph::MaterialGraph>(material->graph);
 					}
 				} catch (const std::exception& e) {
 					made.error = document.string() + ": " + e.what();
@@ -293,7 +293,7 @@ namespace br::render {
 		return { sources.terrainShaders / std::string(terrain::kProviderLibrary), sources.terrainShaders / std::string(terrain::kLandLibrary) };
 	}
 
-	std::shared_ptr<const slab::mg::MaterialGraph> BrTerrainMaterialGraph(TerrainMaterialForm form) {
+	std::shared_ptr<const org::materials::graph::MaterialGraph> BrTerrainMaterialGraph(TerrainMaterialForm form) {
 		const LoadedTerrainMaterial& loaded = LoadedTerrainMaterialForms();
 		const auto& graph = loaded.forms[form == TerrainMaterialForm::Land ? 1 : 0];
 		if (!graph) throw std::runtime_error("the terrain material's " + std::string(BrTerrainMaterialFormName(form)) + " form: " + loaded.error);
@@ -306,10 +306,10 @@ namespace br::render {
 			try {
 				br::materials::TerrainGraphArguments row;
 				row.sampleFlags = br::materials::kTerrainSampleGeometricDisplacement;
-				const slab::mg::MaterialGraph graph = br::materials::BuildTerrainMaterialGraph(row, TerrainMaterialForm::Land);
+				const org::materials::graph::MaterialGraph graph = br::materials::BuildTerrainMaterialGraph(row, TerrainMaterialForm::Land);
 				ContributorProgramHost host = GetContributorProgramHost();
 				host.options.usageName = "terrain RVT bake";
-				const ::materials::ContributorProgram program = ::materials::RegisterContributorProgram(graph, *host.providers, host.options);
+				const ::org::materials::ContributorProgram program = ::org::materials::RegisterContributorProgram(graph, *host.providers, host.options);
 				if (!program.ok) {
 					spdlog::error("Terrain: the RVT's bake program does not compile ({}); the RVT bakes the module's evaluation", program.error);
 					return std::nullopt;
@@ -327,8 +327,8 @@ namespace br::render {
 				b.defines.push_back({ L"MATERIALS_PROGRAM_INLINE_BLOCK", rows == 0 ? std::wstring(L"uint4(0u,0u,0u,0u)") : block });
 				b.declare = [](org::PassBuilder& builder) {
 					using org::modules::ShaderInterfaceAccess;
-					for (const std::string_view name : { ::materials::res::Slab::GgxAlbedo, ::materials::res::Slab::FonAlbedo,
-							 ::materials::res::Slab::SpecularMoments, ::materials::res::Slab::FuzzTable, ::materials::res::Slab::DielectricAlbedo, terrain::kLayerListRecordsExport,
+					for (const std::string_view name : { ::org::materials::res::Slab::GgxAlbedo, ::org::materials::res::Slab::FonAlbedo,
+							 ::org::materials::res::Slab::SpecularMoments, ::org::materials::res::Slab::FuzzTable, ::org::materials::res::Slab::DielectricAlbedo, terrain::kLayerListRecordsExport,
 							 terrain::kLayerListStateExport })
 						org::modules::DeclareShaderInterfaceResource(builder, { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource });
 				};

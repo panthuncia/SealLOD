@@ -15,10 +15,10 @@
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include <BasicRenderer/Diagnostics/TerrainRvtTelemetry.h>
 #include <BasicRenderer/Extensions/IndirectCommand.h>
-#include <Materials/Materials.h>
-#include <Materials/MaterialsModule.h>
-#include <Materials/SurfaceContract.h>
-#include <SlabCore/MaterialHlsl.h>
+#include <ORGMaterials/Materials.h>
+#include <ORGMaterials/MaterialsModule.h>
+#include <ORGMaterials/SurfaceContract.h>
+#include <ORGMaterials/Graph/MaterialHlsl.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -41,13 +41,13 @@
 
 namespace br::render {
     namespace {
-        using materials::evaluation::Frame;
-        using materials::evaluation::HostBindings;
-        using materials::evaluation::Stage;
-        using materials::evaluation::ValueConstant;
-        using materials::evaluation::ViewConstant;
+        using org::materials::evaluation::Frame;
+        using org::materials::evaluation::HostBindings;
+        using org::materials::evaluation::Stage;
+        using org::materials::evaluation::ValueConstant;
+        using org::materials::evaluation::ViewConstant;
 
-        static_assert(sizeof(MaterialEvaluationIndirectCommand) == materials::evaluation::kCommandStride,
+        static_assert(sizeof(MaterialEvaluationIndirectCommand) == org::materials::evaluation::kCommandStride,
             "BasicRenderer's MaterialEvaluationIndirectCommand is the module's command layout");
 
         // The material evaluation passes' root constants: the module's classification, CLod's fetch and material resolve
@@ -300,38 +300,38 @@ namespace br::render {
         }
     } // namespace
 
-    std::shared_ptr<::materials::Module> CreateBrMaterialsModule() {
-        ::materials::ModuleOptions options;
+    std::shared_ptr<::org::materials::Module> CreateBrMaterialsModule() {
+        ::org::materials::ModuleOptions options;
         options.classifications = { std::string(kBrMaterialsMainClassification), std::string(kBrMaterialsHitClassification) };
         if (const uint64_t forced = BrMaterialTableMinCapacity(); forced != 0u)
         {
-            options.initialBins = static_cast<uint32_t>(std::min<uint64_t>(forced, ::materials::evaluation::kMaxBins));
+            options.initialBins = static_cast<uint32_t>(std::min<uint64_t>(forced, ::org::materials::evaluation::kMaxBins));
             options.minimumTableCapacity = forced;
         }
         options.surfaceRecordStride = kBrSurfaceRecordStride;
-        return ::materials::Module::Create(&ModuleHost(), std::move(options));
+        return ::org::materials::Module::Create(&ModuleHost(), std::move(options));
     }
 
     org::ModuleBindings MakeBrMaterialsBindings() {
         org::ModuleBindings bindings;
-        for (const ::materials::surface::Target& target : ::materials::surface::Targets()) {
-            if (!::materials::surface::IsFrameTarget(target)) continue;
+        for (const ::org::materials::surface::Target& target : ::org::materials::surface::Targets()) {
+            if (!::org::materials::surface::IsFrameTarget(target)) continue;
             const std::string_view host = BrSurfaceHostName(target.exportPlane);
-            bindings.resources[::materials::surface::ExportName(kBrMaterialsMainClassification, true, target)] = std::string(host);
-            bindings.resources[::materials::surface::ExportName(kBrMaterialsHitClassification, false, target)] = BrRayHitResourceName(host);
+            bindings.resources[::org::materials::surface::ExportName(kBrMaterialsMainClassification, true, target)] = std::string(host);
+            bindings.resources[::org::materials::surface::ExportName(kBrMaterialsHitClassification, false, target)] = BrRayHitResourceName(host);
         }
         // The classification buffers: the primary's by the module's names (no binding), the hit classification's exports by the
         // names the hit passes declare for them (MakeBrMaterialHitEvaluationOptions' resourceName).
         const auto bindHit = [&bindings](std::string_view name) {
-            const std::string hitExport = ::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name);
+            const std::string hitExport = ::org::materials::ClassificationExportName(kBrMaterialsHitClassification, false, name);
             bindings.resources[hitExport] = BrRayHitResourceName(hitExport);
         };
-        for (uint32_t buffer = 0; buffer < uint32_t(::materials::BinBuffer::Count); ++buffer) bindHit(::materials::BinBufferName(::materials::BinBuffer(buffer)));
-        for (const std::string_view name : { ::materials::evaluation::res::PixelList, ::materials::evaluation::res::TotalPixelCount }) bindHit(name);
+        for (uint32_t buffer = 0; buffer < uint32_t(::org::materials::BinBuffer::Count); ++buffer) bindHit(::org::materials::BinBufferName(::org::materials::BinBuffer(buffer)));
+        for (const std::string_view name : { ::org::materials::evaluation::res::PixelList, ::org::materials::evaluation::res::TotalPixelCount }) bindHit(name);
         // The record pool and its cursor (shared by both classifications), by the names the passes and the lighting declare. The
         // program storage keeps the module's names.
-        bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordPool)] = std::string(Builtin::Surface::RecordPool);
-        bindings.resources[::materials::ProgramBufferExportName(::materials::ProgramBuffer::RecordCursor)] = std::string(Builtin::Surface::RecordCursor);
+        bindings.resources[::org::materials::ProgramBufferExportName(::org::materials::ProgramBuffer::RecordPool)] = std::string(Builtin::Surface::RecordPool);
+        bindings.resources[::org::materials::ProgramBufferExportName(::org::materials::ProgramBuffer::RecordCursor)] = std::string(Builtin::Surface::RecordCursor);
         return bindings;
     }
 
@@ -348,17 +348,17 @@ namespace br::render {
         // A primary surface export by its host name first (BrSurfaceResourceName).
         const std::string name = BrSurfaceResourceName(moduleName);
         // Shared with the primary classification: the pool and cursor its records follow, and the per-bin record words.
-        if (name == Builtin::Surface::RecordPool || name == Builtin::Surface::RecordCursor || name == ::materials::evaluation::res::BinRecordWords)
+        if (name == Builtin::Surface::RecordPool || name == Builtin::Surface::RecordCursor || name == ::org::materials::evaluation::res::BinRecordWords)
             return name;
         return "br.reflection-hits/" + name;
     }
 
-    materials::evaluation::Options MakeBrMaterialHitEvaluationOptions(std::shared_ptr<org::ResourceGroup> clodSlabs,
+    org::materials::evaluation::Options MakeBrMaterialHitEvaluationOptions(std::shared_ptr<org::ResourceGroup> clodSlabs,
         std::shared_ptr<org::Buffer> hits, bool terrainRvtEnabled) {
-        if (!hits) throw std::invalid_argument("materials::evaluation: the hit classification needs the hit buffer");
-        materials::evaluation::Options options;
+        if (!hits) throw std::invalid_argument("org::materials::evaluation: the hit classification needs the hit buffer");
+        org::materials::evaluation::Options options;
         options.host = &ModuleHost();
-        options.shaderDirectory = BrModuleShaderDirectory(materials::kShaderPrefix);
+        options.shaderDirectory = BrModuleShaderDirectory(org::materials::kShaderPrefix);
         options.declare = [clodSlabs, hits, terrainRvtEnabled](org::PassBuilder& builder, Stage stage) -> HostBindings {
             switch (stage) {
             case Stage::Histogram:
@@ -403,7 +403,7 @@ namespace br::render {
     std::vector<org::modules::PipelineShaderDefine> BrMaterialEvaluationProgramDefines(MaterialBinKey shaderKey) {
         // The fetch's defines only (OP5c.4). The renderer's base lighting defines (PSOManager::GetShaderDefines) are for
         // deferred.hlsl and lighting.hlsli, which the evaluation kernel does not include; they only keyed the bins on renderer state.
-        // A compiled program's bin: the program's defines (materials::evaluation::ProgramBinDefines).
+        // A compiled program's bin: the program's defines (org::materials::evaluation::ProgramBinDefines).
         if (!IsMaterialProgramBinKey(shaderKey)) {
             spdlog::error("Material evaluation: key {:#x} is not a program bin's; only programs evaluate", shaderKey);
             return {};
@@ -422,11 +422,11 @@ namespace br::render {
         return defines;
     }
 
-    materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled) {
-        if (!inputs.IsValid()) throw std::invalid_argument("materials::evaluation needs captured build inputs");
-        materials::evaluation::Options options;
+    org::materials::evaluation::Options MakeBrMaterialEvaluationOptions(const MaterialEvaluationBuildInputs& inputs, bool terrainRvtEnabled) {
+        if (!inputs.IsValid()) throw std::invalid_argument("org::materials::evaluation needs captured build inputs");
+        org::materials::evaluation::Options options;
         options.host = &ModuleHost();
-        options.shaderDirectory = BrModuleShaderDirectory(materials::kShaderPrefix);
+        options.shaderDirectory = BrModuleShaderDirectory(org::materials::kShaderPrefix);
         const ClusterViews views{ inputs.visibleClusters, inputs.reyesDiceQueue, inputs.visibleClusterTransformIndices,
             CLodReyesPatchVisibilityIndexBase(inputs.visibleClusterCapacity) };
         // The compose stages (OP7.6): their pipelines over every registered overlay source, built while one is registered; an
@@ -459,9 +459,9 @@ namespace br::render {
     }
 
     org::modules::ModulePipeline RequestBrMaterialEvaluationProgram(MaterialBinKey shaderKey) {
-        materials::evaluation::Options options;
+        org::materials::evaluation::Options options;
         options.host = &ModuleHost();
         options.programDefines = [](uint64_t key) { return BrMaterialEvaluationProgramDefines(key); };
-        return materials::evaluation::SharedProgramCache(options)->Request(shaderKey);
+        return org::materials::evaluation::SharedProgramCache(options)->Request(shaderKey);
     }
 } // namespace br::render

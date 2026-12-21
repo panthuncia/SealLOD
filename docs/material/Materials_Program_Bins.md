@@ -17,7 +17,7 @@ The only other bins are fixed and never evaluated: none (0) and the voxel and Re
 is a program like any other (its terrain bins and their fixed evaluation went), so every evaluated bin is a program's.
 
 - **Defines.** The Evaluate pass builds a program bin with the base defines plus
-  `materials::evaluation::ProgramBinDefines` (`MATERIALS_EVALUATE_PROGRAM`, `MATERIAL_PROGRAM_FILE`, `MATERIAL_PROGRAM`,
+  `org::materials::evaluation::ProgramBinDefines` (`MATERIALS_EVALUATE_PROGRAM`, `MATERIAL_PROGRAM_FILE`, `MATERIAL_PROGRAM`,
   `MATERIALS_KERNEL_FIT`). `BrMaterialEvaluationProgramDefines` picks them by key.
 - **Terrain (OP7.2).** Every terrain row binds the one terrain program (`BuildTerrainMaterialGraph`, its custom nodes in
   `shaders/host/terrain/terrain_material_nodes.hlsli`); its terrain set, sample flags and displacement range are instance
@@ -73,7 +73,7 @@ is a program like any other (its terrain bins and their fixed evaluation went), 
 `BrMaterialProgramTable` drives the program runtime (the instance rows, the constant pool and the binding spans) and owns
 the per material row records (`Builtin::MaterialPrograms::RowRecords`: binding, proxy row, ray-hit bin, displacement,
 forward buckets) and the bucket flags. Since OP6b.3 the module publishes the storage (`Materials::Programs::Rows`,
-`Constants`, `Spans`, the bins' record words `BinRecordWords`, and the rest of `materials::ProgramBuffer`) with the table's
+`Constants`, `Spans`, the bins' record words `BinRecordWords`, and the rest of `org::materials::ProgramBuffer`) with the table's
 families in one group, and makes the record pool and its cursor (`Materials::Surface::RecordPool`, `RecordCursor`).
 
 Generated files go to `<shader source root>/generated/MaterialsPrograms/`. `BrModuleShaderRoots.cpp` registers that folder

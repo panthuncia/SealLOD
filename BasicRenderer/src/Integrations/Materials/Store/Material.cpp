@@ -21,7 +21,7 @@
 #include "Resources/PixelBuffer.h"
 #include "Render/MemoryIntrospectionAPI.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
-#include <SlabCore/MaterialRow.h>
+#include <ORGMaterials/Graph/MaterialRow.h>
 
 const char* MaterialSourceFamilyName(MaterialSourceFamily family) {
     switch (family) {
@@ -268,9 +268,9 @@ namespace {
     // The record flags a graph-sourced row's pixels store besides its surface flags (MaterialManager::CaptureMaterialData: metallic
     // workflow 8, coat 9, fuzz 10, glint 12). A glTF source's from its arguments, as its factors give them; a network's or
     // document's from its surface, as the proxy's arguments have it (EvaluateProxyArguments). No shading reads them.
-    uint32_t GraphSourceRecordFlags(const MaterialGraphSource& source, const slab::mg::library::OpenPBRSurfaceArguments& surface) {
+    uint32_t GraphSourceRecordFlags(const MaterialGraphSource& source, const org::materials::graph::library::OpenPBRSurfaceArguments& surface) {
         if (source.kind == MaterialGraphSourceKind::Gltf) {
-            const slab::mg::library::GltfMaterialArguments& g = source.gltf;
+            const org::materials::graph::library::GltfMaterialArguments& g = source.gltf;
             if (g.unlit) return g.glint ? (1u << 12u) : 0u;
             return (g.metallicFactor > 0.0 ? (1u << 8u) : 0u) | (g.clearcoat && g.clearcoatFactor > 0.0 ? (1u << 9u) : 0u) |
                 (g.sheen ? (1u << 10u) : 0u) | (g.glint ? (1u << 12u) : 0u);
@@ -279,17 +279,17 @@ namespace {
             (surface.glint ? (1u << 12u) : 0u);
     }
 
-    TechniqueDescriptor TechniqueFromRowTraits(const slab::mg::MaterialRowTraits& traits) {
+    TechniqueDescriptor TechniqueFromRowTraits(const org::materials::graph::MaterialRowTraits& traits) {
         TechniqueDescriptor tech{};
         // Every material casts shadow map shadows but one that transmits (D168): the shadow maps hold depth only, so it would
         // cast an opaque shadow, which also overrides the ray traced sun shadow that lets its light through (deferred combines
         // the two by max). It casts no shadow map shadow (W245).
         if (!traits.transmits) tech.passes.insert(Engine::Primary::ShadowMapsPass);
-        if (traits.alphaMode == slab::mg::AlphaMode::Blend) {
+        if (traits.alphaMode == org::materials::graph::AlphaMode::Blend) {
             tech.alphaBlend = true;
             tech.passes.insert(Engine::Primary::OITAccumulationPass);
         } else {
-            if (traits.alphaMode == slab::mg::AlphaMode::Mask) {
+            if (traits.alphaMode == org::materials::graph::AlphaMode::Mask) {
                 tech.alphaTest = true;
                 tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsAlphaTest;
             }
@@ -307,14 +307,14 @@ std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSou
     if (source.kind == MaterialGraphSourceKind::Skyrim && source.row) {
         if (source.skyrim.pbr.Present() && !source.row->skyrimPbr) {
             MaterialDescription row = *source.row;
-            row.skyrimPbr = std::make_shared<const slab::mg::library::skyrim::CommunityShadersPbrInputs>(source.skyrim.pbr);
+            row.skyrimPbr = std::make_shared<const org::materials::skyrim::CommunityShadersPbrInputs>(source.skyrim.pbr);
             return CreateSkyrimShared(row, family, &source.skyrim.shader, source.bindFamilyMaximal);
         }
         return CreateSkyrimShared(*source.row, family, &source.skyrim.shader, source.bindFamilyMaximal);
     }
     auto graphSource = std::make_shared<MaterialGraphSource>(source);
     if (graphSource->kind == MaterialGraphSourceKind::Gltf) {
-        slab::mg::library::GltfMaterialArguments& g = graphSource->gltf;
+        org::materials::graph::library::GltfMaterialArguments& g = graphSource->gltf;
         // BasicRenderer's sides rule (the host's, applied to the source so the program and the row both follow it): glTF's
         // doubleSided, or a base colour texture whose alpha is not all opaque.
         if (g.baseColorTexture.Present()) {
@@ -328,14 +328,14 @@ std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSou
         }
     }
 
-    // The row from the graph the program compiles from (slab::mg::DeriveMaterialRowTraits): its
+    // The row from the graph the program compiles from (org::materials::graph::DeriveMaterialRowTraits): its
     // alpha mode, sides and images. A network the walker refuses or a document that does not load has an empty graph: an opaque
     // row (the program's proxy is opaque too) with the source's sides.
     const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(*graphSource);
-    const slab::mg::MaterialRowTraits traits = slab::mg::DeriveMaterialRowTraits(converted.graph);
+    const org::materials::graph::MaterialRowTraits traits = org::materials::graph::DeriveMaterialRowTraits(converted.graph);
 
     uint32_t flags = MaterialFlags::MATERIAL_PBR;
-    if (traits.alphaMode == slab::mg::AlphaMode::Mask) flags |= MaterialFlags::MATERIAL_ALPHA_TEST;
+    if (traits.alphaMode == org::materials::graph::AlphaMode::Mask) flags |= MaterialFlags::MATERIAL_ALPHA_TEST;
     if (traits.twoSided) flags |= MaterialFlags::MATERIAL_DOUBLE_SIDED;
     if (!traits.images.empty()) flags |= MaterialFlags::MATERIAL_TEXTURED;
     const std::string name = graphSource->kind == MaterialGraphSourceKind::Gltf ? graphSource->gltf.name
@@ -383,7 +383,7 @@ namespace {
 }
 
 std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription& sourceDesc, MaterialSourceFamily family,
-    const slab::mg::library::skyrim::ShaderInputs* shader, bool bindFamilyMaximal) {
+    const org::materials::skyrim::ShaderInputs* shader, bool bindFamilyMaximal) {
     MaterialDescription desc = sourceDesc;
     desc.sourceFamily = family;
     // BR_TEST_GLINT_ALL applies to the block as CreateShared applies it to a description.
@@ -400,12 +400,12 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
     if (shaderOff) {
         desc.skyrimShader.reset();
     } else if (shader) {
-        desc.skyrimShader = std::make_shared<const slab::mg::library::skyrim::ShaderInputs>(*shader);
+        desc.skyrimShader = std::make_shared<const org::materials::skyrim::ShaderInputs>(*shader);
     }
     // The row's flag traits from a lighting shader part (OP11.4b; SkyrimRowFlagsFor): vertex alpha, z-write and the decal bits, as
     // the NIF's flags state them, in place of the description's (a host's description may not carry them).
     if (desc.skyrimShader && br::materials::SkyrimRowFlagsApply()) {
-        if (const auto flags = slab::mg::library::skyrim::SkyrimRowFlagsFor(*desc.skyrimShader)) {
+        if (const auto flags = org::materials::skyrim::SkyrimRowFlagsFor(*desc.skyrimShader)) {
             desc.brniflyVertexAlpha = flags->vertexAlpha;
             desc.brniflyZBufferWrite = flags->zBufferWrite;
             desc.brniflyDecal = flags->decal;
@@ -413,7 +413,7 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
         }
     }
     auto graphSource = std::make_shared<MaterialGraphSource>();
-    std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> arguments =
+    std::optional<org::materials::skyrim::SkyrimMaterialArguments> arguments =
         br::materials::SkyrimArgumentsFromDescription(desc, &graphSource->textures);
     if (!arguments) {
         g_skyrimDescriptionFallbacks.fetch_add(1u, std::memory_order_relaxed);
@@ -437,7 +437,7 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
     // draws every alpha-tested material two-sided. Without one the description's is kept (the bound program's raster key then
     // replaces it, OP6.5, as for a description's row).
     const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(*graphSource);
-    const slab::mg::MaterialRowTraits traits = slab::mg::DeriveMaterialRowTraits(converted.graph);
+    const org::materials::graph::MaterialRowTraits traits = org::materials::graph::DeriveMaterialRowTraits(converted.graph);
     TechniqueDescriptor technique = TechniqueFromRowTraits(traits);
     if (traits.displacement) technique.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement;
     if (!(technique == material->m_technique) || technique.passes != material->m_technique.passes) {
@@ -445,7 +445,7 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
         spdlog::debug("Material '{}': its Skyrim program's technique ({}) differs from its description's ({})", desc.name,
             DescribeTechnique(technique), DescribeTechnique(material->m_technique));
     }
-    if (graphSource->skyrim.shader.property == slab::mg::library::skyrim::ShaderProperty::Lighting) {
+    if (graphSource->skyrim.shader.property == org::materials::skyrim::ShaderProperty::Lighting) {
         material->m_technique = technique;
     }
     material->m_graphSource = std::move(graphSource);

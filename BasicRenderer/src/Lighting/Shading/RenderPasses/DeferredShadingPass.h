@@ -20,9 +20,9 @@
 #include "Lighting/Shading/RenderPasses/SlabTileClassificationPasses.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include <VSM/VsmReceiver.h>
-#include <Materials/ClosureLighting.h>
+#include <ORGMaterials/ClosureLighting.h>
 #include "Integrations/Materials/BrSurfaceNames.h"
-#include <Materials/Materials.h>
+#include <ORGMaterials/Materials.h>
 #include "Lighting/Subsurface/RenderPasses/ScreenSpaceSubsurfacePass.h"
 
 // The deferred pipelines are the graph's: its shadowing mode and the global PSO flags at build. A setting that changes either
@@ -110,7 +110,7 @@ public:
 			Builtin::Environment::CurrentCubemap,
 			Builtin::Noise::BlueNoise2D);
 		// The stored surface (header, record offset, pool) and the closure tables (FormSurfaceLoad).
-		::materials::DeclareClosureLighting(builder, { .naming = br::render::BrSurfaceHostNaming() });
+		::org::materials::DeclareClosureLighting(builder, { .naming = br::render::BrSurfaceHostNaming() });
 		builder.ShaderResource(Subresources(Builtin::PrimaryCamera::LinearDepthMap, org::Mip{ 0, 1 }));
 		builder.UnorderedAccess(Builtin::Color::HDRColorTarget,
 				Builtin::DebugVisualization,

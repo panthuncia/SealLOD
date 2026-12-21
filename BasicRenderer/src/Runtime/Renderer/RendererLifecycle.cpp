@@ -13,7 +13,7 @@
 #include "Runtime/GraphIntegration/EnvironmentJobGraph.h"
 #include "../../../generated/BuiltinResources.h"
 #include <BasicRenderer/Renderer.h>
-#include <Materials/MaterialsModule.h>
+#include <ORGMaterials/MaterialsModule.h>
 #include <ORGModuleServices/FrameTransients.h>
 #include "Modules/BrModuleTextureService.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
@@ -42,7 +42,7 @@
 #include "Lighting/Lights/LightManager.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
 #include "Integrations/Terrain/BrTerrain.h"
-#include <SlabCore/SlabReference.h>
+#include <ORGMaterials/Slab/SlabReference.h>
 #include <BasicRenderer/Assets/CachePaths.h>
 #include "Assets/Textures/Streaming/TextureStreamingManager.h"
 #include "Integrations/CLod/MeshManager.h"

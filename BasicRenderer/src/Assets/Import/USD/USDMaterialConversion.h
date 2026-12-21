@@ -90,11 +90,11 @@ namespace USDLoader {
     // The Skyrim library's shader part (Materials_Overhaul_Plan.md §11.8, OP11.2b) from BRNifly's metadata on `prim`, the mesh
     // prim ApplyBrniflyMaterialMetadata reads: the shader property's kind, lighting-shader type and flag words, its lighting
     // attributes, the alpha property and the texture set's paths. nullopt when the prim carries no shader or alpha metadata.
-    std::optional<slab::mg::library::skyrim::ShaderInputs> ReadBrniflySkyrimShader(const pxr::UsdPrim& prim);
+    std::optional<org::materials::skyrim::ShaderInputs> ReadBrniflySkyrimShader(const pxr::UsdPrim& prim);
     // A Community Shaders PBR record on `prim` (brnifly:communityShadersPbr, the key names of CS's texture-set JSON; OP11.5b, the
     // demo's fixtures only: BRNifly does not write it), and the description it applies to: the texture set's PBR slots rebound
     // (2 emissive, 5 RMAOS, 6 and 7 the feature maps), the OpenPBR model and MaterialDescription::skyrimPbr.
-    std::optional<slab::mg::library::skyrim::CommunityShadersPbrInputs> ReadBrniflyCommunityShadersPbr(const pxr::UsdPrim& prim);
+    std::optional<org::materials::skyrim::CommunityShadersPbrInputs> ReadBrniflyCommunityShadersPbr(const pxr::UsdPrim& prim);
     void ApplyBrniflyCommunityShadersPbr(MaterialDescription& result, const pxr::UsdPrim& prim);
     void LoadSourcePathTextures(MaterialDescription& result, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
     void ProcessMaterial(const pxr::UsdShadeMaterial& material, const pxr::UsdStageRefPtr& stage,

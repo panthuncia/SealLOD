@@ -7,7 +7,7 @@
 // world position on the terrain plane, its gradients one texel, the normal up, vertex colour 1), so the RVT holds what the
 // direct evaluation would give. TerrainRvt.hlsl includes this file after the module's terrain.hlsli.
 //
-// The pipeline's defines are the program's (materials::RegisterContributorProgram: MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM) and its
+// The pipeline's defines are the program's (org::materials::RegisterContributorProgram: MATERIAL_PROGRAM_FILE, MATERIAL_PROGRAM) and its
 // instance block inline (MATERIALS_PROGRAM_INLINE_ROWS, MATERIALS_PROGRAM_INLINE_BLOCK: the bake's row, its sample flags the
 // geometric displacement's, so no layer marches parallax). The program host is terrain_rvt_bake_host.hlsli. The pass declares the
 // slab fit tables (the fold's merges read them) and the record list terrain.layers (BrTerrain.cpp DeclareBrTerrainBake).

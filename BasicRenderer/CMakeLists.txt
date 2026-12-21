@@ -584,7 +584,7 @@ set(_br_import_shared_files
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Integrations/Materials/Store/Material.cpp"
     # The material's source they write after it (OP11.2b): MaterialGraphSource and the Skyrim library's argument block.
     "${CMAKE_CURRENT_SOURCE_DIR}/include/BasicRenderer/Assets/Material.h"
-    "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/skyrim/include/MaterialsSkyrim/SkyrimMaterial.h"
+    "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/skyrim/include/ORGMaterials/Skyrim/SkyrimMaterial.h"
     "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/skyrim/src/SkyrimMaterial.cpp")
 set(_br_import_nif_files
     "${BASICRENDERER_REPO_ROOT}/BRNifly/src/main.cpp"
@@ -647,7 +647,7 @@ target_include_directories(BasicRendererHeaders INTERFACE
     "${BASICRENDERER_REPO_ROOT}/Plugins/VirtualShadows/include"
     # The transparency module's contract (OIT/...): the AVBOIT passes and CLod's transparent output use it.
     "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include"
-    # The materials module's public headers (Materials/...): the shared GPU row types ShaderBuffers.h aliases, and its names.
+    # The materials module's public headers (ORGMaterials/...): the shared GPU row types ShaderBuffers.h aliases, and its names.
     "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/include")
 target_link_libraries(BasicRendererHeaders INTERFACE ORGModuleServices::AsyncPrimitives)
 target_link_libraries(${PROJECT_NAME} PUBLIC BasicRendererHeaders)
@@ -2157,7 +2157,7 @@ target_include_directories(SkeletonArtifactCacheTests PRIVATE "${BASICRENDERER_S
 target_link_libraries(PipelineRecipeTests PRIVATE ${PROJECT_NAME})
 # Its material pass headers name the terrain module's sampling declarations (Integrations/Terrain/BrTerrain.h).
 target_link_libraries(PipelineRecipeTests PRIVATE ORGTerrain::Terrain)
-# The materials module's classification and evaluation passes (Materials/MaterialEvaluation.h).
+# The materials module's classification and evaluation passes (ORGMaterials/MaterialEvaluation.h).
 target_link_libraries(PipelineRecipeTests PRIVATE ORGMaterials::Materials)
 target_link_libraries(RendererShaderStoreTests PRIVATE ${PROJECT_NAME})
 target_include_directories(RendererShaderStoreTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src")

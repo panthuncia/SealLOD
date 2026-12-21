@@ -12,13 +12,13 @@
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "BasicRenderer/Assets/Texture.h"
-#include "SlabCore/SlabKinds.h"
+#include <ORGMaterials/Slab/SlabKinds.h>
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Terrain/BrTerrain.h"
-#include "SlabCore/MaterialProcedurals.h"
-#include "SlabCore/MaterialRow.h"
+#include <ORGMaterials/Graph/MaterialProcedurals.h>
+#include <ORGMaterials/Graph/MaterialRow.h>
 #if BASICRENDERER_HAS_MTLX
-#include "Materials/MaterialsMtlx.h"
+#include <ORGMaterials/MaterialsMtlx.h>
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "Runtime/Settings/SettingsManager.h"
 #endif
@@ -29,8 +29,8 @@ namespace br::materials {
 		// Switches read here: on for "1" or a truthy word (RendererSettingsHelpers.h).
 		using br::runtime::renderer_settings::ReadTruthyEnvironmentFlag;
 
-		namespace library = slab::mg::library;
-		using slab::mg::ColorSpace;
+		namespace library = org::materials::graph::library;
+		using org::materials::graph::ColorSpace;
 
 		// Test switch (OP11.4b): BR_TEST_SKYRIM_4B_OFF=1 drops OP11.4b's inputs (the normal map's alpha as specular mask, the
 		// environment mask and skyrim_envmap, Q8's transmission, the row's flag traits), so the library lowers as in OP11.4a: an A/B
@@ -54,7 +54,7 @@ namespace br::materials {
 		bool SkyrimInputs5bOff() {
 			static const bool off = [] {
 				if (ReadTruthyEnvironmentFlag("BR_TEST_SKYRIM_PBR_FULL")) {
-					slab::mg::library::skyrim::SetSkyrimPbrStructure(slab::mg::library::skyrim::SkyrimPbrStructure::Full);
+					org::materials::skyrim::SetSkyrimPbrStructure(org::materials::skyrim::SkyrimPbrStructure::Full);
 				}
 				return ReadTruthyEnvironmentFlag("BR_TEST_SKYRIM_5B_OFF") || SkyrimInputs5aOff() || SkyrimInputs4bOff();
 			}();
@@ -92,7 +92,7 @@ namespace br::materials {
 			MaterialDescriptionGraph Run();
 			// The description as the Skyrim library's argument block (SkyrimArgumentsFromDescription): the same slots and values Run
 			// reads, before its arithmetic, which skyrim_default's body repeats (SkyrimSurfaceArguments).
-			std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> Skyrim();
+			std::optional<org::materials::skyrim::SkyrimMaterialArguments> Skyrim();
 			std::map<std::string, std::shared_ptr<TextureAsset>>& Textures() { return m_result.textures; }
 
 		private:
@@ -327,15 +327,15 @@ namespace br::materials {
 					return;
 				}
 				m_kindAsBase = true;
-				const slab::mg::KindSchemaId id = slab::mg::FindKindSchema(kind->Id());
-				if (id == slab::mg::kInvalid) {
+				const org::materials::graph::KindSchemaId id = org::materials::graph::FindKindSchema(kind->Id());
+				if (id == org::materials::graph::kInvalid) {
 					return;
 				}
-				const slab::mg::KindSchema& schema = slab::mg::GetKindSchema(id);
-				const auto has = [&](slab::mg::KindInputRole role) {
-					return std::any_of(schema.inputs.begin(), schema.inputs.end(), [&](const slab::mg::KindSchemaInput& in) { return in.role == role; });
+				const org::materials::graph::KindSchema& schema = org::materials::graph::GetKindSchema(id);
+				const auto has = [&](org::materials::graph::KindInputRole role) {
+					return std::any_of(schema.inputs.begin(), schema.inputs.end(), [&](const org::materials::graph::KindSchemaInput& in) { return in.role == role; });
 				};
-				using Role = slab::mg::KindInputRole;
+				using Role = org::materials::graph::KindInputRole;
 				for (const Role role : { Role::DiffuseAlbedo, Role::F0, Role::Roughness, Role::DiffuseRoughness, Role::Emission, Role::Normal }) {
 					if (!has(role)) {
 						return;
@@ -345,8 +345,8 @@ namespace br::materials {
 					return;
 				}
 				const std::vector<double> parameters(m_desc.extensionKind.parameters.begin(), m_desc.extensionKind.parameters.end());
-				if (slab::mg::KindRecordComponents(schema) > kind->RecordWords() ||
-					kind->EncodeRecord(slab::mg::KindRecordValues(schema, parameters)) != kind->EncodeRecord(parameters)) {
+				if (org::materials::graph::KindRecordComponents(schema) > kind->RecordWords() ||
+					kind->EncodeRecord(org::materials::graph::KindRecordValues(schema, parameters)) != kind->EncodeRecord(parameters)) {
 					return;
 				}
 				a.kindNode = schema.node;
@@ -454,7 +454,7 @@ namespace br::materials {
 			// times the opacity texture's channel (alpha unless the slot names one).
 			const TransparencyPick transparency = PickTransparency(m_desc);
 			if (transparency.isTransparent) {
-				a.alphaMode = transparency.masked ? slab::mg::AlphaMode::Mask : slab::mg::AlphaMode::Blend;
+				a.alphaMode = transparency.masked ? org::materials::graph::AlphaMode::Mask : org::materials::graph::AlphaMode::Blend;
 				a.opacity = Clamp01(canonical.geometryOpacity);
 				a.coverageFromBaseAlpha = true;
 				a.opacityTexture = ScalarSlot(m_desc.opacity, 3);
@@ -486,8 +486,8 @@ namespace br::materials {
 
 		std::array<double, 3> Rgb3(const DirectX::XMFLOAT3& c) { return { c.x, c.y, c.z }; }
 
-		std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> Converter::Skyrim() {
-			namespace skyrim = slab::mg::library::skyrim;
+		std::optional<org::materials::skyrim::SkyrimMaterialArguments> Converter::Skyrim() {
+			namespace skyrim = org::materials::skyrim;
 			if (m_desc.sourceFamily == MaterialSourceFamily::SarpTerrain || !m_desc.additionalTextures.empty()) {
 				return std::nullopt;
 			}
@@ -647,11 +647,11 @@ namespace br::materials {
 	namespace {
 
 		// Sets a constant node's value: a new literal, as literals may be shared between nodes.
-		void SetGraphConstant(slab::mg::MaterialGraph& graph, std::string_view name, const slab::mg::Value& value) {
-			for (const slab::mg::Node& node : graph.body.nodes) {
+		void SetGraphConstant(org::materials::graph::MaterialGraph& graph, std::string_view name, const org::materials::graph::Value& value) {
+			for (const org::materials::graph::Node& node : graph.body.nodes) {
 				if (node.name != name || node.inputCount != 1) continue;
-				slab::mg::Input& input = graph.body.inputs[node.firstInput];
-				if (input.source != slab::mg::InputSource::Literal) break;
+				org::materials::graph::Input& input = graph.body.inputs[node.firstInput];
+				if (input.source != org::materials::graph::InputSource::Literal) break;
 				input.literal = static_cast<uint32_t>(graph.literals.size());
 				graph.literals.push_back(value);
 				return;
@@ -661,9 +661,9 @@ namespace br::materials {
 
 	} // namespace
 
-	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain, TerrainMaterialForm form) {
-		using slab::mg::Value;
-		slab::mg::MaterialGraph graph = *br::render::BrTerrainMaterialGraph(form);
+	org::materials::graph::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain, TerrainMaterialForm form) {
+		using org::materials::graph::Value;
+		org::materials::graph::MaterialGraph graph = *br::render::BrTerrainMaterialGraph(form);
 		SetGraphConstant(graph, "terrain_set", Value::Integer(static_cast<int32_t>(terrain.terrainSet)));
 		SetGraphConstant(graph, "sample_flags", Value::Integer(static_cast<int32_t>(terrain.sampleFlags)));
 		SetGraphConstant(graph, "displacement_min", Value::Float(terrain.displacementMin));
@@ -671,7 +671,7 @@ namespace br::materials {
 		return graph;
 	}
 
-	slab::mg::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain) {
+	org::materials::graph::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain) {
 		return BuildTerrainMaterialGraph(terrain, br::render::BrTerrainMaterialFormInUse());
 	}
 
@@ -690,7 +690,7 @@ namespace br::materials {
 		return Converter(description).Run();
 	}
 
-	std::optional<slab::mg::library::skyrim::SkyrimMaterialArguments> SkyrimArgumentsFromDescription(const MaterialDescription& description,
+	std::optional<org::materials::skyrim::SkyrimMaterialArguments> SkyrimArgumentsFromDescription(const MaterialDescription& description,
 		std::map<std::string, std::shared_ptr<TextureAsset>>* textures) {
 		// Test switch (OP11.2b): BR_TEST_SKYRIM_SOURCE_OFF=1 refuses every description, so Material::CreateSkyrimShared falls back to
 		// the description path: an A/B of the Skyrim source on one build and one cache generation (this file is in no runtime
@@ -704,17 +704,17 @@ namespace br::materials {
 			// with the shader part the description carries: its reads depend on the type and flags (OP11.4b's masks and maps).
 			textures->clear();
 			const auto& all = converter.Textures();
-			slab::mg::library::skyrim::SkyrimMaterialArguments read = *args;
+			org::materials::skyrim::SkyrimMaterialArguments read = *args;
 			if (description.skyrimShader) read.shader = SkyrimShaderForTest(*description.skyrimShader);
-			for (const MaterialGraphImage& image : MaterialGraphImages(slab::mg::library::skyrim::BuildSkyrimMaterial(read))) {
+			for (const MaterialGraphImage& image : MaterialGraphImages(org::materials::skyrim::BuildSkyrimMaterial(read))) {
 				if (const auto it = all.find(image.file); it != all.end()) textures->emplace(it->first, it->second);
 			}
 		}
 		return args;
 	}
 
-	slab::mg::library::skyrim::ShaderInputs SkyrimShaderForTest(const slab::mg::library::skyrim::ShaderInputs& shader) {
-		namespace skyrim = slab::mg::library::skyrim;
+	org::materials::skyrim::ShaderInputs SkyrimShaderForTest(const org::materials::skyrim::ShaderInputs& shader) {
+		namespace skyrim = org::materials::skyrim;
 		skyrim::ShaderInputs result = shader;
 		if (SkyrimInputs4bOff() && result.type == skyrim::ShaderType::EnvironmentMap) result.type = skyrim::ShaderType::Default;
 		if (SkyrimInputs5aOff() || SkyrimInputs4bOff()) {
@@ -757,8 +757,8 @@ namespace br::materials {
 
 		// The files a network's or procedural graph's nodes read, by the assets the importer loaded for them (any node with a file
 		// input: image, tiledimage, triplanarprojection, ...), in the colour space the asset is read in.
-		void BindProceduralFiles(const MaterialGraphSource& source, slab::mg::ProceduralGraph& graph, MaterialDescriptionGraph& result) {
-			slab::mg::VisitProceduralFiles(graph, [&](slab::mg::ProceduralInput& in, slab::mg::ColorSpace) {
+		void BindProceduralFiles(const MaterialGraphSource& source, org::materials::graph::ProceduralGraph& graph, MaterialDescriptionGraph& result) {
+			org::materials::graph::VisitProceduralFiles(graph, [&](org::materials::graph::ProceduralInput& in, org::materials::graph::ColorSpace) {
 				const auto found = source.textures.find(in.text);
 				if (found == source.textures.end() || !found->second) return; // not loaded: the binding resolves to nothing
 				in.text = AssetFileName(found->second);
@@ -769,11 +769,11 @@ namespace br::materials {
 
 		MaterialDescriptionGraph BuildNetworkSourceGraph(const MaterialGraphSource& source) {
 			MaterialDescriptionGraph result;
-			slab::mg::ProceduralGraph network = source.network;
+			org::materials::graph::ProceduralGraph network = source.network;
 			BindProceduralFiles(source, network, result);
 			try {
-				slab::mg::MaterialGraphBuilder builder(network.name);
-				slab::mg::BuildSurfaceNetwork(builder, network, source.shaderNode);
+				org::materials::graph::MaterialGraphBuilder builder(network.name);
+				org::materials::graph::BuildSurfaceNetwork(builder, network, source.shaderNode);
 				result.graph = builder.Build();
 			} catch (const std::exception& e) {
 				result.graph = {};
@@ -785,9 +785,9 @@ namespace br::materials {
 #if BASICRENDERER_HAS_MTLX
 		struct DocumentCache {
 			std::mutex mutex;
-			std::shared_ptr<const ::materials::mtlx::Libraries> libraries;
+			std::shared_ptr<const ::org::materials::mtlx::Libraries> libraries;
 			std::string librariesError;
-			std::map<std::string, std::shared_ptr<const ::materials::mtlx::LoadResult>> documents;
+			std::map<std::string, std::shared_ptr<const ::org::materials::mtlx::LoadResult>> documents;
 		};
 		DocumentCache& Documents() {
 			static DocumentCache cache;
@@ -801,13 +801,13 @@ namespace br::materials {
 		MaterialDocumentGraph result;
 #if BASICRENDERER_HAS_MTLX
 		DocumentCache& cache = Documents();
-		std::shared_ptr<const ::materials::mtlx::LoadResult> loaded;
+		std::shared_ptr<const ::org::materials::mtlx::LoadResult> loaded;
 		{
 			std::scoped_lock lock(cache.mutex);
 			if (!cache.libraries && cache.librariesError.empty()) {
 				try {
 					const br::render::BrTerrainMaterialSources sources = br::render::BrTerrainMaterialSourcesInUse();
-					cache.libraries = ::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.orgmlib, br::render::BrTerrainMaterialLibraries());
+					cache.libraries = ::org::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.orgmlib, br::render::BrTerrainMaterialLibraries());
 				} catch (const std::exception& e) {
 					cache.librariesError = std::string("the MaterialX libraries do not load: ") + e.what();
 				}
@@ -818,11 +818,11 @@ namespace br::materials {
 			}
 			auto& slot = cache.documents[document];
 			if (!slot) {
-				slot = std::make_shared<const ::materials::mtlx::LoadResult>(::materials::mtlx::LoadFile(*cache.libraries, document));
+				slot = std::make_shared<const ::org::materials::mtlx::LoadResult>(::org::materials::mtlx::LoadFile(*cache.libraries, document));
 			}
 			loaded = slot;
 		}
-		const ::materials::mtlx::LoadedMaterial* found = nullptr;
+		const ::org::materials::mtlx::LoadedMaterial* found = nullptr;
 		if (material.empty()) {
 			found = loaded->materials.empty() ? nullptr : &loaded->materials.front();
 		} else {
@@ -830,10 +830,10 @@ namespace br::materials {
 		}
 		if (!found || found->proxy) {
 			result.error = document + (material.empty() ? std::string(": no material") : ": material '" + material + "' does not load") + "\n" +
-				slab::mg::FormatDiagnostics(loaded->diagnostics) + (found ? slab::mg::FormatDiagnostics(found->diagnostics) : std::string());
+				org::materials::graph::FormatDiagnostics(loaded->diagnostics) + (found ? org::materials::graph::FormatDiagnostics(found->diagnostics) : std::string());
 			return result;
 		}
-		result.graph = std::make_shared<const slab::mg::MaterialGraph>(found->graph);
+		result.graph = std::make_shared<const org::materials::graph::MaterialGraph>(found->graph);
 #else
 		(void)document;
 		(void)material;
@@ -842,11 +842,11 @@ namespace br::materials {
 		return result;
 	}
 
-	std::vector<MaterialGraphImage> MaterialGraphImages(const slab::mg::MaterialGraph& graph) {
-		// The graph's images (slab::mg::DeriveMaterialRowTraits, the row's streaming set), once per file and decode.
+	std::vector<MaterialGraphImage> MaterialGraphImages(const org::materials::graph::MaterialGraph& graph) {
+		// The graph's images (org::materials::graph::DeriveMaterialRowTraits, the row's streaming set), once per file and decode.
 		std::vector<MaterialGraphImage> images;
-		for (const slab::mg::MaterialRowImage& image : slab::mg::DeriveMaterialRowTraits(graph).images) {
-			const bool srgb = image.colorSpace == slab::mg::ColorSpace::SrgbRec709;
+		for (const org::materials::graph::MaterialRowImage& image : org::materials::graph::DeriveMaterialRowTraits(graph).images) {
+			const bool srgb = image.colorSpace == org::materials::graph::ColorSpace::SrgbRec709;
 			if (std::none_of(images.begin(), images.end(), [&](const MaterialGraphImage& m) { return m.file == image.file && m.srgb == srgb; })) {
 				images.push_back({ image.file, srgb });
 			}
@@ -856,11 +856,11 @@ namespace br::materials {
 
 	std::vector<std::string> MaterialDocumentStreams(const std::string& document, const std::string& material) {
 		const MaterialDocumentGraph loaded = LoadMaterialDocument(document, material);
-		return loaded.graph ? slab::mg::DeriveMaterialRowTraits(*loaded.graph).streams : std::vector<std::string>{};
+		return loaded.graph ? org::materials::graph::DeriveMaterialRowTraits(*loaded.graph).streams : std::vector<std::string>{};
 	}
 
 	MaterialDescriptionGraph BuildMaterialGraphSourceGraph(const MaterialGraphSource& source) {
-		namespace library = slab::mg::library;
+		namespace library = org::materials::graph::library;
 		if (source.kind == MaterialGraphSourceKind::Network) {
 			MaterialDescriptionGraph result = BuildNetworkSourceGraph(source);
 			FinishSourceGraph(source, result);
@@ -892,7 +892,7 @@ namespace br::materials {
 			// stated one).
 			MaterialDescriptionGraph result;
 			(void)SkyrimInputs5bOff(); // the structure switch is set before any Skyrim graph is built
-			slab::mg::library::skyrim::SkyrimMaterialArguments a = source.skyrim;
+			org::materials::skyrim::SkyrimMaterialArguments a = source.skyrim;
 			std::map<std::string, std::shared_ptr<TextureAsset>> files;
 			const auto bind = [&](library::TextureSlot& slot) -> std::shared_ptr<TextureAsset> {
 				if (!slot.Present()) return nullptr;
@@ -903,7 +903,7 @@ namespace br::materials {
 				files.emplace(slot.file, asset);
 				return asset;
 			};
-			slab::mg::library::skyrim::SurfaceInputs& s = a.surface;
+			org::materials::skyrim::SurfaceInputs& s = a.surface;
 			const std::shared_ptr<TextureAsset> base = bind(s.base);
 			for (library::TextureSlot* slot : { &s.metalness, &s.roughness, &s.emission, &s.normal.texture, &s.occlusion, &s.coatWeight,
 					 &s.coatColor, &s.coatRoughness, &s.fuzzWeight, &s.fuzzColor, &s.fuzzRoughness, &s.height, &s.opacity, &s.environmentMask,
@@ -911,8 +911,8 @@ namespace br::materials {
 				bind(*slot);
 			}
 			s.baseAlphaVaries = base && !base->Meta().alphaIsAllOpaque;
-			result.graph = slab::mg::library::skyrim::BuildSkyrimMaterial(a);
-			result.arguments = slab::mg::library::skyrim::SkyrimSurfaceArguments(a);
+			result.graph = org::materials::skyrim::BuildSkyrimMaterial(a);
+			result.arguments = org::materials::skyrim::SkyrimSurfaceArguments(a);
 			for (const MaterialGraphImage& image : MaterialGraphImages(result.graph)) {
 				if (const auto found = files.find(image.file); found != files.end()) result.textures.emplace(found->first, found->second);
 			}
@@ -931,13 +931,13 @@ namespace br::materials {
 				return;
 			}
 			slot.file = AssetFileName(asset);
-			slot.colorSpace = asset->Meta().preferSRGB ? slab::mg::ColorSpace::SrgbRec709 : slab::mg::ColorSpace::Data;
+			slot.colorSpace = asset->Meta().preferSRGB ? org::materials::graph::ColorSpace::SrgbRec709 : org::materials::graph::ColorSpace::Data;
 			result.textures.emplace(slot.file, asset);
 		};
 		for (library::TextureSlot* slot : library::GltfTextureSlots(g)) {
 			bind(*slot);
 		}
-		for (slab::mg::ProceduralGraph& graph : g.procedurals) {
+		for (org::materials::graph::ProceduralGraph& graph : g.procedurals) {
 			BindProceduralFiles(source, graph, result);
 		}
 		result.graph = library::BuildGltfMaterial(g);

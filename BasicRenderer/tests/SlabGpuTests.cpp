@@ -12,11 +12,11 @@
 #include <string>
 #include <vector>
 
-#include "SlabCore/SlabReference.h"
-#include "SlabCore/SlabGlint.h"
-#include "SlabCore/SlabStorage.h"
+#include <ORGMaterials/Slab/SlabReference.h>
+#include <ORGMaterials/Slab/SlabGlint.h>
+#include <ORGMaterials/Slab/SlabStorage.h>
 #include "SlabGpuHarness.h"
-#include <Materials/MaterialBindingSpans.h>
+#include <ORGMaterials/MaterialBindingSpans.h>
 
 using namespace slab;
 using namespace slab_gpu_test;
@@ -302,7 +302,7 @@ namespace {
 	// P3.3: slabBindingSpan.hlsli finds a role's entry where MaterialBindingSpans.h places it. Spans of up to 30 entries (all
 	// six OpenPBR roles and 24 program roles) packed into one table; every role 0-31 of every span is looked up, bound or not.
 	void RunBindingSpanTest() {
-		using namespace ::materials;
+		using namespace ::org::materials;
 		uint32_t state = 4242u;
 		auto next = [&]() { state = state * 1664525u + 1013904223u; return state >> 8; };
 		std::vector<MaterialBindingSpanEntry> table(1); // row 0 reserved

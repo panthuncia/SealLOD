@@ -21,7 +21,7 @@
 // Frame extensions are baked into it first (MaterialsLightingImageClosure, OP9.5d); the prefiltered environment is HDR.
 //
 // Needs slabLighting.hlsli (the tables, SlabLightingFaceView, SlabSheenPrefilteredRadiance) and IBL.hlsli before it. The pass
-// declares the surface (materials::DeclareClosureLighting: the header, the record offset and the pool).
+// declares the surface (org::materials::DeclareClosureLighting: the header, the record offset and the pool).
 
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
 

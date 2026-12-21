@@ -35,7 +35,7 @@
 #include <ORGModuleServices/Modules/ReadbackService.h>
 #include <ORGModuleServices/Modules/SettingsService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
-#include <Materials/SurfaceContract.h>
+#include <ORGMaterials/SurfaceContract.h>
 #include <ORGModuleServices/Modules/TelemetryService.h>
 #include <ORGModuleServices/Modules/TextureService.h>
 #include <ORGModuleServices/Modules/UpscalerHintsService.h>
@@ -712,10 +712,10 @@ BrModuleHost::BrModuleHost(BrModuleHostDesc desc) : m_impl(std::make_unique<Impl
 	// Before the host registers its modules' shader interfaces, which serve "ORGModuleServices/" from their own copies only
 	// when the prefix is free.
 	br::RegisterRendererShaderIncludePrefixes();
-	// The materials module's surface contributor interface (Materials/SurfaceContract.h, materials.surface.write): every writer
+	// The materials module's surface contributor interface (ORGMaterials/SurfaceContract.h, materials.surface.write): every writer
 	// of the canonical surface outside material evaluation declares it and includes the module's MaterialsWriteSurface.
 	// Its resources carry BasicRenderer's surface names (Builtin::Surface; per host, not process-wide).
-	::materials::surface::RegisterShaderInterfaces(m_impl->shaderInterfaces, br::render::BrSurfaceHostNaming());
+	::org::materials::surface::RegisterShaderInterfaces(m_impl->shaderInterfaces, br::render::BrSurfaceHostNaming());
 	auto& live = GetLiveHosts();
 	std::scoped_lock lock(live.mutex);
 	live.hosts.push_back(this);

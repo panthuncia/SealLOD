@@ -7,13 +7,13 @@ fixture's generated code against the f64 reference. Nothing in the renderer call
 
 | File | Contents |
 |---|---|
-| `SlabCore/include/SlabCore/MaterialHlsl.h`, `src/MaterialHlsl.cpp` | `GenerateProgramHlsl`, `GeneratedProgram`, the content key (§2-3) |
+| `SlabCore/include/ORGMaterials/Graph/MaterialHlsl.h`, `src/MaterialHlsl.cpp` | `GenerateProgramHlsl`, `GeneratedProgram`, the content key (§2-3) |
 | `SlabCore/src/MaterialHlslGen.h` and `MaterialHlslProgram.cpp`, `MaterialHlslValues.cpp`, `MaterialHlslExternals.cpp`, `MaterialHlslDerivatives.cpp`, `MaterialHlslClosures.cpp`, `MaterialHlslTree.cpp` | The generator's internals (`Gen`, `Fn`) by concern: the program file, value nodes and lazy conditionals, images/externals/lists/custom nodes, gradients, closures/folds/runtime gates, the surface tree |
-| `SlabCore/include/SlabCore/MaterialRuntimeGates.h` | `kMaxRuntimeGates`, the runtime gate limit a host's bin keys check |
+| `SlabCore/include/ORGMaterials/Graph/MaterialRuntimeGates.h` | `kMaxRuntimeGates`, the runtime gate limit a host's bin keys check |
 | `shaders/include/materialProgram.hlsli` | What generated files build on: instance row, `MaterialsClosure`, numeric rules, the host interface (§6) |
 | `shaders/include/materialKernel.hlsli` | The kernel: fetch, values; the fitted kernel (form, compose, emission fold, fit) behind `MATERIALS_KERNEL_FIT` (§6; Materials_Surface_Gpu.md §7) |
-| `include/Materials/MaterialProgramSources.h`, `src/MaterialProgramSources.cpp` | Writes `MaterialsPrograms/p_<key>.hlsli` once (§4) |
-| `include/Materials/MaterialInstanceData.h`, `src/MaterialInstanceData.cpp` | Rows, constant pool, binding spans (§5) |
+| `include/ORGMaterials/MaterialProgramSources.h`, `src/MaterialProgramSources.cpp` | Writes `MaterialsPrograms/p_<key>.hlsli` once (§4) |
+| `include/ORGMaterials/MaterialInstanceData.h`, `src/MaterialInstanceData.cpp` | Rows, constant pool, binding spans (§5) |
 | `BasicRenderer/tests/MaterialsCodegenGpuTests.cpp` | Gate T2 (§7); targets `MaterialsCodegenGpuTests`, `MaterialsCodegenTestSuiteGpuTests` |
 | `BasicRenderer/tests/data/materials_codegen_test.hlsl`, `tests/data/MaterialsCodegen/` | The test kernel, the test host, custom-node stand-ins |
 
@@ -24,9 +24,9 @@ Paths without a prefix are under `Plugins/Materials/`.
 ```cpp
 CompileResult r = CompileMaterial(graph, registry, options);
 GeneratedProgram g = GenerateProgramHlsl(*r.program, registry);           // g.ok, g.source, g.includePath, g.ns, metadata
-materials::MaterialProgramSources sources(root);                          // root: an include root the host registers
+org::materials::MaterialProgramSources sources(root);                          // root: an include root the host registers
 sources.Ensure(g);                                                        // writes root/MaterialsPrograms/p_<key>.hlsli once
-materials::MaterialInstancePool pool;
+org::materials::MaterialInstancePool pool;
 pool.Add(programSlot, *r.program, r.instance, g, meshStreams, resolveTexture);
 ```
 
@@ -330,7 +330,7 @@ header:
 - optionally `MATERIALS_PROGRAM_FOOTPRINTS`, footprint feedback into the module's footprint buffer at the sample's instance
   row (OP5 stage 3e; a host-supplied target until OP6b.5). The generator emits
   `kFeedbackBaseCount` and `FeedbackFootprint(s, row, base)` for it; `GeneratedProgram::feedback` holds the per-role
-  base and log2 offset (`SlabCore/MaterialFeedback.h`).
+  base and log2 offset (`ORGMaterials/Graph/MaterialFeedback.h`).
 
 Displacement metadata (OP5 stage 4c). For a program with a displacement output, `GeneratedProgram` names what
 `EvaluateDisplacement` reads, so a host can stream and bind it before calling the stage:
@@ -350,7 +350,7 @@ Since OP6.4 the case id is the low 32 bits of `displacementKey`, an FNV-64 of th
 equal text, the compiler visits the displacement output first in its canonical post-order, so the slice's nodes, constant
 slots and texture roles take the lowest indices, and the generator emits the displacement function first, so its sample ids
 come first too. Programs without a displacement output generate the same text as before. The displacement
-bound is derived from the slice (`materials::DisplacementBound`, interval arithmetic over the instance's values).
+bound is derived from the slice (`org::materials::DisplacementBound`, interval arithmetic over the instance's values).
 
 The only implementation today is the T2 test host. BasicRenderer's (visibility buffer, hit shaders) is OP4. The slab
 table loaders come from the includer, as for every slab consumer.

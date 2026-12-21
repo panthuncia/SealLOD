@@ -33,7 +33,7 @@ namespace br::import
 			return matrix;
 		}
 
-		namespace library = slab::mg::library;
+		namespace library = org::materials::graph::library;
 
 		// One texture slot: the scene texture key ("#<index>"), colour space, channels, UV set and KHR_texture_transform (offset,
 		// scale, rotation); absent when the slot is.
@@ -56,7 +56,7 @@ namespace br::import
 		{
 			library::TextureSlot slot;
 			slot.file = in.at("file").get<std::string>();
-			slot.colorSpace = static_cast<slab::mg::ColorSpace>(in.at("colorSpace").get<std::uint32_t>());
+			slot.colorSpace = static_cast<org::materials::graph::ColorSpace>(in.at("colorSpace").get<std::uint32_t>());
 			slot.channels = in.at("channels").get<std::array<std::uint8_t, 4>>();
 			slot.uvSet = in.at("uvSet").get<std::uint32_t>();
 			slot.procedural = in.value("procedural", -1);
@@ -135,7 +135,7 @@ namespace br::import
 			material.sourceMaterial = in.at("source").get<std::uint32_t>();
 			g.name = in.value("name", std::string());
 			VisitGltf(g, [&](const char* name, auto& value) { in.at(name).get_to(value); });
-			g.alphaMode = static_cast<slab::mg::AlphaMode>(in.at("alphaMode").get<std::uint32_t>());
+			g.alphaMode = static_cast<org::materials::graph::AlphaMode>(in.at("alphaMode").get<std::uint32_t>());
 			const json& normal = in.at("normal");
 			g.normal.objectSpace = normal.at("objectSpace").get<bool>();
 			g.normal.reconstructZ = normal.at("reconstructZ").get<bool>();
@@ -167,9 +167,9 @@ namespace br::import
 			}
 		}
 
-		slab::mg::ProceduralInput ReadProceduralInput(const std::string& name, const json& in)
+		org::materials::graph::ProceduralInput ReadProceduralInput(const std::string& name, const json& in)
 		{
-			slab::mg::ProceduralInput r;
+			org::materials::graph::ProceduralInput r;
 			r.name = name;
 			r.type = in.value("type", std::string());
 			if (in.contains("value")) {
@@ -200,7 +200,7 @@ namespace br::import
 			return r;
 		}
 
-		json WriteProceduralInput(const slab::mg::ProceduralInput& in)
+		json WriteProceduralInput(const org::materials::graph::ProceduralInput& in)
 		{
 			json out = { { "nodetype", "input" }, { "type", in.type } };
 			if (in.hasValue) {
@@ -215,10 +215,10 @@ namespace br::import
 		}
 	}
 
-	slab::mg::ProceduralGraph ReadGltfProcedural(const json& graph)
+	org::materials::graph::ProceduralGraph ReadGltfProcedural(const json& graph)
 	{
 		if (!graph.is_object()) throw std::runtime_error("KHR_texture_procedurals: a procedural is not an object");
-		slab::mg::ProceduralGraph g;
+		org::materials::graph::ProceduralGraph g;
 		g.name = graph.value("name", std::string());
 		const std::string nodetype = graph.value("nodetype", std::string("nodegraph"));
 		if (nodetype != "nodegraph") throw std::runtime_error("KHR_texture_procedurals: procedural '" + g.name + "' is a " + nodetype + ", not a nodegraph");
@@ -228,7 +228,7 @@ namespace br::import
 		}
 		if (graph.contains("outputs")) {
 			ForEachPort(graph["outputs"], "outputs", [&](const std::string& name, const json& out) {
-				slab::mg::ProceduralOutput o;
+				org::materials::graph::ProceduralOutput o;
 				o.name = name;
 				o.type = out.value("type", std::string());
 				if (out.contains("node")) o.node = out["node"].get<std::int32_t>();
@@ -240,7 +240,7 @@ namespace br::import
 		if (graph.contains("nodes")) {
 			if (!graph["nodes"].is_array()) throw std::runtime_error("KHR_texture_procedurals: 'nodes' is not an array");
 			for (const json& node : graph["nodes"]) {
-				slab::mg::ProceduralNode n;
+				org::materials::graph::ProceduralNode n;
 				n.name = node.value("name", std::string());
 				n.nodetype = node.at("nodetype").get<std::string>();
 				n.type = node.value("type", std::string());
@@ -259,7 +259,7 @@ namespace br::import
 		return g;
 	}
 
-	json WriteGltfProcedural(const slab::mg::ProceduralGraph& g)
+	json WriteGltfProcedural(const org::materials::graph::ProceduralGraph& g)
 	{
 		// Arrays of named ports rather than objects: nlohmann's objects sort their keys, and a port's position is kept.
 		json out = { { "name", g.name }, { "nodetype", "nodegraph" }, { "type", g.type } };

@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-#include "SlabCore/SlabSurface.h"
+#include <ORGMaterials/Slab/SlabSurface.h>
 #include "SlabGpuHarness.h"
 
 using namespace slab;

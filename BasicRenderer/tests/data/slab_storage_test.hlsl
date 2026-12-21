@@ -1,4 +1,4 @@
-// SlabGpuTests: slabStorage.hlsli against SlabCore/SlabStorage.h. Layouts mirror StorageCase and StorageResult in
+// SlabGpuTests: slabStorage.hlsli against ORGMaterials/Slab/SlabStorage.h. Layouts mirror StorageCase and StorageResult in
 // SlabGpuTests.cpp. The payload halves go through f32tof16, as a store to an RGBA16F target would.
 #include "MaterialsShaders/include/slabStorage.hlsli"
 #include "MaterialsShaders/include/slabGlint.hlsli"

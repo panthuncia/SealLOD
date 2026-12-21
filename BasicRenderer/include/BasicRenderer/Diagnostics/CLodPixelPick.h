@@ -83,7 +83,7 @@ namespace br::diagnostics {
 		std::uint32_t recordFlags = 0;
 		std::uint32_t recordDiagnosticReason = 0;
 
-		// The layout-7 header (SlabCore/SlabRecord.h RecordHeader) and its lighting class, when the frame read it. The record
+		// The layout-7 header (ORGMaterials/Slab/SlabRecord.h RecordHeader) and its lighting class, when the frame read it. The record
 		// itself is in the per-frame pool, which the pick does not read.
 		bool hasSlabHeader = false;
 		std::uint32_t slabHeaderBits = 0;  // 0: background

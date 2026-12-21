@@ -1073,8 +1073,8 @@ uint32_t ReadTextureUvSetIndex(const json& textureInfoNode) {
 
 // A texture info's KHR_texture_transform: offset, rotation and scale (texCoord is read by ReadTextureUvSetIndex). Each slot
 // carries its own.
-slab::mg::library::GltfTextureTransform ReadTextureTransform(const json& textureInfoNode) {
-    slab::mg::library::GltfTextureTransform result;
+org::materials::graph::library::GltfTextureTransform ReadTextureTransform(const json& textureInfoNode) {
+    org::materials::graph::library::GltfTextureTransform result;
     if (!textureInfoNode.contains("extensions") || !textureInfoNode["extensions"].contains("KHR_texture_transform")) return result;
     const json& transform = textureInfoNode["extensions"]["KHR_texture_transform"];
     if (transform.contains("offset")) result.offset = { transform["offset"][0].get<double>(), transform["offset"][1].get<double>() };
@@ -1168,11 +1168,11 @@ struct GltfSceneDescriber {
     int32_t Material(size_t materialIndex) {
         if (const auto it = materials.find(materialIndex); it != materials.end()) return it->second;
         const auto& materialNode = gltf.at("materials").at(materialIndex);
-        namespace library = slab::mg::library;
+        namespace library = org::materials::graph::library;
         br::import::SceneCacheMaterial record;
         record.sourceMaterial = static_cast<uint32_t>(materialIndex);
 
-        // The material's source: the library's glTF arguments (slab::mg::library::BuildGltfMaterial; Materials_Overhaul_Plan.md
+        // The material's source: the library's glTF arguments (org::materials::graph::library::BuildGltfMaterial; Materials_Overhaul_Plan.md
         // OP9.5). Each texture slot names its scene texture record by key; the realizer binds the requested texture under it.
         library::GltfMaterialArguments& g = record.source;
         g.name = materialNode.value("name", "glTF_Material_" + std::to_string(materialIndex));
@@ -1199,15 +1199,15 @@ struct GltfSceneDescriber {
             if (const auto it = procedurals.find(index); it != procedurals.end()) {
                 local = it->second;
             } else {
-                slab::mg::ProceduralGraph graph;
+                org::materials::graph::ProceduralGraph graph;
                 try {
                     graph = br::import::ReadGltfProcedural((*graphs)["procedurals"][index]);
                     // Its image nodes' files, glTF textures by index, as scene textures read in each node's colour space.
-                    slab::mg::VisitProceduralFiles(graph, [&](slab::mg::ProceduralInput& in, slab::mg::ColorSpace space) {
+                    org::materials::graph::VisitProceduralFiles(graph, [&](org::materials::graph::ProceduralInput& in, org::materials::graph::ColorSpace space) {
                         if (in.value.size() != 1 || in.value[0] < 0.0) {
                             throw std::runtime_error("input '" + in.name + "' does not name a texture by its index");
                         }
-                        const bool srgb = space == slab::mg::ColorSpace::SrgbRec709;
+                        const bool srgb = space == org::materials::graph::ColorSpace::SrgbRec709;
                         in.text = br::import::SceneCacheTextureKey(Texture(static_cast<size_t>(in.value[0]), srgb,
                             srgb ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, !srgb));
                         in.value.clear();
@@ -1221,7 +1221,7 @@ struct GltfSceneDescriber {
                 g.procedurals.push_back(std::move(graph));
                 procedurals.emplace(index, local);
             }
-            if (const std::string error = slab::mg::CheckProceduralOutput(g.procedurals[local], output); !error.empty()) {
+            if (const std::string error = org::materials::graph::CheckProceduralOutput(g.procedurals[local], output); !error.empty()) {
                 spdlog::warn("glTF material '{}': {}; the slot reads its fallback texture", g.name, error);
                 return false;
             }
@@ -1230,7 +1230,7 @@ struct GltfSceneDescriber {
             slot.proceduralOutput = output;
             return true;
         };
-        const auto bind = [&](library::TextureSlot& slot, const json& info, uint32_t texture, slab::mg::ColorSpace space,
+        const auto bind = [&](library::TextureSlot& slot, const json& info, uint32_t texture, org::materials::graph::ColorSpace space,
             std::array<uint8_t, 4> channels) {
             slot.file = br::import::SceneCacheTextureKey(texture);
             slot.colorSpace = space;
@@ -1252,7 +1252,7 @@ struct GltfSceneDescriber {
             if (pbr.contains("baseColorTexture")) {
                 const auto& textureInfo = pbr["baseColorTexture"];
                 bind(g.baseColorTexture, textureInfo, Texture(textureInfo.at("index").get<size_t>(), true, TextureSemantic::BaseColor),
-                    slab::mg::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
+                    org::materials::graph::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
             }
             if (pbr.contains("metallicRoughnessTexture")) {
                 const auto& textureInfo = pbr["metallicRoughnessTexture"];
@@ -1270,8 +1270,8 @@ struct GltfSceneDescriber {
                         if (rule->roughness) roughnessChannel = static_cast<uint8_t>(*rule->roughness);
                     }
                 }
-                bind(g.metallicTexture, textureInfo, texture, slab::mg::ColorSpace::Data, { metallicChannel, 1, 2, 3 });
-                bind(g.roughnessTexture, textureInfo, texture, slab::mg::ColorSpace::Data, { roughnessChannel, 1, 2, 3 });
+                bind(g.metallicTexture, textureInfo, texture, org::materials::graph::ColorSpace::Data, { metallicChannel, 1, 2, 3 });
+                bind(g.roughnessTexture, textureInfo, texture, org::materials::graph::ColorSpace::Data, { roughnessChannel, 1, 2, 3 });
             }
         }
 
@@ -1282,7 +1282,7 @@ struct GltfSceneDescriber {
             // file instead of being decompressed, flipped and re-encoded. The graph's tangent frame reads an OpenGL map as stored
             // (invertGreen false); the row's fixed decode flips green (Material::CreateFromGraphSource).
             bind(g.normal.texture, textureInfo, Texture(textureIndex, false, TextureSemantic::Normal, false, NormalMapConvention::DirectX),
-                slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                org::materials::graph::ColorSpace::Data, { 0, 1, 2, 3 });
             if (textureInfo.contains("scale")) g.normal.scale = textureInfo["scale"].get<float>();
             if (const auto shape = DescribeProvidedGltfTexture(gltf, sourcePath, cache, textureIndex); shape && shape->desc.channels == 2u) {
                 g.normal.reconstructZ = true;
@@ -1292,7 +1292,7 @@ struct GltfSceneDescriber {
         if (materialNode.contains("occlusionTexture")) {
             const auto& occlusion = materialNode["occlusionTexture"];
             bind(g.occlusionTexture, occlusion, Texture(occlusion.at("index").get<size_t>(), false, TextureSemantic::AO),
-                slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                org::materials::graph::ColorSpace::Data, { 0, 1, 2, 3 });
             if (occlusion.contains("strength")) g.occlusionStrength = occlusion["strength"].get<float>();
         }
 
@@ -1302,17 +1302,17 @@ struct GltfSceneDescriber {
         if (materialNode.contains("emissiveTexture")) {
             const auto& textureInfo = materialNode["emissiveTexture"];
             bind(g.emissiveTexture, textureInfo, Texture(textureInfo.at("index").get<size_t>(), true, TextureSemantic::Emissive),
-                slab::mg::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
+                org::materials::graph::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
         }
 
         const std::string alphaMode = materialNode.value("alphaMode", std::string("OPAQUE"));
         if (alphaMode == "MASK") {
-            g.alphaMode = slab::mg::AlphaMode::Mask;
+            g.alphaMode = org::materials::graph::AlphaMode::Mask;
             g.alphaCutoff = materialNode.value("alphaCutoff", 0.5f);
         }
         else if (alphaMode == "BLEND") {
             // glTF alpha is baseColorFactor.a x the base colour texture's alpha, applied once (BF-4).
-            g.alphaMode = slab::mg::AlphaMode::Blend;
+            g.alphaMode = org::materials::graph::AlphaMode::Blend;
         }
 
         g.twoSided = materialNode.value("doubleSided", false);
@@ -1363,12 +1363,12 @@ struct GltfSceneDescriber {
                 if (clearcoat->contains("clearcoatTexture")) {
                     const json& info = (*clearcoat)["clearcoatTexture"];
                     bind(g.clearcoatTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
-                        slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::Data, { 0, 1, 2, 3 });
                 }
                 if (clearcoat->contains("clearcoatRoughnessTexture")) {
                     const json& info = (*clearcoat)["clearcoatRoughnessTexture"];
                     bind(g.clearcoatRoughnessTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::Roughness, true),
-                        slab::mg::ColorSpace::Data, { 1, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::Data, { 1, 1, 2, 3 });
                 }
                 if (clearcoat->contains("clearcoatNormalTexture")) notRead.push_back("KHR_materials_clearcoat.clearcoatNormalTexture");
             }
@@ -1387,12 +1387,12 @@ struct GltfSceneDescriber {
                 if (sheen->contains("sheenColorTexture")) {
                     const json& info = (*sheen)["sheenColorTexture"];
                     bind(g.sheenColorTexture, info, Texture(info.at("index").get<size_t>(), true, TextureSemantic::OpenPBRColor, false),
-                        slab::mg::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
                 }
                 if (sheen->contains("sheenRoughnessTexture")) {
                     const json& info = (*sheen)["sheenRoughnessTexture"];
                     bind(g.sheenRoughnessTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::Roughness, true),
-                        slab::mg::ColorSpace::Data, { 3, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::Data, { 3, 1, 2, 3 });
                 }
             }
         }
@@ -1411,16 +1411,16 @@ struct GltfSceneDescriber {
                 if (iridescence->contains("iridescenceTexture")) {
                     const json& info = (*iridescence)["iridescenceTexture"];
                     bind(g.iridescenceTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
-                        slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::Data, { 0, 1, 2, 3 });
                 }
                 if (iridescence->contains("iridescenceThicknessTexture")) {
                     const json& info = (*iridescence)["iridescenceThicknessTexture"];
                     bind(g.iridescenceThicknessTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
-                        slab::mg::ColorSpace::Data, { 1, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::Data, { 1, 1, 2, 3 });
                 }
-                if (!slab::mg::library::GltfIridescenceAvailable()) {
+                if (!org::materials::graph::library::GltfIridescenceAvailable()) {
                     spdlog::warn("glTF material '{}': KHR_materials_iridescence needs the thin-film extension kind, which this host did not "
-                        "register (materials::RegisterGltfExtensionKinds); the material renders as its base without it", g.name);
+                        "register (org::materials::RegisterGltfExtensionKinds); the material renders as its base without it", g.name);
                 }
             }
         }
@@ -1437,11 +1437,11 @@ struct GltfSceneDescriber {
                 if (anisotropy->contains("anisotropyTexture")) {
                     const json& info = (*anisotropy)["anisotropyTexture"];
                     bind(g.anisotropyTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
-                        slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::Data, { 0, 1, 2, 3 });
                 }
-                if (!slab::mg::library::GltfAnisotropyAvailable()) {
+                if (!org::materials::graph::library::GltfAnisotropyAvailable()) {
                     spdlog::warn("glTF material '{}': KHR_materials_anisotropy needs the anisotropy extension kind, which this host did not "
-                        "register (materials::RegisterGltfExtensionKinds); the material renders as its base without it", g.name);
+                        "register (org::materials::RegisterGltfExtensionKinds); the material renders as its base without it", g.name);
                 }
             }
         }
@@ -1482,7 +1482,7 @@ struct GltfSceneDescriber {
                 if (transmission->contains("transmissionTexture")) {
                     const json& info = (*transmission)["transmissionTexture"];
                     bind(g.transmissionTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
-                        slab::mg::ColorSpace::Data, { 0, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::Data, { 0, 1, 2, 3 });
                 }
                 if (const json* volume = extension("KHR_materials_volume")) {
                     const float distance = volume->value("attenuationDistance", std::numeric_limits<float>::infinity());
@@ -1499,16 +1499,16 @@ struct GltfSceneDescriber {
                 if (const json* dispersion = extension("KHR_materials_dispersion")) {
                     g.dispersion = std::max(dispersion->value("dispersion", 0.0f), 0.0f);
                 }
-                if (!slab::mg::library::SpecularTransmissionAvailable()) {
+                if (!org::materials::graph::library::SpecularTransmissionAvailable()) {
                     spdlog::warn("glTF material '{}': KHR_materials_transmission needs the specular transmission extension kind, which this "
-                        "host did not register (materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
+                        "host did not register (org::materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
                 }
             }
         }
 
         // KHR_materials_diffuse_transmission (OP10.5; orgm_ext_diffuse_transmission): weight diffuseTransmissionFactor x
         // diffuseTransmissionTexture.a, colour diffuseTransmissionColorFactor x diffuseTransmissionColorTexture.rgb (sRGB). A weight
-        // of 0 is none. Rendered when the host registered the kind (materials::RegisterBuiltInExtensionKinds). With
+        // of 0 is none. Rendered when the host registered the kind (org::materials::RegisterBuiltInExtensionKinds). With
         // KHR_materials_transmission (OP10.9), specular transmission takes the place of the diffuse one (W228).
         if (const json* dt = unlit ? nullptr : extension("KHR_materials_diffuse_transmission")) {
             const float factor = std::clamp(dt->value("diffuseTransmissionFactor", 0.0f), 0.0f, 1.0f);
@@ -1521,16 +1521,16 @@ struct GltfSceneDescriber {
                 if (dt->contains("diffuseTransmissionTexture")) {
                     const json& info = (*dt)["diffuseTransmissionTexture"];
                     bind(g.diffuseTransmissionTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
-                        slab::mg::ColorSpace::Data, { 3, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::Data, { 3, 1, 2, 3 });
                 }
                 if (dt->contains("diffuseTransmissionColorTexture")) {
                     const json& info = (*dt)["diffuseTransmissionColorTexture"];
                     bind(g.diffuseTransmissionColorTexture, info, Texture(info.at("index").get<size_t>(), true, TextureSemantic::OpenPBRColor, false),
-                        slab::mg::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
+                        org::materials::graph::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
                 }
-                if (!slab::mg::library::DiffuseTransmissionAvailable()) {
+                if (!org::materials::graph::library::DiffuseTransmissionAvailable()) {
                     spdlog::warn("glTF material '{}': KHR_materials_diffuse_transmission needs the diffuse transmission extension kind, which "
-                        "this host did not register (materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
+                        "this host did not register (org::materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
                 }
             }
         }
@@ -1546,9 +1546,9 @@ struct GltfSceneDescriber {
                 if (ss->contains("color")) g.subsurfaceColor = f3(ReadFloat3((*ss)["color"], { 0.8f, 0.8f, 0.8f }));
                 if (ss->contains("radius")) g.subsurfaceRadius = f3(ReadFloat3((*ss)["radius"], { 1.0f, 0.5f, 0.25f }));
                 g.subsurfaceAnisotropy = std::clamp(ss->value("anisotropy", 0.0f), -1.0f, 1.0f);
-                if (!slab::mg::library::SubsurfaceAvailable()) {
+                if (!org::materials::graph::library::SubsurfaceAvailable()) {
                     spdlog::warn("glTF material '{}': BR_materials_subsurface needs the subsurface extension kind, which this host did not "
-                        "register (materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
+                        "register (org::materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
                 }
             }
         }
@@ -1681,7 +1681,7 @@ struct GltfSceneRealizer {
         // The material's program is built from its source (OP9.5); each texture key binds the scene texture it names.
         MaterialGraphSource source;
         source.gltf = record.source;
-        for (const std::string& file : slab::mg::library::GltfTextureFiles(source.gltf)) {
+        for (const std::string& file : org::materials::graph::library::GltfTextureFiles(source.gltf)) {
             const std::int64_t texture = br::import::SceneCacheTextureIndex(file);
             if (texture >= 0) source.textures.emplace(file, Texture(static_cast<uint32_t>(texture)));
         }
@@ -2295,7 +2295,7 @@ std::vector<MaterialGraphSource> MaterialGraphSourcesOfFile(const std::string& f
     for (const auto& record : description.materials) {
         MaterialGraphSource source;
         source.gltf = record.source;
-        for (const std::string& file : slab::mg::library::GltfTextureFiles(source.gltf)) {
+        for (const std::string& file : org::materials::graph::library::GltfTextureFiles(source.gltf)) {
             const std::int64_t texture = br::import::SceneCacheTextureIndex(file);
             if (texture < 0 || static_cast<size_t>(texture) >= textures.size()) continue;
             auto& asset = textures[static_cast<size_t>(texture)];

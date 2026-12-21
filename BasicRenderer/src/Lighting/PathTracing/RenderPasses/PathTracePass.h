@@ -30,8 +30,8 @@
 #include "Pipeline/PassSupport/PassRevision.h"
 #include <cstring>
 #include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
-#include <Materials/ClosureLighting.h>
-#include <Materials/Materials.h>
+#include <ORGMaterials/ClosureLighting.h>
+#include <ORGMaterials/Materials.h>
 #include "Lighting/PathTracing/PathTracePrograms.h"
 #include <spdlog/spdlog.h>
 

@@ -3,7 +3,7 @@
 // BasicRenderer's binding of the example surface contributor (Plugins/ExampleContributor, OP8.4): the module's shader prefix,
 // the renderer's implementation of its view interface (shaders/host/example_contributor/, "ExampleContributorHost/"), its two
 // program variants compiled through the materials module's contributor API with the renderer's host injected
-// (materials::RegisterContributorProgram; GetContributorProgramHost), and the pass placed after the frame's material evaluation.
+// (org::materials::RegisterContributorProgram; GetContributorProgramHost), and the pass placed after the frame's material evaluation.
 // Like the example providers' binding, its own library: only a host that links it (the demo) pulls in the module.
 //
 // The variants (kPlainVariant, kCoatVariant): orgm_openpbr_surface over the vertex colour (the sphere's tint), roughness 0.5; the

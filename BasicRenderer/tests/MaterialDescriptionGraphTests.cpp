@@ -33,18 +33,18 @@
 #include "ExampleMaterialKinds/ExampleKinds.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Terrain/BrTerrain.h"
-#include "Materials/ProviderLibrary.h"
+#include <ORGMaterials/ProviderLibrary.h>
 #if defined(TERRAIN_EXAMPLES_DOCUMENT)
-#include "Materials/MaterialsMtlx.h"
+#include <ORGMaterials/MaterialsMtlx.h>
 #endif
-#include "SlabCore/MaterialCompiler.h"
-#include "SlabCore/MaterialGraphSerial.h"
-#include "SlabCore/MaterialHlsl.h"
-#include "SlabCore/MaterialLibrary.h"
-#include "SlabCore/MaterialProgram.h"
-#include "SlabCore/MaterialProviders.h"
-#include "SlabCore/MaterialReference.h"
-#include "SlabCore/SlabTables.h"
+#include <ORGMaterials/Graph/MaterialCompiler.h>
+#include <ORGMaterials/Graph/MaterialGraphSerial.h>
+#include <ORGMaterials/Graph/MaterialHlsl.h>
+#include <ORGMaterials/Graph/MaterialLibrary.h>
+#include <ORGMaterials/Graph/MaterialProgram.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
+#include <ORGMaterials/Graph/MaterialReference.h>
+#include <ORGMaterials/Slab/SlabTables.h>
 
 using br::materials::BuildMaterialDescriptionGraph;
 using br::materials::MaterialDescriptionGraph;
@@ -60,23 +60,23 @@ namespace {
 
 	// The terrain module's provider library (Plugins/Terrain/shaders/terrain_providers.mtlx), under the host's TerrainHost/ root.
 	// Eight providers: seven custom nodes and the record list terrain.layers (OP9.4).
-	const ::materials::ProviderLibrary& TerrainLibrary() {
-		static const ::materials::ProviderLibrary library = [] {
-			auto l = ::materials::LoadProviderLibrary(TERRAIN_PROVIDER_LIBRARY, "TerrainHost/");
-			Require(!l.HasErrors() && l.providers.size() == 8u, "the terrain provider library does not load (" + std::to_string(l.providers.size()) + " providers):\n" + slab::mg::FormatDiagnostics(l.diagnostics));
+	const ::org::materials::ProviderLibrary& TerrainLibrary() {
+		static const ::org::materials::ProviderLibrary library = [] {
+			auto l = ::org::materials::LoadProviderLibrary(TERRAIN_PROVIDER_LIBRARY, "TerrainHost/");
+			Require(!l.HasErrors() && l.providers.size() == 8u, "the terrain provider library does not load (" + std::to_string(l.providers.size()) + " providers):\n" + org::materials::graph::FormatDiagnostics(l.diagnostics));
 			return l;
 		}();
 		return library;
 	}
 
-	slab::mg::ProviderRegistry& Host() {
-		static slab::mg::ProviderRegistry registry = [] {
-			slab::mg::ProviderRegistry r;
-			slab::mg::RegisterHostProviders(r);
+	org::materials::graph::ProviderRegistry& Host() {
+		static org::materials::graph::ProviderRegistry registry = [] {
+			org::materials::graph::ProviderRegistry r;
+			org::materials::graph::RegisterHostProviders(r);
 			for (const char* name : { br::materials::kParallaxScaleInput, br::materials::kParallaxFadeInput }) {
-				slab::mg::ProviderRegistration p;
+				org::materials::graph::ProviderRegistration p;
 				p.name = name;
-				p.type = { slab::mg::BaseType::Float, slab::mg::Space::None };
+				p.type = { org::materials::graph::BaseType::Float, org::materials::graph::Space::None };
 				r.Register(std::move(p));
 			}
 			// The terrain program's nodes, from the terrain module's provider library as BasicRenderer registers it (OP8.2; BrTerrain.cpp
@@ -87,9 +87,9 @@ namespace {
 		return registry;
 	}
 
-	slab::mg::CompileOptions Options() {
-		slab::mg::CompileOptions o;
-		o.families.push_back(slab::mg::library::OpenPBRSurfaceFamily());
+	org::materials::graph::CompileOptions Options() {
+		org::materials::graph::CompileOptions o;
+		o.families.push_back(org::materials::graph::library::OpenPBRSurfaceFamily());
 		return o;
 	}
 
@@ -110,23 +110,23 @@ namespace {
 
 	double SrgbEncode(double x) { return x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055; }
 
-	slab::mg::ReferenceInputs NewInputs() {
-		slab::mg::ReferenceInputs in;
-		in.sample.values["uv0"] = slab::mg::Value::Vector2(0.31, 0.72);
-		in.sample.values["uv1"] = slab::mg::Value::Vector2(0.6, 0.15);
-		in.sample.values["color0"] = slab::mg::Value::Color3(1.0, 1.0, 1.0); // no vertex colour
-		in.sample.values["Nworld"] = slab::mg::Value::Vector3(0.0, 0.0, 1.0);
-		in.sample.values["Tworld"] = slab::mg::Value::Vector3(1.0, 0.0, 0.0);
-		in.sample.values["Bworld"] = slab::mg::Value::Vector3(0.0, 1.0, 0.0);
-		in.sample.values["Pobject"] = slab::mg::Value::Vector3(0.37, -1.21, 2.05); // object triplanar (stage 4d)
-		in.sample.values["Nobject"] = slab::mg::Value::Vector3(0.3, -0.5, 0.81);
-		slab::mg::library::AddLibraryCustomTwins(in);
-		in.texels = [](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
+	org::materials::graph::ReferenceInputs NewInputs() {
+		org::materials::graph::ReferenceInputs in;
+		in.sample.values["uv0"] = org::materials::graph::Value::Vector2(0.31, 0.72);
+		in.sample.values["uv1"] = org::materials::graph::Value::Vector2(0.6, 0.15);
+		in.sample.values["color0"] = org::materials::graph::Value::Color3(1.0, 1.0, 1.0); // no vertex colour
+		in.sample.values["Nworld"] = org::materials::graph::Value::Vector3(0.0, 0.0, 1.0);
+		in.sample.values["Tworld"] = org::materials::graph::Value::Vector3(1.0, 0.0, 0.0);
+		in.sample.values["Bworld"] = org::materials::graph::Value::Vector3(0.0, 1.0, 0.0);
+		in.sample.values["Pobject"] = org::materials::graph::Value::Vector3(0.37, -1.21, 2.05); // object triplanar (stage 4d)
+		in.sample.values["Nobject"] = org::materials::graph::Value::Vector3(0.3, -0.5, 0.81);
+		org::materials::graph::library::AddLibraryCustomTwins(in);
+		in.texels = [](const org::materials::graph::TextureQuery& q) -> std::optional<std::array<double, 4>> {
 			if (q.file.empty()) {
 				return std::array<double, 4>{ 1.0, 1.0, 1.0, 1.0 };
 			}
 			std::array<double, 4> t = Texel(q.file);
-			if (q.colorSpace == slab::mg::ColorSpace::SrgbRec709) {
+			if (q.colorSpace == org::materials::graph::ColorSpace::SrgbRec709) {
 				for (int c = 0; c < 3; ++c) {
 					t[c] = SrgbEncode(t[c]);
 				}
@@ -157,16 +157,16 @@ namespace {
 	// Converts, compiles, checks the compile against the source, generates HLSL and checks the reference's occlusion, glint and modes.
 	void Check(const MaterialDescription& desc, const std::string& what, Stats& stats) {
 		const MaterialDescriptionGraph converted = BuildMaterialDescriptionGraph(desc);
-		const slab::mg::MaterialGraph& g = converted.graph;
+		const org::materials::graph::MaterialGraph& g = converted.graph;
 		const std::string label = what + " (" + desc.name + ")";
-		const slab::mg::CompileResult r = slab::mg::CompileMaterial(g, Host(), Options());
-		Require(r.Ok() && !slab::mg::HasErrors(r.diagnostics), label + ": does not compile:\n" + slab::mg::FormatDiagnostics(r.diagnostics));
-		slab::mg::EquivalenceOptions exact;
+		const org::materials::graph::CompileResult r = org::materials::graph::CompileMaterial(g, Host(), Options());
+		Require(r.Ok() && !org::materials::graph::HasErrors(r.diagnostics), label + ": does not compile:\n" + org::materials::graph::FormatDiagnostics(r.diagnostics));
+		org::materials::graph::EquivalenceOptions exact;
 		exact.tables = &slab::BakedSlabTables();
-		const slab::mg::EquivalenceReport e = slab::mg::CheckEquivalence(g, *r.program, r.instance, Host(), NewInputs(), exact);
+		const org::materials::graph::EquivalenceReport e = org::materials::graph::CheckEquivalence(g, *r.program, r.instance, Host(), NewInputs(), exact);
 		Require(e.equal && e.compared > 0, label + ": the program does not evaluate as the graph: " + e.mismatch);
-		const slab::mg::GeneratedProgram hlsl = slab::mg::GenerateProgramHlsl(*r.program, Host());
-		Require(hlsl.ok, label + ": no HLSL:\n" + slab::mg::FormatDiagnostics(hlsl.diagnostics));
+		const org::materials::graph::GeneratedProgram hlsl = org::materials::graph::GenerateProgramHlsl(*r.program, Host());
+		Require(hlsl.ok, label + ": no HLSL:\n" + org::materials::graph::FormatDiagnostics(hlsl.diagnostics));
 		++stats.materials;
 		stats.covered += converted.Covered() ? 1u : 0u;
 		stats.programs.insert(r.program->hash.value);
@@ -175,11 +175,11 @@ namespace {
 		}
 		++stats.classes[static_cast<uint32_t>(r.program->coverage.cls)];
 
-		const slab::mg::LinkResult link = slab::mg::Link(g, Host());
-		slab::mg::MaterialReference reference(g, link, NewInputs(), &slab::BakedSlabTables());
-		const slab::mg::ReferenceMaterial now = reference.EvaluateMaterial();
-		Require(!slab::mg::HasErrors(now.diagnostics), label + ": the reference reports errors:\n" + slab::mg::FormatDiagnostics(now.diagnostics));
-		Require(std::any_of(now.closures.begin(), now.closures.end(), [](const slab::mg::ReferenceClosure& c) { return c.glint; }) == desc.glintEnabled,
+		const org::materials::graph::LinkResult link = org::materials::graph::Link(g, Host());
+		org::materials::graph::MaterialReference reference(g, link, NewInputs(), &slab::BakedSlabTables());
+		const org::materials::graph::ReferenceMaterial now = reference.EvaluateMaterial();
+		Require(!org::materials::graph::HasErrors(now.diagnostics), label + ": the reference reports errors:\n" + org::materials::graph::FormatDiagnostics(now.diagnostics));
+		Require(std::any_of(now.closures.begin(), now.closures.end(), [](const org::materials::graph::ReferenceClosure& c) { return c.glint; }) == desc.glintEnabled,
 			label + ": glint");
 
 		// Occlusion: glTF's strength, 1 + strength (texel - 1).
@@ -194,11 +194,11 @@ namespace {
 
 		// The modes the description picks.
 		const TransparencyPick transparency = PickTransparency(desc);
-		const slab::mg::AlphaMode mode =
-			!transparency.isTransparent ? slab::mg::AlphaMode::Opaque : transparency.masked ? slab::mg::AlphaMode::Mask : slab::mg::AlphaMode::Blend;
+		const org::materials::graph::AlphaMode mode =
+			!transparency.isTransparent ? org::materials::graph::AlphaMode::Opaque : transparency.masked ? org::materials::graph::AlphaMode::Mask : org::materials::graph::AlphaMode::Blend;
 		Require(now.alphaMode == mode, label + ": alpha mode");
 		Require(now.twoSided == PickDescriptionDoubleSided(desc), label + ": two-sided");
-		if (mode == slab::mg::AlphaMode::Mask) {
+		if (mode == org::materials::graph::AlphaMode::Mask) {
 			Compare(now.alphaCutoff, std::clamp<double>(desc.alphaCutoff, 0.0, 1.0), label + ": cutoff");
 		}
 	}
@@ -563,18 +563,18 @@ namespace {
 			"object triplanar has no parallax");
 		Require(t.arguments.coat && !t.arguments.coatColorTexture.Present() && t.textures.count("coat.png") == 0, "object triplanar binds no coat texture");
 		Require(t.arguments.normal.invertGreen && t.arguments.opacityTexture.channels[0] == 3, "object triplanar: the raw green sign, opacity's alpha");
-		const slab::mg::CompileResult tc = slab::mg::CompileMaterial(t.graph, Host(), Options());
+		const org::materials::graph::CompileResult tc = org::materials::graph::CompileMaterial(t.graph, Host(), Options());
 		Require(tc.Ok(), "object triplanar compiles");
-		const slab::mg::GeneratedProgram th = slab::mg::GenerateProgramHlsl(*tc.program, Host());
+		const org::materials::graph::GeneratedProgram th = org::materials::graph::GenerateProgramHlsl(*tc.program, Host());
 		Require(th.ok && th.source.find("[branch] if") != std::string::npos, "object triplanar's taps are lazy branches");
 		MaterialDescription glintTriplanar;
 		glintTriplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
 		glintTriplanar.glintEnabled = true;
 		const MaterialDescriptionGraph gt = BuildMaterialDescriptionGraph(glintTriplanar);
 		Require(gt.Covered(), "object triplanar glints are covered (stage 4g)");
-		const slab::mg::CompileResult gtc = slab::mg::CompileMaterial(gt.graph, Host(), Options());
+		const org::materials::graph::CompileResult gtc = org::materials::graph::CompileMaterial(gt.graph, Host(), Options());
 		Require(gtc.Ok(), "object triplanar glints compile");
-		const slab::mg::GeneratedProgram gth = slab::mg::GenerateProgramHlsl(*gtc.program, Host());
+		const org::materials::graph::GeneratedProgram gth = org::materials::graph::GenerateProgramHlsl(*gtc.program, Host());
 		Require(gth.ok && gth.source.find("MATERIALS_CLOSURE_GLINT_COORD") != std::string::npos && gth.source.find(".glintGrad = float4(0.0f.xx") == std::string::npos,
 			"object triplanar glints carry a coordinate with derivatives");
 		MaterialDescription glintTransformed;
@@ -584,9 +584,9 @@ namespace {
 		glintTransformed.uvTransform.scale = { 2.0f, 3.0f };
 		const MaterialDescriptionGraph gu = BuildMaterialDescriptionGraph(glintTransformed);
 		Require(gu.Covered(), "glints on a transformed UV set 1 are covered (stage 4g)");
-		const slab::mg::CompileResult guc = slab::mg::CompileMaterial(gu.graph, Host(), Options());
+		const org::materials::graph::CompileResult guc = org::materials::graph::CompileMaterial(gu.graph, Host(), Options());
 		Require(guc.Ok(), "glints on a transformed UV set 1 compile");
-		const slab::mg::GeneratedProgram guh = slab::mg::GenerateProgramHlsl(*guc.program, Host());
+		const org::materials::graph::GeneratedProgram guh = org::materials::graph::GenerateProgramHlsl(*guc.program, Host());
 		Require(guh.ok && guh.source.find("MATERIALS_CLOSURE_GLINT_COORD") != std::string::npos && guh.source.find(".glintGrad = float4(0.0f.xx") == std::string::npos,
 			"glints on a transformed UV set carry a coordinate with derivatives");
 		MaterialDescription extra;
@@ -601,9 +601,9 @@ namespace {
 		kind.extensionKind = MaterialExtensionKind{ "EXTERNAL_DIFFUSE", { 0.3f, 0.4f, 1.0f, 1.0f } };
 		const MaterialDescriptionGraph k = BuildMaterialDescriptionGraph(kind);
 		Require(k.Covered() && k.arguments.kindNode == "orgm_external_diffuse" && k.arguments.kindParameters.size() == 4, "a registered kind is covered");
-		const slab::mg::CompileResult kc = slab::mg::CompileMaterial(k.graph, Host(), Options());
+		const org::materials::graph::CompileResult kc = org::materials::graph::CompileMaterial(k.graph, Host(), Options());
 		Require(kc.Ok(), "a registered kind compiles");
-		const slab::mg::GeneratedProgram kh = slab::mg::GenerateProgramHlsl(*kc.program, Host());
+		const org::materials::graph::GeneratedProgram kh = org::materials::graph::GenerateProgramHlsl(*kc.program, Host());
 		Require(kh.ok && kh.source.find("kClosureRecordComponents") != std::string::npos && kh.source.find(".kind = 16u;") != std::string::npos,
 			"a registered kind's program: kind 16 and its record components");
 		// Two parameters are sigma and a grey tint to EncodeRecord, which the schema's inputs (sigma, tint) cannot state.
@@ -637,25 +637,25 @@ namespace {
 		Require(a.graph.outputs.occlusion.Valid() && a.graph.outputs.blend.size() == 1 && a.graph.outputs.blend[0].name == "height" &&
 					a.graph.outputs.displacement.Valid() && !a.graph.outputs.twoSided,
 			"the terrain graph's outputs: surface, occlusion, blend.height and displacement; one-sided");
-		const slab::mg::CompileResult ca = slab::mg::CompileMaterial(a.graph, Host(), Options());
-		const slab::mg::CompileResult cb = slab::mg::CompileMaterial(b.graph, Host(), Options());
-		Require(ca.Ok() && cb.Ok() && !ca.proxy && ca.program && cb.program, "the terrain program compiles:\n" + slab::mg::FormatDiagnostics(ca.diagnostics));
+		const org::materials::graph::CompileResult ca = org::materials::graph::CompileMaterial(a.graph, Host(), Options());
+		const org::materials::graph::CompileResult cb = org::materials::graph::CompileMaterial(b.graph, Host(), Options());
+		Require(ca.Ok() && cb.Ok() && !ca.proxy && ca.program && cb.program, "the terrain program compiles:\n" + org::materials::graph::FormatDiagnostics(ca.diagnostics));
 		// The land form (OP9.4): the same document's M_terrain_land, a parameter fold over terrain.layers with the RVT's surface as its
 		// default and a sum fold for occlusion; its constants are instance values too, and it is a program of its own.
 		{
-			const slab::mg::MaterialGraph la = br::materials::BuildTerrainMaterialGraph({ 3u, br::materials::kTerrainSampleGeometricDisplacement, -0.1f, 0.3f },
+			const org::materials::graph::MaterialGraph la = br::materials::BuildTerrainMaterialGraph({ 3u, br::materials::kTerrainSampleGeometricDisplacement, -0.1f, 0.3f },
 				br::materials::TerrainMaterialForm::Land);
-			const slab::mg::MaterialGraph lb = br::materials::BuildTerrainMaterialGraph({ 7u, 0u }, br::materials::TerrainMaterialForm::Land);
-			const slab::mg::CompileResult cla = slab::mg::CompileMaterial(la, Host(), Options());
-			const slab::mg::CompileResult clb = slab::mg::CompileMaterial(lb, Host(), Options());
+			const org::materials::graph::MaterialGraph lb = br::materials::BuildTerrainMaterialGraph({ 7u, 0u }, br::materials::TerrainMaterialForm::Land);
+			const org::materials::graph::CompileResult cla = org::materials::graph::CompileMaterial(la, Host(), Options());
+			const org::materials::graph::CompileResult clb = org::materials::graph::CompileMaterial(lb, Host(), Options());
 			Require(cla.Ok() && clb.Ok() && !cla.proxy && cla.program && clb.program,
-				"the land form compiles:\n" + slab::mg::FormatDiagnostics(cla.diagnostics));
+				"the land form compiles:\n" + org::materials::graph::FormatDiagnostics(cla.diagnostics));
 			Require(cla.program->hash.value == clb.program->hash.value && cla.instance.block != clb.instance.block,
 				"the land form's terrain set and sample flags are instance values");
 			Require(cla.program->hash.value != ca.program->hash.value, "the two forms are two programs");
 			Require(la.outputs.occlusion.Valid() && la.outputs.blend.size() == 1 && la.outputs.blend[0].name == "height" && la.outputs.displacement.Valid(),
 				"the land form's outputs: surface, occlusion, blend.height and displacement");
-			const slab::mg::GeneratedProgram land = slab::mg::GenerateProgramHlsl(*cla.program, Host());
+			const org::materials::graph::GeneratedProgram land = org::materials::graph::GenerateProgramHlsl(*cla.program, Host());
 			Require(land.ok && land.source.find("MaterialsFoldMerge") != std::string::npos && land.source.find("TerrainLayerNode(s, ") != std::string::npos &&
 						land.source.find("TerrainRvtNode(s, ") != std::string::npos,
 				"the land form folds the layer node over the list and reads the RVT node\n" + land.source);
@@ -664,16 +664,16 @@ namespace {
 		// The terrain examples (TerrainExamples.cs): the graph form with rules and the custom-node form with the same rules load
 		// over the terrain module's libraries and compile; the graph form folds, the rules add two slabs to each.
 		{
-			const auto libraries = ::materials::mtlx::Libraries::Load(TERRAIN_MTLX_LIBRARIES, TERRAIN_ORGMLIB_DIR, br::render::BrTerrainMaterialLibraries());
+			const auto libraries = ::org::materials::mtlx::Libraries::Load(TERRAIN_MTLX_LIBRARIES, TERRAIN_ORGMLIB_DIR, br::render::BrTerrainMaterialLibraries());
 			Require(libraries != nullptr, "the MaterialX libraries and the terrain module's load");
-			const ::materials::mtlx::LoadResult examples = ::materials::mtlx::LoadFile(*libraries, TERRAIN_EXAMPLES_DOCUMENT);
+			const ::org::materials::mtlx::LoadResult examples = ::org::materials::mtlx::LoadFile(*libraries, TERRAIN_EXAMPLES_DOCUMENT);
 			for (const std::string name : { "M_terrain_land_rules", "M_terrain_custom_rules" }) {
-				const ::materials::mtlx::LoadedMaterial* example = examples.Find(name);
-				Require(example != nullptr, "the terrain example " + name + " loads:\n" + slab::mg::FormatDiagnostics(examples.diagnostics));
-				const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(example->graph, Host(), Options());
+				const ::org::materials::mtlx::LoadedMaterial* example = examples.Find(name);
+				Require(example != nullptr, "the terrain example " + name + " loads:\n" + org::materials::graph::FormatDiagnostics(examples.diagnostics));
+				const org::materials::graph::CompileResult compiled = org::materials::graph::CompileMaterial(example->graph, Host(), Options());
 				Require(compiled.Ok() && compiled.program && !compiled.proxy,
-					"the terrain example " + name + " compiles:\n" + slab::mg::FormatDiagnostics(compiled.diagnostics));
-				const slab::mg::GeneratedProgram hlsl = slab::mg::GenerateProgramHlsl(*compiled.program, Host());
+					"the terrain example " + name + " compiles:\n" + org::materials::graph::FormatDiagnostics(compiled.diagnostics));
+				const org::materials::graph::GeneratedProgram hlsl = org::materials::graph::GenerateProgramHlsl(*compiled.program, Host());
 				const bool land = name == "M_terrain_land_rules";
 				Require(hlsl.ok && (hlsl.source.find("MaterialsFoldMerge") != std::string::npos) == land &&
 							hlsl.source.find(land ? "TerrainLayerNode(s, " : "TerrainSurfaceNode(s, ") != std::string::npos,
@@ -684,13 +684,13 @@ namespace {
 #endif
 		Require(ca.program->hash.value == cb.program->hash.value, "the terrain set, sample flags and displacement range are not program identity");
 		Require(ca.instance.block != cb.instance.block, "the terrain set and sample flags are instance values");
-		const slab::mg::SurfaceShape& shape = ca.program->surface;
+		const org::materials::graph::SurfaceShape& shape = ca.program->surface;
 		Require(shape.closures == 1 && shape.customSurfaces == 1 && shape.glints == 1 && !shape.maySimple, "one Slab with a glint");
-		Require(ca.program->alphaMode == slab::mg::AlphaMode::Opaque && !ca.program->twoSided && ca.program->coverage.cls == slab::mg::CoverageClass::Opaque,
+		Require(ca.program->alphaMode == org::materials::graph::AlphaMode::Opaque && !ca.program->twoSided && ca.program->coverage.cls == org::materials::graph::CoverageClass::Opaque,
 			"the terrain program is opaque and one-sided");
-		const slab::mg::ProgramSlice* displacement = ca.program->FindSlice("displacement");
+		const org::materials::graph::ProgramSlice* displacement = ca.program->FindSlice("displacement");
 		Require(displacement && displacement->present, "the terrain program has a displacement slice");
-		const slab::mg::GeneratedProgram hlsl = slab::mg::GenerateProgramHlsl(*ca.program, Host());
+		const org::materials::graph::GeneratedProgram hlsl = org::materials::graph::GenerateProgramHlsl(*ca.program, Host());
 		const auto count = [&](const std::string& what) {
 			size_t n = 0;
 			for (size_t at = hlsl.source.find(what); at != std::string::npos; at = hlsl.source.find(what, at + what.size())) ++n;
@@ -731,8 +731,8 @@ namespace {
 		d.roughness = Tex("orm.png", 1.0f, { 1u });
 		const MaterialDescriptionGraph g = BuildMaterialDescriptionGraph(d);
 		Require(g.textures.size() == 2 && g.textures.count("albedo.png") == 1 && g.textures.count("orm.png") == 1, "one texture entry per file");
-		Require(g.arguments.baseColorTexture.colorSpace == slab::mg::ColorSpace::SrgbRec709, "base colour defaults to sRGB");
-		Require(g.arguments.metalnessTexture.colorSpace == slab::mg::ColorSpace::Data && g.arguments.metalnessTexture.channels[0] == 2, "metalness: data, blue");
+		Require(g.arguments.baseColorTexture.colorSpace == org::materials::graph::ColorSpace::SrgbRec709, "base colour defaults to sRGB");
+		Require(g.arguments.metalnessTexture.colorSpace == org::materials::graph::ColorSpace::Data && g.arguments.metalnessTexture.channels[0] == 2, "metalness: data, blue");
 		std::printf("[pass] files\n");
 	}
 
@@ -750,7 +750,7 @@ namespace {
 		std::printf("[pass] sweep: %u materials, %u covered, %zu programs, %zu families; coverage classes", sweep.materials, sweep.covered,
 			sweep.programs.size(), sweep.families.size());
 		for (const auto& [cls, count] : sweep.classes) {
-			std::printf(" %s %u", slab::mg::CoverageClassName(static_cast<slab::mg::CoverageClass>(cls)), count);
+			std::printf(" %s %u", org::materials::graph::CoverageClassName(static_cast<org::materials::graph::CoverageClass>(cls)), count);
 		}
 		std::printf("\n");
 	}
@@ -760,7 +760,7 @@ namespace {
 	// program identity does not move. Over the corpus and a sweep; only terrain, registered kinds and additional textures are
 	// refused.
 	void TestSkyrim() {
-		namespace skyrim = slab::mg::library::skyrim;
+		namespace skyrim = org::materials::skyrim;
 		uint32_t equal = 0, refused = 0;
 		const auto check = [&](const MaterialDescription& desc, const std::string& what) {
 			std::map<std::string, std::shared_ptr<TextureAsset>> textures;
@@ -776,7 +776,7 @@ namespace {
 			skyrim::WriteSkyrimMaterialArguments(*args, bytes);
 			skyrim::SkyrimMaterialArguments stored;
 			Require(skyrim::ReadSkyrimMaterialArguments(bytes, stored) && stored == *args, what + ": the block round-trips");
-			Require(slab::mg::SerializeMaterialGraph(skyrim::BuildSkyrimMaterial(stored)) == slab::mg::SerializeMaterialGraph(g.graph),
+			Require(org::materials::graph::SerializeMaterialGraph(skyrim::BuildSkyrimMaterial(stored)) == org::materials::graph::SerializeMaterialGraph(g.graph),
 				what + ": skyrim_default's graph differs from the description's");
 			Require(textures.size() == g.textures.size(), what + ": the same texture files");
 			// OP11.2b: the block as a graph source (MaterialGraphSourceKind::Skyrim) binds the same graph and files.
@@ -785,7 +785,7 @@ namespace {
 			source.skyrim = stored;
 			source.textures = textures;
 			const MaterialDescriptionGraph bound = br::materials::BuildMaterialGraphSourceGraph(source);
-			Require(slab::mg::SerializeMaterialGraph(bound.graph) == slab::mg::SerializeMaterialGraph(g.graph),
+			Require(org::materials::graph::SerializeMaterialGraph(bound.graph) == org::materials::graph::SerializeMaterialGraph(g.graph),
 				what + ": the Skyrim source's bound graph differs from the description's");
 			Require(bound.textures.size() == g.textures.size(), what + ": the Skyrim source binds the same texture files");
 			Require(stored.identity.sourceMaterialIdentity == desc.sourceMaterialIdentity && stored.identity.semanticFamily == desc.semanticFamily,
@@ -879,11 +879,11 @@ namespace {
 </materialx>
 )";
 
-	void RequireSameProgram(const slab::mg::MaterialGraph& a, const slab::mg::MaterialGraph& b, const std::string& what) {
-		const slab::mg::CompileResult ca = slab::mg::CompileMaterial(a, Host(), Options());
-		const slab::mg::CompileResult cb = slab::mg::CompileMaterial(b, Host(), Options());
-		Require(ca.Ok() && cb.Ok() && ca.program && cb.program, what + ": both compile:\n" + slab::mg::FormatDiagnostics(ca.diagnostics) +
-			slab::mg::FormatDiagnostics(cb.diagnostics));
+	void RequireSameProgram(const org::materials::graph::MaterialGraph& a, const org::materials::graph::MaterialGraph& b, const std::string& what) {
+		const org::materials::graph::CompileResult ca = org::materials::graph::CompileMaterial(a, Host(), Options());
+		const org::materials::graph::CompileResult cb = org::materials::graph::CompileMaterial(b, Host(), Options());
+		Require(ca.Ok() && cb.Ok() && ca.program && cb.program, what + ": both compile:\n" + org::materials::graph::FormatDiagnostics(ca.diagnostics) +
+			org::materials::graph::FormatDiagnostics(cb.diagnostics));
 		Require(ca.program->hash.value == cb.program->hash.value, what + ": program identity");
 		Require(ca.instance.block == cb.instance.block && ca.instance.bindings.size() == cb.instance.bindings.size(), what + ": instance block and bindings");
 	}
@@ -1044,27 +1044,27 @@ def Xform "W"
 		USDLoader::BindNetworkUvSets(previewSource.network, { "st" });
 		Require(USDLoader::MaterialNetworkStreams(previewSource.network).empty() &&
 					std::any_of(previewSource.network.nodes.begin(), previewSource.network.nodes.end(),
-						[](const slab::mg::ProceduralNode& n) { return n.nodedef == "ND_texcoord_vector2"; }),
+						[](const org::materials::graph::ProceduralNode& n) { return n.nodedef == "ND_texcoord_vector2"; }),
 			"the preview reads st as texture set 0");
 		previewSource.row = netSource.row;
 		const MaterialDescriptionGraph previewGraph = br::materials::BuildMaterialGraphSourceGraph(previewSource);
-		Require(previewGraph.error.empty() && previewGraph.graph.outputs.alphaMode == slab::mg::AlphaMode::Mask, "the preview builds a cutout: " + previewGraph.error);
-		const slab::mg::CompileResult pc = slab::mg::CompileMaterial(previewGraph.graph, Host(), Options());
-		Require(pc.Ok() && pc.program, "the preview compiles:\n" + slab::mg::FormatDiagnostics(pc.diagnostics));
+		Require(previewGraph.error.empty() && previewGraph.graph.outputs.alphaMode == org::materials::graph::AlphaMode::Mask, "the preview builds a cutout: " + previewGraph.error);
+		const org::materials::graph::CompileResult pc = org::materials::graph::CompileMaterial(previewGraph.graph, Host(), Options());
+		Require(pc.Ok() && pc.program, "the preview compiles:\n" + org::materials::graph::FormatDiagnostics(pc.diagnostics));
 		// UsdTransform2d acts on st as USD states it: texcoord is st (the host's (u, 1 - v) of the stored (s, 1 - t)), so
 		// st' = R(30 degrees, counterclockwise) (2 st) + (0.1, 0.2), and the image reads st' at D3D's (s', 1 - t').
 		{
-			slab::mg::ReferenceInputs in = NewInputs();
+			org::materials::graph::ReferenceInputs in = NewInputs();
 			std::array<double, 2> read{ -1.0, -1.0 };
-			in.sample.values["uv0"] = slab::mg::Value::Vector2(0.3, 0.1); // inside the clamp after the transform
-			in.texels = [&read](const slab::mg::TextureQuery& q) -> std::optional<std::array<double, 4>> {
+			in.sample.values["uv0"] = org::materials::graph::Value::Vector2(0.3, 0.1); // inside the clamp after the transform
+			in.texels = [&read](const org::materials::graph::TextureQuery& q) -> std::optional<std::array<double, 4>> {
 				read = q.uv;
 				return std::array<double, 4>{ 0.5, 0.5, 0.5, 1.0 };
 			};
-			const slab::mg::LinkResult link = slab::mg::Link(previewGraph.graph, Host());
-			slab::mg::MaterialReference reference(previewGraph.graph, link, in, &slab::BakedSlabTables());
-			const slab::mg::ReferenceMaterial m = reference.EvaluateMaterial();
-			Require(!slab::mg::HasErrors(m.diagnostics), "the preview evaluates:\n" + slab::mg::FormatDiagnostics(m.diagnostics));
+			const org::materials::graph::LinkResult link = org::materials::graph::Link(previewGraph.graph, Host());
+			org::materials::graph::MaterialReference reference(previewGraph.graph, link, in, &slab::BakedSlabTables());
+			const org::materials::graph::ReferenceMaterial m = reference.EvaluateMaterial();
+			Require(!org::materials::graph::HasErrors(m.diagnostics), "the preview evaluates:\n" + org::materials::graph::FormatDiagnostics(m.diagnostics));
 			const double s0 = 0.3, t0 = 0.1, c = std::cos(30.0 * 3.14159265358979323846 / 180.0), sn = std::sin(30.0 * 3.14159265358979323846 / 180.0);
 			const double s1 = c * 2.0 * s0 - sn * 2.0 * t0 + 0.1, t1 = sn * 2.0 * s0 + c * 2.0 * t0 + 0.2;
 			Compare(read[0], s1, "UsdTransform2d's s");
@@ -1075,13 +1075,13 @@ def Xform "W"
 		{
 			const std::optional<MaterialGraphSource> rg = USDLoader::ReadMaterialNetwork(material("/W/Rg"), &why);
 			Require(rg && rg->kind == MaterialGraphSourceKind::Network, "the two-channel normal network reads: " + why);
-			Require(std::any_of(rg->network.nodes.begin(), rg->network.nodes.end(), [](const slab::mg::ProceduralNode& n) { return n.name == "N_rgz"; }),
+			Require(std::any_of(rg->network.nodes.begin(), rg->network.nodes.end(), [](const org::materials::graph::ProceduralNode& n) { return n.name == "N_rgz"; }),
 				"a BC5 normal's blue is reconstructed");
 			MaterialGraphSource rgSource = *rg;
 			rgSource.row = netSource.row;
 			const MaterialDescriptionGraph rgGraph = br::materials::BuildMaterialGraphSourceGraph(rgSource);
 			Require(rgGraph.error.empty(), "the two-channel normal builds: " + rgGraph.error);
-			Require(slab::mg::CompileMaterial(rgGraph.graph, Host(), Options()).Ok(), "the two-channel normal compiles");
+			Require(org::materials::graph::CompileMaterial(rgGraph.graph, Host(), Options()).Ok(), "the two-channel normal compiles");
 		}
 		// The colour space rule's headers: 8-bit RGB is sRGB, 8-bit grey raw, 16-bit raw, a gAMA of 1 raw, an sRGB chunk
 		// sRGB whatever the depth.
@@ -1136,7 +1136,7 @@ def Xform "W"
 		}
 		Require(!USDMaterialCache::LoadAssemblyMaterialManifest(id), "a manifest of the previous version is rejected");
 		std::printf("[pass] usd networks: network = document (program %016llx), preview %zu nodes, manifest version %u round-trips, version %u rejected\n",
-			static_cast<unsigned long long>(slab::mg::CompileMaterial(netGraph.graph, Host(), Options()).program->hash.value), preview->network.nodes.size(),
+			static_cast<unsigned long long>(org::materials::graph::CompileMaterial(netGraph.graph, Host(), Options()).program->hash.value), preview->network.nodes.size(),
 			USDMaterialCache::kManifestVersion, USDMaterialCache::kManifestVersion - 1u);
 #endif
 	}

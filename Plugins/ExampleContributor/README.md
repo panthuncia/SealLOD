@@ -25,7 +25,7 @@ switching compiles nothing.
 | Module | The pass and its program host, `shaders/exampleContributorProgramHost.hlsli` (`MATERIALS_PROGRAM_HOST_FILE`): it answers every input the program reads from the module's own data (position, normal, tangent frame and UV of the hit, the view vector, and the `COLOR0` stream from the sphere's tint). |
 | Module | The view interface `example.contributor.view` (`shaders/exampleContributorView.hlsli` lists its functions): the camera ray of a pixel, the scene depth, the depth and motion writes, the slab tables. The host implements it. |
 | Module | It declares and includes the materials module's contributor interfaces by id: `materials.surface.write` (guide targets and identity), plus `materials.surface.write.records` for a variant whose program stores records (`MaterialsWriteSurfaceForm`, `materialSurfaceWriteForm.hlsli`: the record comes from the pool's tail). |
-| Host | Compiles the programs: it owns the materials registry, so it calls `materials::RegisterContributorProgram(graph, providers, options)` with its providers injected and passes each variant's defines and instance block in `Options::variants`. The module links no materials library. |
+| Host | Compiles the programs: it owns the materials registry, so it calls `org::materials::RegisterContributorProgram(graph, providers, options)` with its providers injected and passes each variant's defines and instance block in `Options::variants`. The module links no materials library. |
 
 BasicRenderer's binding is `BasicRenderer/src/Integrations/ExampleContributor/` (`BrExampleContributor.h`) and
 `BasicRenderer/shaders/host/example_contributor/` (the view interface, as `ExampleContributorHost/`). It compiles two

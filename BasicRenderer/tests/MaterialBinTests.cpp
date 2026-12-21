@@ -65,7 +65,7 @@ void TestGateBinKeys()
     using namespace br::render;
     const MaterialBinKey program = ProgramKey(42u, kMaterialProgramReyesPatchGeometry);
     Require(MaterialProgramGateBinKey(program, 0u) == program, "no closed gate is the program's own bin");
-    for (std::uint32_t gate = 0; gate < slab::mg::kMaxRuntimeGates; ++gate) {
+    for (std::uint32_t gate = 0; gate < org::materials::graph::kMaxRuntimeGates; ++gate) {
         const std::uint32_t closed = 1u << gate;
         const MaterialBinKey key = MaterialProgramGateBinKey(program, closed);
         Require((key & kMaterialProgramGateVariant) != 0u, "a closed gate sets the variant flag");
@@ -73,12 +73,12 @@ void TestGateBinKeys()
         Require(MaterialProgramShaderKey(key) == program, "the shader key drops the gate bits");
         Require(IsMaterialProgramBinKey(key), "a gate variant is a program bin");
     }
-    const std::uint32_t all = (1u << slab::mg::kMaxRuntimeGates) - 1u;
+    const std::uint32_t all = (1u << org::materials::graph::kMaxRuntimeGates) - 1u;
     const MaterialBinKey every = MaterialProgramGateBinKey(program, all);
     Require(((every & kMaterialProgramGateMask) >> kMaterialProgramGateShift) == all, "every gate closed round trips");
     Require((every & 0xFFFFFFFFull) == 42u, "the program index survives the gate bits");
     Require(MaterialProgramGateBinKey(program, 0x5u) != MaterialProgramGateBinKey(program, 0x6u), "different closed sets are different bins");
-    Require(MaterialProgramGateBinKey(program, 1u << slab::mg::kMaxRuntimeGates) == (program | kMaterialProgramGateVariant),
+    Require(MaterialProgramGateBinKey(program, 1u << org::materials::graph::kMaxRuntimeGates) == (program | kMaterialProgramGateVariant),
             "a gate bit past kMaxRuntimeGates is not kept");
 }
 

@@ -1225,7 +1225,7 @@ def rgba_png(size, texel):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 
 
-# The flag words' bits the fixtures set (BSLightingShaderProperty SLSF1 and SLSF2; MaterialsSkyrim/SkyrimMaterial.h kFlag*).
+# The flag words' bits the fixtures set (BSLightingShaderProperty SLSF1 and SLSF2; ORGMaterials/Skyrim/SkyrimMaterial.h kFlag*).
 SK_F1_SPECULAR, SK_F1_VERTEX_ALPHA, SK_F1_PARALLAX, SK_F1_OWN_EMIT = 1 << 0, 1 << 3, 1 << 11, 1 << 22
 SK_F1_PARALLAX_OCCLUSION, SK_F1_ZBUFFER_TEST = 1 << 28, 1 << 31
 SK_F2_ZBUFFER_WRITE, SK_F2_DOUBLE_SIDED, SK_F2_VERTEX_COLORS, SK_F2_GLOW_MAP = 1 << 0, 1 << 4, 1 << 5, 1 << 6

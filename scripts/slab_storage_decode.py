@@ -3,7 +3,7 @@
 Reads raw_br.surface.slab-header.bin; for pixels whose header counts a coat, the cover in raw_sarp.surface.payload0/1.bin;
 for pixels with the fuzz bit, the fuzz record in raw_br.surface.slab-fuzz.bin; and for pixels with the glint bit, the glint
 context in raw_br.surface.slab-glint.bin; for pixels with an extension kind, its record in raw_materials.surface.slab-ext.bin (layout:
-Plugins/Materials/SlabCore/include/SlabCore/SlabStorage.h, Plugins/Materials/shaders/include/slabStorage.hlsli). Prints pixel counts by layout, closure
+Plugins/Materials/SlabCore/include/ORGMaterials/Slab/SlabStorage.h, Plugins/Materials/shaders/include/slabStorage.hlsli). Prints pixel counts by layout, closure
 count, template and tier, and the covers' and fuzz records' value ranges; checks that every header decodes to a known
 layout with its written bit set, and that stored covers and fuzz layers are present and in range. When the capture holds the
 identity (raw_sarp.surface.identity.bin) and linear depth (raw_Builtin__PrimaryCamera__LinearDepthMap.bin), it also checks

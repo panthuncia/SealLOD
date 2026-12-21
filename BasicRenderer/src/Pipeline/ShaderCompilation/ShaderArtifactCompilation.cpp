@@ -15,10 +15,10 @@
 
 #include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Assets/MaterialDescription.h>
-#include <Materials/ProgramWarmCache.h>
-#include <SlabCore/MaterialHlsl.h>
-#include <SlabCore/MaterialProviders.h>
-#include <SlabCore/SlabTables.h>
+#include <ORGMaterials/ProgramWarmCache.h>
+#include <ORGMaterials/Graph/MaterialHlsl.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
+#include <ORGMaterials/Slab/SlabTables.h>
 
 #include "Assets/Import/GlTF/GlTFLoader.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -90,7 +90,7 @@ void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)
 	if (normalized.kind == ShaderVariantKind::MaterialEvaluation) {
 		// The materials module's evaluation program for the key, with BasicRenderer's defines (BrMaterialEvaluation.h).
 		const auto key = normalized.materialBinKey;
-		const auto desc = ::materials::evaluation::ProgramPipelineDesc(key, br::render::BrMaterialEvaluationProgramDefines(key));
+		const auto desc = ::org::materials::evaluation::ProgramPipelineDesc(key, br::render::BrMaterialEvaluationProgramDefines(key));
 		ShaderInfoBundle info;
 		info.computeShader = ToShaderInfo(desc.shader);
 		PrecompileDescription(desc, info);
@@ -195,7 +195,7 @@ br::assets::LoweredMaterialDescriptions br::assets::LowerGltfFileMaterials(const
 		}
 		MaterialProgramContent content;
 		content.name = file + "#" + source.gltf.name;
-		content.graph = std::make_shared<const slab::mg::MaterialGraph>(std::move(converted.graph));
+		content.graph = std::make_shared<const org::materials::graph::MaterialGraph>(std::move(converted.graph));
 		result.content.push_back(std::move(content));
 	}
 	return result;
@@ -236,7 +236,7 @@ br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialDescriptions(
 		MaterialProgramContent content;
 		content.name = tried[index]->name;
 		content.hostDebug = converted.terrain;
-		content.graph = std::make_shared<const slab::mg::MaterialGraph>(std::move(converted.graph));
+		content.graph = std::make_shared<const org::materials::graph::MaterialGraph>(std::move(converted.graph));
 		lowered[index] = std::move(content);
 	});
 	for (auto& content : lowered) {
@@ -259,7 +259,7 @@ br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialGraphSources(
 			if (source->kind != MaterialGraphSourceKind::Skyrim || !source->skyrim.surface.normal.texture.Present()) continue;
 			// Both decodes (the block's form of 0,1,4 and 0,1,2: reconstructZ with channels 0,1,2), the stated one once.
 			for (const bool reconstructZ : { true, false }) {
-				const slab::mg::library::NormalSlot& normal = source->skyrim.surface.normal;
+				const org::materials::graph::library::NormalSlot& normal = source->skyrim.surface.normal;
 				const bool stated = normal.texture.channels[0] == 0u && normal.texture.channels[1] == 1u && normal.texture.channels[2] == 2u &&
 					normal.reconstructZ == reconstructZ;
 				if (stated) continue;
@@ -284,7 +284,7 @@ br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialGraphSources(
 		content.name = source.kind == MaterialGraphSourceKind::Skyrim ? source.skyrim.name
 			: source.kind == MaterialGraphSourceKind::Gltf ? source.gltf.name
 			: source.row ? source.row->name : source.documentMaterial;
-		content.graph = std::make_shared<const slab::mg::MaterialGraph>(std::move(converted.graph));
+		content.graph = std::make_shared<const org::materials::graph::MaterialGraph>(std::move(converted.graph));
 		lowered[index] = std::move(content);
 	});
 	for (auto& content : lowered) {
@@ -297,7 +297,7 @@ br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialGraphSources(
 std::string br::assets::MaterialProgramArchiveProblem()
 {
 	const auto& store = br::render::BrMaterialProgramSources();
-	const ::materials::ProgramSetRead read = store.ReadArchive();
+	const ::org::materials::ProgramSetRead read = store.ReadArchive();
 	if (read.archive) return {};
 	return "the material program archive " + store.ArchiveFile().string() + (read.rejected.empty() ? " is missing" : " is not readable: " + read.rejected);
 }
@@ -305,12 +305,12 @@ std::string br::assets::MaterialProgramArchiveProblem()
 namespace {
 
 // The compile options content and the archive's entries name (MaterialProgramContent::options); nullopt for another name.
-std::optional<slab::mg::CompileOptions> ProgramOptionsNamed(const std::string& name)
+std::optional<org::materials::graph::CompileOptions> ProgramOptionsNamed(const std::string& name)
 {
 	if (name == "content") return br::render::ContentProgramOptions();
 	if (name == br::render::kContentMaximalOptionsName) return br::render::ContentMaximalProgramOptions();
 	if (name == "plain") {
-		slab::mg::CompileOptions plain;
+		org::materials::graph::CompileOptions plain;
 		plain.tables = &slab::BakedSlabTables();
 		return plain;
 	}
@@ -323,15 +323,15 @@ br::assets::ContentProgramIdentity br::assets::IdentifyContentProgram(const Mate
 {
 	ContentProgramIdentity identity;
 	if (!content.graph) return identity;
-	const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(*content.graph, *br::render::ContentProgramProviders(),
+	const org::materials::graph::CompileResult compiled = org::materials::graph::CompileMaterial(*content.graph, *br::render::ContentProgramProviders(),
 		ProgramOptionsNamed(content.options).value_or(br::render::ContentProgramOptions()));
-	if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics) || !compiled.program || !compiled.program->fitted) {
+	if (!compiled.Ok() || org::materials::graph::HasErrors(compiled.diagnostics) || !compiled.program || !compiled.program->fitted) {
 		identity.error = compiled.program && !compiled.program->fitted ? std::string("the program does not fit")
-																		: slab::mg::FormatDiagnostics(compiled.diagnostics);
+																		: org::materials::graph::FormatDiagnostics(compiled.diagnostics);
 		return identity;
 	}
 	identity.program = compiled.program->hash.value;
-	identity.coverageClass = slab::mg::CoverageClassName(compiled.program->coverage.cls);
+	identity.coverageClass = org::materials::graph::CoverageClassName(compiled.program->coverage.cls);
 	if (compiled.program->family.valid) {
 		identity.familyMaximal = compiled.program->family.maximal.value;
 		identity.familyFunction = compiled.program->family.function;
@@ -342,12 +342,12 @@ br::assets::ContentProgramIdentity br::assets::IdentifyContentProgram(const Mate
 namespace {
 
 // The material program preprocess: BasicRenderer's side of the materials module's warm program cache
-// (Materials/ProgramWarmCache.h), which decides what to compile, keeps the program-set archive and prunes the program files.
+// (ORGMaterials/ProgramWarmCache.h), which decides what to compile, keeps the program-set archive and prunes the program files.
 // Here are the variants a launch compiles programs in (kProgramVariants) and the compile function (CompileWarmPrograms): the
 // variants' pipelines (PlanProgramWork, CompileProgramVariants), the ray tracing work over them (PlanRayTracing,
 // CompileRecordedRayPasses, CompilePathTraceHits) and the recorded passes that name them (RecompileRecordedPasses).
 
-using ProviderRegistries = std::vector<std::shared_ptr<const slab::mg::ProviderRegistry>>;
+using ProviderRegistries = std::vector<std::shared_ptr<const org::materials::graph::ProviderRegistry>>;
 
 // A variant of a program: what compiles it, and with which bits.
 struct ProgramVariant {
@@ -357,7 +357,7 @@ struct ProgramVariant {
 		Coverage,   // a programmable coverage's bucket (OP6.3b); bits: skinned geometry
 		PathTrace,  // the path tracer's closest hit (stage 9)
 	};
-	uint32_t needs; // the programs that need it (::materials::ProgramVariantBits)
+	uint32_t needs; // the programs that need it (::org::materials::ProgramVariantBits)
 	const char* name;
 	Kind kind;
 	uint64_t bits;
@@ -368,7 +368,7 @@ struct ProgramVariant {
 // both geometry keys of every forward and coverage bucket. The debug variants are the host's debug views and the terrain RVT
 // telemetry (owner decision 2026-12-14: no first-use compile for the telemetry switch), on both geometries.
 constexpr auto kProgramVariants = [] {
-	using namespace ::materials;
+	using namespace ::org::materials;
 	using namespace br::render;
 	using Kind = ProgramVariant::Kind;
 	constexpr uint32_t reyesDebug = kProgramVariantReyes | kProgramVariantDebug;
@@ -410,7 +410,7 @@ struct ProgramWork {
 	std::vector<PathTraceHit> pathTrace;
 };
 
-ProgramWork PlanProgramWork(const ::materials::WarmCachePlan& plan, br::assets::ContentMaterialPrograms& result)
+ProgramWork PlanProgramWork(const ::org::materials::WarmCachePlan& plan, br::assets::ContentMaterialPrograms& result)
 {
 	using namespace br::render;
 	ProgramWork out;
@@ -424,7 +424,7 @@ ProgramWork PlanProgramWork(const ::materials::WarmCachePlan& plan, br::assets::
 	};
 	std::vector<Registered> registered(plan.programs.size());
 	for (const auto& request : plan.requests) {
-		const ::materials::WarmCacheProgram& program = plan.programs[request.program];
+		const ::org::materials::WarmCacheProgram& program = plan.programs[request.program];
 		const ProgramVariant& variant = kProgramVariants[request.variant];
 		Registered& own = registered[request.program];
 		if (own.defines.empty()) own.defines = ContentProgramBinDefines(program.source);
@@ -438,7 +438,7 @@ ProgramWork PlanProgramWork(const ::materials::WarmCachePlan& plan, br::assets::
 			out.evaluationBytes.push_back(program.source.source.size());
 			if (variant.bits == kMaterialProgramRayHitGeometry) ++result.rayHitVariants;
 			else if (program.proxy) ++result.proxyVariants;
-			else if ((variant.needs & ::materials::kProgramVariantDebug) != 0u) ++result.debugVariants;
+			else if ((variant.needs & ::org::materials::kProgramVariantDebug) != 0u) ++result.debugVariants;
 			else if (variant.bits == kMaterialProgramReyesPatchGeometry) ++result.reyesVariants;
 			else if (variant.bits == kMaterialProgramVoxelGeometry) ++result.voxelVariants;
 			break;
@@ -504,7 +504,7 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 		if ((key & kMaterialProgramVoxelGeometry) != 0u) cost = cost * 5u / 4u;
 		work.push_back({ cost, [&, index] {
 			const auto& name = written.evaluation[index].second;
-			const auto desc = ::materials::evaluation::ProgramPipelineDesc(written.evaluation[index].first, defines[index]);
+			const auto desc = ::org::materials::evaluation::ProgramPipelineDesc(written.evaluation[index].first, defines[index]);
 			ShaderInfoBundle info;
 			info.computeShader = ToShaderInfo(desc.shader);
 			const auto start = std::chrono::steady_clock::now();
@@ -534,7 +534,7 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 	std::vector<org::modules::ComputePipelineDesc> overlayDescs;
 	if (!defines.empty()) {
 		RegisterBrTerrainOverlaySource();
-		overlayDescs = ::materials::evaluation::ComposePipelineDescs(BrMaterialComposeFieldDefines(), {});
+		overlayDescs = ::org::materials::evaluation::ComposePipelineDescs(BrMaterialComposeFieldDefines(), {});
 	}
 	for (std::size_t index = 0; index < overlayDescs.size(); ++index) {
 		work.push_back({ averageEvaluation, [&, index] {
@@ -657,7 +657,7 @@ struct RayTracingPlan {
 	std::vector<br::render::PathTraceProgramUnion> pathTraceUnions;
 };
 
-RayTracingPlan PlanRayTracing(const ProviderRegistries& registries, const ProgramWork& programs, const ::materials::ProgramDispatch* coverageDispatch,
+RayTracingPlan PlanRayTracing(const ProviderRegistries& registries, const ProgramWork& programs, const ::org::materials::ProgramDispatch* coverageDispatch,
 	br::assets::ContentMaterialPrograms& result)
 {
 	RayTracingPlan plan;
@@ -785,7 +785,7 @@ void CompilePathTraceHits(const RayTracingPlan& plan, br::assets::ContentMateria
 
 // Recorded passes that name the programs: displacing passes with the displacement dispatch, and passes that include a program file
 // another generator named.
-void RecompileRecordedPasses(const ::materials::WarmCachePlan& plan, br::assets::ContentMaterialPrograms& result)
+void RecompileRecordedPasses(const ::org::materials::WarmCachePlan& plan, br::assets::ContentMaterialPrograms& result)
 {
 	// The displacement dispatch over the displacing programs (stage 4c2), the set a runtime starts with: every recorded displacing
 	// pass (a bundle with MATERIALS_DISPLACEMENT_DISPATCH) compiled again with it.
@@ -801,8 +801,8 @@ void RecompileRecordedPasses(const ::materials::WarmCachePlan& plan, br::assets:
 	// so the runtime that registers the program again finds its pipelines compiled.
 	std::map<std::pair<std::wstring, std::wstring>, std::wstring> renames;
 	for (const auto& rename : plan.renames) {
-		const auto before = ::materials::evaluation::ProgramBinDefines(rename.oldInclude, rename.oldNamespace);
-		const auto after = ::materials::evaluation::ProgramBinDefines(rename.newInclude, rename.newNamespace);
+		const auto before = ::org::materials::evaluation::ProgramBinDefines(rename.oldInclude, rename.oldNamespace);
+		const auto after = ::org::materials::evaluation::ProgramBinDefines(rename.newInclude, rename.newNamespace);
 		for (std::size_t i = 0; i < before.size() && i < after.size(); ++i) {
 			if (before[i].name != L"MATERIAL_PROGRAM_FILE" && before[i].name != L"MATERIAL_PROGRAM") continue;
 			renames[{ before[i].name, before[i].value }] = after[i].value;
@@ -815,7 +815,7 @@ void RecompileRecordedPasses(const ::materials::WarmCachePlan& plan, br::assets:
 // The warm cache's compile function. The compiles run in two lanes that share the workers (CT2): the path tracer's closest hits,
 // the longest compiles, start at once beside the evaluation variants and the raster pipelines (then the recorded ray passes),
 // instead of after them; each lane orders its own work longest first.
-void CompileWarmPrograms(const ::materials::WarmCachePlan& plan, const ProviderRegistries& registries, br::assets::ContentMaterialPrograms& result)
+void CompileWarmPrograms(const ::org::materials::WarmCachePlan& plan, const ProviderRegistries& registries, br::assets::ContentMaterialPrograms& result)
 {
 	ProgramWork work = PlanProgramWork(plan, result);
 	const RayTracingPlan rayTracing = PlanRayTracing(registries, work, plan.coverage.get(), result);
@@ -840,7 +840,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	ContentMaterialPrograms result;
 	result.content = request.content.size();
 
-	::materials::WarmCacheRequest cache;
+	::org::materials::WarmCacheRequest cache;
 	cache.completeContent = request.completeContent;
 	cache.knownUsage = request.knownUsage;
 	for (const MaterialProgramContent& content : request.content) cache.content.push_back({ content.name, content.graph, content.options, content.hostDebug });
@@ -849,13 +849,13 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	for (const auto form : { br::materials::TerrainMaterialForm::CustomNode, br::materials::TerrainMaterialForm::Land }) {
 		try {
 			cache.content.push_back({ form == br::materials::TerrainMaterialForm::Land ? "terrain (land)" : "terrain (custom node)",
-				std::make_shared<const slab::mg::MaterialGraph>(br::materials::BuildTerrainMaterialGraph({}, form)), "content", true });
+				std::make_shared<const org::materials::graph::MaterialGraph>(br::materials::BuildTerrainMaterialGraph({}, form)), "content", true });
 		} catch (const std::exception&) {
 			result.failed += 1; // BrTerrain.cpp logged the document's diagnostics
 		}
 	}
 
-	::materials::WarmCacheHost host;
+	::org::materials::WarmCacheHost host;
 	for (const ProgramVariant& variant : kProgramVariants) host.variants.push_back({ variant.needs, variant.name });
 	host.options = ProgramOptionsNamed;
 	// The providers, the modules' provider libraries among them (OP8.2: registered before anything compiles), as snapshots.
@@ -863,7 +863,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	if (host.registries.empty()) host.registries.push_back(br::render::ContentProgramProviders());
 	// Every material renders through the proxy until its own program is live, on every geometry (stage 5c).
 	if (const auto* proxy = br::render::BrMaterialProxyProgram()) host.proxy = &proxy->source;
-	host.compile = [&](const ::materials::WarmCachePlan& plan) { CompileWarmPrograms(plan, host.registries, result); };
+	host.compile = [&](const ::org::materials::WarmCachePlan& plan) { CompileWarmPrograms(plan, host.registries, result); };
 	host.parallelFor = [](std::size_t count, const std::function<void(std::size_t)>& body) {
 		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Programs", count, body);
 	};
@@ -871,7 +871,7 @@ br::assets::ContentMaterialPrograms br::assets::PreprocessMaterialPrograms(const
 	host.pruning = [](const std::vector<std::string>& includePaths) { PSOManager::GetInstance().PruneRetiredRecordedShaderBundles(includePaths); };
 	host.log = br::render::BrMaterialModuleLog;
 
-	const ::materials::WarmCacheResult cached = ::materials::UpdateWarmCache(br::render::BrMaterialProgramSources(), host, cache);
+	const ::org::materials::WarmCacheResult cached = ::org::materials::UpdateWarmCache(br::render::BrMaterialProgramSources(), host, cache);
 	result.archived = cached.archived;
 	result.usage = cached.usage;
 	result.usageUnreadable = cached.usageUnreadable;
@@ -919,7 +919,7 @@ std::string br::assets::RecordedShaderArtifacts::Describe() const
 		resolved, restoredProgramSources, sourceNotArchived, failed, switchableVariants, switchableFailed);
 }
 
-std::shared_ptr<const slab::mg::ProviderRegistry> br::assets::ContentProgramProviderSnapshot()
+std::shared_ptr<const org::materials::graph::ProviderRegistry> br::assets::ContentProgramProviderSnapshot()
 {
 	return br::render::ContentProgramProviders();
 }

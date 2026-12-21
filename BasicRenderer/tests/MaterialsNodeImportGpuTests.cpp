@@ -21,10 +21,10 @@
 #include <string>
 #include <vector>
 
-#include "SlabCore/MaterialNodeImport.h"
+#include <ORGMaterials/Graph/MaterialNodeImport.h>
 #include "SlabGpuHarness.h"
 
-using namespace slab::mg;
+using namespace org::materials::graph;
 using namespace slab_gpu_test;
 
 namespace {

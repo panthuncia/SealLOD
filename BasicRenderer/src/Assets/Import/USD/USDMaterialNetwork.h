@@ -11,7 +11,7 @@
 //     module's loader reads that document when the program is built (ORGMaterialsMtlx, owner Q1).
 //   - A surface shader whose id is a standard surface shader's MaterialX definition (ND_open_pbr_surface_surfaceshader,
 //     ND_gltf_pbr_surfaceshader, ND_UsdPreviewSurface_surfaceshader) or UsdPreviewSurface is a Network source: the shader and
-//     every node upstream of it, as slab::mg::ProceduralGraph nodes, which slab::mg::BuildSurfaceNetwork walks through the node
+//     every node upstream of it, as org::materials::graph::ProceduralGraph nodes, which org::materials::graph::BuildSurfaceNetwork walks through the node
 //     table. A node whose id is a MaterialX definition (ND_*) is that node, its inputs the network's (a connection, an interface
 //     input's value, or a value; a file input's colour space is its attribute's colorSpace). UsdPreviewSurface's own nodes are
 //     written as MaterialX's definitions implement them (bxdf/usd_preview_surface.mtlx): UsdUVTexture is an image (its wrap
@@ -46,14 +46,14 @@ namespace USDLoader {
 		std::string file;
 		bool srgb = false;
 	};
-	std::vector<MaterialNetworkImage> MaterialNetworkImages(const slab::mg::ProceduralGraph& network);
+	std::vector<MaterialNetworkImage> MaterialNetworkImages(const org::materials::graph::ProceduralGraph& network);
 
 	// The geometric property names a network reads (geompropvalue's geomprop): the mesh's sets of those names are its streams.
-	std::vector<std::string> MaterialNetworkStreams(const slab::mg::ProceduralGraph& network);
+	std::vector<std::string> MaterialNetworkStreams(const org::materials::graph::ProceduralGraph& network);
 
 	// A two-component primvar read of one of the mesh's texture coordinate sets (`uvSetNames`, in set order: "st" and those the
 	// description names) becomes that set's texcoord: texture sets are not named streams. The rest stay geompropvalue streams.
-	void BindNetworkUvSets(slab::mg::ProceduralGraph& network, const std::vector<std::string>& uvSetNames);
+	void BindNetworkUvSets(org::materials::graph::ProceduralGraph& network, const std::vector<std::string>& uvSetNames);
 
 	// UsdUVTexture's sourceColorSpace as UsdPreviewSurface states it: sRGB, raw, or auto: the file's own colour
 	// space, else sRGB for an 8-bit image of three or four channels, raw otherwise (an unreadable file: its rgb output).

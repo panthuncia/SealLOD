@@ -5,7 +5,7 @@
 // A program bin is a slot of the MaterialManager's bin registry (MaterialBinRegistry) under a program key, kMaterialProgramBinFlag with
 // the program's index in this table in the low bits. It is published with the other slots (PublishedMaterialState), so the
 // module's classification sizes, scans and lists it, and the Evaluate pass runs it with the program's defines
-// (BrMaterialProgramDefines: materials::evaluation::ProgramBinDefines). Pixels reach the bin through a binding: a material table
+// (BrMaterialProgramDefines: org::materials::evaluation::ProgramBinDefines). Pixels reach the bin through a binding: a material table
 // row bound to a program instance is listed under the program's bin (shaders/host/materials/materials_classify.hlsli).
 //
 // A binding goes live only when its program's pipeline is built and its bin is published. Until then the row renders through the
@@ -16,7 +16,7 @@
 //
 // The buffers below are families of the renderer's module publication service (OP6b.2; docs/material/Module_Resource_Ownership.md
 // §8 and §9). The materials module owns and exports the program storage, the record words, the record pool, its cursor and the
-// footprints (Materials/MaterialsModule.h, ProgramBuffer); the table fills them through the module. The table's own are the row
+// footprints (ORGMaterials/MaterialsModule.h, ProgramBuffer); the table fills them through the module. The table's own are the row
 // records and the bucket flags, which join the module's program storage group (RegisterProgramHostFamily), so a frame binds the
 // row records and the storage they name instance rows of from one post, and the old-path counters:
 //   Builtin::MaterialPrograms::RowRecords  BrMaterialRowRecord per material table row (shaders/host/materials/
@@ -45,7 +45,7 @@
 //   Materials::Programs::Constants  the constant pool, 16 bytes a row
 //   Materials::Programs::Spans      MaterialBindingSpanEntry per binding role of an instance
 //   Materials::Programs::DynamicOffsets  uint per instance: the first row of its per-frame dynamic record in Dynamic, or ~0
-//   Materials::Programs::Dynamic    the per-frame dynamic records (Materials/MaterialDynamicRecord.h: presence mask, then the
+//   Materials::Programs::Dynamic    the per-frame dynamic records (ORGMaterials/MaterialDynamicRecord.h: presence mask, then the
 //                                   data in the program's per-frame layout), from SetDynamicValue (stage 3d), and the
 //                                   per-instance records (in the program's per-instance layout), from SetInstanceValue (3d2)
 //   Materials::Programs::InstanceRecords  the per-instance records' table by (object id, program) (MaterialDynamicRecord.h)
@@ -72,7 +72,7 @@
 // voxels for double-sided parts), so a warm launch finds them in the shader store.
 //
 // Reyes displacement (stage 4c2; docs/material/Materials_Cutover.md): a program with a displacement output is a displacement case,
-// and the module's program sources (Materials/ProgramSourceStore.h, one store per process here) keep the displacement dispatch over
+// and the module's program sources (ORGMaterials/ProgramSourceStore.h, one store per process here) keep the displacement dispatch over
 // every case this process has bound, which the host's displacing passes compile with (MATERIALS_DISPLACEMENT_DISPATCH;
 // clodProgramDisplacement.hlsli). The set starts from the one the last preprocess wrote (the program-set archive), so a
 // warm launch starts with the dispatch the preprocess compiled.
@@ -133,11 +133,11 @@
 // the proxy's hit group while its own program has no hit group in the state object yet.
 //
 // Texture streaming (stage 3e) is a client of the footprint feedback: every 8 commits the table reads the footprints back for the
-// module (Materials/ProgramFeedback.h, FootprintFeedback), which turns each (instance row, base) into its textures' footprints
+// module (ORGMaterials/ProgramFeedback.h, FootprintFeedback), which turns each (instance row, base) into its textures' footprints
 // with the program's feedback plan, and resets them. The footprint sink (MaterialManager:
 // TextureStreamingManager::ReportTextureFootprints) receives them as (streaming texture id, footprint).
 //
-// The module's program runtime (::materials::ProgramRuntime; Materials_Overhaul_Plan.md §11.1, OP6b.2) holds the programs by
+// The module's program runtime (::org::materials::ProgramRuntime; Materials_Overhaul_Plan.md §11.1, OP6b.2) holds the programs by
 // content key, their instance rows and reference counts, retirement, the dynamic and per-instance values, the program files
 // (through the process's ProgramSourceStore), coalescing, the footprint feedback and the record pool's growth (OP6b.2c); the
 // table keeps what depends on material rows, geometry variants and consumers' pipelines, indexed by the runtime's program index,
@@ -175,19 +175,19 @@
 #include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
 #include <ORGModuleServices/Modules/PublicationService.h>
 #include <BasicRenderer/Assets/MaterialOverlay.h>
-#include <Materials/MaterialBindingSpans.h>
-#include <Materials/MaterialEvaluation.h>
-#include <Materials/MaterialInstanceData.h>
-#include <Materials/MaterialsModule.h>
-#include <Materials/OverlaySources.h>
-#include <Materials/ProgramFeedback.h>
-#include <Materials/ProgramRuntime.h>
-#include <Materials/ProgramSourceStore.h>
-#include <SlabCore/MaterialCompiler.h>
-#include <SlabCore/MaterialHlsl.h>
-#include <SlabCore/MaterialLibrary.h>
-#include <SlabCore/MaterialProgram.h>
-#include <SlabCore/MaterialProviders.h>
+#include <ORGMaterials/MaterialBindingSpans.h>
+#include <ORGMaterials/MaterialEvaluation.h>
+#include <ORGMaterials/MaterialInstanceData.h>
+#include <ORGMaterials/MaterialsModule.h>
+#include <ORGMaterials/OverlaySources.h>
+#include <ORGMaterials/ProgramFeedback.h>
+#include <ORGMaterials/ProgramRuntime.h>
+#include <ORGMaterials/ProgramSourceStore.h>
+#include <ORGMaterials/Graph/MaterialCompiler.h>
+#include <ORGMaterials/Graph/MaterialHlsl.h>
+#include <ORGMaterials/Graph/MaterialLibrary.h>
+#include <ORGMaterials/Graph/MaterialProgram.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
 
 #include "BasicRenderer/Pipeline/MaterialBinKeys.h"
 #include "Interfaces/IResourceProvider.h"
@@ -197,14 +197,14 @@ namespace br::render {
 	struct PublishedRendererState;
 
 	namespace program_res {
-		// The materials module's exports (Materials/MaterialsModule.h), read by the host's shaders under these names.
-		inline constexpr std::string_view Rows = ::materials::programs::res::Rows;
-		inline constexpr std::string_view Constants = ::materials::programs::res::Constants;
-		inline constexpr std::string_view Spans = ::materials::programs::res::Spans;
-		inline constexpr std::string_view DynamicOffsets = ::materials::programs::res::DynamicOffsets;
-		inline constexpr std::string_view Dynamic = ::materials::programs::res::Dynamic;
-		inline constexpr std::string_view InstanceRecords = ::materials::programs::res::InstanceRecords;
-		inline constexpr std::string_view Footprints = ::materials::programs::res::Footprints;
+		// The materials module's exports (ORGMaterials/MaterialsModule.h), read by the host's shaders under these names.
+		inline constexpr std::string_view Rows = ::org::materials::programs::res::Rows;
+		inline constexpr std::string_view Constants = ::org::materials::programs::res::Constants;
+		inline constexpr std::string_view Spans = ::org::materials::programs::res::Spans;
+		inline constexpr std::string_view DynamicOffsets = ::org::materials::programs::res::DynamicOffsets;
+		inline constexpr std::string_view Dynamic = ::org::materials::programs::res::Dynamic;
+		inline constexpr std::string_view InstanceRecords = ::org::materials::programs::res::InstanceRecords;
+		inline constexpr std::string_view Footprints = ::org::materials::programs::res::Footprints;
 		// The table's own (above).
 		inline constexpr std::string_view RowRecords = "Builtin::MaterialPrograms::RowRecords";
 		inline constexpr std::string_view BucketFlags = "Builtin::MaterialPrograms::BucketFlags";
@@ -214,13 +214,13 @@ namespace br::render {
 
 	// The displacement dispatch (stage 4c2, above): a generated file over a set of displacement cases; its define value is
 	// MATERIALS_DISPLACEMENT_DISPATCH's.
-	using BrMaterialDisplacementDispatch = ::materials::ProgramDispatch;
+	using BrMaterialDisplacementDispatch = ::org::materials::ProgramDispatch;
 	inline constexpr const wchar_t* kMaterialDisplacementDispatchDefine = L"MATERIALS_DISPLACEMENT_DISPATCH";
 	// The process's program sources: files under <shader source root>/generated/MaterialsPrograms (the MaterialsPrograms/ include
 	// prefix, BrModuleShaderRoots.cpp), archived beside the compile manifest (<cache root>/shaders/MaterialsPrograms).
-	::materials::ProgramSourceStore& BrMaterialProgramSources();
+	::org::materials::ProgramSourceStore& BrMaterialProgramSources();
 	// The materials module's log sink: the renderer's log.
-	void BrMaterialModuleLog(::materials::LogLevel level, const std::string& message);
+	void BrMaterialModuleLog(::org::materials::LogLevel level, const std::string& message);
 	// The dispatch over every case this process has bound (or the last preprocess's set), which the displacing passes should
 	// build. Thread-safe; the first call reads the preprocess's set.
 	std::shared_ptr<const BrMaterialDisplacementDispatch> BrMaterialDisplacementDispatchTarget();
@@ -229,7 +229,7 @@ namespace br::render {
 
 	// The coverage dispatch (OP6.3c, above): a generated file over the programmable coverages, which the passes that test coverage
 	// in inline ray queries compile with (MATERIALS_COVERAGE_DISPATCH; clodHostRayMaterial.hlsli).
-	using BrMaterialCoverageDispatch = ::materials::ProgramDispatch;
+	using BrMaterialCoverageDispatch = ::org::materials::ProgramDispatch;
 	inline constexpr const wchar_t* kMaterialCoverageDispatchDefine = L"MATERIALS_COVERAGE_DISPATCH";
 	// The dispatch over every coverage case this process has bound (or the last preprocess's set); null while there is none.
 	// Thread-safe; the first call reads the preprocess's set.
@@ -272,16 +272,16 @@ namespace br::render {
 	// (CLOD_RASTER_SAMPLE_* bits, CLodShaders/include/clodRasterSample.hlsli). Thread-safe.
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialProgramCoverageDefines(uint32_t slot);
 	uint32_t BrMaterialProgramCoverageFlags(bool twoSided, bool skinned, uint32_t slot);
-	uint32_t BrCoverageRasterSampleRequirements(const slab::mg::Program& program);
+	uint32_t BrCoverageRasterSampleRequirements(const org::materials::graph::Program& program);
 	// A program's raster key (OP6.5): the MaterialRasterFlags its metadata gives a material row, by the rule the material's
 	// technique follows (PickTechnique): alpha test draws double-sided; two-sided draws double-sided.
 	uint32_t BrMaterialProgramKeyFlags(bool alphaTest, bool twoSided);
 	// Whether a program's coverage runs in coverage buckets: masked, programmable coverage, no displacement.
-	bool BrMaterialProgramHasCoverageBuckets(const slab::mg::Program& program, uint32_t displacementCase);
+	bool BrMaterialProgramHasCoverageBuckets(const org::materials::graph::Program& program, uint32_t displacementCase);
 	// The preprocess: a coverage slot for a programmable coverage's program, from its bin defines, so its bucket's pipelines
 	// compile ahead of a runtime (as RegisterBrMaterialForwardPrecompileSlot).
 	uint32_t RegisterBrMaterialCoveragePrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines,
-		const slab::mg::Program& program);
+		const org::materials::graph::Program& program);
 	// The preprocess (stage 6): a forward slot for a blended program, from its bin defines (ContentProgramBinDefines), so the
 	// AVBOIT pipelines of the slot's bucket compile ahead of a runtime (their keys hold the program, not the slot). The slots are
 	// this process's own; a process with a program table does not call it. Thread-safe.
@@ -304,7 +304,7 @@ namespace br::render {
 		uint32_t index = 0;
 		std::vector<org::modules::PipelineShaderDefine> defines;
 		bool proxy = false;
-		bool transmits = false; // its surface can transmit (slab::mg::GeneratedProgram::transmits): its closest hit has the lobe
+		bool transmits = false; // its surface can transmit (org::materials::graph::GeneratedProgram::transmits): its closest hit has the lobe
 	};
 	struct BrMaterialPathTracePrograms {
 		uint64_t revision = 0;
@@ -315,7 +315,7 @@ namespace br::render {
 	// Whether a material row lists its pixels for the compose pass (an object drawing it opted into a Field source; OP7.6): the
 	// row records carry it (the compose word). Thread-safe.
 	bool BrMaterialComposeRowsPresent();
-	// The compose pass's Field pipelines' defines (materials::evaluation::FieldComposeDefines): BasicRenderer's program host, its
+	// The compose pass's Field pipelines' defines (org::materials::evaluation::FieldComposeDefines): BasicRenderer's program host, its
 	// compose hooks (MaterialsHost/materials_compose.hlsli) and the overlay dispatch over every registered source (written once
 	// per set of sources). Empty without a registered source. Thread-safe.
 	std::vector<org::modules::PipelineShaderDefine> BrMaterialComposeFieldDefines();
@@ -340,24 +340,24 @@ namespace br::render {
 	const MaterialProgramBinding* BrMaterialProxyProgram();
 	// The proxy's instance for a material's library arguments (base colour, metalness, roughness, F0, emission; textures count
 	// as a dark texel). nullopt when the proxy does not compile. Thread-safe.
-	std::optional<slab::mg::Instance> MakeBrMaterialProxyInstance(const slab::mg::library::OpenPBRSurfaceArguments& arguments);
+	std::optional<org::materials::graph::Instance> MakeBrMaterialProxyInstance(const org::materials::graph::library::OpenPBRSurfaceArguments& arguments);
 
 	// The providers and compile options of content programs (MaterialManager's content binding, and the preprocess that warms
-	// them: br::assets::PreprocessMaterialPrograms). The providers are the materials module's registry (materials::Providers,
-	// Materials/ProviderLibrary.h) as of now: a program compiles and generates against one snapshot. EnsureBrMaterialProviders
+	// them: br::assets::PreprocessMaterialPrograms). The providers are the materials module's registry (org::materials::Providers,
+	// ORGMaterials/ProviderLibrary.h) as of now: a program compiles and generates against one snapshot. EnsureBrMaterialProviders
 	// registers, once, the host's own providers and the modules' provider libraries (the terrain module's, BrTerrain.h
 	// RegisterBrTerrainProviders; OP8.2); ContentProgramProviders calls it.
 	void EnsureBrMaterialProviders();
-	std::shared_ptr<const slab::mg::ProviderRegistry> ContentProgramProviders();
-	const slab::mg::CompileOptions& ContentProgramOptions();
+	std::shared_ptr<const org::materials::graph::ProviderRegistry> ContentProgramProviders();
+	const org::materials::graph::CompileOptions& ContentProgramOptions();
 	// ContentProgramOptions with CompileOptions::familyMaximal: the options a material binds with when its bind policy puts it on
 	// its family's maximal program (MaterialGraphSource::bindFamilyMaximal, D182). Known usage and the preprocess name them
 	// kContentMaximalOptionsName.
-	const slab::mg::CompileOptions& ContentMaximalProgramOptions();
+	const org::materials::graph::CompileOptions& ContentMaximalProgramOptions();
 	inline constexpr const char* kContentMaximalOptionsName = "content-maximal";
-	// A generated program's bin defines, without the renderer's base defines (materials::evaluation::ProgramBinDefines). The
+	// A generated program's bin defines, without the renderer's base defines (org::materials::evaluation::ProgramBinDefines). The
 	// program's file is the caller's to write (BrMaterialProgramSources).
-	std::vector<org::modules::PipelineShaderDefine> ContentProgramBinDefines(const slab::mg::GeneratedProgram& source);
+	std::vector<org::modules::PipelineShaderDefine> ContentProgramBinDefines(const org::materials::graph::GeneratedProgram& source);
 
 	// RegisterContributorProgram: BasicRenderer/Assets/ContributorProgram.h (stage 11).
 	using BrMaterialProgramTableStats = br::diagnostics::MaterialProgramStats;
@@ -369,7 +369,7 @@ namespace br::render {
 		using ResolverMap = std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher>;
 		// The program storage is `module`'s; the table's own families post through `publication` (the renderer's). Throws
 		// without either.
-		BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication, std::shared_ptr<::materials::Module> module);
+		BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication, std::shared_ptr<::org::materials::Module> module);
 		~BrMaterialProgramTable();
 
 		// Registers the table's own buffers (above) under their names, as resolvers (the module exports its own).
@@ -388,11 +388,11 @@ namespace br::render {
 		// the binding's program, its textures resolved by `resolve`. A row already bound to the same program has its instance
 		// repacked in place (a value or texture edit); a row bound to another program keeps it until the new one goes live.
 		// With `proxy`, a row not yet live renders through the proxy program with that instance until the binding goes live.
-		std::string BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::materials::ResolveProgramTexture& resolve,
-			const slab::mg::Instance* proxy = nullptr);
+		std::string BindRow(const MaterialProgramBinding& binding, uint32_t materialRow, const ::org::materials::ResolveProgramTexture& resolve,
+			const org::materials::graph::Instance* proxy = nullptr);
 		// Acceptance domain. A row with no program of its own (no description, a failed compile or bind; Materials_Cutover.md
 		// stage 14b): it renders through the proxy program with this instance for good. Unbinds what the row had.
-		void BindRowToProxy(uint32_t materialRow, const slab::mg::Instance& proxy, const ::materials::ResolveProgramTexture& resolve);
+		void BindRowToProxy(uint32_t materialRow, const org::materials::graph::Instance& proxy, const ::org::materials::ResolveProgramTexture& resolve);
 		// Whether the row has any binding: live, pending or a proxy instance.
 		bool RowHasBinding(uint32_t materialRow) const {
 			return m_liveRows.contains(materialRow) || m_rowInstances.contains(materialRow) || m_rowProxies.contains(materialRow);
@@ -418,12 +418,12 @@ namespace br::render {
 		// ("instance.tint"). Every program with that slot reads the value on the object's pixels, whichever material binds it;
 		// others ignore it. Values are encoded as SetDynamicValue's. Uploaded with the next commit.
 		void SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value);
-		// Acceptance domain. Sets (binding) or clears (null) one object's overlay opt-in (Materials/OverlaySources.h; OP7.1): its
+		// Acceptance domain. Sets (binding) or clears (null) one object's overlay opt-in (ORGMaterials/OverlaySources.h; OP7.1): its
 		// pixels compose the binding's source with its weight policy in the compose pass, whichever program draws them (OP7.6).
 		// `materialRows`: the material rows the object draws, whose pixels the classification lists for that pass while an object
 		// drawing them opts in (the row records' compose word). No program changes and nothing compiles. False (and nothing set)
 		// when the source is not registered (MaterialOverlaySources). Uploaded with the next commit.
-		bool SetInstanceOverlay(uint64_t objectId, const ::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows);
+		bool SetInstanceOverlay(uint64_t objectId, const ::org::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows);
 
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
@@ -460,7 +460,7 @@ namespace br::render {
 		struct Program;
 		struct PendingBinding {
 			uint32_t program = 0;
-			::materials::InstanceHandle instance;
+			::org::materials::InstanceHandle instance;
 			std::vector<uint32_t> materialRows;
 		};
 		// The proxy program's table entry, made at the first content bind (UINT32_MAX: none, or it does not compile).
@@ -478,15 +478,15 @@ namespace br::render {
 		void Upload();
 		// Gives each instance row the dynamic values of the material row that binds it (the runtime packs the records).
 		void GiveDynamicValues();
-		// A module readback request (Materials/ProgramFeedback.h) copying a family's newest version after the graph (its resolver's
+		// A module readback request (ORGMaterials/ProgramFeedback.h) copying a family's newest version after the graph (its resolver's
 		// resolution); refused without the service. With `fillAfter`, the copy's submission then sets every word to it.
-		::materials::WordsReadback::Request ReadbackRequest(const std::shared_ptr<org::IResourceResolver>& resolver,
+		::org::materials::WordsReadback::Request ReadbackRequest(const std::shared_ptr<org::IResourceResolver>& resolver,
 			std::optional<uint32_t> fillAfter = {}) const;
 		// The GPU-modified footprint words' next version, posted only when the feedback grows: every word empty, at its size.
 		void PostFootprints();
 		// A displacing row's height textures asked for at once, at bind and when it goes live, rather than after a readback: until
 		// a footprint arrives, the surface dices from its height's bootstrap mip.
-		void ReportDisplacementTextures(::materials::InstanceHandle instance);
+		void ReportDisplacementTextures(::org::materials::InstanceHandle instance);
 		// Rows noted with voxel geometry since the last commit: the programs bound to them want their voxel variant.
 		void TakeVoxelGeometryRows();
 		void WantVoxelVariant(uint32_t programIndex);
@@ -496,7 +496,7 @@ namespace br::render {
 		// Instances are reference counted: a pending binding, a row's target (BindRow) and a row's live binding each hold a use.
 		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances. The table keeps the
 		// runtime's handles and writes their rows into the binding words.
-		::materials::InstanceHandle AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const ::materials::ResolveProgramTexture& resolve);
+		::org::materials::InstanceHandle AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const ::org::materials::ResolveProgramTexture& resolve);
 		// Gives the runtime the ranges of the renderer's displacement scales (br.displacement_scale, terrain.displacement_scale),
 		// which the displacement bounds follow: the settings now. Called before a program registers and at every commit.
 		void UpdateHostValueRanges();
@@ -505,21 +505,21 @@ namespace br::render {
 		bool ProgramLive(uint32_t programIndex) const;
 		bool CoversVariants(uint32_t parent, uint32_t child) const;
 		// Moves a row's live binding to a new instance of program `program` in its bin.
-		void MoveLiveRow(uint32_t materialRow, ::materials::InstanceHandle instance, uint32_t program);
+		void MoveLiveRow(uint32_t materialRow, ::org::materials::InstanceHandle instance, uint32_t program);
 		void RequestPixelCountReadback();
 		// The last pixel counts read back: per-program pixels, coalescing decisions, and the rows they move.
 		void Coalesce();
-		void AddInstanceUse(::materials::InstanceHandle instance);
-		void ReleaseInstanceUse(::materials::InstanceHandle instance);
+		void AddInstanceUse(::org::materials::InstanceHandle instance);
+		void ReleaseInstanceUse(::org::materials::InstanceHandle instance);
 		void DropPendingRow(uint32_t materialRow);
 
-		::materials::ProgramRuntime m_runtime;
+		::org::materials::ProgramRuntime m_runtime;
 		std::vector<std::unique_ptr<Program>> m_programs; // by the runtime's program index
 		std::vector<PendingBinding> m_pending;
-		struct RowInstance { uint32_t program = 0; ::materials::InstanceHandle instance; };
+		struct RowInstance { uint32_t program = 0; ::org::materials::InstanceHandle instance; };
 		std::unordered_map<uint32_t, RowInstance> m_rowInstances; // content bindings by material row (BindRow): the latest target
-		std::unordered_map<uint32_t, ::materials::InstanceHandle> m_liveRows;   // material row -> the instance its binding words name
-		std::unordered_map<uint32_t, ::materials::InstanceHandle> m_rowProxies; // material row -> its proxy instance, while it is bound
+		std::unordered_map<uint32_t, ::org::materials::InstanceHandle> m_liveRows;   // material row -> the instance its binding words name
+		std::unordered_map<uint32_t, ::org::materials::InstanceHandle> m_rowProxies; // material row -> its proxy instance, while it is bound
 		std::unordered_set<uint32_t> m_scriptedRows; // material rows a scripted binding (Bind) holds, until UnbindRow
 		struct ObjectOverlay {
 			std::string source;         // the source it opts into
@@ -527,10 +527,10 @@ namespace br::render {
 		};
 		std::unordered_map<uint64_t, ObjectOverlay> m_objectOverlayRows; // opted-in object -> its source and rows
 		std::unordered_map<uint32_t, std::map<std::string, uint32_t>> m_composeRows; // material row -> per source, opted-in objects drawing it
-		std::shared_ptr<const ::materials::OverlaySourceSet> m_composeSourceSet; // the sources the runtime's compose plans are for
+		std::shared_ptr<const ::org::materials::OverlaySourceSet> m_composeSourceSet; // the sources the runtime's compose plans are for
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
-		std::unordered_map<uint32_t, ::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
+		std::unordered_map<uint32_t, ::org::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
 		std::vector<uint32_t> m_binRecordWords; // per bin (the bin buffers' capacity), from the runtime's BinRecordWords
 		bool m_dirty = false;
@@ -560,12 +560,12 @@ namespace br::render {
 		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kMeshStreams, kHostFamilyCount };
 		uint64_t m_meshStreamsRevision = 0; // BrMeshStreamsRevision at the last post
 		std::shared_ptr<org::modules::IModulePublicationService> m_publication;
-		std::shared_ptr<::materials::Module> m_module;
+		std::shared_ptr<::org::materials::Module> m_module;
 		std::array<org::modules::IModulePublicationService::FamilyId, kHostFamilyCount> m_hostFamilies{};
 		std::array<std::shared_ptr<org::IResourceResolver>, kHostFamilyCount> m_hostResolvers;
 		uint64_t m_storagePosts = 0;
-		::materials::FootprintFeedback m_footprintFeedback; // the buffer's words, its readback, the rows awaiting a footprint
-		::materials::RecordPoolGrowth m_recordPoolGrowth;   // the cursor's readback and the pool's next size
+		::org::materials::FootprintFeedback m_footprintFeedback; // the buffer's words, its readback, the rows awaiting a footprint
+		::org::materials::RecordPoolGrowth m_recordPoolGrowth;   // the cursor's readback and the pool's next size
 		FootprintSink m_footprintSink;
 		struct WordsReadback {
 			std::mutex mutex;

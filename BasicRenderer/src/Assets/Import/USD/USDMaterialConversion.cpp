@@ -661,9 +661,9 @@ namespace USDLoader {
 		}
 	}
 
-	std::optional<slab::mg::library::skyrim::ShaderInputs> ReadBrniflySkyrimShader(const UsdPrim& prim)
+	std::optional<org::materials::skyrim::ShaderInputs> ReadBrniflySkyrimShader(const UsdPrim& prim)
 	{
-		namespace skyrim = slab::mg::library::skyrim;
+		namespace skyrim = org::materials::skyrim;
 		const auto parse = [&](const char* key) -> std::optional<json> {
 			std::string text;
 			if (!TryGetCustomString(prim, TfToken(key), text)) return std::nullopt;
@@ -777,9 +777,9 @@ namespace USDLoader {
 		ApplyBrniflyCommunityShadersPbr(result, prim);
 	}
 
-	std::optional<slab::mg::library::skyrim::CommunityShadersPbrInputs> ReadBrniflyCommunityShadersPbr(const UsdPrim& prim)
+	std::optional<org::materials::skyrim::CommunityShadersPbrInputs> ReadBrniflyCommunityShadersPbr(const UsdPrim& prim)
 	{
-		namespace skyrim = slab::mg::library::skyrim;
+		namespace skyrim = org::materials::skyrim;
 		std::string text;
 		if (!TryGetCustomString(prim, TfToken("brnifly:communityShadersPbr"), text)) return std::nullopt;
 		json record;
@@ -882,12 +882,12 @@ namespace USDLoader {
 			bind(result.openPBRTextures.fuzzColor, slots[7], { 0, 1, 2 }, 1.0f);
 			bind(result.openPBRTextures.fuzzWeight, slots[7], { 3 }, 1.0f);
 		}
-		if (!slots[2].empty() && (record->record == slab::mg::library::skyrim::CommunityShadersRecord::TextureSet || record->emissive)) {
+		if (!slots[2].empty() && (record->record == org::materials::skyrim::CommunityShadersRecord::TextureSet || record->emissive)) {
 			bind(result.emissive, slots[2], { 0, 1, 2 }, 1.0f);
 		}
 		result.materialModel = MaterialModel::OpenPBR;
 		result.openPBR = TranslateLegacyMaterialDescriptionToOpenPBR(result);
-		result.skyrimPbr = std::make_shared<const slab::mg::library::skyrim::CommunityShadersPbrInputs>(*record);
+		result.skyrimPbr = std::make_shared<const org::materials::skyrim::CommunityShadersPbrInputs>(*record);
 	}
 
 	std::string BuildUsdTextureCacheKey(const std::string& logicalPath, TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention,

@@ -16,7 +16,7 @@
 // The materials module's generic kind tests (tests/SlabKindGenericTests.cpp, BasicRenderer's SlabKindGenericGpuTests) run
 // over it like any built-in kind. The module's other kinds and its registration: ExampleKinds.h.
 
-#include <SlabCore/SlabKinds.h>
+#include <ORGMaterials/Slab/SlabKinds.h>
 
 #include <string_view>
 

@@ -201,7 +201,7 @@ PathTraceBindings PathTracePass::Declare(org::PassBuilder& builder) {
         Builtin::Environment::IrradianceSHBuffer, // the bright cone (pathTracingLights.hlsli)
         Builtin::Noise::BlueNoise2D);
     // Every hit goes through the shared slab closure API (pathTracingBsdf.hlsli): the tables, no surface.
-    ::materials::DeclareClosureLighting(builder, { .surface = false });
+    ::org::materials::DeclareClosureLighting(builder, { .surface = false });
     // The physical lens (LensManager), declared whether or not it is on: the graph validates every name a shader uses.
     builder.ShaderResource(Builtin::RayTracing::LensData, Builtin::RayTracing::LensFocus);
     if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
@@ -217,7 +217,7 @@ PathTraceBindings PathTracePass::Declare(org::PassBuilder& builder) {
     // Material programs' hit groups: the selection in ray generation and their closest hits (PathTracePrograms.h).
     br::render::PathTracePrograms::Declare(builder);
     bindings.programGroups = builder.ShaderResource(m_state->programs->Groups()).View();
-    bindings.dielectricTable = builder.ShaderResource(::materials::res::Slab::DielectricAlbedo).View();
+    bindings.dielectricTable = builder.ShaderResource(::org::materials::res::Slab::DielectricAlbedo).View();
     bindings.output = builder.UnorderedAccess(Builtin::Color::HDRColorTarget).View();
     bindings.baseColor = builder.UnorderedAccess(Builtin::Surface::BaseColorOpacity).View();
     bindings.normalRoughness = builder.UnorderedAccess(Builtin::Surface::NormalRoughness).View();

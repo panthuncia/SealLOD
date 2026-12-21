@@ -66,7 +66,7 @@ class Scene;
 class CLodVirtualShadowFrameTelemetryState;
 struct PathTraceState;
 namespace br::lens { class LensManager; class GhostFlareManager; }
-namespace materials { class Module; struct OverlayBinding; }
+namespace org::materials { class Module; struct OverlayBinding; }
 namespace org::services { class FrameTransients; }
 namespace org {
 class DynamicResource;
@@ -215,12 +215,12 @@ public:
     void SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::string slot, std::optional<std::array<float, 4>> value,
         std::function<void(std::size_t)> done);
     // Any thread: opts objects into an overlay source (binding; null: out), composed over their programs' surfaces at run time
-    // (BasicRenderer/Assets/MaterialOverlay.h, Materials/OverlaySources.h). Each object is its stable scene id with the material
+    // (BasicRenderer/Assets/MaterialOverlay.h, ORGMaterials/OverlaySources.h). Each object is its stable scene id with the material
     // ids (Material::GetMaterialID) its mesh instances draw: those materials' rows list their primary pixels for the Field
     // compose passes while an object drawing them opts in (no compile, no graph rebuild). `done` runs on the material acceptance domain with the number of objects changed (0
     // when the source is not registered).
     void SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::vector<uint32_t>>> objects,
-        std::shared_ptr<const ::materials::OverlayBinding> binding, std::function<void(std::size_t)> done);
+        std::shared_ptr<const ::org::materials::OverlayBinding> binding, std::function<void(std::size_t)> done);
     // The same as RequestOutputSize (kept for hosts that call it from WM_SIZE).
     void OnResize(UINT newWidth, UINT newHeight) { RequestOutputSize(newWidth, newHeight); }
     void Update(float elapsedSeconds);
@@ -585,9 +585,9 @@ private:
     std::shared_ptr<org::PixelBuffer> m_defaultEnvironmentPrefilteredCubemap = nullptr;
     std::shared_ptr<org::PixelBuffer> m_blueNoiseTexture = nullptr;
     std::shared_ptr<org::PixelBuffer> m_brdfLut;
-    // The materials module (Materials/MaterialsModule.h): its extension makes the surfaces and the lookup tables every frame
+    // The materials module (ORGMaterials/MaterialsModule.h): its extension makes the surfaces and the lookup tables every frame
     // graph reads (CreateBrMaterialsModule). Made with the global resources, after the texture factory.
-    std::shared_ptr<::materials::Module> m_materialsModule;
+    std::shared_ptr<::org::materials::Module> m_materialsModule;
     bool m_warnedUsingFallbackEnvironment = false;
     bool m_warnedNullScene = false;
     bool m_warnedMissingPrimaryCamera = false;

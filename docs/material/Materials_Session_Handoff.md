@@ -31,7 +31,7 @@ GPU A/Bs were within 3% at every stage that changed the compiled code.
 - BR `meshopt_improvements`: 8 commits, up to `8d4a5a38` plus this handoff.
 - SARP `org-rebuild`: 8 commits, up to `04de8da` plus this handoff's bump.
 
-**Next free rows:** D215, W304 (AP1 took D213 and D214).
+**Next free rows:** D216, W305 (AP1 took D213 and D214, AP2 D215 and W304).
 
 ### 00.2 State of the machine the next session inherits
 
@@ -73,8 +73,14 @@ Suggested order, one step agent each, with a build and ctest between steps and t
    schema 28, `kMaterialGraphSerialVersion` 2, `kProgramSetArchiveVersion` 5 (older versions no longer read) and
    `kSerializedLibraryVersion` 2; the generator (25), compiler (3) and glTF scene cache (12) stay. Program hashes and text keys
    all moved (D213). Before the gate, read D214: the demo's pre side cannot load documents.
-2. **Namespace and include paths:** `org::materials` and `<ORGMaterials/...>`. Stable headers stay public, internals move to
-   `detail/`. `slab` stays the language's name.
+2. **Namespace and include paths (AP2): done 2026-12-21, uncommitted.** The host API is `org::materials`, the graph, compiler and
+   library builders `org::materials::graph` (`slab::mg` before), the Skyrim library `org::materials::skyrim`; `slab` stays the
+   language's name. Includes are `<ORGMaterials/X.h>`, `<ORGMaterials/Graph/X.h>`, `<ORGMaterials/Slab/X.h>` and
+   `<ORGMaterials/Skyrim/SkyrimMaterial.h>`; seven internal headers are in `detail/`, which `MaterialsModuleBoundaryAudit` keeps
+   hosts, their tests and the example modules out of. No aliases. No version moved: 107 sample programs are byte-identical, and
+   only the NIF, USD and content-material fingerprints change (their sources did). The module README ("Headers and namespaces")
+   has the rules and the list of headers that need OpenRenderGraph, for step 3. The hair file `BrHairShaderInterfaces.cpp`
+   carries the mechanical edits, with the owner's permission. Rows D215 and W304.
 3. **The target split:** `ORGMaterials::Core` (no OpenRenderGraph) and `ORGMaterials::Org`. CT7's `ProgramWarmCache` is
    already Core-clean. Do item 4's `ParallelFor` executor hook here as well.
 4. **The kind-id reservation table.**

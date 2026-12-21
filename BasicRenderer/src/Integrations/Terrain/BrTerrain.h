@@ -9,7 +9,7 @@
 #include <Terrain/Terrain.h>
 
 
-namespace slab::mg { struct MaterialGraph; }
+namespace org::materials::graph { struct MaterialGraph; }
 namespace org { class IRenderGraphExtension; class RenderGraph; class RenderPassBuilder; using PassBuilder = RenderPassBuilder; }
 struct UpdateContext;
 
@@ -85,7 +85,7 @@ namespace br::render {
 	std::vector<std::filesystem::path> BrTerrainMaterialLibraries();
 	// A form's graph as the document has it (its constants at their defaults), loaded once. Throws with the loader's diagnostics
 	// when the document does not load or the build has no MaterialX.
-	std::shared_ptr<const slab::mg::MaterialGraph> BrTerrainMaterialGraph(TerrainMaterialForm form);
+	std::shared_ptr<const org::materials::graph::MaterialGraph> BrTerrainMaterialGraph(TerrainMaterialForm form);
 
 	// The RVT's host bake for the graph form (terrain::Options::rvtBake; shaders/host/terrain/terrain_rvt_bake.hlsli): the form's
 	// program, compiled for the bake row (terrain set 0, the geometric displacement's sample flags), inline. Disabled for the

@@ -14,7 +14,7 @@
 // dispatch, SLAB_EXTENSION_SLOTS 2 and SLAB_REGISTERED_RECORD_WORDS 8), so a host that does not use them does not register them.
 
 #include <ExampleMaterialKinds/ExternalDiffuse.h>
-#include <SlabCore/SlabKinds.h>
+#include <ORGMaterials/Slab/SlabKinds.h>
 
 #include <cstdint>
 #include <filesystem>

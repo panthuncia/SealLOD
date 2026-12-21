@@ -19,19 +19,19 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <SlabCore/MaterialLibrary.h>
-#include <SlabCore/MaterialProcedurals.h>
-#include <MaterialsSkyrim/SkyrimMaterial.h>
+#include <ORGMaterials/Graph/MaterialLibrary.h>
+#include <ORGMaterials/Graph/MaterialProcedurals.h>
+#include <ORGMaterials/Skyrim/SkyrimMaterial.h>
 
 class TextureFactory;
 
 // What a graph-sourced material's program is made from (MaterialGraphSource::kind).
 enum class MaterialGraphSourceKind : uint8_t {
-    Gltf,     // the glTF importer's argument block: the library's glTF graph (slab::mg::library::BuildGltfMaterial)
-    Network,  // a UsdShade network of MaterialX nodes (OP9.6): slab::mg::BuildSurfaceNetwork of `network` at `shaderNode`
+    Gltf,     // the glTF importer's argument block: the library's glTF graph (org::materials::graph::library::BuildGltfMaterial)
+    Network,  // a UsdShade network of MaterialX nodes (OP9.6): org::materials::graph::BuildSurfaceNetwork of `network` at `shaderNode`
     Document, // a MaterialX document a USD shader names by its sourceAsset (OP9.6): material `documentMaterial` of `document`,
               // loaded through the materials module's loader (ORGMaterialsMtlx, owner Q1)
-    Skyrim,   // the Skyrim library's argument block (OP11.2b): slab::mg::library::skyrim::BuildSkyrimMaterial of `skyrim`
+    Skyrim,   // the Skyrim library's argument block (OP11.2b): org::materials::skyrim::BuildSkyrimMaterial of `skyrim`
               // (Material::CreateSkyrimShared)
 };
 
@@ -42,7 +42,7 @@ enum class MaterialGraphSourceKind : uint8_t {
 // images are named by the loader's resolved paths, the keys of `textures` for that kind.
 //
 // The row (flags, technique, two-sidedness, the texture streaming set) is derived from the graph the program compiles from
-// (slab::mg::DeriveMaterialRowTraits, Material::CreateFromGraphSource), and the alpha test's reads and micromap
+// (org::materials::graph::DeriveMaterialRowTraits, Material::CreateFromGraphSource), and the alpha test's reads and micromap
 // identity from the bound program's coverage row; a graph-sourced row has no fixed texture slots. So are the proxy's arguments and
 // the record flags (EvaluateProxyArguments). `twoSided` is the mesh's: USD states the sides on the gprim, not the material.
 // A network's or document's `row` names the material (name, source identity, semantic family, diagnostics) and is what
@@ -56,9 +56,9 @@ enum class MaterialGraphSourceKind : uint8_t {
 // the real format, MaterialManager::NormalizeContentNormalChannels). Its technique stays the description's (W267).
 struct MaterialGraphSource {
     MaterialGraphSourceKind kind = MaterialGraphSourceKind::Gltf;
-    slab::mg::library::GltfMaterialArguments gltf;
-    slab::mg::library::skyrim::SkyrimMaterialArguments skyrim;
-    slab::mg::ProceduralGraph network;
+    org::materials::graph::library::GltfMaterialArguments gltf;
+    org::materials::skyrim::SkyrimMaterialArguments skyrim;
+    org::materials::graph::ProceduralGraph network;
     uint32_t shaderNode = 0;
     std::string document;
     std::string documentMaterial;
@@ -347,7 +347,7 @@ public:
         return material;
     }
     // A material whose program is built from `source` (OP9.5, OP9.6). Its row is derived from the graph its program compiles
-    // from (slab::mg::DeriveMaterialRowTraits): the alpha mode gives the technique (blend:
+    // from (org::materials::graph::DeriveMaterialRowTraits): the alpha mode gives the technique (blend:
     // the OIT pass; mask: the alpha test) and MATERIAL_ALPHA_TEST, the graph's sides MATERIAL_DOUBLE_SIDED, its images the
     // texture streaming set (ForEachReferencedTexture). No fixed slots and no description coverage: until the program binds,
     // the coverage row tests nothing and no micromap answers for it. A glTF source's twoSided is set to BasicRenderer's rule
@@ -361,7 +361,7 @@ public:
     // SkyrimCounts).
     // `bindFamilyMaximal` sets the source's bind policy (MaterialGraphSource::bindFamilyMaximal).
     static std::shared_ptr<Material> CreateSkyrimShared(const MaterialDescription& desc, MaterialSourceFamily family,
-        const slab::mg::library::skyrim::ShaderInputs* shader = nullptr, bool bindFamilyMaximal = false);
+        const org::materials::skyrim::ShaderInputs* shader = nullptr, bool bindFamilyMaximal = false);
     // Counts for a host's report: Skyrim sources made, descriptions the block refused, and Skyrim sources whose program's row
     // traits (alpha mode, sides, displacement) give another technique than the description's (PickTechnique, which is kept: W267).
     struct SkyrimCreationCounts {
@@ -402,7 +402,7 @@ public:
     OpenPBRTextureBindings const& GetOpenPBRTextures() const { return m_openPBRTextures; }
     std::vector<MaterialAdditionalTexture> const& GetAdditionalTextures() const { return m_additionalTextures; }
     // The Skyrim shader part the material was made with (MaterialDescription::skyrimShader); null: none known.
-    const std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs>& SkyrimShader() const { return m_skyrimShader; }
+    const std::shared_ptr<const org::materials::skyrim::ShaderInputs>& SkyrimShader() const { return m_skyrimShader; }
     bool BrniflyVertexAlpha() const { return m_brniflyVertexAlpha; }
     bool BrniflyZBufferWrite() const { return m_brniflyZBufferWrite; }
     bool BrniflyDecal() const { return m_brniflyDecal; }
@@ -483,8 +483,8 @@ private:
     OpenPBRTextureBindings m_openPBRTextures = {};
     std::vector<MaterialAdditionalTexture> m_additionalTextures;
     SkyrimTextureBindings m_skyrimTextures; // the description's Skyrim slots (OP11.4b), for ToCacheDescription
-    std::shared_ptr<const slab::mg::library::skyrim::ShaderInputs> m_skyrimShader;
-    std::shared_ptr<const slab::mg::library::skyrim::CommunityShadersPbrInputs> m_skyrimPbr; // MaterialDescription::skyrimPbr
+    std::shared_ptr<const org::materials::skyrim::ShaderInputs> m_skyrimShader;
+    std::shared_ptr<const org::materials::skyrim::CommunityShadersPbrInputs> m_skyrimPbr; // MaterialDescription::skyrimPbr
     bool m_brniflyVertexAlpha = false;
     bool m_brniflyZBufferWrite = true;
     bool m_brniflyDecal = false;

@@ -7,8 +7,8 @@
 
 #include <ExampleMaterialProviders/ExampleProviderTwins.h>
 
-#include <Materials/ProviderLibrary.h>
-#include <SlabCore/MaterialProviders.h>
+#include <ORGMaterials/ProviderLibrary.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
 
 #include <algorithm>
 #include <cmath>
@@ -30,12 +30,12 @@ namespace {
 
 	void TestLibrary(const char* path) {
 		using namespace example_providers;
-		using slab::mg::ProviderShape;
-		const materials::ProviderLibrary library = materials::LoadProviderLibrary(path, kShaderPrefix);
+		using org::materials::graph::ProviderShape;
+		const org::materials::ProviderLibrary library = org::materials::LoadProviderLibrary(path, kShaderPrefix);
 		Require(!library.HasErrors() && library.providers.size() == 3u, std::string("the library reads, three providers:\n")
-			+ slab::mg::FormatDiagnostics(library.diagnostics));
+			+ org::materials::graph::FormatDiagnostics(library.diagnostics));
 		if (library.providers.size() != 3u) return;
-		const auto find = [&](std::string_view name) -> const slab::mg::ProviderRegistration* {
+		const auto find = [&](std::string_view name) -> const org::materials::graph::ProviderRegistration* {
 			for (const auto& p : library.providers)
 				if (p.name == name) return &p;
 			return nullptr;
@@ -44,11 +44,11 @@ namespace {
 		const auto* wetness = find(kWetnessProvider);
 		const auto* mask = find(kMaskStream);
 		Require(ripple && ripple->shape == ProviderShape::Function && ripple->hlslFile == std::string(kShaderPrefix) + "exampleProviders.hlsli"
-				&& ripple->hlslFunction == "ExampleRipple" && (ripple->requirements.bits & slab::mg::kRequirePosition) != 0u,
+				&& ripple->hlslFunction == "ExampleRipple" && (ripple->requirements.bits & org::materials::graph::kRequirePosition) != 0u,
 			"example.ripple: a function provider, its HLSL under the module's prefix, reading the position");
 		Require(wetness && wetness->shape == ProviderShape::ResourceView && wetness->exportName == res::Wetness
 				&& wetness->fallbackResource == res::WetnessFallback && wetness->stateResource == res::WetnessState
-				&& slab::mg::ParseViewAddressing(wetness->addressing) == slab::mg::ViewAddressing::WorldPlanar
+				&& org::materials::graph::ParseViewAddressing(wetness->addressing) == org::materials::graph::ViewAddressing::WorldPlanar
 				&& wetness->resources.size() == 1u && wetness->resources[0] == kWetnessResources,
 			"example.wetness: a world-planar view over the module's exports, in its resource set");
 		Require(mask && mask->shape == ProviderShape::GeometryStream, "example.mask: a geometry stream");

@@ -2,7 +2,7 @@
 <materialx version="1.39">
   <!--
     ProgramBlend.cs: run-time composition with an overlay source (Materials_Overhaul_Plan.md §7, OP7.1). The demo registers
-    the Field source "demo.ground" (Materials/OverlaySources.h PlaneOverlaySource: a horizontal plane holding one slab, its
+    the Field source "demo.ground" (ORGMaterials/OverlaySources.h PlaneOverlaySource: a horizontal plane holding one slab, its
     base colour and roughness from the instance's record, MixOver); the scenario opts the sphere in with material.overlay.
       M_blend_rock     the sphere's program: a light rough dielectric slab, exporting blend_height (0.05 sin(40 u)), which the
                        height policy adds to its threshold, so the blend's edge waves around the sphere

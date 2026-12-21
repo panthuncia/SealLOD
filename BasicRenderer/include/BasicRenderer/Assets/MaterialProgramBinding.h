@@ -7,36 +7,36 @@
 #include <memory>
 #include <string>
 
-#include <SlabCore/MaterialCoverage.h>
-#include <SlabCore/MaterialHlsl.h>
-#include <SlabCore/MaterialProgram.h>
+#include <ORGMaterials/Graph/MaterialCoverage.h>
+#include <ORGMaterials/Graph/MaterialHlsl.h>
+#include <ORGMaterials/Graph/MaterialProgram.h>
 
 namespace br::render {
 
 	// A compiled program and one instance of it, for the materials named `material`. A program with class 2 coverage
-	// (Materials_Overhaul_Plan.md §5.4) carries its coverage baked into a mask by the caller (slab::mg::BakeCoverageMask, with the
+	// (Materials_Overhaul_Plan.md §5.4) carries its coverage baked into a mask by the caller (org::materials::graph::BakeCoverageMask, with the
 	// texels the caller knows), before the bind: the renderer uploads it and the materials' alpha tests read it as class 1. Without
 	// one, class 2 runs as its class 1 projection and the renderer logs an error.
 	struct MaterialProgramBinding {
 		std::string material;
-		std::shared_ptr<const slab::mg::Program> program;
-		slab::mg::Instance instance;
-		slab::mg::GeneratedProgram source;
-		std::shared_ptr<const slab::mg::CoverageMask> coverageMask;
+		std::shared_ptr<const org::materials::graph::Program> program;
+		org::materials::graph::Instance instance;
+		org::materials::graph::GeneratedProgram source;
+		std::shared_ptr<const org::materials::graph::CoverageMask> coverageMask;
 		// The program's evaluation has a host node with debug outputs (terrain's views and RVT telemetry): its bins take the
 		// evaluation's debug dimensions (MaterialBinKeys.h kMaterialProgramHostDebugViews, kMaterialProgramHostRvtTelemetry).
 		bool hostEvaluationDebug = false;
 		// The graph the program compiled from and the name of the options it compiled with (OP9.7: "content" for
 		// ContentProgramOptions, "plain" for default CompileOptions): a program the renderer registers is recorded with them as
-		// known usage in the program-set archive (Materials/ProgramSetArchive.h), so the next preprocess compiles it again with no
+		// known usage in the program-set archive (ORGMaterials/ProgramSetArchive.h), so the next preprocess compiles it again with no
 		// content. Null: not recorded. Read when the bind registers the program (a caller binding synchronously may pass a
 		// non-owning pointer).
-		std::shared_ptr<const slab::mg::MaterialGraph> sourceGraph;
+		std::shared_ptr<const org::materials::graph::MaterialGraph> sourceGraph;
 		std::string compileOptions = "content";
 	};
 
 	// The generator options the renderer generates every program with (`source` above must be generated with them, else its file is
 	// not the one a preprocess compiled): runtime gates, off under BR_TEST_NO_RUNTIME_GATES=1 (read once).
-	const slab::mg::HlslOptions& MaterialProgramHlslOptions();
+	const org::materials::graph::HlslOptions& MaterialProgramHlslOptions();
 
 } // namespace br::render

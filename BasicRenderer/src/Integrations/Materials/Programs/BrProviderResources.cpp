@@ -9,9 +9,9 @@
 
 #include <spdlog/spdlog.h>
 
-#include <SlabCore/MaterialProviders.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
 #if BASICRENDERER_HAS_MTLX
-#include <Materials/MaterialsMtlx.h>
+#include <ORGMaterials/MaterialsMtlx.h>
 #endif
 
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
@@ -23,7 +23,7 @@ namespace br::render {
 	void EnsureBrProviderLibraryReader() {
 #if BASICRENDERER_HAS_MTLX
 		static std::once_flag once;
-		std::call_once(once, [] { ::materials::mtlx::InstallLibraryDocumentReader(); });
+		std::call_once(once, [] { ::org::materials::mtlx::InstallLibraryDocumentReader(); });
 #endif
 	}
 
@@ -33,7 +33,7 @@ namespace br::render {
 			std::mutex mutex;
 			std::map<std::string, std::vector<org::modules::ShaderInterfaceResource>, std::less<>> interfaces;
 			std::shared_ptr<const BrProviderResourceSet> requested;
-			std::map<std::string, std::shared_ptr<const ::materials::ProgramDispatch>, std::less<>> slotFiles; // by text
+			std::map<std::string, std::shared_ptr<const ::org::materials::ProgramDispatch>, std::less<>> slotFiles; // by text
 			std::unordered_set<std::string> reportedUnmapped;
 		};
 		Registry& Providers() {
@@ -95,7 +95,7 @@ namespace br::render {
 		// The sets the path tracer's library names: every registered interface the provider registry names, sorted, whether or
 		// not a bound program reads it. A closest hit is compiled against the library's slot list, so the list must not follow the
 		// requested union: a union that grows mid-run would change every closest hit's key and compile them all again.
-		std::vector<std::string> SlotSetsLocked(const Registry& registry, const slab::mg::ProviderRegistry* providers) {
+		std::vector<std::string> SlotSetsLocked(const Registry& registry, const org::materials::graph::ProviderRegistry* providers) {
 			std::vector<std::string> sets;
 			for (const auto& [name, resources] : registry.interfaces) {
 				if (!providers || ProviderRegistryNamesResourceSet(*providers, name)) sets.push_back(name);
@@ -103,7 +103,7 @@ namespace br::render {
 			return sets;
 		}
 
-		std::shared_ptr<const BrProviderResourceSet> MakeSetLocked(Registry& registry, const slab::mg::ProviderRegistry* providers) {
+		std::shared_ptr<const BrProviderResourceSet> MakeSetLocked(Registry& registry, const org::materials::graph::ProviderRegistry* providers) {
 			const auto store = BrMaterialProgramSources().Resources();
 			auto set = std::make_shared<BrProviderResourceSet>();
 			set->revision = store->revision;
@@ -132,7 +132,7 @@ namespace br::render {
 
 	} // namespace
 
-	bool ProviderRegistryNamesResourceSet(const slab::mg::ProviderRegistry& registry, std::string_view set) {
+	bool ProviderRegistryNamesResourceSet(const org::materials::graph::ProviderRegistry& registry, std::string_view set) {
 		for (const std::string& name : registry.Names()) {
 			const auto registration = registry.Find(name);
 			if (registration && std::ranges::find(registration->resources, set) != registration->resources.end()) return true;
@@ -158,7 +158,7 @@ namespace br::render {
 		}
 	}
 
-	std::vector<std::string> BrProviderResourceSlotSets(const slab::mg::ProviderRegistry& providers) {
+	std::vector<std::string> BrProviderResourceSlotSets(const org::materials::graph::ProviderRegistry& providers) {
 		Registry& registry = Providers();
 		std::scoped_lock lock(registry.mutex);
 		return SlotSetsLocked(registry, &providers);

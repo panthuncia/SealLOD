@@ -44,7 +44,7 @@ namespace USDLoader {
 		// it in the source's argument block, and LoadSourcePathTextures loads the record's packed maps with every channel kept.
 		void RestoreSkyrimPbr(USDMaterialCache::AssemblyMaterialEntry& entry) {
 			if (entry.source && entry.source->skyrim.pbr.Present() && !entry.material.skyrimPbr) {
-				entry.material.skyrimPbr = std::make_shared<const slab::mg::library::skyrim::CommunityShadersPbrInputs>(entry.source->skyrim.pbr);
+				entry.material.skyrimPbr = std::make_shared<const org::materials::skyrim::CommunityShadersPbrInputs>(entry.source->skyrim.pbr);
 			}
 		}
 	}

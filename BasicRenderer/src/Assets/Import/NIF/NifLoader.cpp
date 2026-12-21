@@ -1905,7 +1905,7 @@ bool ReadOpenPBRParameters(BinaryReader& reader, OpenPBRMaterialParameters& para
 }
 
 // The material's source (version 57, OP11.2b): 0 for a description material, 1 for a Skyrim source followed by its argument
-// block (slab::mg::library::skyrim::WriteSkyrimMaterialArguments). A read keeps the block's shader part and its Community Shaders
+// block (org::materials::skyrim::WriteSkyrimMaterialArguments). A read keeps the block's shader part and its Community Shaders
 // PBR record (into the description, OP11.5b) and makes the material from the description again (Material::CreateSkyrimShared):
 // the block's surface part is the description's (W266).
 constexpr std::uint8_t kPayloadMaterialSourceDescription = 0u;
@@ -1920,11 +1920,11 @@ void WriteMaterialSource(BinaryWriter& writer, const Material& material)
     }
     writer.Pod(kPayloadMaterialSourceSkyrim);
     std::string bytes;
-    slab::mg::library::skyrim::WriteSkyrimMaterialArguments(source->skyrim, bytes);
+    org::materials::skyrim::WriteSkyrimMaterialArguments(source->skyrim, bytes);
     writer.String(bytes);
 }
 
-bool ReadMaterialSource(BinaryReader& reader, std::optional<slab::mg::library::skyrim::ShaderInputs>& skyrimShader, MaterialDescription& desc)
+bool ReadMaterialSource(BinaryReader& reader, std::optional<org::materials::skyrim::ShaderInputs>& skyrimShader, MaterialDescription& desc)
 {
     std::uint8_t kind = 0;
     if (!reader.Pod(kind)) return false;
@@ -1932,15 +1932,15 @@ bool ReadMaterialSource(BinaryReader& reader, std::optional<slab::mg::library::s
     if (kind == kPayloadMaterialSourceDescription) return true;
     if (kind != kPayloadMaterialSourceSkyrim) return false;
     std::string bytes;
-    slab::mg::library::skyrim::SkyrimMaterialArguments arguments;
-    if (!reader.String(bytes) || !slab::mg::library::skyrim::ReadSkyrimMaterialArguments(bytes, arguments)) return false;
+    org::materials::skyrim::SkyrimMaterialArguments arguments;
+    if (!reader.String(bytes) || !org::materials::skyrim::ReadSkyrimMaterialArguments(bytes, arguments)) return false;
     skyrimShader = std::move(arguments.shader);
-    if (arguments.pbr.Present()) desc.skyrimPbr = std::make_shared<const slab::mg::library::skyrim::CommunityShadersPbrInputs>(arguments.pbr);
+    if (arguments.pbr.Present()) desc.skyrimPbr = std::make_shared<const org::materials::skyrim::CommunityShadersPbrInputs>(arguments.pbr);
     return true;
 }
 
 std::shared_ptr<Material> CreatePayloadMaterial(const MaterialDescription& desc,
-    const std::optional<slab::mg::library::skyrim::ShaderInputs>& skyrimShader)
+    const std::optional<org::materials::skyrim::ShaderInputs>& skyrimShader)
 {
     return skyrimShader ? Material::CreateSkyrimShared(desc, MaterialSourceFamily::Nif, &*skyrimShader)
                         : Material::CreateShared(desc, MaterialSourceFamily::Nif);
@@ -2663,7 +2663,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     for (std::uint64_t meshIndex = 0; meshIndex < meshCount; ++meshIndex) {
         BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh");
         MaterialDescription desc{};
-        std::optional<slab::mg::library::skyrim::ShaderInputs> skyrimShader;
+        std::optional<org::materials::skyrim::ShaderInputs> skyrimShader;
         ClusterLODPrebuiltData prebuilt{};
         std::shared_ptr<const Mesh::ObjectReyesAtlasBakeData> atlasBakeData;
         std::uint64_t materialHash = 0;

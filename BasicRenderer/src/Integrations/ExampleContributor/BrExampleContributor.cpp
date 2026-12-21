@@ -11,12 +11,12 @@
 #include <BasicRenderer/Extensions/FrameEpochs.h>
 #include <BasicRenderer/Pipeline/PipelineRecipe.h>
 #include <ExampleContributor/ExampleContributor.h>
-#include <Materials/ContributorProgram.h>
-#include <Materials/Materials.h>
+#include <ORGMaterials/ContributorProgram.h>
+#include <ORGMaterials/Materials.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
-#include <SlabCore/MaterialLibrary.h>
+#include <ORGMaterials/Graph/MaterialLibrary.h>
 
 #include <spdlog/spdlog.h>
 
@@ -46,8 +46,8 @@ namespace br::example_contributor {
 		}
 
 		// orgm_openpbr_surface over the vertex colour (the host answers COLOR0 with the sphere's tint).
-		slab::mg::library::OpenPBRSurfaceArguments VariantArguments(bool coat) {
-			slab::mg::library::OpenPBRSurfaceArguments a;
+		org::materials::graph::library::OpenPBRSurfaceArguments VariantArguments(bool coat) {
+			org::materials::graph::library::OpenPBRSurfaceArguments a;
 			a.name = coat ? "example.contributor.coat" : "example.contributor.plain";
 			a.baseColor = { 1.0, 1.0, 1.0 };
 			a.vertexColor = true;
@@ -84,11 +84,11 @@ namespace br::example_contributor {
 			Resource(Builtin::PrimaryCamera::ProjectedDepthTexture, ShaderInterfaceAccess::UnorderedAccess),
 			Resource(Builtin::Surface::DeviceDepth, ShaderInterfaceAccess::UnorderedAccess),
 			// The slab tables the program's kernel reads.
-			Resource(::materials::res::Slab::GgxAlbedo, ShaderInterfaceAccess::ShaderResource),
-			Resource(::materials::res::Slab::FonAlbedo, ShaderInterfaceAccess::ShaderResource),
-			Resource(::materials::res::Slab::SpecularMoments, ShaderInterfaceAccess::ShaderResource),
-			Resource(::materials::res::Slab::FuzzTable, ShaderInterfaceAccess::ShaderResource),
-			Resource(::materials::res::Slab::DielectricAlbedo, ShaderInterfaceAccess::ShaderResource),
+			Resource(::org::materials::res::Slab::GgxAlbedo, ShaderInterfaceAccess::ShaderResource),
+			Resource(::org::materials::res::Slab::FonAlbedo, ShaderInterfaceAccess::ShaderResource),
+			Resource(::org::materials::res::Slab::SpecularMoments, ShaderInterfaceAccess::ShaderResource),
+			Resource(::org::materials::res::Slab::FuzzTable, ShaderInterfaceAccess::ShaderResource),
+			Resource(::org::materials::res::Slab::DielectricAlbedo, ShaderInterfaceAccess::ShaderResource),
 		};
 		interfaces->RegisterInterface(std::move(view));
 	}
@@ -104,11 +104,11 @@ namespace br::example_contributor {
 		const br::render::ContributorProgramHost programHost = br::render::GetContributorProgramHost();
 		std::vector<VariantInfo> infos;
 		for (const bool coat : { false, true }) {
-			::materials::ContributorOptions programOptions = programHost.options;
+			::org::materials::ContributorOptions programOptions = programHost.options;
 			programOptions.records = true;
 			programOptions.usageName = coat ? "example contributor (coat)" : "example contributor (plain)";
-			const ::materials::ContributorProgram program = ::materials::RegisterContributorProgram(
-				slab::mg::library::BuildOpenPBRSurface(VariantArguments(coat)), *programHost.providers, programOptions);
+			const ::org::materials::ContributorProgram program = ::org::materials::RegisterContributorProgram(
+				org::materials::graph::library::BuildOpenPBRSurface(VariantArguments(coat)), *programHost.providers, programOptions);
 			if (!program.ok) {
 				const std::string why = std::string(coat ? "coat" : "plain") + ": " + program.error;
 				spdlog::error("Example contributor: the {} program does not compile", why);

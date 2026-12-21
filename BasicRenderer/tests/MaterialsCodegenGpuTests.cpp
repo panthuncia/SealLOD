@@ -39,31 +39,31 @@
 
 #include "SlabGpuHarness.h"
 
-#include "Materials/MaterialDynamicRecord.h"
-#include "Materials/MaterialInstanceData.h"
-#include "Materials/MaterialProgramSources.h"
-#include "Materials/MaterialsMtlx.h"
-#include "MaterialsSkyrim/SkyrimMaterial.h"
-#include "SlabCore/MaterialCompiler.h"
-#include "SlabCore/MaterialDerivatives.h"
-#include "SlabCore/MaterialHlsl.h"
-#include "SlabCore/MaterialLibrary.h"
-#include "SlabCore/ParallelFor.h"
-#include "SlabCore/MaterialProgram.h"
-#include "SlabCore/MaterialProviders.h"
-#include "SlabCore/MaterialReference.h"
-#include "SlabCore/SlabFit.h"
-#include "SlabCore/SlabKinds.h"
-#include "SlabCore/SlabNormalForm.h"
-#include "SlabCore/SlabTables.h"
+#include <ORGMaterials/MaterialDynamicRecord.h>
+#include <ORGMaterials/MaterialInstanceData.h>
+#include <ORGMaterials/MaterialProgramSources.h>
+#include <ORGMaterials/MaterialsMtlx.h>
+#include <ORGMaterials/Skyrim/SkyrimMaterial.h>
+#include <ORGMaterials/Graph/MaterialCompiler.h>
+#include <ORGMaterials/Graph/MaterialDerivatives.h>
+#include <ORGMaterials/Graph/MaterialHlsl.h>
+#include <ORGMaterials/Graph/MaterialLibrary.h>
+#include <ORGMaterials/Slab/ParallelFor.h>
+#include <ORGMaterials/Graph/MaterialProgram.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
+#include <ORGMaterials/Graph/MaterialReference.h>
+#include <ORGMaterials/Slab/SlabFit.h>
+#include <ORGMaterials/Slab/SlabKinds.h>
+#include <ORGMaterials/Slab/SlabNormalForm.h>
+#include <ORGMaterials/Slab/SlabTables.h>
 
 using namespace slab_gpu_test;
 using namespace slab;
-using namespace slab::mg;
-namespace mtlx = materials::mtlx;
-using mg::Diagnostic;
-using mg::Severity;
-using mg::Value;
+using namespace org::materials::graph;
+namespace mtlx = org::materials::mtlx;
+using org::materials::graph::Diagnostic;
+using org::materials::graph::Severity;
+using org::materials::graph::Value;
 
 namespace {
 
@@ -127,7 +127,7 @@ namespace {
 
 	// A registered kind with a published schema (OP5 stage 4e): the stand-in's lobe, a record of sigma and an RGB tint clamped to
 	// [0, 1] (EncodeRecord's defaults 0.5 and white, as RecordInputs states them), registered with RegisteredKindSchema as
-	// materials::RegisterClosureKind does.
+	// org::materials::RegisterClosureKind does.
 	class TintedKindStandIn final : public ClosureKindModel {
 	  public:
 		ClosureKind Id() const override { return static_cast<ClosureKind>(17); }
@@ -637,7 +637,7 @@ namespace {
 									   static_cast<float>(v.f[r * 4 + 3])};
 			}
 		}
-		// Dynamic records (Materials/MaterialDynamicRecord.h, as hosts store them): per-frame then per-instance. Every other slot has
+		// Dynamic records (ORGMaterials/MaterialDynamicRecord.h, as hosts store them): per-frame then per-instance. Every other slot has
 		// its test value and the rest are absent, so the program reads its default for those, as the reference does for a value it
 		// is not given (Materials_Cutover.md stage 3d).
 		std::vector<std::array<uint32_t, 4>> dynamic;
@@ -656,12 +656,12 @@ namespace {
 					dynamicValues.emplace_back(layout.slots[s].name, *values.back());
 				}
 			}
-			std::vector<std::array<uint32_t, 4>> record = ::materials::PackDynamicRecord(layout, values);
+			std::vector<std::array<uint32_t, 4>> record = ::org::materials::PackDynamicRecord(layout, values);
 			// Poison the words no slot sets (1234.5f): a host that reads an absent slot instead of the default fails here.
 			for (size_t row = 1; row < record.size(); ++row) {
 				for (uint32_t k = 0; k < 4u; ++k) {
 					const uint32_t w = static_cast<uint32_t>((row - 1u) * 4u + k);
-					if (w >= ::materials::kDynamicRecordMaxWords || ((record[0][w >> 5u] >> (w & 31u)) & 1u) == 0u) {
+					if (w >= ::org::materials::kDynamicRecordMaxWords || ((record[0][w >> 5u] >> (w & 31u)) & 1u) == 0u) {
 						record[row][k] = 0x449A5000u;
 					}
 				}
@@ -677,7 +677,7 @@ namespace {
 		// every word present, so a wrong probe shows in the outputs.
 		constexpr uint64_t kObjectId = 0x0123456789ABCDEFull;
 		constexpr uint32_t kProgram = 7u;
-		std::vector<::materials::InstanceRecordKey> keys;
+		std::vector<::org::materials::InstanceRecordKey> keys;
 		if (dynamicRows[1] != 0u) {
 			const uint32_t decoy = static_cast<uint32_t>(dynamic.size());
 			dynamic.push_back({0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu});
@@ -692,10 +692,10 @@ namespace {
 				keys.push_back({0x9E3779B97F4A7C15ull * (k + 1u), k, decoy});
 			}
 		}
-		const auto table = ::materials::BuildInstanceRecordTable(keys);
+		const auto table = ::org::materials::BuildInstanceRecordTable(keys);
 		const uint32_t tableBase = static_cast<uint32_t>(dynamic.size());
 		if (!keys.empty()) {
-			const uint32_t found = ::materials::FindInstanceRecord(table, kObjectId, kProgram);
+			const uint32_t found = ::org::materials::FindInstanceRecord(table, kObjectId, kProgram);
 			if (found != dynamicRows[0]) {
 				throw std::runtime_error("FindInstanceRecord returned " + std::to_string(found) + ", expected " + std::to_string(dynamicRows[0]));
 			}
@@ -1005,7 +1005,7 @@ namespace {
 		return std::filesystem::path(MATERIALS_CODEGEN_OUTPUT_DIR) / (g_args.testsuite.empty() ? L"Fixtures" : L"TestSuite");
 	}
 
-	std::string Prepare(Case &c, materials::MaterialProgramSources &sources) {
+	std::string Prepare(Case &c, org::materials::MaterialProgramSources &sources) {
 		CompileOptions options;
 		options.tables = &BakedSlabTables();
 		const CompileResult r = CompileMaterial(c.source, Providers(), options);
@@ -1039,7 +1039,7 @@ namespace {
 		if (c.ungated && !c.generated.gates.empty()) {
 			return "the ungated program has gates";
 		}
-		const materials::MaterialProgramSources::Result written = sources.Ensure(c.generated);
+		const org::materials::MaterialProgramSources::Result written = sources.Ensure(c.generated);
 		if (!written.ok) {
 			return "source: " + written.error;
 		}
@@ -1061,9 +1061,9 @@ namespace {
 	void Run(Case &c, const std::vector<uint8_t> &shader) {
 		const GeneratedProgram &g = c.generated;
 		const std::vector<CaseInputs> points = BuildInputs(c);
-		materials::MaterialInstancePool pool;
+		org::materials::MaterialInstancePool pool;
 		const auto resolve = [](uint32_t, const RoleBinding &b) {
-			materials::ProgramTextureBinding t;
+			org::materials::ProgramTextureBinding t;
 			t.descriptorIndex = FileId(b.file);
 			t.samplerIndex = AddressMode(b.uaddressmode) | (AddressMode(b.vaddressmode) << 4);
 			return t;
@@ -1087,7 +1087,7 @@ namespace {
 		if (constants.empty()) {
 			constants.resize(16, 0);
 		}
-		std::vector<materials::MaterialBindingSpanEntry> spans = pool.Spans();
+		std::vector<org::materials::MaterialBindingSpanEntry> spans = pool.Spans();
 		if (spans.empty()) {
 			spans.push_back({});
 		}
@@ -1127,7 +1127,7 @@ namespace {
 		// the tree is cleared only so it holds this run's programs. Within one run that check still holds every program.
 		std::error_code ignored;
 		std::filesystem::remove_all(OutputRoot() / "MaterialsPrograms", ignored);
-		materials::MaterialProgramSources sources(OutputRoot());
+		org::materials::MaterialProgramSources sources(OutputRoot());
 		for (Case &c : cases) {
 			c.failure = Prepare(c, sources);
 		}
@@ -1277,7 +1277,7 @@ namespace {
 	// height from base alpha with masked coverage (the coverage reads the unmarched coordinate).
 	std::vector<Case> LibraryCases() {
 		std::vector<Case> cases;
-		const auto slot = [](const char *file, slab::mg::ColorSpace space = slab::mg::ColorSpace::Data) {
+		const auto slot = [](const char *file, org::materials::graph::ColorSpace space = org::materials::graph::ColorSpace::Data) {
 			library::TextureSlot s;
 			s.file = file;
 			s.colorSpace = space;
@@ -1286,7 +1286,7 @@ namespace {
 		{
 			library::OpenPBRSurfaceArguments a;
 			a.name = "parallax";
-			a.baseColorTexture = slot("C:/textures/cobble_albedo.png", slab::mg::ColorSpace::SrgbRec709);
+			a.baseColorTexture = slot("C:/textures/cobble_albedo.png", org::materials::graph::ColorSpace::SrgbRec709);
 			a.roughnessTexture = slot("C:/textures/cobble_orm.png");
 			a.roughnessTexture.channels[0] = 1;
 			a.normal.texture = slot("C:/textures/cobble_normal.png");
@@ -1304,11 +1304,11 @@ namespace {
 		{
 			library::OpenPBRSurfaceArguments a;
 			a.name = "parallax from alpha";
-			a.baseColorTexture = slot("C:/textures/bark.png", slab::mg::ColorSpace::SrgbRec709);
+			a.baseColorTexture = slot("C:/textures/bark.png", org::materials::graph::ColorSpace::SrgbRec709);
 			a.heightTexture = a.baseColorTexture;
 			a.heightTexture.channels[0] = 3;
 			a.heightScale = 0.05;
-			a.alphaMode = mg::AlphaMode::Mask;
+			a.alphaMode = org::materials::graph::AlphaMode::Mask;
 			a.coverageFromBaseAlpha = true;
 			a.alphaCutoff = 0.4;
 			Case c;
@@ -1319,7 +1319,7 @@ namespace {
 		{
 			library::OpenPBRSurfaceArguments a;
 			a.name = "displacement atlas";
-			a.baseColorTexture = slot("C:/textures/rock_albedo.png", slab::mg::ColorSpace::SrgbRec709);
+			a.baseColorTexture = slot("C:/textures/rock_albedo.png", org::materials::graph::ColorSpace::SrgbRec709);
 			a.heightTexture = slot("C:/textures/rock_atlas_height.dds");
 			a.heightTexture.uvSet = 1;
 			a.displacement = true;
@@ -1347,7 +1347,7 @@ namespace {
 			// normal by orgm_object_triplanar_normal, coverage from the base alpha; and with the Reyes atlas displacement.
 			library::OpenPBRSurfaceArguments a;
 			a.name = "triplanar";
-			a.baseColorTexture = slot("C:/textures/rock_albedo.png", slab::mg::ColorSpace::SrgbRec709);
+			a.baseColorTexture = slot("C:/textures/rock_albedo.png", org::materials::graph::ColorSpace::SrgbRec709);
 			a.roughnessTexture = slot("C:/textures/rock_orm.png");
 			a.roughnessTexture.channels[0] = 1;
 			a.metalnessTexture = slot("C:/textures/rock_orm.png");
@@ -1355,7 +1355,7 @@ namespace {
 			a.occlusionTexture = slot("C:/textures/rock_orm.png");
 			a.normal.texture = slot("C:/textures/rock_normal.png");
 			a.normal.invertGreen = true;
-			a.alphaMode = mg::AlphaMode::Mask;
+			a.alphaMode = org::materials::graph::AlphaMode::Mask;
 			a.coverageFromBaseAlpha = true;
 			a.objectTriplanar = true;
 			a.objectTexelDensity = 3.0;
@@ -1381,7 +1381,7 @@ namespace {
 			// tint 1.3) so the record matches the reference's only when it is encoded from the parameters; and one parameter only.
 			library::OpenPBRSurfaceArguments a;
 			a.name = "kind";
-			a.baseColorTexture = slot("C:/textures/clay_albedo.png", slab::mg::ColorSpace::SrgbRec709);
+			a.baseColorTexture = slot("C:/textures/clay_albedo.png", org::materials::graph::ColorSpace::SrgbRec709);
 			a.normal.texture = slot("C:/textures/clay_normal.png");
 			a.roughness = 0.6;
 			a.diffuseRoughness = 0.3;
@@ -1405,11 +1405,11 @@ namespace {
 		}
 		// The Skyrim library's OP11.5a functions (multilayer parallax, snow, skin, hair, eye), each one orgm_openpbr_surface call.
 		{
-			namespace sk = slab::mg::library::skyrim;
+			namespace sk = org::materials::skyrim;
 			const auto lit = [&](sk::ShaderType type, const char *name) {
 				sk::SkyrimMaterialArguments a;
 				a.name = name;
-				a.surface.base = slot("C:/textures/skyrim_diffuse.png", slab::mg::ColorSpace::SrgbRec709);
+				a.surface.base = slot("C:/textures/skyrim_diffuse.png", org::materials::graph::ColorSpace::SrgbRec709);
 				a.surface.normal.texture = slot("C:/textures/skyrim_normal.png");
 				a.shader.property = sk::ShaderProperty::Lighting;
 				a.shader.type = type;
@@ -1419,7 +1419,7 @@ namespace {
 			};
 			std::vector<sk::SkyrimMaterialArguments> functions;
 			sk::SkyrimMaterialArguments m = lit(sk::ShaderType::MultiLayerParallax, "skyrim multilayer parallax");
-			m.surface.innerLayer = slot("C:/textures/skyrim_inner.png", slab::mg::ColorSpace::SrgbRec709);
+			m.surface.innerLayer = slot("C:/textures/skyrim_inner.png", org::materials::graph::ColorSpace::SrgbRec709);
 			m.shader.lighting.parallaxInnerLayerThickness = 24.0;
 			m.shader.lighting.parallaxRefractionScale = 0.5;
 			m.shader.lighting.parallaxInnerLayerTextureScale = {2.0, 2.0};
@@ -1427,7 +1427,7 @@ namespace {
 			functions.push_back(lit(sk::ShaderType::Snow, "skyrim snow"));
 			sk::SkyrimMaterialArguments k = lit(sk::ShaderType::SkinTint, "skyrim skin");
 			k.shader.lighting.skinTintColor = {1.0, 0.85, 0.75};
-			k.surface.softLight = slot("C:/textures/skyrim_sk.png", slab::mg::ColorSpace::SrgbRec709);
+			k.surface.softLight = slot("C:/textures/skyrim_sk.png", org::materials::graph::ColorSpace::SrgbRec709);
 			k.surface.backlight = slot("C:/textures/skyrim_s.png");
 			functions.push_back(k);
 			sk::SkyrimMaterialArguments h = lit(sk::ShaderType::HairTint, "skyrim hair");

@@ -36,7 +36,7 @@ namespace br::render {
 
 	// The library of a program's closest hit, from its bin's defines (BrMaterialProgramDefines), and its hit group's name. Empty
 	// path when the defines name no program. D136 (pathTrace.lib.hlsl): transmits says the program's surface can transmit
-	// (slab::mg::GeneratedProgram::transmits), so its closest hit compiles the transmission lobe and the interior events
+	// (org::materials::graph::GeneratedProgram::transmits), so its closest hit compiles the transmission lobe and the interior events
 	// (PATH_TRACE_PROGRAM_TRANSMITS) in a scene that does (sceneTransmits: the main library's PATH_TRACE_SCENE_TRANSMITS). The proxy
 	// stands in for any program, so it compiles them whenever the scene does.
 	struct PathTraceProgramLibrary {

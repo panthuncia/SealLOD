@@ -26,7 +26,7 @@ using PublishedGpuBufferVersion = org::services::PublishedBufferVersion;
 struct MaterialRowArtifact {
     std::uint32_t materialID = 0, materialSlot = 0; std::uint64_t sourceRevision = 0;
     MaterialData base{};
-    std::vector<::materials::MaterialBindingSpanEntry> bindings; // MaterialUsageBatchEntry::bindings
+    std::vector<::org::materials::MaterialBindingSpanEntry> bindings; // MaterialUsageBatchEntry::bindings
     std::shared_ptr<const MaterialDescription> programSource; std::string name; // MaterialUsageBatchEntry::programSource, name
     std::uint32_t techniqueRasterFlags = 0; bool techniqueBlend = false; // MaterialUsageBatchEntry::techniqueRasterFlags, techniqueBlend
     std::shared_ptr<const MaterialGraphSource> graphSource; // MaterialUsageBatchEntry::graphSource (OP9.5)
@@ -116,7 +116,7 @@ private:
 struct MaterialRowInput {
     std::uint32_t materialID = 0, materialSlot = 0; std::uint64_t sourceRevision = 0;
     MaterialData base{};
-    std::vector<::materials::MaterialBindingSpanEntry> bindings;
+    std::vector<::org::materials::MaterialBindingSpanEntry> bindings;
     std::shared_ptr<const MaterialRowReservation> reservation;
 };
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Materials/ProviderLibrary.h>
+#include <ORGMaterials/ProviderLibrary.h>
 #include <array>
 #include <optional>
 #include <atomic>
@@ -23,13 +23,13 @@
 #include "Assets/Textures/Streaming/ITextureStreamingFeedbackService.h"
 #include "Integrations/Materials/Evaluation/MaterialBinRegistry.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
-#include <Materials/MaterialBindingSpans.h>
+#include <ORGMaterials/MaterialBindingSpans.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
-#include <SlabCore/MaterialCoverage.h>
-#include <SlabCore/MaterialRow.h>
+#include <ORGMaterials/Graph/MaterialCoverage.h>
+#include <ORGMaterials/Graph/MaterialRow.h>
 
 namespace org::runtime {
 class IUploadService;
@@ -37,7 +37,7 @@ class IDescriptorService;
 }
 namespace org { class DynamicGloballyIndexedResource; }
 namespace br::render { class RendererStateRequestService; }
-namespace materials { class Module; }
+namespace org::materials { class Module; }
 
 class TextureFactory;
 class TextureStreamingManager;
@@ -124,7 +124,7 @@ public:
 	// its mesh instances draw; BrMaterialProgramTable::SetInstanceOverlay). `done` runs on the acceptance domain with the number
 	// of objects changed (0 when the binding's source is not registered).
 	void SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::vector<uint32_t>>> objects,
-		std::shared_ptr<const ::materials::OverlayBinding> binding, std::function<void(std::size_t)> done);
+		std::shared_ptr<const ::org::materials::OverlayBinding> binding, std::function<void(std::size_t)> done);
 
 	std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
 	std::vector<org::ResourceIdentifier> GetSupportedKeys() override;
@@ -150,7 +150,7 @@ public:
 	void SetDescriptorService(std::shared_ptr<org::runtime::IDescriptorService> descriptors);
 	// The materials module, which makes the classification buffers (primary and ray hits) and grows them with the bins. Until it
 	// is set no bin is published.
-	void SetMaterialsModule(std::shared_ptr<::materials::Module> module);
+	void SetMaterialsModule(std::shared_ptr<::org::materials::Module> module);
 	// The neutral textures a material binds for a texture without a published image (see MaterialTextureFallbacks).
 	// Unset until InitializeTextureStreaming creates them.
 	MaterialTextureFallbacks TextureFallbacks() const;
@@ -226,10 +226,10 @@ private:
 	static ContentCompileResult CompileContentProgram(ContentCompileJob job);
 	void ApplyContentCompileResult(const ContentCompileResult& result);
 	void ApplyContentCoverage(const ContentCompileResult& result);
-	// Late provider registration (OP8.2; Materials/ProviderLibrary.h): a row whose program left provider names unbound is noted
+	// Late provider registration (OP8.2; ORGMaterials/ProviderLibrary.h): a row whose program left provider names unbound is noted
 	// with its job; a registration of one of them (the module registry's listener) recompiles exactly those rows.
 	void RecompileForProviders(const std::vector<std::string>& registered);
-	::materials::ProviderDependents m_providerDependents;
+	::org::materials::ProviderDependents m_providerDependents;
 	std::unordered_map<uint32_t, ContentCompileJob> m_providerWaitingJobs; // by material slot (acceptance domain)
 	uint64_t m_providerListener = 0;
 	tbb::concurrent_queue<ContentCompileJob> m_contentCompileJobs;
@@ -242,7 +242,7 @@ private:
 	// Compiled program bins, their instances and the record pool (acceptance domain).
 	std::unique_ptr<br::render::BrMaterialProgramTable> m_programTable;
 	// Content programs (acceptance domain): generated sources by program hash, and what the conversions met.
-	std::unordered_map<uint64_t, slab::mg::GeneratedProgram> m_contentSources;
+	std::unordered_map<uint64_t, org::materials::graph::GeneratedProgram> m_contentSources;
 	struct ContentProgramStats {
 		uint32_t bound = 0;          // rows bound (or rebound) to a program
 		uint32_t gapRows = 0;        // rows the library does not cover yet
@@ -322,7 +322,7 @@ private:
 	std::unordered_map <unsigned int, unsigned int> m_materialIDSlotMapping;
 	struct MaterialGpuUploadSignature {
 		MaterialData materialData = {};
-		std::vector<::materials::MaterialBindingSpanEntry> bindings; // unsorted (BuildMaterialBindingEntries)
+		std::vector<::org::materials::MaterialBindingSpanEntry> bindings; // unsorted (BuildMaterialBindingEntries)
 		bool valid = false;
 		// The material's technique (OP6.5): its raster flags and whether it blends, for the program key (UpdateRowRasterKeys).
 		uint32_t techniqueRasterFlags = 0;
@@ -353,8 +353,8 @@ private:
 	br::render::VersionedGpuBufferJournal m_materialCoverageJournal{ sizeof(PerMaterialCoverageCB) };
 	struct SlotCoverage {
 		bool bound = false;
-		slab::mg::CoverageRow row;
-		std::array<std::shared_ptr<TextureAsset>, slab::mg::kMaxCoverageReads> textures;
+		org::materials::graph::CoverageRow row;
+		std::array<std::shared_ptr<TextureAsset>, org::materials::graph::kMaxCoverageReads> textures;
 		bool alphaTest = false; // the program's raster flags
 		bool twoSided = false;
 		uint32_t ommIdentity = 0; // the row's opacity micromaps (MaterialCoverageOmmIdentity), 0 for none
@@ -366,7 +366,7 @@ private:
 		// programmable coverage (those draw in buckets of their own).
 		bool keyEligible = false;
 		// What rays let through the bound program's material when it transmits (D168; SlabCore DeriveRayThrough).
-		slab::mg::MaterialRayThrough rayThrough;
+		org::materials::graph::MaterialRayThrough rayThrough;
 	};
 	std::vector<SlotCoverage> m_slotCoverage;
 	// Each slot's journaled row has CLOD_RASTER_FLAG_RAY_TRANSLUCENT, and how many do (D173: BrMaterialRayTranslucentRows).
@@ -395,7 +395,7 @@ private:
 	// The classification buffers are the materials module's (MaterialsModule.h: Published, grown by a new version). A material
 	// state names no more bins than the module's posted versions hold, and requires the module publication root that posted them
 	// (m_binCapacityRoot), so a frame that binds the state binds buffers that hold its bins.
-	std::shared_ptr<::materials::Module> m_materialsModule;
+	std::shared_ptr<::org::materials::Module> m_materialsModule;
 	std::atomic<uint64_t> m_binCapacityRoot{ 0 };
 
 	std::unique_ptr<TextureStreamingManager> m_textureStreamingManager;
@@ -422,7 +422,7 @@ private:
 	};
 	std::mutex m_maskedBindMutex;
 	std::vector<MaskedProgramBind> m_maskedBindsWaiting;
-	std::shared_ptr<TextureAsset> CreateCoverageMaskTexture(const slab::mg::CoverageMask& mask, const std::string& name);
+	std::shared_ptr<TextureAsset> CreateCoverageMaskTexture(const org::materials::graph::CoverageMask& mask, const std::string& name);
 	void ApplyMaterialProgramBind(const br::render::MaterialProgramBinding& binding, const std::shared_ptr<TextureAsset>& mask,
 		const std::function<void(std::string)>& done);
 	void RedirtyAllMaterials();

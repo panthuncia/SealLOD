@@ -8,7 +8,7 @@
 #include <vector>
 
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
-#include <Materials/MaterialBindingSpans.h>
+#include <ORGMaterials/MaterialBindingSpans.h>
 #include <BasicRenderer/Pipeline/DrawWorkload.h>
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
@@ -32,7 +32,7 @@ struct MaterialUsageBatchEntry {
     std::uint32_t count = 0;
     MaterialData base{}; // with its program record flags (MaterialManager::CaptureMaterialData)
     // The binding entries, unsorted (P3.3): the OpenPBR coat/fuzz textures and the program textures.
-    std::vector<::materials::MaterialBindingSpanEntry> bindings;
+    std::vector<::org::materials::MaterialBindingSpanEntry> bindings;
     bool alphaTest = false; // the technique's: coverage keeps its alpha-tested textures' mips
     // The technique's raster flags and whether it blends: a bound program's raster key is applied against them (OP6.5).
     std::uint32_t techniqueRasterFlags = 0;

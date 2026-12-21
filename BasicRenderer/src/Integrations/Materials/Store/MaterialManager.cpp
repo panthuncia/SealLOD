@@ -17,7 +17,7 @@
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "Utilities/Utilities.h"
 #include "Runtime/Publication/BrModulePublicationService.h"
-#include <Materials/MaterialsModule.h>
+#include <ORGMaterials/MaterialsModule.h>
 #include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
@@ -38,12 +38,12 @@
 #include <unordered_set>
 
 #include <BasicTelemetry/Tracy.h>
-#include <Materials/Materials.h>
-#include <SlabCore/MaterialCompiler.h>
-#include <SlabCore/MaterialCoverage.h>
-#include <SlabCore/MaterialLibrary.h>
-#include <SlabCore/MaterialProviders.h>
-#include <SlabCore/MaterialRow.h>
+#include <ORGMaterials/Materials.h>
+#include <ORGMaterials/Graph/MaterialCompiler.h>
+#include <ORGMaterials/Graph/MaterialCoverage.h>
+#include <ORGMaterials/Graph/MaterialLibrary.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
+#include <ORGMaterials/Graph/MaterialRow.h>
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "BasicRenderer/Assets/MaterialCoverage.h"
 #include "Integrations/Materials/Store/MaterialCoverageRow.h"
@@ -55,7 +55,7 @@ namespace {
 	// A Skyrim source's normal map (OP11.2b): its block's normal read's asset, the texture whose real format sets the decode (D38).
 	std::shared_ptr<TextureAsset> SkyrimNormalTexture(const MaterialGraphSource* source) {
 		if (!source || source->kind != MaterialGraphSourceKind::Skyrim) return nullptr;
-		const slab::mg::library::TextureSlot& slot = source->skyrim.surface.normal.texture;
+		const org::materials::graph::library::TextureSlot& slot = source->skyrim.surface.normal.texture;
 		if (!slot.Present()) return nullptr;
 		const auto found = source->textures.find(slot.file);
 		return found != source->textures.end() ? found->second : nullptr;
@@ -65,10 +65,10 @@ namespace {
 namespace {
 	// Whether a bound program's raster key replaces its material's (OP6.5; MaterialManager::UpdateRowRasterKeys): not a blended,
 	// displacing or programmable-coverage program, which draw in buckets of their own (forward, Reyes, coverage).
-	bool BrProgramKeyEligible(const slab::mg::Program& program) {
-		if (program.alphaMode == slab::mg::AlphaMode::Blend) return false;
-		if (program.alphaMode == slab::mg::AlphaMode::Mask && program.coverage.cls == slab::mg::CoverageClass::Programmable) return false;
-		const slab::mg::ProgramSlice* displacement = program.FindSlice("displacement");
+	bool BrProgramKeyEligible(const org::materials::graph::Program& program) {
+		if (program.alphaMode == org::materials::graph::AlphaMode::Blend) return false;
+		if (program.alphaMode == org::materials::graph::AlphaMode::Mask && program.coverage.cls == org::materials::graph::CoverageClass::Programmable) return false;
+		const org::materials::graph::ProgramSlice* displacement = program.FindSlice("displacement");
 		return !(displacement && displacement->present);
 	}
 
@@ -166,13 +166,13 @@ namespace {
 	// program textures (MaterialDescription::additionalTextures). A texture without a published image binds the white fallback.
 	// Kept on the CPU (stage 14e: no GPU span table): coverage rows resolve a program read's texture through them, texture
 	// streaming's feedback names their textures, and a change to them republishes the row.
-	std::vector<::materials::MaterialBindingSpanEntry> BuildMaterialBindingEntries(
+	std::vector<::org::materials::MaterialBindingSpanEntry> BuildMaterialBindingEntries(
 		const Material& material,
 		org::runtime::IDescriptorService& descriptorService,
 		const MaterialTextureFallbacks& fallbacks) {
-		using ::materials::MaterialBindingRole;
-		using ::materials::MaterialBindingSpanEntry;
-		using ::materials::PackMaterialBindingRole;
+		using ::org::materials::MaterialBindingRole;
+		using ::org::materials::MaterialBindingSpanEntry;
+		using ::org::materials::PackMaterialBindingRole;
 		constexpr uint32_t kInvalidDescriptor = std::numeric_limits<uint32_t>::max();
 		std::vector<MaterialBindingSpanEntry> entries;
 		const auto boundIndex = [&](const std::shared_ptr<org::PixelBuffer>& image) {
@@ -194,7 +194,7 @@ namespace {
 			entries.push_back({ textureIndex, samplerIndex,
 				IsMaterialTextureStreamingEnabledSetting() ? binding.texture->GetStreamingTextureID() : 0u,
 				PackMaterialBindingRole(static_cast<uint32_t>(role), binding.uvSetIndex,
-					::materials::PackMaterialBindingChannels(std::span<const uint32_t>(channels, color ? 4u : 1u))) });
+					::org::materials::PackMaterialBindingChannels(std::span<const uint32_t>(channels, color ? 4u : 1u))) });
 		};
 		const OpenPBRTextureBindings& textures = material.GetOpenPBRTextures();
 		addRow(MaterialBindingRole::CoatColor, textures.coatColor, true);
@@ -206,11 +206,11 @@ namespace {
 		for (const auto& additional : material.GetAdditionalTextures()) {
 			const auto& binding = additional.binding;
 			if (!binding.texture) continue;
-			if (additional.role < ::materials::kMaterialBindingRoleFirstAdditional ||
-				additional.role >= ::materials::kMaterialBindingRoleCount) {
+			if (additional.role < ::org::materials::kMaterialBindingRoleFirstAdditional ||
+				additional.role >= ::org::materials::kMaterialBindingRoleCount) {
 				spdlog::warn("MaterialManager: material '{}' binds a program texture at role {}, outside [{}, {}); dropped",
-					material.GetName(), additional.role, ::materials::kMaterialBindingRoleFirstAdditional,
-					::materials::kMaterialBindingRoleCount);
+					material.GetName(), additional.role, ::org::materials::kMaterialBindingRoleFirstAdditional,
+					::org::materials::kMaterialBindingRoleCount);
 				continue;
 			}
 			const auto image = binding.texture->ImagePtr();
@@ -221,7 +221,7 @@ namespace {
 				binding.texture->SamplerDescriptorIndex(descriptorService),
 				IsMaterialTextureStreamingEnabledSetting() ? binding.texture->GetStreamingTextureID() : 0u,
 				PackMaterialBindingRole(additional.role, binding.uvSetIndex,
-					::materials::PackMaterialBindingChannels(binding.channels)) });
+					::org::materials::PackMaterialBindingChannels(binding.channels)) });
 		}
 		return entries;
 	}
@@ -337,7 +337,7 @@ MaterialManager::MaterialManager() {
 	m_snapshotCommitScope = TaskSchedulerManager::GetInstance().CreateScope(
 		"MaterialManager::SnapshotCommit");
 	// A provider registered after rows compiled (OP8.2): the rows that left its name unbound recompile, on the acceptance domain.
-	m_providerListener = ::materials::Providers().Listen([this](const std::vector<std::string>& names) {
+	m_providerListener = ::org::materials::Providers().Listen([this](const std::vector<std::string>& names) {
 		PostMaterialMutation([this, names] { RecompileForProviders(names); });
 	});
 	auto& rm = ::ResourceManager::GetInstance();
@@ -383,7 +383,7 @@ MaterialManager::MaterialManager() {
 }
 
 MaterialManager::~MaterialManager() {
-	if (m_providerListener != 0u) ::materials::Providers().Unlisten(m_providerListener);
+	if (m_providerListener != 0u) ::org::materials::Providers().Unlisten(m_providerListener);
 	m_reservationLifetime.reset();
 	if (m_snapshotCommitScope.Valid()) m_snapshotCommitScope.CancelAndWait();
 	if (m_rayTranslucentRows != 0) br::render::AddBrMaterialRayTranslucentRows(-m_rayTranslucentRows);
@@ -506,7 +506,7 @@ void MaterialManager::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 
 
 void MaterialManager::BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done) {
 	// A baked coverage mask (OP6.2b) uploads first; the binding waits for it (ProcessPendingMaterialUpdates).
-	if (binding.coverageMask && binding.coverageMask->ok && binding.program && binding.program->alphaMode == slab::mg::AlphaMode::Mask) {
+	if (binding.coverageMask && binding.coverageMask->ok && binding.program && binding.program->alphaMode == org::materials::graph::AlphaMode::Mask) {
 		if (auto mask = CreateCoverageMaskTexture(*binding.coverageMask, binding.material)) {
 			std::lock_guard lock(m_maskedBindMutex);
 			m_maskedBindsWaiting.push_back({ std::move(binding), std::move(mask), std::move(done) });
@@ -516,7 +516,7 @@ void MaterialManager::BindMaterialProgram(br::render::MaterialProgramBinding bin
 	PostMaterialMutation([this, binding = std::move(binding), done = std::move(done)] { ApplyMaterialProgramBind(binding, nullptr, done); });
 }
 
-std::shared_ptr<TextureAsset> MaterialManager::CreateCoverageMaskTexture(const slab::mg::CoverageMask& mask, const std::string& name) {
+std::shared_ptr<TextureAsset> MaterialManager::CreateCoverageMaskTexture(const org::materials::graph::CoverageMask& mask, const std::string& name) {
 	if (!m_textureFactory || !m_textureFactory->GetMaterialTextureTransferService() || mask.texels.size() != size_t(mask.width) * mask.height)
 		return nullptr;
 	// One level, R8: the alpha test reads the red channel with the mask's address mode (BakeCoverageMask's SampleCoverageMask).
@@ -568,14 +568,14 @@ void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgram
 		spdlog::info("Material programs: '{}' coverage is a baked mask ({}x{}, {}, UV set {}, cutoff {}) on {} row(s)", binding.material,
 			binding.coverageMask->width, binding.coverageMask->height, binding.coverageMask->wrap ? "wrap" : "clamp", coverage.row.uvSet,
 			coverage.row.cutoff, rows.size());
-	} else if (error.empty() && binding.program && binding.program->alphaMode == slab::mg::AlphaMode::Mask &&
-		binding.program->coverage.cls == slab::mg::CoverageClass::Bakeable) {
+	} else if (error.empty() && binding.program && binding.program->alphaMode == org::materials::graph::AlphaMode::Mask &&
+		binding.program->coverage.cls == org::materials::graph::CoverageClass::Bakeable) {
 		m_contentProgramStats.coverageMasksMissing += static_cast<uint32_t>(rows.size());
 		spdlog::error("Material programs: '{}' has class 2 coverage and no baked mask ({}); its alpha tests keep the material's row",
 			binding.material, binding.coverageMask ? binding.coverageMask->reason : std::string("the binding carries none"));
 	}
-	coverage.programmable = error.empty() && !mask && binding.program && binding.program->alphaMode == slab::mg::AlphaMode::Mask &&
-		binding.program->coverage.cls == slab::mg::CoverageClass::Programmable;
+	coverage.programmable = error.empty() && !mask && binding.program && binding.program->alphaMode == org::materials::graph::AlphaMode::Mask &&
+		binding.program->coverage.cls == org::materials::graph::CoverageClass::Programmable;
 	for (const uint32_t row : rows) SetSlotCoverage(row, coverage);
 	if (done) done(std::move(error));
 }
@@ -619,7 +619,7 @@ void MaterialManager::SetInstanceMaterialValue(std::vector<uint64_t> objectIds, 
 }
 
 void MaterialManager::SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::vector<uint32_t>>> objects,
-	std::shared_ptr<const ::materials::OverlayBinding> binding, std::function<void(std::size_t)> done) {
+	std::shared_ptr<const ::org::materials::OverlayBinding> binding, std::function<void(std::size_t)> done) {
 	PostMaterialMutation([this, objects = std::move(objects), binding = std::move(binding), done = std::move(done)] {
 		std::size_t changed = 0;
 		if (m_programTable) {
@@ -764,12 +764,12 @@ struct MaterialManager::ContentCompileResult {
 	enum class Outcome { NoDescription, Gap, Failed, Compiled } outcome = Outcome::NoDescription;
 	uint32_t gaps = 0;
 	br::materials::MaterialDescriptionGraph converted;
-	std::shared_ptr<const slab::mg::ProviderRegistry> providers; // the snapshot it compiled against (OP8.2)
-	slab::mg::CompileResult compiled;
+	std::shared_ptr<const org::materials::graph::ProviderRegistry> providers; // the snapshot it compiled against (OP8.2)
+	org::materials::graph::CompileResult compiled;
 	std::string compileOptions = "content"; // the options' name for known usage (kContentMaximalOptionsName: on the family maximal)
-	std::optional<slab::mg::Instance> proxy; // the proxy program's instance (stage 5c), until the program goes live
-	slab::mg::CoverageRow coverage;          // the program's coverage row (stage 10)
-	slab::mg::MaterialRayThrough rayThrough; // what rays let through it when it transmits (D168)
+	std::optional<org::materials::graph::Instance> proxy; // the proxy program's instance (stage 5c), until the program goes live
+	org::materials::graph::CoverageRow coverage;          // the program's coverage row (stage 10)
+	org::materials::graph::MaterialRayThrough rayThrough; // what rays let through it when it transmits (D168)
 	uint64_t microseconds = 0;
 };
 
@@ -805,7 +805,7 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 			if (m_programTable->IsScriptedRow(job.slot)) return;
 			if (!m_programTable->RowHasBinding(job.slot)) {
 				if (const auto proxy = br::render::MakeBrMaterialProxyInstance({}))
-					m_programTable->BindRowToProxy(job.slot, *proxy, [](uint32_t, const slab::mg::RoleBinding&) { return ::materials::ProgramTextureBinding{}; });
+					m_programTable->BindRowToProxy(job.slot, *proxy, [](uint32_t, const org::materials::graph::RoleBinding&) { return ::org::materials::ProgramTextureBinding{}; });
 			}
 			EnqueueContentCompile(std::move(job));
 		});
@@ -843,11 +843,11 @@ void MaterialManager::NormalizeContentNormalChannels(ContentCompileJob& job) {
 	if (skyrimNormal) {
 		// A Skyrim source (OP11.2b) states the decode as its block's normal read does (SkyrimArgumentsFromDescription): 0,1,4
 		// is reconstructZ with channels 0,1,2. The same rule as the description's below, on the block.
-		const slab::mg::library::NormalSlot& normal = job.graphSource->skyrim.surface.normal;
+		const org::materials::graph::library::NormalSlot& normal = job.graphSource->skyrim.surface.normal;
 		const bool described = normal.reconstructZ && normal.texture.channels[0] == 0u && normal.texture.channels[1] == 1u;
 		if (twoChannel != described) {
 			auto edited = std::make_shared<MaterialGraphSource>(*job.graphSource);
-			slab::mg::library::NormalSlot& n = edited->skyrim.surface.normal;
+			org::materials::graph::library::NormalSlot& n = edited->skyrim.surface.normal;
 			n.reconstructZ = twoChannel;
 			for (uint8_t i = 0; i < 3u; ++i) n.texture.channels[i] = i;
 			job.graphSource = std::move(edited);
@@ -944,9 +944,9 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 		return result;
 	}
 	result.providers = br::render::ContentProgramProviders();
-	result.compiled = slab::mg::CompileMaterial(result.converted.graph, *result.providers, br::render::ContentProgramOptions());
+	result.compiled = org::materials::graph::CompileMaterial(result.converted.graph, *result.providers, br::render::ContentProgramOptions());
 	result.proxy = br::render::MakeBrMaterialProxyInstance(result.converted.arguments);
-	result.outcome = result.compiled.Ok() && !slab::mg::HasErrors(result.compiled.diagnostics)
+	result.outcome = result.compiled.Ok() && !org::materials::graph::HasErrors(result.compiled.diagnostics)
 		? ContentCompileResult::Outcome::Compiled : ContentCompileResult::Outcome::Failed;
 	// D182 (MaterialGraphSource::bindFamilyMaximal): a material of a host's closed set binds its family's maximal program (its
 	// absent optional textures neutral; a masked or blended one keeps its coverage reads, CompileOptions::familyMaximal) unless the
@@ -957,10 +957,10 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 	static const bool bindFamilyMaximal = !br::runtime::renderer_settings::ReadFalsyEnvironmentFlag("BR_MATERIAL_BIND_FAMILY_MAXIMAL");
 	if (bindFamilyMaximal && result.outcome == ContentCompileResult::Outcome::Compiled && result.job.graphSource &&
 		result.job.graphSource->bindFamilyMaximal) {
-		const slab::mg::Program& member = *result.compiled.program;
+		const org::materials::graph::Program& member = *result.compiled.program;
 		if (member.family.valid && !(member.hash == member.family.maximal) && !br::render::BrMaterialProgramSources().Archived(member.hash.value)) {
-			slab::mg::CompileResult maximal = slab::mg::CompileMaterial(result.converted.graph, *result.providers, br::render::ContentMaximalProgramOptions());
-			if (maximal.Ok() && !slab::mg::HasErrors(maximal.diagnostics) && maximal.program->family.valid && maximal.program->family.id == member.family.id &&
+			org::materials::graph::CompileResult maximal = org::materials::graph::CompileMaterial(result.converted.graph, *result.providers, br::render::ContentMaximalProgramOptions());
+			if (maximal.Ok() && !org::materials::graph::HasErrors(maximal.diagnostics) && maximal.program->family.valid && maximal.program->family.id == member.family.id &&
 				maximal.program->coverage.cls == member.coverage.cls) {
 				if (!(maximal.program->hash == member.hash)) {
 					result.compiled = std::move(maximal);
@@ -972,9 +972,9 @@ MaterialManager::ContentCompileResult MaterialManager::CompileContentProgram(Con
 		}
 	}
 	if (result.outcome == ContentCompileResult::Outcome::Compiled) {
-		result.coverage = slab::mg::DeriveCoverageRow(*result.compiled.program, result.compiled.instance, *result.providers);
+		result.coverage = org::materials::graph::DeriveCoverageRow(*result.compiled.program, result.compiled.instance, *result.providers);
 		// What ray tests let through a transmitting material (D168); nothing is evaluated for one that does not transmit.
-		result.rayThrough = slab::mg::DeriveRayThrough(result.converted.graph, *result.providers);
+		result.rayThrough = org::materials::graph::DeriveRayThrough(result.converted.graph, *result.providers);
 	}
 	finish();
 	return result;
@@ -1034,8 +1034,8 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	// A role's texture: the asset's SRV (the white fallback until it has an image; streamed images resolve on the GPU by the
 	// streaming id), its sampler, and whether its view decodes sRGB (the asset was loaded as sRGB).
 	const MaterialTextureFallbacks fallbacks = TextureFallbacks();
-	const auto resolve = [&](uint32_t, const slab::mg::RoleBinding& role) {
-		::materials::ProgramTextureBinding t;
+	const auto resolve = [&](uint32_t, const org::materials::graph::RoleBinding& role) {
+		::org::materials::ProgramTextureBinding t;
 		const auto found = result.converted.textures.find(role.file);
 		if (found == result.converted.textures.end() || !found->second || !m_descriptorService) return t;
 		const std::shared_ptr<TextureAsset>& texture = found->second;
@@ -1072,13 +1072,13 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	case ContentCompileResult::Outcome::Failed:
 		++stats.failedRows;
 		spdlog::warn("Material programs: '{}' does not compile; it renders through the proxy:\n{}", name,
-			slab::mg::FormatDiagnostics(result.compiled.diagnostics));
+			org::materials::graph::FormatDiagnostics(result.compiled.diagnostics));
 		toProxy();
 		return;
 	case ContentCompileResult::Outcome::Compiled:
 		break;
 	}
-	const slab::mg::CompileResult& compiled = result.compiled;
+	const org::materials::graph::CompileResult& compiled = result.compiled;
 	// Bound without a feature the library has no form for (stage 14a): counted, and logged per row. Such rows are few.
 	if (result.converted.approximations != 0u) {
 		for (uint32_t bit = 0; bit < 32u; ++bit) {
@@ -1089,7 +1089,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	}
 	auto sourceIt = m_contentSources.find(compiled.program->hash.value);
 	if (sourceIt == m_contentSources.end()) {
-		sourceIt = m_contentSources.emplace(compiled.program->hash.value, slab::mg::GenerateProgramHlsl(*compiled.program, *result.providers, br::render::BrMaterialProgramSources().Hlsl())).first;
+		sourceIt = m_contentSources.emplace(compiled.program->hash.value, org::materials::graph::GenerateProgramHlsl(*compiled.program, *result.providers, br::render::BrMaterialProgramSources().Hlsl())).first;
 	}
 	br::render::MaterialProgramBinding binding;
 	binding.material = name;
@@ -1100,7 +1100,7 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 	// DisplacementBound).
 	binding.hostEvaluationDebug = result.converted.terrain;
 	// Known usage (OP9.7): read while the bind registers a new program, within this call, so not owned.
-	binding.sourceGraph = std::shared_ptr<const slab::mg::MaterialGraph>(std::shared_ptr<const void>(), &result.converted.graph);
+	binding.sourceGraph = std::shared_ptr<const org::materials::graph::MaterialGraph>(std::shared_ptr<const void>(), &result.converted.graph);
 	binding.compileOptions = result.compileOptions;
 	const std::string error = m_programTable->BindRow(binding, materialSlot, resolve, result.proxy ? &*result.proxy : nullptr);
 	stats.compileMicroseconds += result.microseconds;
@@ -1134,25 +1134,25 @@ void MaterialManager::ApplyContentCompileResult(const ContentCompileResult& resu
 void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	ContentProgramStats& stats = m_contentProgramStats;
 	const unsigned int materialSlot = result.job.slot;
-	const slab::mg::Program& program = *result.compiled.program;
+	const org::materials::graph::Program& program = *result.compiled.program;
 	SlotCoverage coverage;
 	coverage.bound = true;
 	coverage.row = result.coverage;
-	coverage.alphaTest = program.alphaMode == slab::mg::AlphaMode::Mask;
+	coverage.alphaTest = program.alphaMode == org::materials::graph::AlphaMode::Mask;
 	coverage.twoSided = program.twoSided;
 	coverage.textures = br::render::CoverageRowTextures(coverage.row, result.compiled.instance, result.converted.textures);
-	coverage.programmable = coverage.alphaTest && program.coverage.cls == slab::mg::CoverageClass::Programmable;
+	coverage.programmable = coverage.alphaTest && program.coverage.cls == org::materials::graph::CoverageClass::Programmable;
 	coverage.keyEligible = BrProgramKeyEligible(program);
 	coverage.rayThrough = result.rayThrough;
 	if (coverage.rayThrough.transmits) {
-		const slab::mg::MaterialRayThrough& t = coverage.rayThrough;
+		const org::materials::graph::MaterialRayThrough& t = coverage.rayThrough;
 		spdlog::info("Material programs: '{}' transmits for rays: {:.3f}/{:.3f}/{:.3f} per face, {}{}", result.job.name, t.transmission.x,
 			t.transmission.y, t.transmission.z, t.thick ? std::format("thick, sigma_a {:.3f}/{:.3f}/{:.3f}", t.sigmaA.x, t.sigmaA.y, t.sigmaA.z) : std::string("thin"),
 			t.evaluated ? "" : " (not evaluated: clear thin defaults)");
 	}
 	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage); none for class 3
-	// (slab::mg::CoverageRowMicromapEligible, then the host's own condition: processed textures).
-	if (slab::mg::CoverageRowMicromapEligible(program, coverage.row)) {
+	// (org::materials::graph::CoverageRowMicromapEligible, then the host's own condition: processed textures).
+	if (org::materials::graph::CoverageRowMicromapEligible(program, coverage.row)) {
 		if (const auto row = br::render::ProgramMaterialCoverage(program, coverage.row, coverage.textures))
 			coverage.ommIdentity = br::render::MaterialCoverageOmmIdentity(*row);
 	}
@@ -1162,7 +1162,7 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	if (coverage.row.test && !coverage.row.exact)
 		spdlog::debug("Material programs: '{}' coverage is the class 1 projection ({})", result.job.name, coverage.row.reason);
 	// Class 2 content: no importer emits it and no content path bakes its mask (Materials_Cutover.md W14). Loud, and the gate fails.
-	if (coverage.row.test && program.coverage.cls == slab::mg::CoverageClass::Bakeable) {
+	if (coverage.row.test && program.coverage.cls == org::materials::graph::CoverageClass::Bakeable) {
 		++stats.coverageMasksMissing;
 		spdlog::error("Material programs: '{}' has class 2 coverage and no baked mask (no content path bakes one, W14); it runs as the "
 			"class 1 projection", result.job.name);
@@ -1806,7 +1806,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 	}
 
 	MaterialData materialData{};
-	std::vector<::materials::MaterialBindingSpanEntry> bindings;
+	std::vector<::org::materials::MaterialBindingSpanEntry> bindings;
 	{
 		ZoneScopedN("MaterialManager::FlushDirtyMaterial::BuildMaterialCBs");
 		{
@@ -2503,7 +2503,7 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 	// covered share lets through from the constants below (clodHostRayMaterial.hlsli ClodHostRayThrough).
 	const bool blended = materialSlot < m_materialUploadSignatures.size() && m_materialUploadSignatures[materialSlot].valid &&
 		m_materialUploadSignatures[materialSlot].techniqueBlend;
-	const slab::mg::MaterialRayThrough* through =
+	const org::materials::graph::MaterialRayThrough* through =
 		materialSlot < m_slotCoverage.size() && m_slotCoverage[materialSlot].rayThrough.transmits ? &m_slotCoverage[materialSlot].rayThrough : nullptr;
 	if (blended || through) {
 		row.rasterFlags |= kClodRasterFlagRayTranslucent;
@@ -2661,7 +2661,7 @@ void MaterialManager::EnsureBinBufferCapacity(unsigned int requiredSlots) {
 	if (m_programTable) m_programTable->EnsureBinCapacity(newCapacity);
 }
 
-void MaterialManager::SetMaterialsModule(std::shared_ptr<::materials::Module> module) {
+void MaterialManager::SetMaterialsModule(std::shared_ptr<::org::materials::Module> module) {
 	if (module) {
 		// The program table: its storage is the module's, and its own families post through the renderer's module publication
 		// service (made before this manager). Set once, before any material is bound (the renderer sets the module at startup).
@@ -2675,8 +2675,8 @@ void MaterialManager::SetMaterialsModule(std::shared_ptr<::materials::Module> mo
 		}
 		if (const auto publication = br::render::GetModulePublicationService()) m_binCapacityRoot.store(publication->PostedRootRevision());
 		if (m_programTable) {
-			m_programTable->SetPixelCountResolver(module->BinResolver(0, ::materials::BinBuffer::PixelCounts));
-			m_programTable->SetHitCountResolver(module->BinResolver(1, ::materials::BinBuffer::PixelCounts)); // the hit classification's
+			m_programTable->SetPixelCountResolver(module->BinResolver(0, ::org::materials::BinBuffer::PixelCounts));
+			m_programTable->SetHitCountResolver(module->BinResolver(1, ::org::materials::BinBuffer::PixelCounts)); // the hit classification's
 			m_programTable->EnsureBinCapacity(module->BinCapacity());
 		}
 	}

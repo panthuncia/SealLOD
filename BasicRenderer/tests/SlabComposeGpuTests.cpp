@@ -18,12 +18,12 @@
 #include <string>
 #include <vector>
 
-#include "SlabCore/SlabCompiler.h"
-#include "SlabCore/SlabCompose.h"
-#include "SlabCore/SlabGraph.h"
-#include "SlabCore/SlabReference.h"
-#include "SlabCore/SlabTables.h"
-#include "SlabCore/SlabValidate.h"
+#include <ORGMaterials/Slab/SlabCompiler.h>
+#include <ORGMaterials/Slab/SlabCompose.h>
+#include <ORGMaterials/Slab/SlabGraph.h>
+#include <ORGMaterials/Slab/SlabReference.h>
+#include <ORGMaterials/Slab/SlabTables.h>
+#include <ORGMaterials/Slab/SlabValidate.h>
 #include "SlabGpuHarness.h"
 
 using namespace slab;

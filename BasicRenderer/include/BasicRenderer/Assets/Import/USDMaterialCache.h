@@ -33,7 +33,7 @@ namespace USDMaterialCache {
 // names no file, which is not checked).
 // Version 16 (CS3): a source's own sides (MaterialGraphSource::twoSided).
 // Version 17 (OP11.2b): a Skyrim source (a material under BRNifly's metadata, W139) stores its kind and argument block
-// (slab::mg::library::skyrim::WriteSkyrimMaterialArguments) after the row's description; a replay makes it from the row with
+// (org::materials::skyrim::WriteSkyrimMaterialArguments) after the row's description; a replay makes it from the row with
 // the block's shader part (Material::CreateFromGraphSource).
 // Version 18 (OP11.4b): MaterialDescription::skyrimTextures (the soft-light map and the environment mask) after the other bindings.
 // Version 19 (OP11.5a): MaterialDescription::skyrimTextures' inner layer and back-light map (slots 6 and 7).

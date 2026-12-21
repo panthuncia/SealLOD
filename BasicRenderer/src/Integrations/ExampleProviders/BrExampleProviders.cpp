@@ -10,7 +10,7 @@
 #include <BasicRenderer/Pipeline/PipelineRecipe.h>
 #include <CLod/Runtime/CLodAnchors.h>
 #include <ExampleMaterialProviders/ExampleProviders.h>
-#include <Materials/ProviderLibrary.h>
+#include <ORGMaterials/ProviderLibrary.h>
 
 #include "Integrations/Materials/Programs/BrProviderResources.h"
 
@@ -35,22 +35,22 @@ namespace br::example_providers {
 		br::render::RegisterBrProviderResourceInterface(std::string(ep::kWetnessResources), ep::WetnessInterfaceResources());
 		const std::filesystem::path path = shaderDirectory / std::string(ep::kProviderLibrary);
 		br::render::EnsureBrProviderLibraryReader(); // the document with MaterialX, else its serialized form
-		::materials::ProviderLibrary library = ::materials::LoadProviderLibrary(path, ep::kShaderPrefix);
+		::org::materials::ProviderLibrary library = ::org::materials::LoadProviderLibrary(path, ep::kShaderPrefix);
 		// The ripple's CPU twin, for the reference (the library is data and carries no code).
 		for (auto& provider : library.providers) {
 			if (provider.name != ep::kRippleProvider) continue;
-			provider.cpuTwin = [](std::string_view, const slab::mg::SampleInputs& sample, slab::mg::Value& out) {
-				const slab::mg::Value* p = sample.Find("Pworld");
+			provider.cpuTwin = [](std::string_view, const org::materials::graph::SampleInputs& sample, org::materials::graph::Value& out) {
+				const org::materials::graph::Value* p = sample.Find("Pworld");
 				if (!p) return false;
 				double v = 0.0;
 				if (!ep::RippleTwin({ p->f[0], p->f[1], p->f[2] }, v)) return false;
-				out = slab::mg::Value::Float(v);
+				out = org::materials::graph::Value::Float(v);
 				return true;
 			};
 		}
-		const auto registered = ::materials::Providers().Register(library);
+		const auto registered = ::org::materials::Providers().Register(library);
 		if (!registered.Ok()) {
-			const std::string why = slab::mg::FormatDiagnostics(registered.diagnostics);
+			const std::string why = org::materials::graph::FormatDiagnostics(registered.diagnostics);
 			spdlog::error("Example providers: the provider library {} does not register:\n{}", path.string(), why);
 			if (error) *error = why;
 			return false;

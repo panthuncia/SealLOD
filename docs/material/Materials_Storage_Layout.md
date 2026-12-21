@@ -5,7 +5,7 @@ gives OD5 its byte numbers (section 7). Section 9 lists the plan changes. It sto
 [normal form](Materials_Normal_Form.md) (its terms: closure, split, path, presence fraction `f`, top, cover) in the
 per-frame record pool of [the storage spike](Materials_Overhaul_Storage.md) (OD4).
 
-The CPU encoder and decoder are `Plugins/Materials/SlabCore/{include/SlabCore/SlabRecord.h, src/SlabRecord.cpp}`. The
+The CPU encoder and decoder are `Plugins/Materials/SlabCore/{include/ORGMaterials/Slab/SlabRecord.h, src/SlabRecord.cpp}`. The
 proof is `SlabRecordTests` (SlabCore's standalone build, about 0.1 s). It checks every bound in section 6 and prints the
 tables of sections 6 and 7. The GPU twin (`slabStorage.hlsli`) is OP4's; it must match this text bit for bit.
 

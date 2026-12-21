@@ -3,7 +3,7 @@
   <!-- D139 (pre-OP11): the optical cost case's card material (SARP scripts/materials_gate.py COST_CASES "optical-thin-medium";
        MaterialBaselines.cs binds it to the close-up coverage card). The slab case's dielectric under a THIN_MEDIUM film (an amber
        film of optical thickness 0.5): the film's cost over optical-slab. -->
-  <!-- The definition the materials module registers with THIN_MEDIUM (materials::RegisterThinMediumKind; RegisteredKindSchema):
+  <!-- The definition the materials module registers with THIN_MEDIUM (org::materials::RegisterThinMediumKind; RegisteredKindSchema):
        orgm_slab's inputs FromBase starts from (only f0, f90, roughness and normal are read: the film's body replaces the diffuse),
        then the kind's record. A document must declare it the same, defaults included. -->
   <nodedef name="ND_orgm_thin_medium" node="orgm_thin_medium" nodegroup="pbr" doc="THIN_MEDIUM (kind id 19, D139): a film of a scattering medium behind a specular interface; albedo, thickness and mean free path as its record.">

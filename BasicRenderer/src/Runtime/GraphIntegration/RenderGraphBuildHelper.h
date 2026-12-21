@@ -12,7 +12,7 @@
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include <BasicRenderer/Extensions/IndirectCommand.h>
-#include <Materials/SurfaceContract.h>
+#include <ORGMaterials/SurfaceContract.h>
 #include "Lighting/Environment/RenderPasses/brdfIntegrationPass.h"
 #include "Integrations/CORTAO/BrCortao.h"
 #include "PostProcessing/AmbientOcclusion/RenderPasses/XeGTAODenoisePass.h"
@@ -61,12 +61,12 @@ inline void RegisterBRDFLUT(org::RenderGraph* graph, std::shared_ptr<org::PixelB
 	graph->RegisterResource(Builtin::BRDFLUT, std::move(lut));
 }
 
-// The materials module's classification (materials::evaluation): its passes, in order, under the names the graph's anchors and
+// The materials module's classification (org::materials::evaluation): its passes, in order, under the names the graph's anchors and
 // captures use.
 inline void BuildVisibilityMaterialBinningPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs)
 {
-    using materials::evaluation::Pass;
-    using materials::evaluation::Stage;
+    using org::materials::evaluation::Pass;
+    using org::materials::evaluation::Stage;
     const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, false);
     constexpr std::string_view kMaterialGroups = "Primary Visibility::GBuffer Construction::Material Groups";
     const struct { const char* name; Stage stage; std::string_view technique; } passes[] = {
@@ -89,12 +89,12 @@ inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const Mater
     // The compose stages (OP7.6) compose the overlay sources over the pixels the classification lists, built while a source is
     // registered (options.compose); the graph is rebuilt when the sources change (RendererFrameUpdate.cpp), so a frame without
     // them pays nothing, and an object opting in or out changes no graph.
-    graph->BuildPass<materials::evaluation::Pass>("EvaluateMaterialGroupsPass", options, materials::evaluation::Stage::Evaluate);
+    graph->BuildPass<org::materials::evaluation::Pass>("EvaluateMaterialGroupsPass", options, org::materials::evaluation::Stage::Evaluate);
     TagPassTechnique(graph, "EvaluateMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Material Groups");
     if (options.compose) {
-        graph->BuildPass<materials::evaluation::Pass>("MaterialOverlayComposePass", options, materials::evaluation::Stage::Compose);
+        graph->BuildPass<org::materials::evaluation::Pass>("MaterialOverlayComposePass", options, org::materials::evaluation::Stage::Compose);
         TagPassTechnique(graph, "MaterialOverlayComposePass", "Primary Visibility::GBuffer Construction::Material Groups");
-        graph->BuildPass<materials::evaluation::Pass>("MaterialOverlayComposeFormPass", options, materials::evaluation::Stage::ComposeForm);
+        graph->BuildPass<org::materials::evaluation::Pass>("MaterialOverlayComposeFormPass", options, org::materials::evaluation::Stage::ComposeForm);
         TagPassTechnique(graph, "MaterialOverlayComposeFormPass", "Primary Visibility::GBuffer Construction::Material Groups");
     }
 }
@@ -370,8 +370,8 @@ inline void BuildRayTracedReflectionPasses(org::RenderGraph* graph, std::shared_
     graph->BuildPass<RayTracedReflectionsPass>("Ray Traced Reflections Pass", RayTracedReflectionsPass::Mode::Trace, hits, slabs);
     TagPassTechnique(graph, "Ray Traced Reflections Pass", "Ray Tracing::Reflections");
     {
-        using materials::evaluation::Pass;
-        using materials::evaluation::Stage;
+        using org::materials::evaluation::Pass;
+        using org::materials::evaluation::Stage;
         const auto options = br::render::MakeBrMaterialHitEvaluationOptions(slabs, hits, terrainRvt);
         const struct { const char* name; Stage stage; } passes[] = {
             { "ReflectionHitCounterResetPass", Stage::Reset },

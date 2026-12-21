@@ -171,7 +171,7 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
 - MaterialX's validator requires the `unittype` on the input that carries a `unit`, even where the node definition
   declares it (found writing the fixture). Importers that write documents must emit both.
 - **Displacement bound.** A displacing program's bound (the largest displacement its slice can return, which
-  sizes Reyes bounds and decides Reyes candidacy) is derived from the graph, per instance: `materials::DisplacementBound`
+  sizes Reyes bounds and decides Reyes candidacy) is derived from the graph, per instance: `org::materials::DisplacementBound`
   evaluates the displacement slice by interval arithmetic over the instance's slot values. A texture sample, geomprop or
   any op outside constants, `convert`, `extract`, `combine*`, arithmetic, `min`/`max`, `absval`, `clamp`, `mix`, `remap`,
   `smoothstep` and the `if*` ops (a hull of both branches) is unbounded until a `clamp` or `smoothstep` bounds it; a
@@ -428,8 +428,8 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   (float, 0), `color` (color3, 0.8: the multiple-scattering albedo A), `radius` (color3, 1, 0.5, 0.25: the mean free path in
   scene units) and `anisotropy` (Henyey-Greenstein g); it stores INTERIOR's medium, converted from A, radius and g by OpenPBR
   §3.1.2 (van de Hulst inverted, then the similarity relation), and the weight as unorm9; the record's header bit 25 marks the
-  pixel; 16 B, Storage Layout §5.6). They are built in (owner OP10 Q2): `materials::RegisterShaderRoots`
-  registers them for every host (`materials::RegisterBuiltInExtensionKinds()`, `Materials/MaterialKinds.h`).
+  pixel; 16 B, Storage Layout §5.6). They are built in (owner OP10 Q2): `org::materials::RegisterShaderRoots`
+  registers them for every host (`org::materials::RegisterBuiltInExtensionKinds()`, `ORGMaterials/MaterialKinds.h`).
   `orgm_gltf_material` puts the glTF ones over the base, before the coat and sheen.
 - **Surface shaders (OP10.1, OP10.2).** OpenPBR `specular_roughness_anisotropy` (along `geometry_tangent`) and standard_surface
   `specular_anisotropy` and `specular_rotation` lower to `ANISOTROPY` over the base, exactly: the base takes roughness
@@ -459,9 +459,9 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
 
 **Normative.**
 
-- **Provider libraries are read through MaterialX** (`Materials/ProviderLibrary.h`, "Reading"). The module
+- **Provider libraries are read through MaterialX** (`ORGMaterials/ProviderLibrary.h`, "Reading"). The module
   reads no XML and links no MaterialX: a library reaches it as its document's elements (`LibraryElement`), which
-  `BuildProviderLibrary` interprets. `ORGMaterialsMtlx` reads documents (`materials::mtlx::ReadLibraryDocument`; not
+  `BuildProviderLibrary` interprets. `ORGMaterialsMtlx` reads documents (`org::materials::mtlx::ReadLibraryDocument`; not
   upgraded, XIncludes read). Offline, the tool `MaterialsProviderLibraries` writes the elements beside the document as
   `<library>.mtlx.bin` (`kSerializedLibraryVersion`), checked in (`terrain_providers.mtlx.bin`,
   `example_providers.mtlx.bin`); `MaterialsProviderLibrariesCheck` fails while one differs from the tool's output. At run
@@ -469,12 +469,12 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   document through MaterialX where the host installed the reader (`InstallLibraryDocumentReader`). Diagnostics name the
   document but no line; a name repeated among one element's children is refused before MaterialX reads the document
 (which would keep the first without a word).
-- **Retired names** (`Materials/RetiredNames.h`, 2026-12-21). The library's names began with `br` before `orgm`. A document or
+- **Retired names** (`ORGMaterials/detail/RetiredNames.h`, 2026-12-21). The library's names began with `br` before `orgm`. A document or
   provider library that uses an old attribute, type, target, `<br_material>`, `<br_external>` or `br_ext_` node is refused
   with an error that gives the new name; any other old node name is an unknown node. Nothing reads the old spelling.
 - **Graph serialization** (SlabCore `MaterialGraphSerial.h`, `kMaterialGraphSerialVersion`): a `MaterialGraph` to bytes
   and back, definitions by name, so a read graph compiles to the same program. Another version fails the read.
-- **The program-set archive** (`Materials/ProgramSetArchive.h`, `MaterialsPrograms/program_set.bin`,
+- **The program-set archive** (`ORGMaterials/ProgramSetArchive.h`, `MaterialsPrograms/program_set.bin`,
   `kProgramSetArchiveVersion`) is keyed by the compiled side: `kHlslGeneratorVersion`, `kMaterialCompilerVersion` and a
   hash of the registered closure and extension kinds. Per program it holds the identity, file, namespace, compile options,
   source graph, variant bits and link (the providers it bound with their versions, the names it left unbound; version 2); for the run, the provider resource union and the displacement and coverage sets (which
@@ -491,7 +491,7 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `content`), under `usageName`. After a generator change the preprocess compiles every recorded pipeline that
   included a known program's old file again with its new file and namespace (`PrecompileRecordedShaderBundlesRenamingDefines`:
   a contributor's pass, which no program bin covers).
-- **Preprocess.** The policy is the module's `UpdateWarmCache` (`Materials/ProgramWarmCache.h`, CT7): usage, expiry,
+- **Preprocess.** The policy is the module's `UpdateWarmCache` (`ORGMaterials/ProgramWarmCache.h`, CT7): usage, expiry,
   relinking, variant and case selection, the archive and pruning. BasicRenderer supplies its variant list and compile function:
   `PreprocessMaterialPrograms` (`BasicRenderer/Assets/ShaderArtifactCompilation.h`) compiles content
   graphs, the terrain forms, the archive's programs and the usage files against the registries it is given, a known

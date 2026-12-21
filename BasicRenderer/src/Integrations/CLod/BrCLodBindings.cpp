@@ -19,7 +19,7 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Programs/BrProgramHostInterface.h"
 #include "Integrations/Materials/Programs/BrProviderResources.h"
-#include <Materials/ClosureLighting.h>
+#include <ORGMaterials/ClosureLighting.h>
 
 namespace br::render {
 
@@ -183,7 +183,7 @@ namespace br::render {
 
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
-		// The program host (materials::kProgramHostInterface), which the material interfaces below list.
+		// The program host (org::materials::kProgramHostInterface), which the material interfaces below list.
 		RegisterBrMaterialsShaderInterfaces(service);
 		// ClodHostRasterBucket's forward bucket remap (stage 6) reads the program table's ForwardBuckets and BucketFlags.
 		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterial, "CLodHost/clod_material.hlsli", {
@@ -233,7 +233,7 @@ namespace br::render {
 				Srv(Builtin::Color::TransmissionBackground),
 			});
 			// Surfaces are lit through the shared slab closure API (include/materials/clodHostShade.hlsli): the closure tables.
-			for (const std::string_view table : ::materials::ClosureTableNames()) shade.resources.push_back(Srv(table));
+			for (const std::string_view table : ::org::materials::ClosureTableNames()) shade.resources.push_back(Srv(table));
 			// A blended program's forward bucket (stage 6; include/materials/clodHostProgramSurface.hlsli) evaluates the program's
 			// kernel in the AVBOIT passes: the program host's resources (BrProgramHostInterface.h). Listed here, not under the
 			// resolve interface, so only the passes that shade a transparent surface declare them.

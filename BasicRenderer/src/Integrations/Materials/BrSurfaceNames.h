@@ -1,24 +1,24 @@
 #pragma once
-// BasicRenderer's names for the materials module's surface planes (Materials/SurfaceContract.h): the Builtin::Surface names its
+// BasicRenderer's names for the materials module's surface planes (ORGMaterials/SurfaceContract.h): the Builtin::Surface names its
 // graph registers them under, which keep the SARP canonical surface contract's strings ("sarp.surface.*", SARP
 // include/SARP/RenderModule/Surface.h). The module names a plane by its export name (Materials::Surface::<plane>) and its shaders
 // read it by its slot (Materials::Slot::<plane>, which the module's passes map); these
 // are the host's, bound in MakeBrMaterialsBindings, mapped in the evaluation passes' resourceName and passed to the module's
-// helpers that name host resources (BrSurfaceHostNaming: materials::surface::HostNaming, per call).
+// helpers that name host resources (BrSurfaceHostNaming: org::materials::surface::HostNaming, per call).
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
-#include <Materials/SurfaceContract.h>
+#include <ORGMaterials/SurfaceContract.h>
 
 #include "BuiltinResources.h"
 
 namespace br::render {
 
-    // The host name of a plane (materials::surface::plane::*).
+    // The host name of a plane (org::materials::surface::plane::*).
     inline std::string_view BrSurfaceHostName(std::string_view exportPlane) {
-        namespace plane = ::materials::surface::plane;
+        namespace plane = ::org::materials::surface::plane;
         struct Entry {
             std::string_view plane;
             std::string_view host;
@@ -44,8 +44,8 @@ namespace br::render {
 
     // BasicRenderer's naming of its primary surface, for the module's helpers that name host resources (TargetNames,
     // WriteInterfaceResources, RegisterShaderInterfaces, DeclareClosureLighting).
-    inline ::materials::surface::HostNaming BrSurfaceHostNaming() {
-        return [](const ::materials::surface::Target& target) { return std::string(BrSurfaceHostName(target.exportPlane)); };
+    inline ::org::materials::surface::HostNaming BrSurfaceHostNaming() {
+        return [](const ::org::materials::surface::Target& target) { return std::string(BrSurfaceHostName(target.exportPlane)); };
     }
 
     // A module resource name with the primary surface's export names (Materials::Surface::<plane>) replaced by the host's.

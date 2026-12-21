@@ -26,17 +26,17 @@
 #include <pxr/usd/usdShade/shader.h>
 #include <pxr/usd/usdShade/tokens.h>
 
-#include "SlabCore/MaterialNodeDefs.h"
-#include "SlabCore/MaterialSurfaceShaders.h"
+#include <ORGMaterials/Graph/MaterialNodeDefs.h>
+#include <ORGMaterials/Graph/MaterialSurfaceShaders.h>
 
 namespace USDLoader {
 
 	namespace {
 
-		using slab::mg::BaseType;
-		using slab::mg::ProceduralGraph;
-		using slab::mg::ProceduralInput;
-		using slab::mg::ProceduralNode;
+		using org::materials::graph::BaseType;
+		using org::materials::graph::ProceduralGraph;
+		using org::materials::graph::ProceduralInput;
+		using org::materials::graph::ProceduralNode;
 
 		// A network the reader cannot state: the material keeps the description path, with this message.
 		struct Unmapped : std::runtime_error {
@@ -133,14 +133,14 @@ namespace USDLoader {
 
 			// The surface shader, as node 0.
 			void Surface(const pxr::UsdShadeShader& shader, const std::string& nodedef) {
-				const slab::mg::SurfaceShader kind = slab::mg::RecogniseSurfaceShader(nodedef);
+				const org::materials::graph::SurfaceShader kind = org::materials::graph::RecogniseSurfaceShader(nodedef);
 				m_g.nodes.emplace_back();
 				ProceduralNode node;
 				node.name = shader.GetPrim().GetName().GetString();
 				node.nodedef = nodedef;
 				for (const pxr::UsdShadeInput& input : shader.GetInputs()) {
 					const std::string name = input.GetBaseName().GetString();
-					const slab::mg::SurfaceShaderInputDef* def = slab::mg::FindSurfaceShaderInput(kind, name, nodedef);
+					const org::materials::graph::SurfaceShaderInputDef* def = org::materials::graph::FindSurfaceShaderInput(kind, name, nodedef);
 					if (std::optional<ProceduralInput> in = Input(input, name, def ? def->type : BaseType::Invalid, node.name)) {
 						node.inputs.push_back(std::move(*in));
 					}
@@ -220,20 +220,20 @@ namespace USDLoader {
 				Visit visit(*this, key, where);
 				// A row of the node table, or a function of the library table (a stdlib node MaterialX implements as a graph, or
 				// orgmlib's: place2d, tiledimage, ...).
-				const slab::mg::NodeDefId defId = slab::mg::FindNodeDef(nodedef);
-				const slab::mg::library::LibraryFunctionSignature* function =
-					defId == slab::mg::kInvalid ? slab::mg::library::FindLibraryFunction(nodedef) : nullptr;
-				if (defId == slab::mg::kInvalid && !function) throw Unmapped(where + ": the node and library tables have no " + nodedef);
+				const org::materials::graph::NodeDefId defId = org::materials::graph::FindNodeDef(nodedef);
+				const org::materials::graph::library::LibraryFunctionSignature* function =
+					defId == org::materials::graph::kInvalid ? org::materials::graph::library::FindLibraryFunction(nodedef) : nullptr;
+				if (defId == org::materials::graph::kInvalid && !function) throw Unmapped(where + ": the node and library tables have no " + nodedef);
 				const auto inputType = [&](const std::string& name) {
 					if (function) {
-						for (const slab::mg::library::LibraryFunctionPort& port : function->inputs) {
+						for (const org::materials::graph::library::LibraryFunctionPort& port : function->inputs) {
 							if (port.name == name) return port.type;
 						}
 						return BaseType::Invalid;
 					}
-					const slab::mg::NodeDef& def = slab::mg::GetNodeDef(defId);
+					const org::materials::graph::NodeDef& def = org::materials::graph::GetNodeDef(defId);
 					const uint32_t k = def.InputIndex(name);
-					return k == slab::mg::kInvalid ? BaseType::Invalid : def.inputs[k].type;
+					return k == org::materials::graph::kInvalid ? BaseType::Invalid : def.inputs[k].type;
 				};
 				ProceduralNode node = Node(shader.GetPrim().GetName().GetString(), nodedef, {});
 				for (const pxr::UsdShadeInput& input : shader.GetInputs()) {
@@ -451,13 +451,13 @@ namespace USDLoader {
 		if (!shader.GetShaderId(&id)) return std::nullopt;
 		std::string nodedef = id.GetString();
 		if (nodedef == "UsdPreviewSurface") nodedef = std::string(kPreviewSurfaceDef);
-		const slab::mg::SurfaceShader kind = slab::mg::RecogniseSurfaceShader(nodedef);
-		if (kind == slab::mg::SurfaceShader::None) return std::nullopt; // not a standard surface shader: the description path's
+		const org::materials::graph::SurfaceShader kind = org::materials::graph::RecogniseSurfaceShader(nodedef);
+		if (kind == org::materials::graph::SurfaceShader::None) return std::nullopt; // not a standard surface shader: the description path's
 		// A displacement keeps the description path (W138): the network form does not drive Reyes yet.
 		for (const pxr::UsdShadeOutput& output : material.GetDisplacementOutputs()) {
 			if (output.HasConnectedSource()) return refuse("its displacement output is connected (W138)");
 		}
-		if (kind == slab::mg::SurfaceShader::UsdPreviewSurface) {
+		if (kind == org::materials::graph::SurfaceShader::UsdPreviewSurface) {
 			if (const pxr::UsdShadeInput displacement = shader.GetInput(pxr::TfToken("displacement"))) {
 				float value = 0.0f;
 				if (displacement.HasConnectedSource() || (displacement.Get(&value) && value != 0.0f)) return refuse("it has a displacement (W138)");
@@ -474,14 +474,14 @@ namespace USDLoader {
 			return refuse(e.what());
 		}
 		source.shaderNode = 0;
-		if (std::string check = slab::mg::CheckSurfaceNetwork(source.network, 0); !check.empty()) return refuse(std::move(check));
+		if (std::string check = org::materials::graph::CheckSurfaceNetwork(source.network, 0); !check.empty()) return refuse(std::move(check));
 		return source;
 	}
 
-	std::vector<MaterialNetworkImage> MaterialNetworkImages(const slab::mg::ProceduralGraph& network) {
+	std::vector<MaterialNetworkImage> MaterialNetworkImages(const org::materials::graph::ProceduralGraph& network) {
 		std::vector<MaterialNetworkImage> images;
 		ProceduralGraph files = network; // the visitor takes the graph to edit
-		slab::mg::VisitProceduralFiles(files, [&](ProceduralInput& in, slab::mg::ColorSpace) {
+		org::materials::graph::VisitProceduralFiles(files, [&](ProceduralInput& in, org::materials::graph::ColorSpace) {
 			if (in.text.empty()) return;
 			const bool srgb = Lower(in.colorspace).find("srgb") != std::string::npos;
 			const auto same = [&](const MaterialNetworkImage& i) { return i.file == in.text && i.srgb == srgb; };
@@ -490,7 +490,7 @@ namespace USDLoader {
 		return images;
 	}
 
-	void BindNetworkUvSets(slab::mg::ProceduralGraph& network, const std::vector<std::string>& uvSetNames) {
+	void BindNetworkUvSets(org::materials::graph::ProceduralGraph& network, const std::vector<std::string>& uvSetNames) {
 		for (ProceduralNode& node : network.nodes) {
 			if (node.nodedef != "ND_geompropvalue_vector2") continue;
 			const auto geomprop = std::find_if(node.inputs.begin(), node.inputs.end(), [](const ProceduralInput& in) { return in.name == "geomprop"; });
@@ -502,7 +502,7 @@ namespace USDLoader {
 		}
 	}
 
-	std::vector<std::string> MaterialNetworkStreams(const slab::mg::ProceduralGraph& network) {
+	std::vector<std::string> MaterialNetworkStreams(const org::materials::graph::ProceduralGraph& network) {
 		std::vector<std::string> streams;
 		for (const ProceduralNode& node : network.nodes) {
 			if (node.nodedef.rfind("ND_geompropvalue_", 0) != 0) continue;

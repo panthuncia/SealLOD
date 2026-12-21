@@ -14,8 +14,8 @@
 #include <BasicRenderer/Extensions/FrameEpochs.h>
 #include <BasicRenderer/Pipeline/PipelineRecipe.h>
 #include <CLod/Runtime/CLodAnchors.h>
-#include <Materials/ProviderLibrary.h>
-#include <SlabCore/MaterialProviders.h>
+#include <ORGMaterials/ProviderLibrary.h>
+#include <ORGMaterials/Graph/MaterialProviders.h>
 
 #include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Interfaces/IResourceProvider.h"
@@ -37,15 +37,15 @@ namespace br::demo_splats {
 
 		// The provider library: one record list. Its view resources are the extensions' exports; no HLSL of its own (the
 		// materials module generates the accessor), so no shader root. Its document's elements, built here (the module reads no XML;
-		// Materials/ProviderLibrary.h, "Reading"): an <orgm_external> as a provider library document would declare it.
-		::materials::LibraryElement Library() {
-			::materials::LibraryElement external;
+		// ORGMaterials/ProviderLibrary.h, "Reading"): an <orgm_external> as a provider library document would declare it.
+		::org::materials::LibraryElement Library() {
+			::org::materials::LibraryElement external;
 			external.name = "orgm_external";
 			external.attributes = { { "name", "demo_splats" }, { "orgmshape", "view" }, { "orgmexport", "DemoSplats::Records" },
 				{ "orgmstate", "DemoSplats::State" }, { "orgmaddressing", "world-planar" }, { "orgmresources", "demo.splats" },
 				{ "orgmrecord", "tex:filename, tint:color3, scale:float" }, { "orgmversion", "1" } };
 			external.children.push_back({ .name = "input", .attributes = { { "name", "name" }, { "type", "string" }, { "value", "demo.splats" } } });
-			::materials::LibraryElement root;
+			::org::materials::LibraryElement root;
 			root.name = "materialx";
 			root.attributes = { { "version", "1.39" } };
 			root.children.push_back(std::move(external));
@@ -79,10 +79,10 @@ namespace br::demo_splats {
 		};
 		const Layout& RecordLayout() {
 			static const Layout layout = [] {
-				auto fields = slab::mg::ParseRecordSchema(kRecordSchema);
+				auto fields = org::materials::graph::ParseRecordSchema(kRecordSchema);
 				if (!fields) throw std::logic_error("demo.splats: the record schema does not parse");
 				Layout l;
-				l.stride = slab::mg::LayoutRecord(*fields);
+				l.stride = org::materials::graph::LayoutRecord(*fields);
 				for (const auto& f : *fields) {
 					if (f.name == "tex") l.tex = f.word;
 					else if (f.name == "tint") l.tint = f.word;
@@ -265,10 +265,10 @@ namespace br::demo_splats {
 		for (const auto name : { kRecordsExport, kStateExport })
 			resources.push_back({ .name = std::string(name), .access = org::modules::ShaderInterfaceAccess::ShaderResource, .optional = true });
 		br::render::RegisterBrProviderResourceInterface(std::string(kResources), std::move(resources));
-		const ::materials::ProviderLibrary library = ::materials::BuildProviderLibrary(Library(), "", "demo.splats (BrDemoSplats.cpp)");
-		const auto registered = ::materials::Providers().Register(library);
+		const ::org::materials::ProviderLibrary library = ::org::materials::BuildProviderLibrary(Library(), "", "demo.splats (BrDemoSplats.cpp)");
+		const auto registered = ::org::materials::Providers().Register(library);
 		if (!registered.Ok()) {
-			const std::string why = slab::mg::FormatDiagnostics(registered.diagnostics);
+			const std::string why = org::materials::graph::FormatDiagnostics(registered.diagnostics);
 			spdlog::error("Demo splats: the provider library does not register:\n{}", why);
 			if (error) *error = why;
 			return false;

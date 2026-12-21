@@ -1,5 +1,5 @@
 // Run-time composition with an overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1). The demo registers the
-// Field source "demo.ground" (a horizontal plane holding one slab; Materials/OverlaySources.h); the sphere (dielectric_r40.glb,
+// Field source "demo.ground" (a horizontal plane holding one slab; ORGMaterials/OverlaySources.h); the sphere (dielectric_r40.glb,
 // bound to blend_programs.mtlx's M_blend_rock) opts in with material.overlay. Steps (BLEND_STEPS=main, the default):
 //   none     no overlay
 //   w0       constant policy, w = 0                                -> surfaces equal to none (the endpoint is the program)

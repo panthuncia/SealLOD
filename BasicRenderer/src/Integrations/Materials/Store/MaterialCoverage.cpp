@@ -9,7 +9,7 @@
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
 #include <CLod/CLodOpacityMicromapCache.h>
-#include <SlabCore/MaterialCompiler.h>
+#include <ORGMaterials/Graph/MaterialCompiler.h>
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +19,7 @@ namespace br::render {
 	uint32_t MaterialCoverageOmmIdentity(const MaterialCoverage& coverage) {
 		if (!coverage.alphaTest) return 0u;
 		// Programmable coverage (class 3): its row is a projection the any-hit replaces with the program (OP6.3c).
-		if (coverage.program && coverage.coverageClass == static_cast<uint32_t>(slab::mg::CoverageClass::Programmable)) return 0u;
+		if (coverage.program && coverage.coverageClass == static_cast<uint32_t>(org::materials::graph::CoverageClass::Programmable)) return 0u;
 		CLodCache::OpacityMicromapCoverageKey key{};
 		if (coverage.reads.size() > key.reads.size()) return 0u;
 		for (size_t i = 0; i < coverage.reads.size(); ++i) {
@@ -60,11 +60,11 @@ namespace br::render {
 		return 0u;
 	}
 
-	std::optional<MaterialCoverage> ProgramMaterialCoverage(const slab::mg::Program& program, const slab::mg::CoverageRow& row,
+	std::optional<MaterialCoverage> ProgramMaterialCoverage(const org::materials::graph::Program& program, const org::materials::graph::CoverageRow& row,
 		std::span<const std::shared_ptr<TextureAsset>> textures) {
 		MaterialCoverage coverage;
 		coverage.program = true;
-		coverage.alphaTest = program.alphaMode == slab::mg::AlphaMode::Mask;
+		coverage.alphaTest = program.alphaMode == org::materials::graph::AlphaMode::Mask;
 		coverage.coverageClass = static_cast<uint32_t>(program.coverage.cls);
 		coverage.exact = row.exact;
 		coverage.factor = static_cast<float>(row.factor);
@@ -93,9 +93,9 @@ namespace br::render {
 			: br::materials::BuildMaterialGraphSourceGraph(*graphSource);
 		if (converted.gaps != 0u) return fallback();
 		const auto providers = ContentProgramProviders();
-		const slab::mg::CompileResult compiled = slab::mg::CompileMaterial(converted.graph, *providers, ContentProgramOptions());
-		if (!compiled.Ok() || slab::mg::HasErrors(compiled.diagnostics)) return fallback();
-		const slab::mg::CoverageRow row = slab::mg::DeriveCoverageRow(*compiled.program, compiled.instance, *providers);
+		const org::materials::graph::CompileResult compiled = org::materials::graph::CompileMaterial(converted.graph, *providers, ContentProgramOptions());
+		if (!compiled.Ok() || org::materials::graph::HasErrors(compiled.diagnostics)) return fallback();
+		const org::materials::graph::CoverageRow row = org::materials::graph::DeriveCoverageRow(*compiled.program, compiled.instance, *providers);
 		const auto textures = CoverageRowTextures(row, compiled.instance, converted.textures);
 		auto coverage = ProgramMaterialCoverage(*compiled.program, row, textures);
 		if (!coverage) return fallback();
@@ -130,9 +130,9 @@ namespace br::render {
 		return (read(a.reads[0], b.reads[0]) && read(a.reads[1], b.reads[1])) || (read(a.reads[0], b.reads[1]) && read(a.reads[1], b.reads[0]));
 	}
 
-	std::array<std::shared_ptr<TextureAsset>, slab::mg::kMaxCoverageReads> CoverageRowTextures(const slab::mg::CoverageRow& row,
-		const slab::mg::Instance& instance, const std::map<std::string, std::shared_ptr<TextureAsset>>& files) {
-		std::array<std::shared_ptr<TextureAsset>, slab::mg::kMaxCoverageReads> textures;
+	std::array<std::shared_ptr<TextureAsset>, org::materials::graph::kMaxCoverageReads> CoverageRowTextures(const org::materials::graph::CoverageRow& row,
+		const org::materials::graph::Instance& instance, const std::map<std::string, std::shared_ptr<TextureAsset>>& files) {
+		std::array<std::shared_ptr<TextureAsset>, org::materials::graph::kMaxCoverageReads> textures;
 		for (size_t i = 0; i < row.reads.size() && i < textures.size(); ++i) {
 			const uint32_t role = row.reads[i].role;
 			if (role >= instance.bindings.size()) continue;

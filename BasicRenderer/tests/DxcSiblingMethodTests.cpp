@@ -16,8 +16,8 @@
 
 #include <ExampleMaterialKinds/ExampleKinds.h>
 #include "TestKinds.h"
-#include "SlabCore/SlabKinds.h"
-#include "SlabCore/SlabThinMedium.h"
+#include <ORGMaterials/Slab/SlabKinds.h>
+#include <ORGMaterials/Slab/SlabThinMedium.h>
 #include "SlabGpuHarness.h"
 
 using namespace slab;

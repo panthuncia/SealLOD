@@ -1,25 +1,28 @@
 # The material system's boundary, strict since stage 10 (docs/material/Materials_Module_Plan.md, MM11). Run as:
 #   cmake -DMATERIALS_BR_ROOT=<BasicRenderer/BasicRenderer> -P <this file>
 #
-# Fails when either count is above its ceiling, and both ceilings are 0:
+# Fails when a count is above its ceiling, and every ceiling is 0:
 #
 # (a) BasicRenderer include lines that reach the module's private parts. Every C++ and shader file under BasicRenderer's
 #     src/, include/ and shaders/ is checked (BR's tests/ are not: white-box tests such as SlabGpuTests compile module sources on
 #     purpose). The module's private parts, as paths under the repository root (BasicRenderer/), are:
 #       - Plugins/Materials/src/, tests/ and cmake/ (the module library's implementation, its tests and audits),
 #       - Plugins/Materials/SlabCore/src/, tests/ and tools/ (SlabCore's implementation),
+#       - the internal headers: every detail/ directory under include/ORGMaterials/ and SlabCore/include/ORGMaterials/,
 #       - the module's own entry shaders, the files directly under Plugins/Materials/shaders/ (materialClassify.hlsl,
 #         materialEvaluate.hlsl): a host runs them through the module's passes, never includes them.
-#     The module's public surface is include/Materials/ (C++), SlabCore/include/ (the slab language's CPU side) and
-#     shaders/include/ (the shader library a host reaches through "MaterialsShaders/include/", plan §3.2).
+#     The module's public surface is <ORGMaterials/...> outside detail/ (C++: include/, SlabCore/include/ and
+#     libraries/skyrim/include/) and shaders/include/ (the shader library a host reaches through "MaterialsShaders/include/", plan §3.2).
 #     BasicRenderer's own side of the material system is host code, not the module's: src/Integrations/Materials/ (the
 #     material store, row publication with its texture gating, the evaluation adapter; MM decisions keep them in BR) and
 #     shaders/Include/slab/ (the lighting adapters over the closure API). BR's runtime owns that store and may include it, as it
 #     includes src/Integrations/CLod/ for CLod (CLodConsumerBoundaryAudit draws the same line).
 # (b) Module files (Plugins/Materials/) that include anything of BasicRenderer's tree.
+# (c) Include lines of an <ORGMaterials/.../detail/...> header, by their text, in the files (a) leaves out: BR's tests/ and the
+#     example modules (Plugins/Example*/). Only ORG-Materials itself, its tests included, may use its detail headers.
 #
 # Each #include is resolved the way the compilers find it: beside the including file, then BR's src/, include/, generated/,
-# root, shaders/ and shaders/Include/, then the module's SlabCore/include, include/ and shaders/; a "MaterialsShaders/" include
+# root, shaders/ and shaders/Include/, then the module's SlabCore/include, include/, libraries/skyrim/include and shaders/; a "MaterialsShaders/" include
 # resolves to the module's shaders/ (the staged prefix). Only lines whose file name matches a private file's name are resolved
 # for (a), which keeps the scan fast. Stages 0-9 ran this as a ratchet on a wider set (BR's store and adapters counted as
 # internals, 34 lines at stage 0, 31 after stage 9); stage 10 drew the boundary where the module ends.
@@ -43,6 +46,9 @@ set(_internalPrefixes
     "plugins/materials/src/"
     "plugins/materials/tests/"
     "plugins/materials/cmake/"
+    "plugins/materials/include/orgmaterials/detail/"
+    "plugins/materials/slabcore/include/orgmaterials/graph/detail/"
+    "plugins/materials/slabcore/include/orgmaterials/slab/detail/"
     "plugins/materials/slabcore/src/"
     "plugins/materials/slabcore/tests/"
     "plugins/materials/slabcore/tools/")
@@ -50,7 +56,8 @@ set(_internalPrefixes
 set(_allowedIncluderPrefixes "")
 
 set(_searchDirs "${_br}/src" "${_br}/include" "${_br}/generated" "${_br}" "${_br}/shaders" "${_br}/shaders/Include"
-    "${_repo}/Plugins/Materials/SlabCore/include" "${_repo}/Plugins/Materials/include" "${_repo}/Plugins/Materials/shaders")
+    "${_repo}/Plugins/Materials/SlabCore/include" "${_repo}/Plugins/Materials/include"
+    "${_repo}/Plugins/Materials/libraries/skyrim/include" "${_repo}/Plugins/Materials/shaders")
 set(_exts h hpp cpp inl hlsl hlsli)
 
 # Sets <out> to the lower-case path relative to the repository root, or "" when outside it.
@@ -199,6 +206,23 @@ endforeach()
 file(GLOB_RECURSE _moduleFiles ${_moduleGlobs})
 _mm_scan(_moduleCount _moduleHits "${_moduleFiles}" br)
 
+# (c) Detail headers included by BR's tests and the example modules.
+set(_outsideGlobs)
+foreach(_ext IN LISTS _exts)
+    list(APPEND _outsideGlobs "${_br}/tests/*.${_ext}" "${_repo}/Plugins/Example*/*.${_ext}")
+endforeach()
+file(GLOB_RECURSE _outsideFiles ${_outsideGlobs})
+set(_detailHits "")
+foreach(_file IN LISTS _outsideFiles)
+    file(STRINGS "${_file}" _includes REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"]ORGMaterials/([^>\"]*/)?detail/")
+    _mm_relative(_fileRel "${_file}")
+    foreach(_line IN LISTS _includes)
+        list(APPEND _detailHits "${_fileRel}: ${_line}")
+    endforeach()
+endforeach()
+list(LENGTH _detailHits _detailCount)
+list(LENGTH _outsideFiles _outsideCount)
+
 # Report: the internal headers included most from outside.
 set(_targets "")
 foreach(_hit IN LISTS _brHits)
@@ -239,20 +263,25 @@ foreach(_row IN LISTS _rows)
     string(APPEND _report "  ${_row}\n")
     math(EXPR _shown "${_shown} + 1")
 endforeach()
-if(MATERIALS_AUDIT_LIST OR _brCount GREATER 0 OR _moduleCount GREATER 0)
+string(APPEND _report "  (c) ${_detailCount} include lines from ${_outsideCount} test and example module files reach a detail/ header (ceiling 0)\n")
+if(MATERIALS_AUDIT_LIST OR _brCount GREATER 0 OR _moduleCount GREATER 0 OR _detailCount GREATER 0)
     string(APPEND _report "Every line:\n")
-    foreach(_hit IN LISTS _brHits _moduleHits)
+    foreach(_hit IN LISTS _brHits _moduleHits _detailHits)
         string(APPEND _report "  ${_hit}\n")
     endforeach()
 endif()
 
 set(_failed FALSE)
 if(_brCount GREATER MATERIALS_BR_INTERNAL_INCLUDE_CEILING)
-    string(APPEND _report "BasicRenderer reaches the materials module's private parts: use its public headers (include/Materials/, SlabCore/include/, MaterialsShaders/include/), or make what it needs public.\n")
+    string(APPEND _report "BasicRenderer reaches the materials module's private parts: use its public headers (<ORGMaterials/...> outside detail/, MaterialsShaders/include/), or make what it needs public.\n")
     set(_failed TRUE)
 endif()
 if(_moduleCount GREATER MATERIALS_MODULE_BR_INCLUDE_CEILING)
     string(APPEND _report "The materials module includes BasicRenderer: reach the host through a host interface or service instead.\n")
+    set(_failed TRUE)
+endif()
+if(_detailCount GREATER 0)
+    string(APPEND _report "A test or example module includes an ORGMaterials detail/ header: use a public one, or make what it needs public.\n")
     set(_failed TRUE)
 endif()
 if(_failed)

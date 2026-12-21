@@ -50,7 +50,7 @@ void Renderer::SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::st
 }
 
 void Renderer::SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t, std::vector<uint32_t>>> objects,
-    std::shared_ptr<const ::materials::OverlayBinding> binding, std::function<void(std::size_t)> done) {
+    std::shared_ptr<const ::org::materials::OverlayBinding> binding, std::function<void(std::size_t)> done) {
     if (!m_pMaterialManager) throw std::runtime_error("material manager unavailable");
     m_pMaterialManager->SetInstanceMaterialOverlay(std::move(objects), std::move(binding), std::move(done));
 }

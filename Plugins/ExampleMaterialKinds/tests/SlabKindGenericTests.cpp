@@ -1,7 +1,7 @@
 // SlabKindGenericTests (P5b.5; BasicRenderer's docs/material/Materials_Module_Plan.md stage 11): the checks every slab kind
 // must pass, run over every kind in SlabCore's registry, built-in and registered alike. This test registers the example kinds
 // defined outside the materials module (EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE and EXAMPLE_BRUSH, ExampleMaterialKinds/ExampleKinds.h)
-// first, so they run beside the built-ins, and the materials module's opt-in THIN_MEDIUM (SlabCore/SlabThinMedium.h, D139); a
+// first, so they run beside the built-ins, and the materials module's opt-in THIN_MEDIUM (ORGMaterials/Slab/SlabThinMedium.h, D139); a
 // module that registers its own kinds runs the same checks by linking this file's checks with its registration. EXAMPLE_BRUSH's
 // world direction is also checked against a tilted closure frame.
 //
@@ -36,12 +36,12 @@
 // and the histogram of its transmission lobe below the horizon, and nothing but transmission below the light's horizon.
 
 #include <ExampleMaterialKinds/ExampleKinds.h>
-#include <SlabCore/SlabFit.h>
-#include <SlabCore/SlabKinds.h>
-#include <SlabCore/SlabNormalForm.h>
-#include <SlabCore/SlabSurface.h>
-#include <SlabCore/SlabTables.h>
-#include <SlabCore/SlabThinMedium.h>
+#include <ORGMaterials/Slab/SlabFit.h>
+#include <ORGMaterials/Slab/SlabKinds.h>
+#include <ORGMaterials/Slab/SlabNormalForm.h>
+#include <ORGMaterials/Slab/SlabSurface.h>
+#include <ORGMaterials/Slab/SlabTables.h>
+#include <ORGMaterials/Slab/SlabThinMedium.h>
 
 #include "TestKinds.h"
 

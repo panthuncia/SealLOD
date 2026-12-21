@@ -19,7 +19,7 @@
 
 #include <DirectXMath.h>
 
-#include <SlabCore/MaterialLibrary.h>
+#include <ORGMaterials/Graph/MaterialLibrary.h>
 #include <nlohmann/json_fwd.hpp>
 
 #include "BasicRenderer/Assets/MaterialDescription.h"
@@ -80,10 +80,10 @@ namespace br::import
 	{
 		// The source's material index (the shared material cache's key).
 		std::uint32_t sourceMaterial = 0;
-		// The material as glTF states it (slab::mg::library::BuildGltfMaterial's arguments). Each present texture slot's file is
+		// The material as glTF states it (org::materials::graph::library::BuildGltfMaterial's arguments). Each present texture slot's file is
 		// "#<index>", an index into SceneCacheDescription::textures; the realizer binds the requested texture under that key
 		// (MaterialGraphSource).
-		slab::mg::library::GltfMaterialArguments source;
+		org::materials::graph::library::GltfMaterialArguments source;
 	};
 
 	// A scene texture's key in a material's texture slot, and the index a key names (-1 for a key that names none).
@@ -151,6 +151,6 @@ namespace br::import
 	// (inputs and outputs as objects keyed by name, nodes an array, connections by node index, values as arrays, a scalar's also
 	// bare), and back: the importer reads a file's graphs with it, the scene cache stores a material's in the same form.
 	// Throws std::runtime_error naming what is wrong.
-	[[nodiscard]] slab::mg::ProceduralGraph ReadGltfProcedural(const nlohmann::json& graph);
-	[[nodiscard]] nlohmann::json WriteGltfProcedural(const slab::mg::ProceduralGraph& graph);
+	[[nodiscard]] org::materials::graph::ProceduralGraph ReadGltfProcedural(const nlohmann::json& graph);
+	[[nodiscard]] nlohmann::json WriteGltfProcedural(const org::materials::graph::ProceduralGraph& graph);
 }

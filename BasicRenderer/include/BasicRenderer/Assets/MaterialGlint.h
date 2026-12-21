@@ -3,7 +3,7 @@
 #include <DirectXMath.h>
 
 // Glints (docs/material/Slab_Implementation_Plan.md P5b.2): the slab glint variant of the base specular lobe, Kemppinen et al.
-// 2025's glinty NDF (SlabCore/SlabGlint.h GlintParameters). Shaders read it as float4(density, microRoughness, filterWidth, 0)
+// 2025's glinty NDF (ORGMaterials/Slab/SlabGlint.h GlintParameters). Shaders read it as float4(density, microRoughness, filterWidth, 0)
 // (PackMaterialGlint).
 struct MaterialGlint {
     float density = 1.0e6f;       // candidate facets per unit UV area

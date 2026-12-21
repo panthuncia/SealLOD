@@ -129,7 +129,7 @@
 #include "Camera/Lens/LensManager.h"
 #include "Camera/Lens/GhostFlareManager.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
-#include <Materials/Materials.h>
+#include <ORGMaterials/Materials.h>
 
 
 void Renderer::Update(float elapsedSeconds) {
@@ -339,7 +339,7 @@ void Renderer::Update(float elapsedSeconds) {
     // An overlay source registered (OP7.6): the compose pass's Field pipelines include every registered source's dispatch
     // (BrMaterialComposeFieldDefines). An object opting in or out changes no graph.
     {
-        static const ::materials::OverlaySourceSet* overlaySources = nullptr;
+        static const ::org::materials::OverlaySourceSet* overlaySources = nullptr;
         const auto sources = br::render::MaterialOverlaySources();
         if (sources.get() != overlaySources) {
             const bool first = overlaySources == nullptr && !currentRenderGraph;
@@ -1300,12 +1300,12 @@ void Renderer::Update(float elapsedSeconds) {
                     capture("visibility-after-phase1-sw", "CLodOpaque::SoftwareRasterizeClustersPass1",
                         Builtin::PrimaryCamera::VisibilityTexture);
                     capture("visibility", "MaterialHistogramPass", Builtin::PrimaryCamera::VisibilityTexture);
-                    capture("material-counts", "BuildMaterialIndirectCommandBufferPass", materials::evaluation::res::PixelCounts);
-                    capture("material-offsets", "BuildMaterialIndirectCommandBufferPass", materials::evaluation::res::Offsets);
-                    capture("material-args", "BuildMaterialIndirectCommandBufferPass", materials::evaluation::res::Commands);
-                    capture("pixel-list", "BuildPixelListPass", materials::evaluation::res::PixelList);
+                    capture("material-counts", "BuildMaterialIndirectCommandBufferPass", org::materials::evaluation::res::PixelCounts);
+                    capture("material-offsets", "BuildMaterialIndirectCommandBufferPass", org::materials::evaluation::res::Offsets);
+                    capture("material-args", "BuildMaterialIndirectCommandBufferPass", org::materials::evaluation::res::Commands);
+                    capture("pixel-list", "BuildPixelListPass", org::materials::evaluation::res::PixelList);
                     // Per material, the pixels the list wrote; equal to material-counts when both passes classify alike.
-                    capture("material-cursors", "BuildPixelListPass", materials::evaluation::res::WriteCursors);
+                    capture("material-cursors", "BuildPixelListPass", org::materials::evaluation::res::WriteCursors);
                     capture("surface-identity", "EvaluateMaterialGroupsPass", Builtin::Surface::Identity);
                     capture("surface-normal-roughness", "EvaluateMaterialGroupsPass", Builtin::Surface::NormalRoughness);
                     capture("surface-base-color", "EvaluateMaterialGroupsPass", Builtin::Surface::BaseColorOpacity);

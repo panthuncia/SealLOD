@@ -16,7 +16,7 @@
 #include <CLod/Runtime/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
 #include <CLod/Runtime/CLodDiagnostics.h>
-#include "SlabCore/SlabRecord.h"
+#include <ORGMaterials/Slab/SlabRecord.h>
 
 namespace br::diagnostics {
 	namespace {

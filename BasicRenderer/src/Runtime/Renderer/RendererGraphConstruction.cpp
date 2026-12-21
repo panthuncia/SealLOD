@@ -69,7 +69,7 @@
 #include "Lighting/Transmission/RenderPasses/TransmissionBackgroundPass.h"
 #include "Integrations/Stochastic/BrStochastic.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
-#include <Materials/MaterialsModule.h>
+#include <ORGMaterials/MaterialsModule.h>
 #include "Camera/Lens/RenderPasses/LensSelfTestPass.h"
 #include "Camera/Lens/RenderPasses/LensFocusPass.h"
 #include "Camera/Lens/RenderPasses/LensFlarePasses.h"
@@ -2310,7 +2310,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     ids.push_back("BuiltinIO");
     epochs["BuiltinIO"] = br::render::kShadingEpoch;
     makers["BuiltinIO"] = [io = m_frameIoService]() -> ExtensionPtr { return std::make_unique<RenderGraphIOExtension>(io); };
-    // The materials module's exports (Materials/MaterialsModule.h): the surfaces at the build's render extent and the lookup
+    // The materials module's exports (ORGMaterials/MaterialsModule.h): the surfaces at the build's render extent and the lookup
     // tables, in every frame graph (kNoFrameEpoch: it adds no pass). Bound to BasicRenderer's names (MakeBrMaterialsBindings).
     ids.push_back("Materials");
     epochs["Materials"] = br::render::kNoFrameEpoch;

@@ -30,7 +30,7 @@ struct CLodStreamingGraphBinding;
 struct PathTraceState;
 namespace vsm { class WriterRegistry; }
 namespace terrain { struct Persistent; }
-namespace materials { class Module; }
+namespace org::materials { class Module; }
 struct UpdateContext;
 
 namespace org {
@@ -149,7 +149,7 @@ struct FrameBuildInputs {
     // registers these instead of the live managers, whose maps the render thread keeps changing.
     std::vector<std::shared_ptr<org::IResourceProvider>> providers;
     // The materials module, whose versioned surfaces a build makes at its frame placement's places (Renderer::RunFrameBuild).
-    std::shared_ptr<::materials::Module> materialsModule;
+    std::shared_ptr<::org::materials::Module> materialsModule;
     // CLod's geometry slabs (null before the first CLod mesh).
     std::shared_ptr<org::ResourceGroup> clodSlabs;
 

@@ -1,7 +1,7 @@
 #include <ExampleMaterialKinds/ExampleKinds.h>
 
-#include <Materials/MaterialKinds.h>
-#include <SlabCore/SlabSurface.h>
+#include <ORGMaterials/MaterialKinds.h>
+#include <ORGMaterials/Slab/SlabSurface.h>
 
 #include <algorithm>
 #include <bit>
@@ -195,10 +195,10 @@ namespace example_kinds {
 	}
 
 	void RegisterExampleKinds(const std::filesystem::path& shaderDirectory) {
-		const ::materials::KindShaderRoot root{ std::string(kShaderPrefix), shaderDirectory };
-		::materials::RegisterClosureKind(ExternalDiffuseKind(), root);
-		::materials::RegisterClosureKind(kExternalTwoTone, root);
-		::materials::RegisterExtensionKind(kExampleBrush, root);
+		const ::org::materials::KindShaderRoot root{ std::string(kShaderPrefix), shaderDirectory };
+		::org::materials::RegisterClosureKind(ExternalDiffuseKind(), root);
+		::org::materials::RegisterClosureKind(kExternalTwoTone, root);
+		::org::materials::RegisterExtensionKind(kExampleBrush, root);
 	}
 
 } // namespace example_kinds

@@ -15,7 +15,7 @@
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
-#include <Materials/MaterialEvaluation.h>
+#include <ORGMaterials/MaterialEvaluation.h>
 #include <BasicRenderer/Extensions/IndirectCommand.h>
 #include <BasicRenderer/Diagnostics/OutputTypes.h>
 #include "../shaders/PerPassRootConstants/visUtilRootConstants.h"
@@ -718,26 +718,26 @@ void TestPixelListRecording()
     bin = UINT32_MAX;
     Require(!material.TryGetBin(program, bin) && bin == UINT32_MAX, "an absent bin must keep the sentinel");
 
-    using materials::evaluation::Frame;
-    using materials::evaluation::Pass;
-    using materials::evaluation::PassBindings;
-    using materials::evaluation::PassFrame;
-    using materials::evaluation::Stage;
+    using org::materials::evaluation::Frame;
+    using org::materials::evaluation::Pass;
+    using org::materials::evaluation::PassBindings;
+    using org::materials::evaluation::PassFrame;
+    using org::materials::evaluation::Stage;
     for (const bool diceQueue : {true, false}) {
         DeclaredFrame declared;
         PassBindings bindings;
         bindings.stage = Stage::PixelList;
         bindings.pipeline = br::tests::ModulePipelineOf(Pipeline(5));
         const auto visibleClusters = declared.Declare(DeclaredFrame::Kind::ShaderResource);
-        bindings.host.constants.push_back(materials::evaluation::ViewConstant(VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, visibleClusters));
+        bindings.host.constants.push_back(org::materials::evaluation::ViewConstant(VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, visibleClusters));
         org::DeclaredViewToken dice{};
         if (diceQueue) {
             dice = declared.Declare(DeclaredFrame::Kind::ShaderResource);
-            bindings.host.constants.push_back(materials::evaluation::ViewConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, dice));
+            bindings.host.constants.push_back(org::materials::evaluation::ViewConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, dice));
         } else {
-            bindings.host.constants.push_back(materials::evaluation::ValueConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, UINT32_MAX));
+            bindings.host.constants.push_back(org::materials::evaluation::ValueConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, UINT32_MAX));
         }
-        bindings.host.constants.push_back(materials::evaluation::ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, 31));
+        bindings.host.constants.push_back(org::materials::evaluation::ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, 31));
         const auto frameOf = [](uint32_t voxelBin, uint32_t width, uint32_t height) {
             PassFrame frame;
             frame.frame.width = width;
@@ -803,11 +803,11 @@ void TestMaterialCommandSelection()
 void TestMaterialEvaluationRecording()
 {
     using Kind = DeclaredFrame::Kind;
-    using materials::evaluation::Pass;
-    using materials::evaluation::PassBindings;
-    using materials::evaluation::PassFrame;
-    using materials::evaluation::Stage;
-    constexpr uint64_t stride = materials::evaluation::kCommandStride;
+    using org::materials::evaluation::Pass;
+    using org::materials::evaluation::PassBindings;
+    using org::materials::evaluation::PassFrame;
+    using org::materials::evaluation::Stage;
+    constexpr uint64_t stride = org::materials::evaluation::kCommandStride;
     static_assert(sizeof(MaterialEvaluationIndirectCommand) == stride);
     static constexpr std::string_view kRvt[] = {"Terrain::Rvt"};
     // The programs name a declared input, an RVT slot and an optional undeclared slot.
@@ -818,9 +818,9 @@ void TestMaterialEvaluationRecording()
         PassBindings bindings;
         bindings.stage = Stage::Evaluate;
         const auto visibleClusters = declared.Declare(Kind::ShaderResource);
-        bindings.host.constants = {materials::evaluation::ViewConstant(VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, visibleClusters),
-            materials::evaluation::ValueConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, UINT32_MAX),
-            materials::evaluation::ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, 777)};
+        bindings.host.constants = {org::materials::evaluation::ViewConstant(VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX, visibleClusters),
+            org::materials::evaluation::ValueConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, UINT32_MAX),
+            org::materials::evaluation::ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, 777)};
         if (!terrainRvt) bindings.host.absentPrefixes = kRvt;
         const auto input = declared.Declare(Kind::ShaderResource, "Builtin::Test::MaterialInput");
         const auto arguments = declared.Declare(Kind::ShaderResource);

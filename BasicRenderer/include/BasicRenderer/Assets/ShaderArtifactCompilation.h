@@ -12,7 +12,7 @@
 struct ShaderVariantRequest;
 struct MaterialDescription;
 struct MaterialGraphSource;
-namespace slab::mg {
+namespace org::materials::graph {
 	struct MaterialGraph;
 	class ProviderRegistry;
 }
@@ -42,9 +42,9 @@ struct RecordedShaderArtifacts {
 RecordedShaderArtifacts PrecompileRecordedShaderArtifacts();
 
 // BasicRenderer's preprocess of material programs (docs/material/Materials_Overhaul_Plan.md §11.5 OP9.7; first stage 3d3 of
-// Materials_Cutover.md): device-free, DXC only. The materials module's warm program cache (Materials/ProgramWarmCache.h) with this
+// Materials_Cutover.md): device-free, DXC only. The materials module's warm program cache (ORGMaterials/ProgramWarmCache.h) with this
 // renderer's variants and compile function. It compiles a host's program set and writes it as the program-set archive
-// (Materials/ProgramSetArchive.h) beside the compile manifest, with the shader store's artifacts:
+// (ORGMaterials/ProgramSetArchive.h) beside the compile manifest, with the shader store's artifacts:
 //   - the content it is given (MaterialProgramContent: a material graph and the options it compiles with), compiled against the
 //     first provider registry;
 //   - known usage: the archive's programs and the usage files runtimes recorded (every program a runtime registered: a script's
@@ -56,7 +56,7 @@ RecordedShaderArtifacts PrecompileRecordedShaderArtifacts();
 // hits), then the dispatches and sets a runtime starts with. A runtime that then binds the same programs compiles none.
 struct MaterialProgramContent {
 	std::string name;                                     // a material it is for (diagnostics and the archive)
-	std::shared_ptr<const slab::mg::MaterialGraph> graph; // as the bind compiles it
+	std::shared_ptr<const org::materials::graph::MaterialGraph> graph; // as the bind compiles it
 	// "content" (ContentProgramOptions), "content-maximal" (the same compiling the family's maximal program: a material bound on it,
 	// D182) or "plain" (default options)
 	std::string options = "content";
@@ -83,12 +83,12 @@ LoweredMaterialDescriptions LowerGltfFileMaterials(const std::string& filePath);
 struct MaterialProgramPreprocess {
 	std::vector<MaterialProgramContent> content;
 	// Whether `content` is everything the host's content gives. False for a run that did not look at it all (shaders only, a partial
-	// model selection): it then ages and drops no archived program (Materials/ProgramSetArchive.h).
+	// model selection): it then ages and drops no archived program (ORGMaterials/ProgramSetArchive.h).
 	bool completeContent = true;
 	bool knownUsage = true; // the archive's programs and the runtimes' usage files
 	// The registries to compile against (empty: ContentProgramProviders()). Content compiles against the first; a known program
 	// against each in turn until one gives its identity (a runtime that registered fewer libraries linked fewer names).
-	std::vector<std::shared_ptr<const slab::mg::ProviderRegistry>> providers;
+	std::vector<std::shared_ptr<const org::materials::graph::ProviderRegistry>> providers;
 };
 
 struct ContentMaterialPrograms {
@@ -158,7 +158,7 @@ struct ContentProgramIdentity {
 	uint64_t program = 0;
 	uint64_t familyMaximal = 0;
 	std::string familyFunction;
-	std::string coverageClass; // the program's coverage class (slab::mg::CoverageClassName)
+	std::string coverageClass; // the program's coverage class (org::materials::graph::CoverageClassName)
 	std::string error; // why it did not compile
 };
 ContentProgramIdentity IdentifyContentProgram(const MaterialProgramContent& content);
@@ -167,7 +167,7 @@ ContentProgramIdentity IdentifyContentProgram(const MaterialProgramContent& cont
 std::string MaterialProgramArchiveProblem();
 // The content programs' provider registry as registered now (the renderer's own first): a host snapshots it before and after
 // registering each opt-in provider library, for MaterialProgramPreprocess::providers.
-std::shared_ptr<const slab::mg::ProviderRegistry> ContentProgramProviderSnapshot();
+std::shared_ptr<const org::materials::graph::ProviderRegistry> ContentProgramProviderSnapshot();
 
 // Ends a batch of the requests above: saves the shader store's index and logs one line, which this returns, giving what
 // every request so far cost and why anything was not a plain hit. The store evicts when it opens (over

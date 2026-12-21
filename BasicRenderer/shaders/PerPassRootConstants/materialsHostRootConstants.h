@@ -2,7 +2,7 @@
 #define MATERIALS_HOST_ROOT_CONSTANTS_H
 
 // The program host's root constants in the material evaluation passes (Integrations/Materials/Evaluation), beside the module
-// classification's (Materials/RootConstants/materialClassifyRootConstants.h) and CLod's fetch and resolve constants
+// classification's (ORGMaterials/RootConstants/materialClassifyRootConstants.h) and CLod's fetch and resolve constants
 // (CLod/RootConstants/clodFetchRootConstants.h, clodMaterialResolveRootConstants.h). BrMaterialEvaluation.cpp static_asserts
 // that the four ranges do not overlap. Shared by C++ and HLSL; visUtilRootConstants.h includes it.
 #ifdef __cplusplus

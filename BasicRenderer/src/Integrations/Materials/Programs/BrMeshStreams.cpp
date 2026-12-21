@@ -9,7 +9,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "SlabCore/MaterialHlsl.h"
+#include <ORGMaterials/Graph/MaterialHlsl.h>
 
 namespace br::render {
 
@@ -56,7 +56,7 @@ namespace br::render {
 			if (streams == registry.rows.end()) return;
 			std::string missing;
 			for (const std::string& name : streams->second.names) {
-				const uint32_t id = slab::mg::HlslInputId(name);
+				const uint32_t id = org::materials::graph::HlslInputId(name);
 				if (std::none_of(t.named.begin(), t.named.end(), [&](const auto& entry) { return entry.first == id; }))
 					missing += (missing.empty() ? "" : ", ") + name;
 			}
@@ -77,7 +77,7 @@ namespace br::render {
 	void SetBrMeshStreams(uint32_t meshTemplateIndex, std::span<const std::string> setNames, std::span<const uint32_t> materialRows, uint64_t meshId) {
 		Template next;
 		for (uint32_t set = 0; set < setNames.size(); ++set) {
-			if (BrIsNamedAttributeSet(setNames[set])) next.named.emplace_back(slab::mg::HlslInputId(setNames[set]), set);
+			if (BrIsNamedAttributeSet(setNames[set])) next.named.emplace_back(org::materials::graph::HlslInputId(setNames[set]), set);
 		}
 		next.materialRows.assign(materialRows.begin(), materialRows.end());
 		next.meshId = meshId;
@@ -104,7 +104,7 @@ namespace br::render {
 		// The wanted names: a name joins with its first row and leaves with its last.
 		const auto adjust = [&](const std::vector<std::string>& names, int delta) {
 			for (const std::string& name : names) {
-				const uint32_t id = slab::mg::HlslInputId(name);
+				const uint32_t id = org::materials::graph::HlslInputId(name);
 				uint32_t& count = registry.wanted[id];
 				if (delta > 0) {
 					if (count++ == 0u) ++registry.revision;

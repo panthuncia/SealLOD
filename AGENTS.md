@@ -74,7 +74,7 @@ into `TerrainShaders/`. BasicRenderer keeps the material rows (`src/Terrain/Resi
 `shaders/host/terrain/terrain_textures.hlsli` over its texture streaming, adapts samples in `shaders/Include/materials/terrainMaterial.hlsli`,
 and its C++ side is `src/Integrations/Terrain/`. `Plugins/Materials/` (the ORG-Materials submodule, split out with its history on 2026-12-20) is the materials module
 ([plan](docs/material/Materials_Module_Plan.md)): SlabCore (`Plugins/Materials/SlabCore/`), the program model, GPU rows, surface
-contract, closure-lighting declarations and the classification/evaluation passes (`ORGMaterials::Materials`, `Materials/*.h`), and
+contract, closure-lighting declarations and the classification/evaluation passes (`ORGMaterials::Materials`, `<ORGMaterials/...>`, namespace `org::materials`; `detail/` headers are the module's own), and
 the closure, surface and material-input HLSL, staged into `MaterialsShaders/`; BR implements its host interfaces in
 `shaders/host/materials/`.
 Each has a boundary audit (`DepthPyramidModuleBoundaryAudit`, `StochasticModuleBoundaryAudit`, `TerrainModuleBoundaryAudit`,
