@@ -2315,7 +2315,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     ids.push_back("Materials");
     epochs["Materials"] = br::render::kNoFrameEpoch;
     makers["Materials"] = [module = m_materialsModule]() -> ExtensionPtr {
-        return module ? org::modules::facade::MakeExtension(module) : nullptr;
+        return module ? org::materials::MakeExtension(module) : nullptr;
     };
 
     auto& persistent = *m_producerPersistentState;

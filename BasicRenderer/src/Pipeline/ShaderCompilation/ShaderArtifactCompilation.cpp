@@ -118,14 +118,37 @@ void br::assets::PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderIn
 	PSOManager::GetInstance().PrecompileShaderBundleArtifact(shaderInfoBundle);
 }
 
+namespace {
+
+std::optional<org::materials::graph::CompileOptions> ProgramOptionsNamed(const std::string& name);
+
+// Which program files the replay below compiles: the archive's and the usage files' programs, identified without a shader compiler
+// (D216). Programs only the content of this run gives are not known yet; RecompileRecordedPasses compiles their skipped lines.
+::org::materials::KnownProgramFiles JudgeRecordedPrograms()
+{
+	::org::materials::WarmCacheHost host;
+	host.options = ProgramOptionsNamed;
+	host.registries.push_back(br::render::ContentProgramProviders());
+	if (const auto* proxy = br::render::BrMaterialProxyProgram()) host.proxy = &proxy->source;
+	host.parallelFor = [](std::size_t count, const std::function<void(std::size_t)>& body) {
+		TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileRecordedShaderArtifacts::Programs", count, body);
+	};
+	return ::org::materials::JudgeKnownPrograms(br::render::BrMaterialProgramSources(), host);
+}
+
+} // namespace
+
 br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifacts()
 {
 	RecordedShaderArtifacts result;
 	// Program bundles name generated files that the runtime which recorded them wrote under its own folder; the archive beside
 	// the manifest brings them here first (BrMaterialPrograms.h).
 	result.restoredProgramSources = br::render::RestoreArchivedMaterialProgramSources();
+	const auto known = JudgeRecordedPrograms();
+	if (!known.unjudged.empty()) spdlog::info("Compile manifest replay: every recorded program is taken as current: {}", known.unjudged);
 	const auto replay = PSOManager::GetInstance().PrecompileRecordedShaderBundles();
 	result.resolved = replay.resolved;
+	result.skippedPrograms = replay.unwanted;
 	result.sourceNotArchived = replay.sourceMissing;
 	result.failed = replay.failed;
 
@@ -796,6 +819,9 @@ void RecompileRecordedPasses(const ::org::materials::WarmCachePlan& plan, br::as
 			br::render::kMaterialDisplacementDispatchDefine, plan.displacement->defineValue);
 	}
 
+	// Lines the replay skipped, of programs it could not know: this run's content gives them (their files are written by now).
+	result.skippedBundles = PSOManager::GetInstance().CompileSkippedRecordedShaderBundles();
+
 	// Known programs whose file was another generator's: a recorded pipeline that includes the old file (a contributor's
 	// pass names its program's file and namespace; no program bin of the preprocess's covers it) compiled again with the new one,
 	// so the runtime that registers the program again finds its pipelines compiled.
@@ -907,6 +933,7 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 		derivedFailures.size(), archiveWritten ? "" : " (not written)", generation, content, archived, usage, usageUnreadable, knownCompiled,
 		notReproduced, dropped, archiveRejected.empty() ? std::string() : "; the previous archive was another build's: " + archiveRejected) +
 		std::format("; {} known programs renamed, {} recorded bundles compiled with their new files", renamedPrograms, renamedBundles) +
+		std::format("; {} recorded bundles the replay had skipped", skippedBundles) +
 		std::format("; terrain RVT land bake: {} bundles compiled ({} as recorded)", terrainBakeBundles, terrainBakeBundlesRecorded) +
 		std::format("; {} generated files nothing names deleted", prunedFiles);
 }
@@ -914,9 +941,10 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 std::string br::assets::RecordedShaderArtifacts::Describe() const
 {
 	return std::format("{} resolved; {} generated program sources restored from the archive; {} dropped because their program "
-		"source was not archived (recorded by an older build); {} dropped because they no longer compile; {} switchable variants "
+		"source was not archived (recorded by an older build); {} dropped because they no longer compile; {} skipped because no launch is "
+		"known to ask for their programs; {} switchable variants "
 		"(deferred shading, CLod deep visibility resolve, terrain material evaluation), {} did not compile",
-		resolved, restoredProgramSources, sourceNotArchived, failed, switchableVariants, switchableFailed);
+		resolved, restoredProgramSources, sourceNotArchived, failed, skippedPrograms, switchableVariants, switchableFailed);
 }
 
 std::shared_ptr<const org::materials::graph::ProviderRegistry> br::assets::ContentProgramProviderSnapshot()

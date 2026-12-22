@@ -868,14 +868,32 @@ void br::UnregisterShaderIncludePrefix(std::string_view prefix)
 
 namespace {
 
-struct RetiredSourceChecks {
+// Checks of the generated files under an include prefix, by prefix.
+struct GeneratedSourceChecks {
     std::mutex mutex;
     std::vector<std::pair<std::string, std::function<bool(const std::filesystem::path&)>>> checks;
+
+    void Set(std::string_view prefix, std::function<bool(const std::filesystem::path&)> replacement)
+    {
+        std::scoped_lock lock(mutex);
+        for (auto& [existing, check] : checks) {
+            if (existing != prefix) continue;
+            check = std::move(replacement);
+            return;
+        }
+        checks.emplace_back(std::string(prefix), std::move(replacement));
+    }
 };
 
-RetiredSourceChecks& GetRetiredSourceChecks()
+GeneratedSourceChecks& GetRetiredSourceChecks()
 {
-    static RetiredSourceChecks checks;
+    static GeneratedSourceChecks checks;
+    return checks;
+}
+
+GeneratedSourceChecks& GetUnwantedSourceChecks()
+{
+    static GeneratedSourceChecks checks;
     return checks;
 }
 
@@ -883,14 +901,12 @@ RetiredSourceChecks& GetRetiredSourceChecks()
 
 void br::RegisterRetiredSourceCheck(std::string_view prefix, std::function<bool(const std::filesystem::path&)> retired)
 {
-    auto& registry = GetRetiredSourceChecks();
-    std::scoped_lock lock(registry.mutex);
-    for (auto& [existing, check] : registry.checks) {
-        if (existing != prefix) continue;
-        check = std::move(retired);
-        return;
-    }
-    registry.checks.emplace_back(std::string(prefix), std::move(retired));
+    GetRetiredSourceChecks().Set(prefix, std::move(retired));
+}
+
+void br::RegisterUnwantedSourceCheck(std::string_view prefix, std::function<bool(const std::filesystem::path&)> unwanted)
+{
+    GetUnwantedSourceChecks().Set(prefix, std::move(unwanted));
 }
 
 // A device rejected bytecode the store returned: drop that artifact, so the next request builds it from source.
@@ -1878,15 +1894,15 @@ std::string MissingGeneratedInclude(const RecordedShaderBundle& recorded)
     return {};
 }
 
-// A generated include a recorded line names that this build no longer makes (br::RegisterRetiredSourceCheck): a define whose value
-// is a quoted path under a prefix with a check that says so. Empty when there is none. Each file is checked once per replay.
-class RetiredGeneratedIncludes {
+// A generated include a recorded line names that a registered check takes: one this build no longer makes
+// (br::RegisterRetiredSourceCheck), or one no launch asks for (br::RegisterUnwantedSourceCheck). It is a define whose value is a
+// quoted path under a prefix with a check that says so. Empty when there is none. Each file is checked once per object.
+class CheckedGeneratedIncludes {
 public:
-    // `deleted`: include paths retired whatever the checks say (files about to be deleted).
-    explicit RetiredGeneratedIncludes(const std::vector<std::string>& deleted = {})
+    // `deleted`: include paths taken whatever the checks say (files about to be deleted).
+    explicit CheckedGeneratedIncludes(GeneratedSourceChecks& registry, const std::vector<std::string>& deleted = {})
     {
         for (const std::string& include : deleted) m_known.emplace(include, true);
-        auto& registry = GetRetiredSourceChecks();
         std::scoped_lock lock(registry.mutex);
         m_checks = registry.checks;
     }
@@ -1904,7 +1920,7 @@ public:
                 if (!value.starts_with(prefix)) continue;
                 for (const auto& entry : prefixes) {
                     if (entry.prefix != prefix) continue;
-                    if (Retired(value, entry.directory / value.substr(prefix.size()), check)) return value;
+                    if (Taken(value, entry.directory / value.substr(prefix.size()), check)) return value;
                 }
             }
         }
@@ -1912,16 +1928,16 @@ public:
     }
 
 private:
-    bool Retired(const std::string& value, const std::filesystem::path& file, const std::function<bool(const std::filesystem::path&)>& check)
+    bool Taken(const std::string& value, const std::filesystem::path& file, const std::function<bool(const std::filesystem::path&)>& check)
     {
         {
             std::scoped_lock lock(m_mutex);
             if (const auto found = m_known.find(value); found != m_known.end()) return found->second;
         }
-        const bool retired = check(file);
+        const bool taken = check(file);
         std::scoped_lock lock(m_mutex);
-        m_known.emplace(value, retired);
-        return retired;
+        m_known.emplace(value, taken);
+        return taken;
     }
 
     std::vector<std::pair<std::string, std::function<bool(const std::filesystem::path&)>>> m_checks;
@@ -1936,6 +1952,30 @@ std::unique_ptr<RecordedShaderBundle> RecordedSlotsLibrary(const RecordedShaderB
     auto source = ParseShaderBundle(std::string(kManifestLibrary) + kManifestField + recorded.library->fixedSlots->source);
     if (!source || !source->library) throw std::runtime_error("a recorded library's slots name no library: " + recorded.library->fixedSlots->source);
     return source;
+}
+
+// The include `checked` takes of a recorded line or of the library its slots are from; empty when there is none.
+std::string FindWithSlots(CheckedGeneratedIncludes& checked, const RecordedShaderBundle& recorded)
+{
+    std::string found = checked.Find(recorded);
+    if (found.empty()) {
+        if (const auto source = RecordedSlotsLibrary(recorded)) found = checked.Find(*source);
+    }
+    return found;
+}
+
+// The lines the replay skipped because no launch was known to ask for them. What the content compile then identifies can turn
+// out to be among them: CompileSkippedRecordedShaderBundles takes those. The replay may run beside the content compile, so a line
+// is entered here before it is checked a last time.
+struct SkippedRecordedLines {
+    std::mutex mutex;
+    std::unordered_set<std::string> lines;
+};
+
+SkippedRecordedLines& GetSkippedRecordedLines()
+{
+    static SkippedRecordedLines skipped;
+    return skipped;
 }
 
 // A recorded library compiled as a launch compiles it: one on another library's slots takes them from that library, compiled
@@ -1970,9 +2010,16 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
     std::atomic<std::size_t> failed{ 0 };
     std::atomic<std::size_t> sourceMissing{ 0 };
     std::atomic<std::size_t> retired{ 0 };
-    std::string firstRetired;
-    std::mutex firstRetiredMutex;
-    RetiredGeneratedIncludes retiredIncludes;
+    std::atomic<std::size_t> unwanted{ 0 };
+    std::string firstRetired, firstUnwanted;
+    std::mutex firstMutex;
+    CheckedGeneratedIncludes retiredIncludes(GetRetiredSourceChecks());
+    CheckedGeneratedIncludes unwantedIncludes(GetUnwantedSourceChecks());
+    {
+        auto& skipped = GetSkippedRecordedLines();
+        std::scoped_lock lock(skipped.mutex);
+        skipped.lines.clear();
+    }
     std::vector<uint8_t> keep(lines.size(), 0);
     const auto compileLibrary = [this](const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines) {
         return CompileShaderLibraryForBackend(info, defines, rhi::Backend::D3D12);
@@ -1985,8 +2032,9 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
             if (!recorded || !recorded->library || !recorded->library->fixedSlots || !sources.insert(recorded->library->fixedSlots->source).second) continue;
             try {
                 const auto source = RecordedSlotsLibrary(*recorded);
-                // A retired line's slot library is not compiled either: only the lines on its slots would read it.
-                if (MissingGeneratedInclude(*source).empty() && retiredIncludes.Find(*recorded).empty() && retiredIncludes.Find(*source).empty())
+                // A skipped line's slot library is not compiled either: only the lines on its slots would read it.
+                if (MissingGeneratedInclude(*source).empty() && FindWithSlots(retiredIncludes, *recorded).empty() &&
+                    FindWithSlots(unwantedIncludes, *recorded).empty())
                     compileLibrary(*source->library, source->bundle.defines);
             }
             catch (const std::exception&) {
@@ -2004,11 +2052,23 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
     std::ranges::stable_partition(order, [&](std::size_t index) { return lines[index].starts_with(libraryLine); });
     const auto replayLine = [&](std::size_t index) {
         const auto recorded = ParseShaderBundle(lines[index]);
-        std::string retiredInclude;
+        std::string retiredInclude, unwantedInclude;
         if (recorded) {
-            retiredInclude = retiredIncludes.Find(*recorded);
-            if (retiredInclude.empty()) {
-                if (const auto source = RecordedSlotsLibrary(*recorded)) retiredInclude = retiredIncludes.Find(*source);
+            retiredInclude = FindWithSlots(retiredIncludes, *recorded);
+            if (retiredInclude.empty()) unwantedInclude = FindWithSlots(unwantedIncludes, *recorded);
+            if (!unwantedInclude.empty()) {
+                auto& skipped = GetSkippedRecordedLines();
+                {
+                    std::scoped_lock lock(skipped.mutex);
+                    skipped.lines.insert(lines[index]);
+                }
+                // Wanted since, by a content compile that has already taken the skipped lines: then nobody else compiles this one.
+                CheckedGeneratedIncludes now(GetUnwantedSourceChecks());
+                unwantedInclude = FindWithSlots(now, *recorded);
+                if (unwantedInclude.empty()) {
+                    std::scoped_lock lock(skipped.mutex);
+                    skipped.lines.erase(lines[index]);
+                }
             }
         }
         if (!retiredInclude.empty()) {
@@ -2017,8 +2077,19 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
             // programs, which read it; PruneRetiredRecordedShaderBundles drops it after them.
             keep[index] = 1;
             if (retired.fetch_add(1, std::memory_order_relaxed) == 0u) {
-                std::scoped_lock lock(firstRetiredMutex);
+                std::scoped_lock lock(firstMutex);
                 firstRetired = retiredInclude;
+            }
+        }
+        else if (!unwantedInclude.empty()) {
+            // Recorded by a launch whose program no launch is known to ask for any more: another text of a program this build
+            // names differently, or one neither the program-set archive, a usage file nor a recent launch names. Kept: the renames
+            // read it, CompileSkippedRecordedShaderBundles compiles it when the content turns out to give it, and it goes with
+            // its file (PruneRetiredRecordedShaderBundles).
+            keep[index] = 1;
+            if (unwanted.fetch_add(1, std::memory_order_relaxed) == 0u) {
+                std::scoped_lock lock(firstMutex);
+                firstUnwanted = unwantedInclude;
             }
         }
         else if (recorded) {
@@ -2071,12 +2142,52 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
         spdlog::info("Compile manifest replay: {} of {} recorded lines skipped: they name generated files this build no longer makes (such as '{}')",
             retired.load(), lines.size(), firstRetired);
     }
-    return { resolved.load(), sourceMissing.load(), failed.load(), retired.load() };
+    if (unwanted.load() != 0u) {
+        spdlog::info("Compile manifest replay: {} of {} recorded lines skipped: they name generated files no launch is known to ask for (such as '{}')",
+            unwanted.load(), lines.size(), firstUnwanted);
+    }
+    return { resolved.load(), sourceMissing.load(), failed.load(), retired.load(), unwanted.load() };
+}
+
+std::size_t PSOManager::CompileSkippedRecordedShaderBundles()
+{
+    std::vector<std::string> wanted;
+    {
+        CheckedGeneratedIncludes unwantedIncludes(GetUnwantedSourceChecks());
+        auto& skipped = GetSkippedRecordedLines();
+        std::scoped_lock lock(skipped.mutex);
+        std::erase_if(skipped.lines, [&](const std::string& line) {
+            const auto recorded = ParseShaderBundle(line);
+            if (!recorded || !FindWithSlots(unwantedIncludes, *recorded).empty()) return false;
+            wanted.push_back(line);
+            return true;
+        });
+    }
+    std::ranges::sort(wanted);
+    std::atomic<std::size_t> compiled{ 0 };
+    const auto compileLibrary = [this](const ShaderLibraryInfo& info, const std::vector<DxcDefine>& defines) {
+        return CompileShaderLibraryForBackend(info, defines, rhi::Backend::D3D12);
+    };
+    TaskSchedulerManager::GetInstance().ParallelFor("PSOManager::CompileSkippedRecordedShaderBundles", wanted.size(), [&](std::size_t index) {
+        const auto recorded = ParseShaderBundle(wanted[index]);
+        if (!recorded || !MissingGeneratedInclude(*recorded).empty()) return;
+        try {
+            if (recorded->library) CompileRecordedLibrary(*recorded, compileLibrary);
+            else CompileShadersForBackend(recorded->bundle, rhi::Backend::D3D12);
+            compiled.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (const std::exception& error) {
+            // Stays in the manifest; the next replay drops it if it still does not compile.
+            spdlog::warn("Recorded shader bundle does not compile: {}", error.what());
+        }
+    });
+    if (!wanted.empty()) spdlog::info("Compile manifest replay: {} skipped lines compiled after all: the content gives their programs", compiled.load());
+    return compiled.load();
 }
 
 std::size_t PSOManager::PruneRetiredRecordedShaderBundles(const std::vector<std::string>& deletedIncludes)
 {
-    RetiredGeneratedIncludes retiredIncludes(deletedIncludes);
+    CheckedGeneratedIncludes retiredIncludes(GetRetiredSourceChecks(), deletedIncludes);
     auto& manifest = GetShaderBundleManifest();
     std::scoped_lock lock(manifest.mutex);
     std::vector<std::string> lines;

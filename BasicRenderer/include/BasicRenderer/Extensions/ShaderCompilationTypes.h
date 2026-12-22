@@ -98,6 +98,10 @@ void UnregisterShaderIncludePrefix(std::string_view prefix);
 // (PSOManager::PrecompileRecordedShaderBundles) skips a recorded pipeline whose defines name such a file, since no launch of
 // this build requests it again; the line stays in the manifest. One check per prefix; registering again replaces it.
 void RegisterRetiredSourceCheck(std::string_view prefix, std::function<bool(const std::filesystem::path&)> retired);
+// The same for files no launch is known to ask for, though this build could still make them (a program nothing names any more, or
+// another text of one). The answer may change to "wanted" while the process identifies its content; the replay's skipped lines are
+// then compiled (PSOManager::CompileSkippedRecordedShaderBundles).
+void RegisterUnwantedSourceCheck(std::string_view prefix, std::function<bool(const std::filesystem::path&)> unwanted);
 
 // The renderer's own prefixes (src/Integrations/BrModuleShaderRoots.cpp): the shader roots of the modules it links (CLod, the
 // VSM, transparency, terrain, stochastic lighting, CORTAO, the depth pyramid), each module's prefix for the renderer's

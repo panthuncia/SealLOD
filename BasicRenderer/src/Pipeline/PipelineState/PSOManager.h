@@ -116,8 +116,14 @@ public:
         // Lines skipped, not compiled, because a generated include they name is one this build no longer makes
         // (br::RegisterRetiredSourceCheck): kept in the manifest until PruneRetiredRecordedShaderBundles.
         std::size_t retired = 0;
+        // Lines skipped, not compiled, because no launch is known to ask for a generated include they name
+        // (br::RegisterUnwantedSourceCheck): kept, and compiled by CompileSkippedRecordedShaderBundles if one turns out to.
+        std::size_t unwanted = 0;
     };
     RecordedShaderReplay PrecompileRecordedShaderBundles(const std::function<void(std::size_t, std::size_t)>& progress = {});
+    // Compiles the lines the last replay skipped as unwanted whose generated includes are wanted now: for an offline compile that
+    // has identified its content's programs since (also while the replay still runs). Returns the lines compiled.
+    std::size_t CompileSkippedRecordedShaderBundles();
     // Drops from the compile manifest the lines the replay skips as retired (above), and those that name `deletedIncludes`
     // (generated files about to be deleted: ProgramSourceStore::PlanPrune), once nothing reads them: the offline compile's last
     // step, after its renames of known programs read their old lines. Returns the lines dropped.

@@ -5,9 +5,8 @@ way Unreal's MegaLights does: each pixel picks a few lights at random in proport
 pick, and a denoiser turns the result into one diffuse and one specular signal. Its cost follows the number of samples,
 not the number of lights.
 
-It is `ShadowingMode::StochasticRayTraced` ([lighting.md](lighting.md) "Shadowing modes"). Measurements, validations and the
-experiments behind the current design are in
-[performance/stochastic-lighting-experiments.md](performance/stochastic-lighting-experiments.md).
+It is `ShadowingMode::StochasticRayTraced` ([lighting.md](lighting.md) "Shadowing modes"). Experiments that
+lost and are no longer in the code: "Rejected experiments" below.
 
 The estimator, denoiser and their resources are a module, `Plugins/StochasticLighting/`
 ([README](../Plugins/StochasticLighting/README.md)). It reads BasicRenderer's lights, surface and shadow rays through three
@@ -213,8 +212,8 @@ reads the froxel, has none.
 **One offset per tile.** `o` comes from a hash of the thread group and the frame, not the pixel. Pixels of a wave that
 share a froxel then draw the same entries, and the wave's index and `LightInfo` loads coincide. Each pixel's `o` is still
 uniform and independent of its other random numbers, which is all the estimate needs; neighbouring pixels' errors are
-correlated within a tile, and the denoiser removes most of that. `STOCHASTIC_DRAW_OFFSET_PER_PIXEL` (0) switches to a
-per-pixel offset (less correlated error, more expensive at high light counts).
+correlated within a tile, and the denoiser removes most of that. A per-pixel offset was tried and
+rejected ("Rejected experiments").
 
 **Retired lights.** The list is read without the froxel, so a slot whose light was removed must stop matching it:
 `LightManager::RemoveLight` writes the slot dark (zero intensity, range 0) under a new generation before freeing it.
@@ -385,7 +384,6 @@ The `#ifndef`-guarded defines can be changed with `pso.recompile` on `Stochastic
 | `STOCHASTIC_VISIBLE_LIST_CAPACITY` | 32 | At most `STOCHASTIC_VISIBLE_LIST_MAX_CAPACITY` (64); `stochasticLightingRootConstants.h`. Also on `Stochastic.Shade.PSO`. |
 | `STOCHASTIC_GUIDING` | 1 | 0 compiles guiding out, as `stochasticLightingGuiding` off does, for A/B within a session. Also on `Stochastic.Shade.PSO`. |
 | `STOCHASTIC_SORTED_SETS` | 1 | 0 takes the set numbers in cyclic order. |
-| `STOCHASTIC_DRAW_OFFSET_PER_PIXEL` | 0 | 1 draws the hidden candidates with a per-pixel offset instead of a per-tile one. |
 | `STOCHASTIC_DEDUPLICATE_RAYS` | 1 | 0 traces one ray per sample. |
 
 Don't put partial unroll hints (`[unroll(n)]`) on the candidate loops without checking the image: DXC leaves the loop rolled
@@ -585,8 +583,7 @@ not unbiased for a finite number of samples, so it reads dark where histories ar
   D = lerp(1, H_X, saturate(H_X / `DENOISE_PAIRED_FLOOR`) · saturate(length / `DENOISE_PAIRED_MIN_LENGTH`)): where the samples have
   found little of the guide's light, it falls back to the normalized output. `DENOISE_PAIRED_MIN_SAMPLES` > 0 takes the
   denominator's weight from the spatial filter's effective sample count instead.
-- It needs the change history free: `DENOISE_CHANGE_DETECT`, `DENOISE_BOUND_CHANGE` or `DENOISE_RECONSTRUCT_MOMENTS` compile pairing
-  out (`DENOISE_PAIRED_AVAILABLE`). It needs the exact guide, which it forces.
+- It needs the exact guide, which it forces.
 
 Channels per path:
 
@@ -596,7 +593,7 @@ Channels per path:
 | noisy specular rgb / a | radiance / 1 | radiance / G / 1 | radiance / G / x_s |
 | history diffuse, specular rgb / a | demodulated radiance / length | Σ a S / Σ a Ĝ / length | same |
 | moments | compressed luminance | of the ratio | same (numerator) |
-| change history r, g / b, a | 0 / 0 (unless a change-history switch) | 0 / log2 Γ | H_X diffuse, specular / log2 Γ |
+| change history r, g / b, a | 0 / 0 | 0 / log2 Γ | H_X diffuse, specular / log2 Γ |
 
 ### The radiance path
 
@@ -606,8 +603,8 @@ drawn hidden lights scaled by M / drawCount): the pixel's unshadowed light this 
 travels in bits 16-29 of the pixel word (log2(1 + B) in 1/512 steps, rounded up), and shading writes it into the noisy diffuse
 alpha. The temporal pass scales the reprojected history down wherever its remodulated luminance exceeds `DENOISE_BOUND_MARGIN` (2)
 times the largest bound in the 5×5 neighbourhood, so light that has left a pixel can't stay there, and light that is still there is
-never held below its unshadowed level. The normalized path doesn't need it (`DENOISE_NORMALIZE_BOUND` 1 applies it there anyway;
-`DENOISE_SKIP_UNUSED_BOUND` skips its loads otherwise).
+never held below its unshadowed level. The normalized path doesn't need it (`DENOISE_SKIP_UNUSED_BOUND`
+skips its loads there).
 
 ### Common steps
 
@@ -705,15 +702,13 @@ Most constants have `#ifndef` guards, so `pso.recompile` can try other values in
 | `DENOISE_SPATIAL_FLOOR_TAP_COUNT` | 4 | The floor's taps: 4, the full plus, or 2, the rotated axis's two ends (a speed option). |
 | `DENOISE_SPATIAL_TAP_COUNT` | 12 | The wide kernel's taps: 12, or 6 (every other Poisson tap; a speed option). |
 | `DENOISE_NORMALIZE_GUIDE_WEIGHTS` | 1 | Normalized, reduced resolution: the reconstruction weights each sample's ratio by the guide where it was taken (a ratio of sums; 0: a mean of ratios, biased). |
-| `DENOISE_NORMALIZE_TEMPORAL_WEIGHTS` | 1 | Normalized: the temporal average weights each frame's ratio by its guide against the history's average guide; 0 when the change history is taken by another switch. |
+| `DENOISE_NORMALIZE_TEMPORAL_WEIGHTS` | 1 | Normalized: the temporal average weights each frame's ratio by its guide against the history's average guide. |
 | `DENOISE_NORMALIZE_GUIDE_RANGE` | 4.0 | The history's average guide is held to at most this many times the frame's (0: no limit). |
 | `DENOISE_NORMALIZE_GUIDE_RANGE_SPECULAR` | = the above | The same for the specular lobe alone. 0 (unlimited) is nearer the reference and less noisy with still lights, but leaves more trail behind fast lights. |
-| `DENOISE_NORMALIZE_BOUND` | 0 | 1: the unshadowed bound also applies in the normalized path (against the history times the output pixel's guide). |
 | `DENOISE_BOUND`, `DENOISE_BOUND_MARGIN` | 1, 2.0 | The radiance path's unshadowed bound and its margin. |
 | `DENOISE_SKIP_UNUSED_BOUND` | 1 | Normalized: the 5×5 loop doesn't load the taps' bounds. |
 | `DENOISE_MIXTURE_TOLERANCE`, `DENOISE_MIXTURE_GAIN` | 0.05, 8 | Light-mixture confidence: c = saturate(1 − gain · max(m − tolerance, 0)). |
 | `DENOISE_MIXTURE_RADIUS` | 2 | `STOCHASTIC_SIGNATURE_LOWRES` 0 only: the tent this frame's per-pixel signatures are averaged under. |
-| `DENOISE_MIXTURE_BILINEAR` | 0 | `STOCHASTIC_SIGNATURE_LOWRES`: the history's block mixture from the nearest block (0) or four bilinearly (1). |
 | `DENOISE_MIXTURE_SHARED`, `DENOISE_MIXTURE_EARLY`, `DENOISE_MIXTURE_KEEP` | 1, 1, 1 | The block confidence broadcast through groupshared words (0: four `WaveActiveMin`), its writer's dependent loads issued before the region load, and the writer keeping its reprojection. All exact. |
 | `DENOISE_STATS_ROW_LOOP` | 1 | The 5×5 statistics' rows as a loop, inner taps unrolled (88 registers instead of 168). Exact. |
 | `DENOISE_SPATIAL_SURFACE_HISTORY` | 1 | The spatial taps' depth and normal from the surface history instead of two textures. Exact. |
@@ -725,25 +720,8 @@ Most constants have `#ifndef` guards, so `pso.recompile` can try other values in
 | `DENOISE_PAIRED_FLOOR` | 0.05 | Paired: below this unshadowed history H_X the denominator slides to 1. |
 | `DENOISE_PAIRED_MIN_LENGTH` | 1.0 | Paired: the history length from which the denominator has its full weight. |
 | `DENOISE_PAIRED_MIN_SAMPLES` | 0 | Paired: above 0, the denominator's weight from the spatial filter's effective sample count, n_eff = (Σw)² / Σ(w² / (2 length − 1)), full from this many. |
-| `DENOISE_PAIRED_SPIKE` | 0 | Paired: 1 scales the unshadowed history with the numerator's when the spike limit binds; 0 the numerator alone. |
 | `DENOISE_DEBUG_PAIR` | unset | On the spatial pass: `StochasticLighting::Diffuse` holds the frame's denoised (r) and noisy (g) total luminance, so one `capture.hdr` pairs them. |
 | `DENOISE_DEBUG_VIEW` | 0 | Views of the denoiser's internals, written by the spatial pass in place of its output (0 compiles them out). 1: as `DENOISE_DEBUG_PAIR`, plus the temporal pass's result before the spatial filter, remodulated (b), and the bound (a). 2: history length, diffuse (r) and specular (g). 3: the per-sample luminance variance the spatial filter gets (r, g) and the same over the history length (b, a). 4: the bound's grip, the reprojected history's remodulated luminance over `DENOISE_BOUND_MARGIN` × the 5×5 largest bound before the clamp (r; above 1 it was scaled by 1 / r) and that bound (g); set it on both denoiser pipelines. 5: the composite unchanged (::Diffuse rgb the denoised total, ::Specular rgb 0) with the noisy luminance in ::Diffuse's alpha and the temporal result in ::Specular's, for captures that include DLSS's output. 6: cross-surface history: ::Diffuse holds the denoised total luminance (r), the share of the reprojected history's weight that passed the depth test but lies off the pixel's plane (g), the temporal result (b) and the noisy luminance (a); set it on both pipelines; the composite is not valid. 7: the paired ratio's denominator: ::Diffuse the unshadowed history H_X before (r, g) and after (b, a) the spatial filter, ::Specular this frame's noisy x and the guide where it was taken (diffuse r, g; specular b, a). 8: as 1 with g the combined confidence (c × c_v). 9: as 8 with g the visibility gradients' c_v alone. |
-
-Other switches, all off by default:
-
-- **Change-aware rectification** (`DENOISE_CHANGE_DETECT`, with `DENOISE_CHANGE_FAST_WEIGHT`, `DENOISE_CHANGE_SIGMA`,
-  `DENOISE_CHANGE_SIGMA_RESET`): the history is shortened where a fast average of the 5×5 neighbourhood's compressed mean has
-  moved from a slow one that follows the history's length, judged in standard deviations of their difference. Its averages live
-  in the change history, so it compiles normalization's temporal weights and pairing out.
-- **`DENOISE_BOUND_CHANGE`** (with `DENOISE_BOUND_CHANGE_TOLERANCE`, 8): the radiance path keeps, in the change history, the bound
-  the history stands for (a running average with the history's own weights). Mode 2 scales the history down by the bound's fall
-  beyond the tolerance; mode 1 cuts the history to `DENOISE_MAX_HISTORY / r`. Takes the change history.
-- **`DENOISE_RECONSTRUCT_MOMENTS`**: reduced resolution, rectification on the reconstructed (4-sample mean) signal's compressed
-  moments, kept in the change history, against the 16 2×2 means of the 5×5 samples; the raw-sample moments stay the noise
-  estimate. Takes the change history.
-- **`DENOISE_REPROJECT_PLANE`** (with `DENOISE_PLANE_TOLERANCE`, 0.01): a reprojection tap also needs last frame's surface on this
-  pixel's plane (geometric normal from this frame's depth, `DenoiseGeometricNormal`), within the tolerance of the view depth.
-  View 6 shows what it would reject.
 
 The guide's switches (`Stochastic.Guide.PSO`):
 
@@ -754,7 +732,6 @@ The guide's switches (`Stochastic.Guide.PSO`):
 | `STOCHASTIC_GUIDE_NEAR_RATIO`, `STOCHASTIC_GUIDE_FAR_RATIO` | 2, 4 | A light within NEAR × the box's half-diagonal of its centre is exact, beyond FAR it is in the far field, linearly between. |
 | `STOCHASTIC_GUIDE_SHARE`, `STOCHASTIC_GUIDE_SHARE_MAX_LIGHTS` | 0.125, 64 | A light carrying at least SHARE of the box's point and spot light (at its centre) is exact, fading to 0 at half that; the test (one more walk) only runs in slots of at most MAX lights. 0: off. |
 | `STOCHASTIC_GUIDE_DEPTH_BINS` | 5 | Depth bins per octave that split a froxel's pixels of one group into separate boxes. |
-| `STOCHASTIC_GUIDE_FAR_SPECULAR` | 0 | The far light's specular: 0 smooth (max(N0 · G, 0.05 \|G\|) / π); 1 the virtual light's through the BRDF. |
 | `STOCHASTIC_GUIDE_SIGNATURE_LOBES` | 2 | The signature's per-light measure with the exact guide. The far-field guide always uses 3, the light's incident radiance. |
 | `STOCHASTIC_GUIDE_NORMAL`, `STOCHASTIC_GUIDE_SHADING_FLOOR` | 0, 0.25 | `STOCHASTIC_GUIDE_FAR_FIELD` 0 only. 1: the guide from the geometric normal (biased: depth normals are noisy at pixel scale). |
 | `STOCHASTIC_GUIDE_FRAGMENT_ALBEDO`, `STOCHASTIC_GUIDE_SKIP_EMPTY_FAR` | 1, 1 | Exact speed-ups: the albedos from the loaded surface, no far-field machinery in groups without a large froxel. |
@@ -774,6 +751,55 @@ Options that trade quality for time, all off by default:
 The guide's registers (2026-11-21, NVPerf, 2560×1600, before P5b.4): 161 a thread with the OpenPBR middle term's walk and the
 far field, 128 with either alone. The middle term was 9% faster than the full OpenPBR BRDF per light (16 lights 0.93 vs 1.03
 ms). Since P5b.4 the guide walks the slab contribution only; its cost and registers have not been measured since.
+
+## Rejected experiments
+
+Tried and removed from the shaders on 2026-12-21; each was a switch that was off by default. The code is in the module's
+history up to its commit 6b4c32f. The figures for the first two are from this document as of BasicRenderer commit 640d25c8, which has the test
+setups. The figures of the next two come from the comments that stood beside the code. For the last five the log of the
+runs (`performance/stochastic-lighting-experiments.md`) was never committed and could not be found: their numbers are lost, and
+the reason given is what the design and the comments say, not a measurement.
+
+- **A draw offset per pixel instead of per tile** (`STOCHASTIC_DRAW_OFFSET_PER_PIXEL`; selection). It takes the correlation out of
+  neighbouring pixels' errors, at the price of the wave's shared loads. *Noise, undenoised:* the error of 16×16 blocks fell from 0.059 to
+  0.047 at 256 lights and 0.077 to 0.053 at 1024; the pixels' own error did not (0.436 to 0.438, 0.534 to 0.559). *Denoised, 1024
+  lights:* still blocks 0.029 to 0.026 at reduced resolution (−12%) and 0.027 to 0.024 at full (−10%); in motion 0.053-0.056 to 0.047
+  reduced, 0.092 to 0.093 full. *Cost:* the sample pass 5.77 to 6.35 ms at 1024 lights (3.49 to 3.54 at 16); in the earlier, undenoised
+  setup 13.53 to 16.06 ms at 1024 and 16.04 to 20.23 at 4096. The denoiser removes most of what it gains, so it was not worth 10-25% of
+  the pass.
+- **The history held to the change of its bound** (`DENOISE_BOUND_CHANGE`, `DENOISE_BOUND_CHANGE_TOLERANCE`; radiance path). A running average, in the
+  change history, of the unshadowed bound the history stands for. Mode 2 scaled the history down by the bound's fall beyond the tolerance, so a
+  light that left took its share along; mode 1 cut the history's length instead, and had little effect alone.
+
+  | Variant | Displayed / input, moving | Excess | Deficit | Stuck blocks | Age p95 | Still lights, displayed |
+  |---|---|---|---|---|---|---|
+  | No bound | 1.04 | 0.127-0.132 | 0.088-0.090 | 0.7% | 17-23 | 0.991 |
+  | Bound (what the radiance path does) | 0.97-0.99 | 0.072-0.086 | 0.094-0.105 | 0.26-0.73% | 17-27 | 0.990 |
+  | Mode 2, tolerance 8 | 0.93-0.94 | 0.050-0.052 | 0.114-0.117 | 0.14% | 11-12 | 0.983 |
+  | Mode 2, tolerance 4 | 0.88-0.92 | 0.030-0.054 | 0.129-0.153 | 0.06-0.13% | 6-8 | 0.974 |
+
+  A trade, not a gain: a third less excess and half the stuck blocks, for an image 6% darker in motion and 0.7% with still lights. The bound is noisy
+  near hot spots (a 5×5 maximum by a 1/d² peak swings by more than 2×), and every dip that is scaled darkens the history for good: at tolerance 1.25 still
+  lights fell to 0.85 of the input (linear), at 2 to 0.89. The normalized path, the default, does not use the bound.
+- **Rectification on the reconstructed signal's moments** (`DENOISE_RECONSTRUCT_MOMENTS`; reduced resolution). The 4-sample mean's compressed moments, kept in
+  the change history, against the 16 2×2 means of the 5×5 samples; the raw samples' moments stayed the noise estimate. Alone it was neutral on trails and
+  0.25% brighter with still lights. With receiver-weighted statistics (`DENOISE_RECEIVER_STATS`, the default) rectification became too lax: in the
+  moving-light scene without variation the excess rose 57% and the stuck blocks 64%.
+- **Reprojection taps on the pixel's plane** (`DENOISE_REPROJECT_PLANE`). A tap also needed last frame's surface within `DENOISE_PLANE_TOLERANCE` (0.01) of the
+  plane through this pixel (`DenoiseGeometricNormal`). It halved the stuck blocks of the sweep, but added slow noise with still lights (32×32 blocks +5%)
+  and in camera flight (paired 32×32 differences +29%); at a tolerance of 0.03 most of the gain was gone too. View 6 still shows what it would
+  reject.
+- **Change-aware rectification** (`DENOISE_CHANGE_DETECT`, with `DENOISE_CHANGE_FAST_WEIGHT`, `_SIGMA`, `_SIGMA_RESET`). The history was shortened where a fast
+  average of the neighbourhood's compressed mean had moved from a slow one, in standard deviations of their difference. Its averages took the change history,
+  so it excluded normalization's temporal weights and the paired ratio, which are the default and need it.
+- **The spike limit on the paired ratio's denominator too** (`DENOISE_PAIRED_SPIKE`). Where the limit bound, the unshadowed history H_X was scaled with the
+  numerator. The numerator alone is scaled today.
+- **The previous block mixture read bilinearly** (`DENOISE_MIXTURE_BILINEAR`). Four blocks of the light-mixture history instead of the nearest one, for a
+  confidence that is one value per 4×4 block anyway: three more loads.
+- **The unshadowed bound in the normalized path** (`DENOISE_NORMALIZE_BOUND`), against the history times the output pixel's guide. The ratio to the guide
+  already falls with the light that left, so there is nothing for the bound to catch, and it costs the bound's 25 loads (`DENOISE_SKIP_UNUSED_BOUND`).
+- **The far field's specular through the BRDF** (`STOCHASTIC_GUIDE_FAR_SPECULAR` 1). The virtual light's own highlight instead of the smooth term: one highlight
+  where the real lights have many, which the ratio then carries into the image.
 
 ## Shading convention
 

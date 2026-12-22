@@ -34,6 +34,7 @@ struct RecordedShaderArtifacts {
 	std::size_t restoredProgramSources = 0; // archived program files copied here before the replay
 	std::size_t sourceNotArchived = 0;      // lines dropped: their generated source was never archived (an older build's)
 	std::size_t failed = 0;                 // lines dropped: they no longer compile
+	std::size_t skippedPrograms = 0;        // lines not compiled: no launch is known to ask for their programs (kept)
 	std::size_t switchableVariants = 0;     // the fixed list's variants resolved
 	std::size_t switchableFailed = 0;       // of them, those that did not compile
 	// "N resolved, ..." for a tool's own output, whatever its log level.
@@ -105,6 +106,8 @@ struct ContentMaterialPrograms {
 	// the new one (a contributor's pass).
 	std::size_t renamedPrograms = 0;
 	std::size_t renamedBundles = 0;
+	// Recorded bundles the replay (PrecompileRecordedShaderArtifacts) skipped as nobody's, compiled here since the content gives their programs.
+	std::size_t skippedBundles = 0;
 	std::string archiveRejected;     // why the archive's compiled side was not this build's (its sources were still compiled)
 	uint32_t generation = 0;         // the archive's generation written
 	bool archiveWritten = false;

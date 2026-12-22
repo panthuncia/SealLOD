@@ -149,7 +149,8 @@ sampling pass and forward `ShaderDefines`; implement `terrain_textures.hlsli` (5
 - **Stochastic's denoiser is 1905 lines with a 749-line entry point.** Experiments that lost are still in it, off by default:
   `DENOISE_CHANGE_DETECT`, `BOUND_CHANGE`, `RECONSTRUCT_MOMENTS`, `REPROJECT_PLANE`, `PAIRED_SPIKE`, `MIXTURE_BILINEAR`,
   `NORMALIZE_BOUND`; in the guide `FAR_SPECULAR`; in selection `DRAW_OFFSET_PER_PIXEL`. Outside the shaders each is named only in
-  `docs/stochastic_lighting.md`. The first three alone govern 21 `#if` lines.
+  `docs/stochastic_lighting.md`. The first three alone govern 21 `#if` lines. (Removed 2026-12-21; results in `docs/stochastic_lighting.md`,
+  "Rejected experiments".)
 - **Helpers copied between packages.** Cone sampling and its basis in `stochasticCommon.hlsli:160-186` are the code of BR's
   `lightModel.hlsli:104-127`. The same basis (Duff) also appears in Materials, VSM, CLod and `environmentBright.hlsli`.
   Octahedral packing: Hair, Materials (twice), BR, Stochastic. `terrainParallax.hlsli` says it is a copy of BR's `parallax.hlsli`.

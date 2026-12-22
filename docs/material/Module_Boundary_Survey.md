@@ -4,6 +4,9 @@ Surveyed 2026-12-11, after OP5 stage 14f, read-only. Owner decisions taken the s
 act on it are in [Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md) §11.1. The resource design that decision R2
 asked for is [Module_Resource_Ownership.md](Module_Resource_Ownership.md).
 
+**2026-12-22:** nothing uses ORGModuleServices' facade any more, and its `dev` has removed it. Materials and BasicRenderer, its last users, add modules through ORG's own
+extension API (`IRenderGraphExtension`, `ModuleManifest`, `ModuleBindings`). What this document says about `facade::` types is history.
+
 Paths are relative to the BasicRenderer repository. `host/` means `BasicRenderer/shaders/host/` and `Inc/` means
 `BasicRenderer/shaders/Include/`. Line numbers are as of the survey and will drift.
 

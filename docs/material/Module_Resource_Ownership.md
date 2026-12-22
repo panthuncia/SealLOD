@@ -5,6 +5,9 @@ the recommendation (§5) as plan OD21. The plan stages that carry it out are OP6
 [Materials_Overhaul_Plan.md](Materials_Overhaul_Plan.md) §11.1. OP6b.1 is done (2026-12-11); §7 lists where it departs
 from this design.
 
+**2026-12-22:** nothing uses ORGModuleServices' facade any more, and its `dev` has removed it. Materials and BasicRenderer, its last users, add modules through ORG's own
+extension API (`IRenderGraphExtension`, `ModuleManifest`, `ModuleBindings`). What this document says about `facade::` types is history.
+
 The owner's goals, in order:
 
 1. **A simple application interface.** An app that does not care how a module's buffers are made should not have to make

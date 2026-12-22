@@ -307,6 +307,9 @@ namespace br::render {
 		// skips the pipelines that name them (they are never requested again).
 		static const bool retiredCheck = [] {
 			br::RegisterRetiredSourceCheck(org::materials::graph::kProgramsIncludePrefix, &::org::materials::ProgramSourceStore::Retired);
+			// And those of programs nothing asks for any more, once a preprocess has judged them (JudgeKnownPrograms).
+			br::RegisterUnwantedSourceCheck(org::materials::graph::kProgramsIncludePrefix,
+				[](const std::filesystem::path& file) { return !store.Current(file); });
 			return true;
 		}();
 		(void)retiredCheck;
