@@ -40,7 +40,7 @@ See [renderer boundaries](docs/renderer-architecture.md) for the ownership contr
 | `Scene/`, `Animation/`, `Terrain/` | Ingestion, object/view state, skeletons and pose, and terrain residency. |
 | `Assets/` | Format adapters, geometry representations/processing, textures, and caches. |
 | `Pipeline/` | Recipes, shader compilation and pipeline state. |
-| `Integrations/Materials/` | BasicRenderer's side of the materials module ([plan](docs/material/Materials_Module_Plan.md)): description lowering to `slab::SlabGraph`, the material store and row publication with texture gating (`Store/`), the slab table upload (`Slab/`) and the evaluation adapter (`Evaluation/`: options, program defines). The model, the evaluation passes and the closure HLSL are the module's (`Plugins/Materials/`). Texture streaming is `Assets/Textures/Streaming/`. |
+| `Integrations/Materials/` | BasicRenderer's side of the materials module ([plan](docs/material/Materials_Module_Plan.md)): description lowering to `org::materials::slab::SlabGraph`, the material store and row publication with texture gating (`Store/`), the slab table upload (`Slab/`) and the evaluation adapter (`Evaluation/`: options, program defines). The model, the evaluation passes and the closure HLSL are the module's (`Plugins/Materials/`). Texture streaming is `Assets/Textures/Streaming/`. |
 | `Lighting/`, `PostProcessing/` | Feature-owned CPU state, integration, and passes. |
 | `Diagnostics/` | Telemetry, debug rendering, and menu implementation. |
 

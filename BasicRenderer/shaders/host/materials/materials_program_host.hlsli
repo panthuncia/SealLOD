@@ -19,9 +19,9 @@
 // Inputs: positions, normals, the tangent frames of UV sets 0-3, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their
 // name (SlabCore GeometricName), with screen gradients for positions and UVs. The view direction (Vworld, MaterialX
 // viewdirection) is from the main camera (PerFrameBuffer.mainCameraIndex in the camera buffer) to the sample. Host-named
-// renderer values (BrMaterialPrograms.cpp ContentProgramProviders): br.parallax_scale is PerFrameBuffer's object parallax height
-// scale times the height fade at the sample's distance, 0 when parallax is off or past the fade's end; br.parallax_fade is the
-// fade (the march's step cap follows it), as the fixed path's parallax computed them; br.displacement_scale and
+// renderer values (BrMaterialPrograms.cpp ContentProgramProviders): orgm.parallax_scale is PerFrameBuffer's object parallax height
+// scale times the height fade at the sample's distance, 0 when parallax is off or past the fade's end; orgm.parallax_fade is the
+// fade (the march's step cap follows it), as the fixed path's parallax computed them; orgm.displacement_scale and
 // terrain.displacement_scale are PerFrameBuffer's object and terrain Reyes displacement scales. Time is PerFrameBuffer.materialTimeSeconds (seconds since
 // start, wrapped at 16384 s); frame is PerFrameBuffer.frameIndex. Per-frame (material.*) records come from the program table
 // by instance row; per-instance (instance.*) records by the object's stable scene id (its instance transform row's) and the program.

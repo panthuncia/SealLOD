@@ -20,12 +20,12 @@ fixture's material identity is its file name. Standard library only; the outputs
     specular_tint_sphere.glb  white dielectric, KHR_materials_specular colour (1, 0.3, 0.3): a red-tinted dielectric reflection
     unlit_panel.glb        upright quad, KHR_materials_unlit, orange (0.9, 0.4, 0.1): its colour regardless of lighting
     sheen_sphere.glb       red_dielectric with KHR_materials_sheen colour 0.9, roughness 0.5 (the slab fuzz layer, P5b.1)
-    glint_sphere.glb       gold metal, roughness 0.4, BR_materials_glint density 2e7 per UV area, alpha* 0.02 (P5b.2): sparse
+    glint_sphere.glb       gold metal, roughness 0.4, ORG_materials_glint density 2e7 per UV area, alpha* 0.02 (P5b.2): sparse
                            glints, about 40 candidate facets in a pixel's footprint 3 m away
     glint_dense_sphere.glb the same at density 2e12: the dense limit, which renders as metal_r40
     glint_coat_sphere.glb  glint_sphere under KHR_materials_clearcoat 1, roughness 0.05: glints beneath a coat
     clay_sphere.glb        orange-tan dielectric (0.8, 0.5, 0.3), roughness 0.5: the base of the registered-kind spheres
-    kind_clay_sphere.glb   clay_sphere with BR_materials_kind EXTERNAL_DIFFUSE, sigma 1 (P5b.5): the example kind registered
+    kind_clay_sphere.glb   clay_sphere with ORG_materials_kind EXTERNAL_DIFFUSE, sigma 1 (P5b.5): the example kind registered
                            from outside the materials module (the demo registers it at startup); a rough diffuse with no specular
     kind_tinted_sphere.glb the same, sigma 0.3 and tint (0.4, 1, 1); in a host that does not register it, both render as clay_sphere
     transmission_sphere.glb  white dielectric, KHR_materials_transmission 1 + KHR_materials_volume: opaque (P5.2 records it
@@ -307,7 +307,7 @@ def box(width, height, depth):
 
 
 def subsurface_fixtures(here):
-    """OP10.6's volumetric subsurface (Subsurface.cs): subsurface/<object>.glb with BR_materials_subsurface (weight 1), and
+    """OP10.6's volumetric subsurface (Subsurface.cs): subsurface/<object>.glb with ORG_materials_subsurface (weight 1), and
     <object>_fallback.glb, the same object with the local fallback as a plain material (base colour A, the subsurface's albedo).
     Closed, single-sided meshes (the path tracer's random walk runs inside them). slab: a thick box, 0.8 x 0.45 x 0.6 m, A (0.8,
     0.5, 0.3), mean free path (6, 3, 1.5) mm: thick against its mean free path, so the walk's energy is the fallback's (the
@@ -316,7 +316,7 @@ def subsurface_fixtures(here):
     out = here / "subsurface"
     out.mkdir(exist_ok=True)
     written = []
-    ext = "BR_materials_subsurface"
+    ext = "ORG_materials_subsurface"
     objects = {
         "slab": (box(0.8, 0.45, 0.6), (0.8, 0.5, 0.3), (0.006, 0.003, 0.0015), 0.0, 0.5),
         "sphere": (sphere(0.3), (0.9, 0.6, 0.4), (0.12, 0.06, 0.03), 0.3, 0.4),
@@ -1617,23 +1617,23 @@ def main():
     sheen = pbr((0.7, 0.08, 0.05), 0.5, 0.0)
     sheen["extensions"] = {"KHR_materials_sheen": {"sheenColorFactor": [0.9, 0.9, 0.9], "sheenRoughnessFactor": 0.5}}
     emit("sheen_sphere.glb", ball, sheen, extensions_used=("KHR_materials_sheen",))
-    # BR_materials_glint (P5b.2).
+    # ORG_materials_glint (P5b.2).
     for file, density, coated in (("glint_sphere.glb", 2.0e7, False), ("glint_dense_sphere.glb", 2.0e12, False),
                                   ("glint_coat_sphere.glb", 2.0e7, True)):
         glinty = pbr((1.0, 0.78, 0.34), 0.4, 1.0)
-        glinty["extensions"] = {"BR_materials_glint": {"densityFactor": density, "microRoughnessFactor": 0.02, "filterWidth": 1.0}}
-        used = ("BR_materials_glint",)
+        glinty["extensions"] = {"ORG_materials_glint": {"densityFactor": density, "microRoughnessFactor": 0.02, "filterWidth": 1.0}}
+        used = ("ORG_materials_glint",)
         if coated:
             glinty["extensions"]["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.05}
             used += ("KHR_materials_clearcoat",)
         emit(file, ball, glinty, extensions_used=used)
-    # BR_materials_kind (P5b.5): the example registered closure kind.
+    # ORG_materials_kind (P5b.5): the example registered closure kind.
     clay = pbr((0.8, 0.5, 0.3), 0.5, 0.0)
     emit("clay_sphere.glb", ball, clay)
     for file, parameters in (("kind_clay_sphere.glb", [1.0]), ("kind_tinted_sphere.glb", [0.3, 0.4, 1.0, 1.0])):
         kind = pbr((0.8, 0.5, 0.3), 0.5, 0.0)
-        kind["extensions"] = {"BR_materials_kind": {"name": "EXTERNAL_DIFFUSE", "parameters": parameters}}
-        emit(file, ball, kind, extensions_used=("BR_materials_kind",))
+        kind["extensions"] = {"ORG_materials_kind": {"name": "EXTERNAL_DIFFUSE", "parameters": parameters}}
+        emit(file, ball, kind, extensions_used=("ORG_materials_kind",))
     transmissive = pbr((0.8, 0.8, 0.8), 0.05, 0.0)
     transmissive["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1.0},
                                   "KHR_materials_volume": {"thicknessFactor": 1.0, "attenuationDistance": 0.5,

@@ -6,7 +6,7 @@
 
 namespace example_kinds {
 
-	using namespace slab;
+	using namespace org::materials::slab;
 
 	namespace {
 

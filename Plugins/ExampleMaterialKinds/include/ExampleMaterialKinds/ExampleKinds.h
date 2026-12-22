@@ -35,11 +35,11 @@ namespace example_kinds {
 	// floats), the record inputs color_a and color_b (six floats); FromBase keeps the base's normal, weight and cover and takes
 	// its colours from the record alone. It keeps the default cover role (a Dielectric cover of its base). HLSL twin:
 	// shaders/externalTwoTone.hlsli.
-	inline constexpr slab::ClosureKind kExternalTwoToneId = static_cast<slab::ClosureKind>(17);
+	inline constexpr org::materials::slab::ClosureKind kExternalTwoToneId = static_cast<org::materials::slab::ClosureKind>(17);
 	inline constexpr std::string_view kExternalTwoToneName = "EXTERNAL_TWO_TONE";
-	const slab::ClosureKindModel& ExternalTwoToneKind();
-	slab::SurfaceClosure MakeExternalTwoToneClosure(slab::Vec3 a, slab::Vec3 b, slab::Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0,
-		int cover = slab::kSurfaceNoCover);
+	const org::materials::slab::ClosureKindModel& ExternalTwoToneKind();
+	org::materials::slab::SurfaceClosure MakeExternalTwoToneClosure(org::materials::slab::Vec3 a, org::materials::slab::Vec3 b, org::materials::slab::Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0,
+		int cover = org::materials::slab::kSurfaceNoCover);
 
 	// EXAMPLE_BRUSH: a Distribution extension (one unit) that brushes a closure's highlight along a world direction d,
 	//
@@ -51,11 +51,11 @@ namespace example_kinds {
 	// default (1, 0, 0)). Stored words: word 1 the amplitude (a float), word 2 the direction octahedral (two 16-bit snorms, x
 	// low), words 0 and 3 zero (word 0's bits 26-31 are the strength). Payload p0 = (a, d) with d unit length. HLSL twin:
 	// shaders/exampleBrush.hlsli.
-	inline constexpr slab::ExtensionKind kExampleBrushId = static_cast<slab::ExtensionKind>(16);
+	inline constexpr org::materials::slab::ExtensionKind kExampleBrushId = static_cast<org::materials::slab::ExtensionKind>(16);
 	inline constexpr std::string_view kExampleBrushName = "EXAMPLE_BRUSH";
 	inline constexpr float kExampleBrushMaxAmplitude = 0.95f;
-	const slab::ExtensionKindModel& ExampleBrushExtension();
-	slab::SurfaceExtension MakeExampleBrushExtension(double amplitude, slab::Vec3 direction, uint32_t closure = 0, double strength = 1.0);
+	const org::materials::slab::ExtensionKindModel& ExampleBrushExtension();
+	org::materials::slab::SurfaceExtension MakeExampleBrushExtension(double amplitude, org::materials::slab::Vec3 direction, uint32_t closure = 0, double strength = 1.0);
 
 	// Registers EXTERNAL_DIFFUSE, EXTERNAL_TWO_TONE and EXAMPLE_BRUSH (and their node definitions) with the materials module, their
 	// HLSL under shaderDirectory (the staged ExampleKindsShaders/ folder). Call once, before the host's first shader compile.

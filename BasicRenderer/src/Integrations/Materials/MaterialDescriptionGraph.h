@@ -49,12 +49,12 @@ namespace br::materials {
 	// BasicRenderer's host-named parallax inputs (ContentProgramProviders, materials_program_host.hlsli): the scale folds
 	// parallax on/off, the object parallax height scale and the height fade at the sample's distance; the fade sets the march's
 	// step cap, as the fixed path does.
-	inline constexpr const char* kParallaxScaleInput = "br.parallax_scale";
-	inline constexpr const char* kParallaxFadeInput = "br.parallax_fade";
+	inline constexpr const char* kParallaxScaleInput = "orgm.parallax_scale";
+	inline constexpr const char* kParallaxFadeInput = "orgm.parallax_fade";
 	// Its displacement scales, renderer settings the frame constants carry: the object scale (objectReyesDisplacementScale),
 	// which a description's displacement is multiplied by, and the terrain's (terrainReyesDisplacementGlobalScale), which the
 	// terrain module's document reads (terrain_material.mtlx). A document's own displacement is in scene units and reads neither.
-	inline constexpr const char* kDisplacementScaleInput = "br.displacement_scale";
+	inline constexpr const char* kDisplacementScaleInput = "orgm.displacement_scale";
 	inline constexpr const char* kTerrainDisplacementScaleInput = "terrain.displacement_scale";
 
 	// The terrain program's custom nodes (Materials_Overhaul_Plan.md OP7.2, OD28): the terrain module declares them

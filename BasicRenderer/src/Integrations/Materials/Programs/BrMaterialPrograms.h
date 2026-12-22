@@ -497,7 +497,7 @@ namespace br::render {
 		// The last use frees the row (MaterialInstancePool::Remove) and counts down its program's instances. The table keeps the
 		// runtime's handles and writes their rows into the binding words.
 		::org::materials::InstanceHandle AddInstance(uint32_t programIndex, const MaterialProgramBinding& binding, const ::org::materials::ResolveProgramTexture& resolve);
-		// Gives the runtime the ranges of the renderer's displacement scales (br.displacement_scale, terrain.displacement_scale),
+		// Gives the runtime the ranges of the renderer's displacement scales (orgm.displacement_scale, terrain.displacement_scale),
 		// which the displacement bounds follow: the settings now. Called before a program registers and at every commit.
 		void UpdateHostValueRanges();
 		// Coalescing (stage 5d, above): whether the host made a binding into a program live, and whether a parent's geometry

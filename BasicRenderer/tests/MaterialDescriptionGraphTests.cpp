@@ -165,7 +165,7 @@ namespace {
 		const org::materials::graph::CompileResult r = org::materials::graph::CompileMaterial(g, Host(), Options());
 		Require(r.Ok() && !org::materials::graph::HasErrors(r.diagnostics), label + ": does not compile:\n" + org::materials::graph::FormatDiagnostics(r.diagnostics));
 		org::materials::graph::EquivalenceOptions exact;
-		exact.tables = &slab::BakedSlabTables();
+		exact.tables = &org::materials::slab::BakedSlabTables();
 		const org::materials::graph::EquivalenceReport e = org::materials::graph::CheckEquivalence(g, *r.program, r.instance, Host(), NewInputs(), exact);
 		Require(e.equal && e.compared > 0, label + ": the program does not evaluate as the graph: " + e.mismatch);
 		const org::materials::graph::GeneratedProgram hlsl = org::materials::graph::GenerateProgramHlsl(*r.program, Host());
@@ -179,7 +179,7 @@ namespace {
 		++stats.classes[static_cast<uint32_t>(r.program->coverage.cls)];
 
 		const org::materials::graph::LinkResult link = org::materials::graph::Link(g, Host());
-		org::materials::graph::MaterialReference reference(g, link, NewInputs(), &slab::BakedSlabTables());
+		org::materials::graph::MaterialReference reference(g, link, NewInputs(), &org::materials::slab::BakedSlabTables());
 		const org::materials::graph::ReferenceMaterial now = reference.EvaluateMaterial();
 		Require(!org::materials::graph::HasErrors(now.diagnostics), label + ": the reference reports errors:\n" + org::materials::graph::FormatDiagnostics(now.diagnostics));
 		Require(std::any_of(now.closures.begin(), now.closures.end(), [](const org::materials::graph::ReferenceClosure& c) { return c.glint; }) == desc.glintEnabled,
@@ -518,25 +518,25 @@ namespace {
 	// default threads', byte for byte, and an exception and a nested loop behave the same.
 	void TestParallelForExecutor() {
 		const auto tables = [] {
-			const std::vector<std::array<float, 2>> texels = slab::ThinMediumTexelsFrom(slab::BakedThinMediumBits());
-			const slab::ThinMediumTable walked = slab::ThinMediumTable::Build(3, 4, 4, 500, 7);
+			const std::vector<std::array<float, 2>> texels = org::materials::slab::ThinMediumTexelsFrom(org::materials::slab::BakedThinMediumBits());
+			const org::materials::slab::ThinMediumTable walked = org::materials::slab::ThinMediumTable::Build(3, 4, 4, 500, 7);
 			std::vector<float> all;
 			for (const auto& t : texels) all.insert(all.end(), t.begin(), t.end());
 			all.insert(all.end(), walked.reflected.begin(), walked.reflected.end());
 			all.insert(all.end(), walked.transmitted.begin(), walked.transmitted.end());
 			return all;
 		};
-		const slab::ParallelForExecutor before = slab::GetParallelForExecutor();
-		slab::SetParallelForExecutor(nullptr);
+		const org::materials::slab::ParallelForExecutor before = org::materials::slab::GetParallelForExecutor();
+		org::materials::slab::SetParallelForExecutor(nullptr);
 		const std::vector<float> expected = tables();
 		br::render::InstallBrMaterialsExecutor();
-		Require(slab::GetParallelForExecutor() == &br::render::BrMaterialsParallelFor, "the renderer's executor is set");
+		Require(org::materials::slab::GetParallelForExecutor() == &br::render::BrMaterialsParallelFor, "the renderer's executor is set");
 		const std::vector<float> got = tables();
 		Require(got.size() == expected.size() && std::memcmp(got.data(), expected.data(), got.size() * sizeof(float)) == 0,
 			"the oneTBB executor's tables are the default threads'");
 		std::string thrown;
 		try {
-			slab::ParallelFor(64, [](size_t i) {
+			org::materials::slab::ParallelFor(64, [](size_t i) {
 				if (i % 20 == 7) throw std::runtime_error(std::to_string(i));
 			});
 		} catch (const std::runtime_error& e) {
@@ -544,11 +544,11 @@ namespace {
 		}
 		Require(thrown == "7", "the oneTBB executor rethrows the lowest index's exception");
 		std::vector<std::array<int, 33>> nested(16);
-		slab::ParallelFor(nested.size(), [&](size_t i) { slab::ParallelFor(33, [&](size_t j) { nested[i][j] += 1; }); });
+		org::materials::slab::ParallelFor(nested.size(), [&](size_t i) { org::materials::slab::ParallelFor(33, [&](size_t j) { nested[i][j] += 1; }); });
 		for (const auto& row : nested) {
 			for (const int n : row) Require(n == 1, "a nested loop on the oneTBB executor runs every index once");
 		}
-		slab::SetParallelForExecutor(before);
+		org::materials::slab::SetParallelForExecutor(before);
 	}
 
 	void TestGaps() {
@@ -1102,7 +1102,7 @@ def Xform "W"
 				return std::array<double, 4>{ 0.5, 0.5, 0.5, 1.0 };
 			};
 			const org::materials::graph::LinkResult link = org::materials::graph::Link(previewGraph.graph, Host());
-			org::materials::graph::MaterialReference reference(previewGraph.graph, link, in, &slab::BakedSlabTables());
+			org::materials::graph::MaterialReference reference(previewGraph.graph, link, in, &org::materials::slab::BakedSlabTables());
 			const org::materials::graph::ReferenceMaterial m = reference.EvaluateMaterial();
 			Require(!org::materials::graph::HasErrors(m.diagnostics), "the preview evaluates:\n" + org::materials::graph::FormatDiagnostics(m.diagnostics));
 			const double s0 = 0.3, t0 = 0.1, c = std::cos(30.0 * 3.14159265358979323846 / 180.0), sn = std::sin(30.0 * 3.14159265358979323846 / 180.0);

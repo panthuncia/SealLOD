@@ -195,7 +195,7 @@ namespace br::materials {
 			// object units, h channel 0 of the height map (SupportsObjectReyesGeometricDisplacement admits no other channel and no
 			// base alpha). The object atlas (AtlasBakedHeight) reads its own UV set as stored, clamped to [0, 1]; otherwise (the
 			// BR_TEST_REYES_ANY_HEIGHT route) through the material's UV transform, as reyesPatchCommon.hlsli samples. The renderer's
-			// scale is a host value the output is multiplied by (br.displacement_scale), the fade the host's
+			// scale is a host value the output is multiplied by (orgm.displacement_scale), the fade the host's
 			// (CLodReyesDisplacementFade).
 			void Displacement(library::OpenPBRSurfaceArguments& a) {
 				a.heightTexture = Slot(m_desc.heightMap, false);
@@ -322,8 +322,8 @@ namespace br::materials {
 				if (m_desc.extensionKind.name.empty()) {
 					return;
 				}
-				const slab::ClosureKindModel* kind = slab::FindClosureKind(m_desc.extensionKind.name);
-				if (kind == nullptr || !slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
+				const org::materials::slab::ClosureKindModel* kind = org::materials::slab::FindClosureKind(m_desc.extensionKind.name);
+				if (kind == nullptr || !org::materials::slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
 					return;
 				}
 				m_kindAsBase = true;
@@ -492,8 +492,8 @@ namespace br::materials {
 				return std::nullopt;
 			}
 			if (!m_desc.extensionKind.name.empty()) {
-				const slab::ClosureKindModel* kind = slab::FindClosureKind(m_desc.extensionKind.name);
-				if (kind != nullptr && slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
+				const org::materials::slab::ClosureKindModel* kind = org::materials::slab::FindClosureKind(m_desc.extensionKind.name);
+				if (kind != nullptr && org::materials::slab::IsRegisteredKindId(static_cast<uint32_t>(kind->Id()))) {
 					return std::nullopt; // a registered kind as the base: the block has no kind
 				}
 			}

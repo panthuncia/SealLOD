@@ -88,7 +88,7 @@ namespace br::diagnostics {
 		bool hasSlabHeader = false;
 		std::uint32_t slabHeaderBits = 0;  // 0: background
 		std::uint32_t slabLayoutVersion = 0, slabClosureCount = 0, slabCoverCount = 0, slabExtraBases = 0;
-		std::uint32_t slabLightingClass = 0; // slab::LightingClass
+		std::uint32_t slabLightingClass = 0; // org::materials::slab::LightingClass
 		bool slabSimple = false, slabDomain = false, slabOverlay = false, slabStateSum = false, slabWritten = false;
 		bool slabSlabClosure = false, slabFuzz = false, slabRegistered = false, slabGlint = false;
 		bool slabDielectricCover = false, slabFuzzCover = false, slabOpaqueCover = false;

@@ -10,7 +10,7 @@
 
 namespace example_kinds {
 
-	using namespace slab;
+	using namespace org::materials::slab;
 
 	namespace {
 
@@ -196,9 +196,9 @@ namespace example_kinds {
 
 	void RegisterExampleKinds(const std::filesystem::path& shaderDirectory) {
 		const ::org::materials::KindShaderRoot root{ std::string(kShaderPrefix), shaderDirectory };
-		::org::materials::RegisterClosureKind(ExternalDiffuseKind(), slab::kind_modules::kExamples, root);
-		::org::materials::RegisterClosureKind(kExternalTwoTone, slab::kind_modules::kExamples, root);
-		::org::materials::RegisterExtensionKind(kExampleBrush, slab::kind_modules::kExamples, root);
+		::org::materials::RegisterClosureKind(ExternalDiffuseKind(), org::materials::slab::kind_modules::kExamples, root);
+		::org::materials::RegisterClosureKind(kExternalTwoTone, org::materials::slab::kind_modules::kExamples, root);
+		::org::materials::RegisterExtensionKind(kExampleBrush, org::materials::slab::kind_modules::kExamples, root);
 	}
 
 } // namespace example_kinds

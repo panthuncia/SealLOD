@@ -50,7 +50,7 @@ namespace br::render {
 			}
 			::org::materials::OverlaySourceDesc source;
 			source.name = kTerrainOverlaySourceName;
-			source.op = slab::OverlayOperator::MixOver;
+			source.op = org::materials::slab::OverlayOperator::MixOver;
 			source.shape = ::org::materials::OverlaySlabShape();
 			source.include = "MaterialsHost/terrain_overlay_source.hlsli";
 			source.distanceFunction = "BrTerrainOverlayDistance";

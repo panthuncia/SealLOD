@@ -111,12 +111,12 @@ namespace br::diagnostics {
 		if (pixelIndex < frame.slabHeaders.size()) {
 			pick.hasSlabHeader = true;
 			pick.slabHeaderBits = frame.slabHeaders[pixelIndex];
-			const slab::RecordHeader header = slab::DecodeRecordHeader(pick.slabHeaderBits);
+			const org::materials::slab::RecordHeader header = org::materials::slab::DecodeRecordHeader(pick.slabHeaderBits);
 			pick.slabLayoutVersion = header.layoutVersion;
 			pick.slabClosureCount = header.closureCount;
 			pick.slabCoverCount = header.coverCount;
 			pick.slabExtraBases = header.extraBases;
-			pick.slabLightingClass = static_cast<std::uint32_t>(slab::ClassifyHeader(pick.slabHeaderBits));
+			pick.slabLightingClass = static_cast<std::uint32_t>(org::materials::slab::ClassifyHeader(pick.slabHeaderBits));
 			pick.slabSimple = header.simple;
 			pick.slabDomain = header.domain;
 			pick.slabOverlay = header.overlay;

@@ -334,7 +334,7 @@ std::optional<org::materials::graph::CompileOptions> ProgramOptionsNamed(const s
 	if (name == br::render::kContentMaximalOptionsName) return br::render::ContentMaximalProgramOptions();
 	if (name == "plain") {
 		org::materials::graph::CompileOptions plain;
-		plain.tables = &slab::BakedSlabTables();
+		plain.tables = &org::materials::slab::BakedSlabTables();
 		return plain;
 	}
 	return std::nullopt;

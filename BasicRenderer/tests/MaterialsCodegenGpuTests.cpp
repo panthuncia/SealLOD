@@ -58,7 +58,7 @@
 #include <ORGMaterials/Slab/SlabTables.h>
 
 using namespace slab_gpu_test;
-using namespace slab;
+using namespace org::materials::slab;
 using namespace org::materials::graph;
 namespace mtlx = org::materials::mtlx;
 using org::materials::graph::Diagnostic;
@@ -1188,9 +1188,9 @@ namespace {
 			}
 			toRun.push_back(&c);
 		}
-		// Each case on its own thread (slab::ParallelFor): the references overlap, the dispatches serialize in RunOnGpu. A case
+		// Each case on its own thread (org::materials::slab::ParallelFor): the references overlap, the dispatches serialize in RunOnGpu. A case
 		// writes only its own fields.
-		slab::ParallelFor(toRun.size(), [&](size_t i) {
+		org::materials::slab::ParallelFor(toRun.size(), [&](size_t i) {
 			Case &c = *toRun[i];
 			try {
 				Run(c, shaders.at(c.generated.key));

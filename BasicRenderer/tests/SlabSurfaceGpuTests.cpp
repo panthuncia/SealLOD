@@ -1,6 +1,6 @@
 // SlabSurfaceGpuTests (docs/material/Slab_Implementation_Plan.md P4.0): slabSurface.hlsli on WARP against SlabCore's
-// SlabSurfaceModel, over the same tables (the baked ones the renderer uploads, slab::BakedSlabTables, checked against a
-// fresh slab::BuildSlabTables), so the two differ only by float32. Every entry point is
+// SlabSurfaceModel, over the same tables (the baked ones the renderer uploads, org::materials::slab::BakedSlabTables, checked against a
+// fresh org::materials::slab::BuildSlabTables), so the two differ only by float32. Every entry point is
 // compared: Evaluate, DirectionalAlbedo, Sample (direction, then the CPU's pdf and value at the GPU's direction), Pdf,
 // Emission and the guide. Surfaces: the CPU tests' dielectric, metals, EON, varnished metal, velvet and fuzz over the
 // varnished metal (nested covers), a two-closure mix with distinct normals, a near-mirror dielectric at the roughness
@@ -20,7 +20,7 @@
 #include <ORGMaterials/Slab/SlabSurface.h>
 #include "SlabGpuHarness.h"
 
-using namespace slab;
+using namespace org::materials::slab;
 using namespace slab_gpu_test;
 
 namespace {

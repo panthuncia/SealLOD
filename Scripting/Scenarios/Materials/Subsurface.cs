@@ -1,5 +1,5 @@
 // Volumetric subsurface (docs/material/Materials_Overhaul_Plan.md §11.7 OP10.6): make_fixtures.py's subsurface/ objects, each
-// with BR_materials_subsurface and as its local fallback (the same object with a plain material of base colour A, the
+// with ORG_materials_subsurface and as its local fallback (the same object with a plain material of base colour A, the
 // subsurface's albedo):
 //   slab      a thick box (mean free path a few millimetres): the path tracer's random walk carries the fallback's energy
 //   sphere    a sphere whose mean free path is a fifth of its radius: light spreads through it, and a point light behind it

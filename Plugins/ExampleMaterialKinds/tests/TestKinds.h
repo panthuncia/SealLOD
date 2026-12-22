@@ -17,7 +17,7 @@
 
 namespace test_kinds {
 
-	using namespace slab;
+	using namespace org::materials::slab;
 
 	// TEST_RIPPLE: S(h) = 1 + a cos(k phi_h); payload p0 = (a, k). Two units: words 0-3 hold a, words 4-7 k (as floats; word 0's
 	// strength bits are the encoder's, so a is stored in word 1).

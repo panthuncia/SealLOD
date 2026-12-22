@@ -179,7 +179,7 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
   warning and the row is no Reyes candidate. Neither content nor a script supplies a bound (`material.program`'s
   `displacement_bound` argument is gone).
 - **Displacement scale.** The slice returns the final offset, in the mesh's units; a host applies nothing on top.
-  A host's own scale is a value its graphs read: an `orgm_external` (BasicRenderer's `br.displacement_scale` for objects,
+  A host's own scale is a value its graphs read: an `orgm_external` (BasicRenderer's `orgm.displacement_scale` for objects,
   `terrain.displacement_scale` for terrain; `OpenPBRSurfaceArguments::displacementScaleInput` in the library), read per
   frame by the shaders. The host states the value's range to the bound (`ProgramRuntime::SetHostValueRanges`), which
   recomputes the live instances' bounds when a range changes. A document or script displaces by what it says: it is
@@ -449,7 +449,7 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   standard_surface's the same with `subsurface`, `subsurface_color` (coat_affect_color's gamma), `subsurface_radius` times
   `subsurface_scale` and `subsurface_anisotropy`. Every raster consumer so shades a diffuse of albedo A, which leaves the
   surface as the walk's light leaves it; the path tracer takes w A out of the diffuse and walks the medium instead
-  (`BR_PT_SUBSURFACE_FALLBACK=1` keeps the fallback). The glTF extension `BR_materials_subsurface` (the demo's fixtures only,
+  (`BR_PT_SUBSURFACE_FALLBACK=1` keeps the fallback). The glTF extension `ORG_materials_subsurface` (the demo's fixtures only,
   owner OP10 Q6: `weight`, `color`, `radius`, `anisotropy`) lowers the same way in `orgm_gltf_material`.
   glTF `KHR_materials_diffuse_transmission` lowers the
   same way (the colour times 1 - metallic). A closure holds two extensions: a third

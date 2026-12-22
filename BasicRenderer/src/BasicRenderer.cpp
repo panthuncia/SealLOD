@@ -2191,7 +2191,7 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     br::TaskSchedulerManager::GetInstance().Initialize(schedulerConfig);
     br::assets::RegisterHeadlessStaticImportSettings();
     br::assets::InitializeShaderArtifactCompiler();
-    slab::SetReferenceTableCacheProvider([] { return clod::GetCacheRootPath() / L"slab_reference_tables"; });
+    org::materials::slab::SetReferenceTableCacheProvider([] { return clod::GetCacheRootPath() / L"slab_reference_tables"; });
 
     // With the documents the run sees all of the demo's content, so what it requests becomes the store's protected set.
     const bool completeContent = FindCommandLinePath(commandLine, "--preprocess-documents").has_value();
@@ -3223,7 +3223,7 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     };
     if (!source) throw std::runtime_error("material.program: no material '" + name + "' in '" + file + "' " + firstError(loaded.diagnostics));
     org::materials::graph::CompileOptions options;
-    options.tables = &slab::BakedSlabTables();
+    options.tables = &org::materials::slab::BakedSlabTables();
     const org::materials::graph::CompileResult compiled = org::materials::graph::CompileMaterial(source->graph, providers, options);
     if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
     {
@@ -3281,12 +3281,12 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
                     if (input.type == org::materials::graph::BaseType::Vector2) inputs.sample.values[input.name] = org::materials::graph::Value::Vector2(u, v);
                 }
                 inputs.texels = proceduralTexels;
-                const auto form = org::materials::graph::FitForm(*compiled.program, compiled.instance, providers, &slab::BakedSlabTables(), inputs);
+                const auto form = org::materials::graph::FitForm(*compiled.program, compiled.instance, providers, &org::materials::slab::BakedSlabTables(), inputs);
                 if (!form) continue;
-                slab::RecordSurface surface;
-                surface.form = slab::ApplyFitPlan(slab::BakedSlabTables(), *form, compiled.program->fits.front().plan);
+                org::materials::slab::RecordSurface surface;
+                surface.form = org::materials::slab::ApplyFitPlan(org::materials::slab::BakedSlabTables(), *form, compiled.program->fits.front().plan);
                 surface.extras.assign(surface.form.closures.size(), {});
-                const slab::EncodedSurface e = slab::EncodeSurface(surface);
+                const org::materials::slab::EncodedSurface e = org::materials::slab::EncodeSurface(surface);
                 const auto half = [](uint16_t h) { return DirectX::PackedVector::XMConvertHalfToFloat(h); };
                 csv << std::format("{},{},{},{},{},{},{},{},{},{},{}\n", u, v, e.header, surface.form.closures.size(),
                     e.guide.baseColorOpacity[0], e.guide.baseColorOpacity[1], e.guide.baseColorOpacity[2], half(e.guide.normalRoughness[3]),

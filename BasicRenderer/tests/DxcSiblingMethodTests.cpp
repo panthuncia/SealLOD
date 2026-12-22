@@ -20,7 +20,7 @@
 #include <ORGMaterials/Slab/SlabThinMedium.h>
 #include "SlabGpuHarness.h"
 
-using namespace slab;
+using namespace org::materials::slab;
 using namespace slab_gpu_test;
 
 namespace {

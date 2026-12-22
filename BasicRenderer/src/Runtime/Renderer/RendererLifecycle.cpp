@@ -381,7 +381,7 @@ void Renderer::Initialize(
     br::render::EnsureBrCLodHostServices();
     // The material compiler's reference tables (its fit checks) are cached under the cache root, beside the shaders, not in
     // %TEMP% (SlabReference.h). Read per build, so a root the host sets later still applies.
-    slab::SetReferenceTableCacheProvider([] { return GetCacheRootPath() / L"slab_reference_tables"; });
+    org::materials::slab::SetReferenceTableCacheProvider([] { return GetCacheRootPath() / L"slab_reference_tables"; });
     const auto validation = recipe.Validate();
     if (!validation.valid) {
         std::string message = "Invalid renderer pipeline recipe:";

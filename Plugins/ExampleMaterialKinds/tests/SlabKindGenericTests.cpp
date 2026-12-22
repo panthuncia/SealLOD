@@ -54,7 +54,7 @@
 #include <string>
 #include <vector>
 
-using namespace slab;
+using namespace org::materials::slab;
 using test_kinds::kTestRipple;
 using test_kinds::kTestVeil;
 using test_kinds::kTestVeilCover;

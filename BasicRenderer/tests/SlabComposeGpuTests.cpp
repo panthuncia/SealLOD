@@ -5,7 +5,7 @@
 // coverage-weighted emissive slab.
 //
 // Unlike SlabGpuTests, the GPU reads its directional albedos from slabTables.hlsli's bilinear tables
-// (slab::BuildSlabTables), while the reference uses the quadratures directly: the tolerance covers table resolution, and
+// (org::materials::slab::BuildSlabTables), while the reference uses the quadratures directly: the tolerance covers table resolution, and
 // the measured worst error is printed.
 
 #include <algorithm>
@@ -26,7 +26,7 @@
 #include <ORGMaterials/Slab/SlabValidate.h>
 #include "SlabGpuHarness.h"
 
-using namespace slab;
+using namespace org::materials::slab;
 using namespace slab_gpu_test;
 
 namespace {

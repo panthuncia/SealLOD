@@ -22,12 +22,12 @@
 
 namespace example_kinds {
 
-	inline constexpr slab::ClosureKind kExternalDiffuseId = static_cast<slab::ClosureKind>(16);
+	inline constexpr org::materials::slab::ClosureKind kExternalDiffuseId = static_cast<org::materials::slab::ClosureKind>(16);
 	inline constexpr std::string_view kExternalDiffuseName = "EXTERNAL_DIFFUSE";
 
-	const slab::ClosureKindModel& ExternalDiffuseKind();
+	const org::materials::slab::ClosureKindModel& ExternalDiffuseKind();
 
-	slab::SurfaceClosure MakeExternalDiffuseClosure(slab::Vec3 albedo, double sigma, slab::Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0,
-		int cover = slab::kSurfaceNoCover);
+	org::materials::slab::SurfaceClosure MakeExternalDiffuseClosure(org::materials::slab::Vec3 albedo, double sigma, org::materials::slab::Vec3 normal = { 0.0, 0.0, 1.0 }, double weight = 1.0,
+		int cover = org::materials::slab::kSurfaceNoCover);
 
 } // namespace example_kinds

@@ -2,7 +2,7 @@
 <materialx version="1.39">
   <!--
     ProgramKinds.cs: the kinds scene's EXTERNAL_DIFFUSE spheres as MaterialX programs (Materials_Cutover.md stage 3c).
-    kind_clay_sphere.glb and kind_tinted_sphere.glb are glTF BR_materials_kind materials: a base colour of (0.8, 0.5, 0.3)
+    kind_clay_sphere.glb and kind_tinted_sphere.glb are glTF ORG_materials_kind materials: a base colour of (0.8, 0.5, 0.3)
     turned into EXTERNAL_DIFFUSE with the parameters [1.0] and [0.3, 0.4, 1.0, 1.0] (sigma, then the tint). Here the same
     kind takes the base colour as its albedo and sigma and tint as record inputs (four floats), so the program's record is
     encoded on the GPU (SlabExtensionEncodeRecord). M_kind_clay leaves the tint at its default. Some inputs are out of range on

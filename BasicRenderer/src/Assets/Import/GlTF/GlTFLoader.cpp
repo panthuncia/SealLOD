@@ -1446,10 +1446,10 @@ struct GltfSceneDescriber {
             }
         }
 
-        // BR_materials_glint (BasicRenderer's vendor extension): the base's specular as the slab Glint variant (P5b.2).
+        // ORG_materials_glint (BasicRenderer's vendor extension): the base's specular as the slab Glint variant (P5b.2).
         // densityFactor: candidate facets per unit area of the base colour's UV set, after KHR_texture_transform;
         // microRoughnessFactor: one facet's lobe width alpha*; filterWidth: the pixel filter's width in pixels.
-        if (const json* glint = unlit ? nullptr : extension("BR_materials_glint")) {
+        if (const json* glint = unlit ? nullptr : extension("ORG_materials_glint")) {
             const MaterialGlint defaults{};
             g.glint = true;
             g.glintDensity = (std::max)(glint->value("densityFactor", defaults.density), 0.0f);
@@ -1457,10 +1457,10 @@ struct GltfSceneDescriber {
             g.glintFilterWidth = (std::max)(glint->value("filterWidth", defaults.filterWidth), 1.0e-3f);
         }
 
-        // BR_materials_kind (BasicRenderer's vendor extension): the base is a closure kind a module registered (P5b.5): name,
+        // ORG_materials_kind (BasicRenderer's vendor extension): the base is a closure kind a module registered (P5b.5): name,
         // its SLAB_CLOSURE_KIND_ suffix; parameters, the constants it encodes into its record. A name nobody registered renders
         // as the plain base (GltfKindSchemaNode).
-        if (const json* kind = unlit ? nullptr : extension("BR_materials_kind")) {
+        if (const json* kind = unlit ? nullptr : extension("ORG_materials_kind")) {
             g.kindName = kind->value("name", std::string());
             if (kind->contains("parameters") && (*kind)["parameters"].is_array()) {
                 for (const json& value : (*kind)["parameters"]) {
@@ -1535,10 +1535,10 @@ struct GltfSceneDescriber {
             }
         }
 
-        // BR_materials_subsurface (BasicRenderer's vendor extension for the demo's fixtures, OP10.6 and the owner's OP10 Q6: no Khronos
+        // ORG_materials_subsurface (BasicRenderer's vendor extension for the demo's fixtures, OP10.6 and the owner's OP10 Q6: no Khronos
         // extension exists): OpenPBR's volumetric subsurface on the base, {"weight", "color" (the multiple-scattering albedo),
         // "radius" (the mean free path per channel, metres), "anisotropy"}, as the library's orgm_ext_subsurface takes them. No textures.
-        if (const json* ss = unlit ? nullptr : extension("BR_materials_subsurface")) {
+        if (const json* ss = unlit ? nullptr : extension("ORG_materials_subsurface")) {
             const float weight = std::clamp(ss->value("weight", 0.0f), 0.0f, 1.0f);
             if (weight > 0.0f) {
                 g.subsurface = true;
@@ -1547,7 +1547,7 @@ struct GltfSceneDescriber {
                 if (ss->contains("radius")) g.subsurfaceRadius = f3(ReadFloat3((*ss)["radius"], { 1.0f, 0.5f, 0.25f }));
                 g.subsurfaceAnisotropy = std::clamp(ss->value("anisotropy", 0.0f), -1.0f, 1.0f);
                 if (!org::materials::graph::library::SubsurfaceAvailable()) {
-                    spdlog::warn("glTF material '{}': BR_materials_subsurface needs the subsurface extension kind, which this host did not "
+                    spdlog::warn("glTF material '{}': ORG_materials_subsurface needs the subsurface extension kind, which this host did not "
                         "register (org::materials::RegisterBuiltInExtensionKinds); the material renders as its base without it", g.name);
                 }
             }
@@ -1558,7 +1558,7 @@ struct GltfSceneDescriber {
             static constexpr const char* kRead[] = { "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior",
                 "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume",
                 "KHR_materials_dispersion", "KHR_materials_diffuse_transmission", "KHR_materials_iridescence", "KHR_materials_anisotropy",
-                "BR_materials_glint", "BR_materials_kind", "BR_materials_subsurface" };
+                "ORG_materials_glint", "ORG_materials_kind", "ORG_materials_subsurface" };
             for (const auto& [name, value] : extensions->items()) {
                 if (std::find_if(std::begin(kRead), std::end(kRead), [&](const char* known) { return name == known; }) == std::end(kRead)) {
                     notRead.push_back(name);

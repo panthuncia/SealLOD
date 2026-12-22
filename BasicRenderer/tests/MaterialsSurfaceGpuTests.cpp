@@ -58,7 +58,7 @@
 #include <ORGMaterials/Slab/SlabTables.h>
 
 using namespace slab_gpu_test;
-using namespace slab;
+using namespace org::materials::slab;
 using namespace org::materials::graph;
 namespace mtlx = org::materials::mtlx;
 
@@ -1013,7 +1013,7 @@ namespace {
 				std::printf("T %u %.9g\n", k, D(out[n * kFormWords + 1u + k]));
 			}
 		}
-		// The reference per case on all threads (slab::ParallelFor); failures and the worst values are reduced in order.
+		// The reference per case on all threads (org::materials::slab::ParallelFor); failures and the worst values are reduced in order.
 		struct FitResult {
 			NormalForm expect;
 			RecordSurface got;
@@ -1021,7 +1021,7 @@ namespace {
 			double fe = 0.0, re = 0.0;
 		};
 		std::vector<FitResult> results(n);
-		slab::ParallelFor(n, [&](size_t i) {
+		org::materials::slab::ParallelFor(n, [&](size_t i) {
 			FitResult &x = results[i];
 			x.expect = ApplyFitPlan(BakedSlabTables(), WithoutAnnotations(cases[i].surface.form), cases[i].plan);
 			x.got = GetForm(out.data() + i * kFormWords);
@@ -1397,7 +1397,7 @@ namespace {
 		}
 		std::vector<std::array<double, 3>> excess(interior.size());
 		const uint32_t kEnergyGrid = std::getenv("MATERIALS_SURFACE_ENERGY_GRID") ? static_cast<uint32_t>(std::atoi(std::getenv("MATERIALS_SURFACE_ENERGY_GRID"))) : 24u;
-		slab::ParallelFor(interior.size(), [&](size_t j) {
+		org::materials::slab::ParallelFor(interior.size(), [&](size_t j) {
 			const Case &c = cases[interior[j]];
 			const NormalForm programForm = WithoutAnnotations(c.program.form);
 			const NormalFormModel program(programForm), source(c.source.form), composed(got[interior[j]]),
@@ -1715,10 +1715,10 @@ namespace {
 		const uint32_t pairs = static_cast<uint32_t>(Directions().size());
 		const std::vector<uint32_t> out = Run(Shader(kLight), cases, pool, dirs, n * pairs * 6, n);
 		const auto cpuStart = std::chrono::steady_clock::now();
-		// The reference per surface on all threads (slab::ParallelFor), reduced in order.
+		// The reference per surface on all threads (org::materials::slab::ParallelFor), reduced in order.
 		std::vector<double> errors(size_t(n) * pairs);
 		std::vector<uint8_t> stateSum(n);
-		slab::ParallelFor(n, [&](size_t i) {
+		org::materials::slab::ParallelFor(n, [&](size_t i) {
 			const NormalFormModel model(decoded[i].form);
 			stateSum[i] = DecodeRecordHeader(EncodeSurface(surfaces[i].second).header).stateSum ? 1u : 0u;
 			for (uint32_t p = 0; p < pairs; ++p) {
@@ -1823,7 +1823,7 @@ namespace {
 			return (std::max)({std::abs(a.x - b.x), std::abs(a.y - b.y), std::abs(a.z - b.z)}) / scale;
 		};
 		std::vector<double> gpuReciprocity(size_t(n) * viewCount, 0.0), cpuReciprocity(size_t(n) * viewCount, 0.0);
-		slab::ParallelFor(n, [&](size_t i) {
+		org::materials::slab::ParallelFor(n, [&](size_t i) {
 			const NormalFormModel model(decoded[i].form);
 			for (uint32_t p = 0; p < reciprocityPairs.size(); ++p) {
 				const auto &[l, v] = reciprocityPairs[p];
@@ -1936,10 +1936,10 @@ namespace {
 		const std::vector<uint32_t> eo = Run(Shader(kEmission), forms, {}, views, m * pairs * 3, m * pairs);
 		const std::vector<uint32_t> et = Run(Shader(kEmission, {L"MATERIALS_SURFACE_TEST_EMISSION_TREE=1"}), forms, {}, views, m * pairs * 3, m * pairs);
 		// Node-id sums on every form; the canonical tree's (MaterialsTreeEmissionAt) on pruned forms of at most 4 closures.
-		// The reference per form on all threads (slab::ParallelFor), reduced in order.
+		// The reference per form on all threads (org::materials::slab::ParallelFor), reduced in order.
 		std::vector<double> errors(size_t(m) * pairs), treeErrors(size_t(m) * pairs);
 		std::vector<uint8_t> isTree(m);
-		slab::ParallelFor(m, [&](size_t i) {
+		org::materials::slab::ParallelFor(m, [&](size_t i) {
 			const NormalForm &form = emitting[i].second.form;
 			const NormalFormModel model(form);
 			bool tree = form.closures.size() <= 4;

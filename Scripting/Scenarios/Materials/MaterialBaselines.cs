@@ -32,9 +32,9 @@
 //             it has no assemblies, which the USD spheres are);
 //   gltfext   the glTF KHR_materials_* lowering (P5.2), two rows: red_dielectric, the clear coat over a bumpy base, sheen and
 //             transmission in front; ior 1, ior 2.4, specularFactor 0 and a tinted specular behind, the unlit panel at the back;
-//   glint     glints (P5b.2): metal_r40, then the sparse, dense and coated glint spheres (BR_materials_glint) in a row, close
+//   glint     glints (P5b.2): metal_r40, then the sparse, dense and coated glint spheres (ORG_materials_glint) in a row, close
 //             enough that the sparse sphere's glints resolve; the dense one should match metal_r40;
-//   kinds     a registered closure kind (P5b.5): clay_sphere, then the two BR_materials_kind EXTERNAL_DIFFUSE spheres in a row.
+//   kinds     a registered closure kind (P5b.5): clay_sphere, then the two ORG_materials_kind EXTERNAL_DIFFUSE spheres in a row.
 //             The demo registers the kind at startup (in a host that does not, they render as clay_sphere);
 //   usdpreview  UsdPreviewSurface inputs (P5.3): red_dielectric, the clearcoat, specular-workflow and ior 1 spheres, and the
 //             checker panel through a UsdTransform2d (45 degrees, scale 2) behind them (raster only: USD does not trace);
