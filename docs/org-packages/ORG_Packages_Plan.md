@@ -1,6 +1,6 @@
 # ORG packages: plan for outside consumers (proposal, 2026-12-21)
 
-Status: **stage 1 and the facade move are under way (2026-12-21); the rest is a proposal.** It combines six studies in [studies/](studies/), which hold the file:line evidence. The
+Status: **stages 1 and 2 are done (2026-12-22), the rename (section 7) is next, and the rest is a proposal.** It combines six studies in [studies/](studies/), which hold the file:line evidence. The
 studies were made by reading code. Nothing was run to reproduce a bug. "Checked" below means that a second reader confirmed the
 claim in the code.
 
@@ -43,20 +43,20 @@ The studies list further, smaller ones.
 
 ## 3. The base has forked (blocks other work)
 
-BR and the Community Shaders fork use different lines of the base. On 2026-12-21, `dev` was ahead of BR's pins by 82 commits in
-ORG (which also has one commit `dev` lacks), 28 in OMS and 53 in BasicRHI. OMS `dev` removed the module facade on 2026-12-18
-(`9684bcf`, "Nothing used it"), but `MaterialsModule.h` derives from it. So **Materials does not compile against the base that
-Community Shaders uses**, and BR breaks when it takes `dev`. Checked.
+Solved by stage 2 on 2026-12-22. Before it, BR and the Community Shaders fork used different lines of the base. On 2026-12-21, `dev` was ahead of BR's pins by 82 commits in
+ORG (which also had one commit `dev` lacked), 28 in OMS and 53 in BasicRHI. OMS `dev` removed the module facade on 2026-12-18
+(`9684bcf`, "Nothing used it"), but `MaterialsModule.h` derived from it. So Materials did not compile against the base that
+Community Shaders uses, and BR broke when it took `dev`.
 
 ## 4. Stages
 
 Each stage is committed and gated on its own. Stages 1 and 2 can run in parallel. Stage 4 touches only ClusterLOD and its
 callers, so it can run beside 3 or 5 in a worktree.
 
-1. **Bug fixes that change no API and no stored bytes.** B1-B4, B6 (an error, or the split dispatch), B7 (a build error), B10-B12.
+1. **Bug fixes that change no API and no stored bytes (done 2026-12-22).** B1-B4, B6 (an error, or the split dispatch), B7 (a build error), B10-B12.
    B5 needs a decision first (question 5).
-2. **One base line (approved 2026-12-21, after stage 1 is committed).** Materials and BR leave the facade, BR takes `dev` of ORG, OMS
-   and BasicRHI, and add a build of all nine packages that runs before a base change is pushed.
+2. **One base line (done 2026-12-22).** Materials and BR left the facade, and BR takes `dev` of ORG, OMS and BasicRHI. Before a base
+   change is pushed, `materials_gate.py build ctest '--ctest-exclude='` in SARP builds all nine packages with every test.
 3. **Consumer basics.**
    - Licences, `https` submodule URLs, READMEs that are true, and clear errors for missing dependencies.
    - A shared `OrgModule.cmake` in OMS for shader staging, boundary audits, test switches and dependency lookup, instead of the
@@ -100,6 +100,7 @@ give identical caches.
    the same day. BR's own code and SARP have no licence yet.
 3. ~~Schema syntax~~ **Decided 2026-12-21:** JSON with comments.
 4. ~~Names~~ **Decided 2026-12-21:** one breaking pass, without aliases.
+   **Names decided 2026-12-22** (section 7).
 5. ~~Sun (B5)~~ **Decided 2026-12-21:** a setting, 0.25 degrees by default; the shadow direction moves in the same steps.
 6. ~~CLod caches~~ **Decided 2026-12-21:** one full rebuild, for the schema hash, B8 and B9 together.
 7. ~~First package~~ **Decided 2026-12-21:** probably Materials. So its sample, its MaterialX sourcing and its Vulkan path come first in
@@ -112,3 +113,23 @@ give identical caches.
    **Open again:** OMS's `HzbPass` was to go as unused, but the Community Shaders fork uses it (occlusion culling, on `org_integration`).
 
 Smaller questions are at the end of each study.
+
+## 7. The names (decided 2026-12-22)
+
+Repositories and packages keep their `ORG-*` names, and shader folder prefixes (`CLodShaders/` ...) stay. No aliases.
+
+| Package | Namespace now | Becomes | Include folder now | Becomes |
+|---|---|---|---|---|
+| ORG-Materials | `org::materials`, global `slab` | `slab` to `org::materials::slab` | `ORGMaterials/` | stays |
+| ORG-ClusterLOD | `clod`, `CLodCache`, `CLodCacheLoader`, `clod_texture` and other small ones, global names | `org::clod`, the small ones inside it | `CLod/` | `ORGClusterLOD/` |
+| ORG-VirtualShadowMaps | `vsm`, global `Vsm*` names | `org::vsm` | `VSM/` | `ORGVirtualShadowMaps/` |
+| ORG-Transparency | `oit` | `org::oit` | `OIT/` | `ORGTransparency/` |
+| ORG-DepthPyramid | `depthpyramid` | `org::depthpyramid` | `DepthPyramid/` | `ORGDepthPyramid/` |
+| ORG-CORTAO | `cortao` | `org::cortao` | `CORTAO/` | `ORGCORTAO/` |
+| ORG-StochasticDI | `stochastic` | `org::stochasticdi` | `StochasticLighting/` | `ORGStochasticDI/` |
+| ORG-TerrainRVT | `terrain` | `org::terrain` | `Terrain/` | `ORGTerrainRVT/` |
+| ORG-Hair | `br::hair` | `org::hair` | `Hair/` | `ORGHair/` |
+
+Host names inside the packages go too: Materials' `BR_materials_*` glTF extensions become `ORG_materials_*`, its `br.*` names `orgm.*`,
+and the `BR_*`, `BASICRENDERER_*` and `SARP_*` environment variables become options the host sets (or `ORGM_*` and the like for tests).
+Order: Materials first, then the other eight together.
