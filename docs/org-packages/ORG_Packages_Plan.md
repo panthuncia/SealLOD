@@ -1,0 +1,107 @@
+# ORG packages: plan for outside consumers (proposal, 2026-12-21)
+
+Status: **proposed, nothing started.** It combines six studies in [studies/](studies/), which hold the file:line evidence. The
+studies were made by reading code. Nothing was run to reproduce a bug. "Checked" below means that a second reader confirmed the
+claim in the code.
+
+Packages: ORG-ClusterLOD, ORG-VirtualShadowMaps (VSM), ORG-Transparency, ORG-DepthPyramid, ORG-CORTAO, ORG-StochasticDI,
+ORG-TerrainRVT, ORG-Materials and ORG-Hair, on top of OpenRenderGraph (ORG), ORGModuleServices (OMS) and BasicRHI.
+
+## 1. Where the packages stand
+
+| Package | For a new consumer | Largest obstacle |
+|---|---|---|
+| Hair | Closest to ready: sample, golden image, fallbacks | Heavy defaults (about 475 MB); no change without its owner session |
+| CORTAO, DepthPyramid, Transparency | Good shape | No sample, no tests of their own |
+| ClusterLOD | Builder and cache work without a graph or GPU (Windows) | The runtime has no sample, stub shaders or defaults |
+| Materials | Compiler and codegen usable alone | MaterialX is found only through BR; no path from nothing to a drawn material |
+| StochasticDI | Clean boundary | About 23 host shader functions that no document lists |
+| TerrainRVT | Clean boundary | Defaults take about 1.5 GB of GPU memory (BR uses about 255 MB) |
+| VSM | Not usable without copying BR code | Clipmap cameras and local light faces are built in BR; needs CLod's settings |
+
+The Community Shaders fork uses only the base (ORG, OMS, BasicRHI), none of the nine packages yet.
+
+## 2. Bugs
+
+| # | Package | Bug | Affects BR/SARP today | Checked |
+|---|---|---|---|---|
+| B1 | Materials | An offline compile that dies after a generator change leaves an archive that is accepted as current but names programs that were never compiled (`ProgramSourceStore.cpp` `UpdateArchiveLocked`, called while planning) | Yes: on-demand compiles after an interrupted preprocess | Yes |
+| B2 | Materials | Usage records are deleted before the archive that absorbs them is written (`TakeUsage`) | Yes, same case | Yes |
+| B3 | Materials | A damaged generated program file is never repaired | Possible after a crash | No |
+| B4 | TerrainRVT | `TerrainRvtFrameResetCS`: every thread reads `RvtInfo[0]`, thread 0 overwrites it in the same dispatch, so some pages can survive a content change | Possible | Yes |
+| B5 | VSM | The sun's direction is compared with the previous frame's, so a slow sun never resets the cached shadows | Possible; depends on how the sun moves | Yes |
+| B6 | DepthPyramid | Above 4096 padded texels, coarse mips are partly unwritten; CLod's occlusion reads them | Only when rendering that wide | No |
+| B7 | ClusterLOD | The refined group is packed into 16 bits unchecked (`ClusterLODClustering.cpp:1696`) | Only meshes with 65,535+ groups | Yes |
+| B8 | ClusterLOD | The writer and the shader derive the tangent basis from different normals | A few normals | No |
+| B9 | ClusterLOD | The cache key ignores the build settings passed in | Consumers; BR to be established | No |
+| B10 | ClusterLOD | Opacity micromap freshness compares only the container's size | Rare | No |
+| B11 | VSM, ClusterLOD | Settings are read with `.value()` although the service is documented as optional | Consumers only | Yes (VSM) |
+| B12 | CORTAO | Wrong result, with no error, when frame size and resource size differ | Consumers only | No |
+| B13 | Materials | `SharedProgramCache` ignores a second caller's defines; archive identity depends on registration order | Latent | No |
+
+The studies list further, smaller ones.
+
+## 3. The base has forked (blocks other work)
+
+BR and the Community Shaders fork use different lines of the base. On 2026-12-21, `dev` was ahead of BR's pins by 82 commits in
+ORG (which also has one commit `dev` lacks), 28 in OMS and 53 in BasicRHI. OMS `dev` removed the module facade on 2026-12-18
+(`9684bcf`, "Nothing used it"), but `MaterialsModule.h` derives from it. So **Materials does not compile against the base that
+Community Shaders uses**, and BR breaks when it takes `dev`. Checked.
+
+## 4. Stages
+
+Each stage is committed and gated on its own. Stages 1 and 2 can run in parallel. Stage 4 touches only ClusterLOD and its
+callers, so it can run beside 3 or 5 in a worktree.
+
+1. **Bug fixes that change no API and no stored bytes.** B1-B4, B6 (an error, or the split dispatch), B7 (a build error), B10-B12.
+   B5 needs a decision first (question 5).
+2. **One base line.** Settle the facade (recommended: move Materials and BR off it, since the base dropped it on purpose), take
+   `dev`, and add a build of all nine packages that runs before a base change is pushed.
+3. **Consumer basics.**
+   - Licences, `https` submodule URLs, READMEs that are true, and clear errors for missing dependencies.
+   - A shared `OrgModule.cmake` in OMS for shader staging, boundary audits, test switches and dependency lookup, instead of the
+     10-13 copies of today.
+   - Terrain's defaults and a memory estimate. MaterialX sourcing (this is part of item 3 of the materials reuse decisions).
+   - A documented list of StochasticDI's host shader functions, with a trivial implementation.
+4. **The CLod format from one schema** (section 5).
+5. **One breaking pass for names**, as Materials had: `org::<package>`, one include prefix each, `detail/` for internals, Core
+   targets without the graph where that makes sense, settings ids, environment variables moved to the host. All at once, so
+   that consumers break once. Hair only with its owner session.
+6. **A plain-ORG sample and headless test per package**, after Hair's `PlainOrgHost`. For VSM, first move clipmap building and local
+   face selection from BR into the package.
+7. **Vulkan for packages.** The shipped module host makes only DXIL, while Community Shaders runs on Vulkan by default. Prove it with
+   DepthPyramid or CORTAO. Move this up if Community Shaders adopts a package soon.
+8. **Internal clean-up**, only where the studies show a gain: dead code, one depth pyramid instead of two, CLod's reader, builder and
+   runtime as separate targets, shared culling code out of `workGraphCulling.hlsl`.
+
+## 5. The CLod page format
+
+Today four places in C++ hold the page's section order, HLSL mirrors the structs by hand, and there are several decoders for
+the same streams. The proposal:
+
+- **One schema file** describes the packed structs, the page's sections and its bit-packed streams.
+- **A small C++ generator** in ClusterLOD writes the structs, the layout planner, the writer, a reader that validates, and the
+  HLSL accessors, in the load shapes the shaders use now.
+- **The outputs are checked in**, and a test fails when they are stale. Consumers need no generator, parser or Python.
+- **The schema's hash enters the cache identity**, which replaces hand-bumped numbers.
+- **Not in the schema:** quantisation and clustering choices, GPU-only queues, micromap bits, the material graph and archive.
+- The generator moves to OMS when a second package needs it (VSM's stats struct and Materials' shared constants are candidates).
+
+Order: pin today's pages with golden tests; generator beside the manual code; move the C++ readers (every cached page must read
+the same); move the writers (cache trees byte-identical); move the HLSL one family at a time (DXIL identical); then the schema hash.
+Combine that last step with B8 and B9, so that all CLod caches are rebuilt **once**. First show that two builds of unchanged code
+give identical caches.
+
+## 6. Questions for the owner
+
+1. **Facade:** move Materials and BR off it (recommended), or restore it in OMS?
+2. **Licence** for the repositories without one (all but ORG)?
+3. **Schema syntax:** JSON with comments (recommended, the parser is already a dependency) or YAML (one more library for maintainers)?
+4. **One breaking name pass now**, without aliases (recommended)?
+5. **Sun (B5):** how far may it turn before cached shadows are rendered again? A moving sun then costs full re-renders.
+6. **One rebuild of all CLod caches** for the schema hash, B8 and B9 together: acceptable?
+7. **Which package will Community Shaders take first?** That decides stage 7's place and which sample comes first.
+8. `VirtualShadowMapSetupHistory.h` (untracked, 2026-12-17) keeps cached shadows across graph rebuilds but nothing includes it: wanted
+   or left over?
+
+Smaller questions are at the end of each study.
